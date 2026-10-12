@@ -986,16 +986,16 @@ fn a_window_carried_away_by_its_only_terminal_takes_its_list() {
     assert!(matches!(&split.children[1].node, Node::Group(g) if g.only_list()), "on the side it stood");
 }
 
-/// A layout written by a run that numbered the computers otherwise comes
-/// back under this run's numbers; a computer this run does not have loses
+/// A layout written by a run that numbered the hosts otherwise comes
+/// back under this run's numbers; a host this run does not have loses
 /// its tabs (spec/remote.md RM9).
 #[test]
-fn sessions_are_renumbered_by_computer() {
+fn sessions_are_renumbered_by_host() {
     let (mut ws, _) = with_tabs(2);
     let group = ws.windows()[0].active_group();
     ws.open(SessionId::new(7, 1), Place::Group { group, index: None }).unwrap();
     ws.open(SessionId::new(9, 1), Place::Group { group, index: None }).unwrap();
-    ws.renumber_sessions(|s| match s.computer {
+    ws.renumber_sessions(|s| match s.host {
         0 => Some(s),
         7 => Some(SessionId::new(2, s.id)),
         _ => None,

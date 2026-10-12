@@ -151,6 +151,7 @@ impl InputQueue {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn queued_bytes(&self) -> usize {
         self.state.lock().unwrap().bytes
     }

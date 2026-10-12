@@ -25,8 +25,13 @@ cli = ["uniffi/cli"]
 [dependencies]
 uniffi = "0.32"
 molf-proto.workspace = true
-molf-client.workspace = true
+molf-client = { workspace = true, features = ["tls"] }
 molf-core.workspace = true
+# The extra key rows before a daemon sends its own (MB6): the defaults of
+# daemon.jsonc, read where they live. Without the directory watch: the
+# parser and the schema types weigh ~120 KB of the stripped library, `notify`
+# would be the rest of a file watcher the phone never runs.
+molf-settings = { path = "../molf-settings", default-features = false }
 molf-tls.workspace = true
 # The WAV around the phone's PCM and the ceiling of one request (V3, V6).
 molf-voice.workspace = true
@@ -34,6 +39,9 @@ rustls = { version = "0.23.45", default-features = false, features = ["ring", "s
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+# No poisoning (D259, assumption 5): one panic under a lock — which uniffi
+# turns into a Kotlin exception — must not make every later call a panic.
+parking_lot.workspace = true
 tracing-subscriber.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
@@ -45,3 +53,6 @@ molf-server.workspace = true
 molf-agents.workspace = true
 molf-platform.workspace = true
 tempfile = "3"
+
+[lints]
+workspace = true

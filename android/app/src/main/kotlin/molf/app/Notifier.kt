@@ -35,7 +35,7 @@ class Notifier(private val context: Context) {
         val open = PendingIntent.getActivity(
             context,
             id(host, session),
-            // The session itself, on its computer (D149); the request code
+            // The session itself, on its host (D149); the request code
             // keeps each notification's extras its own.
             Intent(context, MainActivity::class.java)
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)

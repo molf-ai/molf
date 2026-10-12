@@ -6,11 +6,11 @@
 
 pub mod atomic;
 pub mod fds;
-pub mod host;
 pub mod logging;
 pub mod paths;
 pub mod persist;
 pub mod running;
+pub mod system;
 pub mod wake;
 
 pub use paths::Dirs;

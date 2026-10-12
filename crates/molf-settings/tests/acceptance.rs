@@ -2,6 +2,11 @@
 //! spec (`docs/spec/settings.md` on `archive/v1-full`), as far as they can be
 //! checked without a window or a daemon.
 
+#![allow(
+    clippy::float_cmp,
+    reason = "each value compared is exact by construction (a table, a file, a literal, an exact division): equality is the claim"
+)]
+
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 use molf_platform::Platform;

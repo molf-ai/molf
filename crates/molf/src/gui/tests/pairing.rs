@@ -32,16 +32,12 @@ fn the_pairing_dialog_shows_the_code_and_hears_the_daemon(cx: &mut TestAppContex
     assert!(dialog_open(cx, settings));
     assert!(has(cx, settings, "pair-qr"), "no code");
     assert!(!has(cx, settings, "pair-addr"), "the addresses wait behind the question");
-    // The dialog slides in on the clock of the real world; clicked before
-    // it has settled, the click lands where it was a frame ago.
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    VisualTestContext::from_window(settings, cx).update(|window, _| window.refresh());
     press(cx, settings, "pair-help");
     assert!(has(cx, settings, "pair-addr"), "no address");
     assert!(daemon.0.calls.borrow().iter().any(|c| matches!(c, Call::OpenPairing)));
 
     let events = daemon.0.events.borrow().clone().unwrap();
-    events.send(LinkEvent::Update(Update::PairingClosed { id: 7, reason: molf_proto::PairingClosedReason::Paired }));
+    events.send(DriverEvent::Update(Update::PairingClosed { id: 7, reason: molf_proto::PairingClosedReason::Paired }));
     cx.run_until_parked();
     assert!(has(cx, settings, "pair-paired"), "the dialog did not hear the daemon");
     press(cx, settings, "pair-done");
@@ -59,7 +55,7 @@ fn a_failed_pairing_brings_a_new_code(cx: &mut TestAppContext) {
     let settings = settings_window(cx);
     let before = daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::OpenPairing)).count();
     let events = daemon.0.events.borrow().clone().unwrap();
-    events.send(LinkEvent::Update(Update::PairingClosed { id: 7, reason: molf_proto::PairingClosedReason::Failed }));
+    events.send(DriverEvent::Update(Update::PairingClosed { id: 7, reason: molf_proto::PairingClosedReason::Failed }));
     cx.run_until_parked();
     let after = daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::OpenPairing)).count();
     assert_eq!(after, before + 1, "no new code asked for");
@@ -81,7 +77,7 @@ fn the_pairing_dialog_ignores_the_closing_of_another_code(cx: &mut TestAppContex
     assert!(has(cx, settings, "pair-qr"));
     let before = daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::OpenPairing)).count();
     let events = daemon.0.events.borrow().clone().unwrap();
-    events.send(LinkEvent::Update(Update::PairingClosed { id: 6, reason: molf_proto::PairingClosedReason::Expired }));
+    events.send(DriverEvent::Update(Update::PairingClosed { id: 6, reason: molf_proto::PairingClosedReason::Expired }));
     cx.run_until_parked();
     assert!(has(cx, settings, "pair-qr"), "the code on screen was taken for the replaced one");
     let after = daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::OpenPairing)).count();
@@ -122,12 +118,12 @@ fn the_paired_phones_are_on_the_devices_page(cx: &mut TestAppContext) {
 }
 
 /// D220: the networks are named and ticked; a tick is an entry of
-/// `net.listen` on the computer's port, Tailscale listed first.
+/// `net.listen` on the host's port, Tailscale listed first.
 #[gpui_kit::test]
 fn a_network_is_ticked_into_net_listen(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     let window = start_with(cx, 1, daemon.clone());
-    let settings = open_settings(cx, window, "nav-computer-0");
+    let settings = open_settings(cx, window, "nav-host-0");
     press(cx, settings, "nav-devices");
     assert!(has(cx, settings, "network-1") && !has(cx, settings, "network-2"), "lo is not a network to offer");
     // Tailscale is ticked by the defaults; the local network joins it.

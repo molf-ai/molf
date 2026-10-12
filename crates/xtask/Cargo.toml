@@ -14,3 +14,6 @@ publish.workspace = true
 molf-client = { path = "../molf-client" }
 molf-proto = { path = "../molf-proto" }
 molf-platform = { path = "../molf-platform" }
+
+[lints]
+workspace = true

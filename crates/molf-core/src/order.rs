@@ -1,7 +1,7 @@
 //! A client's own order of sessions (D210): the window keeps one in
 //! `windows.json`, the phone one in its store. One list shows the sessions
-//! of several computers, and no daemon sees the others' sessions, so where a
-//! row of one computer stands among another's rows can only be the client's.
+//! of several hosts, and no daemon sees the others' sessions, so where a
+//! row of one host stands among another's rows can only be the client's.
 //!
 //! The daemons keep what is a property of the session itself — pinned or
 //! not — and list their sessions in creation order; every other rule of
@@ -62,7 +62,7 @@ impl<K: Clone + Eq + Hash> Order<K> {
     pub fn place(&mut self, arranged: &[K], key: K, index: usize) {
         let mut shown: Vec<K> = arranged.iter().filter(|k| **k != key).cloned().collect();
         shown.insert(index.min(shown.len()), key);
-        // Placed sessions not shown now — another computer's, away for the
+        // Placed sessions not shown now — another host's, away for the
         // moment — keep their places among the shown ones they followed.
         let shown_set: std::collections::HashSet<&K> = shown.iter().collect();
         let mut keys = Vec::with_capacity(self.keys.len().max(shown.len()));
@@ -97,7 +97,7 @@ impl<K: Clone + Eq + Hash> Order<K> {
         self.place(&shown, key, line);
     }
 
-    /// Forgets sessions that are gone for good: their computer said so.
+    /// Forgets sessions that are gone for good: their host said so.
     pub fn retain(&mut self, keep: impl Fn(&K) -> bool) {
         self.keys.retain(keep);
     }
@@ -133,7 +133,7 @@ mod tests {
         assert_eq!(arranged(&order, &sessions), vec![3, 2, 4, 1], "past the end is the end");
     }
 
-    /// Sessions of a computer away for the moment are not shown; moving the
+    /// Sessions of a host away for the moment are not shown; moving the
     /// others around keeps their places for when it is back.
     #[test]
     fn the_absent_keep_their_place_among_the_shown() {

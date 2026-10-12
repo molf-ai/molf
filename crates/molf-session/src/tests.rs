@@ -8,6 +8,7 @@
 use super::*;
 use std::path::Path;
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -37,7 +38,7 @@ impl Probe {
         let listener: Listener = Arc::new(move |_, event| {
             let _ = tx.send(event);
         });
-        let session = Session::spawn(SessionId(1), launch, listener).expect("spawn");
+        let session = Session::spawn(PtyId(1), launch, listener).expect("spawn");
         Self { session, events, seen: Vec::new() }
     }
 
@@ -149,12 +150,12 @@ mod events {
         let silent: Listener = Arc::new(|_, _| panic!("a session that never started has no events"));
         let mut missing = launch("");
         missing.program = "/nonexistent/molf-test-program".to_string();
-        let error = Session::spawn(SessionId(1), missing, silent.clone()).err().expect("no program, no session");
+        let error = Session::spawn(PtyId(1), missing, silent.clone()).err().expect("no program, no session");
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
 
         let mut nowhere = launch("");
         nowhere.cwd = PathBuf::from("/nonexistent/molf-test-folder");
-        assert!(Session::spawn(SessionId(1), nowhere, silent).is_err(), "a folder that cannot be entered");
+        assert!(Session::spawn(PtyId(1), nowhere, silent).is_err(), "a folder that cannot be entered");
     }
 
     /// The daemon ignores SIGPIPE, as every Rust program does; a program
@@ -251,7 +252,7 @@ mod events {
         let here = |raw: &str| decode_pwd(raw.as_bytes()).and_then(Location::here);
         assert_eq!(here("file:///tmp"), Some(PathBuf::from("/tmp")));
         assert_eq!(here("file://localhost/tmp"), Some(PathBuf::from("/tmp")));
-        assert_eq!(here(&format!("file://{}/tmp", molf_platform::host::name())), Some(PathBuf::from("/tmp")));
+        assert_eq!(here(&format!("file://{}/tmp", molf_platform::system::hostname())), Some(PathBuf::from("/tmp")));
         assert_eq!(here("/tmp"), Some(PathBuf::from("/tmp")), "a bare path names no machine");
         assert_eq!(here("file://surely-not-this-machine.example/tmp"), None);
         assert_eq!(here("kitty-shell-cwd://surely-not-this-machine.example/tmp"), None);
@@ -760,4 +761,14 @@ mod colours {
         assert_ne!((before.fg, before.bg), (fg, bg));
         assert_eq!((after.fg, after.bg), (fg, bg));
     }
+}
+
+/// Plain text of a frame, for the assertions here.
+fn frame_text(frame: &Frame) -> String {
+    frame
+        .rows
+        .iter()
+        .map(|row| row.iter().map(|span| span.text.as_str()).collect::<String>().trim_end().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
 }

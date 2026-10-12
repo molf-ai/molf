@@ -251,7 +251,20 @@
           </plist>
         '';
 
-        molf = craneLib.buildPackage (commonArgs // {
+        # macOS: cargo unifies the features of every package of one
+        # invocation (D259), so `-p molf -p molf-server` together would give
+        # the window the daemon's HTTP client and TLS (`molf-voice/service`).
+        # Two invocations into one build log, which the install reads as
+        # crane's own one would be.
+        darwinBuild = lib.optionalAttrs isDarwin {
+          buildPhaseCargoCommand = ''
+            cargoBuildLog=$(mktemp cargoBuildLogXXXX.json)
+            cargoWithProfile build --locked --message-format json-render-diagnostics -p molf >"$cargoBuildLog"
+            cargoWithProfile build --locked --message-format json-render-diagnostics -p molf-server >>"$cargoBuildLog"
+          '';
+        };
+
+        molf = craneLib.buildPackage (commonArgs // darwinBuild // {
           inherit cargoArtifacts;
           nativeBuildInputs = commonArgs.nativeBuildInputs
             ++ lib.optionals isLinux [ pkgs.imagemagick ];

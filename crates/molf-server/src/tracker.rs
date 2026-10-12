@@ -187,7 +187,9 @@ mod tests {
     use molf_client::ScreenReplica;
     use molf_proto::{Cells, Span};
 
-    use super::{testing::screen, *};
+    use molf_client::screen::testing::screen;
+
+    use super::*;
 
     fn delta(tracker: &mut ScreenTracker, lines: &[&str]) -> Option<ScreenDelta> {
         tracker.delta(SessionId(1), 1, &Arc::new(screen(lines)))
@@ -307,7 +309,7 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_delta_of_a_scrolling_screen() {
-        use super::testing::line;
+        use molf_client::screen::testing::line;
         let rows = 40;
         let wide = |n: usize| -> Line {
             (0..12).map(|w| Span { text: format!("w{n:05}x{w:03} "), fg: Some(w as u32), ..Span::default() }).collect()
@@ -357,32 +359,6 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod testing {
-    use std::sync::Arc;
-
-    use molf_proto::{Cell, Cursor, Line, Screen, Span};
-
-    pub fn line(text: &str) -> Line {
-        Arc::from(vec![Span::plain(text)])
-    }
-
-    pub fn screen(lines: &[&str]) -> Screen {
-        Screen {
-            rows: lines.iter().map(|l| line(l)).collect(),
-            cols: 80,
-            cursor: Cursor::Shown { at: Cell::default(), shape: None, blink: false },
-            fg: 0xc0c0c0,
-            bg: 0x000000,
-            scrollback: Default::default(),
-            history_revision: 0,
-            mouse: false,
-            above: Vec::new(),
-            below: Vec::new(),
-        }
-    }
-}
-
 /// The tracker's diffs applied by a client's replica: the two ends of the
 /// screen's wire, tested together here because the daemon is where both
 /// are at hand.
@@ -393,10 +369,9 @@ mod round_trip {
     use molf_client::{Gap, ScreenReplica};
     use molf_proto::{Around, Encoding, Screen, Scrollbar, ServerMessage, SessionId, Span, Update};
 
-    use super::{
-        ScreenTracker,
-        testing::{line, screen},
-    };
+    use molf_client::screen::testing::{line, screen};
+
+    use super::ScreenTracker;
 
     fn at(lines: &[String], offset: u64) -> Arc<Screen> {
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();

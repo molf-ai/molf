@@ -1,9 +1,10 @@
 //! The window role (A3): windows, layout, terminal copies, focus, themes — and
 //! no pty, no engine.
 
-pub(crate) mod computer;
+pub(crate) mod assets;
 mod control;
-mod folders;
+mod fonts;
+pub(crate) mod host;
 mod look;
 mod notify;
 mod pairing;
@@ -17,6 +18,7 @@ mod shell;
 mod switcher;
 mod table;
 mod terminal;
+mod themes;
 pub(crate) mod voice;
 mod window;
 
@@ -29,10 +31,10 @@ use gpui_kit::App;
 use molf_platform::{Dirs, Platform};
 use molf_settings::{GuiSettings, Store};
 
-use crate::{fonts, i18n, themes};
+use crate::i18n;
 
 pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
-    gpui_kit::application().with_assets(crate::assets::Assets).run(move |cx: &mut App| {
+    gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         // Before any window: a font that is always there costs nothing to
         // resolve, and a font that is missing costs a great deal (D2).
         fonts::register(cx);
@@ -63,39 +65,4 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
         cx.activate(true);
     });
     0
-}
-
-/// "Disconnect a computer…": another computer out of the window (D211).
-pub(crate) fn picker_remove_computer(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
-    let choices = {
-        let shell = shell::shell(cx);
-        let shell = shell.read(cx);
-        let sessions = shell.sessions();
-        shell
-            .computers()
-            .into_iter()
-            .filter(|c| *c != table::HERE)
-            .map(|c| picker::Choice {
-                label: shell.computer_name(c),
-                detail: Some(if shell.connected_to(c) {
-                    let count = sessions.iter().filter(|(k, _)| k.computer == c).count();
-                    crate::t!("computer-sessions-count", count = count)
-                } else {
-                    shell.status(c).word
-                }),
-                value: c.to_string(),
-            })
-            .collect()
-    };
-    picker::open(
-        choices,
-        crate::t!("computer-disconnect-placeholder"),
-        crate::t!("computer-disconnect-none"),
-        |value, cx| {
-            let Ok(computer) = value.parse() else { return };
-            shell::later(cx, move |shell, cx| shell.remove_computer(computer, cx))
-        },
-        window,
-        cx,
-    );
 }

@@ -4,12 +4,14 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import molf.core.Storage
+import molf.core.StorageException
 
 /// The core's blob — the phone's key and its hosts — in a file of the
 /// app, wrapped by an AES key that lives in the Android Keystore and never
@@ -23,9 +25,16 @@ class KeystoreStorage(context: Context) : Storage {
         if (!file.exists()) return null
         val bytes = file.readBytes()
         if (bytes.size <= IV_BYTES) return null
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
-        return cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES)
+        // A key that no longer opens the file — gone with a cleared
+        // lock screen, or a file from another install — is the core's to
+        // decide about, as an unreadable store, not a crash at launch.
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
+            cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES)
+        } catch (e: GeneralSecurityException) {
+            throw StorageException.Unreadable(e.toString())
+        }
     }
 
     override fun save(bytes: ByteArray) {

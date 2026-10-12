@@ -35,13 +35,15 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import molf.app.R
 import molf.core.HostInfo
-import molf.core.HostState
+import molf.core.RunsOn
 
 /// The phone's settings (D214): what the phone itself decides. For now one
-/// thing — which computer turns its dictation into text — kept out of the
-/// computers' menus, where a choice of the phone's has no place.
+/// thing — which host turns its dictation into text — kept out of the
+/// hosts' menus, where a choice of the phone's has no place. The row is
+/// there only while there is something to choose (D255): `runsOn` is the
+/// core's answer, null without a choice.
 @Composable
-fun SettingsScreen(hosts: List<HostInfo>, onBack: () -> Unit, onVoiceHost: (String?) -> Unit) {
+fun SettingsScreen(hosts: List<HostInfo>, runsOn: RunsOn?, onBack: () -> Unit, onVoiceHost: (String?) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().testTag("settings")) {
         TopBar {
@@ -57,40 +59,45 @@ fun SettingsScreen(hosts: List<HostInfo>, onBack: () -> Unit, onVoiceHost: (Stri
             color = Ayu.accent,
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp),
         )
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .clickable { choosing = true }
-                .padding(horizontal = 20.dp, vertical = 10.dp)
-                .testTag("runs-on"),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(stringResource(R.string.runs_on), style = MaterialTheme.typography.bodyLarge)
-            Text(runsOnNow(hosts), style = MaterialTheme.typography.bodySmall, color = Ayu.muted)
+        if (runsOn == null) {
+            // Nothing to choose: say when there will be, rather than an
+            // empty page.
+            Text(
+                stringResource(R.string.runs_on_none),
+                style = MaterialTheme.typography.bodySmall,
+                color = Ayu.muted,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp).testTag("runs-on-none"),
+            )
+        } else {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .clickable { choosing = true }
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .testTag("runs-on"),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(stringResource(R.string.runs_on), style = MaterialTheme.typography.bodyLarge)
+                Text(runsOnNow(runsOn), style = MaterialTheme.typography.bodySmall, color = Ayu.muted)
+            }
         }
     }
-    if (choosing) RunsOnDialog(hosts, onPick = { choosing = false; onVoiceHost(it) }, onDismiss = { choosing = false })
-}
-
-/// A computer that can turn speech into text now: on the line, voice on.
-private fun hears(host: HostInfo) = host.voice && host.state == HostState.CONNECTED
-
-/// What the choice means now, in words.
-@Composable
-private fun runsOnNow(hosts: List<HostInfo>): String {
-    val chosen = hosts.firstOrNull { it.voiceHost }
-    return when {
-        chosen == null -> stringResource(R.string.runs_on_automatic_now)
-        hears(chosen) -> stringResource(R.string.runs_on_there, chosen.name)
-        // The window's two sentences (D214): out of reach, or on the line
-        // with dictation off there.
-        chosen.state != HostState.CONNECTED -> stringResource(R.string.runs_on_away, chosen.name)
-        else -> stringResource(R.string.runs_on_off, chosen.name)
+    if (choosing && runsOn != null) {
+        RunsOnDialog(hosts, onPick = { choosing = false; onVoiceHost(it) }, onDismiss = { choosing = false })
     }
 }
 
-/// Automatic or a computer, as Android's own single-choice dialogs are.
+/// What the choice means now, in words: which one is the core's (D255).
+@Composable
+private fun runsOnNow(runsOn: RunsOn): String = when (runsOn) {
+    is RunsOn.Automatic -> stringResource(R.string.runs_on_automatic_now)
+    is RunsOn.There -> stringResource(R.string.runs_on_there, runsOn.name)
+    is RunsOn.Away -> stringResource(R.string.runs_on_away, runsOn.name)
+    is RunsOn.Off -> stringResource(R.string.runs_on_off, runsOn.name)
+}
+
+/// Automatic or a host, as Android's own single-choice dialogs are.
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun RunsOnDialog(hosts: List<HostInfo>, onPick: (String?) -> Unit, onDismiss: () -> Unit) {
@@ -104,7 +111,7 @@ private fun RunsOnDialog(hosts: List<HostInfo>, onPick: (String?) -> Unit, onDis
             Column {
                 Choice(stringResource(R.string.runs_on_automatic), chosen == null, "runs-on-automatic") { onPick(null) }
                 hosts.forEach { host ->
-                    val label = if (hears(host)) host.name else stringResource(R.string.runs_on_choice_away, host.name)
+                    val label = if (host.hears) host.name else stringResource(R.string.runs_on_choice_away, host.name)
                     Choice(label, chosen == host.id, "runs-on-host") { onPick(host.id) }
                 }
             }

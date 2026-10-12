@@ -39,8 +39,13 @@ impl Drop for Home {
 /// The daemon started the way a terminal starts it, with a terminal's
 /// leftovers; `sh` is the person's shell, so its profile is `~/.profile`.
 fn start(home: &Home) {
+    start_timed(home, molf_server::Timing::default());
+}
+
+fn start_timed(home: &Home, timing: molf_server::Timing) {
     let status = Command::new(SERVER)
         .arg("daemon")
+        .env(molf_server::timing::ENV, timing.to_env())
         .args(&home.flags)
         .env("HOME", home.temp.path())
         .env("SHELL", "/bin/sh")
@@ -100,13 +105,16 @@ fn a_session_has_the_profiles_environment_and_not_the_terminals() {
 }
 
 /// Interactive, the profile waits for ever; the daemon gives up on it after
-/// ten seconds, asks again without `-i`, and serves.
+/// its wait — ten seconds for a person, two here — asks again without `-i`,
+/// and serves.
 #[test]
 fn a_profile_that_hangs_does_not_hold_the_daemon() {
     let home = home("case $- in *i*) sleep 60 ;; esac\nexport FROM_THE_PROFILE=second\n");
+    let wait = Duration::from_secs(2);
     let started = Instant::now();
-    start(&home);
+    start_timed(&home, molf_server::Timing { login_shell: wait, ..Default::default() });
     let env = session_env(&home);
     assert!(env.contains("FROM_THE_PROFILE=second\n"), "{env}");
-    assert!(started.elapsed() < Duration::from_secs(25), "took {:?}", started.elapsed());
+    assert!(started.elapsed() >= wait, "the interactive shell was not waited for: {:?}", started.elapsed());
+    assert!(started.elapsed() < wait * 5, "took {:?}", started.elapsed());
 }

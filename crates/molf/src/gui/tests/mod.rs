@@ -4,10 +4,10 @@
 //! the files beside it, one per subsystem.
 
 mod attention;
-mod computers;
 mod fake_daemon;
+mod hosts;
 mod layout;
-mod line;
+mod link;
 mod list;
 mod pairing;
 mod settings;
@@ -21,7 +21,7 @@ use molf_layout::{Node, Place, SessionId};
 use molf_proto::{Call, CallResult, SessionInfo, Update};
 
 use super::{
-    computer::link::{Backend, Events, LinkEvent},
+    host::driver::{Backend, DriverEvent, Events},
     shell::{self, Shell},
 };
 use fake_daemon::Daemon;
@@ -34,7 +34,7 @@ struct TestDirs {
 
 impl gpui_kit::Global for TestDirs {}
 
-/// The stand-ins of the other computers `computers` names, by name, made
+/// The stand-ins of the other hosts `hosts` names, by name, made
 /// as the window asks for their lines.
 #[derive(Clone, Default)]
 struct Others(Rc<RefCell<std::collections::HashMap<String, Daemon>>>);
@@ -43,7 +43,7 @@ impl gpui_kit::Global for Others {}
 
 impl Others {
     fn get(cx: &mut TestAppContext, name: &str) -> Daemon {
-        cx.update(|cx| cx.global::<Others>().0.borrow().get(name).cloned().expect("a line to that computer"))
+        cx.update(|cx| cx.global::<Others>().0.borrow().get(name).cloned().expect("a link to that host"))
     }
 }
 
@@ -61,7 +61,7 @@ fn start_with(cx: &mut TestAppContext, sessions: u64, daemon: Daemon) -> AnyWind
         shell::shell(cx).update(cx, |shell, cx| {
             let window = shell.model().windows()[0].id;
             for _ in 1..sessions {
-                shell.spawn_at(super::table::HERE, PathBuf::from("/"), Place::Window(window), cx);
+                shell.spawn_at(super::table::LOCAL, PathBuf::from("/"), Place::Window(window), cx);
             }
         })
     });
@@ -108,7 +108,11 @@ fn launch_full(
     cx.update(|cx| {
         cx.set_global(TestDirs { _dir: temp });
         gpui_kit::init(cx);
-        crate::themes::init(cx);
+        // Animations run on the clock of the real world, not the test's
+        // (TS2): a dialog still sliding in takes a click where it was a frame
+        // ago. Reduced motion lands them on their last frame at once.
+        cx.set_reduce_motion(true);
+        crate::gui::themes::init(cx);
         molf_keymap::install(cx, &molf_keymap::load(molf_platform::Platform::Linux, None));
         let others = Others::default();
         cx.set_global(others.clone());
@@ -116,13 +120,13 @@ fn launch_full(
             let daemon = Daemon::default();
             // A host named "bad-…" is a typo nobody answers to.
             if name.starts_with("bad-") {
-                *daemon.0.unreachable.borrow_mut() = Some(super::computer::link::Failure::Said(format!(
+                *daemon.0.unreachable.borrow_mut() = Some(super::host::driver::Failure::Said(format!(
                     "ssh: Could not resolve hostname {name}: Name or service not known"
                 )));
             }
             // A host named "mute-…" never says a word back.
             if name.starts_with("mute-") {
-                *daemon.0.unreachable.borrow_mut() = Some(super::computer::link::Failure::NoAnswer);
+                *daemon.0.unreachable.borrow_mut() = Some(super::host::driver::Failure::NoAnswer);
             }
             // A host named "bare-…" lets molf in and has no molf.
             daemon.0.bare.set(name.starts_with("bare-"));
@@ -150,7 +154,7 @@ fn change(cx: &mut TestAppContext, session: u64, edit: impl FnOnce(&mut SessionI
         shell::shell(cx).update(cx, |shell, cx| {
             let mut info = shell.session(SessionId::new(0, session)).expect("the session exists").clone();
             edit(&mut info);
-            shell.on_update(super::table::HERE, Update::SessionChanged { session: info }, cx);
+            shell.on_update(super::table::LOCAL, Update::SessionChanged { session: info }, cx);
         })
     });
     cx.run_until_parked();
@@ -263,13 +267,13 @@ fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: &'st
     settings
 }
 
-/// Another computer whose daemon says it runs on "devbox", in a window
+/// Another host whose daemon says it runs on "devbox", in a window
 /// started against this machine's stand-in; its number and the window.
-fn with_devbox(cx: &mut TestAppContext) -> (super::table::Computer, AnyWindowHandle) {
-    launch_with_settings(cx, Daemon::default(), Some(r#"{ "computers": ["devbox"] }"#));
+fn with_devbox(cx: &mut TestAppContext) -> (super::table::HostId, AnyWindowHandle) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"] }"#));
     let devbox = Others::get(cx, "devbox");
-    *devbox.0.machine.borrow_mut() = Some(super::computer::link::unknown("devbox"));
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_computer(1, false, cx)));
+    *devbox.0.machine.borrow_mut() = Some(super::host::driver::unknown("devbox"));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_host(1, false, cx)));
     cx.run_until_parked();
     (1, cx.windows()[0])
 }

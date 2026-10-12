@@ -22,12 +22,6 @@ use crate::{cwd::ProcReading, entry::Entry, registry::Removed};
 /// that `cd`s through five folders must not repaint the list five times (T14).
 const CWD_SETTLE: Duration = Duration::from_millis(500);
 
-/// How often the folder of a shell without integration is read from the
-/// kernel (T14). Two equal readings are needed, so the list may lag a `cd` by
-/// up to twice this — which is why integration is the default and this is the
-/// fallback.
-const PROC_POLL: Duration = Duration::from_secs(2);
-
 impl Hub {
     pub(super) fn on_session_event(self: &Arc<Self>, entry: &Arc<Entry>, incarnation: u32, event: Event) {
         let id = entry.id;
@@ -141,7 +135,7 @@ impl Hub {
             return;
         }
         let hub = Arc::downgrade(self);
-        self.clock.after(PROC_POLL, move || {
+        self.clock.after(self.timing.proc_poll, move || {
             let Some(hub) = hub.upgrade() else { return };
             hub.proc_poll_armed.store(false, Ordering::Release);
             if hub.poll_proc() {

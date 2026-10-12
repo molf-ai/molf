@@ -25,7 +25,7 @@ object Ayu {
     val lifted = Color(0xFF1F2430)
     /// The dashed edge of an empty section while a row is carried.
     val zone = Color(0xFF3A4150)
-    /// The circle behind the current computer's picture.
+    /// The circle behind the current host's picture.
     val badge = Color(0xFF232B3A)
     val keyBorder = Color(0xFF2C323D)
     val text = Color(0xFFE6E1CF)

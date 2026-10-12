@@ -3,6 +3,7 @@
 
 use molf_client::View;
 use molf_proto::{AgentState, CursorShape, ExtraKey, SessionInfo};
+use serde::{Deserialize, Serialize};
 
 use crate::showing::Showing;
 
@@ -105,25 +106,86 @@ pub struct ExtraKeyRow {
     pub keys: Vec<ExtraKeyInfo>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
-pub enum HostState {
-    #[default]
-    Offline,
-    Connecting,
+/// Whether to wait or to act (D254, D260): `molf_core::status::Kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum HostKind {
     Connected,
+    NotConnected,
+    ActionNeeded,
+}
+
+/// Why, of the reasons the phone's line can have. The core's others are the
+/// window's (`ssh`, a server put there, a seat at this machine's daemon)
+/// and never come to the phone; they are said as out of reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum HostReason {
+    Connected,
+    /// A try is under way.
+    Connecting,
+    /// Out of reach between tries, or let go in the background.
+    Away,
     /// The daemon answered and would not let this phone in: it is no
     /// longer paired there (D250). Not tried again until Pair again.
     NotPaired,
 }
 
-/// One row of the Computers screen.
+/// The one thing to do, of what the phone can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum HostAction {
+    TryAgain,
+    PairAgain,
+}
+
+/// How a host stands, as the core decides it (`molf_core::status`):
+/// the interface only words and draws it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct HostStatus {
+    pub kind: HostKind,
+    pub reason: HostReason,
+    pub action: Option<HostAction>,
+}
+
+impl HostStatus {
+    /// A host with no link yet: out of reach, and a tap tries now.
+    pub const NO_LINK: Self =
+        Self { kind: HostKind::NotConnected, reason: HostReason::Away, action: Some(HostAction::TryAgain) };
+}
+
+impl From<molf_core::status::Standing> for HostStatus {
+    fn from(standing: molf_core::status::Standing) -> Self {
+        use molf_core::status::{Action, Kind, Reason};
+        let kind = match standing.kind {
+            Kind::Connected => HostKind::Connected,
+            Kind::NotConnected => HostKind::NotConnected,
+            Kind::ActionNeeded => HostKind::ActionNeeded,
+        };
+        let reason = match standing.reason {
+            Reason::Connected => HostReason::Connected,
+            // The phone says every try as it makes it, the retries of a
+            // host out of reach too (its words since MB7).
+            Reason::Connecting | Reason::Retrying => HostReason::Connecting,
+            Reason::NotLetIn => HostReason::NotPaired,
+            _ => HostReason::Away,
+        };
+        // Starting a daemon and replacing one are the window's: done over
+        // `ssh`, which the phone has not.
+        let action = standing.action.and_then(|action| match action {
+            Action::Retry => Some(HostAction::TryAgain),
+            Action::Pair => Some(HostAction::PairAgain),
+            Action::Start | Action::Restart => None,
+        });
+        Self { kind, reason, action }
+    }
+}
+
+/// One row of the Hosts screen.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct HostInfo {
     /// The fingerprint, 64 hex digits: the id everywhere.
     pub id: String,
     pub name: String,
     pub addrs: Vec<String>,
-    pub state: HostState,
+    pub status: HostStatus,
     pub sessions: u32,
     /// Sessions whose agent waits for an answer and has not been seen.
     pub waiting: u32,
@@ -131,6 +193,24 @@ pub struct HostInfo {
     pub voice: bool,
     /// Chosen under Runs on in the phone's settings (D214).
     pub voice_host: bool,
+    /// A dictation could be heard there now: voice on, and on the line
+    /// (`molf_core::provider::Candidate::serves`).
+    pub hears: bool,
+}
+
+/// The line under Runs on (D214, D255): what the choice means now, as the
+/// core decides it (`molf_core::provider::Choice`); the interface only
+/// words it. A host by the name it shows.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum RunsOn {
+    /// Nothing chosen: the session's host, or the first that hears.
+    Automatic,
+    /// Chosen, and it hears.
+    There { name: String },
+    /// Chosen, and molf cannot reach it now.
+    Away { name: String },
+    /// Chosen, on the line, with dictation off there.
+    Off { name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -159,6 +239,176 @@ pub struct SessionRow {
     pub pinned: bool,
     pub running: bool,
     pub agent: Option<AgentRow>,
+}
+
+/// A session as the phone names it (D210): its host's fingerprint and
+/// that host's id — the key of the phone's order and lists. Its own
+/// type, not `molf_layout::SessionId`, whose host is a number the
+/// window gives out; and not the wire's, which names no host.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(from = "(String, u64)", into = "(String, u64)")]
+pub struct SessionId {
+    pub host: String,
+    pub id: u64,
+}
+
+impl SessionId {
+    pub fn new(host: impl Into<String>, id: u64) -> Self {
+        SessionId { host: host.into(), id }
+    }
+}
+
+// Kept in the blob as the pair it was before it had a name: an order that
+// does not read would take the identity down with it (`Stored::load`).
+impl From<(String, u64)> for SessionId {
+    fn from((host, id): (String, u64)) -> Self {
+        SessionId { host, id }
+    }
+}
+
+impl From<SessionId> for (String, u64) {
+    fn from(key: SessionId) -> Self {
+        (key.host, key.id)
+    }
+}
+
+impl molf_core::sessions::Key for SessionId {
+    type HostId = String;
+    fn new(host: String, id: molf_proto::SessionId) -> Self {
+        SessionId { host, id: id.0 }
+    }
+    fn host(&self) -> String {
+        self.host.clone()
+    }
+    fn id(&self) -> molf_proto::SessionId {
+        molf_proto::SessionId(self.id)
+    }
+}
+
+/// What home shows (D149, spec/remote.md RM16): one host's sessions,
+/// or every host's, a section each.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum Current {
+    /// Every host: only while there are two or more.
+    All,
+    /// One host, by its fingerprint.
+    Host { id: String },
+}
+
+impl Current {
+    /// The host home shows (D149): the one asked for, else the one
+    /// kept, else the first — each only while it still stands: a host
+    /// still paired, "all" while there are two or more to put together.
+    /// `None` only while nothing is paired.
+    pub fn resolve(wanted: Option<Current>, kept: Option<Current>, hosts: &[String]) -> Option<Current> {
+        let stands = |c: &Current| c.stands(hosts);
+        wanted
+            .filter(stands)
+            .or_else(|| kept.filter(stands))
+            .or_else(|| hosts.first().map(|id| Current::Host { id: id.clone() }))
+    }
+
+    /// Whether it can be shown among `hosts`: a host still paired,
+    /// "all" while there are two or more to put together. The sheet offers
+    /// "All hosts" by the same rule.
+    pub fn stands(&self, hosts: &[String]) -> bool {
+        match self {
+            Current::All => hosts.len() > 1,
+            Current::Host { id } => hosts.contains(id),
+        }
+    }
+}
+
+/// What Stop does to a session (S2): `molf_core`'s answer, as Kotlin sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Stop {
+    /// An agent ends with it: the person is asked first, and a yes ends
+    /// this incarnation — not a shell that replaced it meanwhile.
+    Ask { incarnation: u32 },
+    /// It ends at once.
+    Kill { incarnation: u32 },
+}
+
+impl From<molf_core::sessions::Stop> for Stop {
+    fn from(stop: molf_core::sessions::Stop) -> Self {
+        match stop {
+            molf_core::sessions::Stop::Ask { incarnation } => Stop::Ask { incarnation },
+            molf_core::sessions::Stop::Kill { incarnation } => Stop::Kill { incarnation },
+        }
+    }
+}
+
+/// A row as the list shows it while one is carried: its section as it was
+/// when the carried row was picked up (S3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ShownRow {
+    pub id: u64,
+    pub pinned: bool,
+}
+
+/// What a carried row is over, as the gesture reads it: the geometry is
+/// the interface's, the place `carry`'s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Over {
+    /// Another row: before it, or after it with `after`.
+    Row { id: u64, after: bool },
+    /// The Pinned heading or its empty slot.
+    Top,
+    /// The line between the sections, the carried row below it or above.
+    Line { below: bool },
+}
+
+/// Where a carried row stands: its index among the rows with it taken
+/// out, and its section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct Slot {
+    pub index: u32,
+    pub pinned: bool,
+}
+
+/// Something that did not happen, for the person to hear (D91): what was
+/// refused, not the wire's code — the same refusal reads differently for a
+/// rename and for a keystroke. The interface finds the words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Notice {
+    /// The terminal did not take what was typed or pasted.
+    InputRejected,
+    /// The session is gone: whatever was asked of it.
+    NoSuchSession,
+    /// The rows moved before the selection was read: nothing was copied
+    /// rather than other text (T5).
+    SelectionMoved,
+    /// The selection could not be read.
+    CopyFailed,
+    /// The daemon did not rename the session.
+    RenameRefused,
+    /// The daemon did not take the pin.
+    PinRefused,
+    /// A new session did not start.
+    SpawnFailed,
+    /// A dictation: nothing was recognised.
+    VoiceNothingHeard,
+    /// A dictation: its terminal is gone; the text is the interface's to
+    /// keep.
+    VoiceTerminalGone,
+    /// A dictation: the host has no key for the speech service.
+    VoiceNoApiKey,
+    /// A dictation: voice input is off on the host.
+    VoiceDisabled,
+    /// A dictation: longer than one request carries.
+    VoiceTooLong,
+    /// A dictation: the speech service refused it.
+    VoiceRefused,
+    /// A dictation: it could not be sent, or no answer came.
+    VoiceFailed,
+}
+
+impl Notice {
+    /// A refusal of `error` to something the person did: a session that
+    /// is gone says so whatever was asked of it; anything else is `what`.
+    pub fn refused(error: &molf_proto::CallError, what: Notice) -> Notice {
+        if error.code == molf_proto::ErrorCode::NoSuchSession { Notice::NoSuchSession } else { what }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
@@ -234,6 +484,32 @@ impl KeyRole {
 impl From<&ExtraKey> for ExtraKeyInfo {
     fn from(key: &ExtraKey) -> Self {
         ExtraKeyInfo { key: key.key.clone(), popup: key.popup.clone(), role: KeyRole::of(&key.key) }
+    }
+}
+
+impl ExtraKeyRow {
+    /// The rows as a daemon sends them.
+    pub fn rows(rows: &[Vec<ExtraKey>]) -> Vec<ExtraKeyRow> {
+        rows.iter().map(|row| ExtraKeyRow { keys: row.iter().map(ExtraKeyInfo::from).collect() }).collect()
+    }
+
+    /// The rows of daemon.jsonc's defaults (MB6): a host that has not
+    /// sent its own shows these, as a daemon left at its defaults would.
+    pub fn defaults() -> Vec<ExtraKeyRow> {
+        molf_settings::daemon::Mobile::defaults()
+            .extra_keys
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|key| ExtraKeyInfo {
+                        key: key.key().to_string(),
+                        popup: key.popup().map(str::to_string),
+                        role: KeyRole::of(key.key()),
+                    })
+                    .collect()
+            })
+            .map(|keys| ExtraKeyRow { keys })
+            .collect()
     }
 }
 
@@ -331,6 +607,15 @@ impl ScreenSnapshot {
 mod tests {
     use super::*;
 
+    /// A session's name is kept as the pair it was kept as before it had
+    /// one: the order of an earlier blob reads back.
+    #[test]
+    fn a_session_id_is_kept_as_a_pair() {
+        let key = SessionId::new("ab", 3);
+        assert_eq!(serde_json::to_value(&key).unwrap(), serde_json::json!(["ab", 3]));
+        assert_eq!(serde_json::from_value::<SessionId>(serde_json::json!(["ab", 3])).unwrap(), key);
+    }
+
     #[test]
     fn a_name_of_the_rows_is_a_key_a_text_or_a_modifier() {
         assert_eq!(engine_key("ESC").as_deref(), Some("escape"));
@@ -342,5 +627,54 @@ mod tests {
         assert_eq!(KeyRole::of("ctrl"), KeyRole::Ctrl);
         assert_eq!(KeyRole::of("UP"), KeyRole::Engine);
         assert_eq!(KeyRole::of("-"), KeyRole::Text);
+    }
+
+    /// MB6: before a daemon's rows, daemon.jsonc's, with their roles.
+    #[test]
+    fn the_default_rows_are_the_daemons_defaults() {
+        let rows = ExtraKeyRow::defaults();
+        assert_eq!(rows.len(), 2);
+        let first = &rows[0].keys;
+        assert_eq!((first[0].key.as_str(), first[0].role), ("ESC", KeyRole::Engine));
+        assert_eq!((first[2].key.as_str(), first[2].popup.as_deref(), first[2].role), ("-", Some("|"), KeyRole::Text));
+        assert_eq!(rows[1].keys[1].role, KeyRole::Ctrl);
+    }
+
+    /// D149: the host home shows — asked, else kept, else the first;
+    /// "all" only while there are two or more.
+    #[test]
+    fn the_current_host_falls_back_to_one_that_stands() {
+        let host = |id: &str| Current::Host { id: id.into() };
+        let two = ["a".to_string(), "b".to_string()];
+        assert_eq!(Current::resolve(Some(host("b")), Some(host("a")), &two), Some(host("b")), "asked");
+        assert_eq!(Current::resolve(Some(host("x")), Some(host("b")), &two), Some(host("b")), "asked is gone: kept");
+        assert_eq!(Current::resolve(None, Some(host("x")), &two), Some(host("a")), "kept is gone: the first");
+        assert_eq!(Current::resolve(Some(Current::All), None, &two), Some(Current::All));
+        let one = ["a".to_string()];
+        assert_eq!(Current::resolve(Some(Current::All), Some(Current::All), &one), Some(host("a")), "all of one");
+        assert_eq!(Current::resolve(Some(host("a")), None, &[]), None, "nothing paired");
+    }
+
+    /// The phone takes the core's kind and action as they are; of the
+    /// reasons it words only its own, and of the actions only what it can
+    /// do.
+    #[test]
+    fn the_phone_draws_the_cores_status() {
+        use molf_core::status::{Action, Kind, Level, Reason, Standing};
+        let standing =
+            |kind, reason, action| Standing { kind, reason, level: Level::Info, action, bar: false, foot: false };
+        let status = HostStatus::from(standing(Kind::NotConnected, Reason::Retrying, Some(Action::Retry)));
+        assert_eq!(
+            status,
+            HostStatus {
+                kind: HostKind::NotConnected,
+                reason: HostReason::Connecting,
+                action: Some(HostAction::TryAgain)
+            }
+        );
+        let status = HostStatus::from(standing(Kind::ActionNeeded, Reason::NotLetIn, Some(Action::Pair)));
+        assert_eq!((status.reason, status.action), (HostReason::NotPaired, Some(HostAction::PairAgain)));
+        let status = HostStatus::from(standing(Kind::ActionNeeded, Reason::OtherBuild, Some(Action::Restart)));
+        assert_eq!((status.kind, status.action), (HostKind::ActionNeeded, None), "a restart is the window's");
     }
 }

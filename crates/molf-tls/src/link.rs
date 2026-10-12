@@ -79,7 +79,7 @@ impl fmt::Display for PairingLink {
 }
 
 /// Percent-encoding of everything but the unreserved characters, so a
-/// host name with a space or a non-ASCII letter survives a query string.
+/// name with a space or a non-ASCII letter survives a query string.
 fn encode(text: &str) -> String {
     let mut out = String::new();
     for byte in text.bytes() {

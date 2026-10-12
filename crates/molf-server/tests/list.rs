@@ -17,7 +17,7 @@ fn sessions(peer: &Peer) -> Vec<SessionInfo> {
 fn the_folder_names_a_session_until_a_person_does() {
     let daemon = start();
     let peer = connect(&daemon);
-    peer.call(Call::SubscribeSessions);
+    peer.call(Call::Subscribe);
     let temp = tempfile::tempdir().unwrap();
     let project = folder(temp.path(), "proj");
     let session = peer.spawn_program(&project, Some("/bin/sh"), &[]);
@@ -32,9 +32,10 @@ fn the_folder_names_a_session_until_a_person_does() {
 /// S4: the folder name is live — it follows `cd` once the shell reports it.
 #[test]
 fn the_folder_name_follows_cd() {
-    let daemon = start();
+    let poll = std::time::Duration::from_millis(200);
+    let daemon = start_timed(molf_server::Timing { proc_poll: poll, ..Default::default() });
     let peer = connect(&daemon);
-    peer.call(Call::SubscribeSessions);
+    peer.call(Call::Subscribe);
     let temp = tempfile::tempdir().unwrap();
     let (first, second) = (folder(temp.path(), "first"), folder(temp.path(), "second"));
     let session = peer.spawn_program(&first, Some("/bin/sh"), &[]);
@@ -45,7 +46,9 @@ fn the_folder_name_follows_cd() {
 
     peer.ok(Call::Rename { session: session.id, name: Some("mine".into()) });
     peer.type_line(&session, &format!("cd {}", first.display()));
-    std::thread::sleep(std::time::Duration::from_secs(5));
+    // Two equal readings are what the daemon believes; five polls are past
+    // any lag it is allowed.
+    std::thread::sleep(poll * 5);
     assert_eq!(sessions(&peer)[0].name, "mine", "a name a person gave is not taken by cd");
 }
 
@@ -53,7 +56,7 @@ fn the_folder_name_follows_cd() {
 fn the_order_is_creation() {
     let daemon = start();
     let peer = connect(&daemon);
-    peer.call(Call::SubscribeSessions);
+    peer.call(Call::Subscribe);
     let ids: Vec<SessionId> =
         (0..3).map(|_| peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id).collect();
     assert_eq!(sessions(&peer).iter().map(|s| s.id).collect::<Vec<_>>(), ids);
@@ -67,7 +70,7 @@ fn the_order_is_creation() {
 fn a_pin_is_a_flag_and_moves_no_row() {
     let daemon = start();
     let peer = connect(&daemon);
-    peer.call(Call::SubscribeSessions);
+    peer.call(Call::Subscribe);
     let ids: Vec<SessionId> =
         (0..3).map(|_| peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id).collect();
     let order = |peer: &Peer| sessions(peer).iter().map(|s| (s.id, s.pinned)).collect::<Vec<_>>();

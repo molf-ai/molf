@@ -12,8 +12,8 @@ use crate::{Document, values::Program};
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct DaemonSettings {
-    /// What this computer is called everywhere it is shown (D218); `None`
-    /// is its host name.
+    /// What this host is called everywhere it is shown (D218); `None`
+    /// is its hostname.
     pub name: Option<String>,
     /// How long the daemon outlives its last session, client and job.
     pub idle_exit_seconds: u64,
@@ -45,6 +45,16 @@ pub struct Mobile {
     /// `{ "key": "-", "popup": "|" }`, where `popup` is what a swipe up
     /// types instead.
     pub extra_keys: Vec<Vec<ExtraKey>>,
+}
+
+impl Mobile {
+    /// The rows of `defaults/daemon.jsonc`: what a phone shows until a
+    /// daemon sends its own, and for a daemon it cannot reach. Read from
+    /// the one file every default lives in, not copied into the phone.
+    pub fn defaults() -> Mobile {
+        let tree = crate::document::defaults::<DaemonSettings>(Platform::current());
+        serde_json::from_value(tree["mobile"].clone()).expect("the embedded defaults of daemon.json fit `Mobile`")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -172,7 +182,7 @@ impl Document for DaemonSettings {
     const FILE_NAME: &'static str = "daemon.json";
     const DEFAULTS: &'static str = include_str!("defaults/daemon.jsonc");
     const TITLE: &'static str = "molf daemon settings";
-    // The phone's network (D250): "remote" means another computer by `ssh`.
+    // The phone's network (D250): "remote" means another host by `ssh`.
     const RENAMED: &'static [(&'static str, &'static str)] = &[("remote", "net")];
 
     fn absent_on(platform: Platform) -> &'static [&'static str] {
@@ -180,5 +190,20 @@ impl Document for DaemonSettings {
             Platform::Linux => &["terminal.option_as_alt"],
             Platform::MacOs => &[],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MB6: the phone's rows before a daemon's are the file's defaults.
+    #[test]
+    fn the_phones_rows_are_the_defaults() {
+        let rows = Mobile::defaults().extra_keys;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0][0].key(), "ESC");
+        assert_eq!((rows[0][2].key(), rows[0][2].popup()), ("-", Some("|")));
+        assert_eq!(rows[1][1].key(), "CTRL");
     }
 }

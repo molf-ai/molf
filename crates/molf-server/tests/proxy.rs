@@ -185,8 +185,8 @@ fn sigterm_is_an_orderly_stop() {
 }
 
 /// RM5: a daemon that dies at start is not started again for ever — the
-/// lock stays free, and after ten seconds of it the proxy says `failed`
-/// with where the daemon's log is, and leaves.
+/// lock stays free, and after its wait (ten seconds for a person, one here)
+/// the proxy says `failed` with where the daemon's log is, and leaves.
 #[test]
 fn a_daemon_that_cannot_start_is_given_up() {
     let dirs = dirs();
@@ -194,11 +194,14 @@ fn a_daemon_that_cannot_start_is_given_up() {
     // leaves before it takes the lock.
     let state = PathBuf::from(&dirs.flags[3]);
     std::fs::write(&state, "not a directory").unwrap();
+    let timing = molf_server::Timing { start: Duration::from_secs(1), ..Default::default() };
     let started = std::time::Instant::now();
-    let (mut stream, mut child) = local(&dirs, &[]);
+    let (mut stream, mut child) =
+        proxy(Command::new(SERVER).arg("proxy").args(&dirs.flags).env(molf_server::timing::ENV, timing.to_env()));
     let answer = status(&mut stream);
     assert_eq!(answer["status"], "failed", "{answer}");
     assert!(answer["log"].as_str().unwrap().contains("daemon.log"), "{answer}");
+    assert!(started.elapsed() >= timing.start, "given up before its wait: {:?}", started.elapsed());
     assert!(started.elapsed() < WAIT, "given up, not waited for ever");
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }

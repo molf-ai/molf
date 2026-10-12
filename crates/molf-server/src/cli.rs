@@ -194,7 +194,7 @@ pub fn pair(dirs: &Dirs, typed: Typed) -> i32 {
             println!();
             println!(
                 "{}",
-                t!("cli-pair-this-computer", name = name, fingerprint = short(&fingerprint), addrs = addrs.join(", "))
+                t!("cli-pair-this-host", name = name, fingerprint = short(&fingerprint), addrs = addrs.join(", "))
             );
             println!("{}", t!("cli-pair-waiting", minutes = expires_in_secs.div_ceil(60)));
             wait_for_pairing(&updates, id, Duration::from_secs(expires_in_secs) + ANSWER)
@@ -345,7 +345,7 @@ fn short(fingerprint: &str) -> String {
     fingerprint.chars().take(8).collect()
 }
 
-/// When the phone was paired and last seen, exactly, in the computer's own
+/// When the phone was paired and last seen, exactly, in the host's own
 /// time zone — a phone paired in the evening must not read as paired the
 /// next morning. Two whole sentences, never a fragment in a slot.
 fn dates(device: &DeviceInfo) -> String {

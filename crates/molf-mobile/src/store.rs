@@ -14,9 +14,35 @@ use serde::{Deserialize, Serialize};
 /// Where the blob lives. Implemented by the interface (`with_foreign`).
 #[uniffi::export(with_foreign)]
 pub trait Storage: Send + Sync {
-    /// `None` on a fresh install.
-    fn load(&self) -> Option<Vec<u8>>;
+    /// `None` on a fresh install; an error when something is kept but
+    /// cannot be read back — on Android, a file whose Keystore key is gone
+    /// or no longer opens it (`AEADBadTagException`).
+    fn load(&self) -> Result<Option<Vec<u8>>, StorageError>;
     fn save(&self, bytes: Vec<u8>);
+}
+
+/// What kept bytes failed to come back as.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum StorageError {
+    Unreadable { reason: String },
+}
+
+impl std::fmt::Display for StorageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StorageError::Unreadable { reason } => write!(f, "unreadable: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for StorageError {}
+
+// Any other exception the interface throws from `load` is still an
+// unreadable store, not a panic across the boundary.
+impl From<uniffi::UnexpectedUniFFICallbackError> for StorageError {
+    fn from(error: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        StorageError::Unreadable { reason: error.reason }
+    }
 }
 
 /// A daemon the phone is paired with. Its identity is the fingerprint;
@@ -50,19 +76,41 @@ pub struct Stored {
     /// The person's order of the sessions, by host fingerprint and the
     /// host's id (D210): the phone's own, not the window's.
     #[serde(default)]
-    pub order: molf_core::order::Order<(String, u64)>,
-    /// The computer home shows, by fingerprint, or the interface's word for
-    /// all of them (D149): the app opens on it. Which one it is is no
+    pub order: molf_core::order::Order<crate::types::SessionId>,
+    /// What home shows (D149): the app opens on it. Which one it is is no
     /// secret, but one keeper of the phone's choices beats two (D239).
-    #[serde(default)]
-    pub current: Option<String>,
+    /// Kept as an earlier build wrote it — a bare fingerprint, or its word
+    /// for all of them — it is read as nothing: home opens on the first
+    /// host once, and the blob with the identity in it still loads.
+    #[serde(default, deserialize_with = "lenient")]
+    pub current: Option<crate::types::Current>,
+}
+
+/// A value that does not read is no value, rather than a blob that does
+/// not load.
+fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 impl Stored {
     pub const VERSION: u32 = 1;
 
+    /// What was kept, or nothing. Bytes that cannot be read back — the
+    /// key gone, or a blob that does not parse — start the phone empty, as
+    /// a fresh install: there is nothing to recover them with here, and
+    /// refusing to start would keep the person from pairing again.
     pub fn load(storage: &dyn Storage) -> Self {
-        let Some(bytes) = storage.load() else { return Self::default() };
+        let bytes = match storage.load() {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return Self::default(),
+            Err(error) => {
+                tracing::error!("stored state not loaded: {error}");
+                return Self::default();
+            }
+        };
         match serde_json::from_slice::<Self>(&bytes) {
             Ok(stored) => stored,
             Err(error) => {
@@ -75,11 +123,12 @@ impl Stored {
         }
     }
 
-    pub fn save(&self, storage: &dyn Storage) {
-        match serde_json::to_vec(&Stored { version: Self::VERSION, ..self.clone() }) {
-            Ok(bytes) => storage.save(bytes),
-            Err(error) => tracing::error!("stored state not written: {error}"),
-        }
+    /// The blob as it would be written now. Made under the lock of the
+    /// state, written after it is let go (`Inner::write`).
+    pub fn bytes(&self) -> Option<Vec<u8>> {
+        serde_json::to_vec(&Stored { version: Self::VERSION, ..self.clone() })
+            .map_err(|error| tracing::error!("stored state not written: {error}"))
+            .ok()
     }
 
     pub fn identity(&self) -> Option<Identity> {
@@ -90,24 +139,24 @@ impl Stored {
 
 /// In memory, for tests and for the JVM screenshots.
 #[derive(Default)]
-pub struct MemoryStorage(std::sync::Mutex<Option<Vec<u8>>>);
+pub struct MemoryStorage(parking_lot::Mutex<Option<Vec<u8>>>);
 
 impl Storage for MemoryStorage {
-    fn load(&self) -> Option<Vec<u8>> {
-        self.0.lock().unwrap().clone()
+    fn load(&self) -> Result<Option<Vec<u8>>, StorageError> {
+        Ok(self.0.lock().clone())
     }
     fn save(&self, bytes: Vec<u8>) {
-        *self.0.lock().unwrap() = Some(bytes);
+        *self.0.lock() = Some(bytes);
     }
 }
 
 impl MemoryStorage {
     pub fn bytes(&self) -> Option<Vec<u8>> {
-        self.0.lock().unwrap().clone()
+        self.0.lock().clone()
     }
 
     pub fn with(bytes: Vec<u8>) -> Arc<Self> {
-        Arc::new(Self(std::sync::Mutex::new(Some(bytes))))
+        Arc::new(Self(parking_lot::Mutex::new(Some(bytes))))
     }
 }
 
@@ -124,5 +173,34 @@ mod tests {
         let stored = Stored::load(MemoryStorage::with(kept.to_vec()).as_ref());
         assert_eq!(stored.hosts.len(), 1);
         assert_eq!((stored.voice_host, stored.current), (None, None));
+    }
+
+    /// The current host as an earlier build kept it — a bare string —
+    /// is no choice, and the hosts with it are still read; one kept now
+    /// comes back as it was.
+    #[test]
+    fn a_current_of_an_earlier_build_is_no_choice() {
+        let kept = br#"{"version":1,"hosts":[{"fingerprint":"ab","name":"desk","addrs":[]}],"current":"*all*"}"#;
+        let stored = Stored::load(MemoryStorage::with(kept.to_vec()).as_ref());
+        assert_eq!((stored.hosts.len(), stored.current), (1, None));
+        let now = Stored { current: Some(crate::types::Current::All), ..stored };
+        let again = Stored::load(MemoryStorage::with(now.bytes().unwrap()).as_ref());
+        assert_eq!(again.current, Some(crate::types::Current::All));
+    }
+
+    struct Unopenable;
+
+    impl Storage for Unopenable {
+        fn load(&self) -> Result<Option<Vec<u8>>, StorageError> {
+            Err(StorageError::Unreadable { reason: "AEADBadTagException".into() })
+        }
+        fn save(&self, _bytes: Vec<u8>) {}
+    }
+
+    /// A key that no longer opens the blob starts the phone as a fresh
+    /// install, rather than failing to start at all.
+    #[test]
+    fn an_unopenable_store_starts_empty() {
+        assert_eq!(Stored::load(&Unopenable), Stored::default());
     }
 }

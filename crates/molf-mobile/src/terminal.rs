@@ -8,7 +8,7 @@ use molf_proto::{InputEvent, KeyAction, KeyInput, Pos, SessionId};
 
 use crate::{
     api::Core,
-    types::{ExtraKeyInfo, ExtraKeyRow, ScreenSnapshot, ScrollPosition, SelectionSnapshot, engine_key},
+    types::{ExtraKeyRow, ScreenSnapshot, ScrollPosition, SelectionSnapshot, engine_key},
 };
 
 /// A point under the finger as the core's selection takes it: `col` in
@@ -158,17 +158,14 @@ impl Core {
         }
     }
 
-    /// Whether the host's daemon has voice input on (V8): `false` until it
-    /// said, and without it the interface draws no microphone.
-    pub fn voice_enabled(&self, host: String) -> bool {
-        self.with_link_value(&host, |link| link.voice()).unwrap_or(false)
-    }
-
-    /// The host's extra key rows (MB6), or `None` until the daemon sent
-    /// them: then the interface shows its default.
-    pub fn extra_keys(&self, host: String) -> Option<Vec<ExtraKeyRow>> {
-        let rows = self.with_link_value(&host, |link| link.extra_keys())??;
-        Some(rows.iter().map(|row| ExtraKeyRow { keys: row.iter().map(ExtraKeyInfo::from).collect() }).collect())
+    /// The host's extra key rows (MB6): its daemon's, or daemon.jsonc's
+    /// defaults until it sent them — a host out of reach shows what a
+    /// daemon left at its defaults would.
+    pub fn extra_keys(&self, host: String) -> Vec<ExtraKeyRow> {
+        match self.with_link_value(&host, |link| link.extra_keys()).flatten() {
+            Some(rows) => ExtraKeyRow::rows(&rows),
+            None => ExtraKeyRow::defaults(),
+        }
     }
 }
 

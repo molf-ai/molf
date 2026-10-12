@@ -128,7 +128,7 @@ fn a_copy_goes_to_the_window_that_typed_last() {
     attach(&here, session.id, 80, 24);
     attach(&afar, session.id, 80, 24);
     // Titles reach those who follow the list.
-    afar.call(Call::SubscribeSessions);
+    afar.call(Call::Subscribe);
     let copied = |u: &Update| match u {
         Update::Clipboard { session: id, text, .. } if *id == session.id => Some(text.clone()),
         _ => None,

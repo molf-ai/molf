@@ -9,7 +9,6 @@
 
 use std::time::{Duration, Instant};
 
-use futures::channel::oneshot;
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -21,6 +20,7 @@ use gpui_kit::{
     AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
     Subscription, Window, div, prelude::*,
 };
+use molf_core::provider::{Capability, Choice};
 use molf_proto::{Call, CallResult};
 use molf_settings::daemon::VoiceMode;
 use serde_json::Value;
@@ -30,7 +30,9 @@ use super::{
     widgets::{Colors, caption_text, card, chip, choice, letter, row, segmented, select_tall, stacked_row, switch},
     with_shell,
 };
+use crate::errors::describe_recording;
 use crate::gui::scale::rems_from_px;
+use crate::gui::voice::recorder;
 use crate::{gui::shell, t};
 
 /// The models there are, by the id `voice.gemini.model` takes. One so far.
@@ -43,6 +45,9 @@ pub struct State {
     language: Entity<InputState>,
     word: Entity<InputState>,
     trial: Trial,
+    /// Which trial an answer is for: one started after another was
+    /// abandoned must not take the first one's microphone or text.
+    trials: u64,
 }
 
 /// "Try it": a recording through this window's microphone, sent to the
@@ -75,11 +80,9 @@ impl State {
                 view.add_to_list("vocabulary", &view.dictation.word.clone(), window, cx);
             }
         }));
-        Self { key, show_key: false, language, word, trial: Trial::Idle }
+        Self { key, show_key: false, language, word, trial: Trial::Idle, trials: 0 }
     }
 }
-
-static TRIALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl SettingsView {
     /// The key as typed; empty gives the environment's back (V7).
@@ -121,7 +124,7 @@ impl SettingsView {
 
     fn remove_from_list(key: &'static str, word: String, cx: &mut gpui_kit::App) {
         with_shell(cx, move |shell, cx| {
-            let Some(daemon) = shell.daemon_settings_of(shell.settings_computer()) else { return };
+            let Some(daemon) = shell.daemon_settings_of(shell.settings_host()) else { return };
             let mut list = match key {
                 "languages" => daemon.settings.voice.languages.clone(),
                 _ => daemon.settings.voice.vocabulary.clone(),
@@ -131,36 +134,36 @@ impl SettingsView {
         });
     }
 
-    /// Which computer recognises (D214): a setting of this window's,
+    /// Which host recognises (D214): a setting of this window's,
     /// `voice.host` in `settings.json` — so it lives with the app's own
     /// voice settings, on Microphone, and not among a daemon's pages — and
-    /// under it, in words, what that means now.
-    pub(super) fn runs_on(&self, colors: Colors, cx: &Context<Self>) -> AnyElement {
+    /// under it, in words, what that means now. `None` while there is
+    /// nothing to choose from (D255): the core says when, and which words.
+    pub(super) fn runs_on(&self, colors: Colors, cx: &Context<Self>) -> Option<AnyElement> {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
+        let now = match shell.voice_choice()? {
+            Choice::Automatic => t!("runs-on-automatic"),
+            Choice::There(key) => t!("runs-on-there", host = shell.host_by_key(&key).1),
+            Choice::Away(key) => t!("runs-on-away", host = shell.host_by_key(&key).1),
+            Choice::Off(key) => t!("runs-on-off", host = shell.host_by_key(&key).1),
+        };
         let named = shell.settings().voice.host.clone();
-        // Stored by what the window knows the computer by, shown by its name.
-        let computers: Vec<(String, String, bool)> = shell
-            .computers()
+        // Stored by what the window knows the host by, shown by its name.
+        let hosts: Vec<(String, String, bool)> = shell
+            .candidates()
             .into_iter()
-            .map(|c| (shell.computer_key(c), shell.computer_name(c), shell.hears(c)))
+            .map(|c| {
+                let serves = c.serves(Capability::Voice);
+                let name = shell.host_by_key(&c.key).1;
+                (c.key, name, serves)
+            })
             .collect();
-        let shown_of = |key: &str| {
-            computers.iter().find(|(k, _, _)| k == key).map_or_else(|| key.to_string(), |(_, name, _)| name.clone())
-        };
-        let now = match &named {
-            Some(host) if computers.iter().any(|(key, _, hears)| key == host && *hears) => {
-                let host = shown_of(host);
-                t!("runs-on-there", host = host.as_str())
-            }
-            Some(_) => shell.voice_unavailable().map(|why| why.sentence(String::new)).unwrap_or_default(),
-            None => match computers.iter().find(|(_, _, hears)| *hears) {
-                Some(_) => t!("runs-on-automatic"),
-                None => t!("runs-on-nobody"),
-            },
-        };
-        let shown: SharedString =
-            named.as_deref().map(shown_of).unwrap_or_else(|| t!("runs-on-automatic-choice")).into();
+        let shown: SharedString = named
+            .as_deref()
+            .map(|key| shell.host_by_key(key).1)
+            .unwrap_or_else(|| t!("runs-on-automatic-choice"))
+            .into();
         let picker = super::widgets::select(colors, "runs-on", 212., shown, move |mut menu, _, _| {
             menu = menu.item(choice(t!("runs-on-automatic-choice"), named.is_none(), |_, cx| {
                 shell::later(cx, |shell, cx| {
@@ -168,8 +171,8 @@ impl SettingsView {
                 })
             }));
             menu = menu.separator();
-            for (key, name, hears) in &computers {
-                let label = if *hears { name.clone() } else { t!("runs-on-choice-away", host = name.as_str()) };
+            for (key, name, serves) in &hosts {
+                let label = if *serves { name.clone() } else { t!("runs-on-choice-away", host = name.as_str()) };
                 let picked = key.clone();
                 menu = menu.item(choice(label, named.as_deref() == Some(key.as_str()), move |_, cx| {
                     let picked = picked.clone();
@@ -181,33 +184,20 @@ impl SettingsView {
             menu
         });
         let picker = div().debug_selector(|| "runs-on".into()).child(picker);
-        row(colors, t!("runs-on"), Some(now.into()), picker)
+        Some(row(colors, t!("runs-on"), Some(now.into()), picker))
     }
 
     pub(super) fn dictation_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // The choice of computer is the app's: here only a line that says
-        // where it is made.
-        let runs_on = h_flex()
-            .gap_1()
-            .text_xs()
-            .text_color(colors.description)
-            .child(t!("runs-on-elsewhere"))
-            .child(
-                div()
-                    .id("go-runs-on")
-                    .debug_selector(|| "go-runs-on".into())
-                    .cursor_pointer()
-                    .text_color(colors.accent)
-                    .on_click(cx.listener(|view, _, _, cx| view.go(Section::Microphone, cx)))
-                    .child(t!("settings-change")),
-            )
-            .into_any_element();
+        // The choice of host is the app's: here only a line that says
+        // where it is made — and none while there is nothing to choose.
+        let choosing = shell::shell(cx).read(cx).voice_choice().is_some();
+        let runs_on = choosing.then(|| runs_on_elsewhere(colors, cx));
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else {
             return v_flex()
                 .gap_6()
-                .child(runs_on)
-                .child(div().text_sm().text_color(colors.description).child(t!("settings-daemon-away")))
+                .children(runs_on)
+                .child(div().text_sm().text_color(colors.description).child(shell.read(cx).daemon_away(self.about(cx))))
                 .into_any_element();
         };
         let voice = daemon.settings.voice.clone();
@@ -232,49 +222,9 @@ impl SettingsView {
         );
 
         let model = voice.gemini.model.clone();
-        let mut models: Vec<String> = GEMINI_MODELS.iter().map(|m| m.to_string()).collect();
-        if !models.contains(&model) {
-            models.push(model.clone());
-        }
-        let shown = h_flex().gap(rems_from_px(10.)).items_center().child(letter(colors, "G", 22.)).child(
-            v_flex().min_w_0().child(div().text_sm().child(model.clone())).child(
-                div().text_size(rems_from_px(11.)).text_color(colors.description).child(t!("settings-model-google")),
-            ),
-        );
-        let current = model.clone();
-        let picker = select_tall(colors, "speech-model", 340., 40., shown, move |mut menu, _, _| {
-            menu = menu.label(t!("settings-provider-google"));
-            for id in &models {
-                let picked = id.clone();
-                menu = menu.item(choice(id.clone(), *id == current, move |_, cx| {
-                    let picked = picked.clone();
-                    with_shell(cx, move |shell, cx| {
-                        shell.edit_daemon(vec![daemon_set(&["voice", "gemini", "model"], picked)], cx)
-                    })
-                }));
-            }
-            menu
-        });
+        let picker = model_picker(colors, &model);
 
-        let view = cx.entity();
-        let show_key = self.dictation.show_key;
-        let key_field = h_flex()
-            .w(rems_from_px(300.))
-            .gap_1()
-            .child(div().flex_1().child(Input::new(&self.dictation.key).font_family(font.clone()).small()))
-            .child(
-                Button::new("show-key")
-                    .label(if show_key { t!("settings-key-hide") } else { t!("settings-key-show") })
-                    .small()
-                    .on_click(move |_, window, cx| {
-                        view.update(cx, |view, cx| {
-                            view.dictation.show_key = !view.dictation.show_key;
-                            let masked = !view.dictation.show_key;
-                            view.dictation.key.update(cx, |input, cx| input.set_masked(masked, window, cx));
-                            cx.notify();
-                        })
-                    }),
-            );
+        let key_field = self.key_field(font.clone(), cx);
         let languages = h_flex()
             .flex_wrap()
             .gap(rems_from_px(6.))
@@ -324,44 +274,12 @@ impl SettingsView {
             ],
         );
 
-        let vocabulary = v_flex()
-            .px_4()
-            .pt_3()
-            .pb(rems_from_px(14.))
-            .gap(rems_from_px(10.))
-            .border_1()
-            .border_color(colors.border)
-            .rounded(rems_from_px(8.))
-            .bg(colors.card)
-            .child(
-                div()
-                    .text_xs()
-                    .line_height(rems_from_px(17.))
-                    .text_color(colors.description)
-                    .child(t!("settings-vocabulary-about")),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap(rems_from_px(6.))
-                    .children(voice.vocabulary.iter().enumerate().map(|(index, word)| {
-                        let removed = word.clone();
-                        chip(
-                            colors,
-                            ("remove-word", index),
-                            word.clone(),
-                            Some(font.clone()),
-                            move |_, _, cx| SettingsView::remove_from_list("vocabulary", removed.clone(), cx),
-                            t!("settings-remove").into(),
-                        )
-                    }))
-                    .child(div().w(rems_from_px(180.)).child(Input::new(&self.dictation.word).small())),
-            );
+        let vocabulary = self.vocabulary(colors, &voice.vocabulary, font);
 
         let dimmed = !voice.enabled;
         v_flex()
             .gap_6()
-            .child(runs_on)
+            .children(runs_on)
             .child(enabled)
             .child(
                 v_flex()
@@ -409,6 +327,67 @@ impl SettingsView {
                     .child(self.trial(colors, voice.enabled, &model, window, cx)),
             )
             .into_any_element()
+    }
+
+    /// The field for the service's key, and the button that shows it.
+    fn key_field(&self, font: SharedString, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        let show_key = self.dictation.show_key;
+        h_flex()
+            .w(rems_from_px(300.))
+            .gap_1()
+            .child(div().flex_1().child(Input::new(&self.dictation.key).font_family(font.clone()).small()))
+            .child(
+                Button::new("show-key")
+                    .label(if show_key { t!("settings-key-hide") } else { t!("settings-key-show") })
+                    .small()
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |view, cx| {
+                            view.dictation.show_key = !view.dictation.show_key;
+                            let masked = !view.dictation.show_key;
+                            view.dictation.key.update(cx, |input, cx| input.set_masked(masked, window, cx));
+                            cx.notify();
+                        })
+                    }),
+            )
+    }
+
+    /// The words the service is told to expect, as chips, and the field
+    /// for one more.
+    fn vocabulary(&self, colors: Colors, words: &[String], font: SharedString) -> impl IntoElement + use<> {
+        v_flex()
+            .px_4()
+            .pt_3()
+            .pb(rems_from_px(14.))
+            .gap(rems_from_px(10.))
+            .border_1()
+            .border_color(colors.border)
+            .rounded(rems_from_px(8.))
+            .bg(colors.card)
+            .child(
+                div()
+                    .text_xs()
+                    .line_height(rems_from_px(17.))
+                    .text_color(colors.description)
+                    .child(t!("settings-vocabulary-about")),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(rems_from_px(6.))
+                    .children(words.iter().enumerate().map(|(index, word)| {
+                        let removed = word.clone();
+                        chip(
+                            colors,
+                            ("remove-word", index),
+                            word.clone(),
+                            Some(font.clone()),
+                            move |_, _, cx| SettingsView::remove_from_list("vocabulary", removed.clone(), cx),
+                            t!("settings-remove").into(),
+                        )
+                    }))
+                    .child(div().w(rems_from_px(180.)).child(Input::new(&self.dictation.word).small())),
+            )
     }
 
     fn trial(
@@ -540,31 +519,23 @@ impl SettingsView {
     }
 
     fn start_trial(&mut self, cx: &mut Context<Self>) {
-        let generation = TRIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        self.dictation.trials += 1;
+        let generation = self.dictation.trials;
         let device = shell::shell(cx).read(cx).settings().microphone.device.clone();
         self.dictation.trial = Trial::Recording { started: Instant::now(), recorder: None, generation };
         // Opened off this thread, as a dictation's is (V3).
-        let (sender, receiver) = oneshot::channel();
-        let spawned = std::thread::Builder::new().name("molf-voice-open".into()).spawn(move || {
-            let _ = sender.send(molf_voice::Recorder::open_named(device.as_deref(), || {}));
-        });
-        if spawned.is_err() {
-            self.dictation.trial = Trial::Failed(t!("error-failed"));
-            return;
-        }
+        let opening = recorder::open(recorder::open_named, device, Box::new(|| {}));
         cx.spawn(async move |view, cx| {
-            let opened = receiver.await;
+            let opened = opening.await;
             let _ = view.update(cx, |view, cx| {
                 match (&mut view.dictation.trial, opened) {
-                    (Trial::Recording { recorder, generation: current, .. }, Ok(Ok(opened)))
-                        if *current == generation =>
-                    {
+                    (Trial::Recording { recorder, generation: current, .. }, Ok(opened)) if *current == generation => {
                         *recorder = Some(opened)
                     }
-                    (Trial::Recording { generation: current, .. }, Ok(Err(error))) if *current == generation => {
-                        view.dictation.trial = Trial::Failed(crate::gui::voice::describe(&error))
+                    (Trial::Recording { generation: current, .. }, Err(error)) if *current == generation => {
+                        view.dictation.trial = Trial::Failed(describe_recording(&error))
                     }
-                    (_, Ok(Ok(opened))) => opened.abort(),
+                    (_, Ok(opened)) => recorder::drop_off_thread(opened),
                     _ => {}
                 }
                 cx.notify();
@@ -575,22 +546,21 @@ impl SettingsView {
 
     fn finish_trial(&mut self, recorder: molf_voice::Recorder, generation: u64, cx: &mut Context<Self>) {
         self.dictation.trial = Trial::Waiting { generation };
-        let (sender, receiver) = oneshot::channel();
-        let _ = std::thread::Builder::new().name("molf-voice".into()).spawn(move || {
-            let _ = sender.send(recorder.stop().map(|pcm| molf_voice::wav::wrap(&pcm)));
-        });
+        let stopping = recorder::stop(recorder, |pcm| molf_voice::wav::wrap(&pcm));
         cx.spawn(async move |view, cx| {
-            let recorded = receiver.await.unwrap_or_else(|_| Err(molf_voice::Error::Transport("stopped".into())));
+            let recorded = stopping.await;
             let _ = view.update(cx, |view, cx| match recorded {
                 Err(error) => {
-                    view.dictation.trial = Trial::Failed(crate::gui::voice::describe(&error));
+                    view.dictation.trial = Trial::Failed(describe_recording(&error));
                     cx.notify();
                 }
                 Ok(audio) => {
                     let started = Instant::now();
                     let weak = cx.weak_entity();
                     shell::later(cx, move |shell, _| {
-                        shell.request(shell.settings_computer(), Call::Transcribe { audio }, move |_, result, cx| {
+                        let host = shell.settings_host();
+                        let named = shell.daemon_named(host);
+                        shell.request(host, Call::Transcribe { audio }, move |_, result, cx| {
                             let _ = weak.update(cx, |view, cx| {
                                 if !matches!(view.dictation.trial, Trial::Waiting { generation: g } if g == generation)
                                 {
@@ -598,7 +568,9 @@ impl SettingsView {
                                 }
                                 view.dictation.trial = match result {
                                     CallResult::Text { text } => Trial::Done { text, took: started.elapsed() },
-                                    CallResult::Error(error) => Trial::Failed(crate::errors::describe(&error)),
+                                    CallResult::Error(error) => {
+                                        Trial::Failed(crate::errors::describe_on(&error, named.as_deref()))
+                                    }
                                     _ => Trial::Failed(t!("error-unknown")),
                                 };
                                 cx.notify();
@@ -610,4 +582,52 @@ impl SettingsView {
         })
         .detach();
     }
+}
+
+/// The choice of host is the app's: here only a line that says where it
+/// is made.
+fn runs_on_elsewhere(colors: Colors, cx: &mut Context<SettingsView>) -> AnyElement {
+    h_flex()
+        .gap_1()
+        .text_xs()
+        .text_color(colors.description)
+        .child(t!("runs-on-elsewhere"))
+        .child(
+            div()
+                .id("go-runs-on")
+                .debug_selector(|| "go-runs-on".into())
+                .cursor_pointer()
+                .text_color(colors.accent)
+                .on_click(cx.listener(|view, _, _, cx| view.go(Section::Microphone, cx)))
+                .child(t!("settings-change")),
+        )
+        .into_any_element()
+}
+
+/// The speech model, from the ones there are and the file's own.
+fn model_picker(colors: Colors, model: &str) -> impl IntoElement + use<> {
+    let model = model.to_string();
+    let mut models: Vec<String> = GEMINI_MODELS.iter().map(|m| m.to_string()).collect();
+    if !models.contains(&model) {
+        models.push(model.clone());
+    }
+    let shown = h_flex().gap(rems_from_px(10.)).items_center().child(letter(colors, "G", 22.)).child(
+        v_flex().min_w_0().child(div().text_sm().child(model.clone())).child(
+            div().text_size(rems_from_px(11.)).text_color(colors.description).child(t!("settings-model-google")),
+        ),
+    );
+    let current = model.clone();
+    select_tall(colors, "speech-model", 340., 40., shown, move |mut menu, _, _| {
+        menu = menu.label(t!("settings-provider-google"));
+        for id in &models {
+            let picked = id.clone();
+            menu = menu.item(choice(id.clone(), *id == current, move |_, cx| {
+                let picked = picked.clone();
+                with_shell(cx, move |shell, cx| {
+                    shell.edit_daemon(vec![daemon_set(&["voice", "gemini", "model"], picked)], cx)
+                })
+            }));
+        }
+        menu
+    })
 }

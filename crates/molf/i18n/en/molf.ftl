@@ -12,6 +12,7 @@ cli-conflicting-options = { $first } and { $second } cannot be used together.
 cli-no-folder-with = { $option } takes no folder.
 cli-revoke-alone = --revoke goes with --devices.
 cli-no-server = molf-server could not be run from beside molf: { $error }
+cli-server-missing = molf-server is missing: it should be at { $path }.
 
 ## The tray icon (TR4)
 
@@ -28,14 +29,19 @@ tray-open-window = Open window
 tray-stop-daemon = Stop daemon
 
 daemon-connecting = Connecting to the daemon…
+daemon-connecting-on = Connecting to the daemon on { $host }…
 daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
+daemon-reconnecting-on = The connection to the daemon on { $host } was lost. Reconnecting…
 daemon-failed = The daemon could not be started. See { $log }
+daemon-failed-on = The daemon on { $host } could not be started. See { $log }
 daemon-seat-taken = Another molf window is connected to the daemon now. This one no longer follows it; close it and use the other.
+daemon-seat-taken-on = Another molf window is connected to the daemon on { $host } now. This one no longer follows it; close it and use the other.
 daemon-net-listen = This entry of net.listen in daemon.json is not listened on. { $detail }
 daemon-net-identity = The daemon cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
 device-paired = { $name } paired.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
-# A problem of another computer's daemon: where, on which computer.
+daemon-no-session-list-on = The daemon on { $host } did not send the list of sessions: { $reason } Restart molf to try again.
+# A problem of another host's daemon: where, on which host.
 problem-place-on = { $host }: { $place }
 
 error-failed = That did not work.
@@ -49,7 +55,7 @@ error-no-such-session = That session no longer exists.
 error-refused = That is not possible right now.
 error-refused-busy = Another operation is still running here.
 error-refused-observer = This client can only watch that session.
-error-refused-local-only = Only a window of that computer may do that.
+error-refused-local-only = Only a window of that host may do that.
 error-refused-net-disabled = The network is off in daemon.json.
 error-refused-pairing-closed = The pairing window is closed.
 error-refused-no-such-device = No such device.
@@ -58,11 +64,13 @@ error-refused-queue-full = The program is not reading its input. Nothing was sen
 error-refused-session-running = The session still has a running process.
 error-refused-program-running = A program is running in the session.
 error-refused-shutting-down = The daemon is shutting down.
+error-refused-shutting-down-on = The daemon on { $host } is shutting down.
 error-stale = The history moved in the meantime. Nothing was copied; select again.
 error-stale-incarnation = That process has already been replaced. Nothing was sent.
 error-too-large = Too large to send at once.
 error-unknown = It is not known whether that took effect. Check before trying again.
 error-unsupported = This daemon does not support that.
+error-unsupported-on = The daemon on { $host } does not support that.
 
 search-close = Close search
 search-no-match = No matches
@@ -85,8 +93,8 @@ window-badge = Window { $n }
 
 cmd-workspace-new-terminal = New terminal
 cmd-workspace-new-session-on = New session on…
-cmd-workspace-connect-computer = Connect a computer…
-cmd-workspace-disconnect-computer = Disconnect a computer…
+cmd-workspace-connect-host = Connect a host…
+cmd-workspace-disconnect-host = Disconnect a host…
 cmd-workspace-close-tab = Close tab
 cmd-workspace-cancel-drag = Cancel drag
 cmd-workspace-split-right = Split right
@@ -163,7 +171,7 @@ pair-title = Pair a phone
 pair-paired-title = Paired
 pair-opening = Asking the daemon for a code…
 pair-step-open = Open molf on your phone.
-pair-step-tap = Tap Pair a computer. With a computer already paired, it is in the computer list.
+pair-step-tap = Tap Pair a host. With a host already paired, it is in the host list.
 pair-step-scan = Point the camera at this code.
 pair-fresh = A fresh code every 5 minutes
 pair-cannot-connect = The phone cannot connect?
@@ -174,11 +182,11 @@ pair-link-copied = Link copied.
 pair-done = Done
 pair-paired = The phone is paired
 pair-paired-name = { $name } is paired
-pair-paired-about = It sees this computer’s sessions now and reconnects on its own.
+pair-paired-about = It sees this host’s sessions now and reconnects on its own.
 pair-failed = That phone brought a code that did not match. Here is a new one: scan it again.
 pair-net-disabled = The network is off. Turn on Listen on the network on this page first.
 pair-no-address = None of the interfaces on this page has an address right now.
-devices-none = No phone is paired with this computer.
+devices-none = No phone is paired with this host.
 device-dates-seen = paired { $paired }, last seen { $seen }
 device-dates-never-seen = paired { $paired }, not seen since pairing
 device-paired-ago = { $unit ->
@@ -249,76 +257,64 @@ sessions-section-pinned = Pinned
 sessions-section-others = Sessions
 sessions-pinned-empty = Drag a session here to pin it
 
-## Other computers in the list (spec/remote.md RM11)
+## Other hosts in the list (spec/remote.md RM11)
 
-computer-line = { $host }: { $state }
-computer-connecting = Connecting…
-computer-connecting-to = Connecting to { $host }…
-computer-cant-reach = Can't reach
-computer-cant-reach-title = molf can't reach { $host }
-computer-offline-body = molf tries again in a few seconds.
-computer-tried = { $count ->
-    [one] Tried once, now every minute.
-   *[other] Tried { $count } times, now every minute.
-}
-computer-settings = Settings…
-computer-stopped = Stopped
-computer-stopped-title = molf was stopped on { $host }
-computer-start = Start
-computer-needs-molf = Needs molf for { $os }
-computer-needs-molf-title = { $host } needs molf for { $os }
-computer-needs-molf-body = molf can't install itself there. Put molf-server for { $os } of this version at this path by hand, then try again.
-computer-copy = Copy
-computer-retry = Try again
-computer-version-mismatch = Version mismatch
-computer-sign-in-failed = Couldn't sign in
-computer-installing = Installing molf…
-computer-install-failed = Couldn't install molf
-# Why a computer could not be reached, in molf's own words; what ssh
+host-line = { $host }: { $state }
+host-connecting-to = Connecting to { $host }…
+host-cant-reach-title = molf can't reach { $host }
+host-settings = Settings…
+host-stopped-title = molf was stopped on { $host }
+host-start = Start
+host-needs-molf-title = { $host } needs molf for { $os }
+host-needs-molf-body = molf can't install itself there. Put molf-server for { $os } of this version at this path by hand, then try again.
+host-copy = Copy
+host-retry = Try again
+# Why a host could not be reached, in molf's own words; what ssh
 # itself said is shown as it came, never through these.
 link-failed-no-ssh = ssh could not be run: { $detail }
-link-failed-no-answer = The computer did not answer within a minute.
+link-failed-no-answer = The host did not answer within a minute.
 link-failed-closed = The connection closed before molf there answered.
 link-failed-server = molf is there but could not start.
 link-failed-server-log = molf is there but could not start. Its log there: { $log }
 link-failed-unexpected = molf there answered in a way this version does not understand.
 link-failed-old-stayed = The other build of molf did not stop: { $detail }
 link-failed-daemon = molf there did not answer as expected: { $detail }
-link-failed-here = molf on this computer did not answer as expected: { $detail }
+link-failed-here = molf on this host did not answer as expected: { $detail }
+link-failed-here-not-started = molf on this host could not start ({ $detail }). Its log: { $log }
+link-failed-here-left = molf on this host started and stopped before it answered. Its log: { $log }
 link-failed-copy = molf could not be copied there: { $detail }
 runs-on = Runs on
-runs-on-elsewhere = Which computer recognises this app's dictation is chosen in Microphone.
+runs-on-elsewhere = Which host recognises this app's dictation is chosen in Microphone.
 runs-on-automatic-choice = Automatic
 runs-on-choice-away = { $host } (cannot hear now)
-runs-on-automatic = The computer of the session you dictate into, or the first one that can hear.
+runs-on-automatic = The host of the session you dictate into, or the first one that can hear.
 runs-on-there = Speech is recognised on { $host }.
 runs-on-away = Dictation runs on { $host }, and molf can't reach it now.
 runs-on-off = Dictation runs on { $host }, and it is off there.
-runs-on-nobody = No computer can hear now: turn dictation on below.
-computer-installing-title = Installing molf on { $host }
-computer-install-failed-title = molf could not be put on { $host }
-computer-sign-in-title = { $host } did not let molf in
-computer-restart-title = Restart molf on { $host }?
-computer-restart-body = { $count ->
+host-installing-title = Installing molf on { $host }
+host-install-failed-title = molf could not be put on { $host }
+host-sign-in-title = { $host } did not let molf in
+host-restart-title = Restart molf on { $host }?
+host-restart-body = { $count ->
     [0] It runs another build, with no session in it.
     [one] It runs another build. Its one session will close.
    *[other] It runs another build. Its { $count } sessions will close.
 }
-computer-restart-body-unknown = It runs another build. Its sessions will close.
-computer-restart = Restart
-computer-not-now = Not now
+host-restart-body-unknown = It runs another build. Its sessions will close.
+host-restart = Restart
+host-not-now = Not now
 session-offline = offline
-computer-pick-placeholder = Which computer?
-computer-pick-none = No computer is connected.
-computer-this-machine = this computer
-computer-disconnect-placeholder = Which computer to disconnect?
-computer-disconnect-none = No other computer is in this window.
-computer-sessions-count = { $count ->
+host-pick-placeholder = Which host?
+host-pick-none = No host is connected.
+host-this-machine = this host
+host-disconnect-placeholder = Which host to disconnect?
+host-disconnect-none = No other host is in this window.
+host-sessions-count = { $count ->
     [one] { $count } session
    *[other] { $count } sessions
 }
 new-terminal-on = New terminal on
-new-terminal-choose = Choose a computer
+new-terminal-choose = Choose a host
 ask-passphrase = Passphrase for { $key }
 ask-password = Password for { $account }
 ask-new-host = First time connecting to { $host }
@@ -356,12 +352,17 @@ voice-discard = Discard the recording
 # How long the microphone has been open, as a clock: 0:07, 1:42.
 voice-elapsed = { $minutes }:{ $seconds }
 voice-no-api-key = Dictation needs an API key: set “voice.gemini.api_key” in daemon.json, or GEMINI_API_KEY in the daemon’s environment.
+voice-no-api-key-on = Dictation needs an API key on { $host }: set “voice.gemini.api_key” in its daemon.json, or GEMINI_API_KEY in its daemon’s environment.
 voice-no-microphone = There is no microphone to record from.
 voice-microphone-failed = The microphone could not be opened: { $detail }
 voice-microphone-lost = The microphone went away: { $detail }
+voice-no-thread = The microphone could not be used: { $detail }
+voice-open-broke = The microphone did not open: the window’s thread opening it stopped.
+voice-stop-broke = The recording was lost: the window’s thread finishing it stopped.
 voice-silence = The microphone gave only silence. It may be muted in the system’s sound settings.
 voice-silence-macos = The microphone gave only silence. It may be muted, or molf may not be allowed to use it: System Settings → Privacy & Security → Microphone.
 voice-disabled = Voice input is off: set “voice.enabled” in daemon.json.
+voice-disabled-on = Voice input is off on { $host }: set “voice.enabled” in its daemon.json.
 voice-too-long = The recording is too long to send. Seven minutes is the most.
 voice-failed = The speech could not be sent for recognition: { $detail }
 voice-refused = The speech service refused ({ $status }): { $detail }
@@ -372,8 +373,10 @@ palette-empty = No command matches.
 palette-no-terminal = There is no terminal here.
 palette-no-tab = There is no tab here.
 palette-disconnected = The daemon is not connected.
+palette-disconnected-on = The daemon on { $host } is not connected.
 palette-unavailable = Not available from here.
 palette-no-voice = Voice input is off: set “voice.enabled” in daemon.json.
+palette-no-voice-anywhere = Voice input is off on every host: set “voice.enabled” in the daemon.json of one of them.
 switcher-placeholder = Find a session by name, folder or title
 switcher-empty = No session matches.
 switcher-hidden = not open
@@ -431,14 +434,17 @@ keymap-refused = This binding was not accepted: { $detail }
 settings-title = Settings
 settings-close = Close settings
 settings-group-app = This app
-settings-group-computers = Computers
-settings-add-computer = Add a computer…
-settings-computer-here-about = This computer
-settings-computer-about = Another computer, reached over SSH
-computer-running = Running
-computer-connected = Connected
-computer-not-running = Not running
-computer-sessions = { $waiting ->
+settings-group-hosts = Hosts
+settings-add-host = Add a host…
+settings-host-here-about = This host
+settings-host-about = Another host, reached over SSH
+# The three kinds a host is in, said beside it (D254, D260): whether
+# to wait or to act. The reason is said where the person looks closer.
+host-connected = Connected
+host-not-connected = Not connected
+host-action-needed = Action needed
+host-not-connected-since = Not connected since { $time }
+host-sessions = { $waiting ->
     [0] { $count ->
         [0] No sessions
         [one] One session
@@ -449,45 +455,46 @@ computer-sessions = { $waiting ->
        *[other] { $count } sessions
     } · { $waiting } waiting for you
 }
-computer-cant-reach-since = Can't reach since { $time }
-computer-name = Name
-computer-name-about-here = What phones and other computers call this one.
-computer-name-about = In the session list, on tabs and on your phone. The SSH host stays { $host }.
-computer-here-note = This is the computer the app runs on: it cannot be removed. Its sessions, agents, dictation and devices are the pages under its name.
-computer-ssh = SSH
-computer-molf-there = molf there
-computer-same-build = Same build as this app · { $os }
-computer-ssh-note = Your own ssh does the connecting: ~/.ssh/config, keys, agent, ProxyJump. Over Tailscale too — it is just another address.
-computer-remove = Remove from this app
-computer-remove-about = Its sessions keep running on { $host }. Add it again and they are back.
-computer-remove-button = Remove…
-computer-remove-title = Remove { $host }?
-computer-remove-body = { $count ->
+host-name = Name
+host-name-about-here = What phones and other hosts call this one.
+host-name-about = In the session list, on tabs and on your phone. The SSH destination stays { $destination }.
+host-here-note = This is the host the app runs on: it cannot be removed. Its sessions, agents, dictation and devices are the pages under its name.
+host-ssh = SSH
+host-molf-there = molf there
+host-same-build = Same build as this app · { $os }
+host-ssh-note = Your own ssh does the connecting: ~/.ssh/config, keys, agent, ProxyJump. Over Tailscale too — it is just another address.
+host-remove = Remove from this app
+host-remove-about = Its sessions keep running on { $host }. Add it again and they are back.
+host-remove-button = Remove…
+host-remove-title = Remove { $host }?
+host-remove-body = { $count ->
     [0] Nothing of it is left in this app. Add { $host } again to see its sessions.
     [one] Its session keeps running there; this app stops showing it. Add { $host } again and it is back.
    *[other] Its { $count } sessions keep running there; this app stops showing them. Add { $host } again and they are back.
 }
-computer-remove-confirm = Remove
-computer-change = Change…
-add-computer-title = Add a computer
-add-computer-change-title = Reach this computer another way
-add-computer-host = Host
-add-computer-host-about = A Host from ~/.ssh/config or user@address — what you would type after ssh.
-add-computer-host-placeholder = user@address
-add-computer-from-config = From ~/.ssh/config
-add-computer-name = Name · optional
-add-computer-name-placeholder = Its own name, until you name it
-add-computer-about = molf signs in with your ssh. If molf is not there yet, it installs itself — nothing to do on the other side.
-add-computer-signing-in = Signing in to { $host }…
-add-computer-installing = Installing molf there… { $percent } %
-add-computer-failed = molf could not reach “{ $host }”.
-add-computer-nothing-added = Nothing was added. Correct the host and try again.
-add-computer-known = “{ $host }” is already in this app.
-add-computer-connect = Connect
-add-computer-change = Change
+host-remove-confirm = Remove
+host-change = Change…
+add-host-title = Add a host
+add-host-change-title = Reach this host another way
+add-host-destination = SSH destination
+add-host-destination-about = A Host from ~/.ssh/config or user@address — what you would type after ssh.
+add-host-destination-placeholder = user@address
+add-host-from-config = From ~/.ssh/config
+add-host-name = Name · optional
+add-host-name-placeholder = Its own name, until you name it
+add-host-about = molf signs in with your ssh. If molf is not there yet, it installs itself — nothing to do on the other side.
+add-host-signing-in = Signing in to { $destination }…
+add-host-installing = Installing molf there… { $percent } %
+add-host-failed = molf could not reach “{ $destination }”.
+add-host-nothing-added = Nothing was added. Correct the destination and try again.
+add-host-known = “{ $destination }” is already in this app.
+add-host-connect = Connect
+add-host-change = Change
 settings-open-file = Open { $file } in your editor
 settings-daemon-away = The daemon is not connected; its settings show once it is.
+settings-daemon-away-on = The daemon on { $host } is not connected; its settings show once it is.
 settings-daemon-asking = Asking the daemon…
+settings-daemon-asking-on = Asking the daemon on { $host }…
 settings-not-saved = Not saved: { $reason }
 settings-keymap-broken = keymap.json has an error of its own ({ $detail }). Fix that first.
 settings-keymap-not-a-keymap = keymap.json is not in the shape molf reads, so it was not changed.
@@ -501,7 +508,7 @@ settings-lines = lines
 settings-seconds = s
 
 settings-appearance = Appearance
-settings-appearance-about = Every window on this computer, at once.
+settings-appearance-about = Every window on this host, at once.
 settings-mode = Mode
 settings-mode-about = System follows the desktop’s light and dark.
 settings-mode-system = System
@@ -601,7 +608,7 @@ settings-no-microphone = No microphone
 settings-input-level = Input level
 settings-input-level-about = Say something: the bar should reach the middle.
 settings-check = Check
-settings-check-about = Record five seconds and play them back. Nothing leaves this computer.
+settings-check-about = Record five seconds and play them back. Nothing leaves this host.
 settings-record-test = Record a test
 settings-recording = Recording
 settings-check-stopping = Finishing the recording…
@@ -632,9 +639,11 @@ settings-running-now = Running now · { $sessions ->
    *[other] { $agents } agents working
 }
 settings-restart = Restart the daemon
+settings-restart-on = Restart the daemon on { $host }
 settings-restart-about = For when it misbehaves. Every session ends with it; windows and phones reconnect on their own.
 settings-restart-button = Restart…
 settings-restart-title = Restart the daemon?
+settings-restart-title-on = Restart the daemon on { $host }?
 settings-restart-body = { $sessions ->
     [0] No session is running.
     [one] One session ends with it
@@ -670,7 +679,7 @@ settings-track = Track state
 settings-track-about = molf starts each agent with its hooks for that run and learns working, waiting and done. No file of yours is changed. New sessions only.
 settings-names-from-prompt = Name sessions from the first prompt
 settings-names-from-prompt-about = A session you have not named takes the first thing you ask.
-settings-found = Found on this computer · { $count }
+settings-found = Found on this host · { $count }
 settings-refresh = Refresh
 settings-refresh-about = Look through the daemon’s PATH again
 settings-agent-checking = Checking its version…
@@ -739,17 +748,17 @@ settings-try-waiting = Turning it into text…
 settings-try-start = Start
 settings-try-stop = Stop
 settings-try-again = Again
-settings-try-microphone = Through this computer’s microphone: { $microphone }.
+settings-try-microphone = Through this host’s microphone: { $microphone }.
 settings-try-took = { $model } · { $seconds } s
 
 settings-devices = Devices
-settings-devices-about = Who reaches this computer directly, without SSH.
+settings-devices-about = Who reaches this host directly, without SSH.
 settings-listen-bound = Listening
 settings-listen-not-bound = Not listening
 settings-listen-off = Off
 settings-paired-devices = Paired devices
 devices-let-in = Let paired devices in
-devices-let-in-about = Phones you paired reach this computer over the network. Only a paired device gets past the encrypted handshake. While on, molf keeps running with no window open.
+devices-let-in-about = Phones you paired reach this host over the network. Only a paired device gets past the encrypted handshake. While on, molf keeps running with no window open.
 devices-reachable-on = Reachable on
 devices-reachable-note = Tick the networks a phone may come in by: Tailscale works from anywhere, the local network only at home.
 devices-network-local = Local network
@@ -759,7 +768,7 @@ settings-pair-phone = Pair a phone
 settings-copy-fingerprint = Copy fingerprint
 settings-revoke = Revoke…
 settings-revoke-title = Revoke { $name }?
-settings-revoke-body = It loses this computer and its connection ends now. To come back it scans a new code.
+settings-revoke-body = It loses this host and its connection ends now. To come back it scans a new code.
 settings-revoke-note = Revoke forgets the device and drops its connection; to come back it scans a new code.
 
 settings-background = Background

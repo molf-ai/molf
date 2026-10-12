@@ -29,7 +29,7 @@ fn a_disabled_voice_says_so() {
 fn without_a_key_the_daemon_says_so_instead_of_asking() {
     // The environment of a test binary is shared: with a key in it the
     // daemon would go to the service, which this test must not.
-    if std::env::var_os(molf_voice::gemini::API_KEY_VARIABLE).is_some() {
+    if std::env::var_os(molf_voice::API_KEY_VARIABLE).is_some() {
         eprintln!("skipped: GEMINI_API_KEY is set");
         return;
     }

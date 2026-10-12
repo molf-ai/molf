@@ -22,6 +22,9 @@ molf-settings.workspace = true
 molf-keymap.workspace = true
 molf-voice = { workspace = true, features = ["microphone"] }
 tracing.workspace = true
+# Locks without poisoning (D259): a panic under one of the window's locks
+# must not turn every later lock into a panic too.
+parking_lot.workspace = true
 # Localisation as decided in D11/D12 (archive): catalogues inside the binary,
 # keys checked at compile time, nothing read from disk.
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
@@ -29,10 +32,13 @@ i18n-embed-fl = "0.10"
 rust-embed = "8"
 once_cell = "1"
 unic-langid = "0.9"
+# The negotiation `i18n_embed::select` does, done first: a selection that
+# changes nothing is not made (see `i18n::select`).
+fluent-langneg = "0.13"
 
 # The tray icon's PNG, decoded once into the pixmap the host wants (TR1).
 png = "0.18"
-# The paired phones' dates in the computer's own time zone; GPUI builds it
+# The paired phones' dates in the host's own time zone; GPUI builds it
 # with the clock already.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # The pairing code for the phone (MB4): the window draws its modules, the
@@ -71,3 +77,6 @@ libc.workspace = true
 fluent-syntax = "0.12"
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"
+
+[lints]
+workspace = true

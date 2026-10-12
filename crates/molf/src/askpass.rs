@@ -1,4 +1,4 @@
-//! molf as `ssh`'s `SSH_ASKPASS` (D201, D213): when another computer wants
+//! molf as `ssh`'s `SSH_ASKPASS` (D201, D213): when another host wants
 //! a password, a key's passphrase or a yes for a host it has not seen, `ssh`
 //! runs this executable with its question as the one argument, and takes
 //! what it prints as the answer.
@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 
 /// The variable the window sets on the `ssh` it starts: its socket.
 pub const VARIABLE: &str = "MOLF_ASKPASS";
-/// The computer that `ssh` is reaching, as the window calls it.
-pub const COMPUTER: &str = "MOLF_ASKPASS_COMPUTER";
+/// The host that `ssh` is reaching, as the window calls it.
+pub const HOST: &str = "MOLF_ASKPASS_HOST";
 
 /// Where a window process listens for questions. One per process: two
 /// window processes may run at once for a moment (A4).
@@ -31,7 +31,7 @@ pub fn socket(runtime: &Path) -> PathBuf {
 /// One line from `askpass` to the window.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Request {
-    pub computer: String,
+    pub host: String,
     pub question: String,
 }
 
@@ -46,8 +46,8 @@ pub struct Reply {
 /// that way in.
 pub fn run(question: String) -> i32 {
     let Some(socket) = std::env::var_os(VARIABLE) else { return 1 };
-    let computer = std::env::var(COMPUTER).unwrap_or_default();
-    match ask(Path::new(&socket), Request { computer, question }) {
+    let host = std::env::var(HOST).unwrap_or_default();
+    match ask(Path::new(&socket), Request { host, question }) {
         Ok(Some(answer)) => {
             println!("{answer}");
             0
@@ -173,13 +173,13 @@ mod tests {
                 let mut line = String::new();
                 BufReader::new(&stream).read_line(&mut line).unwrap();
                 let request: Request = serde_json::from_str(line.trim()).unwrap();
-                assert_eq!(request.computer, "devbox");
+                assert_eq!(request.host, "devbox");
                 let mut reply = serde_json::to_string(&Reply { answer }).unwrap();
                 reply.push('\n');
                 (&stream).write_all(reply.as_bytes()).unwrap();
             }
         });
-        let request = || Request { computer: "devbox".into(), question: "ada@devbox's password: ".into() };
+        let request = || Request { host: "devbox".into(), question: "ada@devbox's password: ".into() };
         assert_eq!(ask(&path, request()).unwrap().as_deref(), Some("open-sesame"));
         assert_eq!(ask(&path, request()).unwrap(), None);
         window.join().unwrap();

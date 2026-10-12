@@ -1,0 +1,334 @@
+//! How a host stands, in the window's words — once, for every place
+//! that says it:
+//! the settings sidebar and the host's page, the foot of the session
+//! list and its popover, the window's own bar, a disconnected terminal, the
+//! "Disconnect a host…" picker. A row says only the kind — Connected,
+//! Not connected, Action needed (D254, D260); where the person looks closer
+//! — the popover, the page, the terminal — the reason is one sentence, with
+//! `ssh`'s words as they came, and one action. A place chooses which parts
+//! to show, never its own wording.
+//!
+//! The kind, what to do and where it is said are the core's
+//! (`molf_core::status`), the same as the phone's; the words are here.
+
+use std::{path::Path, time::SystemTime};
+
+use chrono::{Local, TimeZone as _};
+pub use molf_core::status::{Action, Kind};
+use molf_core::{
+    link::{Link, LinkState, Refusal},
+    status::Standing,
+};
+use molf_proto::{AgentState, SessionInfo};
+
+use super::driver::Failure;
+use crate::t;
+
+/// A failure in the window's words: molf's reason as a sentence of the
+/// catalogue, `ssh`'s words as they came (D222). The reason itself is the
+/// core's; only the wording is the window's.
+pub trait Describe {
+    fn describe(&self) -> String;
+}
+
+impl Describe for Failure {
+    fn describe(&self) -> String {
+        match self {
+            Failure::Said(said) => said.clone(),
+            Failure::NoSsh(detail) => t!("link-failed-no-ssh", detail = detail.as_str()),
+            Failure::NoAnswer => t!("link-failed-no-answer"),
+            Failure::Closed => t!("link-failed-closed"),
+            Failure::ServerFailed(None) => t!("link-failed-server"),
+            Failure::ServerFailed(Some(log)) => t!("link-failed-server-log", log = log.as_str()),
+            Failure::Unexpected => t!("link-failed-unexpected"),
+            Failure::OldStayed(detail) => t!("link-failed-old-stayed", detail = detail.as_str()),
+            // The window reaches no host by address, and is never
+            // refused a handshake: the phone's reasons, worded as a link
+            // that broke.
+            Failure::Daemon(detail) | Failure::Unreachable(detail) | Failure::NotLetIn(detail) => {
+                t!("link-failed-daemon", detail = detail.as_str())
+            }
+            Failure::Here(detail) => t!("link-failed-here", detail = detail.as_str()),
+            Failure::HereNotStarted { detail: Some(detail), log } => {
+                t!("link-failed-here-not-started", detail = detail.as_str(), log = log.as_str())
+            }
+            Failure::HereNotStarted { detail: None, log } => t!("link-failed-here-left", log = log.as_str()),
+            Failure::Copy(detail) => t!("link-failed-copy", detail = detail.as_str()),
+        }
+    }
+}
+
+/// The label of an action, the same on every button that offers it.
+pub fn label(action: Action) -> String {
+    match action {
+        Action::Retry => t!("host-retry"),
+        Action::Start => t!("host-start"),
+        Action::Restart => t!("host-restart"),
+        // Pairing anew is the phone's; the window is never refused a
+        // handshake, and offers it nowhere.
+        Action::Pair => t!("host-retry"),
+    }
+}
+
+/// The kind in a word.
+fn word(kind: Kind) -> String {
+    match kind {
+        Kind::Connected => t!("host-connected"),
+        Kind::NotConnected => t!("host-not-connected"),
+        Kind::ActionNeeded => t!("host-action-needed"),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Status {
+    pub kind: Kind,
+    /// The kind in a word: beside the host in the sidebar, at the foot
+    /// of the list, in "Disconnect a host…".
+    pub word: String,
+    /// The word as the heading of the host's page, with since when,
+    /// where that is known (D219).
+    pub head: String,
+    /// The reason, as a sentence that names the host: the popover's
+    /// title, the window's bar for this machine, a disconnected terminal,
+    /// the line under the page's heading. Connected has no reason: the
+    /// word itself.
+    pub title: String,
+    /// One sentence of molf's own more, where there is one: why the try
+    /// failed, what to do by hand, what a restart closes.
+    pub detail: Option<String>,
+    /// What the other side said, shown as it came — `ssh`'s last words —
+    /// or the path a server goes to: data, not a sentence of ours.
+    pub said: Option<String>,
+    pub action: Option<Action>,
+    /// How far the copy of the server has come, in percent (D212).
+    pub progress: Option<u8>,
+    /// This machine's link leaves the window nothing to show: its bar
+    /// says why.
+    pub bar: bool,
+    /// The list's foot has a line for it (D211). A host merely away
+    /// whose rows are in the list has none: its rows say "offline".
+    pub foot: bool,
+}
+
+impl Status {
+    /// Whether it asks for the attention colour: only what the person has
+    /// to settle (D260).
+    pub fn warns(&self) -> bool {
+        self.kind == Kind::ActionNeeded
+    }
+}
+
+/// What is known around the link: what the host is called, its
+/// sessions, where this machine's daemon logs.
+pub struct Context<'a> {
+    pub name: &'a str,
+    /// Other hosts are in the window too: a sentence about this one's
+    /// daemon says which (D258). With one, "the daemon" says it all.
+    pub several: bool,
+    pub sessions: &'a [SessionInfo],
+    pub daemon_log: &'a Path,
+}
+
+pub fn of(link: &Link, facts: &Context) -> Status {
+    let (here, name) = (link.policy().local, facts.name);
+    let Standing { kind, action, bar, foot, .. } = molf_core::status::of(link, !facts.sessions.is_empty());
+    let word = word(kind);
+    let blank = |title: String| Status {
+        kind,
+        head: word.clone(),
+        word: word.clone(),
+        title,
+        detail: None,
+        said: None,
+        action,
+        progress: None,
+        bar,
+        foot,
+    };
+    // `ssh`'s words in their block; molf's own reason is a sentence.
+    let split =
+        |failure: &Failure| (failure.said().is_none().then(|| failure.describe()), failure.said().map(str::to_string));
+    match link.state() {
+        LinkState::Connected => {
+            let waiting = facts
+                .sessions
+                .iter()
+                .filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Waiting))
+                .count();
+            let detail = Some(t!("host-sessions", count = facts.sessions.len(), waiting = waiting));
+            Status { detail, ..blank(word.clone()) }
+        }
+        LinkState::Connecting => blank(match (here, facts.several) {
+            (true, false) => t!("daemon-connecting"),
+            (true, true) => t!("daemon-connecting-on", host = name),
+            (false, _) => t!("host-connecting-to", host = name),
+        }),
+        // Out of sight is the phone's; the window says it as away. How
+        // many tries there were is not said (D254): Try again is the same
+        // after one or after ten.
+        LinkState::Reconnecting | LinkState::Paused => {
+            let title = match (here, facts.several) {
+                (true, false) => t!("daemon-reconnecting"),
+                (true, true) => t!("daemon-reconnecting-on", host = name),
+                (false, _) => t!("host-cant-reach-title", host = name),
+            };
+            let (detail, said) = link.last_said().map(split).unwrap_or_default();
+            let head = match link.away_since().and_then(clock) {
+                Some(time) => t!("host-not-connected-since", time = time),
+                None => word.clone(),
+            };
+            Status { head, detail, said, ..blank(title) }
+        }
+        LinkState::Failed(failure) => {
+            let log = facts.daemon_log.display().to_string();
+            let title = match (here, facts.several) {
+                (true, false) => t!("daemon-failed", log = log),
+                (true, true) => t!("daemon-failed-on", host = name, log = log),
+                (false, _) => t!("host-cant-reach-title", host = name),
+            };
+            let (detail, said) = split(failure);
+            Status { detail, said, ..blank(title) }
+        }
+        LinkState::SeatTaken if facts.several => blank(t!("daemon-seat-taken-on", host = name)),
+        LinkState::SeatTaken => blank(t!("daemon-seat-taken")),
+        LinkState::NoSessionList(error) => {
+            let reason = match error {
+                Some(error) => crate::errors::describe(error),
+                None => t!("error-unsupported"),
+            };
+            blank(if facts.several {
+                t!("daemon-no-session-list-on", host = name, reason = reason.as_str())
+            } else {
+                t!("daemon-no-session-list", reason = reason.as_str())
+            })
+        }
+        LinkState::Stopped => blank(t!("host-stopped-title", host = name)),
+        LinkState::Refused(Refusal::OtherBuild { sessions, .. }) => {
+            Status { detail: Some(restart_body(*sessions)), ..blank(t!("host-restart-title", host = name)) }
+        }
+        // Only where it goes, not a command: what this machine has does
+        // not run there (one that would was put there already, D212), and
+        // the server for that system comes from wherever the person gets
+        // molf.
+        LinkState::Refused(Refusal::ServerMissing { platform, path, .. }) => {
+            let os = molf_client::machine::system_name(platform);
+            Status {
+                detail: Some(t!("host-needs-molf-body", os = os.as_str())),
+                said: Some(path.clone()),
+                ..blank(t!("host-needs-molf-title", host = name, os = os.as_str()))
+            }
+        }
+        LinkState::SignInFailed(failure) => {
+            let (detail, said) = split(failure);
+            Status { detail, said, ..blank(t!("host-sign-in-title", host = name)) }
+        }
+        // Its own words: what keeps the server from getting there, and
+        // Try again, which copies it again.
+        LinkState::InstallFailed { failure, .. } => {
+            let (detail, said) = split(failure);
+            Status { detail, said, ..blank(t!("host-install-failed-title", host = name)) }
+        }
+        LinkState::Installing { done, missing } => {
+            let path = match missing {
+                Refusal::ServerMissing { path, .. } => Some(path.clone()),
+                Refusal::OtherBuild { .. } => None,
+            };
+            Status { said: path, progress: Some(*done), ..blank(t!("host-installing-title", host = name)) }
+        }
+    }
+}
+
+/// What restarting a daemon of another build there costs, in sessions
+/// counted by its processes (D223).
+fn restart_body(sessions: Option<usize>) -> String {
+    match sessions {
+        Some(count) => t!("host-restart-body", count = count),
+        None => t!("host-restart-body-unknown"),
+    }
+}
+
+/// "14:02", in this host's time zone.
+fn clock(at: SystemTime) -> Option<String> {
+    let secs = at.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
+    Local.timestamp_opt(secs as i64, 0).single().map(|at| at.format("%H:%M").to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use molf_core::link::{Event, Policy, window};
+
+    use super::*;
+    use crate::gui::host::reach::Reach;
+
+    fn facts() -> Context<'static> {
+        Context { name: "devbox", several: true, sessions: &[], daemon_log: Path::new("/s/daemon.log") }
+    }
+
+    fn link(reach: Reach) -> window::Link {
+        let mut link = window::Link::new(reach.policy(None), false);
+        link.apply(Event::Start);
+        link
+    }
+
+    fn lost(reach: Reach) -> window::Link {
+        let mut link = link(reach);
+        link.apply(Event::Reached(1));
+        link.apply(Event::Closed { attempt: 1, intended: false, at: SystemTime::now() });
+        link
+    }
+
+    /// A host away says its kind wherever it is shown — a wait, not in
+    /// the attention colour — and only another host with no rows has a
+    /// line at the foot.
+    #[test]
+    fn a_state_has_one_word() {
+        let status = of(&lost(Reach::Ssh { destination: "devbox".into() }), &facts());
+        assert_eq!(status.word, t!("host-not-connected"));
+        assert_eq!(status.kind, Kind::NotConnected);
+        assert!(!status.warns());
+        assert_eq!(status.title, t!("host-cant-reach-title", host = "devbox"));
+        assert_eq!(status.action, Some(Action::Retry));
+        assert!(status.foot && !status.bar);
+        assert_ne!(status.head, status.word, "the page says since when");
+
+        let status = of(&lost(Reach::Local), &facts());
+        assert_eq!(status.word, t!("host-not-connected"));
+        assert!(status.bar && !status.foot, "this machine's bar says it");
+    }
+
+    /// `ssh`'s words are shown as they came; molf's own reason is a
+    /// sentence of the catalogue.
+    #[test]
+    fn ssh_words_go_in_their_block() {
+        let mut far = link(Reach::Ssh { destination: "devbox".into() });
+        let said = Failure::Said("devbox: Permission denied (publickey).".into());
+        far.apply(Event::Failed(1, said, SystemTime::now()));
+        let status = of(&far, &facts());
+        assert_eq!(status.said.as_deref(), Some("devbox: Permission denied (publickey)."));
+        assert_eq!(status.detail, None);
+        let policy = Policy { quick: Duration::ZERO, ..Reach::Ssh { destination: "x".into() }.policy(None) };
+        let mut far = window::Link::new(policy, true);
+        far.apply(Event::Start);
+        far.apply(Event::Failed(1, Failure::NoAnswer, SystemTime::now()));
+        let status = of(&far, &facts());
+        assert_eq!((status.said, status.detail), (None, Some(Failure::NoAnswer.describe())));
+    }
+
+    /// The restart of another build is the one action that replaces.
+    #[test]
+    fn another_build_asks_for_a_restart() {
+        let mut here = link(Reach::Local);
+        here.apply(window::Event::Refused(
+            1,
+            Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) },
+        ));
+        let status = of(&here, &facts());
+        assert_eq!(status.word, t!("host-action-needed"));
+        assert!(status.warns());
+        assert_eq!(status.detail, Some(t!("host-restart-body", count = 2)));
+        assert!(status.action.is_some_and(Action::replaces));
+        assert!(status.foot && !status.bar);
+    }
+}

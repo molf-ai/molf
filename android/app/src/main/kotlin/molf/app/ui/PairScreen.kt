@@ -56,7 +56,7 @@ import java.util.concurrent.Executors
 import molf.app.PairError
 import molf.app.R
 
-/// The Pair a computer screen (mockup 5): the camera over the whole
+/// The Pair a host screen (mockup 5): the camera over the whole
 /// screen under the bar, looking for the QR, with the viewfinder's
 /// brackets in the middle and, over the picture at the bottom, how to get
 /// a code and a button for a pasted link. `camera` is off in the JVM
@@ -78,7 +78,7 @@ fun PairScreen(
                 IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = Ayu.text)
                 }
-                Text(stringResource(R.string.pair_a_computer), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.pair_a_host), style = MaterialTheme.typography.titleMedium)
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (camera) Scanner(onLink = onLink)

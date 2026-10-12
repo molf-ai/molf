@@ -20,3 +20,6 @@ rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"]
 ring = "0.17"
 sha2 = "0.11"
 tracing.workspace = true
+
+[lints]
+workspace = true

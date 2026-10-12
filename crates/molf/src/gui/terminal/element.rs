@@ -306,6 +306,112 @@ struct Cursor {
     glyph: Option<ShapedLine>,
 }
 
+/// Where the cells of the picture are drawn: from the panel's origin, the
+/// picture shifted up by the fraction of a row scrolled past.
+#[derive(Clone, Copy)]
+struct Grid {
+    origin: Point<Pixels>,
+    metrics: Metrics,
+    shift: Pixels,
+}
+
+impl Grid {
+    /// `width` cells from `col` on row `row` of the picture.
+    fn cell(&self, col: u16, row: u16, width: u16) -> Bounds<Pixels> {
+        let Metrics { cell_width, line_height, .. } = self.metrics;
+        Bounds::new(
+            point(self.origin.x + cell_width * col as f32, self.origin.y + line_height * row as f32 - self.shift),
+            size(cell_width * width as f32, line_height),
+        )
+    }
+
+    /// The picture's row of an absolute row, when it is among the `drawn`.
+    fn visible(&self, snapshot: &Snapshot, absolute: u64, drawn: u16) -> Option<u64> {
+        absolute.checked_sub(snapshot.offset).filter(|&row| row < drawn.min(snapshot.rows.len() as u16) as u64)
+    }
+}
+
+/// The selection and the search's matches, as tinted cells.
+fn overlays(snapshot: &Snapshot, grid: Grid, drawn: u16, width: u16) -> Vec<(Bounds<Pixels>, Hsla)> {
+    let mut overlays = Vec::new();
+    if let Some(selection) = &snapshot.selection {
+        for row in 0..drawn.min(snapshot.rows.len() as u16) {
+            if let Some((from, to)) = selection.columns_on(snapshot.offset + row as u64, width) {
+                overlays.push((grid.cell(from, row, to - from + 1), snapshot.selection_color));
+            }
+        }
+    }
+    let mut mark = |found: &Match, color: Hsla| {
+        // A match that runs over a soft wrap goes on at column zero of
+        // the next row.
+        let (mut row, mut col, mut left) = (found.row, found.col, found.len);
+        while left > 0 && col < width {
+            let take = left.min(width - col);
+            if let Some(on_screen) = grid.visible(snapshot, row, drawn) {
+                overlays.push((grid.cell(col, on_screen as u16, take), color));
+            }
+            left -= take;
+            row += 1;
+            col = 0;
+        }
+    };
+    for found in snapshot.matches.iter().filter(|m| Some(**m) != snapshot.current_match) {
+        mark(found, snapshot.match_color);
+    }
+    if let Some(current) = &snapshot.current_match {
+        mark(current, snapshot.current_match_color);
+    }
+    overlays
+}
+
+/// The cursor at `at` in `shape`; a block carries the cell's text in the
+/// background colour.
+fn cursor(snapshot: &Snapshot, grid: Grid, at: Cell, shape: CursorShape, base: &Font, window: &mut Window) -> Cursor {
+    let line = snapshot.rows.get(at.row as usize);
+    let text = line.map(|line| RowText::new(line));
+    let index = text.as_ref().and_then(|text| text.index_at_col(at.col));
+    // The whole cell under it: a cursor on the second column of a wide
+    // character covers the character, not the column after it.
+    let (col, wide) =
+        index.and_then(|i| text.as_ref().map(|t| (t.cells[i].col, t.cells[i].width))).unwrap_or((at.col, 1));
+    let cell_bounds = grid.cell(col, at.row, wide);
+    let bounds = match shape {
+        CursorShape::Block => cell_bounds,
+        CursorShape::Bar => Bounds::new(cell_bounds.origin, size(px(2.), grid.metrics.line_height)),
+        CursorShape::Underline => Bounds::new(
+            point(cell_bounds.origin.x, cell_bounds.origin.y + grid.metrics.line_height - px(2.)),
+            size(cell_bounds.size.width, px(2.)),
+        ),
+    };
+    // The whole cell's text, a cluster with its marks included: the
+    // cell is what the block covers.
+    let glyph = (shape == CursorShape::Block && snapshot.focused)
+        .then(|| {
+            let (text, index, line) = (text?, index?, line?);
+            let content = text.cell_text(index);
+            if content.trim().is_empty() {
+                return None;
+            }
+            let span = &line[text.cells[index].span];
+            let run = TextRun {
+                len: content.len(),
+                font: font_of(base, span.attrs),
+                color: color(snapshot.bg),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            Some(window.text_system().shape_line(
+                SharedString::from(content.to_string()),
+                px(snapshot.font_size),
+                &[run],
+                None,
+            ))
+        })
+        .flatten();
+    Cursor { bounds, glyph }
+}
+
 impl Element for TerminalElement {
     type RequestLayoutState = ();
     type PrepaintState = Layout;
@@ -364,16 +470,7 @@ impl Element for TerminalElement {
             });
         }
 
-        let shift = metrics.line_height * snapshot.shift;
-        let cell = |col: u16, row: u16, width: u16| {
-            Bounds::new(
-                point(
-                    bounds.origin.x + metrics.cell_width * col as f32,
-                    bounds.origin.y + metrics.line_height * row as f32 - shift,
-                ),
-                size(metrics.cell_width * width as f32, metrics.line_height),
-            )
-        };
+        let grid = Grid { origin: bounds.origin, metrics, shift: metrics.line_height * snapshot.shift };
 
         // A frame that arrived with another geometry than the panel has is
         // drawn as it came: what does not fit is clipped, what is missing is
@@ -403,94 +500,21 @@ impl Element for TerminalElement {
         cache.rows = kept;
 
         // Selection and search marks go over the backgrounds, under the text.
-        let visible = |absolute: u64| {
-            absolute.checked_sub(snapshot.offset).filter(|&row| row < drawn.min(snapshot.rows.len() as u16) as u64)
-        };
         let width = snapshot.cols.max(cols);
-        let mut overlays = Vec::new();
-        if let Some(selection) = &snapshot.selection {
-            for row in 0..drawn.min(snapshot.rows.len() as u16) {
-                if let Some((from, to)) = selection.columns_on(snapshot.offset + row as u64, width) {
-                    overlays.push((cell(from, row, to - from + 1), snapshot.selection_color));
-                }
-            }
-        }
-        let mut mark = |found: &Match, color: Hsla| {
-            // A match that runs over a soft wrap goes on at column zero of
-            // the next row.
-            let (mut row, mut col, mut left) = (found.row, found.col, found.len);
-            while left > 0 && col < width {
-                let take = left.min(width - col);
-                if let Some(on_screen) = visible(row) {
-                    overlays.push((cell(col, on_screen as u16, take), color));
-                }
-                left -= take;
-                row += 1;
-                col = 0;
-            }
-        };
-        for found in snapshot.matches.iter().filter(|m| Some(**m) != snapshot.current_match) {
-            mark(found, snapshot.match_color);
-        }
-        if let Some(current) = &snapshot.current_match {
-            mark(current, snapshot.current_match_color);
-        }
-
+        let overlays = overlays(snapshot, grid, drawn, width);
         let underline = snapshot.hovered_link.as_ref().and_then(|(row, link)| {
-            let row = visible(*row)? as u16;
-            let under = cell(link.from, row, link.to - link.from + 1);
+            let row = grid.visible(snapshot, *row, drawn)? as u16;
+            let under = grid.cell(link.from, row, link.to - link.from + 1);
             Some(Bounds::new(
                 point(under.origin.x, under.origin.y + metrics.line_height - px(2.)),
                 size(under.size.width, px(1.)),
             ))
         });
 
-        let cursor = snapshot.cursor.filter(|(at, _)| at.row < drawn).map(|(at, shape)| {
-            let line = snapshot.rows.get(at.row as usize);
-            let text = line.map(|line| RowText::new(line));
-            let index = text.as_ref().and_then(|text| text.index_at_col(at.col));
-            // The whole cell under it: a cursor on the second column of a wide
-            // character covers the character, not the column after it.
-            let (col, wide) =
-                index.and_then(|i| text.as_ref().map(|t| (t.cells[i].col, t.cells[i].width))).unwrap_or((at.col, 1));
-            let cell_bounds = cell(col, at.row, wide);
-            let bounds = match shape {
-                CursorShape::Block => cell_bounds,
-                CursorShape::Bar => Bounds::new(cell_bounds.origin, size(px(2.), metrics.line_height)),
-                CursorShape::Underline => Bounds::new(
-                    point(cell_bounds.origin.x, cell_bounds.origin.y + metrics.line_height - px(2.)),
-                    size(cell_bounds.size.width, px(2.)),
-                ),
-            };
-            // The whole cell's text, a cluster with its marks included: the
-            // cell is what the block covers.
-            let glyph = (shape == CursorShape::Block && snapshot.focused)
-                .then(|| {
-                    let (text, index, line) = (text?, index?, line?);
-                    let content = text.cell_text(index);
-                    if content.trim().is_empty() {
-                        return None;
-                    }
-                    let span = &line[text.cells[index].span];
-                    let run = TextRun {
-                        len: content.len(),
-                        font: font_of(&base, span.attrs),
-                        color: color(snapshot.bg),
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    };
-                    Some(window.text_system().shape_line(
-                        SharedString::from(content.to_string()),
-                        font_size,
-                        &[run],
-                        None,
-                    ))
-                })
-                .flatten();
-            Cursor { bounds, glyph }
-        });
-
+        let cursor = snapshot
+            .cursor
+            .filter(|(at, _)| at.row < drawn)
+            .map(|(at, shape)| cursor(snapshot, grid, at, shape, &base, window));
         Layout { metrics, hitbox, rows: laid_out, overlays, cursor, underline }
     }
 

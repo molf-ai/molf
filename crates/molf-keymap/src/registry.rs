@@ -62,18 +62,7 @@ pub enum Label {
 }
 
 impl Label {
-    /// The key for a concrete invocation, e.g. a row of the keymap window.
-    /// `None` if the arguments do not pick a variant.
-    pub fn key_for(&self, args: Option<&Value>) -> Option<&'static str> {
-        match self {
-            Label::Key(key) => Some(key),
-            Label::ByVariant { field, keys } => {
-                let chosen = args?.get(field)?.as_str()?;
-                keys.iter().find(|(variant, _)| *variant == chosen).map(|(_, key)| *key)
-            }
-        }
-    }
-
+    /// Every message the label may show: the catalogue gate's question.
     pub fn keys(&self) -> Vec<&'static str> {
         match self {
             Label::Key(key) => vec![key],
@@ -252,15 +241,15 @@ commands! {
         /// A new terminal in the active group, in the active tab's folder
         /// (S5).
         NewTerminal () needs [Daemon] => "cmd-workspace-new-terminal";
-        /// A new terminal in the active group on a computer chosen from the
+        /// A new terminal in the active group on a host chosen from the
         /// window's (spec/remote.md RM12), in its home.
         NewSessionOn () => "cmd-workspace-new-session-on";
-        /// Another computer into the window, chosen from `~/.ssh/config` or
-        /// typed: its name joins `computers` in `settings.json`.
-        ConnectComputer () => "cmd-workspace-connect-computer";
-        /// Another computer out of the window: its name leaves `computers`,
+        /// Another host into the window, chosen from `~/.ssh/config` or
+        /// typed: its name joins `hosts` in `settings.json`.
+        ConnectHost () => "cmd-workspace-connect-host";
+        /// Another host out of the window: its name leaves `hosts`,
         /// its sessions run on there (D211).
-        DisconnectComputer () => "cmd-workspace-disconnect-computer";
+        DisconnectHost () => "cmd-workspace-disconnect-host";
         /// Close the active tab: a pinned session's is hidden and lives on in
         /// the list; any other session ends, with a question when a program
         /// is running in it (D115).
@@ -501,9 +490,6 @@ mod tests {
             assert_eq!(&labelled, choices, "{}", spec.id);
         }
         let focus = command("workspace::FocusPane").unwrap();
-        assert_eq!(focus.label.key_for(Some(&json!({ "dir": "left" }))), Some("cmd-workspace-focus-pane-left"));
-        assert_eq!(focus.label.key_for(None), None);
-
         let ways = focus.invocations();
         assert_eq!(ways.len(), 4);
         assert_eq!(ways[2].args, Some(json!({ "dir": "left" })));

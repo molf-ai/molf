@@ -62,12 +62,13 @@ impl Wanted {
     }
 }
 
+#[derive(Debug, Clone)]
 pub enum Event<K: Key> {
-    /// A computer's whole list: nothing in it is news.
-    Listed(K::Computer, Vec<SessionInfo>),
-    Update(K::Computer, Update),
-    Online(K::Computer, bool),
-    Dropped(K::Computer),
+    /// A host's whole list: nothing in it is news.
+    Listed(K::HostId, Vec<SessionInfo>),
+    Update(K::HostId, Update),
+    Online(K::HostId, bool),
+    Dropped(K::HostId),
     /// The session the person looks at now, in the window that has the
     /// desktop's focus, or none.
     Front(Option<K>),
@@ -88,7 +89,7 @@ pub enum Effect<K: Key> {
 
 pub struct Attention<K: Key> {
     agents: HashMap<K, AgentInfo>,
-    online: BTreeSet<K::Computer>,
+    online: BTreeSet<K::HostId>,
     front: Option<K>,
     wanted: Wanted,
     /// `MarkSeen` sent and not yet answered by a change of the session:
@@ -117,23 +118,23 @@ impl<K: Key + Hash> Attention<K> {
     pub fn apply(&mut self, event: Event<K>) -> Vec<Effect<K>> {
         let mut out = Vec::new();
         match event {
-            Event::Listed(computer, sessions) => {
+            Event::Listed(host, sessions) => {
                 let asking: Vec<K> = self
                     .agents
                     .iter()
-                    .filter(|(k, agent)| k.computer() == computer && Ask::of(Some(agent)).is_some())
+                    .filter(|(k, agent)| k.host() == host && Ask::of(Some(agent)).is_some())
                     .map(|(k, _)| k.clone())
                     .collect();
-                self.agents.retain(|k, _| k.computer() != computer);
+                self.agents.retain(|k, _| k.host() != host);
                 // A request made over the old connection may never be
                 // answered.
-                self.asked.retain(|k| k.computer() != computer);
+                self.asked.retain(|k| k.host() != host);
                 for session in sessions {
                     if let Some(agent) = session.agent {
-                        self.agents.insert(K::new(computer.clone(), session.id), agent);
+                        self.agents.insert(K::new(host.clone(), session.id), agent);
                     }
                 }
-                // Answered elsewhere while the line was down — on the phone,
+                // Answered elsewhere while the link was down — on the phone,
                 // in another window — or gone: its note goes. Nothing in
                 // the list is news.
                 for key in asking {
@@ -145,28 +146,28 @@ impl<K: Key + Hash> Attention<K> {
                     self.look(front, &mut out);
                 }
             }
-            Event::Update(computer, Update::SessionAdded { session } | Update::SessionChanged { session }) => {
-                self.changed(K::new(computer, session.id), session.agent, &mut out)
+            Event::Update(host, Update::SessionAdded { session } | Update::SessionChanged { session }) => {
+                self.changed(K::new(host, session.id), session.agent, &mut out)
             }
-            Event::Update(computer, Update::SessionRemoved { session }) => {
-                let key = K::new(computer, session);
+            Event::Update(host, Update::SessionRemoved { session }) => {
+                let key = K::new(host, session);
                 self.asked.remove(&key);
                 if Ask::of(self.agents.remove(&key).as_ref()).is_some() {
                     out.push(Effect::Retract(key));
                 }
             }
             Event::Update(..) => {}
-            Event::Online(computer, online) => {
+            Event::Online(host, online) => {
                 if online {
-                    self.online.insert(computer);
+                    self.online.insert(host);
                 } else {
-                    self.online.remove(&computer);
+                    self.online.remove(&host);
                 }
             }
-            Event::Dropped(computer) => {
-                self.online.remove(&computer);
-                self.asked.retain(|k| k.computer() != computer);
-                let gone: Vec<K> = self.agents.keys().filter(|k| k.computer() == computer).cloned().collect();
+            Event::Dropped(host) => {
+                self.online.remove(&host);
+                self.asked.retain(|k| k.host() != host);
+                let gone: Vec<K> = self.agents.keys().filter(|k| k.host() == host).cloned().collect();
                 for key in gone {
                     if Ask::of(self.agents.remove(&key).as_ref()).is_some() {
                         out.push(Effect::Retract(key));
@@ -220,7 +221,7 @@ impl<K: Key + Hash> Attention<K> {
     /// Looked at: "finished" and "waiting" hold until then (S10).
     fn look(&mut self, key: K, out: &mut Vec<Effect<K>>) {
         let unseen = self.agents.get(&key).is_some_and(|a| !a.seen);
-        if unseen && self.online.contains(&key.computer()) && self.asked.insert(key.clone()) {
+        if unseen && self.online.contains(&key.host()) && self.asked.insert(key.clone()) {
             out.push(Effect::MarkSeen(key));
         }
     }
@@ -303,7 +304,7 @@ mod tests {
         assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, true))), [Effect::Retract(k(1))]);
     }
 
-    /// A note of a request answered while the line was down goes with the
+    /// A note of a request answered while the link was down goes with the
     /// list that comes after it.
     #[test]
     fn a_list_takes_back_what_was_answered_meanwhile() {
@@ -315,7 +316,7 @@ mod tests {
         assert_eq!(a.apply(changed(with_agent(1, AgentState::Working, false))), []);
     }
 
-    /// Without the line nothing is told; the list after it asks anew.
+    /// Without the link nothing is told; the list after it asks anew.
     #[test]
     fn seen_waits_for_the_line() {
         let mut a = attention();

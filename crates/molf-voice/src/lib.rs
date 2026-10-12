@@ -6,9 +6,13 @@
 //! stop (`record`, behind the `microphone` feature: it links the audio
 //! stack) — and the WAV the recording becomes (`wav`) are the window's,
 //! where the microphone is; the one request to the speech
-//! service (`gemini`) is the daemon's, which holds the provider and its key
-//! and answers `Transcribe` for any client.
+//! service (`gemini`, behind the `service` feature: it links an HTTP client
+//! and its TLS) is the daemon's, which holds the provider and its key and
+//! answers `Transcribe` for any client. The configuration is the request's
+//! own: the daemon translates its settings into it, so this crate does not
+//! know where they are kept.
 
+#[cfg(feature = "service")]
 pub mod gemini;
 #[cfg(feature = "microphone")]
 pub mod play;
@@ -28,6 +32,12 @@ pub const SAMPLE_RATE: u32 = 16_000;
 /// 32 KB a second — so about seven and a half minutes, with room for the JSON
 /// around it.
 pub const MAX_AUDIO_BYTES: usize = 14 * 1024 * 1024;
+
+/// The environment variable the daemon reads when `voice.gemini.api_key` is
+/// null: what Google's own tools read. Outside `gemini` so a test of a
+/// client can tell whether the daemon beside it has a key without linking
+/// the request.
+pub const API_KEY_VARIABLE: &str = "GEMINI_API_KEY";
 
 /// What went wrong, one variant per thing a person can be told. The words
 /// are the window's: it owns the catalogue.

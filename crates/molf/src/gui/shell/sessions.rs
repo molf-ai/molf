@@ -7,17 +7,21 @@ use std::path::PathBuf;
 use futures::StreamExt as _;
 use gpui_kit::{AppContext as _, Context, Entity};
 use molf_layout::Place;
-use molf_proto::{Call, CallResult, RefusedReason, SessionInfo, Spawn, WirePath};
+use molf_proto::{Call, CallResult, SessionInfo, Spawn, WirePath};
 use molf_settings::gui::Sound;
 
-use molf_core::{attention::Ask, sessions};
+use molf_core::{
+    attention::Ask,
+    sessions,
+    window::{Close, CloseRefused},
+};
 use molf_proto::Update;
 
 use crate::{
     gui::{
         notify::{self, Desktop},
         shell::{Shell, later},
-        table::{Change, Computer, Key, key, wire},
+        table::{Change, HostId, Key, key, wire},
         terminal::{TerminalEvent, TerminalView},
     },
     t,
@@ -30,9 +34,9 @@ impl Shell {
         self.table.all()
     }
 
-    /// One computer's sessions, in its daemon's order.
-    pub fn sessions_of(&self, computer: Computer) -> &[SessionInfo] {
-        self.table.of(computer)
+    /// One host's sessions, in its daemon's order.
+    pub fn sessions_of(&self, host: HostId) -> &[SessionInfo] {
+        self.table.of(host)
     }
 
     pub fn session(&self, key: Key) -> Option<&SessionInfo> {
@@ -53,36 +57,37 @@ impl Shell {
         self.views.get(&session).map(|(view, _)| view)
     }
 
-    /// Where a row is in the list.
-    pub fn position(&self, session: Key) -> Option<usize> {
-        self.table.position(session)
-    }
-
     /// The list's pinned rows are its first this many (D115).
     pub fn pinned_count(&self) -> usize {
         self.table.pinned_count()
     }
 
-    /// Whether ending this session ends an agent too: then Stop asks first.
-    pub fn agent_alive(&self, session: Key) -> bool {
-        self.session(session).is_some_and(|s| s.agent.is_some())
+    /// What Stop does to this session: asks first when an agent ends with
+    /// it (S2); `None` when it is gone.
+    pub fn stop_of(&self, session: Key) -> Option<sessions::Stop> {
+        self.table.sessions().stop(&session)
     }
 
-    /// A new session on `computer` in `cwd`, shown at `place` once its
+    /// The hosts a new session can open on, this one first (S5).
+    pub fn spawn_targets(&self) -> Vec<HostId> {
+        self.table.sessions().spawn_targets(self.hosts())
+    }
+
+    /// A new session on `host` in `cwd`, shown at `place` once its
     /// daemon has it.
-    pub fn spawn_at(&mut self, computer: Computer, cwd: PathBuf, place: Place, cx: &mut Context<Self>) {
-        self.spawn(computer, cwd, (None, Vec::new()), place, cx);
+    pub fn spawn_at(&mut self, host: HostId, cwd: PathBuf, place: Place, cx: &mut Context<Self>) {
+        self.spawn(host, cwd, (None, Vec::new()), place, cx);
     }
 
     pub(in crate::gui) fn spawn(
         &mut self,
-        computer: Computer,
+        host: HostId,
         cwd: PathBuf,
         (program, args): (Option<String>, Vec<String>),
         place: Place,
         cx: &mut Context<Self>,
     ) {
-        if !self.connected_to(computer) {
+        if !self.connected_to(host) {
             return;
         }
         let look = self.look(cx);
@@ -99,15 +104,15 @@ impl Shell {
         // Answered in its place among the updates: a session that ends at
         // once is removed after it was shown, never shown after it was
         // removed.
-        self.request(computer, Call::Spawn(request), move |shell, result, cx| match result {
-            CallResult::Spawned { session } => shell.show_spawned(computer, session, place, cx),
-            CallResult::Error(error) => shell.fail(computer, &error, cx),
+        self.request(host, Call::Spawn(request), move |shell, result, cx| match result {
+            CallResult::Spawned { session } => shell.show_spawned(host, session, place, cx),
+            CallResult::Error(error) => shell.fail(host, &error, cx),
             _ => {}
         });
     }
 
-    fn show_spawned(&mut self, computer: Computer, info: SessionInfo, place: Place, cx: &mut Context<Self>) {
-        let id = key(computer, info.id);
+    fn show_spawned(&mut self, host: HostId, info: SessionInfo, place: Place, cx: &mut Context<Self>) {
+        let id = key(host, info.id);
         // Taken in only if the list still holds it. The answer comes after
         // every update the daemon sent before it, so a session missing from
         // the list here has already ended: its removal came first, or a
@@ -116,7 +121,7 @@ impl Shell {
         if !self.table.contains(id) {
             return;
         }
-        self.take_list_update(computer, Update::SessionChanged { session: info }, cx);
+        self.take_list_update(host, Update::SessionChanged { session: info }, cx);
         // The place was chosen when the terminal was asked for; the group may
         // be gone by the time it arrives, and then it goes where the person
         // is now.
@@ -130,8 +135,8 @@ impl Shell {
         }
         let Some(info) = self.session(session).cloned() else { return };
         let look = self.look(cx);
-        let client = self.line(session.computer).link.client().clone();
-        let view = cx.new(|cx| TerminalView::new(session.computer, client, info, look, cx));
+        let client = self.link(session.host).driver.client().clone();
+        let view = cx.new(|cx| TerminalView::new(session.host, client, info, look, cx));
         // Kept with the view, so it goes when the view goes.
         let subscription =
             cx.subscribe(&view, move |shell, _, event: &TerminalEvent, cx| shell.on_terminal_event(session, event, cx));
@@ -144,27 +149,27 @@ impl Shell {
             TerminalEvent::Typed => self.mark_seen(session, cx),
             // Start or try again; another build is never replaced from a
             // terminal — its page asks, with the count of what closes.
-            TerminalEvent::Reconnect => self.retry_computer(session.computer, false, cx),
+            TerminalEvent::Reconnect => self.retry_host(session.host, false, cx),
             TerminalEvent::Problem(text) => self.notice(text.clone(), cx),
         }
     }
 
-    /// An update of `computer`'s list — a session added, changed, gone, or
+    /// An update of `host`'s list — a session added, changed, gone, or
     /// its title — taken in by the table, and what it says done.
-    pub(in crate::gui) fn take_list_update(&mut self, computer: Computer, update: Update, cx: &mut Context<Self>) {
+    pub(in crate::gui) fn take_list_update(&mut self, host: HostId, update: Update, cx: &mut Context<Self>) {
         // What the person looks at now decides whether news is a note or
         // already seen.
         self.mark_seen_if_looked_at(cx);
-        let changes = self.table.update(computer, &update);
+        let changes = self.table.update(host, &update);
         match update {
             Update::SessionAdded { session } | Update::SessionChanged { session } => {
-                let id = key(computer, session.id);
+                let id = key(host, session.id);
                 if let (Some(info), Some((view, _))) = (self.session(id).cloned(), self.views.get(&id)) {
                     view.update(cx, |view, cx| view.set_info(info, cx));
                 }
             }
             Update::SessionRemoved { session } => {
-                let session = key(computer, session);
+                let session = key(host, session);
                 self.views.remove(&session);
                 // The tab goes with it, in any window (DM10); the list loses
                 // its row whether or not there was a tab.
@@ -181,7 +186,7 @@ impl Shell {
         for change in changes {
             match change {
                 Change::Sessions(sessions::Effect::SetPinned { key, pinned }) => {
-                    self.call(key.computer, Call::SetPinned { session: wire(key), pinned }, cx)
+                    self.call(key.host, Call::SetPinned { session: wire(key), pinned }, cx)
                 }
                 Change::Sessions(sessions::Effect::Arranged) => arranged = true,
                 Change::Sessions(sessions::Effect::OrderChanged) => order = true,
@@ -195,7 +200,7 @@ impl Shell {
                     }
                 }
                 Change::Attention(molf_core::attention::Effect::MarkSeen(session)) => {
-                    self.call(session.computer, Call::MarkSeen { session: wire(session) }, cx)
+                    self.call(session.host, Call::MarkSeen { session: wire(session) }, cx)
                 }
             }
         }
@@ -214,21 +219,28 @@ impl Shell {
     /// A name of the person's; `None` gives the automatic one back (S4).
     pub fn rename(&mut self, session: Key, name: Option<String>, cx: &mut Context<Self>) {
         let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
-        self.call(session.computer, Call::Rename { session: wire(session), name }, cx);
+        self.call(session.host, Call::Rename { session: wire(session), name }, cx);
     }
 
     /// The row put at `index` of the list — counted once it is taken out
     /// — into the section `pinned` names (S3, D115). The place is this
     /// window's (D210) and goes into `windows.json`; a pin is the session's,
-    /// and its daemon is told; across the line only with the line to it
+    /// and its daemon is told; across the link only with the link to it
     /// (D244).
     pub fn reorder(&mut self, session: Key, index: usize, pinned: bool, cx: &mut Context<Self>) {
         let changes = self.table.place(session, index, pinned);
         self.carry_out_table(changes, cx);
     }
 
+    /// The row dragged to `to` of the list — counted with the row still
+    /// there — and let go, into the section `pinned` names (S3, D115).
+    pub fn move_row(&mut self, session: Key, to: usize, pinned: bool, cx: &mut Context<Self>) {
+        let changes = self.table.move_row(session, to, pinned);
+        self.carry_out_table(changes, cx);
+    }
+
     /// Pinned: to the end of the pinned rows; unpinned: to the head of the
-    /// others (D115). Not without the line to it (D244).
+    /// others (D115). Not without the link to it (D244).
     pub fn set_pinned(&mut self, session: Key, pinned: bool, cx: &mut Context<Self>) {
         let changes = self.table.pin(session, pinned);
         self.carry_out_table(changes, cx);
@@ -240,6 +252,13 @@ impl Shell {
         }
     }
 
+    /// Whether closing `tab` only hides it — what its close button says,
+    /// asked of the same rule that closes it, so the dash and the cross
+    /// never disagree with what a click does.
+    pub fn closing_hides(&self, tab: molf_layout::TabId) -> bool {
+        molf_core::window::close_tab(&self.layout.core, self.table.sessions(), tab, false) == Close::Hide
+    }
+
     /// Closing a tab (D115). The list's tab and a pinned session's are
     /// hidden; any other session ends — at once when only a shell at its
     /// prompt goes with it, after a question otherwise. The daemon checks,
@@ -247,34 +266,20 @@ impl Shell {
     /// would end it. Without the daemon nothing can end, and the tab is
     /// only hidden.
     pub fn close_tab(&mut self, tab: molf_layout::TabId, cx: &mut Context<Self>) {
-        let target = self
-            .layout
-            .model()
-            .tab(tab)
-            .and_then(|t| t.session())
-            .filter(|s| self.connected_to(s.computer))
-            .and_then(|s| Some((s, self.session(s)?)))
-            .filter(|(_, info)| !info.pinned)
-            .map(|(s, info)| (s, info.incarnation));
-        let Some((session, incarnation)) = target else {
-            self.apply(cx, |ws| drop(ws.close_tab(tab)));
-            return;
-        };
-        // Off in the settings, the tab closes whatever runs in it.
-        let if_idle = self.settings().terminal.confirm_close;
-        let call = Call::Kill { session: wire(session), incarnation, if_idle };
-        self.request(session.computer, call, move |shell, result, cx| {
-            let CallResult::Error(error) = result else { return };
-            let program = error
-                .details
-                .as_ref()
-                .and_then(|d| d.program.as_deref().map(str::to_string))
-                .filter(|_| error.reason() == Some(RefusedReason::ProgramRunning));
-            match program {
-                Some(program) => shell.ask_close(session, incarnation, program, cx),
-                None => shell.fail(session.computer, &error, cx),
+        let confirm = self.settings().terminal.confirm_close;
+        match molf_core::window::close_tab(&self.layout.core, self.table.sessions(), tab, confirm) {
+            Close::Hide => self.apply(cx, |ws| drop(ws.close_tab(tab))),
+            Close::Kill { session, incarnation, if_idle } => {
+                let call = Call::Kill { session: wire(session), incarnation, if_idle };
+                self.request(session.host, call, move |shell, result, cx| {
+                    let CallResult::Error(error) = result else { return };
+                    match molf_core::window::close_refused(&error) {
+                        CloseRefused::Ask { program } => shell.ask_close(session, incarnation, program, cx),
+                        CloseRefused::Say => shell.fail(session.host, &error, cx),
+                    }
+                });
             }
-        });
+        }
     }
 
     /// The question of a close that would end a program (D115), in the
@@ -297,19 +302,10 @@ impl Shell {
         self.apply(cx, |ws| ws.tab_of(session).map(|tab| ws.close_tab(tab)));
     }
 
-    /// Stop: the process ends and the session leaves the list (S2, DM10).
-    /// The question about a living agent is the list's to ask, before this.
-    pub fn stop(&mut self, session: Key, cx: &mut Context<Self>) {
-        // A Stop names the process the row showed; a row already gone has
-        // none left to name.
-        let Some(incarnation) = self.session(session).map(|s| s.incarnation) else { return };
-        self.stop_incarnation(session, incarnation, cx);
-    }
-
-    /// Stop exactly this process: a question answered after the shell was
+    /// Stop exactly this process: the session leaves the list (S2, DM10): a question answered after the shell was
     /// replaced does not end the new one.
     pub fn stop_incarnation(&mut self, session: Key, incarnation: u32, cx: &mut Context<Self>) {
-        self.call(session.computer, Call::Kill { session: wire(session), incarnation, if_idle: false }, cx);
+        self.call(session.host, Call::Kill { session: wire(session), incarnation, if_idle: false }, cx);
     }
 
     /// "Open in new window": the session's tab, wherever it was or wasn't,
@@ -342,7 +338,7 @@ impl Shell {
                 Ask::Waiting => t!("notify-waiting"),
                 Ask::Done => t!("notify-done"),
             },
-            folder: info.cwd.display_from(self.home_of(session.computer)),
+            folder: info.cwd.display_from(self.home_of(session.host)),
             quiet: self.settings().agent.sound == Sound::None,
         };
         if let Some(desktop) = &self.desktop {

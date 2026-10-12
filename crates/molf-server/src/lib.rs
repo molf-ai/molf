@@ -30,6 +30,7 @@ mod seat;
 mod server;
 mod settings;
 mod signal;
+pub mod timing;
 mod tracker;
 mod tray;
 
@@ -48,6 +49,7 @@ pub use crate::{
         accept::HANDSHAKES,
         listen::{AddressSource, LOOPBACK, SystemAddresses},
     },
+    timing::Timing,
     tray::StartTray,
 };
 
@@ -57,7 +59,13 @@ pub use crate::{
 /// is the build's identifier (D204), written into the lock with the pid. `settle` runs
 /// once this process is the daemon and before anyone is served, on its only
 /// thread: where the environment is made the login shell's (D208).
-pub fn run(dirs: Dirs, tray: Option<StartTray>, build: &str, settle: impl FnOnce()) -> std::io::Result<()> {
+pub fn run(
+    dirs: Dirs,
+    tray: Option<StartTray>,
+    build: &str,
+    timing: Timing,
+    settle: impl FnOnce(),
+) -> std::io::Result<()> {
     lifecycle::daemonise(&dirs)?;
     abort_on_panic();
     // The lock decides which of several daemons started at the same moment
@@ -70,7 +78,7 @@ pub fn run(dirs: Dirs, tray: Option<StartTray>, build: &str, settle: impl FnOnce
     settle();
     let listener = lifecycle::bind(&dirs, &lock)?;
     // After `bind`: the helper's first act is to connect.
-    let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses));
+    let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses), timing);
     stop_on_sigterm(daemon.hub.clone())?;
     let hub = daemon.hub.clone();
     tracing::info!(build, run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
@@ -140,16 +148,20 @@ fn stop_on_sigterm(hub: Arc<hub::Hub>) -> std::io::Result<()> {
 /// (DM7). Leaving closes everything the daemon owns but does not end the
 /// process: the test runner is not the daemon's to end.
 pub fn run_in_process(dirs: Dirs) -> std::io::Result<InProcess> {
-    run_in_process_with(dirs, Box::new(SystemAddresses))
+    run_in_process_with(dirs, Box::new(SystemAddresses), Timing::default())
 }
 
 /// As `run_in_process`, with the interfaces' addresses coming from
 /// `addresses` instead of the kernel: a test makes an interface appear.
-pub fn run_in_process_with(dirs: Dirs, addresses: Box<dyn AddressSource>) -> std::io::Result<InProcess> {
+pub fn run_in_process_with(
+    dirs: Dirs,
+    addresses: Box<dyn AddressSource>,
+    timing: Timing,
+) -> std::io::Result<InProcess> {
     dirs.ensure_runtime()?;
     let _ = std::fs::remove_file(dirs.socket());
     let listener = std::os::unix::net::UnixListener::bind(dirs.socket())?;
-    let (daemon, leaving) = Daemon::assemble(dirs, None, addresses);
+    let (daemon, leaving) = Daemon::assemble(dirs, None, addresses, timing);
     let hub = daemon.hub.clone();
     let serving = hub.clone();
     std::thread::spawn(move || server::listen(listener, serving));
@@ -219,7 +231,12 @@ struct Daemon {
 impl Daemon {
     /// The daemon's parts, and the channel on which the hub says it is time
     /// to leave.
-    fn assemble(dirs: Dirs, tray: Option<StartTray>, addresses: Box<dyn AddressSource>) -> (Self, Receiver<()>) {
+    fn assemble(
+        dirs: Dirs,
+        tray: Option<StartTray>,
+        addresses: Box<dyn AddressSource>,
+        timing: Timing,
+    ) -> (Self, Receiver<()>) {
         let config = settings::open(&dirs);
         // The shim and the hook socket before any session: a pty started without
         // them would run an agent nobody hears from (DM15).
@@ -227,8 +244,17 @@ impl Daemon {
         adapters::install(&dirs, agents.clone(), |_| {});
         let launcher = Launcher::install(&dirs);
         let (leave, leaving) = channel();
-        let hub =
-            Hub::new(dirs, config.config(), launcher, tray::Tray::new(tray), leave, addresses, config.file(), agents);
+        let hub = Hub::new(hub::Parts {
+            dirs,
+            config: config.config(),
+            launcher,
+            tray: tray::Tray::new(tray),
+            leaving: leave,
+            addresses,
+            settings: config.file(),
+            agents,
+            timing,
+        });
         config.attach(&hub);
         let hooks = adapters::listen(&hub);
         hub.net().start();

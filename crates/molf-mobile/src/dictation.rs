@@ -4,7 +4,12 @@
 
 use molf_proto::{Call, CallResult, InputEvent, SessionId};
 
-use crate::api::Core;
+use molf_core::provider::{self, Candidate, Capability, Choice};
+
+use crate::{
+    api::Core,
+    types::{Notice, RunsOn},
+};
 
 /// A recording under way.
 pub(crate) struct Dictation {
@@ -21,32 +26,42 @@ impl Core {
     /// Runs on (D203, D214): `host` turns every dictation into text from
     /// now on; `None` lets the core choose again. Kept with the hosts.
     pub fn set_voice_host(&self, host: Option<String>) {
-        {
-            let mut stored = self.inner.stored.lock().unwrap();
+        let write = {
+            let mut stored = self.inner.stored.lock();
             stored.voice_host = host;
-            stored.save(self.inner.storage.as_ref());
-        }
+            self.inner.snapshot(&stored)
+        };
+        self.inner.write(write);
         self.inner.listener.hosts_changed();
     }
 
-    /// Who turns a dictation into a session of `host` into text (D203): the
-    /// host chosen under Runs on, when it is connected and has voice
-    /// on; without a choice, `host` itself when it has, else the first that
-    /// has. `None`: nobody would, and the microphone is not offered.
+    /// Who turns a dictation into a session of `host` into text: the rule
+    /// is the core's and the window's (`molf_core::provider`, D255) —
+    /// the host chosen under Runs on, else `host` itself, else the first
+    /// that hears. `None`: nobody would, and the microphone is not offered.
     pub fn dictation_host(&self, host: String) -> Option<String> {
-        let chosen = self.inner.stored.lock().unwrap().voice_host.clone();
-        let hears =
-            |id: &String| self.with_link_value(id, |link| link.voice() && link.client().is_some()).unwrap_or(false);
-        // The window's rule too (D238); the hosts are asked for only when
-        // neither the choice nor the session's own decides.
-        let all = [()].into_iter().flat_map(|()| self.hosts()).map(|host| host.id);
-        molf_core::voice::hearer(chosen, Some(host), all, hears)
+        let chosen = self.inner.stored.lock().voice_host.clone();
+        provider::provider(Capability::Voice, chosen.as_ref(), Some(&host), &self.candidates())
+    }
+
+    /// The line under Runs on in the phone's settings (D214): `None` while
+    /// there is nothing to choose from — voice on in fewer than two
+    /// hosts, and nothing chosen (D255) — and then there is no row.
+    pub fn runs_on(&self) -> Option<RunsOn> {
+        let chosen = self.inner.stored.lock().voice_host.clone();
+        let name = |id: String| self.hosts().into_iter().find(|h| h.id == id).map_or(id, |h| h.name);
+        Some(match provider::choice(Capability::Voice, chosen.as_ref(), &self.candidates())? {
+            Choice::Automatic => RunsOn::Automatic,
+            Choice::There(id) => RunsOn::There { name: name(id) },
+            Choice::Away(id) => RunsOn::Away { name: name(id) },
+            Choice::Off(id) => RunsOn::Off { name: name(id) },
+        })
     }
 
     /// The microphone opened for `session`: the address is taken now (V2),
     /// whatever is in front when it ends.
     pub fn dictation_start(&self, host: String, session: u64) {
-        *self.inner.dictation.lock().unwrap() = Some(Dictation { host, session, pcm: Vec::new() });
+        *self.inner.dictation.lock() = Some(Dictation { host, session, pcm: Vec::new() });
     }
 
     /// PCM s16le, mono, 16 kHz, as the daemon expects (V3). Returns the
@@ -54,7 +69,7 @@ impl Core {
     /// request is 14 MiB, and what is over it is dropped.
     pub fn dictation_feed(&self, pcm: Vec<u8>) -> f32 {
         let level = rms(&pcm);
-        if let Some(dictation) = self.inner.dictation.lock().unwrap().as_mut() {
+        if let Some(dictation) = self.inner.dictation.lock().as_mut() {
             let room = molf_voice::MAX_AUDIO_BYTES.saturating_sub(dictation.pcm.len() + 44);
             dictation.pcm.extend_from_slice(&pcm[..pcm.len().min(room)]);
         }
@@ -63,12 +78,12 @@ impl Core {
 
     /// Seconds recorded so far.
     pub fn dictation_seconds(&self) -> f32 {
-        self.inner.dictation.lock().unwrap().as_ref().map_or(0.0, |d| molf_voice::wav::seconds(&d.pcm))
+        self.inner.dictation.lock().as_ref().map_or(0.0, |d| molf_voice::wav::seconds(&d.pcm))
     }
 
     /// Thrown away: nothing is sent.
     pub fn dictation_discard(&self) {
-        *self.inner.dictation.lock().unwrap() = None;
+        *self.inner.dictation.lock() = None;
     }
 
     /// Stop and send: the WAV goes to the daemon of the session's host,
@@ -76,21 +91,29 @@ impl Core {
     /// the service — the interface calls from a background thread and
     /// shows its spinner meanwhile.
     pub fn dictation_stop(&self) {
-        let Some(Dictation { host, session, pcm }) = self.inner.dictation.lock().unwrap().take() else { return };
+        let Some(Dictation { host, session, pcm }) = self.inner.dictation.lock().take() else { return };
         let listener = self.inner.listener.clone();
-        let done = |text: String, delivered: bool, notice: &str| {
-            listener.dictation_done(host.clone(), session, text, delivered, notice.to_string());
-        };
         let audio = molf_voice::wav::wrap(&pcm);
         // Heard by the host chosen for it (D203); the text goes into the
         // session, on its own host.
         let hearer = self.dictation_host(host.clone());
+        // What the hearer's daemon refuses is said with its name when
+        // there are several (D258) — it need not be the session's.
+        let daemon_on = hearer.as_ref().and_then(|hearer| {
+            let hosts = self.hosts();
+            (hosts.len() > 1).then(|| hosts.into_iter().find(|c| &c.id == hearer).map(|c| c.name)).flatten()
+        });
+        let done = |text: String, delivered: bool, notice: Option<Notice>| {
+            listener.dictation_done(host.clone(), session, text, delivered, notice, daemon_on.clone());
+        };
         let Some(listening) = hearer.and_then(|h| self.with_link_value(&h, crate::host::HostLink::client).flatten())
         else {
-            return done(String::new(), false, "voice_failed");
+            return done(String::new(), false, Some(Notice::VoiceFailed));
         };
         match listening.call_blocking(Call::Transcribe { audio }, TRANSCRIBE_WAIT) {
-            CallResult::Text { text } if text.trim().is_empty() => done(String::new(), false, "voice_nothing_heard"),
+            CallResult::Text { text } if text.trim().is_empty() => {
+                done(String::new(), false, Some(Notice::VoiceNothingHeard))
+            }
             CallResult::Text { text } => {
                 // Into the session the recording began in (V2); gone
                 // meanwhile, the text is the interface's to keep.
@@ -103,23 +126,42 @@ impl Core {
                             incarnation,
                             InputEvent::Paste { data: text.clone().into_bytes() },
                         );
-                        done(text, true, "");
+                        done(text, true, None);
                     }
-                    None => done(text, false, "voice_terminal_gone"),
+                    None => done(text, false, Some(Notice::VoiceTerminalGone)),
                 }
             }
             CallResult::Error(error) => {
                 let notice = match error.voice_failure() {
-                    Some(molf_proto::VoiceFailure::NoApiKey) => "voice_no_api_key",
-                    Some(molf_proto::VoiceFailure::TooLong) => "voice_too_long",
-                    Some(molf_proto::VoiceFailure::Refused { .. }) => "voice_refused",
-                    _ => "voice_failed",
+                    Some(molf_proto::VoiceFailure::NoApiKey) => Notice::VoiceNoApiKey,
+                    Some(molf_proto::VoiceFailure::Disabled) => Notice::VoiceDisabled,
+                    Some(molf_proto::VoiceFailure::TooLong) => Notice::VoiceTooLong,
+                    Some(molf_proto::VoiceFailure::Refused { .. }) => Notice::VoiceRefused,
+                    Some(molf_proto::VoiceFailure::Transport { .. }) | None => Notice::VoiceFailed,
                 };
                 tracing::warn!("dictation refused: {error}");
-                done(String::new(), false, notice);
+                done(String::new(), false, Some(notice));
             }
-            _ => done(String::new(), false, "voice_failed"),
+            _ => done(String::new(), false, Some(Notice::VoiceFailed)),
         }
+    }
+}
+
+impl Core {
+    /// Every paired host, in the order they were paired, as the rule
+    /// of who carries out a service sees it. `stored` and `links` are not
+    /// held together (see `Inner`).
+    fn candidates(&self) -> Vec<Candidate<String>> {
+        let ids: Vec<String> = self.inner.stored.lock().hosts.iter().map(|h| h.fingerprint.clone()).collect();
+        ids.into_iter()
+            .map(|id| {
+                self.with_link_value(&id, |link| link.candidate(id.clone())).unwrap_or(Candidate {
+                    key: id,
+                    connected: false,
+                    voice: false,
+                })
+            })
+            .collect()
     }
 }
 

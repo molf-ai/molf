@@ -7,6 +7,12 @@ import molf.core.Core
 import molf.core.CoreException
 import molf.core.HostInfo
 import molf.core.Listener
+import molf.core.Notice
+import molf.core.Over
+import molf.core.ShownRow
+import molf.core.Slot
+import molf.core.carry
+import molf.core.defaultExtraKeys
 import molf.core.Storage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -57,6 +63,31 @@ class CoreOnJvmTest {
         assertEquals(listOf("hostsChanged"), listener.calls)
     }
 
+    /// The core's answers about hosts and rows, across the boundary:
+    /// nothing paired is nothing shown and nowhere to open; a host
+    /// never reached has daemon.jsonc's rows (MB6).
+    @Test
+    fun theCoreDecidesWhatThePhoneShows() {
+        val core = Core(SavedStorage(), RecordingListener(), "jvm")
+        assertNull(core.current(null))
+        assertEquals(emptyList<String>(), core.spawnTargets())
+        assertNull(core.stopOf("ab".repeat(32), 1u))
+        val rows = core.extraKeys("ab".repeat(32))
+        assertEquals(defaultExtraKeys(), rows)
+        assertEquals("ESC", rows[0].keys[0].key)
+    }
+
+    /// The place of a carried row (S3) is the core's rule, called from the
+    /// gesture: before a pinned row is pinned, across the line is at it.
+    @Test
+    fun aCarriedRowIsPlacedByTheCore() {
+        val rows = listOf(ShownRow(1u, true), ShownRow(2u, false), ShownRow(3u, false))
+        assertEquals(Slot(0u, true), carry(rows, 3u, Over.Row(1u, false)))
+        assertEquals(Slot(1u, true), carry(rows, 3u, Over.Line(false)))
+        assertNull(carry(rows, 3u, Over.Line(true)))
+        assertEquals(Slot(0u, true), carry(rows, 2u, Over.Top))
+    }
+
     @Test
     fun theBridgeWiresTheRealCoreByDefault() {
         val bridge = CoreBridge(SavedStorage(), "jvm", inlineScope())
@@ -89,9 +120,9 @@ class CoreOnJvmTest {
         override fun sessionsChanged(host: String) { calls += "sessionsChanged $host" }
         override fun screenChanged(host: String, session: ULong) { calls += "screenChanged $host $session" }
         override fun settingsChanged(host: String) { calls += "settingsChanged $host" }
-        override fun notice(host: String, code: String) { calls += "notice $host $code" }
+        override fun notice(host: String, notice: Notice) { calls += "notice $host $notice" }
         override fun attention(host: String, session: ULong, name: String, state: AgentDot) { calls += "attention $host $session" }
         override fun attentionGone(host: String, session: ULong) { calls += "attentionGone $host $session" }
-        override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, notice: String) { calls += "dictationDone $host $session" }
+        override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, notice: Notice?, daemonOn: String?) { calls += "dictationDone $host $session" }
     }
 }

@@ -16,8 +16,9 @@ use molf_keymap::{COMMANDS, Need};
 use serde_json::Value;
 
 use super::shell::{self, Shell};
+use super::themes;
 use crate::gui::scale::{rems_from_px, scaled_px};
-use crate::{i18n, t, themes};
+use crate::{i18n, t};
 
 /// A command with an argument, as the palette offers it and remembers it.
 type Invocation = (&'static str, Option<Value>);
@@ -162,13 +163,17 @@ impl Palette {
             match need {
                 Need::Terminal if !has_tab => return Some(t!("palette-no-terminal")),
                 Need::Tab if !has_tab => return Some(t!("palette-no-tab")),
-                // The computer a new terminal of this window would go to.
-                Need::Daemon if !shell.connected_to(shell.computer_for(self.window)) => {
-                    return Some(t!("palette-disconnected"));
+                // The host a new terminal of this window would go to.
+                Need::Daemon if !shell.connected_to(shell.host_for(self.window)) => {
+                    return Some(shell.disconnected(shell.host_for(self.window)));
                 }
                 Need::Voice => {
                     if let Some(why) = shell.voice_unavailable() {
-                        return Some(why.sentence(|| t!("palette-no-voice")));
+                        // Off in every daemon: with several, none is named.
+                        let several = shell.hosts().len() > 1;
+                        return Some(why.sentence(|| {
+                            if several { t!("palette-no-voice-anywhere") } else { t!("palette-no-voice") }
+                        }));
                     }
                 }
                 _ => {}

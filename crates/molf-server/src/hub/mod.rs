@@ -24,7 +24,8 @@
 //! One type and not five: every one of these parts takes the `registry` lock
 //! and most also take an entry's `meta`, and one type is what keeps one lock
 //! order in one place. Lock order is `registry` then an entry's `meta`, never
-//! the other way round.
+//! the other way round; and `registry` then `config`, which is written under
+//! it so that a subscriber's snapshot and every change after it agree (D259).
 
 mod agents;
 mod clients;
@@ -32,6 +33,8 @@ mod events;
 mod net;
 mod sessions;
 mod settings;
+#[cfg(test)]
+mod tests;
 
 use std::{
     sync::{
@@ -54,6 +57,7 @@ use crate::{
     registry::Registry,
     settings::SettingsFile,
     signal::Signal,
+    timing::Timing,
     tray::Tray,
 };
 
@@ -68,6 +72,8 @@ pub struct Hub {
     /// Names this start of the daemon (PR3).
     pub run: String,
     pub started: Instant,
+    /// The waits a test shortens (`timing`).
+    pub timing: Timing,
     clock: Clock,
     /// Tells whoever owns the daemon that it is time to go.
     leaving: Sender<()>,
@@ -105,20 +111,23 @@ pub struct Hub {
     net: Arc<Net>,
 }
 
+/// Everything the daemon's parts are, handed to [`Hub::new`] once, by
+/// `Daemon::assemble` (and the hub's own tests).
+pub struct Parts {
+    pub dirs: Dirs,
+    pub config: DaemonSettings,
+    pub launcher: Launcher,
+    pub tray: Arc<Tray>,
+    pub leaving: Sender<()>,
+    pub addresses: Box<dyn AddressSource>,
+    pub settings: Arc<SettingsFile>,
+    pub agents: Arc<Mutex<Vec<InstalledAgent>>>,
+    pub timing: Timing,
+}
+
 impl Hub {
-    // Everything the daemon's parts are, handed over once, by `Daemon::assemble`
-    // only: a struct for it would be this list again under another name.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        dirs: Dirs,
-        config: DaemonSettings,
-        launcher: Launcher,
-        tray: Arc<Tray>,
-        leaving: Sender<()>,
-        addresses: Box<dyn AddressSource>,
-        settings: Arc<SettingsFile>,
-        agents: Arc<Mutex<Vec<InstalledAgent>>>,
-    ) -> Arc<Self> {
+    pub fn new(parts: Parts) -> Arc<Self> {
+        let Parts { dirs, config, launcher, tray, leaving, addresses, settings, agents, timing } = parts;
         let clock = Clock::start();
         Arc::new_cyclic(|hub: &Weak<Hub>| {
             let net = Arc::new(Net::new(hub.clone(), &dirs, addresses));
@@ -126,6 +135,7 @@ impl Hub {
                 net,
                 run: new_run_id(),
                 started: Instant::now(),
+                timing,
                 machine: molf_client::machine::local(&dirs),
                 clock,
                 launcher,

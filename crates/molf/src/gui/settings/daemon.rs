@@ -23,7 +23,8 @@ use super::{
     with_shell,
 };
 use crate::gui::scale::rems_from_px;
-use crate::{assets::Glyph, gui::shell, t};
+use crate::gui::{assets::Glyph, shell};
+use crate::t;
 
 pub struct State {
     scrollback: Entity<InputState>,
@@ -65,7 +66,7 @@ impl State {
         let view = cx.weak_entity();
         self.rescanning = rescan;
         shell::later(cx, move |shell, _| {
-            shell.request(shell.settings_computer(), Call::Agents { rescan }, move |_, result, cx| {
+            shell.request(shell.settings_host(), Call::Agents { rescan }, move |_, result, cx| {
                 let _ = view.update(cx, |view, cx| {
                     view.daemon.rescanning = false;
                     if let CallResult::Agents { agents } = result {
@@ -115,10 +116,11 @@ impl SettingsView {
 
     /// A page of the daemon's without the daemon's word yet.
     fn waiting(&self, colors: Colors, cx: &App) -> AnyElement {
-        let text = if shell::shell(cx).read(cx).connected_to(self.about(cx)) {
-            t!("settings-daemon-asking")
-        } else {
-            t!("settings-daemon-away")
+        let (shell, host) = (shell::shell(cx).read(cx), self.about(cx));
+        let text = match (shell.connected_to(host), shell.daemon_named(host)) {
+            (true, None) => t!("settings-daemon-asking"),
+            (true, Some(name)) => t!("settings-daemon-asking-on", host = name.as_str()),
+            (false, _) => shell.daemon_away(host),
         };
         div().text_sm().text_color(colors.description).child(text).into_any_element()
     }
@@ -200,12 +202,17 @@ impl SettingsView {
                 .child(div().text_xs().text_color(colors.description).child(t!("settings-lines"))),
         ));
 
-        let sessions = shell.read(cx).sessions_of(shell.read(cx).settings_computer());
+        let sessions = shell.read(cx).sessions_of(shell.read(cx).settings_host());
         let count = sessions.len();
         let working =
             sessions.iter().filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Working)).count();
+        let named = shell.read(cx).daemon_named(shell.read(cx).settings_host());
+        let restart_label = match &named {
+            Some(name) => t!("settings-restart-on", host = name.as_str()),
+            None => t!("settings-restart"),
+        };
         let restart = danger_button(colors, "restart-daemon", t!("settings-restart-button"))
-            .on_click(move |_, window, cx| confirm_restart(count, working, window, cx));
+            .on_click(move |_, window, cx| confirm_restart(named.clone(), count, working, window, cx));
         let stop = danger_button(colors, "stop-all", t!("settings-stop-all-button"))
             .disabled(count == 0)
             .on_click(move |_, window, cx| confirm_stop_all(count, working, window, cx));
@@ -224,7 +231,7 @@ impl SettingsView {
                     .child(card(
                         colors,
                         [
-                            row(colors, t!("settings-restart"), Some(t!("settings-restart-about").into()), restart),
+                            row(colors, restart_label, Some(t!("settings-restart-about").into()), restart),
                             row(colors, t!("settings-stop-all"), Some(t!("settings-stop-all-about").into()), stop),
                         ],
                     ))
@@ -348,7 +355,7 @@ impl SettingsView {
             shell.read(cx).daemon_settings_of(self.about(cx)).is_some_and(|daemon| daemon.settings.agents.track);
         let now = shell
             .read(cx)
-            .sessions_of(shell.read(cx).settings_computer())
+            .sessions_of(shell.read(cx).settings_host())
             .iter()
             .filter(|s| s.agent.as_ref().is_some_and(|a| a.name == agent.command()))
             .count();
@@ -452,9 +459,9 @@ impl SettingsView {
         show(&self.daemon.idle, idle.to_string(), window, cx);
         let font = mono(cx);
         let about = if remote { t!("settings-idle-net") } else { t!("settings-idle-about") };
-        // The tray is this machine's: another computer's daemon has no
+        // The tray is this machine's: another host's daemon has no
         // desktop to put an icon on (spec/remote.md RM13).
-        let here = shell.read(cx).settings_computer() == crate::gui::table::HERE;
+        let here = shell.read(cx).settings_host() == crate::gui::table::LOCAL;
         let tray_row = here.then(|| {
             row(
                 colors,
@@ -488,10 +495,15 @@ impl SettingsView {
     }
 }
 
-fn confirm_restart(sessions: usize, working: usize, window: &mut Window, cx: &mut App) {
+/// `named`: the host, when the window has several (D258).
+fn confirm_restart(named: Option<String>, sessions: usize, working: usize, window: &mut Window, cx: &mut App) {
+    let title = match named {
+        Some(name) => t!("settings-restart-title-on", host = name.as_str()),
+        None => t!("settings-restart-title"),
+    };
     window.open_alert_dialog(cx, move |alert, _, _| {
         alert
-            .title(SharedString::from(t!("settings-restart-title")))
+            .title(SharedString::from(title.clone()))
             .description(SharedString::from(t!("settings-restart-body", sessions = sessions, agents = working)))
             .footer(
                 DialogFooter::new()

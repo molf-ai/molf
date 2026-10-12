@@ -82,7 +82,7 @@ impl Actions {
     }
 }
 
-/// The tray's own list: the answer to `SubscribeSessions`, then every change.
+/// The tray's own list: the answer to `Subscribe`, then every change.
 /// Replies and updates come down one channel so that the answer is never
 /// taken in over a newer update (D93).
 enum Message {
@@ -120,9 +120,10 @@ pub fn run(dirs: Dirs) -> i32 {
             return 0;
         }
     };
-    client.request_with(Call::SubscribeSessions, move |result| {
-        if let CallResult::Sessions { sessions } = result {
-            let _ = sender.send(Message::Snapshot(sessions));
+    // Of the daemon's state the tray shows only the list.
+    client.request_with(Call::Subscribe, move |result| {
+        if let CallResult::State(state) = result {
+            let _ = sender.send(Message::Snapshot(state.sessions));
         }
     });
 

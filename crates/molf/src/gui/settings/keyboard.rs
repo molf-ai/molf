@@ -37,7 +37,8 @@ use super::{
     with_shell,
 };
 use crate::gui::scale::rems_from_px;
-use crate::{assets::Glyph, gui::shell, t};
+use crate::gui::{assets::Glyph, shell};
+use crate::t;
 
 pub struct State {
     search: Entity<InputState>,
@@ -244,6 +245,90 @@ impl SettingsView {
         with_shell(cx, move |shell, cx| shell.edit_keymap(change, cx));
     }
 
+    /// A row's keys as caps, or — while it records — what is being pressed.
+    fn keys_cell(&self, keys: &[String], is_recording: bool, colors: Colors, font: SharedString) -> AnyElement {
+        if is_recording {
+            let pressed = self.keyboard.recording.as_ref().and_then(|r| r.keys.clone());
+            h_flex()
+                .h(rems_from_px(24.))
+                .px_2()
+                .gap(rems_from_px(6.))
+                .items_center()
+                .border_1()
+                .border_color(colors.warning)
+                .rounded(rems_from_px(4.))
+                .text_xs()
+                .text_color(colors.strong)
+                .debug_selector(|| "keys-recording".into())
+                .child(match pressed {
+                    Some(keys) => div().font_family(font.clone()).child(caps(&keys).join(" ")),
+                    None => div().text_color(colors.description).child(t!("settings-keys-press")),
+                })
+                .into_any_element()
+        } else {
+            h_flex()
+                .gap_1()
+                .flex_wrap()
+                .children(keys.iter().enumerate().flat_map(|(n, key)| {
+                    let separator =
+                        (n > 0).then(|| div().px_1().text_xs().text_color(colors.faint).child("/").into_any_element());
+                    separator
+                        .into_iter()
+                        .chain(caps(key).into_iter().map(|cap| key_cap(colors, cap, font.clone()).into_any_element()))
+                }))
+                .into_any_element()
+        }
+    }
+
+    /// Under the row being recorded: what to do, what was refused, or whose
+    /// the keys already are.
+    fn recording_note(&self, label: &str, colors: Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let recording = self.keyboard.recording.as_ref()?;
+        let (message, conflict) = match (&recording.refused, &recording.taken_from, &recording.keys) {
+            (Some(reason), _, _) => (reason.clone(), false),
+            (None, Some(owner), Some(keys)) => {
+                (t!("settings-keys-taken", keys = caps(keys).join(" "), owner = owner.as_str(), command = label), true)
+            }
+            _ => (t!("settings-keys-recording"), false),
+        };
+        Some(
+            h_flex()
+                .px_4()
+                .pt_2()
+                .pb_3()
+                .gap(rems_from_px(10.))
+                .items_center()
+                .bg(colors.accent.opacity(0.08))
+                .text_xs()
+                .line_height(rems_from_px(17.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(if conflict { colors.warning } else { colors.description })
+                        .child(SharedString::from(message)),
+                )
+                .child(
+                    Button::new("keys-cancel")
+                        .label(t!("dialog-cancel"))
+                        .small()
+                        .on_click(cx.listener(|view, _, _, cx| view.keyboard.cancel_recording(cx))),
+                )
+                .when(conflict, |this| {
+                    this.child(
+                        div().debug_selector(|| "keys-save-anyway".into()).child(
+                            Button::new("keys-save-anyway")
+                                .label(t!("settings-keys-save-anyway"))
+                                .primary()
+                                .small()
+                                .on_click(cx.listener(|view, _, _, cx| view.save_recording(cx))),
+                        ),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn keyboard_page(&mut self, colors: Colors, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
         let loaded = shell.read(cx).keymap().loaded().clone();
@@ -284,37 +369,7 @@ impl SettingsView {
         let mut body = v_flex();
         for (position, (index, row, keys, changed)) in shown.into_iter().enumerate() {
             let is_recording = recording == Some(index);
-            let keys_cell: AnyElement = if is_recording {
-                let pressed = self.keyboard.recording.as_ref().and_then(|r| r.keys.clone());
-                h_flex()
-                    .h(rems_from_px(24.))
-                    .px_2()
-                    .gap(rems_from_px(6.))
-                    .items_center()
-                    .border_1()
-                    .border_color(colors.warning)
-                    .rounded(rems_from_px(4.))
-                    .text_xs()
-                    .text_color(colors.strong)
-                    .debug_selector(|| "keys-recording".into())
-                    .child(match pressed {
-                        Some(keys) => div().font_family(font.clone()).child(caps(&keys).join(" ")),
-                        None => div().text_color(colors.description).child(t!("settings-keys-press")),
-                    })
-                    .into_any_element()
-            } else {
-                h_flex()
-                    .gap_1()
-                    .flex_wrap()
-                    .children(keys.iter().enumerate().flat_map(|(n, key)| {
-                        let separator = (n > 0)
-                            .then(|| div().px_1().text_xs().text_color(colors.faint).child("/").into_any_element());
-                        separator.into_iter().chain(
-                            caps(key).into_iter().map(|cap| key_cap(colors, cap, font.clone()).into_any_element()),
-                        )
-                    }))
-                    .into_any_element()
-            };
+            let keys_cell = self.keys_cell(&keys, is_recording, colors, font.clone());
             let works = match row.context {
                 None => t!("settings-keys-everywhere"),
                 Some(_) => t!("settings-keys-in-terminal"),
@@ -367,57 +422,8 @@ impl SettingsView {
                             .child(div().debug_selector(move || format!("keys-change-{index}")).child(edit)),
                     ),
             );
-            if let Some(recording) = self.keyboard.recording.as_ref().filter(|_| is_recording) {
-                let message = match (&recording.refused, &recording.taken_from, &recording.keys) {
-                    (Some(reason), _, _) => Some((reason.clone(), false)),
-                    (None, Some(owner), Some(keys)) => Some((
-                        t!(
-                            "settings-keys-taken",
-                            keys = caps(keys).join(" "),
-                            owner = owner.as_str(),
-                            command = row.label.as_str()
-                        ),
-                        true,
-                    )),
-                    _ => Some((t!("settings-keys-recording"), false)),
-                };
-                if let Some((message, conflict)) = message {
-                    body = body.child(
-                        h_flex()
-                            .px_4()
-                            .pt_2()
-                            .pb_3()
-                            .gap(rems_from_px(10.))
-                            .items_center()
-                            .bg(colors.accent.opacity(0.08))
-                            .text_xs()
-                            .line_height(rems_from_px(17.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_color(if conflict { colors.warning } else { colors.description })
-                                    .child(SharedString::from(message)),
-                            )
-                            .child(
-                                Button::new("keys-cancel")
-                                    .label(t!("dialog-cancel"))
-                                    .small()
-                                    .on_click(cx.listener(|view, _, _, cx| view.keyboard.cancel_recording(cx))),
-                            )
-                            .when(conflict, |this| {
-                                this.child(
-                                    div().debug_selector(|| "keys-save-anyway".into()).child(
-                                        Button::new("keys-save-anyway")
-                                            .label(t!("settings-keys-save-anyway"))
-                                            .primary()
-                                            .small()
-                                            .on_click(cx.listener(|view, _, _, cx| view.save_recording(cx))),
-                                    ),
-                                )
-                            }),
-                    );
-                }
+            if is_recording {
+                body = body.children(self.recording_note(&row.label, colors, cx));
             }
         }
         v_flex()

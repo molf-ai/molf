@@ -22,7 +22,7 @@ use molf_proto::{Call, CallResult, ErrorCode, PairingClosedReason};
 
 use super::shell::{self, ShellEvent};
 use crate::gui::scale::{rems_from_px, scaled_px};
-use crate::{assets::Glyph, t};
+use crate::{gui::assets::Glyph, t};
 
 /// The light card the code sits on and the modules' colour: a scanner wants
 /// dark on light whatever the theme, so these are not the theme's.
@@ -52,8 +52,12 @@ impl EventEmitter<()> for PairingView {}
 /// dialog over it.
 pub fn pair_phone(cx: &mut App) {
     super::settings::open(Some(super::settings::Section::Devices), cx);
-    let Some((handle, _)) = shell::shell(cx).read(cx).settings_window() else { return };
-    let _ = handle.update(cx, |_, window, cx| open_pairing(window, cx));
+    // The window opens once the handler asking is over (W6): the dialog
+    // goes over it after that.
+    cx.defer(|cx| {
+        let Some((handle, _)) = shell::shell(cx).read(cx).settings_window() else { return };
+        let _ = handle.update(cx, |_, window, cx| open_pairing(window, cx));
+    });
 }
 
 pub fn open_pairing(window: &mut Window, cx: &mut App) {
@@ -103,7 +107,7 @@ impl PairingView {
     fn ask(view: Entity<Self>, cx: &mut App) {
         let weak = view.downgrade();
         shell::later(cx, move |shell, _| {
-            shell.request(shell.settings_computer(), Call::OpenPairing, move |_, result, cx| {
+            shell.request(shell.settings_host(), Call::OpenPairing, move |_, result, cx| {
                 let _ = weak.update(cx, |view, cx| {
                     view.state = match result {
                         CallResult::PairingOpened { id, link, addrs, .. } => State::Open { id, link, addrs },
@@ -124,7 +128,7 @@ impl PairingView {
     fn ask_name(view: Entity<Self>, cx: &mut App) {
         let weak = view.downgrade();
         shell::later(cx, move |shell, _| {
-            shell.request(shell.settings_computer(), Call::ListDevices, move |_, result, cx| {
+            shell.request(shell.settings_host(), Call::ListDevices, move |_, result, cx| {
                 let CallResult::Devices { devices } = result else { return };
                 let newest = devices.into_iter().max_by_key(|device| device.paired_at).map(|device| device.name);
                 let _ = weak.update(cx, |view, cx| {
@@ -173,172 +177,170 @@ impl PairingView {
     }
 }
 
+impl PairingView {
+    /// "Can't connect?": folded, and unfolded the addresses the phone may
+    /// try and the link to copy.
+    fn cannot_connect(&self, link: &str, addrs: &[String], cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let (muted, strong, line) = (theme.muted_foreground, theme.foreground, theme.secondary);
+        let mono: SharedString = shell::shell(cx).read(cx).settings().terminal.font_family.clone().into();
+        let copied = link.to_string();
+        let view = cx.entity();
+        let help = self.help;
+        let addrs = addrs.to_vec();
+        v_flex()
+            .pt_3()
+            .gap(rems_from_px(10.))
+            .border_t_1()
+            .border_color(line)
+            .child(
+                h_flex().child(
+                    h_flex()
+                        .id("pair-help")
+                        .debug_selector(|| "pair-help".into())
+                        .gap(rems_from_px(6.))
+                        .items_center()
+                        .cursor_pointer()
+                        .text_size(rems_from_px(13.))
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |view, cx| {
+                                view.help = !view.help;
+                                cx.notify();
+                            })
+                        })
+                        .child(Icon::new(if help { Glyph::ChevronDown } else { Glyph::ChevronRight }).size_3())
+                        .child(t!("pair-cannot-connect")),
+                ),
+            )
+            .when(help, |this| {
+                this.child(
+                    v_flex()
+                        .pl(rems_from_px(18.))
+                        .gap_2()
+                        .text_size(rems_from_px(13.))
+                        .text_color(muted)
+                        .child(t!("pair-reach"))
+                        .child(h_flex().gap_4().font_family(mono.clone()).text_color(strong).children(
+                            addrs.iter().map(|addr| div().debug_selector(|| "pair-addr".into()).child(addr.clone())),
+                        ))
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(Button::new("pair-copy").label(t!("pair-copy-link")).small().on_click(
+                                    move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                                        shell::later(cx, |shell, cx| shell.inform(t!("pair-link-copied"), cx));
+                                    },
+                                ))
+                                .child(t!("pair-copy-why")),
+                        ),
+                )
+            })
+    }
+}
+
+/// A numbered step of the instructions.
+fn step(control: gpui_kit::Hsla, n: &'static str, text: String) -> impl IntoElement {
+    h_flex()
+        .gap_3()
+        .items_start()
+        .child(
+            div()
+                .size(rems_from_px(22.))
+                .flex_none()
+                .rounded_full()
+                .bg(control)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(n),
+        )
+        .child(div().flex_1().min_w_0().text_sm().child(text))
+}
+
+/// Done: the phone's name, when it gave one.
+fn done(name: Option<&str>, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let (muted, strong, success) = (theme.muted_foreground, theme.foreground, theme.success);
+    v_flex()
+        .pt_4()
+        .pb_1()
+        .gap_3()
+        .items_center()
+        .child(
+            div()
+                .size(rems_from_px(48.))
+                .rounded_full()
+                .bg(success.opacity(0.15))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(Glyph::Check).size_6().text_color(success)),
+        )
+        .child(div().text_size(rems_from_px(15.)).text_color(strong).debug_selector(|| "pair-paired".into()).child(
+            match name {
+                Some(name) => t!("pair-paired-name", name = name),
+                None => t!("pair-paired"),
+            },
+        ))
+        .child(div().text_size(rems_from_px(13.)).text_color(muted).child(t!("pair-paired-about")))
+}
+
 impl Render for PairingView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, strong, danger, success, line, control) =
-            (theme.muted_foreground, theme.foreground, theme.danger, theme.success, theme.secondary, theme.secondary);
-        let mono: SharedString = shell::shell(cx).read(cx).settings().terminal.font_family.clone().into();
+        let (muted, danger, control) = (theme.muted_foreground, theme.danger, theme.secondary);
         let paired = matches!(self.state, State::Paired { .. });
         let footer = Button::new(if paired { "pair-done" } else { "pair-cancel" })
             .label(if paired { t!("pair-done") } else { t!("dialog-cancel") })
             .when(paired, |this| this.primary())
             .small()
             .on_click(|_, window, cx| window.close_dialog(cx));
-        let step = |n: &'static str, text: String| {
-            h_flex()
-                .gap_3()
-                .items_start()
-                .child(
-                    div()
-                        .size(rems_from_px(22.))
-                        .flex_none()
-                        .rounded_full()
-                        .bg(control)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(n),
-                )
-                .child(div().flex_1().min_w_0().text_sm().child(text))
-        };
         let body: gpui_kit::AnyElement = match &self.state {
             State::Opening => div().text_sm().child(t!("pair-opening")).into_any_element(),
-            State::Open { link, addrs, .. } => {
-                let copied = link.clone();
-                let view = cx.entity();
-                let help = self.help;
-                v_flex()
-                    .gap_4()
-                    .child(
-                        h_flex()
-                            .gap_6()
-                            .items_start()
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_4()
-                                    .child(step("1", t!("pair-step-open")))
-                                    .child(step("2", t!("pair-step-tap")))
-                                    .child(step("3", t!("pair-step-scan")))
-                                    .when(self.failed, |this| {
-                                        this.child(
-                                            div()
-                                                .px_3()
-                                                .py(rems_from_px(10.))
-                                                .rounded(rems_from_px(6.))
-                                                .bg(danger.opacity(0.12))
-                                                .text_color(danger)
-                                                .text_size(rems_from_px(13.))
-                                                .debug_selector(|| "pair-failed".into())
-                                                .child(t!("pair-failed")),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(div().debug_selector(|| "pair-qr".into()).child(Self::qr(link)))
-                                    .child(div().text_xs().text_color(muted).child(t!("pair-fresh"))),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .pt_3()
-                            .gap(rems_from_px(10.))
-                            .border_t_1()
-                            .border_color(line)
-                            .child(
-                                h_flex().child(
-                                    h_flex()
-                                        .id("pair-help")
-                                        .debug_selector(|| "pair-help".into())
-                                        .gap(rems_from_px(6.))
-                                        .items_center()
-                                        .cursor_pointer()
-                                        .text_size(rems_from_px(13.))
-                                        .on_click(move |_, _, cx| {
-                                            view.update(cx, |view, cx| {
-                                                view.help = !view.help;
-                                                cx.notify();
-                                            })
-                                        })
-                                        .child(
-                                            Icon::new(if help { Glyph::ChevronDown } else { Glyph::ChevronRight })
-                                                .size_3(),
-                                        )
-                                        .child(t!("pair-cannot-connect")),
-                                ),
-                            )
-                            .when(help, |this| {
-                                this.child(
-                                    v_flex()
-                                        .pl(rems_from_px(18.))
-                                        .gap_2()
-                                        .text_size(rems_from_px(13.))
-                                        .text_color(muted)
-                                        .child(t!("pair-reach"))
-                                        .child(h_flex().gap_4().font_family(mono.clone()).text_color(strong).children(
-                                            addrs.iter().map(|addr| {
-                                                div().debug_selector(|| "pair-addr".into()).child(addr.clone())
-                                            }),
-                                        ))
-                                        .child(
-                                            h_flex()
-                                                .gap_2()
-                                                .items_center()
-                                                .child(
-                                                    Button::new("pair-copy")
-                                                        .label(t!("pair-copy-link"))
-                                                        .small()
-                                                        .on_click(move |_, _, cx| {
-                                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                                copied.clone(),
-                                                            ));
-                                                            shell::later(cx, |shell, cx| {
-                                                                shell.inform(t!("pair-link-copied"), cx)
-                                                            });
-                                                        }),
-                                                )
-                                                .child(t!("pair-copy-why")),
-                                        ),
-                                )
-                            }),
-                    )
-                    .into_any_element()
-            }
-            State::Paired { name } => v_flex()
-                .pt_4()
-                .pb_1()
-                .gap_3()
-                .items_center()
+            State::Open { link, addrs, .. } => v_flex()
+                .gap_4()
                 .child(
-                    div()
-                        .size(rems_from_px(48.))
-                        .rounded_full()
-                        .bg(success.opacity(0.15))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new(Glyph::Check).size_6().text_color(success)),
+                    h_flex()
+                        .gap_6()
+                        .items_start()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_4()
+                                .child(step(control, "1", t!("pair-step-open")))
+                                .child(step(control, "2", t!("pair-step-tap")))
+                                .child(step(control, "3", t!("pair-step-scan")))
+                                .when(self.failed, |this| {
+                                    this.child(
+                                        div()
+                                            .px_3()
+                                            .py(rems_from_px(10.))
+                                            .rounded(rems_from_px(6.))
+                                            .bg(danger.opacity(0.12))
+                                            .text_color(danger)
+                                            .text_size(rems_from_px(13.))
+                                            .debug_selector(|| "pair-failed".into())
+                                            .child(t!("pair-failed")),
+                                    )
+                                }),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_none()
+                                .items_center()
+                                .gap_2()
+                                .child(div().debug_selector(|| "pair-qr".into()).child(Self::qr(link)))
+                                .child(div().text_xs().text_color(muted).child(t!("pair-fresh"))),
+                        ),
                 )
-                .child(
-                    div()
-                        .text_size(rems_from_px(15.))
-                        .text_color(strong)
-                        .debug_selector(|| "pair-paired".into())
-                        .child(match name {
-                            Some(name) => t!("pair-paired-name", name = name.as_str()),
-                            None => t!("pair-paired"),
-                        }),
-                )
-                .child(div().text_size(rems_from_px(13.)).text_color(muted).child(t!("pair-paired-about")))
+                .child(self.cannot_connect(link, addrs, cx))
                 .into_any_element(),
+            State::Paired { name } => done(name.as_deref(), cx).into_any_element(),
             State::Refused(text) => {
                 div().text_sm().debug_selector(|| "pair-refused".into()).child(text.clone()).into_any_element()
             }

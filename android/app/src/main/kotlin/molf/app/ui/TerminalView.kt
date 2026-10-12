@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.InputType
+import android.util.Log
 import android.view.ActionMode
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
@@ -25,6 +26,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Magnifier
 import android.widget.OverScroller
 import androidx.core.content.res.ResourcesCompat
+import molf.app.BuildConfig
 import molf.app.R
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
@@ -254,12 +256,12 @@ class TerminalView(context: Context) : View(context) {
 
     /// The keyboard's target is this view. Hosted by Compose, a plain
     /// `requestFocus` can be refused by the holder; the parent is asked
-    /// for the child's focus as well, and the outcome is logged, because a
-    /// terminal nobody can type into is the bug to see first.
+    /// for the child's focus as well, and a debug build logs the outcome,
+    /// because a terminal nobody can type into is the bug to see first.
     fun takeFocus() {
         val ok = requestFocus()
         if (!isFocused) (parent as? android.view.ViewGroup)?.requestChildFocus(this, this)
-        android.util.Log.i("molf", "terminal focus requested=$ok focused=$isFocused")
+        if (BuildConfig.DEBUG) Log.i("molf", "terminal focus requested=$ok focused=$isFocused")
     }
 
     /// The daemon's picture, whole. The accessibility description is the
@@ -289,8 +291,9 @@ class TerminalView(context: Context) : View(context) {
         if (newCols != cols || newRows != rows) {
             cols = newCols
             rows = newRows
-            // The cell in pixels: what the live layer aims its fingers by.
-            android.util.Log.i("molf", "terminal ${cols}x$rows cell ${cellWidth}x$cellHeight")
+            // The cell in pixels: what the live layer aims its fingers by,
+            // and the live layer runs the debug build.
+            if (BuildConfig.DEBUG) Log.i("molf", "terminal ${cols}x$rows cell ${cellWidth}x$cellHeight")
             host?.onResize(cols, rows)
         }
     }

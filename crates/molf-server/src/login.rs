@@ -23,10 +23,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long the login shell may take to print its environment; a profile
-/// that waits for input (a conda prompt, a `read`) must not hang the daemon.
-const LOGIN_SHELL: Duration = Duration::from_secs(10);
-
 /// What `login(1)` starts a shell with, taken from this process: who the
 /// person is, and the locale PAM gave the session (`pam_env` reads
 /// `/etc/default/locale` on Debian; no profile sets it). Everything else is
@@ -48,10 +44,11 @@ fn dropped(name: &str) -> bool {
 /// The environment this daemon runs with and hands its sessions; `None`
 /// when the shell gave none, and the daemon keeps its own.
 /// `runtime` is where the answer is written: private to the user (D207).
-pub fn environment(runtime: &Path) -> Option<BTreeMap<String, String>> {
+/// `wait` is how long each try may take (`Timing::login_shell`).
+pub fn environment(runtime: &Path, wait: Duration) -> Option<BTreeMap<String, String>> {
     let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/sh".into());
     let answer = runtime.join(format!("login-env.{}", std::process::id()));
-    let found = ["-l -i", "-l"].iter().find_map(|flags| match ask_shell(&shell, flags, &answer) {
+    let found = ["-l -i", "-l"].iter().find_map(|flags| match ask_shell(&shell, flags, &answer, wait) {
         Ok(env) if env.contains_key("PATH") => Some(env),
         Ok(_) => {
             tracing::warn!("login: {shell} {flags} gave no PATH");
@@ -84,7 +81,7 @@ pub fn become_(env: BTreeMap<String, String>) {
     }
 }
 
-fn ask_shell(shell: &str, flags: &str, answer: &Path) -> io::Result<BTreeMap<String, String>> {
+fn ask_shell(shell: &str, flags: &str, answer: &Path, wait: Duration) -> io::Result<BTreeMap<String, String>> {
     let _ = std::fs::remove_file(answer);
     let quote = |text: String| format!("'{}'", text.replace('\'', r"'\''"));
     let me = std::env::current_exe()?;
@@ -114,7 +111,7 @@ fn ask_shell(shell: &str, flags: &str, answer: &Path) -> io::Result<BTreeMap<Str
         });
     }
     let mut process = child.spawn()?;
-    let deadline = Instant::now() + LOGIN_SHELL;
+    let deadline = Instant::now() + wait;
     let finished = loop {
         match process.try_wait() {
             Ok(Some(_)) => break Ok(true),

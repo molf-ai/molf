@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use molf_proto::{DeviceInfo, NetStatus, Update};
+use molf_proto::{DeviceInfo, NetStatus, StateChange};
 
 use super::Hub;
 use crate::net::{Net, Peer};
@@ -37,8 +37,8 @@ impl Hub {
         let problems = self.net.problems();
         let mut registry = self.registry.lock().unwrap();
         if registry.set_net_problems(problems) {
-            let problems = registry.problems();
-            registry.broadcast(Update::Problems { problems });
+            let problems = Some(registry.problems());
+            registry.tell_changed(&StateChange { problems, ..Default::default() });
         }
     }
 

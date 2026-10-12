@@ -344,7 +344,7 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
         cx.update(|cx| {
             shell::shell(cx).update(cx, |shell, cx| {
                 shell.on_update(
-                    crate::gui::table::HERE,
+                    crate::gui::table::LOCAL,
                     Update::SessionRemoved { session: molf_proto::SessionId(gone) },
                     cx,
                 )

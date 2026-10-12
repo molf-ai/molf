@@ -9,24 +9,37 @@
 use std::time::Duration;
 
 use base64::Engine as _;
-use molf_settings::daemon::{Voice, VoiceMode};
 use serde_json::{Value, json};
 
-use crate::Error;
+use crate::{API_KEY_VARIABLE, Error};
 
 const URL: &str = "https://generativelanguage.googleapis.com/v1beta/interactions";
-
-/// The environment variable read when `voice.gemini.api_key` is null: what
-/// Google's own tools read. The daemon's environment: it is the daemon that
-/// asks.
-pub const API_KEY_VARIABLE: &str = "GEMINI_API_KEY";
 
 /// A recording is a minute of speech; the service answers in seconds. Longer
 /// than this and something is wrong, and the person is better told than kept
 /// waiting.
 const TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Everything one request needs, taken from the daemon's settings when
+/// `Smart` drops fillers and self-corrections and formats numbers; `Verbatim`
+/// keeps every word as said. Its own type rather than the settings' one: the
+/// daemon translates `voice.mode`, and this crate stays out of the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Smart,
+    Verbatim,
+}
+
+/// The key a request carries: the configured one, else the daemon's
+/// environment; blank counts as unset in both.
+pub fn api_key(configured: Option<&str>) -> Result<String, Error> {
+    configured
+        .map(str::to_string)
+        .filter(|key| !key.trim().is_empty())
+        .or_else(|| std::env::var(API_KEY_VARIABLE).ok().filter(|key| !key.trim().is_empty()))
+        .ok_or(Error::NoApiKey)
+}
+
+/// Everything one request needs, built from the daemon's settings when
 /// `Transcribe` arrives (D101). The window never sees the key, so a missing
 /// one is only found out after the recording — the price of keeping the
 /// secret in one place (V7).
@@ -34,39 +47,20 @@ const TIMEOUT: Duration = Duration::from_secs(90);
 pub struct Request {
     pub api_key: String,
     pub model: String,
-    pub mode: VoiceMode,
+    pub mode: Mode,
     pub languages: Vec<String>,
     pub vocabulary: Vec<String>,
 }
 
 impl Request {
-    /// From the daemon's `voice` section, with the key from the environment
-    /// when the section leaves it null.
-    pub fn from_settings(voice: &Voice) -> Result<Request, Error> {
-        let api_key = voice
-            .gemini
-            .api_key
-            .clone()
-            .filter(|key| !key.trim().is_empty())
-            .or_else(|| std::env::var(API_KEY_VARIABLE).ok().filter(|key| !key.trim().is_empty()))
-            .ok_or(Error::NoApiKey)?;
-        Ok(Request {
-            api_key,
-            model: voice.gemini.model.clone(),
-            mode: voice.mode,
-            languages: voice.languages.clone(),
-            vocabulary: voice.vocabulary.clone(),
-        })
-    }
-
     /// The JSON body for `wav`.
     pub fn body(&self, wav: &[u8]) -> String {
         let mut config = serde_json::Map::new();
         config.insert(
             "mode".into(),
             match self.mode {
-                VoiceMode::Smart => json!("smart"),
-                VoiceMode::Verbatim => json!({ "type": "verbatim" }),
+                Mode::Smart => json!("smart"),
+                Mode::Verbatim => json!({ "type": "verbatim" }),
             },
         );
         // Absent rather than empty: an empty list is "no language", which the
@@ -144,7 +138,7 @@ pub fn parse_reply(status: u16, body: &str) -> Result<String, Error> {
 mod tests {
     use super::*;
 
-    fn request(mode: VoiceMode) -> Request {
+    fn request(mode: Mode) -> Request {
         Request {
             api_key: "k".into(),
             model: "gemini-3.5-transcribe".into(),
@@ -156,7 +150,7 @@ mod tests {
 
     #[test]
     fn the_body_is_the_documented_inline_form() {
-        let body: Value = serde_json::from_str(&request(VoiceMode::Smart).body(b"RIFF")).unwrap();
+        let body: Value = serde_json::from_str(&request(Mode::Smart).body(b"RIFF")).unwrap();
         assert_eq!(body["model"], "gemini-3.5-transcribe");
         assert_eq!(body["input"][0]["type"], "audio");
         assert_eq!(body["input"][0]["mime_type"], "audio/wav");
@@ -169,7 +163,7 @@ mod tests {
 
     #[test]
     fn verbatim_languages_and_vocabulary_go_where_the_service_reads_them() {
-        let mut request = request(VoiceMode::Verbatim);
+        let mut request = request(Mode::Verbatim);
         request.languages = vec!["ru-RU".into(), "en-US".into()];
         request.vocabulary = vec!["molf".into(), "Claude Code".into()];
         let body: Value = serde_json::from_str(&request.body(b"")).unwrap();
@@ -219,23 +213,15 @@ mod tests {
     }
 
     #[test]
-    fn the_key_comes_from_the_settings_before_the_environment() {
-        let voice: Voice = serde_json::from_value(json!({
-            "enabled": true, "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
-            "gemini": { "api_key": null, "model": "m" }
-        }))
-        .unwrap();
+    fn the_configured_key_comes_before_the_environment() {
         // The environment of a test binary is shared by its tests; this one
         // reads a name no other test sets.
-        let no_key = Request::from_settings(&voice);
+        let no_key = api_key(None);
         match std::env::var(API_KEY_VARIABLE) {
-            Ok(key) => assert_eq!(no_key.clone().unwrap().api_key, key),
+            Ok(key) => assert_eq!(no_key.clone().unwrap(), key),
             Err(_) => assert_eq!(no_key, Err(Error::NoApiKey)),
         }
-        let mut with_key = voice.clone();
-        with_key.gemini.api_key = Some("from-file".into());
-        assert_eq!(Request::from_settings(&with_key).unwrap().api_key, "from-file");
-        with_key.gemini.api_key = Some("  ".into());
-        assert_eq!(Request::from_settings(&with_key).map(|r| r.api_key), no_key.map(|r| r.api_key), "blank is null");
+        assert_eq!(api_key(Some("from-file")).unwrap(), "from-file");
+        assert_eq!(api_key(Some("  ")), no_key, "blank is null");
     }
 }

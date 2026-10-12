@@ -4,7 +4,7 @@
 //! A pid is reused; a pid file left by `kill -9` claims a daemon that is not
 //! there. A lock makes the question stop existing. And only the daemon ever
 //! takes it: a client that tested the lock before spawning left a gap in which
-//! two clients each started a daemon (`research/remote`, п. 8).
+//! two clients each started a daemon (`research/remote`, item 8).
 
 use std::{
     io::ErrorKind,

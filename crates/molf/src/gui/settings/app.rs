@@ -40,7 +40,7 @@ impl SettingsView {
     pub(super) fn appearance_page(&mut self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
         let appearance = shell.read(cx).settings().appearance.clone();
-        let themes = crate::themes::available(cx);
+        let themes = crate::gui::themes::available(cx);
         let theme_select = |id: &'static str, dark: bool, current: String, cx: &App| {
             let names: Vec<SharedString> = themes
                 .iter()
@@ -143,30 +143,7 @@ impl SettingsView {
         let font = mono(cx);
         let size = terminal.font_size.get();
 
-        let current = terminal.font_family.clone();
-        let mut families: Vec<String> = cx.text_system().all_font_names();
-        families.sort_by_key(|name| name.to_lowercase());
-        families.dedup();
-        families.retain(|name| name != crate::fonts::MONO_FAMILY);
-        families.insert(0, crate::fonts::MONO_FAMILY.to_string());
-        let font_select = select(
-            colors,
-            "font-family",
-            200.,
-            div().font_family(font.clone()).child(current.clone()),
-            move |mut menu, _, _| {
-                for family in &families {
-                    let picked = family.clone();
-                    menu = menu.item(choice(family.clone(), *family == current, move |_, cx| {
-                        let picked = picked.clone();
-                        with_shell(cx, move |shell, cx| {
-                            shell.edit_settings(vec![Edit::set(&["terminal", "font_family"], picked)], cx)
-                        })
-                    }));
-                }
-                menu
-            },
-        );
+        let font_select = font_picker(colors, terminal.font_family.clone(), font.clone(), cx);
         let set_size = |size: f32| {
             move |_: &gpui_kit::ClickEvent, _: &mut gpui_kit::Window, cx: &mut App| {
                 let size = size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
@@ -185,55 +162,7 @@ impl SettingsView {
             font.clone(),
         );
 
-        let cursor = h_flex()
-            .flex_none()
-            .p(rems_from_px(2.))
-            .gap(rems_from_px(2.))
-            .rounded(rems_from_px(6.))
-            .bg(colors.control)
-            .children(
-                [
-                    (Cursor::Block, t!("settings-cursor-block"), 7., 15.),
-                    (Cursor::Bar, t!("settings-cursor-bar"), 2., 15.),
-                    (Cursor::Underline, t!("settings-cursor-underline"), 7., 2.),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(index, (shape, label, w, h))| {
-                    let on = terminal.cursor == shape;
-                    let fg = if on { colors.strong } else { colors.description };
-                    div()
-                        .id(("cursor-shape", index))
-                        .debug_selector(move || format!("cursor-shape-{index}"))
-                        .h(rems_from_px(30.))
-                        .px(rems_from_px(10.))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .rounded(rems_from_px(4.))
-                        .cursor_pointer()
-                        .text_size(rems_from_px(13.))
-                        .text_color(fg)
-                        .when(on, |this| this.bg(colors.background))
-                        .on_click(move |_, _, cx| {
-                            with_shell(cx, move |shell, cx| {
-                                shell.edit_settings(vec![Edit::set(&["terminal", "cursor"], shape)], cx)
-                            })
-                        })
-                        .child(
-                            h_flex()
-                                .h(rems_from_px(16.))
-                                .items_end()
-                                .when(shape != Cursor::Underline, |this| this.items_center())
-                                .font_family(font.clone())
-                                .text_size(rems_from_px(13.))
-                                .text_color(colors.text)
-                                .child("ls")
-                                .child(div().ml(px(1.)).w(rems_from_px(w)).h(rems_from_px(h)).bg(fg)),
-                        )
-                        .child(label)
-                }),
-            );
+        let cursor = cursor_shapes(colors, terminal.cursor, font.clone());
 
         let preview = self.terminal_preview(colors, &terminal, cx);
 
@@ -283,41 +212,7 @@ impl SettingsView {
                 toggle("confirm-close", "confirm_close", t!("settings-confirm-close"), terminal.confirm_close),
             ),
         ];
-        // Option as Alt is the daemon's (D133): its engine encodes the keys.
-        // Shown here all the same, where a person looks for it — when the
-        // daemon's machine is a Mac, whatever this one is.
-        let computer = self.about(cx);
-        if shell.read(cx).machine_of(computer).os == molf_proto::Os::Macos
-            && let Some(daemon) = shell.read(cx).daemon_settings_of(computer)
-        {
-            let current = daemon.settings.terminal.option_as_alt;
-            behavior.push(row(
-                colors,
-                t!("settings-option-as-alt"),
-                Some(t!("settings-option-as-alt-about").into()),
-                segmented(
-                    colors,
-                    "option-as-alt",
-                    vec![
-                        (OptionAsAlt::Both(false), t!("settings-option-off").into()),
-                        (OptionAsAlt::Both(true), t!("settings-option-both").into()),
-                        (OptionAsAlt::Side(OptionSide::Left), t!("settings-option-left").into()),
-                        (OptionAsAlt::Side(OptionSide::Right), t!("settings-option-right").into()),
-                    ],
-                    current,
-                    |value, _, cx| {
-                        let value = match value {
-                            OptionAsAlt::Both(on) => serde_json::json!(on),
-                            OptionAsAlt::Side(OptionSide::Left) => serde_json::json!("left"),
-                            OptionAsAlt::Side(OptionSide::Right) => serde_json::json!("right"),
-                        };
-                        with_shell(cx, move |shell, cx| {
-                            shell.edit_daemon(vec![daemon_set(&["terminal", "option_as_alt"], value)], cx)
-                        })
-                    },
-                ),
-            ));
-        }
+        behavior.extend(self.option_as_alt(colors, cx));
 
         v_flex()
             .gap_6()
@@ -336,6 +231,45 @@ impl SettingsView {
             ))
             .child(section(colors, t!("settings-behavior"), card(colors, behavior)))
             .into_any_element()
+    }
+
+    /// Option as Alt is the daemon's (D133): its engine encodes the keys.
+    /// Shown here all the same, where a person looks for it — when the
+    /// daemon's machine is a Mac, whatever this one is.
+    fn option_as_alt(&self, colors: Colors, cx: &App) -> Option<AnyElement> {
+        let host = self.about(cx);
+        let shell = shell::shell(cx);
+        if shell.read(cx).machine_of(host).os != molf_proto::Os::Macos {
+            return None;
+        }
+        let daemon = shell.read(cx).daemon_settings_of(host)?;
+        let current = daemon.settings.terminal.option_as_alt;
+        Some(row(
+            colors,
+            t!("settings-option-as-alt"),
+            Some(t!("settings-option-as-alt-about").into()),
+            segmented(
+                colors,
+                "option-as-alt",
+                vec![
+                    (OptionAsAlt::Both(false), t!("settings-option-off").into()),
+                    (OptionAsAlt::Both(true), t!("settings-option-both").into()),
+                    (OptionAsAlt::Side(OptionSide::Left), t!("settings-option-left").into()),
+                    (OptionAsAlt::Side(OptionSide::Right), t!("settings-option-right").into()),
+                ],
+                current,
+                |value, _, cx| {
+                    let value = match value {
+                        OptionAsAlt::Both(on) => serde_json::json!(on),
+                        OptionAsAlt::Side(OptionSide::Left) => serde_json::json!("left"),
+                        OptionAsAlt::Side(OptionSide::Right) => serde_json::json!("right"),
+                    };
+                    with_shell(cx, move |shell, cx| {
+                        shell.edit_daemon(vec![daemon_set(&["terminal", "option_as_alt"], value)], cx)
+                    })
+                },
+            ),
+        ))
     }
 
     /// Two prompts in the terminal's own face and colours, with the cursor
@@ -506,4 +440,85 @@ fn swatches(name: &str, colors: Colors, cx: &App) -> impl IntoElement {
         .border_1()
         .border_color(colors.border)
         .children(shades.into_iter().map(|shade| div().w(rems_from_px(10.)).h(rems_from_px(14.)).bg(shade)))
+}
+
+/// The terminal's font, from every family the system has, molf's own first.
+fn font_picker(colors: Colors, current: String, font: SharedString, cx: &App) -> impl IntoElement + use<> {
+    let mut families: Vec<String> = cx.text_system().all_font_names();
+    families.sort_by_key(|name| name.to_lowercase());
+    families.dedup();
+    families.retain(|name| name != crate::gui::fonts::MONO_FAMILY);
+    families.insert(0, crate::gui::fonts::MONO_FAMILY.to_string());
+    select(
+        colors,
+        "font-family",
+        200.,
+        div().font_family(font.clone()).child(current.clone()),
+        move |mut menu, _, _| {
+            for family in &families {
+                let picked = family.clone();
+                menu = menu.item(choice(family.clone(), *family == current, move |_, cx| {
+                    let picked = picked.clone();
+                    with_shell(cx, move |shell, cx| {
+                        shell.edit_settings(vec![Edit::set(&["terminal", "font_family"], picked)], cx)
+                    })
+                }));
+            }
+            menu
+        },
+    )
+}
+
+/// The three cursor shapes, each drawn after a little `ls` in the
+/// terminal's face.
+fn cursor_shapes(colors: Colors, current: Cursor, font: SharedString) -> impl IntoElement + use<> {
+    h_flex()
+        .flex_none()
+        .p(rems_from_px(2.))
+        .gap(rems_from_px(2.))
+        .rounded(rems_from_px(6.))
+        .bg(colors.control)
+        .children(
+            [
+                (Cursor::Block, t!("settings-cursor-block"), 7., 15.),
+                (Cursor::Bar, t!("settings-cursor-bar"), 2., 15.),
+                (Cursor::Underline, t!("settings-cursor-underline"), 7., 2.),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (shape, label, w, h))| {
+                let on = current == shape;
+                let fg = if on { colors.strong } else { colors.description };
+                div()
+                    .id(("cursor-shape", index))
+                    .debug_selector(move || format!("cursor-shape-{index}"))
+                    .h(rems_from_px(30.))
+                    .px(rems_from_px(10.))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded(rems_from_px(4.))
+                    .cursor_pointer()
+                    .text_size(rems_from_px(13.))
+                    .text_color(fg)
+                    .when(on, |this| this.bg(colors.background))
+                    .on_click(move |_, _, cx| {
+                        with_shell(cx, move |shell, cx| {
+                            shell.edit_settings(vec![Edit::set(&["terminal", "cursor"], shape)], cx)
+                        })
+                    })
+                    .child(
+                        h_flex()
+                            .h(rems_from_px(16.))
+                            .items_end()
+                            .when(shape != Cursor::Underline, |this| this.items_center())
+                            .font_family(font.clone())
+                            .text_size(rems_from_px(13.))
+                            .text_color(colors.text)
+                            .child("ls")
+                            .child(div().ml(px(1.)).w(rems_from_px(w)).h(rems_from_px(h)).bg(fg)),
+                    )
+                    .child(label)
+            }),
+        )
 }

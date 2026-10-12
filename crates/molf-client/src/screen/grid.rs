@@ -83,11 +83,6 @@ impl RowText {
         self.cells.get(index).filter(|c| c.col <= col).map(|_| index)
     }
 
-    /// The cell a byte of the text belongs to.
-    pub fn index_at_byte(&self, byte: usize) -> usize {
-        self.cells.partition_point(|c| c.at <= byte).saturating_sub(1)
-    }
-
     /// The text between two columns, inclusive, with a wide cell taken whole
     /// if either of its columns is inside.
     pub fn slice(&self, from: u16, to: u16) -> &str {

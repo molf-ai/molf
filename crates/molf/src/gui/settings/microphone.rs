@@ -1,7 +1,7 @@
 //! This app · Microphone (C13, V3): which input the window records from,
 //! a meter to see it hears, and a check that records five seconds and
 //! plays them back. The microphone is the window's — `microphone.device`
-//! in settings.json — and nothing of the check leaves this computer.
+//! in settings.json — and nothing of the check leaves this host.
 //!
 //! The meter keeps the microphone open only while the page is on screen:
 //! it is opened when the page is entered and closed when it is left. The
@@ -28,8 +28,11 @@ use super::{
     widgets::{Colors, caption_text, card, choice, key_cap, row, select},
     with_shell,
 };
+use crate::errors::describe_recording;
 use crate::gui::scale::rems_from_px;
-use crate::{assets::Glyph, gui::shell, t};
+use crate::gui::voice::recorder::{self, Failure};
+use crate::gui::{assets::Glyph, shell};
+use crate::t;
 
 /// How long the check records.
 const CHECK: Duration = Duration::from_secs(5);
@@ -74,28 +77,21 @@ impl State {
     pub fn enter(&mut self, cx: &mut Context<SettingsView>) {
         self.generation += 1;
         let generation = self.generation;
-        let device = shell::shell(cx).read(cx).settings().microphone.device.clone();
+        // The inputs first, then the meter: one after the other, as they
+        // always were, so the audio stack is never asked both at once.
         let (sender, receiver) = oneshot::channel();
         let spawned = std::thread::Builder::new().name("molf-microphones".into()).spawn(move || {
-            let devices = (molf_voice::record::microphones(), molf_voice::record::default_microphone());
-            let meter = Recorder::open_named(device.as_deref(), || {});
-            let _ = sender.send((devices, meter));
+            let _ = sender.send((molf_voice::record::microphones(), molf_voice::record::default_microphone()));
         });
         if spawned.is_err() {
             return;
         }
         cx.spawn(async move |view, cx| {
-            let Ok((devices, meter)) = receiver.await else { return };
+            let Ok(devices) = receiver.await else { return };
             let _ = view.update(cx, |view, cx| {
-                let state = &mut view.microphone;
-                state.devices = Some(devices);
-                match meter {
-                    Ok(meter) if state.generation == generation && view.section == Section::Microphone => {
-                        state.level = meter.level();
-                        state.meter = Some(meter);
-                    }
-                    Ok(meter) => drop_off_thread(meter),
-                    Err(_) => {}
+                view.microphone.devices = Some(devices);
+                if view.microphone.generation == generation {
+                    view.microphone.enter_meter_only(cx);
                 }
                 cx.notify();
             });
@@ -106,22 +102,16 @@ impl State {
     pub fn leave(&mut self, _: &mut Context<SettingsView>) {
         self.generation += 1;
         if let Some(meter) = self.meter.take() {
-            drop_off_thread(meter);
+            recorder::drop_off_thread(meter);
         }
         if let Check::Recording { recorder: Some(recorder), .. } = std::mem::take(&mut self.check) {
-            drop_off_thread(recorder);
+            recorder::drop_off_thread(recorder);
         }
         if let Check::Recorded { playing: Some((_, stop)), .. } = &self.check {
             stop.store(true, std::sync::atomic::Ordering::Release);
         }
         self.level = Level::default();
     }
-}
-
-/// Closing a stream can take a moment on CoreAudio: not on the window's
-/// thread.
-fn drop_off_thread(recorder: Recorder) {
-    let _ = std::thread::Builder::new().name("molf-voice-abort".into()).spawn(move || recorder.abort());
 }
 
 impl SettingsView {
@@ -215,10 +205,11 @@ impl SettingsView {
                 .into_iter()
                 .next()
                 .map(|keys| super::keyboard::caps(&keys));
+        let runs_on = self.runs_on(colors, cx);
         let used_for = card(
             colors,
             [
-                row(
+                Some(row(
                     colors,
                     t!("settings-dictation"),
                     Some(
@@ -242,9 +233,11 @@ impl SettingsView {
                                 .h(rems_from_px(32.))
                                 .on_click(cx.listener(|view, _, _, cx| view.go(Section::Dictation, cx))),
                         ),
-                ),
-                self.runs_on(colors, cx),
-            ],
+                )),
+                runs_on,
+            ]
+            .into_iter()
+            .flatten(),
         );
 
         v_flex()
@@ -393,25 +386,25 @@ impl SettingsView {
         // One microphone at a time: the meter's gives way to the check's,
         // whose level the meter then shows.
         if let Some(meter) = self.microphone.meter.take() {
-            drop_off_thread(meter);
+            recorder::drop_off_thread(meter);
         }
         self.microphone.check = Check::Recording { started: Instant::now(), recorder: None };
         let generation = self.microphone.generation;
         let device = shell::shell(cx).read(cx).settings().microphone.device.clone();
-        let (sender, receiver) = oneshot::channel();
-        let _ = std::thread::Builder::new().name("molf-voice-open".into()).spawn(move || {
-            let _ = sender.send(Recorder::open_named(device.as_deref(), || {}));
-        });
+        let opening = recorder::open(recorder::open_named, device, Box::new(|| {}));
         cx.spawn(async move |view, cx| {
-            let opened = receiver.await;
+            let opened = opening.await;
             let _ = view.update(cx, |view, cx| {
                 let current = view.microphone.generation == generation;
                 match (&mut view.microphone.check, opened) {
-                    (Check::Recording { recorder, .. }, Ok(Ok(opened))) if current => *recorder = Some(opened),
-                    (Check::Recording { .. }, Ok(Err(error))) if current => {
-                        view.microphone.check = Check::Failed(crate::gui::voice::describe(&error))
+                    (Check::Recording { recorder, .. }, Ok(opened)) if current => *recorder = Some(opened),
+                    // Left in `Recording`, a check that could not open would
+                    // never end: there is no recorder for the timer's stop to
+                    // stop.
+                    (Check::Recording { .. }, Err(error)) if current => {
+                        view.microphone.check = Check::Failed(describe_recording(&error))
                     }
-                    (_, Ok(Ok(opened))) => drop_off_thread(opened),
+                    (_, Ok(opened)) => recorder::drop_off_thread(opened),
                     _ => {}
                 }
                 cx.notify();
@@ -435,13 +428,10 @@ impl SettingsView {
         else {
             return;
         };
-        let (sender, receiver) = oneshot::channel();
-        let _ = std::thread::Builder::new().name("molf-voice".into()).spawn(move || {
-            let _ = sender.send(recorder.stop());
-        });
+        let stopping = recorder::stop(recorder, |pcm| pcm);
         let generation = self.microphone.generation;
         cx.spawn(async move |view, cx| {
-            let stopped = receiver.await.unwrap_or_else(|_| Err(molf_voice::Error::Transport("stopped".into())));
+            let stopped = stopping.await;
             let _ = view.update(cx, |view, cx| {
                 if view.microphone.generation != generation {
                     return;
@@ -449,8 +439,8 @@ impl SettingsView {
                 view.microphone.check = match stopped {
                     Ok(pcm) if pcm.is_empty() => Check::Silent,
                     Ok(pcm) => Check::Recorded { bars: bars(&pcm), pcm: Arc::new(pcm), playing: None },
-                    Err(molf_voice::Error::Silence) => Check::Silent,
-                    Err(error) => Check::Failed(crate::gui::voice::describe(&error)),
+                    Err(Failure::Audio(molf_voice::Error::Silence)) => Check::Silent,
+                    Err(error) => Check::Failed(describe_recording(&error)),
                 };
                 // Back to the meter.
                 view.microphone.enter_meter_only(cx);
@@ -477,7 +467,7 @@ impl SettingsView {
                     *playing = None;
                 }
                 if let Ok(Err(error)) = played {
-                    view.microphone.check = Check::Failed(crate::gui::voice::describe(&error));
+                    view.microphone.check = Check::Failed(describe_recording(&Failure::Audio(error)));
                 }
                 cx.notify();
             });
@@ -492,19 +482,16 @@ impl State {
     fn enter_meter_only(&mut self, cx: &mut Context<SettingsView>) {
         let generation = self.generation;
         let device = shell::shell(cx).read(cx).settings().microphone.device.clone();
-        let (sender, receiver) = oneshot::channel();
-        let _ = std::thread::Builder::new().name("molf-voice-open".into()).spawn(move || {
-            let _ = sender.send(Recorder::open_named(device.as_deref(), || {}));
-        });
+        let opening = recorder::open(recorder::open_named, device, Box::new(|| {}));
         cx.spawn(async move |view, cx| {
-            let Ok(opened) = receiver.await else { return };
+            let opened = opening.await;
             let _ = view.update(cx, |view, cx| match opened {
                 Ok(meter) if view.microphone.generation == generation && view.section == Section::Microphone => {
                     view.microphone.level = meter.level();
                     view.microphone.meter = Some(meter);
                     cx.notify();
                 }
-                Ok(meter) => drop_off_thread(meter),
+                Ok(meter) => recorder::drop_off_thread(meter),
                 Err(_) => {}
             });
         })

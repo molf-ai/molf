@@ -1,4 +1,4 @@
-//! Where molf keeps its files (architecture, "Где что лежит на диске", A9).
+//! Where molf keeps its files (spec architecture.md, A9).
 //!
 //! All three roles — window, daemon, hook — resolve their directories here, so
 //! a process that spawns its sibling can hand over exactly the directories it

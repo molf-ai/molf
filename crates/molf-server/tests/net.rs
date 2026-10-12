@@ -48,10 +48,24 @@ fn start_remote() -> Daemon {
 }
 
 fn start_remote_with(json: &str, addresses: Box<dyn AddressSource>) -> Daemon {
+    start_remote_timed(json, addresses, molf_server::Timing::default())
+}
+
+/// The waits these tests prove, shortened (`molf_server::Timing`): what is
+/// tested is that the daemon keeps its bound, not how long the bound is.
+fn quick() -> molf_server::Timing {
+    molf_server::Timing {
+        net_handshake: Duration::from_secs(2),
+        guest_wait: Duration::from_secs(2),
+        ..Default::default()
+    }
+}
+
+fn start_remote_timed(json: &str, addresses: Box<dyn AddressSource>, timing: molf_server::Timing) -> Daemon {
     let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
     daemon_json(temp.path(), json);
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let hub = molf_server::run_in_process_with(dirs.clone(), addresses).expect("daemon");
+    let hub = molf_server::run_in_process_with(dirs.clone(), addresses, timing).expect("daemon");
     Daemon { hub, dirs, _temp: temp }
 }
 
@@ -119,16 +133,36 @@ fn devices(desk: &Peer) -> Vec<DeviceInfo> {
     }
 }
 
-fn subscribe(peer: &Peer) {
-    assert!(matches!(peer.call(Call::SubscribeSessions), CallResult::Sessions { .. }));
+fn subscribe(peer: &Peer) -> DaemonState {
+    match peer.call(Call::Subscribe) {
+        CallResult::State(state) => state,
+        other => panic!("Subscribe: {other:?}"),
+    }
 }
 
-fn problems(peer: &Peer) -> Vec<DaemonProblem> {
+/// Whether the daemon's problems come to satisfy `accept`: those of the
+/// snapshot, then each set told after it.
+fn problems_reach(peer: &Peer, state: &DaemonState, accept: impl Fn(&[DaemonProblem]) -> bool) -> bool {
+    if accept(&state.problems) {
+        return true;
+    }
+    while let Some(problems) = peer.wait_for(|u| match u {
+        Update::StateChanged(StateChange { problems: Some(problems), .. }) => Some(problems.clone()),
+        _ => None,
+    }) {
+        if accept(&problems) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The next value of one part of the state told after the snapshot.
+fn changed<T>(peer: &Peer, part: impl Fn(&StateChange) -> Option<T>) -> Option<T> {
     peer.wait_for(|u| match u {
-        Update::Problems { problems } => Some(problems.clone()),
+        Update::StateChanged(change) => part(change),
         _ => None,
     })
-    .expect("a Problems update")
 }
 
 // ------------------------------------------------------------------ pairing
@@ -145,7 +179,7 @@ fn the_right_secret_pairs_and_the_device_then_logs_in_on_its_own() {
     // too on most machines.
     assert_eq!(link.addrs, daemon.hub.net_addrs());
     assert!(link.addrs.contains(&addr));
-    assert_eq!(link.name, molf_platform::host::name());
+    assert_eq!(link.name, molf_platform::system::hostname());
 
     let (guest, result) = pair(&link, &identity, "Pixel 8");
     assert!(matches!(result, CallResult::Ok), "{result:?}");
@@ -178,7 +212,7 @@ fn the_right_secret_pairs_and_the_device_then_logs_in_on_its_own() {
     }
 }
 
-/// The phone forgot this computer and the computer still remembers the
+/// The phone forgot this host and the host still remembers the
 /// phone: its certificate is let in as paired, and `Pair` with the code on
 /// screen pairs it again — the code is the proof (D130). A wrong code closes
 /// the window, and the known phone's connection goes on.
@@ -294,18 +328,20 @@ fn only_four_unknown_certificates_are_let_in_at_once() {
 }
 
 #[test]
-fn a_silent_guest_is_gone_after_ten_seconds() {
-    let daemon = start_remote();
+fn a_silent_guest_is_gone_after_its_wait() {
+    let timing = quick();
+    let daemon = start_remote_timed(&loopback_json(""), Box::new(molf_server::SystemAddresses), timing);
     listening(&daemon);
     let desk = connect(&daemon);
     let link = open_pairing(&desk);
     let guest = connect_phone(link.addrs[0], &phone(), link.fingerprint).unwrap();
     let started = Instant::now();
-    // The daemon's ten seconds against a wait of ten raced: the wait is
+    // The daemon's wait against one of the same length raced: the wait is
     // the bound below, not the daemon's own.
-    assert!(guest.closed_within(Duration::from_secs(15)));
-    assert!(started.elapsed() >= Duration::from_secs(9), "closed too early: {:?}", started.elapsed());
-    assert!(started.elapsed() < Duration::from_secs(15));
+    let bound = timing.guest_wait + Duration::from_secs(5);
+    assert!(guest.closed_within(bound));
+    assert!(started.elapsed() >= timing.guest_wait * 9 / 10, "closed too early: {:?}", started.elapsed());
+    assert!(started.elapsed() < bound);
 }
 
 #[test]
@@ -315,20 +351,19 @@ fn a_guest_learns_nothing_of_the_host_until_it_has_paired() {
     let desk = connect(&daemon);
     let link = open_pairing(&desk);
     let guest = connect_phone(link.addrs[0], &phone(), link.fingerprint).expect("a guest");
-    let settings = |peer: &Peer| {
+    let told = |peer: &Peer| {
         let mut count = 0;
         while let Ok(event) = peer.events.recv_timeout(Duration::from_secs(1)) {
-            if let molf_client::Event::Update(update) = event
-                && matches!(*update, Update::MobileSettings { .. })
-            {
+            if matches!(event, molf_client::Event::Update(_)) {
                 count += 1;
             }
         }
         count
     };
-    assert_eq!(settings(&guest), 0, "the extra keys went to a certificate nobody paired");
+    assert_eq!(told(&guest), 0, "a certificate nobody paired was told something");
     assert!(matches!(guest.call(Call::Pair { secret: link.secret.clone(), name: "Pixel 8".into() }), CallResult::Ok));
-    assert_eq!(settings(&guest), 1, "the paired phone was not told its extra keys");
+    let rows = subscribe(&guest).extra_keys.expect("the paired phone was not given its extra keys");
+    assert_eq!(rows.len(), 2);
 }
 
 /// A TLS record header that promises more than will ever come.
@@ -344,23 +379,26 @@ fn closed_within(socket: &mut std::net::TcpStream, wait: Duration) -> bool {
 }
 
 #[test]
-fn a_handshake_that_trickles_is_cut_at_ten_seconds_in_all() {
+fn a_handshake_that_trickles_is_cut_at_its_wait_in_all() {
     use std::io::Write;
-    let daemon = start_remote();
+    let timing = quick();
+    let daemon = start_remote_timed(&loopback_json(""), Box::new(molf_server::SystemAddresses), timing);
     let addr = listening(&daemon);
     let mut socket = std::net::TcpStream::connect(addr).unwrap();
     let started = Instant::now();
     socket.write_all(&TLS_RECORD_START).unwrap();
-    // A byte every two seconds: each read is quick, the handshake never ends.
+    // A byte every fifth of the wait: each read is quick, the handshake
+    // never ends.
+    let wait = timing.net_handshake;
     let mut writer = socket.try_clone().unwrap();
     std::thread::spawn(move || {
         while writer.write_all(&[0]).is_ok() {
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(wait / 5);
         }
     });
-    assert!(closed_within(&mut socket, Duration::from_secs(15)), "still open after 15 s");
-    assert!(started.elapsed() >= Duration::from_secs(9), "closed too early: {:?}", started.elapsed());
-    assert!(started.elapsed() < Duration::from_secs(13), "closed late: {:?}", started.elapsed());
+    assert!(closed_within(&mut socket, wait + Duration::from_secs(5)), "still open long after its wait");
+    assert!(started.elapsed() >= wait * 9 / 10, "closed too early: {:?}", started.elapsed());
+    assert!(started.elapsed() < wait + Duration::from_secs(3), "closed late: {:?}", started.elapsed());
 }
 
 #[test]
@@ -457,7 +495,6 @@ fn a_named_interface_is_listened_on_as_its_addresses_come_and_go() {
         start_remote_with(r#"{ "net": { "enabled": true, "listen": ["fake0:0"] } }"#, Box::new(addresses.clone()));
     let desk = connect(&daemon);
     subscribe(&desk);
-    let _ = problems(&desk);
     std::thread::sleep(Duration::from_millis(300));
     assert!(daemon.hub.net_addrs().is_empty(), "listened with no address");
     let error = desk.error(Call::OpenPairing);
@@ -483,9 +520,8 @@ fn a_wildcard_is_a_problem_and_not_a_port() {
         Box::new(molf_server::SystemAddresses),
     );
     let desk = connect(&daemon);
-    subscribe(&desk);
-    let found = until(|| {
-        let problems = problems(&desk);
+    let state = subscribe(&desk);
+    let found = problems_reach(&desk, &state, |problems| {
         problems.iter().any(|p| matches!(p, DaemonProblem::NetListen { listen, .. } if listen == "0.0.0.0:0"))
     });
     assert!(found, "no problem about the wildcard");
@@ -503,11 +539,14 @@ fn an_unreadable_key_is_a_problem_and_never_a_new_key() {
     std::fs::write(remote_dir.join("cert.pem"), "garbage").unwrap();
     daemon_json(temp.path(), &loopback_json(""));
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let hub = molf_server::run_in_process_with(dirs.clone(), Box::new(FakeAddresses::default())).expect("daemon");
+    let hub = molf_server::run_in_process_with(dirs.clone(), Box::new(FakeAddresses::default()), Default::default())
+        .expect("daemon");
     let daemon = Daemon { hub, dirs, _temp: temp };
     let desk = connect(&daemon);
-    subscribe(&desk);
-    let found = until(|| problems(&desk).iter().any(|p| matches!(p, DaemonProblem::NetIdentity { .. })));
+    let state = subscribe(&desk);
+    let found = problems_reach(&desk, &state, |problems| {
+        problems.iter().any(|p| matches!(p, DaemonProblem::NetIdentity { .. }))
+    });
     assert!(found, "no problem about the key");
     std::thread::sleep(Duration::from_millis(300));
     assert!(daemon.hub.net_addrs().is_empty(), "listened without an identity");
@@ -560,31 +599,23 @@ fn with_the_network_on_the_daemon_outlives_its_last_window() {
 // ------------------------------------------------------------------ what a phone may do
 
 #[test]
-fn the_phone_gets_the_extra_keys_after_hello_and_on_every_reread_and_the_window_never() {
+fn the_phone_gets_the_extra_keys_with_its_state_and_on_every_reread_and_the_window_never() {
     let daemon = start_remote();
     listening(&daemon);
     let desk = connect(&daemon);
     let identity = phone();
     let (live, result) = pair(&open_pairing(&desk), &identity, "Pixel");
     assert!(matches!(result, CallResult::Ok));
-    let rows = live.wait_for(|u| match u {
-        Update::MobileSettings { extra_keys } => Some(extra_keys.clone()),
-        _ => None,
-    });
-    let rows = rows.expect("MobileSettings after Hello");
+    // Voice is off until daemon.json says (V8), and every subscriber is
+    // told with the list, then on every change.
+    let phone_state = subscribe(&live);
+    let desk_state = subscribe(&desk);
+    let rows = phone_state.extra_keys.expect("the extra keys with the phone's state");
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0][0].key, "ESC");
     assert_eq!(rows[0][2], ExtraKey { key: "-".into(), popup: Some("|".into()) });
-    // Voice is off until daemon.json says (V8), and every subscriber is
-    // told with the list, then on every change.
-    let voice = |u: &Update| match u {
-        Update::Voice { enabled } => Some(*enabled),
-        _ => None,
-    };
-    subscribe(&live);
-    subscribe(&desk);
-    assert_eq!(live.wait_for(voice), Some(false), "Voice with the phone's list");
-    assert_eq!(desk.wait_for(voice), Some(false), "Voice with the window's list");
+    assert_eq!(desk_state.extra_keys, None, "the window got the extra keys");
+    assert!(!phone_state.voice && !desk_state.voice, "voice on before daemon.json said so");
 
     daemon_json(
         daemon.dirs.config.parent().unwrap(),
@@ -592,23 +623,15 @@ fn the_phone_gets_the_extra_keys_after_hello_and_on_every_reread_and_the_window_
             r#", "voice": { "enabled": true }, "mobile": { "extra_keys": [["F1", { "key": "a", "popup": "b" }]] }"#,
         ),
     );
-    let rows = live.wait_for(|u| match u {
-        Update::MobileSettings { extra_keys } if extra_keys.len() == 1 => Some(extra_keys.clone()),
-        _ => None,
-    });
+    // One change, both parts in it.
+    let change = changed(&live, |c| c.extra_keys.is_some().then(|| c.clone())).expect("a change after the reread");
     assert_eq!(
-        rows.expect("MobileSettings after the reread"),
+        change.extra_keys.unwrap(),
         vec![vec![ExtraKey { key: "F1".into(), popup: None }, ExtraKey { key: "a".into(), popup: Some("b".into()) }]]
     );
-    assert_eq!(live.wait_for(voice), Some(true), "Voice on, to the phone");
-    assert_eq!(desk.wait_for(voice), Some(true), "Voice on, to the window");
-
-    subscribe(&desk);
-    let _ = problems(&desk);
-    assert!(
-        desk.wait_for(|u| matches!(u, Update::MobileSettings { .. }).then_some(())).is_none(),
-        "the window got MobileSettings"
-    );
+    assert_eq!(change.voice, Some(true), "voice on, to the phone");
+    let change = changed(&desk, |c| c.voice.map(|_| c.clone())).expect("voice on, to the window");
+    assert_eq!((change.voice, change.extra_keys), (Some(true), None), "the window got the extra keys");
 }
 
 #[test]
@@ -642,7 +665,7 @@ fn a_phone_may_not_stop_the_daemon_take_the_seat_or_paint_the_palette() {
 
 #[test]
 fn transcribe_from_the_phone_reaches_the_daemons_service() {
-    if std::env::var_os(molf_voice::gemini::API_KEY_VARIABLE).is_some() {
+    if std::env::var_os(molf_voice::API_KEY_VARIABLE).is_some() {
         eprintln!("skipped: GEMINI_API_KEY is set");
         return;
     }
@@ -659,7 +682,7 @@ fn transcribe_from_the_phone_reaches_the_daemons_service() {
         daemon.dirs.config.parent().unwrap(),
         r#"{ "net": { "enabled": true, "listen": ["lo:0"] }, "voice": { "enabled": true } }"#,
     );
-    assert_eq!(live.wait_for(|u| matches!(u, Update::Voice { enabled: true }).then_some(())), Some(()));
+    assert_eq!(changed(&live, |c| c.voice), Some(true));
     let error = live.error(Call::Transcribe { audio: molf_voice::wav::wrap(&[0; 3200]) });
     assert_eq!(error.voice_failure(), Some(&VoiceFailure::NoApiKey), "the call did not reach the service");
     let error = live.error(Call::Transcribe { audio: vec![0; molf_voice::MAX_AUDIO_BYTES + 1] });

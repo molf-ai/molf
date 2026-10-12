@@ -19,7 +19,7 @@
 //! The connections themselves are `accept`'s up to the protocol, and the
 //! server's from there on.
 //!
-//! Called `net` and not `remote`: "remote" means another computer reached by
+//! Called `net` and not `remote`: "remote" means another host reached by
 //! `ssh` (D201, D206), which has nothing to do with this. The name is one
 //! everywhere (D250): daemon.json's `net` section, `net/` in the state
 //! folder, `NetStatus` and the `Net*` problems in the protocol.
@@ -442,7 +442,8 @@ impl Net {
         }
         // The phone keeps the name it was paired under until a hello says
         // another (D218).
-        let name = self.hub.upgrade().map(|hub| hub.name()).unwrap_or_else(|| molf_platform::host::name().to_string());
+        let name =
+            self.hub.upgrade().map(|hub| hub.name()).unwrap_or_else(|| molf_platform::system::hostname().to_string());
         let link = PairingLink { addrs: addrs.clone(), fingerprint: identity.fingerprint, secret, name: name.clone() };
         tracing::info!("pairing window open for {PAIRING_LIFETIME:?}");
         Ok(CallResult::PairingOpened {
@@ -466,7 +467,7 @@ impl Net {
     }
 
     /// `Pair` from a guest, or from a paired phone that has forgotten this
-    /// computer (D130). Right: the device is written down — anew, for a
+    /// host (D130). Right: the device is written down — anew, for a
     /// known one — and told to the window. Wrong: the window closes — one
     /// attempt is all a code gets — and a guest's connection ends too, which
     /// the caller does. A guest's slot is the caller's to free: a known

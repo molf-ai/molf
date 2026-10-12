@@ -10,15 +10,15 @@
 //! the same thing, and each shows up in the other at once.
 //!
 //! The sections split by who owns them: "This app" is the window's —
-//! `settings.json`, `keymap.json`, the microphone — and under "Computers"
-//! each computer is an item of its own (D219), its pages what every window
+//! `settings.json`, `keymap.json`, the microphone — and under "Hosts"
+//! each host is an item of its own (D219), its pages what every window
 //! and every phone connected to it share.
 
 mod app;
-mod computer;
 mod daemon;
 mod devices;
 mod dictation;
+mod host;
 mod keyboard;
 mod microphone;
 mod widgets;
@@ -35,12 +35,12 @@ use molf_proto::SettingEdit;
 use serde::Serialize;
 
 use super::{
-    computer::status::Level,
+    host::status::Kind,
     shell::{self, Shell},
-    table::HERE,
+    table::LOCAL,
 };
 use crate::gui::scale::rems_from_px;
-use crate::{assets::Glyph, t};
+use crate::{gui::assets::Glyph, t};
 
 pub use widgets::Colors;
 
@@ -52,8 +52,8 @@ pub enum Section {
     Notifications,
     Keyboard,
     Microphone,
-    /// A computer's own page: how it stands, its name, how it is reached.
-    Computer,
+    /// A host's own page: how it stands, its name, how it is reached.
+    Host,
     Sessions,
     Agents,
     Agent(Agent),
@@ -111,7 +111,7 @@ impl Section {
             Section::Appearance | Section::Terminal | Section::Notifications => Some(File::Settings),
             Section::Microphone => Some(File::Settings),
             Section::Keyboard => Some(File::Keymap),
-            Section::Computer
+            Section::Host
             | Section::Sessions
             | Section::Agents
             | Section::Agent(_)
@@ -128,7 +128,7 @@ impl Section {
             Section::Notifications => "notifications",
             Section::Keyboard => "keyboard",
             Section::Microphone => "microphone",
-            Section::Computer => "computer",
+            Section::Host => "host",
             Section::Sessions => "sessions",
             Section::Agents => "agents",
             Section::Agent(Agent::Claude) => "agent-claude",
@@ -150,12 +150,20 @@ pub fn open(section: Option<Section>, cx: &mut App) {
     open_on(section, None, cx)
 }
 
-/// [`open`], its Daemon pages about `computer`: the one of the tab the
+/// [`open`], its Daemon pages about `host`: the one of the tab the
 /// window was opened from (spec/remote.md RM13).
-pub fn open_on(section: Option<Section>, computer: Option<u16>, cx: &mut App) {
+///
+/// Asked from a view's handler, inside that window's update: the shell is
+/// touched only once the update is over, as [`shell::later`] would (W6),
+/// and the window opens outside the shell's update all the same.
+pub fn open_on(section: Option<Section>, host: Option<u16>, cx: &mut App) {
+    cx.defer(move |cx| open_now(section, host, cx));
+}
+
+fn open_now(section: Option<Section>, host: Option<u16>, cx: &mut App) {
     let shell = shell::shell(cx);
-    if let Some(computer) = computer {
-        shell.update(cx, |shell, cx| shell.set_settings_computer(computer, cx));
+    if let Some(host) = host {
+        shell.update(cx, |shell, cx| shell.set_settings_host(host, cx));
     }
     if let Some((handle, view)) = shell.read(cx).settings_window() {
         if let Some(section) = section {
@@ -191,21 +199,22 @@ pub fn open_on(section: Option<Section>, computer: Option<u16>, cx: &mut App) {
     }
 }
 
-/// A word to say beside a computer, and whether it warns.
+/// A word to say beside a host, and whether it warns.
 type Word = (String, bool);
 
-/// The word beside a computer in the sidebar, when there is one to say,
-/// and whether it is a warning: a computer that is plainly there has none.
-fn state_word(shell: &Shell, computer: u16) -> Option<Word> {
-    let status = shell.status(computer);
-    (status.level != Level::Done).then(|| (status.word, status.level >= Level::Attention))
+/// The word beside a host in the sidebar, when there is one to say,
+/// and whether it is a warning: a host that is plainly there has none.
+fn state_word(shell: &Shell, host: u16) -> Option<Word> {
+    let status = shell.status(host);
+    let warns = status.warns();
+    (status.kind != Kind::Connected).then_some((status.word, warns))
 }
 
-/// The last item of the group: a computer comes in through its dialog.
-fn add_computer(colors: Colors) -> AnyElement {
+/// The last item of the group: a host comes in through its dialog.
+fn add_host(colors: Colors) -> AnyElement {
     div()
-        .id("nav-add-computer")
-        .debug_selector(|| "nav-add-computer".into())
+        .id("nav-add-host")
+        .debug_selector(|| "nav-add-host".into())
         .h(rems_from_px(32.))
         .flex_none()
         .pl(rems_from_px(12.))
@@ -218,9 +227,9 @@ fn add_computer(colors: Colors) -> AnyElement {
         .text_size(rems_from_px(14.))
         .text_color(colors.description)
         .hover(|this| this.bg(colors.selected.opacity(0.5)))
-        .on_click(|_, window, cx| crate::gui::computer::add::open_add(None, window, cx))
+        .on_click(|_, window, cx| crate::gui::host::add::open_add(None, window, cx))
         .child(Icon::new(Glyph::Plus).size(rems_from_px(15.)))
-        .child(t!("settings-add-computer"))
+        .child(t!("settings-add-host"))
         .into_any_element()
 }
 
@@ -235,7 +244,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     scroll: ScrollHandle,
     app: app::State,
-    computer: computer::State,
+    host: host::State,
     daemon: daemon::State,
     dictation: dictation::State,
     devices: devices::State,
@@ -245,10 +254,10 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-    /// The computer the Daemon pages are about (C13, D219): named by every
+    /// The host the Daemon pages are about (C13, D219): named by every
     /// page that reads its daemon, never assumed by the shell.
-    pub(super) fn about(&self, cx: &App) -> super::table::Computer {
-        shell::shell(cx).read(cx).settings_computer()
+    pub(super) fn about(&self, cx: &App) -> super::table::HostId {
+        shell::shell(cx).read(cx).settings_host()
     }
 
     fn new(section: Section, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -260,7 +269,7 @@ impl SettingsView {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             app: app::State::default(),
-            computer: computer::State::new(window, cx, &mut subscriptions),
+            host: host::State::new(window, cx, &mut subscriptions),
             daemon: daemon::State::new(window, cx, &mut subscriptions),
             dictation: dictation::State::new(window, cx, &mut subscriptions),
             devices: devices::State::new(window, cx, &mut subscriptions),
@@ -355,33 +364,33 @@ impl SettingsView {
             .child(item(Section::Keyboard, t!("settings-keyboard").into(), Some(Glyph::Keyboard), cx))
             .child(item(Section::Microphone, t!("settings-microphone").into(), Some(Glyph::Mic), cx))
             .child(div().h_4())
-            .child(group(t!("settings-group-computers").into()))
-            .children(self.computers(colors, cx))
-            .child(add_computer(colors))
+            .child(group(t!("settings-group-hosts").into()))
+            .children(self.hosts(colors, cx))
+            .child(add_host(colors))
     }
 
-    /// Every computer an item of its own, this one first, each with a word
+    /// Every host an item of its own, this one first, each with a word
     /// when it is not plainly there; the one the pages are about opens into
     /// them (D219).
-    fn computers(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn hosts(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let shell = shell::shell(cx);
-        let (computers, current) = {
+        let (hosts, current) = {
             let shell = shell.read(cx);
-            let current = shell.settings_computer();
-            let computers: Vec<(u16, String, Option<Word>)> =
-                shell.computers().into_iter().map(|c| (c, shell.computer_name(c), state_word(shell, c))).collect();
-            (computers, current)
+            let current = shell.settings_host();
+            let hosts: Vec<(u16, String, Option<Word>)> =
+                shell.hosts().into_iter().map(|c| (c, shell.host_name(c), state_word(shell, c))).collect();
+            (hosts, current)
         };
         let view = cx.entity();
         let mut out = Vec::new();
-        for (computer, name, word) in computers {
-            let on = computer == current && self.section == Section::Computer;
+        for (host, name, word) in hosts {
+            let on = host == current && self.section == Section::Host;
             let view = view.clone();
-            let icon = if computer == HERE { Glyph::Monitor } else { Glyph::Server };
+            let icon = if host == LOCAL { Glyph::Monitor } else { Glyph::Server };
             out.push(
                 div()
-                    .id(SharedString::from(format!("nav-computer-{computer}")))
-                    .debug_selector(move || format!("nav-computer-{computer}"))
+                    .id(SharedString::from(format!("nav-host-{host}")))
+                    .debug_selector(move || format!("nav-host-{host}"))
                     .h(rems_from_px(32.))
                     .flex_none()
                     .pl(rems_from_px(12.))
@@ -395,8 +404,8 @@ impl SettingsView {
                     .when(on, |this| this.bg(colors.selected).text_color(colors.strong))
                     .when(!on, |this| this.text_color(colors.text).hover(|this| this.bg(colors.selected.opacity(0.5))))
                     .on_click(move |_, _, cx| {
-                        shell::later(cx, move |shell, cx| shell.set_settings_computer(computer, cx));
-                        view.update(cx, |view, cx| view.go(Section::Computer, cx));
+                        shell::later(cx, move |shell, cx| shell.set_settings_host(host, cx));
+                        view.update(cx, |view, cx| view.go(Section::Host, cx));
                     })
                     .child(Icon::new(icon).size(rems_from_px(15.)))
                     .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(name))
@@ -409,7 +418,7 @@ impl SettingsView {
                     }))
                     .into_any_element(),
             );
-            if computer != current {
+            if host != current {
                 continue;
             }
             let agents_open = matches!(self.section, Section::Agents | Section::Agent(_));
@@ -427,7 +436,7 @@ impl SettingsView {
         out
     }
 
-    /// A page under a computer, or an agent under Agents, a step further in.
+    /// A page under a host, or an agent under Agents, a step further in.
     fn sub_item(&self, section: Section, label: SharedString, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let on = self.section == section;
         let deeper = matches!(section, Section::Agent(_));
@@ -458,12 +467,11 @@ impl SettingsView {
             Section::Notifications => (t!("settings-notifications"), t!("settings-notifications-about")),
             Section::Keyboard => (t!("settings-keyboard"), t!("settings-keyboard-about")),
             Section::Microphone => (t!("settings-microphone"), t!("settings-microphone-about")),
-            Section::Computer => {
+            Section::Host => {
                 let shell = shell::shell(cx).read(cx);
-                let computer = shell.settings_computer();
-                let about =
-                    if computer == HERE { t!("settings-computer-here-about") } else { t!("settings-computer-about") };
-                (shell.computer_name(computer), about)
+                let host = shell.settings_host();
+                let about = if host == LOCAL { t!("settings-host-here-about") } else { t!("settings-host-about") };
+                (shell.host_name(host), about)
             }
             Section::Sessions => (t!("settings-sessions"), t!("settings-sessions-about")),
             Section::Agents => (t!("settings-agents"), t!("settings-agents-about")),
@@ -495,18 +503,18 @@ impl SettingsView {
                 )
                 .on_click(move |_, _, cx| {
                     shell::later(cx, move |shell, cx| {
-                        let (computer, path) = match file {
-                            File::Settings => (HERE, shell.dirs().settings_file()),
-                            File::Keymap => (HERE, shell.dirs().keymap_file()),
+                        let (host, path) = match file {
+                            File::Settings => (LOCAL, shell.dirs().settings_file()),
+                            File::Keymap => (LOCAL, shell.dirs().keymap_file()),
                             // A path on the machine of the daemon these
                             // pages are about.
                             File::Daemon => {
-                                let computer = shell.settings_computer();
-                                (computer, shell.machine_of(computer).daemon_file.as_path().to_path_buf())
+                                let host = shell.settings_host();
+                                (host, shell.machine_of(host).daemon_file.as_path().to_path_buf())
                             }
                         };
                         let window = shell.active_window();
-                        shell.open_config_file(computer, path, window, cx);
+                        shell.open_config_file(host, path, window, cx);
                     })
                 })
         });
@@ -537,7 +545,7 @@ impl SettingsView {
             Section::Notifications => self.notifications_page(colors, cx),
             Section::Keyboard => self.keyboard_page(colors, window, cx),
             Section::Microphone => self.microphone_page(colors, window, cx),
-            Section::Computer => self.computer_page(colors, window, cx),
+            Section::Host => self.host_page(colors, window, cx),
             Section::Sessions => self.sessions_page(colors, window, cx),
             Section::Agents => self.agents_page(colors, cx),
             Section::Agent(agent) => self.agent_page(agent, colors, cx),

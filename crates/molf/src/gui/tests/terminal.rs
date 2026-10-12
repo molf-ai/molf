@@ -19,7 +19,7 @@ fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
                 ..Default::default()
             };
             shell::shell(cx)
-                .update(cx, |shell, cx| shell.on_update(crate::gui::table::HERE, molf_proto::Update::Meta(meta), cx));
+                .update(cx, |shell, cx| shell.on_update(crate::gui::table::LOCAL, molf_proto::Update::Meta(meta), cx));
         })
     };
     ring(1, cx);
@@ -39,7 +39,7 @@ fn a_program_copies_to_the_clipboard(cx: &mut TestAppContext) {
     let copy = |text: &str, cx: &mut TestAppContext| {
         let update =
             molf_proto::Update::Clipboard { session: molf_proto::SessionId(1), primary: false, text: text.into() };
-        cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(crate::gui::table::HERE, update, cx)));
+        cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(crate::gui::table::LOCAL, update, cx)));
     };
     copy("from opencode", cx);
     assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("from opencode"));
@@ -54,16 +54,16 @@ fn a_program_copies_to_the_clipboard(cx: &mut TestAppContext) {
     assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("from opencode"));
 }
 
-/// A `file://` link opens by the session's own computer, whichever one
+/// A `file://` link opens by the session's own host, whichever one
 /// the settings window is about.
 #[gpui_kit::test]
-fn a_file_link_is_judged_by_the_sessions_computer(cx: &mut TestAppContext) {
+fn a_file_link_is_judged_by_the_sessions_host(cx: &mut TestAppContext) {
     let (devbox, _) = with_devbox(cx);
     let id = cx.update(|cx| shell::shell(cx).read(cx).model().windows()[0].id);
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             shell.spawn_at(devbox, PathBuf::from("/srv"), Place::Window(id), cx);
-            shell.set_settings_computer(devbox, cx);
+            shell.set_settings_host(devbox, cx);
         })
     });
     cx.run_until_parked();
@@ -75,6 +75,6 @@ fn a_file_link_is_judged_by_the_sessions_computer(cx: &mut TestAppContext) {
     };
     assert!(opens(cx, SessionId::new(0, 1)), "this machine's session, with the settings on devbox");
     assert!(!opens(cx, SessionId::new(devbox, 1)), "devbox's file is not this machine's");
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_computer(0, cx)));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_host(0, cx)));
     assert!(!opens(cx, SessionId::new(devbox, 1)), "nor with the settings here");
 }

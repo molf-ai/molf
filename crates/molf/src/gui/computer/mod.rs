@@ -85,7 +85,8 @@ impl Shell {
     pub fn status(&self, computer: Computer) -> status::Status {
         let line = self.line(computer);
         let (name, log) = (self.computer_name(computer), self.dirs.daemon_log());
-        let facts = status::Context { name: &name, sessions: self.sessions_of(computer), daemon_log: &log };
+        let several = self.computers().len() > 1;
+        let facts = status::Context { name: &name, several, sessions: self.sessions_of(computer), daemon_log: &log };
         status::of(&line.core, &facts)
     }
 
@@ -94,6 +95,22 @@ impl Shell {
     /// which goes without saying.
     pub fn far_name(&self, computer: Computer) -> Option<String> {
         self.lines.get(&computer).filter(|line| !line.origin.is_here()).map(|_| self.computer_name(computer))
+    }
+
+    /// A computer's name where a sentence about its daemon has to say
+    /// which (D258): while the window has more than one computer, this
+    /// machine's too. `None` with one — "the daemon" says it all.
+    pub fn daemon_named(&self, computer: Computer) -> Option<String> {
+        (self.computers().len() > 1).then(|| self.computer_name(computer))
+    }
+
+    /// "The daemon is not connected", naming it when there are several
+    /// (D258).
+    pub fn disconnected(&self, computer: Computer) -> String {
+        match self.daemon_named(computer) {
+            Some(name) => crate::t!("palette-disconnected-on", computer = name.as_str()),
+            None => crate::t!("palette-disconnected"),
+        }
     }
 
     /// What a computer is known by in this window's files — `computers`,

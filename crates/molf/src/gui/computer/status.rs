@@ -118,6 +118,9 @@ impl Status {
 /// sessions, where this machine's daemon logs.
 pub struct Context<'a> {
     pub name: &'a str,
+    /// Other computers are in the window too: a sentence about this one's
+    /// daemon says which (D258). With one, "the daemon" says it all.
+    pub several: bool,
     pub sessions: &'a [SessionInfo],
     pub daemon_log: &'a Path,
 }
@@ -151,14 +154,20 @@ pub fn of(line: &Line, facts: &Context) -> Status {
             let detail = Some(t!("computer-sessions", count = facts.sessions.len(), waiting = waiting));
             Status { detail, ..blank(word.clone()) }
         }
-        LinkState::Connecting => {
-            blank(if here { t!("daemon-connecting") } else { t!("computer-connecting-to", computer = name) })
-        }
+        LinkState::Connecting => blank(match (here, facts.several) {
+            (true, false) => t!("daemon-connecting"),
+            (true, true) => t!("daemon-connecting-on", computer = name),
+            (false, _) => t!("computer-connecting-to", computer = name),
+        }),
         // Out of sight is the phone's; the window says it as away. How
         // many tries there were is not said (D254): Try again is the same
         // after one or after ten.
         LinkState::Reconnecting | LinkState::Paused => {
-            let title = if here { t!("daemon-reconnecting") } else { t!("computer-cant-reach-title", computer = name) };
+            let title = match (here, facts.several) {
+                (true, false) => t!("daemon-reconnecting"),
+                (true, true) => t!("daemon-reconnecting-on", computer = name),
+                (false, _) => t!("computer-cant-reach-title", computer = name),
+            };
             let (detail, said) = line.last_said().map(split).unwrap_or_default();
             let head = match line.away_since().and_then(clock) {
                 Some(time) => t!("computer-not-connected-since", time = time),
@@ -167,21 +176,27 @@ pub fn of(line: &Line, facts: &Context) -> Status {
             Status { head, detail, said, ..blank(title) }
         }
         LinkState::Failed(failure) => {
-            let title = if here {
-                t!("daemon-failed", log = facts.daemon_log.display().to_string())
-            } else {
-                t!("computer-cant-reach-title", computer = name)
+            let log = facts.daemon_log.display().to_string();
+            let title = match (here, facts.several) {
+                (true, false) => t!("daemon-failed", log = log),
+                (true, true) => t!("daemon-failed-on", computer = name, log = log),
+                (false, _) => t!("computer-cant-reach-title", computer = name),
             };
             let (detail, said) = split(failure);
             Status { detail, said, ..blank(title) }
         }
+        LinkState::SeatTaken if facts.several => blank(t!("daemon-seat-taken-on", computer = name)),
         LinkState::SeatTaken => blank(t!("daemon-seat-taken")),
         LinkState::NoSessionList(error) => {
             let reason = match error {
                 Some(error) => crate::errors::describe(error),
                 None => t!("error-unsupported"),
             };
-            blank(t!("daemon-no-session-list", reason = reason.as_str()))
+            blank(if facts.several {
+                t!("daemon-no-session-list-on", computer = name, reason = reason.as_str())
+            } else {
+                t!("daemon-no-session-list", reason = reason.as_str())
+            })
         }
         LinkState::Stopped => blank(t!("computer-stopped-title", computer = name)),
         LinkState::Refused(Refusal::OtherBuild { sessions, .. }) => {
@@ -244,7 +259,7 @@ mod tests {
     use crate::gui::computer::origin::Origin;
 
     fn facts() -> Context<'static> {
-        Context { name: "devbox", sessions: &[], daemon_log: Path::new("/s/daemon.log") }
+        Context { name: "devbox", several: true, sessions: &[], daemon_log: Path::new("/s/daemon.log") }
     }
 
     fn line(origin: Origin) -> window::Line {

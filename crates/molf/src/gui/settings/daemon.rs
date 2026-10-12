@@ -115,10 +115,11 @@ impl SettingsView {
 
     /// A page of the daemon's without the daemon's word yet.
     fn waiting(&self, colors: Colors, cx: &App) -> AnyElement {
-        let text = if shell::shell(cx).read(cx).connected_to(self.about(cx)) {
-            t!("settings-daemon-asking")
-        } else {
-            t!("settings-daemon-away")
+        let (shell, computer) = (shell::shell(cx).read(cx), self.about(cx));
+        let text = match (shell.connected_to(computer), shell.daemon_named(computer)) {
+            (true, None) => t!("settings-daemon-asking"),
+            (true, Some(name)) => t!("settings-daemon-asking-on", computer = name.as_str()),
+            (false, _) => shell.daemon_away(computer),
         };
         div().text_sm().text_color(colors.description).child(text).into_any_element()
     }
@@ -204,8 +205,13 @@ impl SettingsView {
         let count = sessions.len();
         let working =
             sessions.iter().filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Working)).count();
+        let named = shell.read(cx).daemon_named(shell.read(cx).settings_computer());
+        let restart_label = match &named {
+            Some(name) => t!("settings-restart-on", computer = name.as_str()),
+            None => t!("settings-restart"),
+        };
         let restart = danger_button(colors, "restart-daemon", t!("settings-restart-button"))
-            .on_click(move |_, window, cx| confirm_restart(count, working, window, cx));
+            .on_click(move |_, window, cx| confirm_restart(named.clone(), count, working, window, cx));
         let stop = danger_button(colors, "stop-all", t!("settings-stop-all-button"))
             .disabled(count == 0)
             .on_click(move |_, window, cx| confirm_stop_all(count, working, window, cx));
@@ -224,7 +230,7 @@ impl SettingsView {
                     .child(card(
                         colors,
                         [
-                            row(colors, t!("settings-restart"), Some(t!("settings-restart-about").into()), restart),
+                            row(colors, restart_label, Some(t!("settings-restart-about").into()), restart),
                             row(colors, t!("settings-stop-all"), Some(t!("settings-stop-all-about").into()), stop),
                         ],
                     ))
@@ -488,10 +494,15 @@ impl SettingsView {
     }
 }
 
-fn confirm_restart(sessions: usize, working: usize, window: &mut Window, cx: &mut App) {
+/// `named`: the computer, when the window has several (D258).
+fn confirm_restart(named: Option<String>, sessions: usize, working: usize, window: &mut Window, cx: &mut App) {
+    let title = match named {
+        Some(name) => t!("settings-restart-title-on", computer = name.as_str()),
+        None => t!("settings-restart-title"),
+    };
     window.open_alert_dialog(cx, move |alert, _, _| {
         alert
-            .title(SharedString::from(t!("settings-restart-title")))
+            .title(SharedString::from(title.clone()))
             .description(SharedString::from(t!("settings-restart-body", sessions = sessions, agents = working)))
             .footer(
                 DialogFooter::new()

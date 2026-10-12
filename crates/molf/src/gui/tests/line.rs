@@ -271,3 +271,81 @@ fn a_daemon_of_another_build_with_sessions_asks_in_the_window(cx: &mut TestAppCo
     assert!(spawned_in(&daemon).contains(&PathBuf::from("/work")), "{:?}", spawned_in(&daemon));
     assert!(!has(cx, window, "other-build"));
 }
+
+/// What is said about this machine's daemon in its seat taken, a refused
+/// call, a settings page without it and a command that needs it.
+fn daemon_lines(cx: &mut TestAppContext, daemon: &Daemon) -> Vec<String> {
+    let refused = molf_proto::CallError::refused(molf_proto::RefusedReason::ShuttingDown);
+    let shell = cx.update(|cx| shell::shell(cx));
+    shell.update(cx, |shell, cx| shell.fail(crate::gui::table::HERE, &refused, cx));
+    reconnect_answered(
+        cx,
+        daemon,
+        CallResult::Error(molf_proto::CallError::refused(molf_proto::RefusedReason::GuiAlreadyRegistered)),
+    );
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        vec![
+            shell.status(crate::gui::table::HERE).title,
+            shell.said.last().cloned().unwrap_or_default(),
+            shell.daemon_away(crate::gui::table::HERE),
+            shell.disconnected(crate::gui::table::HERE),
+        ]
+        .into_iter()
+        .map(plain)
+        .collect()
+    })
+}
+
+/// Another test's `select` may turn isolation marks on for a moment
+/// (`i18n::select`); the words are what count.
+fn plain(said: String) -> String {
+    said.replace(['\u{2068}', '\u{2069}'], "")
+}
+
+/// D258: with one computer a line about the daemon names none — "the
+/// daemon" is the only one there is.
+#[gpui_kit::test]
+fn with_one_computer_the_daemon_is_not_named(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    launch(cx, daemon.clone());
+    assert_eq!(
+        daemon_lines(cx, &daemon),
+        vec![
+            crate::t!("daemon-seat-taken"),
+            crate::t!("error-refused-shutting-down"),
+            crate::t!("settings-daemon-away"),
+            crate::t!("palette-disconnected"),
+        ]
+        .into_iter()
+        .map(plain)
+        .collect::<Vec<_>>()
+    );
+}
+
+/// D258: with two, every line about a daemon says whose — this machine's
+/// too, by the name it gives itself.
+#[gpui_kit::test]
+fn with_two_computers_the_daemon_is_named(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    launch_with_settings(cx, daemon.clone(), Some(r#"{ "computers": ["devbox"] }"#));
+    let name = cx.update(|cx| shell::shell(cx).read(cx).computer_name(crate::gui::table::HERE));
+    let here = name.as_str();
+    assert_eq!(
+        daemon_lines(cx, &daemon),
+        vec![
+            crate::t!("daemon-seat-taken-on", computer = here),
+            crate::t!("error-refused-shutting-down-on", computer = here),
+            crate::t!("settings-daemon-away-on", computer = here),
+            crate::t!("palette-disconnected-on", computer = here),
+        ]
+        .into_iter()
+        .map(plain)
+        .collect::<Vec<_>>()
+    );
+    let (devbox, said) = cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        (shell.computer_name(1), shell.disconnected(1))
+    });
+    assert_eq!(plain(said), plain(crate::t!("palette-disconnected-on", computer = devbox.as_str())));
+}

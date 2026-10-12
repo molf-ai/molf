@@ -36,7 +36,7 @@ impl Shell {
     }
 
     /// A call to `computer` was refused: said with the computer's name when
-    /// it is not this one, and logged with the daemon's own words — "That
+    /// the window has several (D258), and logged with the daemon's own words — "That
     /// did not work." alone says neither what nor where (D217).
     pub fn fail(&mut self, computer: Computer, error: &CallError, cx: &mut Context<Self>) {
         let name = self.far_name(computer);
@@ -46,7 +46,8 @@ impl Shell {
         if name.is_some() && !self.connected_to(computer) {
             return;
         }
-        self.notice(crate::errors::describe_on(error, name.as_deref()), cx);
+        let named = self.daemon_named(computer);
+        self.notice(crate::errors::describe_on(error, named.as_deref()), cx);
     }
 
     /// News that needs no answer, said in the active window and gone by

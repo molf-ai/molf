@@ -152,7 +152,8 @@ impl SettingsView {
             self.devices.ask_soon(cx);
         }
         let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else {
-            return div().text_sm().text_color(colors.description).child(t!("settings-daemon-away")).into_any_element();
+            let away = shell.read(cx).daemon_away(self.about(cx));
+            return div().text_sm().text_color(colors.description).child(away).into_any_element();
         };
         let net = daemon.settings.net.clone();
         let font = mono(cx);

@@ -288,12 +288,15 @@ impl Shell {
             let _ = this.update(cx, |shell, cx| match recorded {
                 Err(error) => shell.dictated(generation, Err(describe(&error)), cx),
                 Ok(_) if !shell.connected_to(computer) => {
-                    shell.dictated(generation, Err(t!("palette-disconnected")), cx)
+                    let said = shell.disconnected(computer);
+                    shell.dictated(generation, Err(said), cx)
                 }
                 Ok(audio) => shell.request(computer, Call::Transcribe { audio }, move |shell, result, cx| {
                     let outcome = match result {
                         CallResult::Text { text } => Ok(text),
-                        CallResult::Error(error) => Err(crate::errors::describe(&error)),
+                        CallResult::Error(error) => {
+                            Err(crate::errors::describe_on(&error, shell.daemon_named(computer).as_deref()))
+                        }
                         _ => Err(t!("error-unknown")),
                     };
                     shell.dictated(generation, outcome, cx);

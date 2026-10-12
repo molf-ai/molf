@@ -211,7 +211,7 @@ impl SettingsView {
             return v_flex()
                 .gap_6()
                 .children(runs_on)
-                .child(div().text_sm().text_color(colors.description).child(t!("settings-daemon-away")))
+                .child(div().text_sm().text_color(colors.description).child(shell.read(cx).daemon_away(self.about(cx))))
                 .into_any_element();
         };
         let voice = daemon.settings.voice.clone();
@@ -594,7 +594,9 @@ impl SettingsView {
                     let started = Instant::now();
                     let weak = cx.weak_entity();
                     shell::later(cx, move |shell, _| {
-                        shell.request(shell.settings_computer(), Call::Transcribe { audio }, move |_, result, cx| {
+                        let computer = shell.settings_computer();
+                        let named = shell.daemon_named(computer);
+                        shell.request(computer, Call::Transcribe { audio }, move |_, result, cx| {
                             let _ = weak.update(cx, |view, cx| {
                                 if !matches!(view.dictation.trial, Trial::Waiting { generation: g } if g == generation)
                                 {
@@ -602,7 +604,9 @@ impl SettingsView {
                                 }
                                 view.dictation.trial = match result {
                                     CallResult::Text { text } => Trial::Done { text, took: started.elapsed() },
-                                    CallResult::Error(error) => Trial::Failed(crate::errors::describe(&error)),
+                                    CallResult::Error(error) => {
+                                        Trial::Failed(crate::errors::describe_on(&error, named.as_deref()))
+                                    }
                                     _ => Trial::Failed(t!("error-unknown")),
                                 };
                                 cx.notify();

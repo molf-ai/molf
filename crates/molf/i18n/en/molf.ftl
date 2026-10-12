@@ -29,13 +29,18 @@ tray-open-window = Open window
 tray-stop-daemon = Stop daemon
 
 daemon-connecting = Connecting to the daemon…
+daemon-connecting-on = Connecting to the daemon on { $computer }…
 daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
+daemon-reconnecting-on = The connection to the daemon on { $computer } was lost. Reconnecting…
 daemon-failed = The daemon could not be started. See { $log }
+daemon-failed-on = The daemon on { $computer } could not be started. See { $log }
 daemon-seat-taken = Another molf window is connected to the daemon now. This one no longer follows it; close it and use the other.
+daemon-seat-taken-on = Another molf window is connected to the daemon on { $computer } now. This one no longer follows it; close it and use the other.
 daemon-net-listen = This entry of net.listen in daemon.json is not listened on. { $detail }
 daemon-net-identity = The daemon cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
 device-paired = { $name } paired.
 daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
+daemon-no-session-list-on = The daemon on { $computer } did not send the list of sessions: { $reason } Restart molf to try again.
 # A problem of another computer's daemon: where, on which computer.
 problem-place-on = { $computer }: { $place }
 
@@ -59,11 +64,13 @@ error-refused-queue-full = The program is not reading its input. Nothing was sen
 error-refused-session-running = The session still has a running process.
 error-refused-program-running = A program is running in the session.
 error-refused-shutting-down = The daemon is shutting down.
+error-refused-shutting-down-on = The daemon on { $computer } is shutting down.
 error-stale = The history moved in the meantime. Nothing was copied; select again.
 error-stale-incarnation = That process has already been replaced. Nothing was sent.
 error-too-large = Too large to send at once.
 error-unknown = It is not known whether that took effect. Check before trying again.
 error-unsupported = This daemon does not support that.
+error-unsupported-on = The daemon on { $computer } does not support that.
 
 search-close = Close search
 search-no-match = No matches
@@ -343,12 +350,14 @@ voice-discard = Discard the recording
 # How long the microphone has been open, as a clock: 0:07, 1:42.
 voice-elapsed = { $minutes }:{ $seconds }
 voice-no-api-key = Dictation needs an API key: set “voice.gemini.api_key” in daemon.json, or GEMINI_API_KEY in the daemon’s environment.
+voice-no-api-key-on = Dictation needs an API key on { $computer }: set “voice.gemini.api_key” in its daemon.json, or GEMINI_API_KEY in its daemon’s environment.
 voice-no-microphone = There is no microphone to record from.
 voice-microphone-failed = The microphone could not be opened: { $detail }
 voice-microphone-lost = The microphone went away: { $detail }
 voice-silence = The microphone gave only silence. It may be muted in the system’s sound settings.
 voice-silence-macos = The microphone gave only silence. It may be muted, or molf may not be allowed to use it: System Settings → Privacy & Security → Microphone.
 voice-disabled = Voice input is off: set “voice.enabled” in daemon.json.
+voice-disabled-on = Voice input is off on { $computer }: set “voice.enabled” in its daemon.json.
 voice-too-long = The recording is too long to send. Seven minutes is the most.
 voice-failed = The speech could not be sent for recognition: { $detail }
 voice-refused = The speech service refused ({ $status }): { $detail }
@@ -359,8 +368,10 @@ palette-empty = No command matches.
 palette-no-terminal = There is no terminal here.
 palette-no-tab = There is no tab here.
 palette-disconnected = The daemon is not connected.
+palette-disconnected-on = The daemon on { $computer } is not connected.
 palette-unavailable = Not available from here.
 palette-no-voice = Voice input is off: set “voice.enabled” in daemon.json.
+palette-no-voice-anywhere = Voice input is off on every computer: set “voice.enabled” in the daemon.json of one of them.
 switcher-placeholder = Find a session by name, folder or title
 switcher-empty = No session matches.
 switcher-hidden = not open
@@ -476,7 +487,9 @@ add-computer-connect = Connect
 add-computer-change = Change
 settings-open-file = Open { $file } in your editor
 settings-daemon-away = The daemon is not connected; its settings show once it is.
+settings-daemon-away-on = The daemon on { $computer } is not connected; its settings show once it is.
 settings-daemon-asking = Asking the daemon…
+settings-daemon-asking-on = Asking the daemon on { $computer }…
 settings-not-saved = Not saved: { $reason }
 settings-keymap-broken = keymap.json has an error of its own ({ $detail }). Fix that first.
 settings-keymap-not-a-keymap = keymap.json is not in the shape molf reads, so it was not changed.
@@ -622,9 +635,11 @@ settings-running-now = Running now · { $sessions ->
    *[other] { $agents } agents working
 }
 settings-restart = Restart the daemon
+settings-restart-on = Restart the daemon on { $computer }
 settings-restart-about = For when it misbehaves. Every session ends with it; windows and phones reconnect on their own.
 settings-restart-button = Restart…
 settings-restart-title = Restart the daemon?
+settings-restart-title-on = Restart the daemon on { $computer }?
 settings-restart-body = { $sessions ->
     [0] No session is running.
     [one] One session ends with it

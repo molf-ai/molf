@@ -12,8 +12,9 @@ pub fn describe(error: &CallError) -> String {
     describe_on(error, None)
 }
 
-/// [`describe`], for a call to another computer: what says nothing of its
-/// own names the computer, so a toast tells where it happened (D217).
+/// [`describe`], naming `computer` where the sentence is about its daemon
+/// or says nothing of where: a toast tells where it happened (D217, D258).
+/// `None` with one computer, where "the daemon" says it all.
 pub fn describe_on(error: &CallError, computer: Option<&str>) -> String {
     match error.code {
         ErrorCode::NoSuchSession => t!("error-no-such-session"),
@@ -21,12 +22,21 @@ pub fn describe_on(error: &CallError, computer: Option<&str>) -> String {
         ErrorCode::Stale => t!("error-stale"),
         ErrorCode::Missing => t!("error-missing"),
         ErrorCode::TooLarge => t!("error-too-large"),
-        ErrorCode::Unsupported => t!("error-unsupported"),
+        ErrorCode::Unsupported => match computer {
+            Some(computer) => t!("error-unsupported-on", computer = computer),
+            None => t!("error-unsupported"),
+        },
         // `Transcribe` says why in its own terms (V6); the details in slots
         // are the service's words, quoted, not ours to translate.
         ErrorCode::Failed => match error.voice_failure() {
-            Some(VoiceFailure::NoApiKey) => t!("voice-no-api-key"),
-            Some(VoiceFailure::Disabled) => t!("voice-disabled"),
+            Some(VoiceFailure::NoApiKey) => match computer {
+                Some(computer) => t!("voice-no-api-key-on", computer = computer),
+                None => t!("voice-no-api-key"),
+            },
+            Some(VoiceFailure::Disabled) => match computer {
+                Some(computer) => t!("voice-disabled-on", computer = computer),
+                None => t!("voice-disabled"),
+            },
             Some(VoiceFailure::TooLong) => t!("voice-too-long"),
             Some(VoiceFailure::Transport { message }) => t!("voice-failed", detail = message.as_str()),
             Some(VoiceFailure::Refused { status, message }) => {
@@ -43,7 +53,10 @@ pub fn describe_on(error: &CallError, computer: Option<&str>) -> String {
             Some(RefusedReason::QueueFull) => t!("error-refused-queue-full"),
             Some(RefusedReason::SessionRunning) => t!("error-refused-session-running"),
             Some(RefusedReason::ProgramRunning) => t!("error-refused-program-running"),
-            Some(RefusedReason::ShuttingDown) => t!("error-refused-shutting-down"),
+            Some(RefusedReason::ShuttingDown) => match computer {
+                Some(computer) => t!("error-refused-shutting-down-on", computer = computer),
+                None => t!("error-refused-shutting-down"),
+            },
             Some(RefusedReason::Observer) => t!("error-refused-observer"),
             Some(RefusedReason::LocalOnly) => t!("error-refused-local-only"),
             Some(RefusedReason::NetDisabled) => t!("error-refused-net-disabled"),

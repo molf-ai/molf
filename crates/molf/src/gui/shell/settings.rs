@@ -47,6 +47,15 @@ impl Shell {
         self.settings_window = window;
     }
 
+    /// A settings page of a daemon that is not on the line, in words that
+    /// name its computer when there are several (D258).
+    pub fn daemon_away(&self, computer: Computer) -> String {
+        match self.daemon_named(computer) {
+            Some(name) => t!("settings-daemon-away-on", computer = name.as_str()),
+            None => t!("settings-daemon-away"),
+        }
+    }
+
     /// What a computer's daemon says is wrong with its files.
     pub fn daemon_problems_of(&self, computer: Computer) -> &[DaemonProblem] {
         &self.line(computer).problems
@@ -99,7 +108,7 @@ impl Shell {
     /// said; what is on screen follows the daemon's word either way.
     pub fn edit_daemon(&mut self, edits: Vec<SettingEdit>, cx: &mut Context<Self>) {
         if !self.connected_to(self.settings_computer) {
-            return self.notice(t!("settings-daemon-away"), cx);
+            return self.notice(self.daemon_away(self.settings_computer), cx);
         }
         self.request(self.settings_computer, Call::EditDaemonSettings { edits }, |shell, result, cx| {
             if let CallResult::Error(error) = result {

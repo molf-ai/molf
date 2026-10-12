@@ -1022,9 +1022,9 @@ impl WindowView {
             // Every computer's, not only the one the settings window is
             // about: the list beside shows all their sessions (D211), and
             // a broken file of any of them is this window's business.
-            // Another computer's place names it.
+            // With several computers the place names whose (D258).
             .chain(shell.computers().into_iter().flat_map(|computer| {
-                let name = shell.far_name(computer);
+                let name = shell.daemon_named(computer);
                 shell.daemon_problems_of(computer).iter().map(move |problem| {
                     let place = super::problems::daemon_place(problem);
                     let place = match &name {

@@ -8,6 +8,7 @@
 use super::*;
 use std::path::Path;
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -760,4 +761,14 @@ mod colours {
         assert_ne!((before.fg, before.bg), (fg, bg));
         assert_eq!((after.fg, after.bg), (fg, bg));
     }
+}
+
+/// Plain text of a frame, for the assertions here.
+fn frame_text(frame: &Frame) -> String {
+    frame
+        .rows
+        .iter()
+        .map(|row| row.iter().map(|span| span.text.as_str()).collect::<String>().trim_end().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
 }

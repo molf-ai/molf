@@ -127,7 +127,8 @@ impl Layout {
     /// host whose list came first. The tabs of a host not heard
     /// from yet wait for its list (it may be slow, or away). No file — one
     /// window, its session list shown, with a terminal where `molf` was
-    /// started; `cwd` — `molf DIR` — a window with a terminal there.
+    /// started; `cwd` — `molf DIR` — a terminal there: in that window when
+    /// nothing came back, in a new one beside the tabs that did.
     pub fn restore(
         &mut self,
         saved: Option<Saved>,
@@ -171,11 +172,12 @@ impl Layout {
         }
         // A new daemon starts with no sessions (DM13): the windows written
         // down keep their places, and the one left gets a shell rather than
-        // stand empty.
+        // stand empty. With `molf DIR` that shell is the one asked for, in
+        // DIR: a second window beside an empty one is two windows for one
+        // request — what a launcher bound to `molf DIR` did on a cold start.
         if fresh || self.model.sessions().is_empty() {
-            out.push(Effect::Spawn { host: LOCAL, cwd: start_dir, place: Place::Window(window) });
-        }
-        if let Some(dir) = cwd {
+            out.push(Effect::Spawn { host: LOCAL, cwd: cwd.unwrap_or(start_dir), place: Place::Window(window) });
+        } else if let Some(dir) = cwd {
             out.push(Effect::Spawn { host: LOCAL, cwd: dir, place: Place::NewWindow { bounds: None } });
         }
         out
@@ -374,6 +376,35 @@ mod tests {
         let effects = layout.listed(2, &s, PathBuf::from("/start"));
         assert_eq!(effects, [Effect::Changed { layout: true }]);
         assert!(!layout.model().sessions().contains(&Key::new(2, 8)));
+    }
+
+    /// `molf DIR`: with nothing to come back to its terminal is the one
+    /// window's, in DIR; beside tabs that came back it is a new window.
+    #[test]
+    fn molf_dir_opens_one_window_more_only_beside_tabs() {
+        let dir = || (PathBuf::from("/start"), Some(PathBuf::from("/work")));
+        let mut layout = Layout::default();
+        let mut s = sessions(LOCAL, &[]);
+        let effects = layout.restore(None, &HashMap::new(), &mut s, dir(), ListEdge::Left);
+        let window = layout.model().windows()[0].id;
+        let spawned: Vec<_> = effects.iter().filter(|e| matches!(e, Effect::Spawn { .. })).collect();
+        assert_eq!(
+            spawned,
+            [&Effect::Spawn { host: LOCAL, cwd: PathBuf::from("/work"), place: Place::Window(window) }]
+        );
+
+        let mut saved = Layout::default();
+        let mut s = sessions(LOCAL, &[1]);
+        let first = saved.model().windows()[0].id;
+        let _ = saved.op(&s, |ws| ws.open(Key::new(LOCAL, 1), Place::Window(first)));
+        let file = saved.saved(BTreeMap::new(), Order::default());
+        let mut layout = Layout::default();
+        let effects = layout.restore(Some(file), &HashMap::new(), &mut s, dir(), ListEdge::Left);
+        let spawned: Vec<_> = effects.iter().filter(|e| matches!(e, Effect::Spawn { .. })).collect();
+        assert_eq!(
+            spawned,
+            [&Effect::Spawn { host: LOCAL, cwd: PathBuf::from("/work"), place: Place::NewWindow { bounds: None } }]
+        );
     }
 
     /// A new daemon here with none of the sessions: the window it left

@@ -150,6 +150,20 @@ fn end(mut child: Child) {
     let _ = child.wait();
 }
 
+/// The socket of the master connection to `destination`, under `runtime`.
+/// Not `ssh`'s own `%C`: its 40 hex characters, and the 17 `ssh` appends
+/// while it binds, take a path under macOS's `/var/folders/…/T/molf-$UID`
+/// past the 104 bytes a socket path may have there ("unix_listener: path
+/// … too long for Unix domain socket"). 64 bits of FNV-1a over the
+/// destination tell one person's hosts apart as well, and leave the path
+/// under 80 bytes on macOS.
+fn control_path(runtime: &Path, destination: &str) -> PathBuf {
+    let hash = destination
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+    runtime.join(format!("ssh-{hash:016x}"))
+}
+
 impl Ssh {
     /// `ssh` to `name`, its master connection kept under `runtime`.
     pub fn new(name: String, runtime: &Path, askpass: Option<Askpass>) -> Self {
@@ -158,8 +172,8 @@ impl Ssh {
 
     fn with_program(name: String, runtime: &Path, askpass: Option<Askpass>, program: PathBuf, stall: Duration) -> Self {
         Self {
+            control: control_path(runtime, &name),
             name,
-            control: runtime.join("ssh-%C"),
             askpass,
             children: Mutex::default(),
             asking: AtomicBool::new(false),
@@ -602,6 +616,18 @@ mod tests {
 
     fn remote(dir: &Path, body: &str, stall: Duration) -> Arc<Ssh> {
         Arc::new(Ssh::with_program("devbox".into(), &dir.join("r"), None, fake_ssh(dir, body), stall))
+    }
+
+    /// The master's socket fits a socket path under macOS's runtime
+    /// directory, with the 17 bytes `ssh` appends while it binds, and is
+    /// one per destination.
+    #[test]
+    fn the_control_path_fits_a_socket_on_macos() {
+        let runtime = Path::new("/var/folders/f4/17v3xfmj75ggvfq1c0ln5h0r0000gn/T/molf-501");
+        let path = control_path(runtime, "devbox");
+        assert!(path.as_os_str().len() + 17 < 104, "{} is too long", path.display());
+        assert_eq!(path, control_path(runtime, "devbox"));
+        assert_ne!(path, control_path(runtime, "devbox2"));
     }
 
     fn nothing_kept(ssh: &Ssh) -> bool {

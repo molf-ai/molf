@@ -119,11 +119,17 @@ fn the_session_has_its_environment() {
 #[test]
 fn a_variable_set_in_the_registry_reaches_the_next_session() {
     let name = format!("MOLF_REGISTRY_PROBE_{}", std::process::id());
-    let set = std::process::Command::new("setx").args([&name, "from the registry"]).output().unwrap();
+    let set = {
+        let _guard = crate::spawn_guard();
+        std::process::Command::new("setx").args([&name, "from the registry"]).output().unwrap()
+    };
     assert!(set.status.success());
     let mut probe = Probe::start(&format!("echo [%{name}%]"));
     let seen = probe.wait_text("[");
-    let _ = std::process::Command::new("reg").args(["delete", "HKCU\\Environment", "/v", &name, "/f"]).output();
+    {
+        let _guard = crate::spawn_guard();
+        let _ = std::process::Command::new("reg").args(["delete", "HKCU\\Environment", "/v", &name, "/f"]).output();
+    }
     assert!(seen.contains("[from the registry]"), "{seen}");
 }
 
@@ -188,7 +194,16 @@ fn a_kill_ends_the_program() {
     probe.session.kill();
     let deadline = Instant::now() + Duration::from_secs(20);
     while molf_platform::windows::process_alive(ping.pid as u32) {
-        assert!(Instant::now() < deadline, "the ping outlived the hang-up");
+        if Instant::now() > deadline {
+            let all = molf_platform::windows::process::snapshot();
+            let me = std::process::id();
+            let report: Vec<String> = all
+                .iter()
+                .filter(|e| e.parent == me || e.pid == ping.pid as u32 || e.name.eq_ignore_ascii_case("cmd.exe") || e.name.eq_ignore_ascii_case("openconsole.exe"))
+                .map(|e| format!("{} {} parent {} cmd {:?}", e.pid, e.name, e.parent, molf_platform::windows::process::command_line(e.pid)))
+                .collect();
+            panic!("the ping outlived the hang-up; ping {}; {report:#?}", ping.pid);
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
     while probe.session.is_alive() {
@@ -243,4 +258,87 @@ fn a_device_attributes_query_is_answered() {
     let mut probe = Probe::spawn(launch);
     probe.wait_text("got[?6");
     assert!(started.elapsed() < Duration::from_secs(5), "the answer took {:?}", started.elapsed());
+}
+
+
+/// Shift+Enter and a lone Esc reach a console program as those keys
+/// (`pty::keys`): read as console records, the way a Windows build of an
+/// agent reads its keyboard. Esc comes alone and without waiting for a key
+/// after it.
+#[test]
+fn shift_enter_and_esc_reach_a_console_program_as_keys() {
+    let mut launch = cmd("");
+    launch.program = "powershell.exe".into();
+    launch.args = vec![
+        "-NoProfile".into(),
+        "-Command".into(),
+        "Write-Host ready; foreach ($i in 1..2) { $k = [Console]::ReadKey($true); Write-Host ('key ' + $k.Key + ' ' + $k.Modifiers) }".into(),
+    ];
+    let mut probe = Probe::spawn(launch);
+    probe.wait_text("ready");
+    probe.session.input_key(&Key::press("enter", mods::SHIFT)).unwrap();
+    probe.wait_text("key Enter Shift");
+    let pressed = Instant::now();
+    probe.session.input_key(&Key::press("escape", 0)).unwrap();
+    probe.wait_text("key Escape 0");
+    assert!(pressed.elapsed() < Duration::from_secs(1), "Esc took {:?}", pressed.elapsed());
+}
+
+/// A program Git Bash runs is no child of bash by Windows' count: MSYS's
+/// `exec` starts it from a process that then ends. It is found as the
+/// foreground all the same, on the session's console. In a child of this
+/// test without a console of its own, as the daemon runs: a process with a
+/// console cannot look into another's.
+#[test]
+fn what_git_bash_runs_is_the_foreground() {
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        WaitForSingleObject,
+    };
+    let me = std::env::current_exe().unwrap();
+    let args = ["--ignored", "--exact", "tests_windows::git_bash_foreground_detached"].map(String::from);
+    let pid = molf_platform::windows::spawn_detached(&me, &args).unwrap();
+    // SAFETY: a handle to the child, opened at once, closed by `Handle`.
+    let child = molf_platform::windows::Handle::checked(unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid)
+    })
+    .unwrap();
+    let mut code = 1u32;
+    // SAFETY: the handle we hold.
+    unsafe {
+        WaitForSingleObject(child.raw(), INFINITE);
+        GetExitCodeProcess(child.raw(), &mut code);
+    }
+    assert_eq!(code, 0, "the detached test failed; run it alone to see why");
+}
+
+/// The other half of the test above: run by it, without a console.
+#[test]
+#[ignore = "run by what_git_bash_runs_is_the_foreground, in a process without a console"]
+fn git_bash_foreground_detached() {
+    git_bash_foreground();
+}
+
+fn git_bash_foreground() {
+    let git_sh = std::path::Path::new(r"C:\Program Files\Git\bin\sh.exe");
+    if !git_sh.is_file() {
+        eprintln!("no Git for Windows here; nothing to check");
+        return;
+    }
+    let mut launch = cmd("");
+    launch.program = git_sh.to_string_lossy().into_owned();
+    launch.args = vec!["-i".into()];
+    let mut probe = Probe::spawn(launch);
+    probe.wait_text("$");
+    probe.session.write(b"'C:/Program Files/Git/usr/bin/sleep.exe' 30\r").unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    let busy = loop {
+        if let Some(foreground) = probe.session.foreground().filter(|f| !f.leader) {
+            break foreground;
+        }
+        assert!(Instant::now() < deadline, "the sleep never showed as the foreground:\n{}", probe.screen());
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(busy.comm, "sleep");
+    assert_eq!(busy.command(), "sleep 30");
 }

@@ -136,6 +136,17 @@ impl Launch {
 /// reads it too (D231).
 pub use molf_platform::system::login_shell;
 
+/// Hold while starting a process with `std::process::Command` in a process
+/// that also runs sessions: on Windows a child started while a pseudoconsole
+/// is being made could inherit its pipes (`pty::spawn_guard`). Nothing to
+/// guard on Unix, where the pty's descriptors are close-on-exec from birth.
+pub fn spawn_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
+    #[cfg(windows)]
+    return Some(pty::spawn_guard());
+    #[cfg(unix)]
+    None
+}
+
 /// The environment a session starts from, before molf adds its own: the
 /// daemon's on Unix — which is the login shell's (D208) — and on Windows the
 /// person's as the registry has it at this moment (D266), so a program
@@ -379,6 +390,9 @@ impl Session {
     pub fn input_key(&self, key: &Key) -> Result<(), InputError> {
         let event = KeyEvent { key: &key.key, mods: key.mods, text: key.text.as_deref(), action: key.action };
         let follow = key.action != KeyAction::Release;
+        #[cfg(windows)]
+        return self.send(follow, |term| pty::keys::for_conpty(&key.key, key.mods, key.action, term.encode_key(&event)));
+        #[cfg(not(windows))]
         self.send(follow, |term| term.encode_key(&event))
     }
 

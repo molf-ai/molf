@@ -160,17 +160,6 @@ fn alive(pid: u32) -> bool {
     crate::windows::process_alive(pid)
 }
 
-/// The event a daemon on Windows waits on to leave — its `SIGTERM` (D242):
-/// named by its pid, so whoever reads the lock's record can ask it, whatever
-/// its build. `Global\`, because `Local\` is one per Terminal Services
-/// session, and an ssh session is not the desktop's; an event, unlike a
-/// file mapping, needs no privilege there, and its default DACL lets in this
-/// user only.
-#[cfg(windows)]
-pub fn stop_event_name(pid: u32) -> String {
-    format!("Global\\molf-daemon-{pid}-leave")
-}
-
 /// Asks the daemon `pid` to leave the way it leaves on `Shutdown` (DM4).
 #[cfg(unix)]
 fn ask_to_leave(pid: u32) -> io::Result<()> {
@@ -183,32 +172,16 @@ fn ask_to_leave(pid: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// The daemon's event when it has one; a process that has none — killed
-/// half-way through its start — is ended outright, as the last resort the
-/// plan names.
+/// The daemon's leave event (`windows::LeaveEvent`) when it has one; a
+/// process that has none — killed half-way through its start — is ended
+/// outright, as the last resort the plan names.
 #[cfg(windows)]
 fn ask_to_leave(pid: u32) -> io::Result<()> {
-    use windows_sys::Win32::System::Threading::{
-        EVENT_MODIFY_STATE, OpenEventW, OpenProcess, PROCESS_TERMINATE, SetEvent, TerminateProcess,
-    };
-    let name = crate::windows::wide(stop_event_name(pid));
-    // SAFETY: a NUL-terminated name; the handle is owned right after.
-    let event = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
-    if !event.is_null() {
-        let event = crate::windows::Handle(event);
-        // SAFETY: an event handle we own.
-        if unsafe { SetEvent(event.raw()) } != 0 {
-            return Ok(());
-        }
+    if crate::windows::LeaveEvent::set("daemon", pid)? {
+        return Ok(());
     }
     tracing::warn!(pid, "the daemon has no leave event; terminating it");
-    // SAFETY: as above.
-    let process = crate::windows::Handle::checked(unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) })?;
-    // SAFETY: a process handle we own.
-    if unsafe { TerminateProcess(process.raw(), 1) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    crate::windows::terminate(pid)
 }
 
 /// Asks the daemon in the lock file to leave, then waits for the lock to

@@ -55,7 +55,8 @@ fn path_from(bytes: Vec<u8>) -> PathBuf {
 /// shell's own spelling). All four become `C:\dir`.
 #[cfg(any(windows, test))]
 fn windows_path(bytes: &[u8]) -> PathBuf {
-    let text = String::from_utf8_lossy(bytes).replace('/', "\\");
+    // Windows Terminal's recipe for PowerShell quotes the folder of OSC 9;9.
+    let text = String::from_utf8_lossy(bytes).trim_matches('"').replace('/', "\\");
     let chars: Vec<char> = text.chars().collect();
     let drive_after_slash = chars.len() >= 2 && chars[0] == '\\' && chars[1].is_ascii_alphabetic();
     let text = match chars.get(2) {
@@ -109,7 +110,7 @@ mod windows_tests {
 
     #[test]
     fn every_spelling_of_a_windows_folder_is_one_path() {
-        for spelling in [r"C:\Users\ada", "/C:/Users/ada", "C:/Users/ada", "/c/Users/ada"] {
+        for spelling in [r"C:\Users\ada", "/C:/Users/ada", "C:/Users/ada", "/c/Users/ada", r#""C:\Users\ada""#] {
             assert_eq!(windows_path(spelling.as_bytes()).to_string_lossy(), r"C:\Users\ada", "{spelling}");
         }
         assert_eq!(windows_path(b"/c").to_string_lossy(), r"C:\");

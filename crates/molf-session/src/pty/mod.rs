@@ -9,6 +9,8 @@
 mod unix;
 #[cfg(unix)]
 pub(crate) use unix::*;
+#[cfg(any(windows, test))]
+pub(crate) mod keys;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

@@ -165,8 +165,9 @@ pub fn canonical(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+/// `path` without the `\\?\` prefix where it needs none (see `canonical`).
 #[cfg(any(windows, test))]
-fn simplified(path: PathBuf) -> PathBuf {
+pub fn simplified(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
     let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")

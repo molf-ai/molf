@@ -298,7 +298,7 @@ fn layer3(ssh: &Ssh, _out: &Path) -> Result<(), String> {
          cargo test --locked -p live --test live --no-run",
     ))?;
     let env = [("MOLF_APP_BIN", "M:\\target\\debug\\molf.exe")];
-    match desk(ssh, "cargo test --locked -p live --test live -- --test-threads=1", Some(&env))? {
+    match desk(ssh, "cargo test --locked -p live --test live -- --test-threads=1", Some(&env[..]))? {
         0 => Ok(()),
         code => Err(format!("the live tests exited with {code}")),
     }

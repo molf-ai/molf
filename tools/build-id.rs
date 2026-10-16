@@ -10,7 +10,7 @@
 // changes nothing that runs.
 
 /// What the binaries are built from; an edit elsewhere is not a new build.
-const BUILD_INPUTS: &[&str] = &["crates", "Cargo.toml", "Cargo.lock", "vendor/fetch-ghostty.sh", "tools"];
+const BUILD_INPUTS: &[&str] = &["crates", "Cargo.toml", "Cargo.lock", "vendor/ghostty.toml", "vendor/patches", "tools"];
 
 fn build_id(workspace: &std::path::Path) -> String {
     println!("cargo:rerun-if-env-changed=MOLF_BUILD_ID");

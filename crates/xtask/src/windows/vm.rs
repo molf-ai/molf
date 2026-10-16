@@ -82,7 +82,7 @@ pub struct Vm {
     pid: PathBuf,
 }
 
-/// OVMF from the dev shell (flake.nix, `MOLF_OVMF`).
+/// OVMF from the dev shell (nix/shell.nix, `MOLF_OVMF`).
 fn ovmf(name: &str) -> Result<PathBuf, String> {
     let dir = std::env::var_os("MOLF_OVMF").ok_or("MOLF_OVMF is not set; run this from `nix develop`")?;
     Ok(PathBuf::from(dir).join(name))

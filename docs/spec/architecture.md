@@ -248,10 +248,13 @@ jiffy.
 бы второй GPUI без общих типов (D166).
 
 **A9. libghostty-vt** — дерево Ghostty в репозиторий не коммитится (D82).
-`vendor/fetch-ghostty.sh` клонирует его в `vendor/ghostty` на закреплённом
-коммите `76e568b` (`fetch --depth 1`), `build.rs` крейта `ghostty-vt` собирает
-библиотеку `zig build`; zig 0.16 обязателен. Зависимости zig скачивает сам при
-первой сборке. Сменить пин — поправить `PIN` в скрипте и запустить его снова.
+`vendor/fetch-ghostty.sh` клонирует его в `vendor/ghostty` на коммите из
+`vendor/ghostty.toml` (`76e568b`, `fetch --depth 1`), `build.rs` крейта
+`ghostty-vt` собирает библиотеку `zig build`; zig 0.16 обязателен.
+Зависимости zig скачивает сам при первой сборке. Пин один на cargo и пакет
+(D273): сменить его — поправить `rev` в `vendor/ghostty.toml` и запустить
+скрипт снова; `hash` рядом читает только Nix, и после смены `rev` его
+называет первый `nix build`.
 
 **A9a. Патчи чужих крейтов** (D271). Крейт с crates.io, который нужно
 поправить, собирается из пина и `.patch`-файлов в `vendor/patches/`:
@@ -263,8 +266,8 @@ jiffy.
 кладёт пропатченный крейт в `vendor/crates/<имя>` (в git не попадает), и
 `[patch.crates-io]` в `Cargo.toml` берёт его оттуда; без этого каталога cargo
 не разрешит workspace. Dev shell запускает скрипт при каждом входе — он
-ничего не делает, пока пин и патчи не сдвинулись, — а пакет собирает тот же
-крейт из тех же файлов сам (A10a). Сейчас патч один: `gpui-pre-macos 0.3.8`
+ничего не делает, пока пин и патчи не сдвинулись, — и пакет запускает тот же
+скрипт в песочнице (A10a). Сейчас патч один: `gpui-pre-macos 0.3.8`
 не подменяет класс `contentView` окна ради AccessKit, и закрытие окна на Mac с
 Touch Bar больше не роняет процесс (PR zed#65186). Подъём gpui-kit включает
 перенос пинов: `[patch]` другой версии cargo молча не применит, оставив
@@ -277,19 +280,24 @@ Touch Bar больше не роняет процесс (PR zed#65186). Подъ
 нужны, и `shellHook` ставит `/usr/bin` перед ними; библиотеки GPUI для
 Linux, дисплей и шины живого слоя, Android SDK — только на Linux. Шрифты
 (IBM Plex Sans, Lilex), темы, каталоги строк, умолчания настроек и клавиш —
-внутри бинарника. Release с `debug = 1`.
+внутри бинарника. Release с `debug = 1`. `flake.nix` только связывает
+части: оболочка — `nix/shell.nix`, пакет — `nix/package.nix`, libghostty-vt
+для пакета — `nix/ghostty.nix`, `.app` — `nix/macos-app.nix` (D273).
 
 **A10a. Пакет** (D103). `nix build` собирает `molf` и `molf-server` через crane
-тем же компилятором из `rust-toolchain.toml`; на Linux `molf-server` —
-отдельная сборка под `<arch>-unknown-linux-musl` (пакет `molf-server`,
-статический, libghostty-vt — то же выражение Ghostty с `-Dtarget` zig, C
-`ring` — `tools/zig-cc`, линковка — `rust-lld`), и пакет кладёт её рядом с
-окном; зависимости кешируются
-отдельно, пока не сдвинулся `Cargo.lock`. libghostty-vt собирает
-nix-выражение самого Ghostty (input `ghostty` на том же коммите, что пин в
-`vendor/fetch-ghostty.sh`, — двигаются вместе), `build.rs` получает
-`GHOSTTY_VT_LIB_DIR` и Zig не запускает. В пакете — иконка из
-`assets/icon/molf.png` и `assets/molf.desktop`. Тестов пакет не гоняет.
+тем же компилятором из `rust-toolchain.toml`; `molf-server` — отдельная
+сборка (пакет `molf-server`), и пакет `molf` кладёт её рядом с окном. На
+Linux она под `<arch>-unknown-linux-musl` — статическая, libghostty-vt — то
+же выражение Ghostty с `-Dtarget` zig, C `ring` — `tools/zig-cc`, линковка —
+`rust-lld`. Зависимости кешируются отдельно, пока не сдвинулся `Cargo.lock`.
+libghostty-vt собирает nix-выражение самого Ghostty из дерева по пину
+`vendor/ghostty.toml` — того же, что читает `fetch-ghostty.sh` (D273);
+`build.rs` получает `GHOSTTY_VT_LIB_DIR` и Zig не запускает. Пропатченные
+крейты (A9a) делает сам `vendor/patch-crates.sh` в отдельной derivation:
+`.crate` приходит через `fetchurl` по контрольной сумме из `crates.toml` и
+лежит там, где скрипт ищет кеш cargo, так что сеть ему не нужна. В пакете —
+иконка из `assets/icon/molf.png` и `assets/molf.desktop`. Тестов пакет не
+гоняет.
 
 **A10b. `.app` для macOS** (D156). На darwin тот же `nix build` кладёт в
 пакет `Applications/molf.app`, и nix-darwin линкует его в
@@ -297,10 +305,11 @@ nix-выражение самого Ghostty (input `ghostty` на том же к
 `systemPackages`. Внутри — `Info.plist`, иконка `.icns` из того же
 `assets/icon/molf.png` (сборка `png2icns` из шести размеров) и **оба**
 бинарника в `Contents/MacOS`: `molf` (окно и трей) и `molf-server`
-должны лежать рядом (`current_exe`, S7). Собираются они двумя вызовами
-`cargo`: в одном Cargo объединил бы фичи, и окно получило бы `ureq` и
-rustls сервера (D259). В `bin/`
+должны лежать рядом (`current_exe`, S7). Собираются они, как на Linux,
+двумя пакетами: в одном вызове Cargo объединил бы фичи, и окно получило бы
+`ureq` и rustls сервера (D259). В `bin/`
 остаются симлинки на них, поэтому `molf` в терминале — та же сборка.
+`Info.plist` лежит файлом в `assets/macos/` с местом для версии.
 Идентификатор — `molf.app`, тот же, что у клиента на телефоне; без
 `CFBundleIdentifier` `UNUserNotificationCenter` роняет процесс, и GPUI
 отключает системные уведомления (S11) — ради этого bundle и нужен, и
@@ -356,6 +365,21 @@ fmt --check`, `cargo xtask live` — сценарии macOS (TS9). `.app` (A10b,
 ноутбуке собирает окно с патчем без единого предупреждения, `cargo check -p
 molf` на Linux зелёный. Сам краш до и после правки на ноутбуке не
 воспроизводился — ждёт владельца.
+
+Сборка по файлам `nix/` и один пин Ghostty (A9, A10, D273, 2026-10-16), без
+`nix build` пакета: drvPath `libghostty-vt` и dev shell на Linux и darwin
+совпали с прежними байт в байт, `Info.plist` из файла — тот же путь в store;
+derivation `molf` и `molf-server` отличаются только наложением патчей,
+`MOLF_BUILD_ID` и на darwin разрезом на два пакета; крейт, собранный
+`vendor/patch-crates.sh` в песочнице (`nix-store --realise` только этой
+derivation), совпал с прежним файл в файл, кроме `.cargo-checksum.json`
+crane и штампа `.patched`. В свежем worktree `fetch-ghostty.sh` клонирует по
+`vendor/ghostty.toml`, повторный запуск ничего не делает, `cargo check -p
+molf -p molf-server` в `nix develop` зелёный. `nix build .#molf
+.#molf-server` на Linux: сервер статический, в пакете окна рядом лежит он же
+байт в байт, у окна rpath GPUI, иконки и `.desktop` на месте, оба бинарника
+называют одну сборку. На ноутбуке (`molf-server` отдельным пакетом на
+darwin) — не собрано: ноутбук был не в сети.
 
 Ядро клиента (D251, 2026-10-12): модульные тесты `molf-core` — каждый
 автомат на последовательностях событий, среди них сценарии ревью

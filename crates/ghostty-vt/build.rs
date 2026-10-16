@@ -1,7 +1,7 @@
 //! Builds libghostty-vt from the Ghostty tree with `zig build` (A9).
 //!
 //! The tree is not in the repository (D82): `vendor/fetch-ghostty.sh` clones it
-//! at the pinned commit, and the pin lives in that script. Cloning is not done
+//! at the commit pinned in `vendor/ghostty.toml`. Cloning is not done
 //! from here on purpose — network access in a build script breaks the build in
 //! the Nix sandbox and offline. Zig is a build tool on the same footing as
 //! rustc. `GHOSTTY_VT_LIB_DIR` short-circuits the Zig step with a prebuilt

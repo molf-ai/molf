@@ -1,0 +1,6 @@
+# The Ghostty commit libghostty-vt is built from — the one pin, read by
+# vendor/fetch-ghostty.sh for cargo and by nix/ghostty.nix for the package.
+# `hash` is the Nix hash of that commit's tree and only Nix reads it: after a
+# change of `rev`, the first `nix build` names the new one.
+rev = "76e568b475fe88f5506be33ad1a684f3c1eae85e"
+hash = "sha256-aXAKVhnKfWS5SXVjozDw0DJttHoRhbWi358mZgiv7bQ="

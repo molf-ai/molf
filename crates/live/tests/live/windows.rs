@@ -1,0 +1,261 @@
+//! Layer 3 on Windows (plan/windows.md, slice 3): the window on the stand's
+//! desktop with a daemon of its own. Run through the bridge, one test at a
+//! time: the desktop and its keyboard are one for all of them.
+
+use std::time::Duration;
+
+use live::{
+    SOON, STARTUP, holds, nonce,
+    win::{App, Options, procs},
+    wait_until,
+};
+use molf_proto::{SessionId, SessionInfo};
+
+/// The window starts its daemon (A1) out of its own reach — no console, not
+/// its child in any way that matters; typing reaches the shell, and the
+/// screen reaches both the protocol and UI Automation; a key pressed in the
+/// window reaches the shell; `molf DIR` opens a window in the running
+/// process; `--status` and `--stop` answer from `molf.com`.
+#[test]
+fn smoke() {
+    let mut app = App::launch();
+
+    let daemons = app.daemons();
+    assert_eq!(daemons.len(), 1, "daemons: {daemons:?}");
+    assert!(app.dirs.socket().exists(), "the socket is in the test's runtime directory");
+
+    // The protocol's screen and the window's own copy, read as Narrator
+    // reads it, show the same line.
+    let line = format!("s-{}", nonce());
+    app.command(&format!("echo {line}"));
+    app.wait_output(&line, SOON);
+    app.wait_terminal_line(&line);
+
+    // A real key path: UIA focus, `SendInput`, GPUI, the daemon, ConPTY.
+    let typed = format!("k-{}", nonce());
+    app.keys(&format!("echo {typed}"));
+    app.wait_output(&typed, SOON);
+
+    let shown = app.windows_on_screen();
+    assert_eq!(shown.len(), 1, "one window on the desktop: {shown:?}");
+    let layout =
+        app.wait_layout("one window with bounds", |l| l.windows().len() == 1 && l.windows()[0].bounds.is_some());
+    assert_eq!(layout.windows()[0].terminals(), 1);
+
+    // `molf DIR` a second time: the running process opens the window and
+    // the second start leaves (A4); the session is in that folder.
+    let folder = app.root().join("second");
+    std::fs::create_dir_all(&folder).unwrap();
+    let second = app.run_molf(&[folder.to_str().unwrap()]);
+    assert!(second.success(), "molf.com leaves with {:?}\n{}", second.status, second.stderr);
+    app.wait_layout("two windows", |l| l.windows().len() == 2);
+    wait_until("two windows on the desktop", SOON, || (app.windows_on_screen().len() == 2).then_some(()));
+    wait_until("one window process", SOON, || (app.windows_processes() == vec![app.pid()]).then_some(()));
+    let sessions = wait_until("two sessions", SOON, || app.sessions().filter(|s| s.len() == 2));
+    assert!(sessions.iter().any(|s| s.cwd.0.ends_with("second")), "a session in the folder: {sessions:?}");
+
+    // The pseudoconsole has the size a client gave it, and the program in
+    // it sees that size.
+    let front = app.front_session();
+    let info = app.observer().session(front).unwrap();
+    app.command("mode con");
+    app.wait_screen(front, "mode con with the window's size", |screen| {
+        let value = |label: &str| {
+            screen.lines().rev().find_map(|l| l.trim().strip_prefix(label).map(|v| v.trim().to_string()))
+        };
+        value("Lines:") == Some(info.rows.to_string()) && value("Columns:") == Some(info.cols.to_string())
+    });
+
+    let status = app.run_molf(&["--status"]);
+    assert!(status.success(), "--status: {:?}\n{}", status.status, status.stderr);
+    assert!(status.stdout.contains("The daemon is running with 2 sessions."), "{}", status.stdout);
+
+    let pid = app.pid();
+    let stop = app.run_molf(&["--stop"]);
+    assert!(stop.success(), "--stop: {:?}\n{}", stop.status, stop.stderr);
+    assert!(stop.stdout.contains("The daemon has stopped."), "{}", stop.stdout);
+    assert!(app.daemons().is_empty(), "no daemon after --stop returned");
+    let window = app.wait_window_exit(SOON);
+    assert!(window.success(), "the window process leaves with the daemon (D105): {window:?}");
+    wait_until("nothing of the application on the desktop", SOON, || {
+        live::win::windows::of(pid).is_empty().then_some(())
+    });
+
+    let status = app.run_molf(&["--status"]);
+    assert_eq!(status.status.code(), Some(1), "not running is 1");
+    assert!(status.stdout.contains("The daemon is not running."), "{}", status.stdout);
+}
+
+/// Two `molf` at once: one daemon, one window process (D96).
+#[test]
+fn two_at_once() {
+    let app = App::bare(Options::default());
+    let mut first = app.spawn_molf(&[]);
+    let mut second = app.spawn_molf(&[]);
+    let (left, stayed) = wait_until("one of the two to leave", STARTUP, || {
+        match (first.try_wait().ok().flatten(), second.try_wait().ok().flatten()) {
+            (Some(status), None) => Some((status, second.id())),
+            (None, Some(status)) => Some((status, first.id())),
+            (Some(a), Some(b)) => panic!("both left: {a:?} and {b:?}"),
+            (None, None) => None,
+        }
+    });
+    assert!(left.success(), "the second window process leaves with {left:?}");
+    assert_eq!(app.daemons().len(), 1, "one daemon");
+    holds("one window process", Duration::from_secs(1), || app.windows_processes() == vec![stayed]);
+    wait_until("the window that stayed is on the desktop", SOON, || {
+        (live::win::windows::of(stayed).len() == 1).then_some(())
+    });
+    procs::kill(stayed);
+}
+
+/// What survives what (DM5, DM13): a crashed window leaves the daemon and
+/// what runs in its sessions untouched — the daemon is in no job of the
+/// window's — and a new window puts back the layout; a crashed daemon takes
+/// its sessions with it, and the window comes back with one fresh shell.
+#[test]
+fn restore() {
+    let mut app = App::launch();
+
+    let folder = app.root().join("marked");
+    std::fs::create_dir_all(&folder).unwrap();
+    assert!(app.run_molf(&[folder.to_str().unwrap()]).success());
+    let sessions = wait_until("two sessions", SOON, || app.sessions().filter(|s| s.len() == 2));
+    let marked = sessions.iter().find(|s| s.cwd.0.ends_with("marked")).expect("the session in the folder").id;
+    let mark = format!("mark-{}", nonce());
+    // `ping` is the `sleep` every Windows has: a console program that runs
+    // until it is ended.
+    app.type_line(marked, &format!("echo {mark} & ping -n 600 127.0.0.1 >nul"));
+    app.wait_output(&mark, SOON);
+    let daemon = app.daemons()[0];
+    let sleeper = wait_until("the ping under the daemon", SOON, || {
+        procs::descendants(daemon).into_iter().find(|(_, line)| line.to_lowercase().starts_with("ping ")).map(|(pid, _)| pid)
+    });
+    let before = app.sessions().unwrap();
+    let layout = app.wait_layout("two windows with bounds", |l| {
+        l.windows().len() == 2 && l.windows().iter().all(|w| w.bounds.is_some())
+    });
+
+    app.kill_window();
+    assert!(procs::alive(daemon), "the daemon outlives the window");
+    assert!(procs::alive(sleeper), "the ping outlives the window");
+    let written = app.layout_written();
+    app.relaunch();
+    let sessions = app.sessions().unwrap();
+    assert_eq!(identities(&sessions), identities(&before), "same sessions, same processes");
+    assert_eq!(app.layout_since(written), layout);
+    assert!(procs::alive(sleeper), "the ping outlives the new window");
+    app.wait_screen(marked, "the mark still on the screen", |s| s.contains(&mark));
+    wait_until("both windows on the desktop again", SOON, || (app.windows_on_screen().len() == 2).then_some(()));
+
+    let run = app.observer().run();
+    procs::kill(daemon);
+    app.kill_window();
+    wait_until("the old daemon gone", SOON, || (!procs::alive(daemon)).then_some(()));
+    app.relaunch();
+    let after = wait_until("one fresh shell", SOON, || app.sessions().filter(|s| s.len() == 1));
+    assert!(before.iter().all(|s| s.id != after[0].id), "none of the old sessions");
+    assert_ne!(app.daemons(), vec![daemon], "a new daemon");
+    assert_ne!(app.observer().run(), run, "a new run");
+    // The pseudoconsole went with the daemon, and the hang-up with it (D275).
+    wait_until("the ping gone with the old daemon", Duration::from_secs(15), || {
+        (!procs::alive(sleeper)).then_some(())
+    });
+}
+
+/// The tray's process lives exactly as long as the daemon (TR2) and is a
+/// child of it; the icon is added while it lives; `"tray": false` ends it
+/// without a restart.
+#[test]
+fn tray() {
+    let mut app = App::launch_with(Options { tray: true, ..Options::default() });
+    let daemons = app.daemons();
+    assert_eq!(daemons.len(), 1, "daemons: {daemons:?}");
+    let tray = wait_until("the tray's process", SOON, || app.trays().first().copied());
+    assert_eq!(procs::parent_of(tray), Some(daemons[0]), "the daemon started it");
+    assert_eq!(app.windows_processes(), vec![app.pid()], "the tray is not a window process");
+    wait_until("the icon added", SOON, || app.daemon_log().contains("tray: icon added").then_some(()));
+    assert!(live::win::windows::of(tray).is_empty(), "the tray shows no window of its own");
+
+    std::fs::write(app.dirs.daemon_file(), live::win::daemon_json(false)).unwrap();
+    wait_until("the tray's process gone", SOON, || app.trays().is_empty().then_some(()));
+    std::fs::write(app.dirs.daemon_file(), live::win::daemon_json(true)).unwrap();
+    wait_until("the tray's process back", SOON, || app.trays().first().copied());
+
+    let stop = app.run_molf(&["--stop"]);
+    assert!(stop.success(), "--stop: {:?}\n{}", stop.status, stop.stderr);
+    wait_until("the tray to leave with the daemon", SOON, || app.trays().is_empty().then_some(()));
+    let window = app.wait_window_exit(SOON);
+    assert!(window.success(), "the window process leaves with {window:?}");
+}
+
+fn identities(sessions: &[SessionInfo]) -> Vec<(SessionId, u32, String)> {
+    sessions.iter().map(|s| (s.id, s.incarnation, s.name.clone())).collect()
+}
+
+/// An agent's turn as the daemon sees it (S8–S11), on Windows: the stand-in
+/// `claude.cmd` from `fixtures/fake-bin`, found through `PATHEXT` by the
+/// daemon's `molf-shim.exe`; its hooks travel the real path — the shim's
+/// `--settings`, `molf-hook.exe`, the hook socket. The first prompt names
+/// the session, the state follows the hooks, the title renames it (D106),
+/// and the end of the process ends the agent.
+///
+/// A session's environment on Windows is the person's from the registry
+/// (D266), not the window's: the stand-in and its gates are named in the
+/// shell itself, after the shims, as an agent installed in a folder of the
+/// person's own would be.
+#[test]
+fn agent() {
+    let fake_bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join("fake-bin");
+    let app = App::launch();
+    let gates = app.root().join("gates");
+    std::fs::create_dir_all(&gates).unwrap();
+
+    let session = app.front_session();
+    app.command(&format!(
+        "set \"PATH=%PATH%;{}\" & set \"FAKE_AGENT_GATE={}\" & claude",
+        fake_bin.display(),
+        gates.display()
+    ));
+    wait_until("the prompt to name the session, and the agent at work", SOON, || {
+        with_agent(&app, session)
+            .filter(|s| s.name == "fix the tests" && state(s) == Some(molf_proto::AgentState::Working))
+    });
+
+    open(&gates, 1);
+    wait_until("the agent waiting", SOON, || {
+        with_agent(&app, session).filter(|s| state(s) == Some(molf_proto::AgentState::Waiting))
+    });
+    open(&gates, 2);
+    wait_until("the agent done, and seen in the front tab", SOON, || {
+        with_agent(&app, session).filter(|s| {
+            state(s) == Some(molf_proto::AgentState::Done) && s.agent.as_ref().is_some_and(|a| a.seen)
+        })
+    });
+
+    open(&gates, 3);
+    wait_until("the agent's name for the conversation", SOON, || {
+        app.observer().session(session).filter(|s| s.name == "Flaky tests in session.rs")
+    });
+
+    // The process ends: its hook says so, and so would the daemon's own
+    // watch of the shim's process had the hook not.
+    open(&gates, 4);
+    app.wait_output("bye", SOON);
+    wait_until("the agent gone with its process", SOON, || {
+        app.observer().session(session).filter(|s| s.agent.is_none())
+    });
+}
+
+fn with_agent(app: &App, session: SessionId) -> Option<SessionInfo> {
+    app.observer().session(session).filter(|s| s.agent.is_some())
+}
+
+fn state(session: &SessionInfo) -> Option<molf_proto::AgentState> {
+    session.agent.as_ref().map(|a| a.state)
+}
+
+/// Lets the stand-in agent go on past beat `n`.
+fn open(gates: &std::path::Path, n: u32) {
+    std::fs::write(gates.join(n.to_string()), "").expect("the gate directory exists");
+}

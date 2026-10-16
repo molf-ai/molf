@@ -3,7 +3,11 @@
 //!
 //! - `cargo xtask windows-image [--rebuild]` — the base image (image.rs).
 //! - `cargo xtask windows-live [filter]` — a fresh VM, this tree in it, the
-//!   tests, the VM gone.
+//!   tests, the VM gone. The steps: `stand` (GPUI's own example and UIA
+//!   through the bridge), `layer1` (the workspace's tests over ssh),
+//!   `layer3` (the live scenarios on the desktop).
+//! - `cargo xtask windows-package` — a release build in a fresh VM, packed
+//!   as the zip a person unpacks, in `target/windows-package/` (slice 10).
 //! - `cargo xtask windows <verb>` — the same pieces by hand, for working on
 //!   the port: `up` (a fresh VM that stays), `sync`, `run -- <command>`
 //!   (over ssh, Session 0), `desk -- <command>` (in molf's desktop session),
@@ -28,6 +32,7 @@ pub fn run(task: &str, args: &[String]) -> ExitCode {
     let result = Home::new().and_then(|home| match task {
         "windows-image" => image::run(&home, args),
         "windows-live" => live(&home, args),
+        "windows-package" => package(&home),
         _ => by_hand(&home, args),
     });
     match result {
@@ -265,7 +270,7 @@ fn live(home: &Home, args: &[String]) -> Result<(), String> {
 type Step = fn(&Ssh, &Path) -> Result<(), String>;
 
 /// What `windows-live` runs, in order; a filter picks by name.
-const STEPS: &[(&str, Step)] = &[("stand", stand)];
+const STEPS: &[(&str, Step)] = &[("stand", stand), ("layer1", layer1), ("layer3", layer3)];
 
 /// Slice 1's check: GPUI's own example opens a window on WARP in molf's
 /// desktop session, and xa11y-windows reads its tree through UIA — the
@@ -276,4 +281,50 @@ fn stand(ssh: &Ssh, _out: &Path) -> Result<(), String> {
         0 => Ok(()),
         code => Err(format!("the probe exited with {code}")),
     }
+}
+
+/// Layers 1 and 2 (TS1, TS2) over ssh: every test of the workspace but the
+/// live ones. Session 0 is enough — nothing here shows a window.
+fn layer1(ssh: &Ssh, _out: &Path) -> Result<(), String> {
+    ssh.check(&in_tree("cargo test --locked --workspace --exclude live"))
+}
+
+/// Layer 3 (slice 3): the application and the test binary built over ssh,
+/// the scenarios run in molf's desktop session, one at a time — the
+/// desktop and its keyboard are one for all of them.
+fn layer3(ssh: &Ssh, _out: &Path) -> Result<(), String> {
+    ssh.check(&in_tree(
+        "cargo build --locked -p molf -p molf-server -p molf-com -p molf-shim && \
+         cargo test --locked -p live --test live --no-run",
+    ))?;
+    let env = [("MOLF_APP_BIN", "M:\\target\\debug\\molf.exe")];
+    match desk(ssh, "cargo test --locked -p live --test live -- --test-threads=1", Some(&env))? {
+        0 => Ok(()),
+        code => Err(format!("the live tests exited with {code}")),
+    }
+}
+
+/// `cargo xtask windows-package`: the release build of this tree in a fresh
+/// VM, packed by `package.ps1` and brought back to
+/// `target/windows-package/molf-windows-x86_64.zip`. A release build of the
+/// window compiles its shaders with `fxc.exe`, so it is made on Windows.
+fn package(home: &Home) -> Result<(), String> {
+    let out = workspace().join("target/windows-package");
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let vm = up(home)?;
+    let ssh = home.ssh();
+    let result = (|| {
+        sync(&ssh)?;
+        ssh.check(&in_tree("cargo build --locked --release -p molf -p molf-server -p molf-com -p molf-shim"))?;
+        ssh.check(&in_tree(
+            "powershell -NoProfile -ExecutionPolicy Bypass -File crates\\xtask\\src\\windows\\package.ps1 \
+             -Out C:\\stand\\molf-windows-x86_64.zip",
+        ))?;
+        let zip = out.join("molf-windows-x86_64.zip");
+        ssh.get("C:/stand/molf-windows-x86_64.zip", &zip)?;
+        eprintln!("{}", zip.display());
+        Ok(())
+    })();
+    vm.stop(&ssh);
+    result
 }

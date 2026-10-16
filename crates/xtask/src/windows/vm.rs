@@ -375,6 +375,14 @@ impl Ssh {
         run(&mut scp)
     }
 
+    /// A file from the VM, `remote` with forward slashes.
+    pub fn get(&self, remote: &str, local: &Path) -> Result<(), String> {
+        let mut scp = Command::new("scp");
+        self.options(&mut scp, "-P");
+        scp.arg("-q").arg(format!("molf@127.0.0.1:/{remote}")).arg(local);
+        run(&mut scp)
+    }
+
     pub fn ready(&self) -> bool {
         self.output("echo ready").is_ok_and(|out| out.status.success())
     }

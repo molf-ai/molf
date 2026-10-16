@@ -1,7 +1,8 @@
 //! `cargo xtask live [filter] [-- test args]`: build `molf` and `molf-server`,
 //! then run the `live` tests against that build (TS5).
 //! `cargo xtask mobile-live [scenario…]`: the phone's layer 3, in `mobile.rs`.
-//! `cargo xtask windows-image`, `windows-live [filter]`, `windows <verb>`:
+//! `cargo xtask windows-image`, `windows-live [filter]`, `windows-package`,
+//! `windows <verb>`:
 //! the Windows stand, in `windows.rs`.
 //!
 //! Only building and running. Each test starts its own display, buses and
@@ -23,13 +24,13 @@ fn main() -> ExitCode {
     match args.split_first() {
         Some((task, rest)) if task == "live" => live(rest),
         Some((task, rest)) if task == "mobile-live" => mobile::run(rest),
-        Some((task, rest)) if matches!(task.as_str(), "windows-image" | "windows-live" | "windows") => {
+        Some((task, rest)) if matches!(task.as_str(), "windows-image" | "windows-live" | "windows-package" | "windows") => {
             windows::run(task, rest)
         }
         _ => {
             eprintln!(
                 "usage: cargo xtask live [filter] [-- test args] | mobile-live [scenario…] \
-                 | windows-image [--rebuild] | windows-live [filter] | windows <verb>"
+                 | windows-image [--rebuild] | windows-live [filter] | windows-package | windows <verb>"
             );
             ExitCode::from(2)
         }

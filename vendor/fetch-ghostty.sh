@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # Clones the Ghostty tree that libghostty-vt is built from into vendor/ghostty,
-# at the pinned commit (A9). The tree is not committed to molf (D82): the pin
-# lives here, and changing it means editing PIN and running this again — and
-# moving the `ghostty` input in flake.nix to the same commit, since the Nix
-# package builds libghostty-vt from that copy of the tree (D103).
+# at the commit pinned in vendor/ghostty.toml (A9). The tree is not committed
+# to molf (D82); the pin is shared with the Nix package (D273), so changing it
+# means editing that file and running this again.
 set -euo pipefail
-PIN=76e568b475fe88f5506be33ad1a684f3c1eae85e
-dest="$(cd "$(dirname "$0")" && pwd)/ghostty"
+here="$(cd "$(dirname "$0")" && pwd)"
+rev="$(sed -n 's/^rev = "\(.*\)"$/\1/p' "$here/ghostty.toml")"
+dest="$here/ghostty"
 
-if [ "$(git -C "$dest" rev-parse HEAD 2>/dev/null || true)" = "$PIN" ]; then
-  echo "vendor/ghostty already at $PIN"
+if [ "$(git -C "$dest" rev-parse HEAD 2>/dev/null || true)" = "$rev" ]; then
+  echo "vendor/ghostty already at $rev"
   exit 0
 fi
 
 rm -rf "$dest"
 git init --quiet "$dest"
-git -C "$dest" fetch --quiet --depth 1 https://github.com/ghostty-org/ghostty "$PIN"
+git -C "$dest" fetch --quiet --depth 1 https://github.com/ghostty-org/ghostty "$rev"
 git -C "$dest" checkout --quiet --detach FETCH_HEAD
-echo "vendor/ghostty at $PIN"
+echo "vendor/ghostty at $rev"

@@ -62,6 +62,13 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 parking_lot = "0.12"
 
+# Crates built with patches of our own (D270): vendor/patches/ holds the
+# patches and the pins, vendor/patch-crates.sh puts the patched crate here
+# (the dev shell runs it), flake.nix does the same for the package.
+# gpui-pre-macos: closing a window aborts on Touch Bar Macs (zed#65186).
+[patch.crates-io]
+gpui-pre-macos = { path = "vendor/crates/gpui-pre-macos" }
+
 [profile.dev.package.gpui-pre]
 opt-level = 3
 [profile.dev.package.gpui-pre-platform]

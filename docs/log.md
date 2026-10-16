@@ -939,3 +939,22 @@ computers, sessions, terminal, manage, background зелёные, voice
 `cargo test --workspace`, `clippy`, `gradle testDebugUnitTest
 verifyRoborazziDebug lintDebug` зелёные; эталоны Roborazzi перезаписаны
 — изменились только слова.
+
+## 2026-10-16 — краш на Mac с Touch Bar
+
+Окно на ноутбуке владельца падало при закрытии: три одинаковых отчёта за
+два дня, `NSRangeException` из Touch Bar — «Cannot remove an observer …
+"nextResponder" from <NSView>». Причина не наша и известна: адаптер
+AccessKit в GPUI подменяет класс `contentView` и при закрытии окна
+возвращает исходный, стирая KVO-подкласс Touch Bar (zed#64819, исправление —
+открытый PR zed#65186). Правка взята к себе патчем (D270): `vendor/patches/`
+с пином и `.patch`, `vendor/patch-crates.sh` собирает крейт в
+`vendor/crates/`, `[patch.crates-io]` берёт его оттуда, dev shell запускает
+скрипт при входе, флейк собирает то же сам. Путевой `[patch]` cargo
+считает локальным пакетом и показал 1229 предупреждений GPUI — к манифесту
+пропатченного крейта дописывается `warnings = "allow"`, сборка окна на
+ноутбуке чистая. В план Windows записано, что
+правки GPUI там ложатся так же. Попутно из копии на ноутбуке убраны в
+`molf-logs/stale-2026-10-16/` 81 файл старых версий, оставшихся от rsync без
+`--delete`: из-за них `crates/*` подхватывал удалённые `molf-daemon` и
+`molf-hook`, и `cargo --locked` отказывался собирать.

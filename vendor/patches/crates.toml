@@ -1,0 +1,14 @@
+# crates.io crates molf builds with patches of its own (D270). Each table pins
+# the version the patches are cut against and the checksum of its `.crate` —
+# the one Cargo.lock carried before `[patch.crates-io]` replaced the entry. The
+# patches are vendor/patches/<name>/*.patch, applied in name order with
+# `patch -p1` from the crate's root, and lints.toml is appended to its
+# manifest. `vendor/patch-crates.sh` builds vendor/crates/<name> from this for
+# cargo, flake.nix the same for the package.
+#
+# A gpui-kit bump moves these pins: take the version its `gpui-pre` snapshot
+# asks for, drop the patches upstream now carries, refresh the rest.
+
+[gpui-pre-macos]
+version = "0.3.8"
+checksum = "0d756813ff1cd741a502af60fd18869e0677795936d7349642b41c49f43120c0"

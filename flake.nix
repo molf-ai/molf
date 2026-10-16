@@ -136,6 +136,28 @@
           ];
         };
 
+        # The crates.io crates built with patches of our own (D270): the same
+        # `.crate`, pin and patches vendor/patch-crates.sh takes for the dev
+        # shell, put where `[patch.crates-io]` looks before cargo runs. Not in
+        # `src`: crane would stub them like our own crates for the dependency
+        # build, and they are dependencies. Timestamps kept, so the dependency
+        # build and the package see the same files and GPUI is built once.
+        patchedCrates = lib.mapAttrs (name: pin:
+          (craneLib.downloadCargoPackage {
+            inherit name;
+            inherit (pin) version checksum;
+            source = "registry+https://github.com/rust-lang/crates.io-index";
+          }).overrideAttrs (_: {
+            patches = lib.filter (lib.hasSuffix ".patch")
+              (lib.filesystem.listFilesRecursive (./vendor/patches + "/${name}"));
+            postPatch = "cat ${./vendor/patches/lints.toml} >> Cargo.toml";
+          })) (builtins.fromTOML (builtins.readFile ./vendor/patches/crates.toml));
+        withPatchedCrates = lib.concatStrings (lib.mapAttrsToList (name: crate: ''
+          mkdir -p "$sourceRoot/vendor/crates"
+          cp -r --preserve=timestamps ${crate} "$sourceRoot/vendor/crates/${name}"
+          chmod -R u+w "$sourceRoot/vendor/crates/${name}"
+        '') patchedCrates);
+
         version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
 
         # The build's identifier (D204, tools/build-id.rs): the sandbox has no
@@ -148,6 +170,7 @@
         commonArgs = {
           pname = "molf";
           inherit version src;
+          postUnpack = withPatchedCrates;
           strictDeps = true;
           nativeBuildInputs = [ pkgs.pkg-config pkgs.rustPlatform.bindgenHook ];
           buildInputs = lib.optionals isLinux gpuiLibs ++ audioLibs;
@@ -180,6 +203,7 @@
         serverArgs = {
           pname = "molf-server";
           inherit version src;
+          postUnpack = withPatchedCrates;
           strictDeps = true;
           nativeBuildInputs = [ pkgs.zig_0_16 ];
           CARGO_BUILD_TARGET = muslTarget;
@@ -338,11 +362,17 @@
           # macOS: nix's clang would link GPUI against nix's copy of the SDK,
           # and Xcode's Metal and frameworks are what GPUI is built with
           # everywhere else; rustup's toolchain and Xcode's `cc` stay in front.
-          shellHook = if isLinux then ''
+          # The patched crates (D270) on every entry: cargo cannot resolve
+          # without them, and a patch that moved since must not build stale.
+          shellHook = (if isLinux then ''
             export PATH="$HOME/.cargo/bin:$PATH"
           '' else ''
             export PATH="$HOME/.cargo/bin:/usr/bin:/bin:$PATH"
             unset CC CXX LD NIX_CFLAGS_COMPILE NIX_LDFLAGS SDKROOT DEVELOPER_DIR MACOSX_DEPLOYMENT_TARGET
+          '') + ''
+            if root="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -x "$root/vendor/patch-crates.sh" ]; then
+              "$root/vendor/patch-crates.sh" || echo "vendor/patch-crates.sh failed; cargo will not resolve" >&2
+            fi
           '';
         };
       });

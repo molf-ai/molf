@@ -1,0 +1,9 @@
+
+# Appended by molf to the manifest of every patched crate (D270). From
+# crates.io a crate builds under `--cap-lints allow`; through `[patch]` with a
+# path it is a local package, and cargo would print its warnings — over a
+# thousand deprecations in gpui-pre-macos — and replay them on every build.
+# This puts the cap back.
+[lints.rust.warnings]
+level = "allow"
+priority = -1

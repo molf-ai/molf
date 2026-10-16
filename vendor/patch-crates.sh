@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Builds vendor/crates/<name> for every crate in vendor/patches/crates.toml:
+# the `.crate` at the pinned version and checksum, unpacked, with
+# vendor/patches/<name>/*.patch applied in name order (D270). Cargo takes the
+# result through `[patch.crates-io]` and cannot resolve the workspace without
+# it. The dev shell runs this on entry; a stamp of the pin and the patches
+# makes that free when nothing moved, and a moved patch never builds stale.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi
+}
+
+awk '/^\[/ { gsub(/[][]/, ""); name = $0 }
+     /^version/ { gsub(/"/, "", $3); version = $3 }
+     /^checksum/ { gsub(/"/, "", $3); print name, version, $3 }' "$here/patches/crates.toml" |
+  while read -r name version checksum; do
+    dest="$here/crates/$name"
+    patches=("$here/patches/$name"/*.patch)
+    stamp="$({ echo "$version $checksum"; cat "${patches[@]}" "$here/patches/lints.toml"; } | sha256)"
+    if [ "$(cat "$dest/.patched" 2>/dev/null || true)" = "$stamp" ]; then
+      continue
+    fi
+
+    # Cargo's own download when it has one; crates.io otherwise.
+    crate="$(ls "${CARGO_HOME:-$HOME/.cargo}"/registry/cache/*/"$name-$version.crate" 2>/dev/null | head -1 || true)"
+    if [ -z "$crate" ]; then
+      crate="$(mktemp)"
+      trap 'rm -f "$crate"' EXIT
+      curl -fsSL "https://static.crates.io/crates/$name/$name-$version.crate" -o "$crate"
+    fi
+    if [ "$(sha256 <"$crate")" != "$checksum" ]; then
+      echo "vendor/patch-crates.sh: $name $version: checksum mismatch in $crate" >&2
+      exit 1
+    fi
+
+    rm -rf "$dest"
+    mkdir -p "$dest"
+    tar -xzf "$crate" -C "$dest" --strip-components=1
+    for patch in "${patches[@]}"; do
+      patch -d "$dest" -p1 -s <"$patch"
+    done
+    cat "$here/patches/lints.toml" >>"$dest/Cargo.toml"
+    echo "$stamp" >"$dest/.patched"
+    echo "vendor/crates/$name: $version, ${#patches[@]} patch(es)"
+  done

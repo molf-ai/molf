@@ -947,7 +947,7 @@ verifyRoborazziDebug lintDebug` зелёные; эталоны Roborazzi пер�
 "nextResponder" from <NSView>». Причина не наша и известна: адаптер
 AccessKit в GPUI подменяет класс `contentView` и при закрытии окна
 возвращает исходный, стирая KVO-подкласс Touch Bar (zed#64819, исправление —
-открытый PR zed#65186). Правка взята к себе патчем (D270): `vendor/patches/`
+открытый PR zed#65186). Правка взята к себе патчем (D271): `vendor/patches/`
 с пином и `.patch`, `vendor/patch-crates.sh` собирает крейт в
 `vendor/crates/`, `[patch.crates-io]` берёт его оттуда, dev shell запускает
 скрипт при входе, флейк собирает то же сам. Путевой `[patch]` cargo

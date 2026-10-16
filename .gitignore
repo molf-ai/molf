@@ -27,7 +27,7 @@ result-*
 references/
 # Дерево Ghostty для libghostty-vt клонирует vendor/fetch-ghostty.sh (D82).
 vendor/ghostty
-# Пропатченные крейты собирает vendor/patch-crates.sh из vendor/patches/ (D270).
+# Пропатченные крейты собирает vendor/patch-crates.sh из vendor/patches/ (D271).
 vendor/crates/
 
 # ── Что приложение и проверки пишут при запуске ───────────────────────────

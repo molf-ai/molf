@@ -136,7 +136,7 @@
           ];
         };
 
-        # The crates.io crates built with patches of our own (D270): the same
+        # The crates.io crates built with patches of our own (D271): the same
         # `.crate`, pin and patches vendor/patch-crates.sh takes for the dev
         # shell, put where `[patch.crates-io]` looks before cargo runs. Not in
         # `src`: crane would stub them like our own crates for the dependency
@@ -362,7 +362,7 @@
           # macOS: nix's clang would link GPUI against nix's copy of the SDK,
           # and Xcode's Metal and frameworks are what GPUI is built with
           # everywhere else; rustup's toolchain and Xcode's `cc` stay in front.
-          # The patched crates (D270) on every entry: cargo cannot resolve
+          # The patched crates (D271) on every entry: cargo cannot resolve
           # without them, and a patch that moved since must not build stale.
           shellHook = (if isLinux then ''
             export PATH="$HOME/.cargo/bin:$PATH"

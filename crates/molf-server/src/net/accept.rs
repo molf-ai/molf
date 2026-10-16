@@ -59,11 +59,15 @@ fn run(stream: TcpStream, hub: Arc<Hub>, slot: Slot) -> Result<(), ProtocolError
     };
     let connection = rustls::ServerConnection::new(config).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let mut tls = ServerStream::new(connection, stream);
-    tls.complete_handshake().map_err(|e| ProtocolError::Handshake(format!("tls: {e}")))?;
+    if let Err(error) = tls.complete_handshake() {
+        linger(tls.socket());
+        return Err(ProtocolError::Handshake(format!("tls: {error}")));
+    }
     let Some(fingerprint) = tls.peer_fingerprint() else {
         return Err(ProtocolError::Handshake("no client certificate".into()));
     };
     let Some(peer) = hub.net().arrived(fingerprint) else {
+        linger(tls.socket());
         return Err(ProtocolError::Handshake(format!("{} is not admitted", fingerprint.short())));
     };
     tracing::info!(fingerprint = %fingerprint.short(), guest = matches!(peer, Peer::Guest(_)), "phone connected");
@@ -76,6 +80,29 @@ fn run(stream: TcpStream, hub: Arc<Hub>, slot: Slot) -> Result<(), ProtocolError
     tracing::info!(fingerprint = %fingerprint.short(), "phone disconnected");
     // The TLS session is over with the socket; no goodbye of its own.
     result.ended
+}
+
+/// A refusal's alert is in the socket; the peer must read it before the
+/// close. Closed with what the peer sent still unread, the socket goes with
+/// a reset, and Windows drops on a reset what the receiver had not read yet
+/// — the alert with it, and the phone takes a refusal for a broken line
+/// (measured on the Windows stand). So: our side shut, the rest of theirs
+/// read and thrown away, briefly, and only then the close.
+fn linger(socket: &TcpStream) {
+    use std::io::Read as _;
+    let _ = socket.shutdown(Shutdown::Write);
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(100)));
+    let until = std::time::Instant::now() + Duration::from_secs(1);
+    let mut sink = [0u8; 4096];
+    let mut reading = socket;
+    while std::time::Instant::now() < until {
+        match reading.read(&mut sink) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(_) => return,
+        }
+    }
 }
 
 /// One of the `HANDSHAKES`, given back when dropped.

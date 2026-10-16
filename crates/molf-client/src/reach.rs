@@ -11,7 +11,6 @@
 use std::{
     ffi::OsString,
     io,
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
@@ -21,7 +20,7 @@ use std::{
     time::Duration,
 };
 
-use molf_platform::Dirs;
+use molf_platform::{Dirs, socket::UnixStream};
 use molf_proto::ProxyStatus;
 use parking_lot::Mutex;
 
@@ -107,6 +106,7 @@ pub struct Ssh {
     /// What `ssh` knows the host by.
     name: String,
     /// Where `ssh` keeps the master connection all links to one host share.
+    #[cfg_attr(windows, allow(dead_code, reason = "Win32-OpenSSH shares no connection"))]
     control: PathBuf,
     askpass: Option<Askpass>,
     children: Mutex<Children>,
@@ -202,16 +202,22 @@ impl Ssh {
 
     /// `ssh` to this host with its options: one master connection per
     /// host, questions asked through `askpass` (D201, D213).
+    ///
+    /// Not on Windows: Win32-OpenSSH has no connection sharing
+    /// (PowerShell/Win32-OpenSSH#405, open since 2016), so every link there
+    /// is a handshake of its own and may ask its question again
+    /// (plan/windows.md, slice 9).
     fn ssh(&self) -> Command {
         let mut ssh = Command::new(&self.program);
-        ssh.arg("-T")
-            .args(["-o", "ControlMaster=auto"])
+        ssh.arg("-T");
+        #[cfg(unix)]
+        ssh.args(["-o", "ControlMaster=auto"])
             .arg("-o")
             .arg(format!("ControlPath={}", self.control.display()))
-            .args(["-o", "ControlPersist=60"])
-            // A link that died is found out within a minute, not at the
-            // next keystroke.
-            .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]);
+            .args(["-o", "ControlPersist=60"]);
+        // A link that died is found out within a minute, not at the next
+        // keystroke.
+        ssh.args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]);
         if let Some(askpass) = &self.askpass {
             ssh.env("SSH_ASKPASS", &askpass.program)
                 .env("SSH_ASKPASS_REQUIRE", "force")
@@ -264,9 +270,12 @@ impl Ssh {
             // Not ours to wait for any more: as good as gone, and not a
             // success.
             Err(_) => {
-                use std::os::unix::process::ExitStatusExt as _;
                 kept.take();
-                Some(Some(ExitStatus::from_raw(1 << 8)))
+                #[cfg(unix)]
+                let failed = <ExitStatus as std::os::unix::process::ExitStatusExt>::from_raw(1 << 8);
+                #[cfg(windows)]
+                let failed = <ExitStatus as std::os::windows::process::ExitStatusExt>::from_raw(1);
+                Some(Some(failed))
             }
         }
     }
@@ -395,14 +404,24 @@ impl Ssh {
     /// (D204).
     pub fn connect(self: &Arc<Self>, build: &str, replace: bool) -> Result<UnixStream, Unreached> {
         let failed = |error: io::Error| Unreached::Fault(Fault::Socket(error.to_string()));
-        let (ours, theirs) = UnixStream::pair().map_err(failed)?;
+        let (ours, theirs) = molf_platform::socket::pair().map_err(failed)?;
         let mut ssh = self.ssh();
         ssh.arg("--").arg(&self.name).arg(remote_command(build, replace));
-        let into = theirs.try_clone().map_err(failed)?;
-        ssh.stdin(Stdio::from(std::os::fd::OwnedFd::from(into)))
-            .stdout(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
-            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            let into = theirs.try_clone().map_err(failed)?;
+            ssh.stdin(Stdio::from(std::os::fd::OwnedFd::from(into)))
+                .stdout(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
+                .stderr(Stdio::piped());
+        }
+        // A socket cannot be a child's standard handle on Windows: `ssh`
+        // gets pipes, and two threads pour them into the other end of the
+        // pair (plan/windows.md, slice 9).
+        #[cfg(windows)]
+        ssh.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = ssh.spawn().map_err(|e| Unreached::Fault(Fault::NoSsh(e.to_string())))?;
+        #[cfg(windows)]
+        pour(&mut child, theirs).map_err(failed)?;
         // The command holds its copies of the other end: kept, they hide
         // `ssh` going away, and a refused sign-in waits out the status
         // link's minute instead of being heard at once.
@@ -439,6 +458,27 @@ impl Ssh {
         self.release(Slot::Connect, id);
         Err(Unreached::Answered(status))
     }
+}
+
+/// Joins `ssh`'s pipes to a socket: what the socket reads goes to `ssh`'s
+/// input, what `ssh` prints goes to the socket. Each side's end is passed
+/// on as an end — `ssh` sees its input close, the socket its peer's
+/// half-close — so neither notices the threads between.
+#[cfg(windows)]
+fn pour(child: &mut Child, socket: UnixStream) -> io::Result<()> {
+    let (Some(mut input), Some(mut output)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(io::Error::other("ssh without pipes"));
+    };
+    let mut reading = socket.try_clone()?;
+    let mut writing = socket;
+    std::thread::Builder::new().name("ssh-in".into()).spawn(move || {
+        let _ = io::copy(&mut reading, &mut input);
+    })?;
+    std::thread::Builder::new().name("ssh-out".into()).spawn(move || {
+        let _ = io::copy(&mut output, &mut writing);
+        let _ = writing.shutdown(std::net::Shutdown::Write);
+    })?;
+    Ok(())
 }
 
 /// What runs over there, through whatever shell the account has: the
@@ -521,6 +561,7 @@ pub fn platform_here() -> Option<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     /// The command survives `sh -c` as one word and prints a status line
     /// that `ProxyStatus` reads when the server is not there.
     #[test]
@@ -541,6 +582,7 @@ mod tests {
         assert!(!platform.is_empty());
     }
 
+    #[cfg(unix)]
     /// A `molf-server` of `build` at `path`: says its build, and what it
     /// was run as otherwise.
     fn server_at(path: &Path, build: &str) {
@@ -551,6 +593,7 @@ mod tests {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    #[cfg(unix)]
     /// What the far side prints for `remote_command`, with `home` as its
     /// `HOME` and `bin` first on a `PATH` that has nothing else of molf's.
     fn far_side(home: &Path, bin: &Path) -> String {
@@ -567,6 +610,7 @@ mod tests {
         String::from_utf8(out.stdout).unwrap()
     }
 
+    #[cfg(unix)]
     /// Each place is found, in its order; another build is passed over;
     /// none is `missing` with the copy's place.
     #[test]

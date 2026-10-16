@@ -8,7 +8,9 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use std::{os::unix::net::UnixStream, path::Path};
+use std::path::Path;
+
+use molf_platform::socket::UnixStream;
 
 #[cfg(feature = "tls")]
 use molf_proto::Role;

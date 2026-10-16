@@ -7,7 +7,7 @@ use molf_proto::{AgentState, Call};
 fn ended_and_superseded_agent_runs_cannot_reopen_through_late_hooks() {
     let daemon = start();
     let peer = connect(&daemon);
-    let session = peer.spawn(std::path::Path::new("/tmp"));
+    let session = peer.spawn(&common::tmp());
     let event = |run: &str, signal| {
         daemon.hub.agent_event(HookEvent {
             session: session.id.0,
@@ -43,7 +43,7 @@ fn ended_and_superseded_agent_runs_cannot_reopen_through_late_hooks() {
 fn silent_agent_exit_is_observed_without_terminal_output() {
     let daemon = start();
     let peer = connect(&daemon);
-    let session = peer.spawn(std::path::Path::new("/tmp"));
+    let session = peer.spawn(&common::tmp());
     let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
     let run = format!("{}-silent", child.id());
     daemon.hub.agent_event(HookEvent {

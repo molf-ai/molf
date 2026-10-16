@@ -224,7 +224,7 @@ impl Thread {
     fn run<S: Transport>(
         &self,
         framed: &mut Framed<S>,
-        fd: i32,
+        fd: molf_proto::RawSocket,
         outgoing: &Receiver<ClientMessage>,
         wake_reader: &mut wake::WakeReader,
         sink: &Sink,

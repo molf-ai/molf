@@ -20,7 +20,7 @@ fn the_folder_names_a_session_until_a_person_does() {
     peer.call(Call::Subscribe);
     let temp = tempfile::tempdir().unwrap();
     let project = folder(temp.path(), "proj");
-    let session = peer.spawn_program(&project, Some("/bin/sh"), &[]);
+    let session = peer.spawn_program(&project, Some(common::sh()), &[]);
     assert_eq!(session.name, "proj");
 
     peer.ok(Call::Rename { session: session.id, name: Some("  build  ".into()) });
@@ -38,14 +38,14 @@ fn the_folder_name_follows_cd() {
     peer.call(Call::Subscribe);
     let temp = tempfile::tempdir().unwrap();
     let (first, second) = (folder(temp.path(), "first"), folder(temp.path(), "second"));
-    let session = peer.spawn_program(&first, Some("/bin/sh"), &[]);
+    let session = peer.spawn_program(&first, Some(common::sh()), &[]);
     // A shell without integration: the daemon reads the folder from the
     // kernel, twice, before it believes it (T14).
-    peer.type_line(&session, &format!("cd {}", second.display()));
+    peer.type_line(&session, &format!("cd {}", common::sh_path(&second)));
     assert!(until(|| sessions(&peer)[0].name == "second"), "{:?}", sessions(&peer)[0]);
 
     peer.ok(Call::Rename { session: session.id, name: Some("mine".into()) });
-    peer.type_line(&session, &format!("cd {}", first.display()));
+    peer.type_line(&session, &format!("cd {}", common::sh_path(&first)));
     // Two equal readings are what the daemon believes; five polls are past
     // any lag it is allowed.
     std::thread::sleep(poll * 5);
@@ -58,7 +58,7 @@ fn the_order_is_creation() {
     let peer = connect(&daemon);
     peer.call(Call::Subscribe);
     let ids: Vec<SessionId> =
-        (0..3).map(|_| peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id).collect();
+        (0..3).map(|_| peer.spawn_program(&common::tmp(), Some(common::sh()), &[]).id).collect();
     assert_eq!(sessions(&peer).iter().map(|s| s.id).collect::<Vec<_>>(), ids);
     assert_eq!(peer.error(Call::SetPinned { session: SessionId(7), pinned: true }).code, ErrorCode::NoSuchSession);
 }
@@ -72,7 +72,7 @@ fn a_pin_is_a_flag_and_moves_no_row() {
     let peer = connect(&daemon);
     peer.call(Call::Subscribe);
     let ids: Vec<SessionId> =
-        (0..3).map(|_| peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id).collect();
+        (0..3).map(|_| peer.spawn_program(&common::tmp(), Some(common::sh()), &[]).id).collect();
     let order = |peer: &Peer| sessions(peer).iter().map(|s| (s.id, s.pinned)).collect::<Vec<_>>();
 
     peer.ok(Call::SetPinned { session: ids[2], pinned: true });
@@ -86,6 +86,36 @@ fn a_pin_is_a_flag_and_moves_no_row() {
     peer.ok(Call::SetPinned { session: ids[1], pinned: false });
     assert_eq!(order(&peer), vec![(ids[0], false), (ids[1], false), (ids[2], true)]);
     // A new session: at the end.
-    let fourth = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]).id;
+    let fourth = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]).id;
     assert_eq!(sessions(&peer).last().map(|s| s.id), Some(fourth));
+}
+
+/// On Windows the folder comes from the shell's integration: PowerShell's
+/// `Set-Location` moves no folder of the process, and `cmd`'s `cd` is read
+/// from its prompt as well (OSC 9;9).
+#[cfg(windows)]
+#[test]
+fn powershell_and_cmd_tell_their_folder() {
+    for shell in [None, Some("cmd.exe")] {
+        let temp = common::temp_dir("molf-t");
+        if let Some(shell) = shell {
+            let config = temp.path().join("config");
+            std::fs::create_dir_all(&config).unwrap();
+            std::fs::write(config.join("daemon.json"), format!(r#"{{ "terminal": {{ "shell": "{shell}" }} }}"#))
+                .unwrap();
+        }
+        let daemon = common::start_in(temp);
+        let peer = connect(&daemon);
+        peer.call(Call::Subscribe);
+        let places = tempfile::tempdir().unwrap();
+        let (first, second) = (folder(places.path(), "first"), folder(places.path(), "second"));
+        // The session's shell: PowerShell by default, `cmd` when set.
+        let session = peer.spawn(&first);
+        let go = match shell {
+            None => format!("Set-Location '{}'", second.display()),
+            Some(_) => format!("cd /d \"{}\"", second.display()),
+        };
+        peer.type_line(&session, &go);
+        assert!(until(|| sessions(&peer)[0].name == "second"), "{shell:?}: {:?}", sessions(&peer)[0]);
+    }
 }

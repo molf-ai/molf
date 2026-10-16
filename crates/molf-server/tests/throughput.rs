@@ -20,7 +20,7 @@ fn a_flood_reaches_the_client() {
     let control = connect(&daemon);
     let lines: u32 = std::env::var("MOLF_FLOOD_LINES").ok().and_then(|n| n.parse().ok()).unwrap_or(2_000_000);
     let script = format!("read go; seq 1 {lines}; echo FLOOD-DONE; sleep 60");
-    let session = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", &script]);
+    let session = control.spawn_program(&common::tmp(), Some(common::sh()), &["-c", &script]);
 
     let (mut framed, _) =
         molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, molf_proto::ClientHello::window("flood"))
@@ -66,6 +66,18 @@ fn a_flood_reaches_the_client() {
     control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 
+#[cfg(windows)]
+fn rusage() -> (Duration, Duration) {
+    use windows_sys::Win32::{Foundation::FILETIME, System::Threading::{GetCurrentProcess, GetProcessTimes}};
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: our own process, four FILETIMEs to fill.
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) };
+    let time = |t: FILETIME| Duration::from_nanos(((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) * 100);
+    (time(user), time(kernel))
+}
+
+#[cfg(unix)]
 fn rusage() -> (Duration, Duration) {
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
     // SAFETY: a plain syscall into a zeroed struct of ours.

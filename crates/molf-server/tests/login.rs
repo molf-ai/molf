@@ -2,6 +2,10 @@
 //! what a terminal leaves behind never reaches a session, what the profile
 //! sets does, and a profile that hangs costs ten seconds, not the daemon.
 
+// The login shell is Unix's (D208). On Windows the environment comes from the
+// registry instead (D266): molf-session's `a_variable_set_in_the_registry_…`.
+#![cfg(unix)]
+
 use std::{
     path::PathBuf,
     process::{Command, Stdio},

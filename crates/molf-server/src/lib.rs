@@ -79,7 +79,10 @@ pub fn run(
     let listener = lifecycle::bind(&dirs, &lock)?;
     // After `bind`: the helper's first act is to connect.
     let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses), timing);
+    #[cfg(unix)]
     stop_on_sigterm(daemon.hub.clone())?;
+    #[cfg(windows)]
+    stop_on_leave_event(daemon.hub.clone())?;
     let hub = daemon.hub.clone();
     tracing::info!(build, run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
     std::thread::Builder::new().name("accept".into()).spawn(move || server::listen(listener, hub))?;
@@ -90,10 +93,26 @@ pub fn run(
     std::process::exit(0)
 }
 
+/// The same orderly stop on Windows, asked through the daemon's leave event
+/// (`molf_platform::windows::LeaveEvent`), named by the pid in the lock's
+/// record: whoever reads the record can ask, whatever its build (D242).
+#[cfg(windows)]
+fn stop_on_leave_event(hub: Arc<hub::Hub>) -> std::io::Result<()> {
+    let event = molf_platform::windows::LeaveEvent::create("daemon")?;
+    std::thread::Builder::new().name("leave".into()).spawn(move || {
+        event.wait();
+        tracing::info!("shutting down: asked to leave");
+        hub.shutdown();
+    })?;
+    Ok(())
+}
+
 /// Where the SIGTERM handler writes its byte: the write end of a pipe a
 /// thread of the daemon reads.
+#[cfg(unix)]
 static TERM_PIPE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
+#[cfg(unix)]
 extern "C" fn on_sigterm(_: libc::c_int) {
     // Only what is async-signal-safe: one `write`.
     let fd = TERM_PIPE.load(Ordering::Relaxed);
@@ -110,6 +129,7 @@ extern "C" fn on_sigterm(_: libc::c_int) {
 /// crash and start the daemon again within a second (PR16). A handler,
 /// not a mask and `sigwait`: a blocked signal stays blocked across `exec`,
 /// in every session the daemon starts.
+#[cfg(unix)]
 fn stop_on_sigterm(hub: Arc<hub::Hub>) -> std::io::Result<()> {
     use std::{io::Read as _, os::fd::FromRawFd as _};
     let mut ends = [0; 2];
@@ -160,7 +180,7 @@ pub fn run_in_process_with(
 ) -> std::io::Result<InProcess> {
     dirs.ensure_runtime()?;
     let _ = std::fs::remove_file(dirs.socket());
-    let listener = std::os::unix::net::UnixListener::bind(dirs.socket())?;
+    let listener = molf_platform::socket::UnixListener::bind(dirs.socket())?;
     let (daemon, leaving) = Daemon::assemble(dirs, None, addresses, timing);
     let hub = daemon.hub.clone();
     let serving = hub.clone();

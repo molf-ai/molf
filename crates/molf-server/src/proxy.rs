@@ -24,10 +24,10 @@
 //! (`login.rs`, D208), not that of `ssh host cmd`, which on most systems
 //! has not read the person's profile (research/remote-ssh §2).
 
+#[cfg(unix)]
+use std::path::Path;
 use std::{
     io::{self, Read, Write},
-    os::unix::net::UnixStream,
-    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -36,7 +36,7 @@ use std::{
 };
 
 use molf_client::daemon::{self, NoDaemon, Wait};
-use molf_platform::Dirs;
+use molf_platform::{Dirs, socket::UnixStream};
 use molf_proto::ProxyStatus;
 
 /// `start` is how long, all told, the daemon's lock may stay free without a
@@ -69,6 +69,7 @@ pub fn run(dirs: &Dirs, replace: bool, build: &str, start: Duration) -> i32 {
             return 1;
         }
     };
+    #[cfg(unix)]
     point_agent_link(dirs);
     say(&ProxyStatus::Ready);
     pipe(socket);
@@ -78,6 +79,40 @@ pub fn run(dirs: &Dirs, replace: bool, build: &str, start: Duration) -> i32 {
 /// Sets `gone` once standard input hangs up. Polled for the hang-up alone,
 /// never read: the window sends nothing before the status line, and
 /// whatever it sends after belongs to the daemon.
+///
+/// On Windows sshd's pipe is peeked: a broken pipe is the hang-up.
+#[cfg(windows)]
+fn watch_input(gone: Arc<AtomicBool>) {
+    use windows_sys::Win32::{
+        Storage::FileSystem::GetFileType,
+        System::{
+            Console::{GetStdHandle, STD_INPUT_HANDLE},
+            Pipes::PeekNamedPipe,
+        },
+    };
+    let _ = std::thread::Builder::new().name("proxy-input".into()).spawn(move || {
+        // SAFETY: the process's own standard input, never closed here.
+        let input = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+        // A pipe only: peeking anything else says nothing about a hang-up.
+        if unsafe { GetFileType(input) } != windows_sys::Win32::Storage::FileSystem::FILE_TYPE_PIPE {
+            return;
+        }
+        loop {
+            let mut waiting = 0u32;
+            // SAFETY: no buffer, only the count of what waits.
+            let ok = unsafe {
+                PeekNamedPipe(input, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut waiting, std::ptr::null_mut())
+            };
+            if ok == 0 {
+                gone.store(true, Ordering::Release);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    });
+}
+
+#[cfg(unix)]
 fn watch_input(gone: Arc<AtomicBool>) {
     let _ = std::thread::Builder::new().name("proxy-input".into()).spawn(move || {
         loop {
@@ -101,7 +136,9 @@ fn watch_input(gone: Arc<AtomicBool>) {
 /// connection, so `git push` in a session works while somebody is connected
 /// with a forwarded agent, rather than with the agent of whoever started the
 /// daemon days ago — gone with their connection (tmux's
-/// `update-environment`).
+/// `update-environment`). On Windows the agent is a named pipe, the same
+/// for every connection.
+#[cfg(unix)]
 fn point_agent_link(dirs: &Dirs) {
     let Some(agent) = std::env::var_os("SSH_AUTH_SOCK").filter(|a| Path::new(a).is_absolute()) else { return };
     let link = dirs.ssh_agent_link();

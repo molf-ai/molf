@@ -20,7 +20,7 @@ fn connect_with(daemon: &Daemon, hello: ClientHello) -> Peer {
 fn session_env(peer: &Peer, dir: &std::path::Path) -> String {
     let out = dir.join(format!("env-{}", rand_suffix()));
     let script = format!("env > '{}'; sleep 30", out.display());
-    let session = peer.spawn_program(dir, Some("/bin/sh"), &["-c", &script]);
+    let session = peer.spawn_program(dir, Some(common::sh()), &["-c", &script]);
     assert!(until(|| out.exists() && std::fs::metadata(&out).is_ok_and(|m| m.len() > 0)));
     std::thread::sleep(std::time::Duration::from_millis(100));
     peer.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
@@ -53,6 +53,9 @@ fn a_new_session_starts_on_the_desktop_this_machines_window_named() {
     assert!(env.contains("DISPLAY=:9\n") && !env.contains("WAYLAND_DISPLAY="), "{env}");
 }
 
+/// The proxy's link is Unix's: on Windows the agent is a named pipe, the
+/// same for every connection.
+#[cfg(unix)]
 #[test]
 fn the_desk_agent_and_runtime_dir_reach_a_session_and_the_proxy_link_stands_in_for_a_missing_agent() {
     let daemon = start();

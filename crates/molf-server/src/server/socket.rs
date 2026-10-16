@@ -2,7 +2,9 @@
 //! before its handshake; and the WebSocket handshake every connection makes,
 //! here or after TLS (`net::accept`).
 
-use std::{os::unix::net::UnixListener, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
+
+use molf_platform::socket::UnixListener;
 
 use molf_proto::{Encoding, Framed, ProtocolError, Transport};
 

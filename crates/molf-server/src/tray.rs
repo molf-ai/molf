@@ -50,8 +50,7 @@ impl Tray {
             },
             (false, Some(pid)) => {
                 *running = None;
-                // SAFETY: the pid is ours and not yet reaped (see `running`).
-                unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+                leave(pid);
             }
             _ => {}
         }
@@ -59,17 +58,11 @@ impl Tray {
 
     /// Waits for the helper without reaping it, forgets its pid, and only then
     /// reaps: between the two the pid still names our zombie, so `want` can
-    /// never signal a stranger.
+    /// never signal a stranger. On Windows the `Child`'s handle is what
+    /// keeps the number its own.
     fn reap(&self, mut child: Child) {
         let pid = child.id();
-        loop {
-            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-            // SAFETY: a plain syscall on our own child.
-            let rc = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
-            if rc == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                break;
-            }
-        }
+        wait_without_reaping(&child);
         let expected = {
             let mut running = self.running.lock().unwrap();
             let ours = *running == Some(pid);
@@ -89,6 +82,46 @@ impl Tray {
     }
 }
 
+/// SIGTERM: the helper takes its icon away and leaves.
+#[cfg(unix)]
+fn leave(pid: u32) {
+    // SAFETY: the pid is ours and not yet reaped (see `running`).
+    unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+}
+
+/// Its leave event on Windows; without one, ended outright — its icon then
+/// stays until the pointer passes over it.
+#[cfg(windows)]
+fn leave(pid: u32) {
+    match molf_platform::windows::LeaveEvent::set("tray", pid) {
+        Ok(true) => {}
+        _ => {
+            let _ = molf_platform::windows::terminate(pid);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn wait_without_reaping(child: &Child) {
+    let pid = child.id();
+    loop {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: a plain syscall on our own child.
+        let rc = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
+        if rc == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            break;
+        }
+    }
+}
+
+#[cfg(windows)]
+fn wait_without_reaping(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+    // SAFETY: the child's own handle, open while `child` lives.
+    unsafe { WaitForSingleObject(child.as_raw_handle(), INFINITE) };
+}
+
 #[cfg(test)]
 mod tests {
     use std::{process::Command, time::Duration};
@@ -96,7 +129,26 @@ mod tests {
     use super::*;
 
     fn sleeper() -> StartTray {
-        Box::new(|| Command::new("sleep").arg("30").spawn())
+        #[cfg(unix)]
+        return Box::new(|| Command::new("sleep").arg("30").spawn());
+        #[cfg(windows)]
+        Box::new(|| Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn())
+    }
+
+    fn alive(pid: u32) -> bool {
+        #[cfg(unix)]
+        return unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+        #[cfg(windows)]
+        molf_platform::windows::process_alive(pid)
+    }
+
+    fn kill(pid: u32) {
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL)
+        };
+        #[cfg(windows)]
+        molf_platform::windows::terminate(pid).unwrap();
     }
 
     fn pid(tray: &Tray) -> Option<u32> {
@@ -121,7 +173,7 @@ mod tests {
         tray.want(false);
         assert_eq!(pid(&tray), None);
         // Reaped by its thread: no zombie keeps the number.
-        wait_until(|| unsafe { libc::kill(first as libc::pid_t, 0) } == -1);
+        wait_until(|| !alive(first));
     }
 
     #[test]
@@ -129,7 +181,7 @@ mod tests {
         let tray = Tray::new(Some(sleeper()));
         tray.want(true);
         let first = pid(&tray).unwrap();
-        unsafe { libc::kill(first as libc::pid_t, libc::SIGKILL) };
+        kill(first);
         wait_until(|| pid(&tray).is_none());
         tray.want(true);
         assert!(pid(&tray).is_some_and(|second| second != first));

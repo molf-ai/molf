@@ -10,7 +10,7 @@ use molf_proto::*;
 /// Voice is off until `daemon.json` says otherwise (V8, D142), and off it
 /// answers `Disabled` before a key is looked for.
 fn with_voice() -> Daemon {
-    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let temp = common::temp_dir("molf-t");
     let config = temp.path().join("config");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(config.join("daemon.json"), r#"{ "voice": { "enabled": true } }"#).unwrap();

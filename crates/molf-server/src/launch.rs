@@ -9,7 +9,6 @@
 //! not other people's environment.
 
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -43,6 +42,12 @@ const ZSHENV: &str = include_str!("../shell/zshenv");
 const ZSH: &str = include_str!("../shell/molf.zsh");
 const BASHRC: &str = include_str!("../shell/bashrc");
 const FISH: &str = include_str!("../shell/molf.fish");
+const POWERSHELL: &str = include_str!("../shell/molf.ps1");
+
+/// `cmd.exe`'s integration is its prompt (`PROMPT`, the recipe Windows
+/// Terminal gives): `$e` an escape, `$P` the folder. The folder and the
+/// prompt's start are told; an exit code `cmd` does not give.
+const CMD_PROMPT: &str = "$e]9;9;$P$e\\$e]133;A$e\\";
 
 pub struct Launcher {
     shell_dir: PathBuf,
@@ -103,9 +108,17 @@ impl Launcher {
             ("MOLF_SOCKET".to_string(), self.hooks_socket.to_string_lossy().into_owned()),
         ];
         // Without the shims first on the PATH an agent is an ordinary
-        // program: no hooks, no state, no names (`agents.track`).
-        let path = std::env::var("PATH").unwrap_or_default();
-        let path = if config.agents.track { format!("{}:{path}", self.shim_dir.display()) } else { path };
+        // program: no hooks, no state, no names (`agents.track`). The PATH
+        // is the session's own: on Windows the registry's of this moment
+        // (D266), elsewhere the daemon's.
+        let path = session_path();
+        let path = if config.agents.track {
+            std::env::join_paths(std::iter::once(self.shim_dir.clone()).chain(std::env::split_paths(&path)))
+                .map(|joined| joined.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| path.to_string_lossy().into_owned())
+        } else {
+            path.to_string_lossy().into_owned()
+        };
         env.push(("PATH".to_string(), path));
         // The desktop of the window that spoke last; one it did not name is
         // taken out, or a session would be told of the window before it.
@@ -137,7 +150,13 @@ impl Launcher {
     }
 
     fn integrate(&self, launch: &mut Launch, env: &mut Vec<(String, String)>) {
-        let shell = Path::new(&launch.program).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        // By the name without its extension, and on Windows without regard
+        // to case: `pwsh.exe`, `bash.exe`.
+        let shell = Path::new(&launch.program)
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         let dir = self.shell_dir.to_string_lossy().into_owned();
         match shell.as_str() {
             "zsh" => {
@@ -147,8 +166,11 @@ impl Launcher {
                 env.push(("ZDOTDIR".into(), format!("{dir}/zsh")));
                 env.push(("MOLF_SHELL_DIR".into(), dir));
             }
+            // Git Bash too: its `$PWD` (`/c/Users/…`) reads back as a
+            // Windows folder (molf-session, `pwd`).
             "bash" => {
-                launch.args = vec!["--rcfile".into(), format!("{dir}/bashrc"), "-i".into()];
+                let rc = self.shell_dir.join("bashrc").to_string_lossy().into_owned();
+                launch.args = vec!["--rcfile".into(), rc, "-i".into()];
                 env.push(("MOLF_SHELL_DIR".into(), dir));
             }
             "fish" => {
@@ -161,10 +183,35 @@ impl Launcher {
                 env.push(("XDG_DATA_DIRS".into(), format!("{dir}/fish-data:{rest}")));
                 env.push(("MOLF_SHELL_DIR".into(), dir));
             }
+            // As VS Code does it: the script's text as the command, after the
+            // profile. Not `-EncodedCommand`, which antivirus programs block.
+            "pwsh" | "powershell" if launch.args.is_empty() => {
+                launch.args = vec!["-NoExit".into(), "-Command".into(), POWERSHELL.into()];
+            }
+            // Before the person's own prompt, if the registry has one.
+            "cmd" => {
+                let own = molf_session::base_environment()
+                    .into_iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("PROMPT"))
+                    .and_then(|(_, value)| value.into_string().ok())
+                    .unwrap_or_else(|| "$P$G".into());
+                env.push(("PROMPT".into(), format!("{CMD_PROMPT}{own}")));
+            }
             // Any other shell runs clean; its folder comes from polling.
             _ => {}
         }
     }
+}
+
+/// The `PATH` a session starts from: that of its base environment
+/// (`molf_session::base_environment`) — on Windows the registry's of this
+/// moment (D266), elsewhere the daemon's.
+fn session_path() -> std::ffi::OsString {
+    molf_session::base_environment()
+        .into_iter()
+        .find(|(name, _)| if cfg!(windows) { name.eq_ignore_ascii_case("PATH") } else { name == "PATH" })
+        .map(|(_, value)| value)
+        .unwrap_or_default()
 }
 
 fn write_scripts(dir: &Path) -> std::io::Result<()> {
@@ -182,7 +229,8 @@ fn write_scripts(dir: &Path) -> std::io::Result<()> {
         // Rewritten only when it differs: a running shell may be reading it.
         if std::fs::read_to_string(&path).ok().as_deref() != Some(content) {
             std::fs::write(&path, content)?;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+            #[cfg(unix)]
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
         }
     }
     Ok(())

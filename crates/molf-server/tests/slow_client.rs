@@ -3,16 +3,13 @@ mod common;
 use common::*;
 use molf_client::ScreenReplica;
 use molf_proto::*;
-use std::{
-    os::fd::AsRawFd,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 #[test]
 fn a_client_that_stops_reading_does_not_block_other_clients() {
     let daemon = start();
     let control = connect(&daemon);
-    let session = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = control.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     // Large replies fill the kernel socket buffer without depending on a PTY
     // producer's scheduling or the screen pump's coalescing cadence.
     let large_name = "x".repeat(128 * 1024);
@@ -27,9 +24,9 @@ fn a_client_that_stops_reading_does_not_block_other_clients() {
             slow.send(&ClientMessage::Request(Request { id, call: Call::ListSessions })).unwrap();
         }
         let deadline = Instant::now() + Duration::from_secs(3);
-        let mut buffered: libc::c_int = 0;
+        let mut buffered;
         loop {
-            assert_eq!(unsafe { libc::ioctl(slow.get_mut().as_raw_fd(), libc::FIONREAD, &mut buffered) }, 0);
+            buffered = common::buffered(slow.get_mut());
             if buffered > 0 {
                 break;
             }
@@ -37,16 +34,16 @@ fn a_client_that_stops_reading_does_not_block_other_clients() {
             std::thread::sleep(Duration::from_millis(10));
         }
         std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(unsafe { libc::ioctl(slow.get_mut().as_raw_fd(), libc::FIONREAD, &mut buffered) }, 0);
+        buffered = common::buffered(slow.get_mut());
         assert!(
-            buffered > 0 && (buffered as usize) < 16 * large_name.len(),
+            buffered > 0 && buffered < 16 * large_name.len(),
             "all replies unexpectedly fit in the socket: {buffered}"
         );
         let started = Instant::now();
         let response = control.client.call_blocking(Call::ListSessions, Duration::from_secs(2));
         assert!(matches!(response, CallResult::Sessions { .. }), "other client stalled: {response:?}");
         assert!(started.elapsed() < Duration::from_secs(2));
-        let other = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+        let other = control.spawn_program(&common::tmp(), Some(common::sh()), &[]);
         control.ok(Call::Kill { session: other.id, incarnation: other.incarnation, if_idle: false });
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut replies = Vec::new();
@@ -85,7 +82,7 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
     let daemon = start();
     for encoding in [Encoding::Json, Encoding::MessagePack] {
         let fast = connect(&daemon);
-        let session = fast.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+        let session = fast.spawn_program(&common::tmp(), Some(common::sh()), &[]);
         let mut fast_screen = fast.attach(session.id);
         fast.ok(Call::Rename { session: session.id, name: Some("x".repeat(128 * 1024)) });
         let (mut slow, _) =
@@ -123,11 +120,11 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
             slow.send(&ClientMessage::Request(Request { id, call: Call::ListSessions })).unwrap();
         }
         std::thread::sleep(Duration::from_millis(100));
-        let mut buffered: libc::c_int = 0;
-        assert_eq!(unsafe { libc::ioctl(slow.get_mut().as_raw_fd(), libc::FIONREAD, &mut buffered) }, 0);
+        let buffered = common::buffered(slow.get_mut());
         assert!(buffered > 0 && buffered < 16 * 128 * 1024);
         fast.type_line(&session, "seq 1 20000; printf '\nSCREEN_%s\n' FINAL; sleep 60");
         assert!(fast.wait_for_text(session.id, &mut fast_screen, "SCREEN_FINAL"), "fast observer stalled");
+        fast.settle(session.id, &mut fast_screen);
         let expected = fast_screen.screen.rows.clone();
         let deadline = Instant::now() + WAIT;
         let mut replies = Vec::new();

@@ -21,6 +21,10 @@
 //! real CLI does send one and the hook has to swallow it. `SubagentStop` and
 //! `PreCompact` stand for events molf does not subscribe to.
 
+// The `/bin/sh` shim and fake CLIs; Windows has its own pipeline test in
+// `end_to_end_windows.rs`.
+#![cfg(unix)]
+
 use std::{
     ffi::OsString,
     io::{Read, Write},

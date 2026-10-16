@@ -37,7 +37,9 @@ impl ListenSpec {
         let Some((name, port)) = text.rsplit_once(':') else {
             return Err("expected <interface>:<port> or <ip>:<port>".into());
         };
-        if name.is_empty() || name == "*" || name.contains(['/', ' ']) {
+        // A space is allowed: Windows names its interfaces "Ethernet 2",
+        // "Loopback Pseudo-Interface 1".
+        if name.is_empty() || name == "*" || name.contains('/') {
             return Err("expected <interface>:<port> or <ip>:<port>".into());
         }
         let port: u16 = port.parse().map_err(|_| format!("{port:?} is not a port"))?;
@@ -77,9 +79,110 @@ pub trait AddressSource: Send + Sync {
 pub struct SystemAddresses;
 
 /// What the kernel calls the loopback interface: `lo` on Linux, `lo0` on
-/// the BSDs and macOS. Tests listen on it; nothing else names it.
-pub const LOOPBACK: &str = if cfg!(target_os = "macos") { "lo0" } else { "lo" };
+/// the BSDs and macOS, its friendly name on Windows. Tests listen on it;
+/// nothing else names it.
+pub const LOOPBACK: &str = if cfg!(target_os = "macos") {
+    "lo0"
+} else if cfg!(windows) {
+    "Loopback Pseudo-Interface 1"
+} else {
+    "lo"
+};
 
+/// `GetAdaptersAddresses` on Windows, by each adapter's friendly name —
+/// "Ethernet", "Wi-Fi", "Tailscale": the name a person sees in Settings.
+#[cfg(windows)]
+impl AddressSource for SystemAddresses {
+    fn addresses(&self, interface: &str) -> Vec<IpAddr> {
+        adapters().into_iter().find(|(name, _)| name == interface).map(|(_, ips)| ips).unwrap_or_default()
+    }
+
+    fn interfaces(&self) -> Vec<(String, Vec<IpAddr>)> {
+        adapters()
+            .into_iter()
+            .map(|(name, ips)| {
+                let ips = ips
+                    .into_iter()
+                    .filter(|ip| {
+                        !ip.is_loopback() && !matches!(ip, IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfe80)
+                    })
+                    .collect::<Vec<_>>();
+                (name, ips)
+            })
+            .filter(|(_, ips)| !ips.is_empty())
+            .collect()
+    }
+}
+
+/// Every adapter that is up, with its unicast addresses.
+#[cfg(windows)]
+fn adapters() -> Vec<(String, Vec<IpAddr>)> {
+    use windows_sys::Win32::{
+        Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS},
+        NetworkManagement::{
+            IpHelper::{GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH},
+            Ndis::IfOperStatusUp,
+        },
+        Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6},
+    };
+    let mut size = 16 * 1024u32;
+    let mut buffer: Vec<u64> = Vec::new();
+    for _ in 0..4 {
+        buffer = vec![0u64; (size as usize).div_ceil(8)];
+        // SAFETY: a buffer of `size` bytes, 8-aligned as the structures want.
+        let rc = unsafe {
+            GetAdaptersAddresses(
+                u32::from(AF_UNSPEC),
+                GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST,
+                std::ptr::null(),
+                buffer.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        if rc == ERROR_SUCCESS {
+            break;
+        }
+        if rc != ERROR_BUFFER_OVERFLOW {
+            return Vec::new();
+        }
+    }
+    let mut out = Vec::new();
+    let mut adapter = buffer.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+    // SAFETY: a linked list the call wrote into `buffer`, which outlives it.
+    unsafe {
+        while !adapter.is_null() {
+            let a = &*adapter;
+            if a.OperStatus == IfOperStatusUp {
+                let len = (0..).take_while(|&i| *a.FriendlyName.add(i) != 0).count();
+                let name = String::from_utf16_lossy(std::slice::from_raw_parts(a.FriendlyName, len));
+                let mut ips = Vec::new();
+                let mut unicast = a.FirstUnicastAddress;
+                while !unicast.is_null() {
+                    let sockaddr = (*unicast).Address.lpSockaddr;
+                    if !sockaddr.is_null() {
+                        match (*sockaddr).sa_family {
+                            family if family == AF_INET => {
+                                let v4 = &*(sockaddr as *const SOCKADDR_IN);
+                                ips.push(IpAddr::V4(std::net::Ipv4Addr::from(u32::from_be(v4.sin_addr.S_un.S_addr))));
+                            }
+                            family if family == AF_INET6 => {
+                                let v6 = &*(sockaddr as *const SOCKADDR_IN6);
+                                ips.push(IpAddr::V6(std::net::Ipv6Addr::from(v6.sin6_addr.u.Byte)));
+                            }
+                            _ => {}
+                        }
+                    }
+                    unicast = (*unicast).Next;
+                }
+                out.push((name, ips));
+            }
+            adapter = a.Next;
+        }
+    }
+    out
+}
+
+#[cfg(unix)]
 impl AddressSource for SystemAddresses {
     fn addresses(&self, interface: &str) -> Vec<IpAddr> {
         let Ok(addrs) = nix::ifaddrs::getifaddrs() else { return Vec::new() };
@@ -144,7 +247,6 @@ impl Listener {
         let closing = Arc::new(AtomicBool::new(false));
         let (closing_flag, wake) = (closing.clone(), waker.clone());
         let thread = std::thread::Builder::new().name(format!("listen {local}")).spawn(move || {
-            use std::os::fd::AsRawFd;
             loop {
                 if closing_flag.load(Ordering::Acquire) {
                     return;
@@ -171,7 +273,7 @@ impl Listener {
                         }
                     }
                 }
-                match reader.wait(listener.as_raw_fd(), &wake, None) {
+                match reader.wait(molf_platform::socket::raw(&listener), &wake, None) {
                     Ok(Ready::Socket | Ready::Woken | Ready::Timeout) => {}
                     Err(error) => {
                         tracing::warn!(%local, "listener wait failed: {error}");
@@ -209,6 +311,11 @@ mod tests {
         for wildcard in ["0.0.0.0:7337", "[::]:7337", "*:7337"] {
             assert!(ListenSpec::parse(wildcard).is_err(), "{wildcard} was accepted");
         }
+        assert_eq!(
+            ListenSpec::parse("Ethernet 2:7337"),
+            Ok(ListenSpec::Interface { name: "Ethernet 2".into(), port: 7337 }),
+            "Windows' names have spaces"
+        );
         assert!(ListenSpec::parse("wlan0").is_err());
         assert!(ListenSpec::parse("wlan0:port").is_err());
     }
@@ -233,3 +340,4 @@ mod tests {
         assert!(addrs.contains(&IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)), "{addrs:?}");
     }
 }
+

@@ -104,7 +104,10 @@ Windows и линкует статическую библиотеку по по�
 - Пути — через `SHGetKnownFolderPath`, не переменными окружения (D207):
   настройки — `%APPDATA%\molf`; состояние, журнал, сокеты, замок, шимы —
   `%LOCALAPPDATA%\molf`. `windows.json` не в Roaming: он про мониторы этой
-  машины. Проверки uid и 0700 — ACL профиля.
+  машины. Проверки uid и 0700 — ACL профиля. Туда же — всё, что демон
+  пишет для сессий: `claude-hooks.json`, `molf-hook.exe`, `bashrc` для Git
+  Bash; не в `%TEMP%`, его чистят «Контроль памяти» и «Очистка диска»
+  ([temp-cleanup.md](temp-cleanup.md) — так файлы уже пропадают на macOS).
 
 **Проверка:** `cargo xwin check` чистый на Linux; в VM собирается весь
 workspace, тесты крейтов без pty и демона (`molf-layout`, `molf-core`,

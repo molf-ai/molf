@@ -4344,6 +4344,7 @@ dependencies = [
  "objc2-core-graphics",
  "serde",
  "serde_json",
+ "windows-sys 0.61.2",
  "xa11y",
  "zbus",
 ]
@@ -4646,6 +4647,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "dispatch2",
+ "embed-resource",
  "fluent-langneg",
  "fluent-syntax",
  "futures",
@@ -4676,6 +4678,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "unic-langid",
+ "windows-sys 0.61.2",
  "zbus",
 ]
 
@@ -4704,6 +4707,13 @@ dependencies = [
  "tempfile",
  "tracing",
  "tungstenite",
+]
+
+[[package]]
+name = "molf-com"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

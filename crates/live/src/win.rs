@@ -266,7 +266,9 @@ impl App {
     /// directories in their command line.
     pub fn daemons(&self) -> Vec<u32> {
         procs::with_cmdline(|name, line| {
-            name.eq_ignore_ascii_case("molf-server.exe") && line.contains(" daemon") && procs::mentions(line, &self.root)
+            name.eq_ignore_ascii_case("molf-server.exe")
+                && line.contains(" daemon")
+                && procs::mentions(line, &self.root)
         })
     }
 
@@ -434,7 +436,11 @@ impl App {
                 .any(|text| text.lines().any(|l| l.trim() == line))
                 .then_some(())
         });
-        assert!(found.is_some(), "the line {line:?} never showed in a terminal's accessible text. The tree:\n{}", self.dump());
+        assert!(
+            found.is_some(),
+            "the line {line:?} never showed in a terminal's accessible text. The tree:\n{}",
+            self.dump()
+        );
     }
 
     /// Types into the window with the keyboard, as a hand does: the
@@ -652,8 +658,8 @@ pub mod windows {
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM},
         UI::WindowsAndMessaging::{
-            EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextW,
-            GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
+            EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
+            IsWindowVisible, WS_EX_TOOLWINDOW,
         },
     };
 
@@ -680,11 +686,7 @@ pub mod windows {
                 GetWindowThreadProcessId(hwnd, &mut owner);
                 let mut title = [0u16; 256];
                 let len = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32).max(0) as usize;
-                found.push(OnScreen {
-                    owner,
-                    hwnd: hwnd as isize,
-                    title: String::from_utf16_lossy(&title[..len]),
-                });
+                found.push(OnScreen { owner, hwnd: hwnd as isize, title: String::from_utf16_lossy(&title[..len]) });
             }
             1
         }

@@ -340,4 +340,3 @@ mod tests {
         assert!(addrs.contains(&IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)), "{addrs:?}");
     }
 }
-

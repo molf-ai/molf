@@ -5,9 +5,8 @@
 use std::time::Duration;
 
 use live::{
-    SOON, STARTUP, holds, nonce,
+    SOON, STARTUP, holds, nonce, wait_until,
     win::{App, Options, procs},
-    wait_until,
 };
 use molf_proto::{SessionId, SessionInfo};
 
@@ -60,9 +59,8 @@ fn smoke() {
     let info = app.observer().session(front).unwrap();
     app.command("mode con");
     app.wait_screen(front, "mode con with the window's size", |screen| {
-        let value = |label: &str| {
-            screen.lines().rev().find_map(|l| l.trim().strip_prefix(label).map(|v| v.trim().to_string()))
-        };
+        let value =
+            |label: &str| screen.lines().rev().find_map(|l| l.trim().strip_prefix(label).map(|v| v.trim().to_string()));
         value("Lines:") == Some(info.rows.to_string()) && value("Columns:") == Some(info.cols.to_string())
     });
 
@@ -129,7 +127,10 @@ fn restore() {
     app.wait_output(&mark, SOON);
     let daemon = app.daemons()[0];
     let sleeper = wait_until("the ping under the daemon", SOON, || {
-        procs::descendants(daemon).into_iter().find(|(_, line)| line.to_lowercase().starts_with("ping ")).map(|(pid, _)| pid)
+        procs::descendants(daemon)
+            .into_iter()
+            .find(|(_, line)| line.to_lowercase().starts_with("ping "))
+            .map(|(pid, _)| pid)
     });
     let before = app.sessions().unwrap();
     let layout = app.wait_layout("two windows with bounds", |l| {
@@ -158,9 +159,7 @@ fn restore() {
     assert_ne!(app.daemons(), vec![daemon], "a new daemon");
     assert_ne!(app.observer().run(), run, "a new run");
     // The pseudoconsole went with the daemon, and the hang-up with it (D275).
-    wait_until("the ping gone with the old daemon", Duration::from_secs(15), || {
-        (!procs::alive(sleeper)).then_some(())
-    });
+    wait_until("the ping gone with the old daemon", Duration::from_secs(15), || (!procs::alive(sleeper)).then_some(()));
 }
 
 /// The tray's process lives exactly as long as the daemon (TR2) and is a
@@ -228,9 +227,8 @@ fn agent() {
     });
     open(&gates, 2);
     wait_until("the agent done, and seen in the front tab", SOON, || {
-        with_agent(&app, session).filter(|s| {
-            state(s) == Some(molf_proto::AgentState::Done) && s.agent.as_ref().is_some_and(|a| a.seen)
-        })
+        with_agent(&app, session)
+            .filter(|s| state(s) == Some(molf_proto::AgentState::Done) && s.agent.as_ref().is_some_and(|a| a.seen))
     });
 
     open(&gates, 3);

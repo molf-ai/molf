@@ -23,19 +23,21 @@ use std::{
 
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
-    Graphics::Gdi::{BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject},
+    Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject,
+    },
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Shell::{
-            NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
-            NIN_KEYSELECT, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+            NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT,
+            NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
         },
         WindowsAndMessaging::{
             AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-            DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, HICON,
-            ICONINFO, MF_DISABLED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
-            RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-            TrackPopupMenu, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WNDCLASSW, WS_OVERLAPPED,
+            DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, HICON, ICONINFO,
+            MF_DISABLED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+            RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+            TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WNDCLASSW, WS_OVERLAPPED,
         },
     },
 };
@@ -53,6 +55,9 @@ const CLOSE: u32 = WM_APP + 3;
 const ICON_ID: u32 = 1;
 const OPEN_WINDOW: usize = 1;
 const STOP_DAEMON: usize = 2;
+/// The icon chosen with the keyboard: `shellapi.h` spells it so, and
+/// windows-sys has the two halves only.
+const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 /// What the window procedure needs, on the thread that owns the window.
 struct State {
@@ -113,9 +118,8 @@ pub fn run(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
     add(hwnd);
 
     let window = hwnd as usize;
-    let followed = std::thread::Builder::new()
-        .name("tray-list".into())
-        .spawn(move || follow(messages, Box::new(Handle(window))));
+    let followed =
+        std::thread::Builder::new().name("tray-list".into()).spawn(move || follow(messages, Box::new(Handle(window))));
     if let Err(error) = followed {
         tracing::warn!("tray: list thread not started: {error}");
         return 1;
@@ -371,8 +375,7 @@ fn scaled(size: usize, marked: bool) -> Vec<u8> {
             } else {
                 [0, 0, 0, 0]
             };
-            let pixel =
-                if marked { dot(size as f32, x as f32 + 0.5, y as f32 + 0.5).unwrap_or(pixel) } else { pixel };
+            let pixel = if marked { dot(size as f32, x as f32 + 0.5, y as f32 + 0.5).unwrap_or(pixel) } else { pixel };
             out[(y * size + x) * 4..][..4].copy_from_slice(&pixel);
         }
     }

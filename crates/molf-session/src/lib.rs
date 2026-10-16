@@ -391,7 +391,8 @@ impl Session {
         let event = KeyEvent { key: &key.key, mods: key.mods, text: key.text.as_deref(), action: key.action };
         let follow = key.action != KeyAction::Release;
         #[cfg(windows)]
-        return self.send(follow, |term| pty::keys::for_conpty(&key.key, key.mods, key.action, term.encode_key(&event)));
+        return self
+            .send(follow, |term| pty::keys::for_conpty(&key.key, key.mods, key.action, term.encode_key(&event)));
         #[cfg(not(windows))]
         self.send(follow, |term| term.encode_key(&event))
     }

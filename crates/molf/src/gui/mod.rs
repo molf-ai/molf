@@ -39,7 +39,9 @@ use crate::i18n;
 /// delivery. Without it the toast carries a blank square.
 #[cfg(windows)]
 fn toast_icon(identifier: &str) {
-    use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, REG_SZ, RegCloseKey, RegCreateKeyW, RegSetValueExW};
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, REG_SZ, RegCloseKey, RegCreateKeyW, RegSetValueExW,
+    };
     let Some(icon) = std::env::current_exe().ok().map(|exe| exe.with_file_name("molf.png")).filter(|png| png.is_file())
     else {
         return;
@@ -51,14 +53,7 @@ fn toast_icon(identifier: &str) {
     // SAFETY: a key of the current user's, written and closed here.
     unsafe {
         if RegCreateKeyW(HKEY_CURRENT_USER, key_name.as_ptr(), &mut key) == 0 {
-            RegSetValueExW(
-                key,
-                wide("IconUri").as_ptr(),
-                0,
-                REG_SZ,
-                value.as_ptr().cast(),
-                (value.len() * 2) as u32,
-            );
+            RegSetValueExW(key, wide("IconUri").as_ptr(), 0, REG_SZ, value.as_ptr().cast(), (value.len() * 2) as u32);
             RegCloseKey(key);
         }
     }

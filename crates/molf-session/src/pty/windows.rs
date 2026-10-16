@@ -59,11 +59,11 @@ use windows_sys::{
             LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW},
             Pipes::CreatePipe,
             Threading::{
-                CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, ResumeThread, DeleteProcThreadAttributeList,
+                CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
                 EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
                 InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
-                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-                UpdateProcThreadAttribute, WaitForSingleObject,
+                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
+                STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
             },
         },
     },
@@ -295,7 +295,10 @@ impl Terminal {
     pub(crate) fn foreground(&self) -> Option<Foreground> {
         let all = process::snapshot();
         let kids = |pid: u32| {
-            process::children(&all, pid).into_iter().filter(|entry| !process::is_console_host(&entry.name)).collect::<Vec<_>>()
+            process::children(&all, pid)
+                .into_iter()
+                .filter(|entry| !process::is_console_host(&entry.name))
+                .collect::<Vec<_>>()
         };
         // The shell itself: through a launcher of Git for Windows to the
         // `bash.exe` it starts, which is the session's program in all but

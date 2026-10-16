@@ -18,6 +18,7 @@
 //! sessions does again when it starts, so that what a person installs while
 //! the daemon runs is found.
 
+use std::{collections::BTreeMap, ffi::OsString, path::Path, time::Duration};
 #[cfg(unix)]
 use std::{
     io,
@@ -25,7 +26,6 @@ use std::{
     process::{Command, Stdio},
     time::Instant,
 };
-use std::{collections::BTreeMap, ffi::OsString, path::Path, time::Duration};
 
 /// The person's environment as the registry has it now (D266).
 #[cfg(windows)]

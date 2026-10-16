@@ -24,7 +24,9 @@ fn main() -> ExitCode {
     match args.split_first() {
         Some((task, rest)) if task == "live" => live(rest),
         Some((task, rest)) if task == "mobile-live" => mobile::run(rest),
-        Some((task, rest)) if matches!(task.as_str(), "windows-image" | "windows-live" | "windows-package" | "windows") => {
+        Some((task, rest))
+            if matches!(task.as_str(), "windows-image" | "windows-live" | "windows-package" | "windows") =>
+        {
             windows::run(task, rest)
         }
         _ => {

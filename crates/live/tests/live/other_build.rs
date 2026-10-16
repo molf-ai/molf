@@ -17,13 +17,13 @@ use live::{
 
 /// The daemon written down as another build's, as an update leaves it:
 /// its record in the lock names another build (D242). Its pid, returned.
-fn pretend_other_build(app: &App) -> i32 {
+fn pretend_other_build(app: &App) -> u32 {
     let Daemon::Running { pid, .. } = running::daemon(&app.dirs) else { panic!("no daemon to pretend with") };
-    std::fs::write(app.dirs.lock(), running::record(pid as u32, "a1b2c3d")).unwrap();
+    std::fs::write(app.dirs.lock(), running::record(pid, "a1b2c3d")).unwrap();
     pid
 }
 
-fn wait_for_this_build(app: &App, old: i32) {
+fn wait_for_this_build(app: &App, old: u32) {
     wait_until("a daemon of this build", STARTUP, || match running::daemon(&app.dirs) {
         Daemon::Running { pid, build } => (pid != old && build != "a1b2c3d").then_some(()),
         _ => None,

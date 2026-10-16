@@ -286,7 +286,9 @@ fn stand(ssh: &Ssh, _out: &Path) -> Result<(), String> {
 /// Layers 1 and 2 (TS1, TS2) over ssh: every test of the workspace but the
 /// live ones. Session 0 is enough — nothing here shows a window.
 fn layer1(ssh: &Ssh, _out: &Path) -> Result<(), String> {
-    ssh.check(&in_tree("cargo test --locked --workspace --exclude live"))
+    // xtask is the host's: it drives QEMU and the emulator, and has no
+    // business building for Windows.
+    ssh.check(&in_tree("cargo test --locked --workspace --exclude live --exclude xtask"))
 }
 
 /// Layer 3 (slice 3): the application and the test binary built over ssh,

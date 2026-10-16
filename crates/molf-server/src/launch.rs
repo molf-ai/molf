@@ -152,11 +152,8 @@ impl Launcher {
     fn integrate(&self, launch: &mut Launch, env: &mut Vec<(String, String)>) {
         // By the name without its extension, and on Windows without regard
         // to case: `pwsh.exe`, `bash.exe`.
-        let shell = Path::new(&launch.program)
-            .file_stem()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+        let shell =
+            Path::new(&launch.program).file_stem().and_then(|n| n.to_str()).unwrap_or_default().to_ascii_lowercase();
         let dir = self.shell_dir.to_string_lossy().into_owned();
         match shell.as_str() {
             "zsh" => {

@@ -57,8 +57,7 @@ fn the_order_is_creation() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::Subscribe);
-    let ids: Vec<SessionId> =
-        (0..3).map(|_| peer.spawn_program(&common::tmp(), Some(common::sh()), &[]).id).collect();
+    let ids: Vec<SessionId> = (0..3).map(|_| peer.spawn_program(&common::tmp(), Some(common::sh()), &[]).id).collect();
     assert_eq!(sessions(&peer).iter().map(|s| s.id).collect::<Vec<_>>(), ids);
     assert_eq!(peer.error(Call::SetPinned { session: SessionId(7), pinned: true }).code, ErrorCode::NoSuchSession);
 }
@@ -71,8 +70,7 @@ fn a_pin_is_a_flag_and_moves_no_row() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::Subscribe);
-    let ids: Vec<SessionId> =
-        (0..3).map(|_| peer.spawn_program(&common::tmp(), Some(common::sh()), &[]).id).collect();
+    let ids: Vec<SessionId> = (0..3).map(|_| peer.spawn_program(&common::tmp(), Some(common::sh()), &[]).id).collect();
     let order = |peer: &Peer| sessions(peer).iter().map(|s| (s.id, s.pinned)).collect::<Vec<_>>();
 
     peer.ok(Call::SetPinned { session: ids[2], pinned: true });

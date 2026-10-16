@@ -2,8 +2,8 @@
 mod common;
 use common::*;
 use molf_client::{ScreenReplica, grid, search};
-use molf_proto::*;
 use molf_platform::socket::UnixStream;
+use molf_proto::*;
 use std::time::{Duration, Instant};
 
 type Raw = Framed<UnixStream>;
@@ -160,7 +160,8 @@ fn the_next_screen_waits_for_the_ack_of_the_last_and_is_the_newest() {
     // on Windows a process of Git's MSYS costs 30 to 90 ms (measured on the
     // stand), so the ticks of half a second would be too few to tell the
     // newest screen from the next one.
-    let script = "i=0; while :; do i=$((i+1)); printf 'tick-%d\\n' $i; j=0; while [ $j -lt 2000 ]; do j=$((j+1)); done; done";
+    let script =
+        "i=0; while :; do i=$((i+1)); printf 'tick-%d\\n' $i; j=0; while [ $j -lt 2000 ]; do j=$((j+1)); done; done";
     let session = control.spawn_program(&common::tmp(), Some(common::sh()), &["-c", script]);
 
     let mut framed = raw(&daemon);
@@ -207,11 +208,7 @@ fn the_next_screen_waits_for_the_ack_of_the_last_and_is_the_newest() {
 fn the_window_and_the_engine_find_the_same_matches() {
     let daemon = start();
     let control = connect(&daemon);
-    let session = control.spawn_program(
-        &common::tmp(),
-        Some(common::sh()),
-        &["-c", "printf 'x aİb ΣΑΣ\\n'; sleep 60"],
-    );
+    let session = control.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "printf 'x aİb ΣΑΣ\\n'; sleep 60"]);
     let mut replica = control.attach(session.id);
     assert!(control.wait_for_text(session.id, &mut replica, "ΣΑΣ"));
     for query in ["İb", "iİB", "σας"] {

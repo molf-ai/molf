@@ -476,8 +476,8 @@ fn write_clipboard(primary: bool, text: String, cx: &mut App) {
     let item = ClipboardItem::new_string(text);
     if !primary {
         cx.write_to_clipboard(item);
-        return;
+    } else {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        cx.write_to_primary(item);
     }
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    cx.write_to_primary(item);
 }

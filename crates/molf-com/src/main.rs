@@ -45,10 +45,7 @@ fn run() -> i32 {
         process::{Command, Stdio},
         time::{Duration, Instant},
     };
-    use windows_sys::Win32::{
-        Foundation::WAIT_TIMEOUT,
-        System::Threading::WaitForInputIdle,
-    };
+    use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForInputIdle};
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let Ok(me) = std::env::current_exe() else {
         eprintln!("molf: cannot name this program");

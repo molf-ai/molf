@@ -199,8 +199,21 @@ fn a_kill_ends_the_program() {
             let me = std::process::id();
             let report: Vec<String> = all
                 .iter()
-                .filter(|e| e.parent == me || e.pid == ping.pid as u32 || e.name.eq_ignore_ascii_case("cmd.exe") || e.name.eq_ignore_ascii_case("openconsole.exe"))
-                .map(|e| format!("{} {} parent {} cmd {:?}", e.pid, e.name, e.parent, molf_platform::windows::process::command_line(e.pid)))
+                .filter(|e| {
+                    e.parent == me
+                        || e.pid == ping.pid as u32
+                        || e.name.eq_ignore_ascii_case("cmd.exe")
+                        || e.name.eq_ignore_ascii_case("openconsole.exe")
+                })
+                .map(|e| {
+                    format!(
+                        "{} {} parent {} cmd {:?}",
+                        e.pid,
+                        e.name,
+                        e.parent,
+                        molf_platform::windows::process::command_line(e.pid)
+                    )
+                })
                 .collect();
             panic!("the ping outlived the hang-up; ping {}; {report:#?}", ping.pid);
         }
@@ -259,7 +272,6 @@ fn a_device_attributes_query_is_answered() {
     probe.wait_text("got[?6");
     assert!(started.elapsed() < Duration::from_secs(5), "the answer took {:?}", started.elapsed());
 }
-
 
 /// Shift+Enter and a lone Esc reach a console program as those keys
 /// (`pty::keys`): read as console records, the way a Windows build of an

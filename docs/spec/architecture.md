@@ -375,8 +375,11 @@ derivation `molf` и `molf-server` отличаются только налож�
 derivation), совпал с прежним файл в файл, кроме `.cargo-checksum.json`
 crane и штампа `.patched`. В свежем worktree `fetch-ghostty.sh` клонирует по
 `vendor/ghostty.toml`, повторный запуск ничего не делает, `cargo check -p
-molf -p molf-server` в `nix develop` зелёный. `nix build` обоих пакетов на
-Linux и на ноутбуке — ждёт согласия владельца.
+molf -p molf-server` в `nix develop` зелёный. `nix build .#molf
+.#molf-server` на Linux: сервер статический, в пакете окна рядом лежит он же
+байт в байт, у окна rpath GPUI, иконки и `.desktop` на месте, оба бинарника
+называют одну сборку. На ноутбуке (`molf-server` отдельным пакетом на
+darwin) — не собрано: ноутбук был не в сети.
 
 Ядро клиента (D251, 2026-10-12): модульные тесты `molf-core` — каждый
 автомат на последовательностях событий, среди них сценарии ревью

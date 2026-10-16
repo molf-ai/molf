@@ -15,6 +15,12 @@
 //! it speaks JSON to the daemon instead of MessagePack (PR1), so a captured
 //! conversation can be read by eye.
 
+// On Windows the window is a program of the desktop: started from a
+// shortcut it opens no console beside it. In a terminal `molf` is `molf.com`
+// (the `molf-com` crate), which runs this one; a command role attaches to
+// the console of whoever started it (`attach_console`).
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 // GPUI's derives and macros expand to `gpui::…` paths; the Kit re-exports
 // GPUI and documents this alias as the way its output resolves without
 // GPUI as a dependency of its own.
@@ -141,6 +147,7 @@ fn main() {
     let cli = match parse(std::env::args().skip(1)) {
         Ok(cli) => cli,
         Err(error) => {
+            attach_console();
             i18n::follow_system_language();
             let text = match error {
                 CliError::UnknownOption(option) => t!("cli-unknown-option", option = option),
@@ -180,9 +187,10 @@ fn main() {
     // started.
     let cwd = match cli.folder {
         None => None,
-        Some(typed) => match std::fs::canonicalize(&typed).ok().filter(|dir| dir.is_dir()) {
+        Some(typed) => match molf_platform::system::canonical(&typed).ok().filter(|dir| dir.is_dir()) {
             Some(dir) => Some(dir),
             None => {
+                attach_console();
                 eprintln!("{}", t!("cli-no-such-folder", path = typed));
                 std::process::exit(2);
             }
@@ -191,13 +199,61 @@ fn main() {
     std::process::exit(gui::run(dirs, cwd, cli.json));
 }
 
+/// A window program on Windows has no console; a command role speaks to
+/// the one of whoever started it — `molf.com`, or a shell that ran
+/// `molf.exe` by that name (Git Bash looks for `.exe`, plan/windows.md). Its
+/// standard handles then are that console's, and so are those of the
+/// `molf-server` it hands over to.
+fn attach_console() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE},
+            Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
+            System::Console::{
+                ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+                STD_OUTPUT_HANDLE, SetStdHandle,
+            },
+        };
+        // SAFETY: plain calls; failing, this process stays without a console.
+        unsafe {
+            if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+                return;
+            }
+            // A handle the starter gave — `molf --status > file` — stays;
+            // one it did not give becomes the console's.
+            for (which, name) in
+                [(STD_INPUT_HANDLE, "CONIN$"), (STD_OUTPUT_HANDLE, "CONOUT$"), (STD_ERROR_HANDLE, "CONOUT$")]
+            {
+                let given = GetStdHandle(which);
+                if given.is_null() || given == INVALID_HANDLE_VALUE {
+                    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+                    let console = CreateFileW(
+                        name.as_ptr(),
+                        GENERIC_READ | GENERIC_WRITE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        std::ptr::null(),
+                        OPEN_EXISTING,
+                        0,
+                        std::ptr::null_mut(),
+                    );
+                    if console != INVALID_HANDLE_VALUE {
+                        SetStdHandle(which, console);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The commands without a window are `molf-server`'s, so that a server has
 /// them too; `molf --status` is the same command, run from beside the window
 /// with the same directories. Replaces this process: the exit code and the
-/// terminal are the server's.
+/// terminal are the server's. Windows has no `exec`: the server is waited
+/// for, and its code is this process's.
 fn hand_over(command: &str, dirs: &Dirs, revoke: Option<&str>) -> ! {
     use molf_client::daemon::{NoServer, server_beside_exe};
-    use std::os::unix::process::CommandExt as _;
+    attach_console();
     let failed = match server_beside_exe() {
         Ok(server) => {
             let mut run = std::process::Command::new(server);
@@ -207,7 +263,14 @@ fn hand_over(command: &str, dirs: &Dirs, revoke: Option<&str>) -> ! {
             if let Some(fingerprint) = revoke {
                 run.args(["--revoke", fingerprint]);
             }
-            NoServer::NoExecutable(run.exec())
+            #[cfg(unix)]
+            let failed = NoServer::NoExecutable(std::os::unix::process::CommandExt::exec(&mut run));
+            #[cfg(windows)]
+            let failed = match run.status() {
+                Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+                Err(error) => NoServer::NoExecutable(error),
+            };
+            failed
         }
         Err(error) => error,
     };

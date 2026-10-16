@@ -5,9 +5,10 @@
 
 use std::{
     io::{BufRead as _, BufReader, Write as _},
-    os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
 };
+
+use molf_platform::socket::{UnixListener, UnixStream};
 
 use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui_kit::Context;
@@ -32,7 +33,7 @@ impl Pending {
     /// A question as a test asks it, and the askpass end of its line.
     #[cfg(test)]
     pub fn for_tests(id: u64, host: &str, question: &str) -> (Self, UnixStream) {
-        let (ours, theirs) = UnixStream::pair().unwrap();
+        let (ours, theirs) = molf_platform::socket::pair().unwrap();
         (Pending { id, host: host.into(), asked: Asked::parse(question), stream: ours }, theirs)
     }
 

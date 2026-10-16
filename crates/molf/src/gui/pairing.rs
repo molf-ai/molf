@@ -220,6 +220,10 @@ impl PairingView {
                         .text_size(rems_from_px(13.))
                         .text_color(muted)
                         .child(t!("pair-reach"))
+                        // The first listen asks Windows Defender Firewall,
+                        // and a network marked Public keeps the phone out
+                        // whatever was answered (plan/windows.md, slice 8).
+                        .when(cfg!(windows), |this| this.child(t!("pair-reach-firewall")))
                         .child(h_flex().gap_4().font_family(mono.clone()).text_color(strong).children(
                             addrs.iter().map(|addr| div().debug_selector(|| "pair-addr".into()).child(addr.clone())),
                         ))

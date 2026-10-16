@@ -11,9 +11,10 @@
 
 use std::{
     io::{BufRead as _, BufReader, Write as _},
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
 };
+
+use molf_platform::socket::UnixStream;
 
 use serde::{Deserialize, Serialize};
 
@@ -166,7 +167,7 @@ mod tests {
     fn a_question_goes_to_the_window_and_the_answer_comes_back() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ask.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let listener = molf_platform::socket::UnixListener::bind(&path).unwrap();
         let window = std::thread::spawn(move || {
             for answer in [Some("open-sesame".to_string()), None] {
                 let (stream, _) = listener.accept().unwrap();

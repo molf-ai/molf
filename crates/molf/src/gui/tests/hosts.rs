@@ -226,7 +226,7 @@ fn a_host_says_one_of_three_kinds(cx: &mut TestAppContext) {
 }
 
 /// What a question's askpass end reads back: the answer, `None` for no.
-fn read_answer(askpass: &std::os::unix::net::UnixStream) -> Option<String> {
+fn read_answer(askpass: &molf_platform::socket::UnixStream) -> Option<String> {
     use std::io::BufRead as _;
     let mut line = String::new();
     std::io::BufReader::new(askpass).read_line(&mut line).unwrap();
@@ -234,7 +234,7 @@ fn read_answer(askpass: &std::os::unix::net::UnixStream) -> Option<String> {
 }
 
 /// A question from `host`'s `ssh`, as the askpass socket brings it.
-fn ask(cx: &mut TestAppContext, id: u64, host: &str) -> std::os::unix::net::UnixStream {
+fn ask(cx: &mut TestAppContext, id: u64, host: &str) -> molf_platform::socket::UnixStream {
     let (pending, askpass) =
         crate::gui::host::ask::Pending::for_tests(id, host, "Enter passphrase for key '/k/id_ed25519': ");
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_ask(pending, cx)));

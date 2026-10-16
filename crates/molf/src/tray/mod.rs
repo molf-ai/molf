@@ -3,13 +3,15 @@
 //! The daemon starts this process and it leaves the moment the daemon's socket
 //! closes, so there is no "stopped" state to draw: no daemon, no icon. It
 //! connects as a watcher and never starts a daemon (TR3). What the platform
-//! draws is in `linux.rs` and `macos.rs`; everything a person can do from the
-//! menu is here.
+//! draws is in `linux.rs`, `macos.rs` and `windows.rs`; everything a person
+//! can do from the menu is here.
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod windows;
 
 use std::{
     collections::HashMap,
@@ -63,7 +65,13 @@ impl Actions {
     /// and opens one more window (A4); none — this one restores the layout.
     pub fn open_window(&self) {
         let started = std::env::current_exe().and_then(|exe| {
-            std::process::Command::new(exe).args(self.dirs.as_args()).stdin(std::process::Stdio::null()).spawn()
+            let mut molf = std::process::Command::new(exe);
+            molf.args(self.dirs.as_args()).stdin(std::process::Stdio::null());
+            // Not the tray's standard handles — the daemon's log — for a
+            // window that may outlive the daemon.
+            #[cfg(windows)]
+            molf.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            molf.spawn()
         });
         match started {
             // Reaped on a thread of its own: the window may outlive the menu
@@ -187,7 +195,31 @@ fn run_platform(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
     macos::run(actions, messages)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+/// Windows: the icon's window takes this thread's message loop, the list is
+/// followed on another.
+#[cfg(windows)]
+fn run_platform(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
+    windows::run(actions, messages)
+}
+
+/// The attention dot (TR5) at pixel centre `x`, `y` of a square icon of
+/// `size`: amber, ringed in white so it reads on a dark bar and a light one
+/// alike; `None` outside it.
+#[cfg(any(target_os = "linux", windows))]
+fn dot(size: f32, x: f32, y: f32) -> Option<[u8; 4]> {
+    let radius = size * 0.2;
+    let (cx, cy) = (size - radius - 1.0, size - radius - 1.0);
+    let distance = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+    if distance <= radius - size * 0.06 {
+        Some([0xf5, 0x9e, 0x0b, 0xff])
+    } else if distance <= radius {
+        Some([0xff, 0xff, 0xff, 0xff])
+    } else {
+        None
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn run_platform(_: Arc<Actions>, _: Receiver<Message>) -> i32 {
     tracing::warn!("no tray on this platform");
     0

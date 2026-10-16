@@ -4814,6 +4814,7 @@ dependencies = [
  "toml 1.1.8+spec-1.1.0",
  "tracing",
  "tungstenite",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

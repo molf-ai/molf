@@ -30,9 +30,9 @@ pub(super) fn gate(peer: Option<Peer>, message: &ClientMessage) -> Gate {
 }
 
 /// The phone's list (spec/mobile.md MB5, the remote client's allow-list):
-/// sessions and what is done in them, and dictation. Not the GUI seat, not
-/// the daemon's end, not the palette the window puts into the engine, not
-/// pairing and devices — those are the desk's.
+/// sessions and what is done in them, its theme, and dictation. Not the GUI
+/// seat, not the daemon's end, not pairing and devices — those are the
+/// desk's.
 fn allowed_to_phones(call: &Call) -> bool {
     matches!(
         call,
@@ -47,6 +47,7 @@ fn allowed_to_phones(call: &Call) -> bool {
             | Call::SetPinned { .. }
             | Call::Kill { .. }
             | Call::MarkSeen { .. }
+            | Call::SetTheme(_)
             | Call::Scroll { .. }
             | Call::ReadSelection { .. }
             | Call::Transcribe { .. }

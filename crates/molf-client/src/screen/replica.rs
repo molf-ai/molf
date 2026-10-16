@@ -87,11 +87,8 @@ impl ScreenReplica {
         if let Some(cursor) = delta.cursor {
             self.screen.cursor = cursor;
         }
-        if let Some(fg) = delta.fg {
-            self.screen.fg = fg;
-        }
-        if let Some(bg) = delta.bg {
-            self.screen.bg = bg;
+        if let Some((fg, bg)) = delta.colours {
+            (self.screen.fg, self.screen.bg) = (fg, bg);
         }
         if let Some(cols) = delta.cols {
             self.screen.cols = cols;

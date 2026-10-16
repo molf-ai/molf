@@ -419,8 +419,6 @@ impl Core {
             cols,
             rows,
             name: None,
-            colors: None,
-            palette: None,
         };
         // The connection is taken out first: the answer is waited for with
         // no lock of the core held.

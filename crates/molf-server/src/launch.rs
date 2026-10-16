@@ -34,9 +34,8 @@ pub struct Start {
     pub args: Vec<String>,
     pub cols: u16,
     pub rows: u16,
-    /// Foreground and background a client asked for, `0xRRGGBB`.
-    pub colors: Option<(u32, u32)>,
-    pub palette: Option<[molf_session::Rgb; 16]>,
+    /// The colours the program is told of (T11).
+    pub theme: Option<molf_proto::Theme>,
 }
 
 const ZSHENV: &str = include_str!("../shell/zshenv");
@@ -81,7 +80,7 @@ impl Launcher {
     }
 
     pub fn launch(&self, config: &DaemonSettings, start: Start) -> Launch {
-        let Start { session, incarnation, cwd, program, args, cols, rows, colors, palette } = start;
+        let Start { session, incarnation, cwd, program, args, cols, rows, theme } = start;
         let mut launch = Launch::shell(cwd);
         let is_shell = program.is_none();
         launch.program = program
@@ -92,8 +91,10 @@ impl Launcher {
         launch.rows = rows;
         launch.scrollback = config.terminal.scrollback as usize;
         launch.option_as_alt = option_as_alt(config.terminal.option_as_alt);
-        launch.colors = colors.map(|(fg, bg)| (crate::convert::to_rgb(fg), crate::convert::to_rgb(bg)));
-        launch.palette = palette;
+        if let Some(theme) = theme {
+            launch.colors = Some((crate::convert::to_rgb(theme.fg), crate::convert::to_rgb(theme.bg)));
+            launch.palette = Some(theme.ansi.map(crate::convert::to_rgb));
+        }
 
         // The environment is the daemon's own plus what identifies this
         // session to a hook (DM11). A client's PATH or env is never mixed in.

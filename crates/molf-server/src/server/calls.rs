@@ -3,9 +3,9 @@
 //! the list, the daemon, its settings, the phones — are short enough to stay
 //! here.
 
-use std::sync::Arc;
+use std::sync::{Arc, atomic::Ordering};
 
-use molf_proto::{Call, CallError, CallResult, RefusedReason, SessionId};
+use molf_proto::{Call, CallError, CallResult, RefusedReason, SessionId, Theme};
 
 use super::Connection;
 use crate::net::Peer;
@@ -33,7 +33,7 @@ impl Connection {
                 hub.subscribe(self.client, id);
                 return None;
             }
-            Call::Spawn(spawn) => match hub.spawn(spawn) {
+            Call::Spawn(spawn) => match hub.spawn(spawn, self.theme.map(|theme| (self.client, theme))) {
                 Ok(session) => CallResult::Spawned { session },
                 Err(error) => CallResult::Error(error),
             },
@@ -41,8 +41,9 @@ impl Connection {
             Call::SetPinned { session, pinned } => ok(hub.set_pinned(session, pinned)),
             Call::Kill { session, incarnation, if_idle } => self.kill(session, incarnation, if_idle),
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
-            Call::SetColors { session, fg, bg, palette } => {
-                ok(hub.find(session).map(|entry| hub.set_colors(&entry, fg, bg, palette)))
+            Call::SetTheme(theme) => {
+                self.set_theme(theme);
+                CallResult::Ok
             }
 
             // One showing of a session: `screen`.
@@ -114,6 +115,17 @@ impl Connection {
             // Speech: `voice`.
             Call::Transcribe { audio } => return self.transcribe(id, audio),
         })
+    }
+
+    /// A new theme answers wherever this client answered already (T11).
+    /// Sessions others typed into last keep theirs.
+    fn set_theme(&mut self, theme: Theme) {
+        self.theme = Some(theme);
+        for entry in self.hub.entries() {
+            if entry.theme_of.load(Ordering::Acquire) == self.client {
+                self.hub.set_theme(&entry, self.client, theme);
+            }
+        }
     }
 
     fn kill(&mut self, session: SessionId, incarnation: u32, if_idle: bool) -> CallResult {

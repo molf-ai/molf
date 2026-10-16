@@ -339,10 +339,6 @@ impl TerminalView {
         }
         self.attaching = true;
         let (session, (cols, rows)) = (self.session, self.grid);
-        // The theme first: the screen that answers `Attach` is then already
-        // in its colours, which matters for a session a new daemon restored
-        // without them (DM13).
-        self.send_colors(cx);
         let view = cx.entity().downgrade();
         let host = self.host;
         crate::gui::shell::later(cx, move |shell, _| {
@@ -371,18 +367,6 @@ impl TerminalView {
             }
         }
         cx.notify();
-    }
-
-    /// The theme belongs to whoever is watching (T12).
-    pub fn send_colors(&self, cx: &App) {
-        let Some(client) = self.client(cx) else { return };
-        let colors = &self.look.colors;
-        client.send(Call::SetColors {
-            session: self.session,
-            fg: colors.foreground,
-            bg: colors.background,
-            palette: Some(colors.palette),
-        });
     }
 
     /// Called by the element with what fits into the panel (T3).
@@ -626,21 +610,16 @@ impl TerminalView {
         let rows = (0..=screen.rows.len() as u64)
             .map(|i| self.replica.line_at(at.top + i).cloned().unwrap_or_else(|| empty.clone()))
             .collect();
-        // Until the first screen lands the copy is empty and its colours are
-        // zeros: a new tab flashed black for the length of a round trip. The
-        // look's colours are the ones `attach` sends ahead of the screen, so
-        // the first screen arrives painted in exactly them.
-        let (fg, bg) = if screen.rows.is_empty() {
-            (self.look.colors.foreground, self.look.colors.background)
-        } else {
-            (screen.fg, screen.bg)
-        };
+        // This window's theme, whoever else watches (T11): the screen names
+        // its colours, and only the program's own defaults override it. An
+        // empty copy before the first screen has none, so a new tab is the
+        // theme's background from its first frame, not black.
+        let colours = self.look.colors.theme().under(screen.fg, screen.bg);
         Snapshot {
             rows,
             shift: at.fraction,
             cursor,
-            fg,
-            bg,
+            colours,
             offset: at.top,
             cols: screen.cols,
             grid: self.grid,

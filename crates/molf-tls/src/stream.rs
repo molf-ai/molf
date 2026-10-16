@@ -5,7 +5,6 @@ use std::{
     io::{self, Read, Write},
     net::TcpStream,
     ops::{Deref, DerefMut},
-    os::fd::{AsRawFd, RawFd},
     time::Duration,
 };
 
@@ -83,8 +82,8 @@ where
     C: DerefMut<Target = ConnectionCommon<S>> + Send + 'static,
     S: SideData + 'static,
 {
-    fn raw_fd(&self) -> RawFd {
-        self.inner.sock.as_raw_fd()
+    fn raw_socket(&self) -> molf_proto::RawSocket {
+        molf_proto::Transport::raw_socket(&self.inner.sock)
     }
     fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
         self.inner.sock.set_nonblocking(nonblocking)

@@ -1,0 +1,246 @@
+//! The pseudoconsole and a real program in every test, on Windows: what the
+//! program received, what the engine made of what it printed, how the
+//! session ends. `cmd.exe` stands in for the shell — it is on every Windows
+//! and starts in milliseconds.
+
+use super::*;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const PATIENCE: Duration = Duration::from_secs(15);
+
+struct Probe {
+    session: Session,
+    events: mpsc::Receiver<Event>,
+    seen: Vec<Event>,
+}
+
+fn cmd(script: &str) -> Launch {
+    let mut launch = Launch::shell(std::env::temp_dir());
+    launch.program = "cmd.exe".to_string();
+    launch.args = vec!["/d".to_string(), "/c".to_string(), script.to_string()];
+    launch
+}
+
+impl Probe {
+    fn start(script: &str) -> Self {
+        Self::spawn(cmd(script))
+    }
+
+    fn spawn(launch: Launch) -> Self {
+        let (tx, events) = mpsc::channel();
+        let listener: Listener = Arc::new(move |_, event| {
+            let _ = tx.send(event);
+        });
+        let session = Session::spawn(PtyId(1), launch, listener).expect("spawn");
+        Self { session, events, seen: Vec::new() }
+    }
+
+    fn screen(&self) -> String {
+        self.session
+            .frame()
+            .rows
+            .iter()
+            .map(|row| row.iter().map(|span| span.text.as_str()).collect::<String>().trim_end().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn wait_text(&mut self, needle: &str) -> String {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let screen = self.screen();
+            if screen.contains(needle) {
+                return screen;
+            }
+            assert!(Instant::now() < deadline, "{needle:?} never appeared on:\n{screen}");
+            self.pump(Duration::from_millis(20));
+        }
+    }
+
+    fn pump(&mut self, wait: Duration) {
+        if let Ok(event) = self.events.recv_timeout(wait) {
+            self.seen.push(event);
+        }
+        self.seen.extend(self.events.try_iter());
+    }
+
+    fn wait_exit(&mut self) -> Exit {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            if let Some(Event::Exited(exit)) = self.seen.iter().find(|event| matches!(event, Event::Exited(_))) {
+                return *exit;
+            }
+            assert!(Instant::now() < deadline, "the session never ended; screen:\n{}", self.screen());
+            self.pump(Duration::from_millis(20));
+        }
+    }
+}
+
+#[test]
+fn output_reaches_the_screen_and_the_exit_code_comes_back_whole() {
+    let mut probe = Probe::start("echo hello from cmd& exit /b 3");
+    probe.wait_text("hello from cmd");
+    assert_eq!(probe.wait_exit(), Exit::Code(3));
+    assert!(!probe.session.is_alive());
+}
+
+/// All 32 bits: a code past 255 is what a crash looks like on Windows.
+#[test]
+fn a_large_exit_code_is_not_cut() {
+    let mut probe = Probe::start("exit /b -1073741819");
+    assert_eq!(probe.wait_exit(), Exit::Code(-1073741819));
+}
+
+#[test]
+fn a_program_that_is_not_there_is_an_error_not_an_exit() {
+    let mut launch = cmd("echo x");
+    launch.program = "molf-no-such-program".to_string();
+    let error = Session::spawn(PtyId(1), launch, Arc::new(|_, _| {})).err().expect("no program");
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+
+    let mut launch = cmd("echo x");
+    launch.cwd = std::env::temp_dir().join("molf-no-such-folder");
+    assert!(Session::spawn(PtyId(1), launch, Arc::new(|_, _| {})).is_err(), "a folder that is not there");
+}
+
+#[test]
+fn the_session_has_its_environment() {
+    let mut launch = cmd("echo [%MOLF_SESSION%] [%TERM%] [%MOLF_PROBE%] [%MOLF_GONE%]");
+    launch.env = vec![("MOLF_PROBE".into(), "probe value".into())];
+    // Unset by the launch even when the registry has it.
+    launch.unset = vec!["MOLF_GONE".into()];
+    let mut probe = Probe::spawn(launch);
+    probe.wait_text("[1] [xterm-256color] [probe value] [%MOLF_GONE%]");
+}
+
+/// What the person set with `setx` reaches the next session, without a
+/// restart of the daemon (D266).
+#[test]
+fn a_variable_set_in_the_registry_reaches_the_next_session() {
+    let name = format!("MOLF_REGISTRY_PROBE_{}", std::process::id());
+    let set = std::process::Command::new("setx").args([&name, "from the registry"]).output().unwrap();
+    assert!(set.status.success());
+    let mut probe = Probe::start(&format!("echo [%{name}%]"));
+    let seen = probe.wait_text("[");
+    let _ = std::process::Command::new("reg").args(["delete", "HKCU\\Environment", "/v", &name, "/f"]).output();
+    assert!(seen.contains("[from the registry]"), "{seen}");
+}
+
+#[test]
+fn the_program_learns_the_size_and_a_resize() {
+    let mut launch = cmd("mode con");
+    launch.cols = 101;
+    launch.rows = 33;
+    let mut probe = Probe::spawn(launch);
+    let screen = probe.wait_text("Columns:");
+    assert!(screen.contains("101"), "{screen}");
+    probe.wait_exit();
+
+    let mut launch = cmd("ping -n 3 127.0.0.1 >nul & mode con");
+    launch.cols = 80;
+    let mut probe = Probe::spawn(launch);
+    probe.session.resize(120, 40);
+    let screen = probe.wait_text("Columns:");
+    assert!(screen.contains("120"), "{screen}");
+}
+
+/// Typed input reaches an interactive program.
+#[test]
+fn input_reaches_the_program() {
+    let mut launch = cmd("");
+    launch.args = vec!["/d".into(), "/q".into(), "/k".into(), "prompt $G".into()];
+    let mut probe = Probe::spawn(launch);
+    probe.wait_text(">");
+    probe.session.write(b"echo typed into molf\r").unwrap();
+    probe.wait_text("typed into molf");
+    probe.session.write(b"exit 7\r").unwrap();
+    assert_eq!(probe.wait_exit(), Exit::Code(7));
+}
+
+/// What the program left attached to the console does not keep the session
+/// going after the program's end (DM10).
+#[test]
+fn what_the_program_left_behind_does_not_keep_the_session() {
+    let started = Instant::now();
+    let mut probe = Probe::start("start /b ping -n 30 127.0.0.1 >nul & echo left one behind");
+    probe.wait_text("left one behind");
+    probe.wait_exit();
+    assert!(started.elapsed() < Duration::from_secs(10), "the session waited for what was left behind");
+}
+
+/// A hang-up ends the program and what it runs.
+#[test]
+fn a_kill_ends_the_program() {
+    let mut probe = Probe::start("echo up& ping -n 60 127.0.0.1 >nul& echo survived");
+    probe.wait_text("up");
+    let ping = {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            if let Some(foreground) = probe.session.foreground().filter(|f| !f.leader) {
+                break foreground;
+            }
+            assert!(Instant::now() < deadline, "cmd never started its ping");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    assert!(ping.comm.eq_ignore_ascii_case("ping"), "{ping:?}");
+    probe.session.kill();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while molf_platform::windows::process_alive(ping.pid as u32) {
+        assert!(Instant::now() < deadline, "the ping outlived the hang-up");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    while probe.session.is_alive() {
+        assert!(Instant::now() < deadline, "the session never noticed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!probe.screen().contains("survived"));
+}
+
+/// The foreground is the shell's newest child, and the shell itself when it
+/// runs nothing; the folder comes from the process.
+#[test]
+fn the_foreground_is_what_the_shell_runs() {
+    let mut launch = cmd("");
+    launch.args = vec!["/d".into(), "/q".into(), "/k".into(), "prompt $G".into()];
+    let mut probe = Probe::spawn(launch);
+    probe.wait_text(">");
+    let idle = probe.session.foreground().expect("a foreground");
+    assert!(idle.leader && idle.comm.eq_ignore_ascii_case("cmd"), "{idle:?}");
+    let temp = molf_platform::system::canonical(std::env::temp_dir()).unwrap();
+    assert_eq!(
+        idle.cwd.as_deref().map(|cwd| cwd.to_string_lossy().to_lowercase()),
+        Some(temp.to_string_lossy().to_lowercase())
+    );
+    probe.session.write(b"ping -n 30 127.0.0.1\r").unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    let busy = loop {
+        if let Some(foreground) = probe.session.foreground().filter(|f| !f.leader) {
+            break foreground;
+        }
+        assert!(Instant::now() < deadline, "the ping never showed as the foreground");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(busy.comm.eq_ignore_ascii_case("ping"), "{busy:?}");
+    assert!(busy.command().contains("-n 30"), "{}", busy.command());
+}
+
+/// The device-attributes query is answered at once. Measured on the stand:
+/// the console host answers it itself (`CSI ? 61;…c`, conhost's own), so the
+/// engine's answer never comes into it — what matters is that a program
+/// asking is not left waiting.
+#[test]
+fn a_device_attributes_query_is_answered() {
+    let mut launch = cmd("");
+    launch.program = "powershell.exe".into();
+    launch.args = vec![
+        "-NoProfile".into(),
+        "-Command".into(),
+        "[Console]::Write([char]27 + '[c'); $r=''; while (-not $r.EndsWith('c')) { $r += [Console]::ReadKey($true).KeyChar }; Write-Host ('got' + $r.Substring(1))".into(),
+    ];
+    let started = Instant::now();
+    let mut probe = Probe::spawn(launch);
+    probe.wait_text("got[?6");
+    assert!(started.elapsed() < Duration::from_secs(5), "the answer took {:?}", started.elapsed());
+}

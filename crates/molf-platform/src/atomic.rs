@@ -6,8 +6,10 @@
 //! but the *directory entry* is data too, and until the directory is synced a
 //! power cut can bring back the old name pointing at nothing.
 
+#[cfg(unix)]
+use std::fs::File;
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -73,6 +75,9 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         return Err(error);
     }
 
+    // Windows cannot open a directory as a file, and NTFS journals the
+    // rename itself: the entry is as durable as the data once it returns.
+    #[cfg(unix)]
     if let Err(error) = File::open(&directory).and_then(|directory| directory.sync_all()) {
         tracing::warn!("{} is written, but its directory could not be synced: {error}", target.display());
     }
@@ -93,7 +98,10 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 fn link_target(path: &Path) -> io::Result<PathBuf> {
     let target = link_chain(path).pop().unwrap_or_else(|| path.to_path_buf());
     if fs::read_link(&target).is_ok() {
+        #[cfg(unix)]
         return Err(io::Error::from_raw_os_error(libc::ELOOP));
+        #[cfg(windows)]
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "too many levels of symbolic links"));
     }
     Ok(target)
 }
@@ -119,10 +127,12 @@ pub fn link_chain(path: &Path) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_chain_of_links_too_long_to_follow_is_refused_and_left_alone() {
         let temp = tempfile::tempdir().unwrap();
@@ -138,6 +148,7 @@ mod tests {
     }
 
     // The same chain cut to the kernel's limit is written through.
+    #[cfg(unix)]
     #[test]
     fn a_chain_of_links_the_kernel_follows_is_written_through() {
         let temp = tempfile::tempdir().unwrap();
@@ -160,6 +171,7 @@ mod tests {
         assert_eq!(names.len(), 1, "{names:?}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlink_stays_a_symlink() {
         let temp = tempfile::tempdir().unwrap();
@@ -174,6 +186,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&real).unwrap(), "new");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_dangling_relative_link_is_written_through() {
         let temp = tempfile::tempdir().unwrap();
@@ -188,6 +201,7 @@ mod tests {
         assert_eq!(fs::read_to_string(temp.path().join("dotfiles").join("settings.json")).unwrap(), "first");
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_permissions_of_the_file_survive_a_write() {
         let temp = tempfile::tempdir().unwrap();

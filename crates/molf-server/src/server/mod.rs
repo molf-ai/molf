@@ -162,7 +162,7 @@ impl Connection {
     ) -> Result<(), ProtocolError> {
         // The waiting is `poll`'s; reads only take what is there (try_recv).
         framed.set_read_timeout(None)?;
-        let fd = framed.raw_fd();
+        let fd = framed.raw_socket();
         let waker = self.outbox.waker();
 
         framed.send(&ServerMessage::Hello(ServerHello {

@@ -6,28 +6,52 @@
 //! client — the screen pump, the hook listener — writes a byte.
 //! The alternative the spike used was a 16 ms read timeout as a frame clock,
 //! which is sixty wake-ups a second per client with nothing to say (A8).
+//!
+//! On Windows the same shape stands on `WSAPoll`, which waits on sockets
+//! only: the pipe is a pair of AF_UNIX sockets, and everything waited on
+//! with it is a socket too (plan/windows.md, slice 2). Linux and macOS keep
+//! their one `poll`.
 
+#[cfg(unix)]
 use std::{
     fs::File,
-    io::{self, Read, Write},
     os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+};
+use std::{
+    io::{self, Read, Write},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
+pub use crate::socket::RawSocket;
+
+#[cfg(unix)]
+type End = File;
+#[cfg(windows)]
+type End = crate::socket::UnixStream;
+
 pub struct Waker {
-    write: File,
+    write: End,
     /// Collapses a burst of wake-ups into one byte in the pipe.
     armed: AtomicBool,
 }
 
 pub struct WakeReader {
-    read: File,
+    read: End,
 }
 
+#[cfg(unix)]
 pub fn pair() -> std::io::Result<(Waker, WakeReader)> {
     let [read, write] = pipe()?;
     let (read, write) = (File::from(read), File::from(write));
+    Ok((Waker { write, armed: AtomicBool::new(false) }, WakeReader { read }))
+}
+
+#[cfg(windows)]
+pub fn pair() -> std::io::Result<(Waker, WakeReader)> {
+    let (read, write) = crate::socket::pair()?;
+    read.set_nonblocking(true)?;
+    write.set_nonblocking(true)?;
     Ok((Waker { write, armed: AtomicBool::new(false) }, WakeReader { read }))
 }
 
@@ -37,7 +61,7 @@ pub fn pair() -> std::io::Result<(Waker, WakeReader)> {
 /// then `fcntl(FD_CLOEXEC)` a fork landing between the two calls hands the
 /// shell both ends; it keeps them for its whole life, and the pipe never sees
 /// its last writer close. `pipe2` sets the flags in the same call.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn pipe() -> io::Result<[OwnedFd; 2]> {
     let mut fds = [0 as RawFd; 2];
     // SAFETY: `fds` is two writable ints, as pipe2 requires.
@@ -52,7 +76,7 @@ fn pipe() -> io::Result<[OwnedFd; 2]> {
 /// Closing it would take a lock every fork in the process honours, and the
 /// standard library's `Command` takes none. A shell is covered all the same:
 /// its start marks everything above stderr `CLOEXEC` (`fds`).
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
 fn pipe() -> io::Result<[OwnedFd; 2]> {
     let mut fds = [0 as RawFd; 2];
     // SAFETY: `fds` is two writable ints, as pipe requires.
@@ -101,11 +125,44 @@ pub enum Ready {
 impl WakeReader {
     /// The descriptor that becomes readable on a wake-up, for a waiter that
     /// blocks in something other than `wait` — a kqueue on macOS.
+    #[cfg(unix)]
     pub fn raw_fd(&self) -> RawFd {
         self.read.as_raw_fd()
     }
 
     /// Blocks until the socket is readable, somebody woke us, or the timeout.
+    #[cfg(windows)]
+    pub fn wait(&mut self, socket: RawSocket, waker: &Waker, timeout: Option<Duration>) -> std::io::Result<Ready> {
+        use windows_sys::Win32::Networking::WinSock::{
+            POLLERR, POLLHUP, POLLRDNORM, SOCKET, SOCKET_ERROR, WSAEINTR, WSAGetLastError, WSAPOLLFD, WSAPoll,
+        };
+        let mut fds = [
+            WSAPOLLFD { fd: socket as SOCKET, events: POLLRDNORM, revents: 0 },
+            WSAPOLLFD { fd: crate::socket::raw(&self.read) as SOCKET, events: POLLRDNORM, revents: 0 },
+        ];
+        let millis = timeout.map(|t| t.as_millis().min(i32::MAX as u128) as i32).unwrap_or(-1);
+        // SAFETY: two initialised entries, as the count says.
+        let rc = unsafe { WSAPoll(fds.as_mut_ptr(), 2, millis) };
+        if rc == SOCKET_ERROR {
+            // SAFETY: reads the calling thread's last socket error.
+            let code = unsafe { WSAGetLastError() };
+            return if code == WSAEINTR { Ok(Ready::Timeout) } else { Err(io::Error::from_raw_os_error(code)) };
+        }
+        if fds[1].revents != 0 {
+            let mut sink = [0u8; 64];
+            while matches!((&self.read).read(&mut sink), Ok(n) if n > 0) {}
+            waker.disarm();
+            return Ok(Ready::Woken);
+        }
+        // A closed peer is readable too: the read that follows sees the end.
+        if fds[0].revents & (POLLRDNORM | POLLHUP | POLLERR) != 0 {
+            return Ok(Ready::Socket);
+        }
+        Ok(Ready::Timeout)
+    }
+
+    /// Blocks until the socket is readable, somebody woke us, or the timeout.
+    #[cfg(unix)]
     pub fn wait(&mut self, socket: RawFd, waker: &Waker, timeout: Option<Duration>) -> std::io::Result<Ready> {
         let mut fds = [
             libc::pollfd { fd: socket, events: libc::POLLIN, revents: 0 },
@@ -136,12 +193,14 @@ impl WakeReader {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn flags(file: &File) -> (i32, i32) {
         let fd = file.as_raw_fd();
         // SAFETY: fcntl queries on an open descriptor.
         unsafe { (libc::fcntl(fd, libc::F_GETFL), libc::fcntl(fd, libc::F_GETFD)) }
     }
 
+    #[cfg(unix)]
     #[test]
     fn both_ends_are_non_blocking_and_closed_on_exec() {
         let (waker, reader) = pair().unwrap();
@@ -155,12 +214,27 @@ mod tests {
     #[test]
     fn a_burst_of_wakes_is_one_wake_up() {
         let (waker, mut reader) = pair().unwrap();
-        let (socket, _other) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (socket, _other) = crate::socket::pair().unwrap();
+        let socket = crate::socket::raw(&socket);
         waker.wake();
         waker.wake();
-        let ready = reader.wait(socket.as_raw_fd(), &waker, Some(Duration::from_secs(5))).unwrap();
+        let ready = reader.wait(socket, &waker, Some(Duration::from_secs(5))).unwrap();
         assert!(matches!(ready, Ready::Woken));
-        let ready = reader.wait(socket.as_raw_fd(), &waker, Some(Duration::ZERO)).unwrap();
+        let ready = reader.wait(socket, &waker, Some(Duration::ZERO)).unwrap();
         assert!(matches!(ready, Ready::Timeout), "nothing left in the pipe");
+    }
+
+    /// Readable data and a closed peer both wake the waiter as the socket.
+    #[test]
+    fn the_socket_wakes_on_data_and_on_its_end() {
+        let (waker, mut reader) = pair().unwrap();
+        let (socket, mut other) = crate::socket::pair().unwrap();
+        let raw = crate::socket::raw(&socket);
+        other.write_all(b"x").unwrap();
+        assert!(matches!(reader.wait(raw, &waker, Some(Duration::from_secs(5))).unwrap(), Ready::Socket));
+        let mut one = [0u8; 1];
+        (&socket).read_exact(&mut one).unwrap();
+        drop(other);
+        assert!(matches!(reader.wait(raw, &waker, Some(Duration::from_secs(5))).unwrap(), Ready::Socket));
     }
 }

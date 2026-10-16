@@ -129,12 +129,13 @@ fn evaluation_left(ssh: &Ssh) {
     }
 }
 
-/// This tree into C:\molf: what git tracks, plus the two things it does not
-/// that the build needs — the Ghostty tree (D82) and the patched crates
-/// (D271), which the dev shell has just prepared. Modification times travel
+/// This tree into C:\molf: what git tracks, plus the three things it does not
+/// that the build needs — the Ghostty tree (D82), the patched crates (D271),
+/// which the dev shell has just prepared, and molf's ConPTY, fetched here. Modification times travel
 /// with the files, so cargo rebuilds only what changed since the last run.
 fn sync(ssh: &Ssh) -> Result<(), String> {
     let workspace = workspace();
+    vm::run(&mut Command::new(workspace.join("vendor/fetch-conpty.sh")))?;
     let tar_file = std::env::temp_dir().join(format!("molf-windows-tree-{}.tar", std::process::id()));
     let files = Command::new("git")
         .current_dir(&workspace)
@@ -157,7 +158,16 @@ fn sync(ssh: &Ssh) -> Result<(), String> {
         .current_dir(&workspace)
         .args(["-cf"])
         .arg(&tar_file)
-        .args(["--null", "-T", "-", "--exclude=.git", "--dereference", "vendor/ghostty", "vendor/crates"])
+        .args([
+            "--null",
+            "-T",
+            "-",
+            "--exclude=.git",
+            "--dereference",
+            "vendor/ghostty",
+            "vendor/crates",
+            "vendor/conpty",
+        ])
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| format!("tar: {e}"))?;

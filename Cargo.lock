@@ -4684,9 +4684,11 @@ name = "molf-agents"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "molf-platform",
  "serde",
  "serde_json",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4769,6 +4771,8 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "uds_windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4780,6 +4784,7 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "tungstenite",
+ "uds_windows",
 ]
 
 [[package]]
@@ -4819,6 +4824,7 @@ dependencies = [
  "libc",
  "molf-platform",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4835,6 +4841,13 @@ dependencies = [
  "sha2 0.11.0",
  "strsim",
  "tempfile",
+]
+
+[[package]]
+name = "molf-shim"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 //! The working directory a program reports (OSC 7, OSC 9;9, OSC 1337), as
 //! bytes, and whether it names a folder on this machine.
 
-use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf};
+use std::path::PathBuf;
 
 /// A folder a program reported, and the machine it is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +41,37 @@ pub fn decode_pwd(raw: &[u8]) -> Option<Location> {
         }
         None => (None, raw.to_vec()),
     };
-    Some(Location { host, path: PathBuf::from(OsString::from_vec(path)) })
+    Some(Location { host, path: path_from(path) })
+}
+
+#[cfg(unix)]
+fn path_from(bytes: Vec<u8>) -> PathBuf {
+    PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes))
+}
+
+/// On Windows the bytes are UTF-8 of a Windows path, in one of the forms
+/// shells send it: `C:\dir` (OSC 9;9), `/C:/dir` (the path of a
+/// `file://` URI), `C:/dir` (Git Bash's `pwd -W`) or `/c/dir` (an MSYS
+/// shell's own spelling). All four become `C:\dir`.
+#[cfg(any(windows, test))]
+fn windows_path(bytes: &[u8]) -> PathBuf {
+    let text = String::from_utf8_lossy(bytes).replace('/', "\\");
+    let chars: Vec<char> = text.chars().collect();
+    let drive_after_slash = chars.len() >= 2 && chars[0] == '\\' && chars[1].is_ascii_alphabetic();
+    let text = match chars.get(2) {
+        Some(':') if drive_after_slash => text[1..].to_string(),
+        Some('\\') if drive_after_slash => format!("{}:{}", chars[1].to_ascii_uppercase(), &text[2..]),
+        None if drive_after_slash => format!("{}:\\", chars[1].to_ascii_uppercase()),
+        _ => text,
+    };
+    // `C:` alone is the drive's current folder, not its root.
+    let text = if text.len() == 2 && text.ends_with(':') { format!("{text}\\") } else { text };
+    PathBuf::from(text)
+}
+
+#[cfg(windows)]
+fn path_from(bytes: Vec<u8>) -> PathBuf {
+    windows_path(&bytes)
 }
 
 /// What follows `scheme://`, if `raw` starts with one.
@@ -71,4 +101,19 @@ fn percent_decode(text: &[u8]) -> Vec<u8> {
         i += 1;
     }
     out
+}
+
+#[cfg(test)]
+mod windows_tests {
+    use super::windows_path;
+
+    #[test]
+    fn every_spelling_of_a_windows_folder_is_one_path() {
+        for spelling in [r"C:\Users\ada", "/C:/Users/ada", "C:/Users/ada", "/c/Users/ada"] {
+            assert_eq!(windows_path(spelling.as_bytes()).to_string_lossy(), r"C:\Users\ada", "{spelling}");
+        }
+        assert_eq!(windows_path(b"/c").to_string_lossy(), r"C:\");
+        assert_eq!(windows_path(b"/C:/").to_string_lossy(), r"C:\");
+        assert_eq!(windows_path(br"\\server\share").to_string_lossy(), r"\\server\share");
+    }
 }

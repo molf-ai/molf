@@ -29,6 +29,8 @@ references/
 vendor/ghostty
 # Пропатченные крейты собирает vendor/patch-crates.sh из vendor/patches/ (D271).
 vendor/crates/
+# Свой ConPTY для Windows кладёт vendor/fetch-conpty.sh (plan/windows.md).
+vendor/conpty
 
 # ── Что приложение и проверки пишут при запуске ───────────────────────────
 # Снимки экранов сессий и сокеты спайков.

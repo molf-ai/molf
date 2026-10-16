@@ -17,15 +17,36 @@
 /// itself, unquoted: nothing that splits, expands, globs, escapes or comments.
 /// Narrower than [`sh`]'s plain words on purpose — `%`, `@` and `=` mean
 /// something to one shell or another.
+#[cfg(unix)]
 pub(crate) fn plain_path(path: &str) -> bool {
     path.starts_with('/')
         && path.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | ':' | ',' | '.' | '/' | '-'))
+}
+
+/// On Windows Codex hands the hook to PowerShell or `cmd.exe` (plan/windows.md):
+/// a drive, then names of letters, digits and `_ . - ~` (an 8.3 name has the
+/// tilde, and only a leading one means home). Neither reads a backslash as
+/// anything; a space, a comma (an array to PowerShell) or a parenthesis would
+/// need quoting that the two spell differently.
+#[cfg(any(windows, test))]
+pub(crate) fn plain_windows_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && &bytes[1..3] == b":\\"
+        && path[3..].chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '~' | '\\'))
+}
+
+#[cfg(windows)]
+pub(crate) fn plain_path(path: &str) -> bool {
+    plain_windows_path(path)
 }
 
 /// One word for a POSIX shell — the shim's `/bin/sh`, and only that. Single
 /// quotes switch off every expansion, and the only character they cannot hold
 /// is the single quote itself, which is written as `'\''`: close, an escaped
 /// quote, open again.
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn sh(word: &str) -> String {
     let plain = !word.is_empty()
         && word.chars().all(|c| {
@@ -55,6 +76,20 @@ pub(crate) fn toml_basic(text: &str) -> String {
     }
     out.push('"');
     out
+}
+
+#[cfg(test)]
+mod windows_tests {
+    use super::plain_windows_path;
+
+    #[test]
+    fn a_windows_path_is_plain_without_spaces_and_commas() {
+        assert!(plain_windows_path(r"C:\Users\ada\AppData\Local\molf\run\molf-hook.exe"));
+        assert!(plain_windows_path(r"C:\Users\ADA~1\AppData\Local\molf\run\molf-hook.exe"));
+        for path in [r"C:\Users\Ada Lovelace\x.exe", r"C:\a,b\x.exe", r"C:\(x)\x.exe", r"\\share\x.exe", "x.exe"] {
+            assert!(!plain_windows_path(path), "{path}");
+        }
+    }
 }
 
 #[cfg(test)]

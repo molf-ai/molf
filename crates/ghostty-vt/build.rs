@@ -22,7 +22,9 @@ fn main() {
             // one: the one Zig builds is rewritten during the run and would
             // look newer than the run on every build.
             let dir = PathBuf::from(dir);
-            println!("cargo:rerun-if-changed={}", dir.join("libghostty-vt.a").display());
+            for file in ["libghostty-vt.a", "ghostty-vt-static.lib"] {
+                println!("cargo:rerun-if-changed={}", dir.join(file).display());
+            }
             dir
         }
         None => {
@@ -67,9 +69,15 @@ fn main() {
             out.join("lib")
         }
     };
-    assert!(lib_dir.join("libghostty-vt.a").exists(), "libghostty-vt.a not found in {}", lib_dir.display());
+    // Under MSVC Zig writes `ghostty-vt-static.lib` and, beside it,
+    // `ghostty-vt.lib` — the import library of the DLL, which
+    // `static=ghostty-vt` would find without a word (plan/windows.md).
+    let msvc = std::env::var("TARGET").is_ok_and(|target| target.ends_with("windows-msvc"));
+    let (file, name) =
+        if msvc { ("ghostty-vt-static.lib", "ghostty-vt-static") } else { ("libghostty-vt.a", "ghostty-vt") };
+    assert!(lib_dir.join(file).exists(), "{file} not found in {}", lib_dir.display());
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
-    println!("cargo:rustc-link-lib=static=ghostty-vt");
+    println!("cargo:rustc-link-lib=static={name}");
 }
 
 /// Zig's name for the target cargo builds for, when that is not the machine
@@ -77,11 +85,13 @@ fn main() {
 /// libc and SDK the way it always did, and a `-Dtarget` naming the host would
 /// trade them for Zig's bundled headers for nothing. A cross build must pass
 /// it — a library for the host links against musl with `undefined reference
-/// to mmap64` (research/remote-ssh §3).
+/// to mmap64` (research/remote-ssh §3). Windows always passes it: Zig's own
+/// default there is the GNU ABI, and the library must link with MSVC's.
 fn zig_target() -> Option<String> {
     let target = std::env::var("TARGET").expect("cargo sets TARGET");
     let host = std::env::var("HOST").expect("cargo sets HOST");
-    (target != host).then(|| zig_triple(&target).unwrap_or_else(|| panic!("no Zig target known for `{target}`")))
+    (target != host || target.ends_with("windows-msvc"))
+        .then(|| zig_triple(&target).unwrap_or_else(|| panic!("no Zig target known for `{target}`")))
 }
 
 /// `x86_64-unknown-linux-musl` → `x86_64-linux-musl`: the architecture and
@@ -92,6 +102,7 @@ fn zig_triple(rust: &str) -> Option<String> {
         [arch, "apple", "darwin"] => Some(format!("{}-macos", if *arch == "arm64" { "aarch64" } else { arch })),
         [arch, _vendor, "linux", abi] => Some(format!("{arch}-linux-{abi}")),
         [arch, "linux", "android"] => Some(format!("{arch}-linux-android")),
+        [arch, "pc", "windows", "msvc"] => Some(format!("{arch}-windows-msvc")),
         _ => None,
     }
 }

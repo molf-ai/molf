@@ -30,6 +30,7 @@ pub fn os_name(os: Os) -> &'static str {
     match os {
         Os::Linux => "Linux",
         Os::Macos => "macOS",
+        Os::Windows => "Windows",
     }
 }
 
@@ -39,6 +40,10 @@ pub fn system_name(uname: &str) -> String {
     match uname.split_whitespace().next().unwrap_or_default() {
         "Darwin" => os_name(Os::Macos).to_string(),
         "Linux" => os_name(Os::Linux).to_string(),
+        // `uname` on Windows is Git Bash's or MSYS2's: `MINGW64_NT-10.0-26100`.
+        other if other.starts_with("MINGW") || other.starts_with("MSYS") || other.starts_with("CYGWIN") => {
+            os_name(Os::Windows).to_string()
+        }
         other => other.to_string(),
     }
 }
@@ -48,6 +53,7 @@ pub fn os(platform: Platform) -> Os {
     match platform {
         Platform::Linux => Os::Linux,
         Platform::MacOs => Os::Macos,
+        Platform::Windows => Os::Windows,
     }
 }
 

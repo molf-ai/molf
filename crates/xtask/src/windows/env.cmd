@@ -5,4 +5,6 @@
 @set RUSTUP_HOME=M:\rustup
 @set CARGO_TARGET_DIR=M:\target
 @set CARGO_TERM_COLOR=never
+@rem molf's own ConPTY (vendor/fetch-conpty.sh), for tests and builds run here.
+@set MOLF_CONPTY=C:\molf\vendor\conpty
 @set PATH=%USERPROFILE%\.cargo\bin;C:\tools\zig;C:\Program Files\Git\cmd;C:\Program Files\PowerShell\7;%PATH%

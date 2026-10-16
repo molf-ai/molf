@@ -421,6 +421,7 @@ pub enum Os {
     #[default]
     Linux,
     Macos,
+    Windows,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

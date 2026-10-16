@@ -71,7 +71,19 @@
           at-spi2-core dbus xvfb         # live tests: bus, registry, display
           xdotool xmodmap imagemagick xclip      # synthetic input, screenshots, the clipboard
           openssh                        # live `remote`: an sshd of the test's own (plan/remote.md)
+          qemu_kvm xorriso               # the Windows stand (plan/windows.md, `cargo xtask windows-image`)
+          cargo-xwin xwinTools           # `cargo xwin check --target x86_64-pc-windows-msvc`
         ];
+        # What cargo-xwin calls for the C in the dependencies, and nothing
+        # else of LLVM: a whole unwrapped clang on the path would shadow the
+        # dev shell's `cc` and `cpp`, which know where nix keeps the headers.
+        xwinTools = pkgs.runCommand "xwin-tools" { } ''
+          mkdir -p $out/bin
+          ln -s ${pkgs.llvmPackages.clang-unwrapped}/bin/clang-cl $out/bin/clang-cl
+          ln -s ${pkgs.llvmPackages.lld}/bin/lld-link $out/bin/lld-link
+          ln -s ${pkgs.llvmPackages.llvm}/bin/llvm-lib $out/bin/llvm-lib
+          ln -s ${pkgs.llvmPackages.llvm}/bin/llvm-rc $out/bin/llvm-rc
+        '';
 
         # The phone (plan/mobile.md, MB-0): one SDK composition with the NDK
         # `cargo-ndk` links against, the platform the app targets, and a
@@ -358,6 +370,8 @@
             # GPUI dlopens vulkan and wayland; pkg-config cannot help with that.
             LD_LIBRARY_PATH = lib.makeLibraryPath (gpuiLibs ++ audioLibs);
             MOLF_ATSPI_LIBEXEC = "${pkgs.at-spi2-core}/libexec";
+            # The Windows stand's UEFI firmware: OVMF_CODE.fd, OVMF_VARS.fd.
+            MOLF_OVMF = "${pkgs.OVMF.fd}/FV";
           } else { };
           # macOS: nix's clang would link GPUI against nix's copy of the SDK,
           # and Xcode's Metal and frameworks are what GPUI is built with

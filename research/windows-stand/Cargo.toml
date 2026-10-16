@@ -1,0 +1,20 @@
+# Slice 1 of plan/windows.md: the platform before any code of ours. GPUI's
+# own a11y example opens a window in molf's desktop session on the stand,
+# `specs` says which adapter it drew on (WARP, the VM has no GPU), and
+# `probe` reads the example's tree through UIA with xa11y-windows — the way
+# the layer-3 tests will. Run by `cargo xtask windows-live stand`.
+[package]
+name = "windows-stand"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+# The snapshot molf's Cargo.lock pins (through gpui-kit).
+gpui = { package = "gpui-pre", version = "=0.3.8" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.8" }
+env_logger = "0.11"
+log = "0.4"
+xa11y = "=0.15.2"

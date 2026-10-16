@@ -1,0 +1,269 @@
+//! The Windows stand (plan/windows.md, slice 1): a Windows 11 VM under KVM
+//! that `xtask` builds from Microsoft's evaluation ISO and drives over ssh.
+//!
+//! - `cargo xtask windows-image [--rebuild]` — the base image (image.rs).
+//! - `cargo xtask windows-live [filter]` — a fresh VM, this tree in it, the
+//!   tests, the VM gone.
+//! - `cargo xtask windows <verb>` — the same pieces by hand, for working on
+//!   the port: `up` (a fresh VM that stays), `sync`, `run -- <command>`
+//!   (over ssh, Session 0), `desk -- <command>` (in molf's desktop session),
+//!   `shot <file.png>`, `ssh`, `down`.
+//!
+//! Every run boots a throwaway overlay over the base image, so nothing one
+//! run leaves in Windows is seen by the next; the cache disk (M: inside —
+//! rustup, cargo, `target/`) is the one thing that persists.
+
+mod image;
+mod vm;
+
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Stdio},
+    time::{Duration, Instant},
+};
+
+use self::vm::{Disks, Home, Ssh, Vm};
+
+pub fn run(task: &str, args: &[String]) -> ExitCode {
+    let result = Home::new().and_then(|home| match task {
+        "windows-image" => image::run(&home, args),
+        "windows-live" => live(&home, args),
+        _ => by_hand(&home, args),
+    });
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("cargo xtask {task}: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn workspace() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn by_hand(home: &Home, args: &[String]) -> Result<(), String> {
+    let rest = |from: usize| -> String {
+        let words = args.get(from..).unwrap_or_default();
+        let words: Vec<&str> = words.iter().map(String::as_str).skip_while(|word| *word == "--").collect();
+        words.join(" ")
+    };
+    match args.first().map(String::as_str) {
+        Some("up") => up(home).map(drop),
+        Some("down") => {
+            if let Some(vm) = Vm::running(home) {
+                vm.stop(&home.ssh());
+            }
+            Ok(())
+        }
+        Some("sync") => sync(&home.ssh()),
+        Some("run") => match home.ssh().status(&in_tree(&rest(1)))? {
+            0 => Ok(()),
+            code => Err(format!("exited with {code}")),
+        },
+        Some("desk") => match desk(&home.ssh(), &rest(1), None)? {
+            0 => Ok(()),
+            code => Err(format!("exited with {code}")),
+        },
+        Some("shot") => {
+            let vm = Vm::running(home).ok_or("the VM is not running")?;
+            let to = args.get(1).map_or_else(|| home.path("shot.png"), PathBuf::from);
+            let to = std::path::absolute(&to).map_err(|e| e.to_string())?;
+            vm.screenshot(&to)?;
+            eprintln!("{}", to.display());
+            Ok(())
+        }
+        Some("ssh") => {
+            let status = home.ssh().command("").status().map_err(|e| e.to_string())?;
+            if status.success() { Ok(()) } else { Err("ssh failed".into()) }
+        }
+        _ => {
+            Err("usage: cargo xtask windows up | down | sync | run -- <cmd> | desk -- <cmd> | shot [file] | ssh".into())
+        }
+    }
+}
+
+/// A fresh VM over the base image, with ssh up and M: mounted.
+fn up(home: &Home) -> Result<Vm, String> {
+    if !home.path("base.done").exists() {
+        return Err("no base image; run `cargo xtask windows-image` first".into());
+    }
+    let overlay = home.path("run.qcow2");
+    let vars = home.path("run.vars.fd");
+    let _ = std::fs::remove_file(&overlay);
+    vm::run(
+        Command::new("qemu-img")
+            .args(["create", "-q", "-f", "qcow2", "-F", "qcow2", "-b"])
+            .arg(home.path("base.qcow2"))
+            .arg(&overlay),
+    )?;
+    std::fs::copy(home.path("base.vars.fd"), &vars).map_err(|e| e.to_string())?;
+    let cache = image::ensure_cache(home)?;
+    eprintln!("==> starting the VM");
+    let vm = Vm::start(
+        home,
+        &Disks { system: &overlay, vars: &vars, cache: Some(&cache), install: None, unsafe_cache: true },
+    )?;
+    let ssh = home.ssh();
+    if let Err(error) = ssh.wait(Duration::from_secs(300), |_| {}) {
+        let _ = vm.screenshot(&home.path("up.png"));
+        vm.kill();
+        return Err(error);
+    }
+    ssh.check("powershell -NoProfile -ExecutionPolicy Bypass -File C:\\stand\\cache.ps1")?;
+    evaluation_left(&ssh);
+    Ok(vm)
+}
+
+/// The days the evaluation has left (D265: the image is rebuilt when it
+/// runs out, and this is the reminder).
+fn evaluation_left(ssh: &Ssh) {
+    let query = "powershell -NoProfile -Command \"(Get-CimInstance SoftwareLicensingProduct | Where-Object { $_.PartialProductKey -and $_.Name -like 'Windows*' } | Select-Object -First 1).GracePeriodRemaining\"";
+    let Ok(out) = ssh.output(query) else { return };
+    let Ok(minutes) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() else { return };
+    let days = minutes / 60 / 24;
+    eprintln!("==> Windows evaluation: {days} days left");
+    if days < 3 {
+        eprintln!("    rebuild the image soon: cargo xtask windows-image --rebuild");
+    }
+}
+
+/// This tree into C:\molf: what git tracks, plus the two things it does not
+/// that the build needs — the Ghostty tree (D82) and the patched crates
+/// (D271), which the dev shell has just prepared. Modification times travel
+/// with the files, so cargo rebuilds only what changed since the last run.
+fn sync(ssh: &Ssh) -> Result<(), String> {
+    let workspace = workspace();
+    let tar_file = std::env::temp_dir().join(format!("molf-windows-tree-{}.tar", std::process::id()));
+    let files = Command::new("git")
+        .current_dir(&workspace)
+        .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+        .output()
+        .map_err(|e| format!("git: {e}"))?;
+    let mut list = files.stdout;
+    // Only files that exist: `ls-files --cached` also names a file deleted
+    // in the working tree but not yet in a commit.
+    let mut kept = Vec::new();
+    for name in list.split(|b| *b == 0).filter(|name| !name.is_empty()) {
+        let name = String::from_utf8_lossy(name);
+        if workspace.join(name.as_ref()).is_file() {
+            kept.extend_from_slice(name.as_bytes());
+            kept.push(0);
+        }
+    }
+    list = kept;
+    let mut tar = Command::new("tar")
+        .current_dir(&workspace)
+        .args(["-cf"])
+        .arg(&tar_file)
+        .args(["--null", "-T", "-", "--exclude=.git", "--dereference", "vendor/ghostty", "vendor/crates"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("tar: {e}"))?;
+    std::io::Write::write_all(tar.stdin.as_mut().expect("piped"), &list).map_err(|e| e.to_string())?;
+    drop(tar.stdin.take());
+    if !tar.wait().map_err(|e| e.to_string())?.success() {
+        return Err("tar of the tree failed".into());
+    }
+    let result = (|| {
+        ssh.put(&tar_file, "C:/stand/tree.tar")?;
+        ssh.check("if exist C:\\molf rmdir /s /q C:\\molf")?;
+        ssh.check("mkdir C:\\molf && tar -xf C:\\stand\\tree.tar -C C:\\molf && del C:\\stand\\tree.tar")
+    })();
+    let _ = std::fs::remove_file(&tar_file);
+    result
+}
+
+/// A command in C:\molf with the stand's environment, for ssh.
+fn in_tree(command: &str) -> String {
+    format!("call C:\\stand\\env.cmd && cd /d C:\\molf && {command}")
+}
+
+/// Runs `command` in molf's desktop session through the bridge
+/// (bridge.ps1) and prints its output as it comes; `env` is extra
+/// `set NAME=value` lines. Returns the exit code.
+fn desk(ssh: &Ssh, command: &str, env: Option<&[(&str, &str)]>) -> Result<i32, String> {
+    let id = format!("{}-{}", std::process::id(), Instant::now().elapsed().as_nanos() % 100_000);
+    let job = format!("C:\\stand\\jobs\\{id}");
+    let mut script = String::from("@echo off\r\ncall C:\\stand\\env.cmd\r\ncd /d C:\\molf\r\n");
+    for (name, value) in env.unwrap_or_default() {
+        script.push_str(&format!("set {name}={value}\r\n"));
+    }
+    script.push_str(&format!("{command} > \"%~dp0out.log\" 2>&1\r\n"));
+    // The redirection first: in `echo 0> file` the digit names a handle,
+    // and the file gets "ECHO is off." instead of the code.
+    script.push_str("> \"%~dp0exit.tmp\" echo %ERRORLEVEL%\r\nmove /y \"%~dp0exit.tmp\" \"%~dp0exit.txt\" >nul\r\n");
+    let local = std::env::temp_dir().join(format!("molf-windows-job-{id}.cmd"));
+    std::fs::write(&local, script).map_err(|e| e.to_string())?;
+    ssh.check(&format!("mkdir {job}"))?;
+    let put = ssh.put(&local, &format!("{}/job.cmd", job.replace('\\', "/")));
+    let _ = std::fs::remove_file(&local);
+    put?;
+    ssh.check(&format!("powershell -NoProfile -ExecutionPolicy Bypass -File C:\\stand\\bridge.ps1 -Job {job}"))?;
+
+    let mut shown = 0usize;
+    let code = loop {
+        std::thread::sleep(Duration::from_secs(2));
+        let out = ssh.output(&format!("type {job}\\out.log 2>nul"))?;
+        if out.stdout.len() > shown {
+            print!("{}", String::from_utf8_lossy(&out.stdout[shown..]));
+            shown = out.stdout.len();
+        }
+        let exit = ssh.output(&format!("type {job}\\exit.txt 2>nul"))?;
+        if let Ok(code) = String::from_utf8_lossy(&exit.stdout).trim().parse::<i32>() {
+            let out = ssh.output(&format!("type {job}\\out.log 2>nul"))?;
+            if out.stdout.len() > shown {
+                print!("{}", String::from_utf8_lossy(&out.stdout[shown..]));
+            }
+            break code;
+        }
+    };
+    let _ = ssh.output(&format!(
+        "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\stand\\bridge.ps1 -Job {job} -Remove"
+    ));
+    Ok(code)
+}
+
+/// `cargo xtask windows-live [filter]`: a fresh VM, the tree, the layers
+/// the filter names (all by default), the VM gone. The evidence of a failed
+/// run — screenshots, logs — is in `target/windows-live/`.
+fn live(home: &Home, args: &[String]) -> Result<(), String> {
+    let out = workspace().join("target/windows-live");
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let vm = up(home)?;
+    let ssh = home.ssh();
+    let result = (|| {
+        sync(&ssh)?;
+        let filter = args.first().map(String::as_str).unwrap_or("");
+        for (name, step) in STEPS {
+            if !filter.is_empty() && !name.contains(filter) {
+                continue;
+            }
+            eprintln!("==> {name}");
+            step(&ssh, &out).map_err(|error| {
+                let _ = vm.screenshot(&out.join(format!("{name}-failure.png")));
+                format!("{name}: {error}")
+            })?;
+        }
+        Ok(())
+    })();
+    vm.stop(&ssh);
+    result
+}
+
+type Step = fn(&Ssh, &Path) -> Result<(), String>;
+
+/// What `windows-live` runs, in order; a filter picks by name.
+const STEPS: &[(&str, Step)] = &[("stand", stand)];
+
+/// Slice 1's check: GPUI's own example opens a window on WARP in molf's
+/// desktop session, and xa11y-windows reads its tree through UIA — the
+/// platform and the bridge before any code of ours (research/windows-stand).
+fn stand(ssh: &Ssh, _out: &Path) -> Result<(), String> {
+    ssh.check(&in_tree("cargo build --locked --manifest-path research\\windows-stand\\Cargo.toml --bins"))?;
+    match desk(ssh, "M:\\target\\debug\\probe.exe", None)? {
+        0 => Ok(()),
+        code => Err(format!("the probe exited with {code}")),
+    }
+}

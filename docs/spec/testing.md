@@ -179,6 +179,36 @@ Wayland (sway) не делается: поведение на niri провер�
 | `macos::tray` | помощник — ребёнок демона; у строки меню на одно окно больше; `"tray": false`/`true`; `--status`, `--stop`, без «reset» в `daemon.log` |
 | `macos::agent` | подменный `claude` по шиму и `molf-hook`: имя из промпта, Working → Waiting → Done, имя из заголовка (D106), конец процесса снимает агента |
 
+**TS11. Стенд Windows** (plan/windows.md, D265, D269, D272). Своя Windows 11
+в KVM, которую поднимает `xtask` — исключение из TS5, как эмулятор у
+`mobile-live`: VM — окружение, которое тест сам не поднимет.
+
+- `cargo xtask windows-image [--rebuild]` — образ из evaluation-ISO
+  Windows 11 Enterprise (26H2, ссылка `go.microsoft.com/fwlink/?LinkId=2382600`):
+  хеш ISO закрепляется первой загрузкой; ответы Setup и `setup.ps1` — на
+  втором CD (`xorriso`); TPM и Secure Boot обходятся ключами LabConfig;
+  пользователь `molf` входит сам навсегда, без блокировки и сна; OpenSSH из
+  MSI, по ключу; дальше по ssh (`provision.ps1`) — Git for Windows,
+  PowerShell 7, Zig по версии Ghostty, VS Build Tools (MSVC и Windows SDK с
+  `fxc.exe`), `rustup` без тулчейна, исключения Defender, `slmgr /ato`.
+  Установщики закреплены хешами на хосте. Всё — в
+  `$XDG_CACHE_HOME/molf-windows`.
+- `cargo xtask windows-live [фильтр]` — свежий `run.qcow2` поверх образа и
+  постоянный `cache.qcow2` (M: — `target/`, `CARGO_HOME`, `RUSTUP_HOME`),
+  дерево (`git ls-files`, `vendor/ghostty`, `vendor/crates`) через `tar` и
+  `scp` в `C:\molf`, шаги по фильтру, VM выключается. Печатает, сколько дней
+  осталось evaluation.
+- `cargo xtask windows up | sync | run -- <cmd> | desk -- <cmd> | shot | ssh
+  | down` — те же части руками, для работы над портом.
+- **Мост в стол.** Всё из ssh живёт в Session 0 без стола; `desk` кладёт
+  `job.cmd` и регистрирует задачу планировщика с входом Interactive от
+  `molf` (`bridge.ps1`), её консоль — `conhost --headless`; `xtask` ждёт
+  `exit.txt` и печатает вывод по ходу.
+- **Проверено** (шаг `stand`): пример `a11y` из самого GPUI открывается в
+  столе `molf` на WARP («Microsoft Basic Render Driver»), `xa11y-windows`
+  читает его дерево через UIA (кнопки, список, заголовок), снимок QMP
+  показывает окно.
+
 ## Разметка
 
 **TS7. Одно имя на элемент** (архив TS5). Интерактивный элемент строится

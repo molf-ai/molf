@@ -958,3 +958,17 @@ AccessKit в GPUI подменяет класс `contentView` и при закр
 `molf-logs/stale-2026-10-16/` 81 файл старых версий, оставшихся от rsync без
 `--delete`: из-за них `crates/*` подхватывал удалённые `molf-daemon` и
 `molf-hook`, и `cargo --locked` отказывался собирать.
+
+## 2026-10-16 — Windows: стенд
+
+Начат порт на Windows (ветка `windows`). Первый срез плана — стенд: `cargo
+xtask windows-image` ставит Windows 11 Enterprise evaluation 26H2 в KVM без
+единого клика (7 минут) и готовит её по ssh (4 минуты), `cargo xtask
+windows-live stand` за 45 секунд поднимает свежую VM, кладёт туда дерево,
+собирает пример `a11y` из самого GPUI и проверяет из стола пользователя
+через мост планировщика, что окно рисуется на WARP и его дерево видно
+`xa11y-windows`. Грабли: слепые нажатия «Press any key» попали в Setup и
+нажали Cancel — теперь клавиша жмётся, только пока приглашение на экране
+(D272); `echo %ERRORLEVEL%> file` при коде 0 перенаправляет дескриптор 0;
+WARP приходит без флага software, и `is_software_emulated` у GPUI на стенде
+`false`.

@@ -411,7 +411,15 @@ fn phone(ssh: &Ssh, _out: &Path) -> Result<(), String> {
         "netsh advfirewall firewall add rule name=molf-server dir=in action=allow \
          program=M:\\target\\debug\\molf-server.exe enable=yes profile=any",
     )?;
-    pair_once(false)
+    let paired = pair_once(false);
+    // The paired daemon would outlive the step and hold molf-server.exe,
+    // which the next step's build replaces.
+    let _ = ssh.output(&in_tree(
+        "M:\\target\\debug\\molf-com.exe --config-dir C:\\phone\\config --state-dir C:\\phone\\state \
+         --runtime-dir C:\\phone\\run --stop",
+    ));
+    let _ = ssh.output("netsh advfirewall firewall delete rule name=molf-server");
+    paired
 }
 
 /// `link` with every `addr=` replaced by `addr`.

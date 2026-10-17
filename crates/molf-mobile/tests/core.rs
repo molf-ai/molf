@@ -73,11 +73,40 @@ fn start(port: u16) -> Daemon {
 }
 
 fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
+    #[cfg(windows)]
+    tell_msys_on_failure();
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     daemon_json(&dirs.config, port);
     let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
     assert!(until(|| !hub.net_addrs().is_empty()), "no listener");
     Daemon { hub, dirs, _temp: temp }
+}
+
+/// Failures on the stand came with Git's bash saying `fatal error -
+/// add_item ("\??\C:\Program Files\Git", "/", ...) failed, errno 1` on the
+/// screen, only under `cargo xtask windows-live`: a failing test then
+/// names every MSYS process alive, with its session and parent.
+#[cfg(windows)]
+fn tell_msys_on_failure() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            default(info);
+            let listed = std::process::Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '*\\Git\\*' } | \
+                     ForEach-Object { '{0} session={1} parent={2} {3}' -f $_.ProcessId, $_.SessionId, \
+                     $_.ParentProcessId, $_.CommandLine }",
+                ])
+                .output();
+            if let Ok(listed) = listed {
+                eprintln!("MSYS processes alive:\n{}", String::from_utf8_lossy(&listed.stdout));
+            }
+        }));
+    });
 }
 
 fn until(mut check: impl FnMut() -> bool) -> bool {

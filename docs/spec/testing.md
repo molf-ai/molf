@@ -204,10 +204,17 @@ Wayland (sway) не делается: поведение на niri провер�
   `job.cmd` и регистрирует задачу планировщика с входом Interactive от
   `molf` (`bridge.ps1`), её консоль — `conhost --headless`; `xtask` ждёт
   `exit.txt` и печатает вывод по ходу.
+- **Шаги `windows-live`**: `stand` — пример `a11y` из самого GPUI на
+  WARP и его дерево в UIA; `layer1` — `cargo test --workspace --exclude
+  live --exclude xtask` по ssh (тестовая оболочка — `sh` из Git for
+  Windows); `layer3` — сценарии `live::win` в столе, по одному
+  (`--test-threads=1`: стол и клавиатура одни). `sync` кладёт и свежие
+  `env.cmd` и `bridge.ps1` стенда: образ хранит свои, дня сборки.
+  `cargo xtask windows-package` — release, zip и его проба в столе (A10c).
 - **Проверено** (шаг `stand`): пример `a11y` из самого GPUI открывается в
   столе `molf` на WARP («Microsoft Basic Render Driver»), `xa11y-windows`
   читает его дерево через UIA (кнопки, список, заголовок), снимок QMP
-  показывает окно.
+  показывает окно. Слои 1 и 3 и поставка — [windows.md](windows.md#проверено).
 
 ## Разметка
 

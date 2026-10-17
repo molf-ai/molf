@@ -321,6 +321,17 @@ libghostty-vt собирает nix-выражение самого Ghostty из 
 после пересборки macOS может спросить их заново. libghostty-vt на darwin
 собирает то же nix-выражение Ghostty, что на Linux.
 
+**A10c. Zip для Windows** (plan/windows.md, срез 10; [windows.md](windows.md)
+WIN1). Без Nix: окно собирается только на Windows (`fxc.exe` в `build.rs`
+GPUI), поэтому `cargo xtask windows-package` делает release-сборку на стенде
+(TS11), `package.ps1` кладёт в `molf-windows-x86_64.zip` папку `molf\` —
+`molf.exe`, `molf.com` (это `molf-com.exe`), `molf-server.exe`,
+`molf-shim.exe`, `conpty.dll` и `OpenConsole.exe` из `vendor/conpty`,
+`molf.png`, `README.txt` (SmartScreen: «Подробнее → Выполнить в любом
+случае»), — а `package-smoke.ps1` пробует его на столе как человек: папка
+своя, `molf` в cmd, окно, демон со своей ConPTY рядом, трей, `--stop`.
+Подписи нет (D269). Zip приносится в `target/windows-package/`.
+
 **A11. Платформы.** Linux X11/Wayland — основная; macOS — сборка, слои
 1–2 и свой живой слой (TS9, D134). Что у Darwin своё (архив A17–A18 и
 2026-09-26): слейв pty по имени из `TIOCPTYGNAME` вместо `TIOCGPTPEER`,
@@ -331,7 +342,11 @@ TCP-сокет телефона возвращается в блокирующи
 `O_NONBLOCK` слушателя, Linux нет; loopback зовётся `lo0`; Option — не
 Alt, пока не попросят (`option_as_alt`, D133). Трей — `NSStatusItem`
 (TR1, TR7, D132). Код Darwin собирается только на macOS: проверяется на
-ноутбуке владельца по ssh, не здесь.
+ноутбуке владельца по ssh, не здесь. Windows 11 x86_64 — демон и окно
+нативно (D265, D269), своё описано в [windows.md](windows.md): ConPTY,
+job сессии, процессы без групп, AF_UNIX через `uds_windows`, трей
+`Shell_NotifyIcon`, `molf.com`. Проверяется на стенде TS11, с Linux —
+`cargo xwin clippy`.
 
 ## Проверено
 

@@ -443,6 +443,14 @@ impl App {
         );
     }
 
+    /// A click in the middle of the first element `selector` matches, once
+    /// there is one: a hand's press of a button.
+    pub fn press(&self, selector: &str) {
+        let found = self.wait_for(selector, SOON).into_iter().next().expect("wait_for found one");
+        let bounds = found.data().bounds.unwrap_or_else(|| panic!("{selector} has no bounds"));
+        self.click((bounds.x + bounds.width as i32 / 2, bounds.y + bounds.height as i32 / 2));
+    }
+
     /// Text typed into molf's window in front, without Enter.
     pub fn type_text(&self, text: &str) {
         self.to_front();

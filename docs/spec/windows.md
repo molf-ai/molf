@@ -217,7 +217,9 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
   `a_tab_dragged_out_and_back` — вкладка мышью в новое окно с тем же
   процессом и обратно; `altgr_and_dead_keys_of_another_layout` — в немецкой
   раскладке AltGr+Q даёт `@`, `^` и `e` — `ê`;
-  `dictation_hears_the_microphone` — `ctrl-q` открывает микрофон звуковой
+  `settings` — окно настроек открывается кнопкой окна, выбор «Light»
+  пишется в `settings.json` и показан выбранным, своя кнопка закрывает окно
+  (C13, C14); `dictation_hears_the_microphone` — `ctrl-q` открывает микрофон звуковой
   карты VM (`hda-micro` с бэкендом `none`: пишет нули, на хосте ничего не
   звучит) и пилюля записи видна, второй `ctrl-q` — окно говорит «The
   microphone gave only silence…», то есть сэмплы пришли (WIN20).

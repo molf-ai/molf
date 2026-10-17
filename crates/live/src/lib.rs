@@ -130,6 +130,8 @@ pub mod role {
     pub const LABEL: &str = "static_text";
     /// An item of a native menu: the Windows tray's.
     pub const MENU_ITEM: &str = "menu_item";
+    /// `Role::RadioButton`: one of the settings' segmented choices.
+    pub const RADIO: &str = "radio_button";
 }
 
 /// `button[name='Split right']`: a role and the label `control(role, label)`

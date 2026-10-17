@@ -461,6 +461,30 @@ fn an_agent_waiting_out_of_sight_is_a_toast() {
     wait_until("the toast taken back with the agent's end", SOON, || (app.toasts_saying(&name) == 0).then_some(()));
 }
 
+/// The settings window (C13, C14): opened by the window's button, a choice in it
+/// lands in `settings.json` and shows as made, and its own button closes
+/// it.
+#[test]
+fn settings() {
+    use live::{named, role};
+    let app = App::launch();
+    app.press(&named(role::BUTTON, "Settings"));
+    let titled = |title: &str| app.windows_on_screen().iter().any(|window| window.title == title);
+    wait_until("the settings window on the desktop", SOON, || titled("Settings").then_some(()));
+    app.press(&named(role::RADIO, "Light"));
+    wait_until("settings.json says light", SOON, || {
+        let written = std::fs::read_to_string(app.dirs.settings_file()).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&written).ok()?;
+        (value["appearance"]["mode"] == "light").then_some(())
+    });
+    wait_until("Light shown as picked", SOON, || {
+        let light = app.all(&named(role::RADIO, "Light")).into_iter().next()?;
+        (light.data().states.checked == Some(xa11y::Toggled::On)).then_some(())
+    });
+    app.press(&named(role::BUTTON, "Close settings"));
+    wait_until("the settings window gone", SOON, || (!titled("Settings")).then_some(()));
+}
+
 /// Dictation through WASAPI (V1, WIN20): the key opens the default
 /// microphone and the pill shows, the key again closes it and judges what
 /// it heard. The stand's microphone records zeros, so the window says it

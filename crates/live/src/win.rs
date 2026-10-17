@@ -614,10 +614,11 @@ impl Drop for App {
 }
 
 /// The daemon's configuration of every test: `cmd.exe`, which reads no
-/// profile of the person's, and the tray only where asked.
+/// profile of the person's, voice on as on Linux, and the tray only where
+/// asked.
 pub fn daemon_json(tray: bool) -> String {
     let cmd = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
-    serde_json::json!({ "terminal": { "shell": cmd }, "tray": tray }).to_string()
+    serde_json::json!({ "terminal": { "shell": cmd }, "voice": { "enabled": true }, "tray": tray }).to_string()
 }
 
 /// A `molf` run to its end.

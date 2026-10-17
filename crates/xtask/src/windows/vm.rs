@@ -159,6 +159,10 @@ impl Vm {
             ))
             .args(["-device", "e1000e,netdev=net"])
             .args(["-device", "qemu-xhci", "-device", "usb-tablet"])
+            // A sound card with a microphone, for dictation through WASAPI
+            // (`windows-live`): the `none` backend plays nothing on this host
+            // and records zeros, so the stand hears silence and says so.
+            .args(["-audiodev", "none,id=sound", "-device", "ich9-intel-hda", "-device", "hda-micro,audiodev=sound"])
             .args(["-vga", "std", "-display", "none"])
             .args(["-rtc", "base=utc"])
             .arg("-qmp")

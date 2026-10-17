@@ -461,6 +461,33 @@ fn an_agent_waiting_out_of_sight_is_a_toast() {
     wait_until("the toast taken back with the agent's end", SOON, || (app.toasts_saying(&name) == 0).then_some(()));
 }
 
+/// Dictation through WASAPI (V1, WIN20): the key opens the default
+/// microphone and the pill shows, the key again closes it and judges what
+/// it heard. The stand's microphone records zeros, so the window says it
+/// heard only silence — which it can say only of samples that came. A
+/// microphone that hears something gets as far as the daemon, which has no
+/// key here and says so; either way the capture worked.
+#[test]
+fn dictation_hears_the_microphone() {
+    use xa11y::Key::Ctrl;
+    let app = App::launch();
+    app.chord('q', &[Ctrl]);
+    app.wait_for(&live::named(live::role::BUTTON, "Stop and paste here"), SOON);
+    // Long enough for silence to be worth naming.
+    std::thread::sleep(Duration::from_secs(1));
+    app.chord('q', &[Ctrl]);
+    let said = live::poll(SOON, || {
+        app.all(live::role::LABEL)
+            .into_iter()
+            .filter_map(|label| label.data().name.clone().or(label.data().value.clone()))
+            .find(|name| {
+                name.starts_with("The microphone gave only silence") || name.starts_with("Dictation needs an API key")
+            })
+    });
+    let said = said.unwrap_or_else(|| panic!("the window said nothing of the recording. The tree:\n{}", app.dump()));
+    eprintln!("dictation: {said}");
+}
+
 fn with_agent(app: &App, session: SessionId) -> Option<SessionInfo> {
     app.observer().session(session).filter(|s| s.agent.is_some())
 }

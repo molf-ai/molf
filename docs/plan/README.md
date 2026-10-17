@@ -18,7 +18,7 @@
 |---|---|---|
 | `daemon.json` другого хоста не открывается: редактор окна запускается на той машине | [remote-config-editor.md](remote-config-editor.md) | найдено 2026-10-12, способ — вопрос к владельцу |
 | macOS стирает скрипты интеграции и шимы из `T/`: zsh без конфига человека, агенты без хуков | [temp-cleanup.md](temp-cleanup.md) | найдено 2026-10-16, способ — вопрос к владельцу |
-| Windows целиком: демон и окно нативно, всё, что есть на Linux и macOS; стенд — своя VM в `xtask` | [windows.md](windows.md) | решено владельцем 2026-10-16 (D265, D269); ветка `windows`: демон, окно, агенты, трей, zip сделаны и проверены на стенде 2026-10-17 (спека [windows.md](../spec/windows.md)); остались toast, раскладка в слое 3, голос, телефон и `ssh` вживую, Defender |
+| Windows целиком: демон и окно нативно, всё, что есть на Linux и macOS; стенд — своя VM в `xtask` | [windows.md](windows.md) | решено владельцем 2026-10-16 (D265, D269); ветка `windows`: демон, окно, агенты, toast, трей, клавиатура, голос до микрофона, телефон и `ssh` по сети VM, zip сделаны и проверены на стенде 2026-10-17 (спека [windows.md](../spec/windows.md)); остались SmartScreen и Defender, вопросы брандмауэра и `ssh` на столе |
 | Демон в WSL — второй вариант к нативному на Windows | [windows-wsl.md](windows-wsl.md) | отложено владельцем 2026-10-16; сначала ресёрч |
 | Уведомления по одному стандарту: уровни, места, свой `UNUserNotificationCenter` на macOS, каналы Android | [notifications.md](notifications.md) | решено (D157), не начат — можно начинать: ядро клиента сделано (D251) |
 | Релизная сборка Android — strip, релизное ядро, одна ABI, R8 | [android-release.md](android-release.md) | отложено владельцем 2026-09-26 |
@@ -47,7 +47,8 @@
 - Windows на настоящем железе (ветка `windows`, решено: машину найдёт
   владелец): распаковать `molf-windows-x86_64.zip` из `cargo xtask
   windows-package`, пройти SmartScreen, `molf` в терминале и с ярлыка, агент
-  Claude Code в pwsh, toast, трей. И вопрос по пути: срок `--version` для
+  Claude Code в pwsh, toast, трей, диктовка с ключом Gemini (`ctrl-q`,
+  фраза, `ctrl-q`). И вопрос по пути: срок `--version` для
   шима на Windows ([windows.md](windows.md), срез 4).
 
 - Закрытие окна на Mac с Touch Bar (D271): со сборкой после 2026-10-16

@@ -11,7 +11,9 @@ use std::{collections::HashSet, sync::Arc};
 use molf_agents::{Agent, HookEvent, Signal};
 use molf_proto::{AgentInfo, AgentState};
 
-use crate::{names, process_watch::Watch};
+use molf_platform::process::Watch;
+
+use crate::names;
 
 #[derive(Debug, Default)]
 pub struct AgentTrack {

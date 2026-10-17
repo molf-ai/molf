@@ -123,7 +123,7 @@ pub fn daemon(dirs: &Dirs) -> Daemon {
     }
     let text = std::fs::read_to_string(dirs.lock()).unwrap_or_default();
     match parse(&text) {
-        Some((pid, build)) if alive(pid) => Daemon::Running { pid, build },
+        Some((pid, build)) if crate::process::alive(pid) => Daemon::Running { pid, build },
         _ => Daemon::Changing,
     }
 }
@@ -146,44 +146,6 @@ fn parse(text: &str) -> Option<(u32, String)> {
     Some((pid, if build.is_empty() { "unknown".to_string() } else { build.to_string() }))
 }
 
-/// Whether a process `pid` exists, ours to signal or not.
-#[cfg(unix)]
-fn alive(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
-    // SAFETY: signal 0 only asks; nothing is sent.
-    let asked = unsafe { libc::kill(pid, 0) };
-    asked == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-#[cfg(windows)]
-fn alive(pid: u32) -> bool {
-    crate::windows::process_alive(pid)
-}
-
-/// Asks the daemon `pid` to leave the way it leaves on `Shutdown` (DM4).
-#[cfg(unix)]
-fn ask_to_leave(pid: u32) -> io::Result<()> {
-    let pid = libc::pid_t::try_from(pid).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
-    // SAFETY: a plain syscall. The pid is read under the daemon's own lock,
-    // which it holds for its whole life, so the number is its.
-    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-/// The daemon's leave event (`windows::LeaveEvent`) when it has one; a
-/// process that has none — killed half-way through its start — is ended
-/// outright, as the last resort the plan names.
-#[cfg(windows)]
-fn ask_to_leave(pid: u32) -> io::Result<()> {
-    if crate::windows::LeaveEvent::set("daemon", pid)? {
-        return Ok(());
-    }
-    tracing::warn!(pid, "the daemon has no leave event; terminating it");
-    crate::windows::terminate(pid)
-}
-
 /// Asks the daemon in the lock file to leave, then waits for the lock to
 /// come free. Its sessions end as in a crash; the next daemon starts with
 /// none (DM13).
@@ -191,7 +153,10 @@ pub fn stop(dirs: &Dirs) -> io::Result<()> {
     let Daemon::Running { pid, .. } = daemon(dirs) else {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "no whole record in the daemon's lock file"));
     };
-    ask_to_leave(pid)?;
+    // The pid is read under the daemon's own lock, which it holds for its
+    // whole life, so the number is its. One that cannot be asked — killed
+    // half-way through its start — is ended outright, the last resort.
+    crate::process::leave("daemon", pid)?;
     let deadline = Instant::now() + LEAVE;
     while lock_held(dirs)? {
         if Instant::now() > deadline {
@@ -222,28 +187,12 @@ pub fn sessions(dirs: &Dirs) -> Option<usize> {
 /// console (`CREATE_NO_WINDOW`).
 #[cfg(windows)]
 fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-    };
-    if !alive(parent) {
+    use crate::windows::inspect;
+    if !crate::process::alive(parent) {
         return None;
     }
-    // SAFETY: a plain call; the handle is owned right after.
-    let snapshot = crate::windows::Handle::checked(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }).ok()?;
-    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
-    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-    let mut hosts = Vec::new();
-    // SAFETY: a snapshot handle we own and an entry with its size set.
-    let mut more = unsafe { Process32FirstW(snapshot.raw(), &mut entry) } != 0;
-    while more {
-        let name = crate::windows::from_wide(&entry.szExeFile).to_string_lossy().to_ascii_lowercase();
-        if entry.th32ParentProcessID == parent && (name == "openconsole.exe" || name == "conhost.exe") {
-            hosts.push(entry.th32ProcessID);
-        }
-        // SAFETY: as above.
-        more = unsafe { Process32NextW(snapshot.raw(), &mut entry) } != 0;
-    }
-    Some(hosts)
+    let all = inspect::snapshot();
+    Some(all.iter().filter(|e| e.parent == parent && inspect::is_console_host(&e.name)).map(|e| e.pid).collect())
 }
 
 /// The children of `parent` that have a controlling terminal, by pid.
@@ -320,18 +269,12 @@ mod tests {
     /// is gone, is a daemon changing — never a build to name.
     #[test]
     fn a_held_lock_without_a_whole_record_is_changing() {
-        #[cfg(windows)]
-        let lock_it = |lock: &std::fs::File| assert!(try_lock(lock, true).unwrap());
         let temp = tempfile::tempdir().unwrap();
         let dirs = Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
         std::fs::create_dir_all(&dirs.runtime).unwrap();
         assert_eq!(daemon(&dirs), Daemon::None);
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dirs.lock()).unwrap();
-        #[cfg(unix)]
-        // SAFETY: a plain syscall on a descriptor we own.
-        assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX | libc::LOCK_NB) }, 0);
-        #[cfg(windows)]
-        lock_it(&lock);
+        assert!(try_lock(&lock, true).unwrap());
         assert_eq!(daemon(&dirs), Daemon::Changing, "empty");
         std::fs::write(dirs.lock(), format!("{} ab", std::process::id())).unwrap();
         assert_eq!(daemon(&dirs), Daemon::Changing, "cut short");

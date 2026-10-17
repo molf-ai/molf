@@ -11,6 +11,18 @@ pub use std::os::unix::net::{UnixListener, UnixStream};
 #[cfg(windows)]
 pub use uds_windows::{UnixListener, UnixStream};
 
+/// A listener at `path` that only this user may connect to. On Unix the
+/// file says so (`0600`) — though not before `bind` returns: the directory
+/// it is in must be private already, and that is what keeps others out in
+/// the moment between. On Windows the runtime directory is in the profile,
+/// and its ACL is the whole story.
+pub fn bind_private(path: &std::path::Path) -> std::io::Result<UnixListener> {
+    let listener = UnixListener::bind(path)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    Ok(listener)
+}
+
 /// What `poll` waits on: a descriptor on Unix, a `SOCKET` on Windows.
 #[cfg(unix)]
 pub type RawSocket = std::os::fd::RawFd;

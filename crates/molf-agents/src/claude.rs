@@ -43,7 +43,6 @@ use serde_json::{Value, json};
 use crate::{
     Signal,
     adapter::{Injection, prompt, text, utf8},
-    files::write_if_changed,
     version::Version,
 };
 
@@ -84,7 +83,7 @@ const EVENTS: &[(&str, bool)] = &[
 pub(crate) fn prepare(runtime_dir: &Path, hook: &Path) -> std::io::Result<Injection> {
     let file = settings_file(runtime_dir);
     let text = serde_json::to_string_pretty(&settings(utf8(hook)?)).map_err(std::io::Error::other)?;
-    write_if_changed(&file, text.as_bytes(), 0o644)?;
+    molf_platform::install::write_if_changed(&file, text.as_bytes(), 0o644)?;
     Ok(Injection {
         words: vec!["--settings".into(), utf8(&file)?.to_string()],
         // A second `--settings` would fight with the user's over which one

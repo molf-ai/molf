@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use molf_platform::process::{self, Group};
+
 /// The numeric core of a version. A pre-release tail is dropped on purpose:
 /// what is being asked is "does this build have the mechanism", and an alpha of
 /// the release that introduced it does.
@@ -51,13 +53,11 @@ fn ask_within(executable: &Path, deadline: Duration) -> Option<String> {
     let mut child = loop {
         let mut command = Command::new(executable);
         command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-        // A group of its own, so that what it started goes with it.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        // No console of its own flashing up for a moment: the daemon has
-        // none to share.
-        #[cfg(windows)]
-        molf_platform::windows::without_console(&mut command);
+        // A group of its own, so that what it started goes with it; no
+        // console of its own flashing up for a moment, the daemon has none to
+        // share.
+        Group::prepare(&mut command);
+        process::no_console(&mut command);
         match command.spawn() {
             Ok(child) => break child,
             // Somebody has the file open for writing: an updater replacing the
@@ -73,11 +73,9 @@ fn ask_within(executable: &Path, deadline: Duration) -> Option<String> {
     // otherwise wait for a reader that is waiting for it to exit. The reader
     // is left behind if the deadline passes; killing the group below closes
     // the pipe under it.
-    // On Windows the group is a job that ends everything in it when its last
-    // handle goes. Assigned right after the start: a `--version` starts
-    // nothing in the microseconds before.
-    #[cfg(windows)]
-    let _job = tree::Job::around(&child);
+    // On Windows the group is a job, assigned right after the start: a
+    // `--version` starts nothing in the microseconds before.
+    let group = Group::of(&child);
     let mut stdout = child.stdout.take()?;
     let (sender, output) = mpsc::channel();
     std::thread::spawn(move || {
@@ -87,59 +85,10 @@ fn ask_within(executable: &Path, deadline: Duration) -> Option<String> {
     let text = output.recv_timeout(deadline.saturating_sub(started.elapsed())).ok().flatten();
     // Answered or not, the question is over, and nothing it started has any
     // business going on: a node CLI's helper, a shell script's `sleep`. The
-    // group is still ours to signal, because its leader is not reaped yet.
-    // SAFETY: kill(2) with a negative pid signals that process group; no
-    // memory is involved.
-    #[cfg(unix)]
-    unsafe {
-        libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL)
-    };
-    #[cfg(windows)]
-    let _ = child.kill();
+    // group is still ours to end, because its leader is not reaped yet.
+    group.kill();
     let _ = child.wait();
     text.filter(|text| !text.trim().is_empty())
-}
-
-#[cfg(windows)]
-mod tree {
-    use std::os::windows::io::AsRawHandle;
-
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
-    };
-
-    /// A job that kills what is in it when dropped.
-    pub(super) struct Job(windows_sys::Win32::Foundation::HANDLE);
-
-    impl Job {
-        pub(super) fn around(child: &std::process::Child) -> Option<Self> {
-            // SAFETY: plain calls on a handle we create and own.
-            unsafe {
-                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-                if job.is_null() {
-                    return None;
-                }
-                let job = Job(job);
-                let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                let set = SetInformationJobObject(
-                    job.0,
-                    JobObjectExtendedLimitInformation,
-                    (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                );
-                (set != 0 && AssignProcessToJobObject(job.0, child.as_raw_handle()) != 0).then_some(job)
-            }
-        }
-    }
-
-    impl Drop for Job {
-        fn drop(&mut self) {
-            // SAFETY: the job's handle, closed once; closing it ends the job.
-            unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
-        }
-    }
 }
 
 #[cfg(test)]

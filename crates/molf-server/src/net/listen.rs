@@ -53,9 +53,7 @@ impl ListenSpec {
             ListenSpec::Interface { name, port } => addresses
                 .addresses(name)
                 .into_iter()
-                // A link-local IPv6 address needs a scope to be reached and
-                // is not one a phone can be given.
-                .filter(|ip| !matches!(ip, IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfe80))
+                .filter(|ip| !link_local(ip))
                 .map(|ip| SocketAddr::new(ip, *port))
                 .collect(),
         }
@@ -75,7 +73,7 @@ pub trait AddressSource: Send + Sync {
     }
 }
 
-/// `getifaddrs`, the real thing.
+/// The kernel's own (`molf_platform::net`), the real thing.
 pub struct SystemAddresses;
 
 /// What the kernel calls the loopback interface: `lo` on Linux, `lo0` on
@@ -89,24 +87,19 @@ pub const LOOPBACK: &str = if cfg!(target_os = "macos") {
     "lo"
 };
 
-/// `GetAdaptersAddresses` on Windows, by each adapter's friendly name —
-/// "Ethernet", "Wi-Fi", "Tailscale": the name a person sees in Settings.
-#[cfg(windows)]
 impl AddressSource for SystemAddresses {
     fn addresses(&self, interface: &str) -> Vec<IpAddr> {
-        adapters().into_iter().find(|(name, _)| name == interface).map(|(_, ips)| ips).unwrap_or_default()
+        molf_platform::net::interfaces()
+            .into_iter()
+            .find(|(name, _)| name == interface)
+            .map_or_else(Vec::new, |(_, ips)| ips)
     }
 
     fn interfaces(&self) -> Vec<(String, Vec<IpAddr>)> {
-        adapters()
+        molf_platform::net::interfaces()
             .into_iter()
-            .map(|(name, ips)| {
-                let ips = ips
-                    .into_iter()
-                    .filter(|ip| {
-                        !ip.is_loopback() && !matches!(ip, IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfe80)
-                    })
-                    .collect::<Vec<_>>();
+            .map(|(name, mut ips)| {
+                ips.retain(|ip| !ip.is_loopback() && !link_local(ip));
                 (name, ips)
             })
             .filter(|(_, ips)| !ips.is_empty())
@@ -114,115 +107,10 @@ impl AddressSource for SystemAddresses {
     }
 }
 
-/// Every adapter that is up, with its unicast addresses.
-#[cfg(windows)]
-fn adapters() -> Vec<(String, Vec<IpAddr>)> {
-    use windows_sys::Win32::{
-        Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS},
-        NetworkManagement::{
-            IpHelper::{GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH},
-            Ndis::IfOperStatusUp,
-        },
-        Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6},
-    };
-    let mut size = 16 * 1024u32;
-    let mut buffer: Vec<u64> = Vec::new();
-    for _ in 0..4 {
-        buffer = vec![0u64; (size as usize).div_ceil(8)];
-        // SAFETY: a buffer of `size` bytes, 8-aligned as the structures want.
-        let rc = unsafe {
-            GetAdaptersAddresses(
-                u32::from(AF_UNSPEC),
-                GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST,
-                std::ptr::null(),
-                buffer.as_mut_ptr().cast(),
-                &mut size,
-            )
-        };
-        if rc == ERROR_SUCCESS {
-            break;
-        }
-        if rc != ERROR_BUFFER_OVERFLOW {
-            return Vec::new();
-        }
-    }
-    let mut out = Vec::new();
-    let mut adapter = buffer.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
-    // SAFETY: a linked list the call wrote into `buffer`, which outlives it.
-    unsafe {
-        while !adapter.is_null() {
-            let a = &*adapter;
-            if a.OperStatus == IfOperStatusUp {
-                let len = (0..).take_while(|&i| *a.FriendlyName.add(i) != 0).count();
-                let name = String::from_utf16_lossy(std::slice::from_raw_parts(a.FriendlyName, len));
-                let mut ips = Vec::new();
-                let mut unicast = a.FirstUnicastAddress;
-                while !unicast.is_null() {
-                    let sockaddr = (*unicast).Address.lpSockaddr;
-                    if !sockaddr.is_null() {
-                        match (*sockaddr).sa_family {
-                            family if family == AF_INET => {
-                                let v4 = &*(sockaddr as *const SOCKADDR_IN);
-                                ips.push(IpAddr::V4(std::net::Ipv4Addr::from(u32::from_be(v4.sin_addr.S_un.S_addr))));
-                            }
-                            family if family == AF_INET6 => {
-                                let v6 = &*(sockaddr as *const SOCKADDR_IN6);
-                                ips.push(IpAddr::V6(std::net::Ipv6Addr::from(v6.sin6_addr.u.Byte)));
-                            }
-                            _ => {}
-                        }
-                    }
-                    unicast = (*unicast).Next;
-                }
-                out.push((name, ips));
-            }
-            adapter = a.Next;
-        }
-    }
-    out
-}
-
-#[cfg(unix)]
-impl AddressSource for SystemAddresses {
-    fn addresses(&self, interface: &str) -> Vec<IpAddr> {
-        let Ok(addrs) = nix::ifaddrs::getifaddrs() else { return Vec::new() };
-        let mut out = Vec::new();
-        for addr in addrs {
-            if addr.interface_name != interface {
-                continue;
-            }
-            let Some(address) = addr.address else { continue };
-            if let Some(v4) = address.as_sockaddr_in() {
-                out.push(IpAddr::V4(v4.ip()));
-            } else if let Some(v6) = address.as_sockaddr_in6() {
-                out.push(IpAddr::V6(v6.ip()));
-            }
-        }
-        out
-    }
-
-    fn interfaces(&self) -> Vec<(String, Vec<IpAddr>)> {
-        let Ok(addrs) = nix::ifaddrs::getifaddrs() else { return Vec::new() };
-        let mut out: Vec<(String, Vec<IpAddr>)> = Vec::new();
-        for addr in addrs {
-            let Some(address) = addr.address else { continue };
-            let ip = if let Some(v4) = address.as_sockaddr_in() {
-                IpAddr::V4(v4.ip())
-            } else if let Some(v6) = address.as_sockaddr_in6() {
-                IpAddr::V6(v6.ip())
-            } else {
-                continue;
-            };
-            if ip.is_loopback() || matches!(ip, IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfe80) {
-                continue;
-            }
-            match out.iter_mut().find(|(name, _)| *name == addr.interface_name) {
-                Some((_, ips)) => ips.push(ip),
-                None => out.push((addr.interface_name.clone(), vec![ip])),
-            }
-        }
-        out
-    }
+/// A link-local IPv6 address needs a scope to be reached and is not one a
+/// phone can be given.
+fn link_local(ip: &IpAddr) -> bool {
+    matches!(ip, IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfe80)
 }
 
 /// How long `accept` waits after failing before the next try.

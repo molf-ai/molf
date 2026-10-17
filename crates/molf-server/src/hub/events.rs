@@ -13,7 +13,7 @@ use molf_session::{Clipboard, Event};
 
 use super::{
     Hub,
-    agents::{name_from_agent, process_is_gone},
+    agents::name_from_agent,
     sessions::{canonical, is_shell},
 };
 use crate::{cwd::ProcReading, entry::Entry, registry::Removed};
@@ -156,7 +156,7 @@ impl Hub {
             if !(active || waiting) || !entry.has_process() {
                 continue;
             }
-            if entry.meta.lock().unwrap().agent.reap(process_is_gone) {
+            if entry.meta.lock().unwrap().agent.reap(molf_platform::process::gone) {
                 self.changed(&entry);
             }
             let Some(foreground) = entry.live().and_then(|s| s.foreground()) else { continue };

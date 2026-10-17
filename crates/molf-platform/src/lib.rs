@@ -7,9 +7,12 @@
 pub mod atomic;
 #[cfg(unix)]
 pub mod fds;
+pub mod install;
 pub mod logging;
+pub mod net;
 pub mod paths;
 pub mod persist;
+pub mod process;
 pub mod running;
 pub mod socket;
 pub mod system;

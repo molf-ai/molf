@@ -224,12 +224,9 @@ fn write_scripts(dir: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        // Rewritten only when it differs: a running shell may be reading it.
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(content) {
-            std::fs::write(&path, content)?;
-            #[cfg(unix)]
-            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
-        }
+        // Rewritten only when it differs, and then into place: a running
+        // shell may be reading it.
+        molf_platform::install::write_if_changed(&path, content.as_bytes(), 0o644)?;
     }
     Ok(())
 }

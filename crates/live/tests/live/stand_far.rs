@@ -60,8 +60,6 @@ fn far_side_for_the_windows_stand() {
         cols: 80,
         rows: 24,
         name: Some(name.clone()),
-        colors: None,
-        palette: None,
     };
     let Some(CallResult::Spawned { session }) = there.call(Call::Spawn(spawn)) else { panic!("no session here") };
     let seen =

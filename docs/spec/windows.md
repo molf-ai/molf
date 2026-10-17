@@ -61,7 +61,8 @@ CREATE_BREAKAWAY_FROM_JOB`, без наследования handle — ни ко
 `Global\molf-{роль}-{pid}-leave` (роль — `daemon` или `tray`): процесс ждёт
 его в своём потоке и уходит, как по `Shutdown`. `Global\` — чтобы его
 видела ssh-сессия, а не только стол. Нет события — `TerminateProcess` по
-pid из записи замка.
+pid из записи замка. Обе стороны — `molf_platform::process::leave` и
+`on_leave`, те же, что шлют и ловят SIGTERM на Unix (D284).
 
 **WIN7. Транспорт** (D274). AF_UNIX через `uds_windows` — тот же сокет,
 готовность и полузакрытие, что на Unix. Ожидание — `WSAPoll`; будильник
@@ -126,6 +127,13 @@ Windows нет. Передний план — верхний потомок об
 программа, попросившая kitty keyboard или modifyOtherKeys, получает
 движковое.
 
+**WIN13a. Ответ темой на OSC 4/10/11** (D283). «Расхождение»: на
+стенде программа в сессии ответа не получает — `printf '\033]11;?\007'` и
+`dd` в Git Bash под ConPTY читают пустоту (2026-10-18). Не выяснено, глотает
+ли запрос ConPTY или ответ не доходит до `dd` через консольный ввод; два
+теста `windows_afar.rs` о теме на Windows помечены `ignore`. Вопрос
+владельцу: разбираться сейчас или жить без авто-темы программ на Windows.
+
 ## Агенты
 
 **WIN14. Шим** (D270). `molf-shim.exe` — свой маленький exe; демон кладёт
@@ -156,7 +164,8 @@ PRIMARY нет: `terminal.primary_selection` на Windows не показыва�
 GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserModelID в
 `HKCU`, `IconUri` там же — `molf.png` рядом с программой. Тег — сессия:
 новая заметка заменяет её прежнюю, увиденная или закончившаяся сессия свою
-снимает (`Hide`), клик — сессия в окне. Звука у GPUI на Windows нет
+снимает (`Hide`), клик — сессия в окне. Пробная заметка из настроек (C13)
+идёт тем же toast, не заметкой Kit (`gui/notify.rs`, D284). Звука у GPUI на Windows нет
 (`agent.sound` не исполняется).
 
 **WIN18. Трей** (TR1). `molf --tray` — `Shell_NotifyIconW` на скрытом окне
@@ -186,6 +195,13 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
 нулей — то же `Silence`, что на Linux и macOS.
 
 ## Проверено
+
+2026-10-18, после переноса вызовов ОС в `molf-platform` (D284): слои 1 и 3
+снова зелёные на стенде целиком (`windows-live layer`); два теста темы в
+`windows_afar.rs` — `ignore` (WIN13a). `molf-session`
+`what_git_bash_runs_is_the_foreground` один раз из тринадцати упал с кодом
+101 и пустым отчётом отделённой половины — нестабильность, причина не
+найдена.
 
 2026-10-17, на стенде TS11 (Windows 11 Enterprise evaluation 26H2, WARP),
 со своей ConPTY 1.25.

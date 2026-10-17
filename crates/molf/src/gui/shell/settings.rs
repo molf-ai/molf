@@ -127,7 +127,7 @@ impl Shell {
             quiet: self.settings().agent.sound == Sound::None,
         };
         if let Some(desktop) = &self.desktop {
-            desktop.show(TEST_NOTE, note);
+            desktop.show(TEST_NOTE, note, cx);
             return;
         }
         let Some((handle, _)) = self.settings_window.clone() else { return };

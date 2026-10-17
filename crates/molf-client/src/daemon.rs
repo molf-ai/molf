@@ -181,29 +181,10 @@ pub fn ensure(
 /// serve (DM2). Its standard output is nobody's — the proxy's is the
 /// protocol — and its error output is the starter's until it detaches,
 /// so a daemon that cannot even get that far says so where someone looks.
-///
-/// On Windows there is no fork to detach with: the daemon is started apart
-/// from the outset (`molf_platform::windows::spawn_detached`), and opens its
-/// own log for its error output.
-#[cfg(windows)]
 pub fn spawn(server: &Path, dirs: &Dirs) -> io::Result<()> {
     let mut args = vec!["daemon".to_string()];
     args.extend(dirs.as_args());
-    molf_platform::windows::spawn_detached(server, &args).map(drop)
-}
-
-#[cfg(unix)]
-pub fn spawn(server: &Path, dirs: &Dirs) -> io::Result<()> {
-    std::process::Command::new(server)
-        .arg("daemon")
-        .args(dirs.as_args())
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        // The child forks and its parent half exits at once; waiting for it
-        // leaves no zombie behind.
-        .and_then(|mut child| child.wait())
-        .map(drop)
+    molf_platform::process::spawn_daemon(server, &args)
 }
 
 /// Why there is no `molf-server` beside the running executable.

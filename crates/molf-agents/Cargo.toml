@@ -11,20 +11,8 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-# poll(2): one thread over many hook connections, see `listen`.
-libc.workspace = true
 # The local socket and its `poll`, the same on every system.
 molf-platform.workspace = true
-
-# Windows: the job a `--version` runs in, and short names for Codex's hook.
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_Storage_FileSystem",
-    "Win32_System_JobObjects",
-    "Win32_System_Threading",
-] }
 
 [dev-dependencies]
 tempfile = "3"

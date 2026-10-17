@@ -582,7 +582,7 @@ impl App {
         assert!(
             front.is_some(),
             "molf's window would not come to the front; in front: {:?}",
-            windows::foreground_owner().map(|pid| (pid, molf_platform::windows::process::image(pid)))
+            windows::foreground_owner().map(|pid| (pid, molf_platform::windows::inspect::image(pid)))
         );
     }
 
@@ -721,7 +721,7 @@ pub mod procs {
         process::{Child, Command},
     };
 
-    use molf_platform::windows::process;
+    use molf_platform::windows::inspect;
 
     pub fn spawn(label: &str, command: &mut Command) -> Child {
         command.spawn().unwrap_or_else(|err| panic!("could not start {label} ({:?}): {err}", command.get_program()))
@@ -730,10 +730,10 @@ pub mod procs {
     /// `(pid, parent, program name, command line)` of every process this
     /// user may read.
     pub fn table() -> Vec<(u32, u32, String, String)> {
-        process::snapshot()
+        inspect::snapshot()
             .into_iter()
             .map(|entry| {
-                let line = process::full_command_line(entry.pid).unwrap_or_default();
+                let line = inspect::full_command_line(entry.pid).unwrap_or_default();
                 (entry.pid, entry.parent, entry.name, line)
             })
             .collect()
@@ -758,15 +758,15 @@ pub mod procs {
 
     /// The processes below `pid`, however deep: a session's shell and what
     /// it runs are the daemon's descendants. A pid Windows reused for a
-    /// younger process is not a child (`process::children`).
+    /// younger process is not a child (`inspect::children`).
     pub fn descendants(pid: u32) -> Vec<(u32, String)> {
-        let all = process::snapshot();
+        let all = inspect::snapshot();
         let mut found: Vec<(u32, String)> = Vec::new();
         let mut parents = vec![pid];
         while let Some(parent) = parents.pop() {
-            for child in process::children(&all, parent) {
+            for child in inspect::children(&all, parent) {
                 if !found.iter().any(|(pid, _)| *pid == child.pid) {
-                    found.push((child.pid, process::command_line(child.pid).unwrap_or(child.name)));
+                    found.push((child.pid, inspect::command_line(child.pid).unwrap_or(child.name)));
                     parents.push(child.pid);
                 }
             }
@@ -789,15 +789,15 @@ pub mod procs {
     }
 
     pub fn kill(pid: u32) {
-        let _ = molf_platform::windows::terminate(pid);
+        let _ = molf_platform::process::kill(pid);
     }
 
     pub fn alive(pid: u32) -> bool {
-        molf_platform::windows::process_alive(pid)
+        molf_platform::process::alive(pid)
     }
 
     pub fn parent_of(pid: u32) -> Option<u32> {
-        process::snapshot().into_iter().find(|entry| entry.pid == pid).map(|entry| entry.parent)
+        inspect::snapshot().into_iter().find(|entry| entry.pid == pid).map(|entry| entry.parent)
     }
 }
 

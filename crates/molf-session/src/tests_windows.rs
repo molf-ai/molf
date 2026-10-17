@@ -193,9 +193,9 @@ fn a_kill_ends_the_program() {
     assert!(ping.comm.eq_ignore_ascii_case("ping"), "{ping:?}");
     probe.session.kill();
     let deadline = Instant::now() + Duration::from_secs(20);
-    while molf_platform::windows::process_alive(ping.pid as u32) {
+    while molf_platform::process::alive(ping.pid as u32) {
         if Instant::now() > deadline {
-            let all = molf_platform::windows::process::snapshot();
+            let all = molf_platform::windows::inspect::snapshot();
             let me = std::process::id();
             let report: Vec<String> = all
                 .iter()
@@ -211,7 +211,7 @@ fn a_kill_ends_the_program() {
                         e.pid,
                         e.name,
                         e.parent,
-                        molf_platform::windows::process::command_line(e.pid)
+                        molf_platform::windows::inspect::command_line(e.pid)
                     )
                 })
                 .collect();
@@ -315,7 +315,7 @@ fn what_git_bash_runs_is_the_foreground() {
     let _ = std::fs::remove_file(&report);
     // SAFETY: set before the child starts, read only by it.
     unsafe { std::env::set_var(REPORT, &report) };
-    let pid = molf_platform::windows::spawn_detached(&me, &args).unwrap();
+    let pid = molf_platform::process::spawn_detached(&me, &args).unwrap();
     // SAFETY: a handle to the child, opened at once, closed by `Handle`.
     let child = molf_platform::windows::Handle::checked(unsafe {
         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid)

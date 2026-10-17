@@ -135,14 +135,10 @@ fn listen_with_deadline(
     // Whether another *live* daemon owns it is settled by the daemon's own
     // lock long before this is called.
     let _ = std::fs::remove_file(socket);
-    let listener = UnixListener::bind(socket)?;
-    // Not what keeps others out — between `bind` and this the socket has the
-    // umask's mode, and only the private directory covers that moment (see
-    // the module doc). It says the same thing on the file itself, for anyone
-    // who moves the socket somewhere less private. On Windows the directory
-    // is in the profile, and its ACL is the whole story.
-    #[cfg(unix)]
-    std::fs::set_permissions(socket, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    // The private directory is what keeps others out (see the module doc);
+    // the file says the same, for anyone who moves the socket somewhere less
+    // private.
+    let listener = socket::bind_private(socket)?;
     listener.set_nonblocking(true)?;
     let (wake, woken) = socket::pair()?;
     let stopped = Arc::new(AtomicBool::new(false));

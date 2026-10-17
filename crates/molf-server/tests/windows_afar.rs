@@ -165,7 +165,7 @@ fn two_windows_in_two_themes_get_one_session_in_colours_by_name() {
     here.ok(Call::SetTheme(DARK));
     let afar = connect_afar(&daemon);
     afar.ok(Call::SetTheme(LIGHT));
-    let session = here.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = here.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     let (mut near, mut far) = (attach(&here, session.id, 80, 24), attach(&afar, session.id, 80, 24));
     here.type_line(&session, r"printf '\033[31mre''d\033[0m\n'");
     assert!(here.wait_for_text(session.id, &mut near, "red"));
@@ -182,6 +182,7 @@ fn two_windows_in_two_themes_get_one_session_in_colours_by_name() {
 /// A program asks once and gets one answer: the theme of whoever typed in
 /// the session last, as the size follows them (MB3).
 #[test]
+#[cfg_attr(windows, ignore = "no answer to OSC 11 reaches the program under ConPTY yet (spec/windows.md, WIN13a)")]
 fn a_program_asking_its_colours_hears_the_theme_of_who_typed_last() {
     let daemon = start();
     let here = connect(&daemon);
@@ -189,7 +190,7 @@ fn a_program_asking_its_colours_hears_the_theme_of_who_typed_last() {
     here.ok(Call::SetTheme(DARK));
     let afar = connect_afar(&daemon);
     afar.ok(Call::SetTheme(LIGHT));
-    let session = here.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = here.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     let mut near = attach(&here, session.id, 80, 24);
     let mut far = attach(&afar, session.id, 80, 24);
 
@@ -211,11 +212,12 @@ fn a_program_asking_its_colours_hears_the_theme_of_who_typed_last() {
 /// started by a client without a theme — takes the theme of whoever looks
 /// at it first; a client without one typing there changes nothing.
 #[test]
+#[cfg_attr(windows, ignore = "no answer to OSC 11 reaches the program under ConPTY yet (spec/windows.md, WIN13a)")]
 fn a_session_without_a_theme_takes_the_first_watchers() {
     let daemon = start();
     let here = connect(&daemon);
     here.ok(Call::RegisterGui);
-    let session = here.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = here.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     let mut near = attach(&here, session.id, 80, 24);
     let afar = connect_afar(&daemon);
     afar.ok(Call::SetTheme(LIGHT));

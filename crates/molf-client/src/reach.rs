@@ -223,8 +223,7 @@ impl Ssh {
                 .env("SSH_ASKPASS_REQUIRE", "force")
                 .envs(askpass.env.iter().cloned());
         }
-        #[cfg(windows)]
-        molf_platform::windows::without_console(&mut ssh);
+        molf_platform::process::no_console(&mut ssh);
         ssh
     }
 
@@ -273,11 +272,7 @@ impl Ssh {
             // success.
             Err(_) => {
                 kept.take();
-                #[cfg(unix)]
-                let failed = <ExitStatus as std::os::unix::process::ExitStatusExt>::from_raw(1 << 8);
-                #[cfg(windows)]
-                let failed = <ExitStatus as std::os::windows::process::ExitStatusExt>::from_raw(1);
-                Some(Some(failed))
+                Some(Some(molf_platform::process::failure()))
             }
         }
     }

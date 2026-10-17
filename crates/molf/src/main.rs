@@ -289,14 +289,7 @@ fn hand_over(command: &str, dirs: &Dirs, revoke: Option<&str>) -> ! {
             if let Some(fingerprint) = revoke {
                 run.args(["--revoke", fingerprint]);
             }
-            #[cfg(unix)]
-            let failed = NoServer::NoExecutable(std::os::unix::process::CommandExt::exec(&mut run));
-            #[cfg(windows)]
-            let failed = match run.status() {
-                Ok(status) => std::process::exit(status.code().unwrap_or(1)),
-                Err(error) => NoServer::NoExecutable(error),
-            };
-            failed
+            NoServer::NoExecutable(molf_platform::process::exec(&mut run))
         }
         Err(error) => error,
     };

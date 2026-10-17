@@ -140,9 +140,9 @@ fn ask_shell(shell: &str, flags: &str, answer: &Path, wait: Duration) -> io::Res
             Err(error) => break Err(error),
         }
     };
-    // Whatever the profile left running in the background goes with it.
-    // SAFETY: a signal to the group the child leads.
-    unsafe { libc::kill(-(process.id() as libc::pid_t), libc::SIGKILL) };
+    // Whatever the profile left running in the background goes with it: a
+    // session's leader leads its group too.
+    molf_platform::process::Group::of(&process).kill();
     let _ = process.wait();
     if !finished? {
         return Err(io::Error::new(io::ErrorKind::TimedOut, "no answer in ten seconds"));

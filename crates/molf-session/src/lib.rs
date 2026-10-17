@@ -142,10 +142,7 @@ pub use molf_platform::system::login_shell;
 /// is being made could inherit its pipes (`pty::spawn_guard`). Nothing to
 /// guard on Unix, where the pty's descriptors are close-on-exec from birth.
 pub fn spawn_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
-    #[cfg(windows)]
-    return Some(pty::spawn_guard());
-    #[cfg(unix)]
-    None
+    pty::start_guard()
 }
 
 /// Chooses the ConPTY now, from the environment this process was started
@@ -154,7 +151,6 @@ pub fn spawn_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
 /// knobs: chosen later, at the first session, it found none and took the
 /// system's (seen in the live layer on the stand). Nothing to choose on Unix.
 pub fn choose_conpty() {
-    #[cfg(windows)]
     pty::choose();
 }
 
@@ -163,10 +159,7 @@ pub fn choose_conpty() {
 /// person's as the registry has it at this moment (D266), so a program
 /// installed after the daemon started is found by the next session.
 pub fn base_environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    #[cfg(unix)]
-    return std::env::vars_os().collect();
-    #[cfg(windows)]
-    pty::fresh_environment()
+    pty::base_environment()
 }
 
 /// What the engine has told us about the program so far. Kept outside the
@@ -401,11 +394,7 @@ impl Session {
     pub fn input_key(&self, key: &Key) -> Result<(), InputError> {
         let event = KeyEvent { key: &key.key, mods: key.mods, text: key.text.as_deref(), action: key.action };
         let follow = key.action != KeyAction::Release;
-        #[cfg(windows)]
-        return self
-            .send(follow, |term| pty::keys::for_conpty(&key.key, key.mods, key.action, term.encode_key(&event)));
-        #[cfg(not(windows))]
-        self.send(follow, |term| term.encode_key(&event))
+        self.send(follow, |term| pty::key_bytes(&key.key, key.mods, key.action, term.encode_key(&event)))
     }
 
     /// Text that came from no single key — a committed IME composition — as

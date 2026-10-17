@@ -1,7 +1,7 @@
 //! What is said in a window: a problem stays until dismissed, news goes by
 //! itself; and a refused call, said with its host's name (D217).
 
-use gpui_kit::{App, Context};
+use gpui_kit::{App, Context, Div, Role, SharedString, Stateful, div, prelude::*};
 use molf_proto::CallError;
 
 use crate::gui::{
@@ -67,17 +67,32 @@ pub(in crate::gui) fn show_notices(cx: &mut App) {
         return;
     }
     let shown = handle.update(cx, |_, window, cx| {
-        use gpui_kit::component::{WindowExt as _, notification::Notification};
+        use gpui_kit::component::{
+            WindowExt as _,
+            notification::{Notification, NotificationType},
+        };
         for notice in &notices {
-            let note = match notice {
-                // A problem stays until it is read and dismissed.
-                Notice::Problem(text) => Notification::error(text.clone()).autohide(false),
-                Notice::Titled { title, text } => {
-                    Notification::error(text.clone()).title(title.clone()).autohide(false)
-                }
-                Notice::Info(text) => Notification::info(text.clone()),
+            // A problem stays until it is read and dismissed.
+            let (kind, stays, title, text) = match notice {
+                Notice::Problem(text) => (NotificationType::Error, true, None, text),
+                Notice::Titled { title, text } => (NotificationType::Error, true, Some(title), text),
+                Notice::Info(text) => (NotificationType::Info, false, None, text),
             };
-            window.push_notification(note, cx);
+            // The toast draws its own title and message as bare text, which
+            // no screen reader sees — nor a live test (TS7): the words go in
+            // as content of our own, each with its name.
+            let (title, text) = (title.cloned().map(SharedString::from), SharedString::from(text.clone()));
+            let note = Notification::new().with_type(kind).content(move |_, _, _| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .when_some(title.clone(), |this, title| {
+                        this.child(words("notice-title", title).font_weight(gpui_kit::FontWeight::SEMIBOLD))
+                    })
+                    .child(words("notice-text", text.clone()))
+                    .into_any_element()
+            });
+            window.push_notification(note.autohide(!stays), cx);
         }
     });
     // The window closed in between: the notices wait for the next one,
@@ -88,4 +103,11 @@ pub(in crate::gui) fn show_notices(cx: &mut App) {
             shell.notices.extend(later);
         });
     }
+}
+
+/// A line of a notice, named for whoever reads the window from outside. A
+/// label's words are its value, as GPUI's own text gives them: UI Automation
+/// names a label by its value and leaves a name set beside it unread.
+fn words(id: &'static str, text: SharedString) -> Stateful<Div> {
+    div().id(id).role(Role::Label).aria_label(text.clone()).aria_value(text.clone()).text_sm().child(text)
 }

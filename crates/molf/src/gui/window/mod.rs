@@ -144,7 +144,11 @@ impl WindowView {
     /// and never out of a dialog — the palette, the switcher, a question —
     /// which gives the keyboard back to where it was when it closes.
     fn refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.focus_before_drag.is_some() || window.has_active_dialog(cx) {
+        // An open question of `ssh` keeps the keyboard as a dialog does:
+        // news from the daemon meanwhile must not send a passphrase being
+        // typed into a shell (seen on Windows, where the list's rows
+        // change while the question is up).
+        if self.focus_before_drag.is_some() || window.has_active_dialog(cx) || self.ask.is_some() {
             return;
         }
         let shell = shell::shell(cx);

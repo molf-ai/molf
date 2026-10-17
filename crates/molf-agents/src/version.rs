@@ -57,10 +57,7 @@ fn ask_within(executable: &Path, deadline: Duration) -> Option<String> {
         // No console of its own flashing up for a moment: the daemon has
         // none to share.
         #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(
-            &mut command,
-            windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
-        );
+        molf_platform::windows::without_console(&mut command);
         match command.spawn() {
             Ok(child) => break child,
             // Somebody has the file open for writing: an updater replacing the

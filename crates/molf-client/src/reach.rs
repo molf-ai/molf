@@ -223,6 +223,8 @@ impl Ssh {
                 .env("SSH_ASKPASS_REQUIRE", "force")
                 .envs(askpass.env.iter().cloned());
         }
+        #[cfg(windows)]
+        molf_platform::windows::without_console(&mut ssh);
         ssh
     }
 
@@ -551,8 +553,13 @@ fn status_line(host: &str, stream: &mut UnixStream, wait: Duration, asking: &Ato
 }
 
 /// What `uname -sm` says here: a server of this machine runs on a host
-/// that says the same (D212).
+/// that says the same (D212). Nothing on Windows: no far host is Windows
+/// (plan/windows.md), and a `uname` of Git's found on `PATH` would only
+/// flash a console up.
 pub fn platform_here() -> Option<String> {
+    if cfg!(windows) {
+        return None;
+    }
     let out = Command::new("uname").arg("-sm").output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }

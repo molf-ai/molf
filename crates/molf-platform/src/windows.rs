@@ -257,6 +257,15 @@ pub fn terminate(pid: u32) -> io::Result<()> {
     Ok(())
 }
 
+/// `command` starts without a console window of its own. A console
+/// program started by one that has no console — the window, the daemon —
+/// gets a new one, which Windows Terminal shows and brings to the front:
+/// an empty terminal per `ssh`, taking the keyboard from molf's window.
+pub fn without_console(command: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt as _;
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+}
+
 pub mod process;
 
 #[cfg(test)]

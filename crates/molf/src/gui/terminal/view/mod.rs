@@ -446,6 +446,15 @@ impl TerminalView {
         if self.marked.is_some() || !self.running() {
             return;
         }
+        // A character the layout made with ctrl+alt — AltGr — or a dead
+        // key: GPUI on Windows says so, and hands the character to the input
+        // handler (`replace_text_in_range`) once the key is let through. Sent
+        // as the key it would reach the program as ctrl+alt+q and the `@`
+        // would be lost (seen in the live layer with the German layout).
+        #[cfg(windows)]
+        if event.prefer_character_input {
+            return;
+        }
         let action = if event.is_held { KeyAction::Repeat } else { KeyAction::Press };
         self.send(InputEvent::Key(keys::key_input(&event.keystroke, action)), cx);
         // A key into the terminal ends a selection (T6) and is "seen" (P36).

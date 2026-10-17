@@ -74,9 +74,13 @@ impl WindowView {
                     let place = match target {
                         Some(other) => Place::Window(other),
                         // The tab's strip lands under the cursor.
-                        None => Place::NewWindow {
-                            bounds: Some(molf_layout::Bounds { x: x - 60.0, y: y - 15.0, width, height }),
-                        },
+                        None => {
+                            #[allow(unused_mut, reason = "moved onto the display on Windows only")]
+                            let mut bounds = molf_layout::Bounds { x: x - 60.0, y: y - 15.0, width, height };
+                            #[cfg(windows)]
+                            onto_display(&mut bounds, (x, y), cx);
+                            Place::NewWindow { bounds: Some(bounds) }
+                        }
                     };
                     shell.drop_at(drag, place, cx);
                 })
@@ -179,6 +183,24 @@ impl WindowView {
 const HOVER_CHECKS: u32 = 10;
 const HOVER_CHECK_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
 
+/// Moves `bounds` onto the display under `at`, as far as it must and no
+/// further. GPUI on Windows opens a window whose middle is off every display
+/// at that display's default bounds instead — the whole screen, under a tab
+/// let go near its edge (seen in the live layer); elsewhere the window may
+/// stand partly off the screen, as W7 places it.
+#[cfg(windows)]
+fn onto_display(bounds: &mut molf_layout::Bounds, at: (f32, f32), cx: &App) {
+    let point = gpui_kit::point(px(at.0), px(at.1));
+    let Some(display) = cx.displays().into_iter().find(|display| display.bounds().contains(&point)) else {
+        return;
+    };
+    let area = display.bounds();
+    let (left, top) = (f32::from(area.origin.x), f32::from(area.origin.y));
+    let (right, bottom) = (left + f32::from(area.size.width), top + f32::from(area.size.height));
+    bounds.x = bounds.x.min(right - bounds.width).max(left);
+    bounds.y = bounds.y.min(bottom - bounds.height).max(top);
+}
+
 /// The one of our windows, other than `except`, that the pointer is over.
 fn hovered_window(except: WindowId, cx: &mut App) -> Option<WindowId> {
     let shell = shell::shell(cx);
@@ -194,5 +216,34 @@ fn hovered_window(except: WindowId, cx: &mut App) -> Option<WindowId> {
     };
     candidates
         .into_iter()
-        .find_map(|(id, handle)| handle.update(cx, |_, window, _| window.is_window_hovered()).ok()?.then_some(id))
+        .find_map(|(id, handle)| handle.update(cx, |_, window, _| under_pointer(window)).ok()?.then_some(id))
+}
+
+/// Whether the pointer is over `window`, as the platform tells it. GPUI's
+/// hover on Linux and macOS (D83). On Windows the hover follows a mouse
+/// move, and a hand that lets go without moving leaves none — seen in the
+/// live layer, where the tab went to a window of its own: Windows itself
+/// is asked there, which window is topmost at the pointer, a stranger's
+/// included (D281).
+fn under_pointer(window: &gpui_kit::Window) -> bool {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::{
+            Foundation::POINT,
+            UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint},
+        };
+        // The trait's, not GPUI's own `window_handle`, which is its id.
+        let Ok(handle) = HasWindowHandle::window_handle(window) else { return false };
+        let RawWindowHandle::Win32(ours) = handle.as_raw() else { return false };
+        let mut at = POINT { x: 0, y: 0 };
+        // SAFETY: plain queries about the pointer and the window under it.
+        let root = unsafe {
+            GetCursorPos(&mut at);
+            GetAncestor(WindowFromPoint(at), GA_ROOT)
+        };
+        root as isize == ours.hwnd.get()
+    }
+    #[cfg(not(windows))]
+    window.is_window_hovered()
 }

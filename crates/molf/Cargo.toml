@@ -74,6 +74,9 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 # Windows: the console a command role speaks to (`main.rs`), the tray in the
 # notification area (`tray/windows.rs`).
 [target.'cfg(windows)'.dependencies]
+# The HWND of a GPUI window, for which window is under the pointer (D281);
+# the version GPUI itself uses.
+raw-window-handle = "0.6"
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

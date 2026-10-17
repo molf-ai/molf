@@ -4672,6 +4672,7 @@ dependencies = [
  "parking_lot",
  "png 0.18.1",
  "qrcode",
+ "raw-window-handle",
  "rust-embed",
  "serde",
  "serde_json",

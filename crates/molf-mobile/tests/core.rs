@@ -82,10 +82,11 @@ fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
     Daemon { hub, dirs, _temp: temp }
 }
 
-/// Failures on the stand came with Git's bash saying `fatal error -
-/// add_item ("\??\C:\Program Files\Git", "/", ...) failed, errno 1` on the
-/// screen, only under `cargo xtask windows-live`: a failing test then
-/// names every MSYS process alive, with its session and parent.
+/// Git's bash on the stand died at start with `fatal error - add_item
+/// ("\??\C:\Program Files\Git", "/", ...) failed, errno 1` when the boot's
+/// first MSYS process came over ssh (the stand now starts one on the
+/// desktop first): a failing test names every MSYS process alive, with its
+/// session and parent, should anything like it come back.
 #[cfg(windows)]
 fn tell_msys_on_failure() {
     static ONCE: std::sync::Once = std::sync::Once::new();

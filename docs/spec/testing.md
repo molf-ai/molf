@@ -195,7 +195,11 @@ Wayland (sway) не делается: поведение на niri провер�
   `$XDG_CACHE_HOME/molf-windows`.
 - `cargo xtask windows-live [фильтр]` — свежий `run.qcow2` поверх образа и
   постоянный `cache.qcow2` (M: — `target/`, `CARGO_HOME`, `RUSTUP_HOME`),
-  дерево (`git ls-files`, `vendor/ghostty`, `vendor/crates`) через `tar` и
+  первый за загрузку MSYS-процесс (`sh` Git) — на рабочем столе, как у
+  человека: первый из ssh (session 0, job `sshd`) время от времени
+  оставлял `sh` в псевдоконсоли умирать на старте («fatal error -
+  add_item», errno 1, четыре холодных прогона из девяти); дерево
+  (`git ls-files`, `vendor/ghostty`, `vendor/crates`) через `tar` и
   `scp` в `C:\molf`, шаги по фильтру, VM выключается. Печатает, сколько дней
   осталось evaluation. У VM звуковая карта с микрофоном (`hda-micro`) на
   бэкенде QEMU `none`: Windows видит микрофон, он пишет нули, а хост не

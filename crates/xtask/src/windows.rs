@@ -119,6 +119,16 @@ fn up(home: &Home) -> Result<Vm, String> {
         return Err(error);
     }
     ssh.check("powershell -NoProfile -ExecutionPolicy Bypass -File C:\\stand\\cache.ps1")?;
+    // The first MSYS process of a boot sets up what every later one
+    // shares. Started over ssh — session 0, inside sshd's job — it left Git's
+    // sh dying at start in a pseudoconsole now and then ("fatal error -
+    // add_item", errno 1; four cold runs of nine), until one started on the
+    // desktop. On a person's machine the first one starts there, and so it
+    // does here.
+    match desk(&ssh, "\"C:\\Program Files\\Git\\bin\\sh.exe\" -c true", None)? {
+        0 => {}
+        code => return Err(format!("Git's sh on the desktop exited with {code}")),
+    }
     evaluation_left(&ssh);
     Ok(vm)
 }

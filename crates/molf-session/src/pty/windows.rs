@@ -98,6 +98,11 @@ struct Api {
     flags: u32,
 }
 
+/// Finds the ConPTY now rather than at the first session (`choose_conpty`).
+pub(crate) fn choose() {
+    let _ = api();
+}
+
 /// The ConPTY in use, found once per process.
 fn api() -> &'static Api {
     static API: OnceLock<Api> = OnceLock::new();

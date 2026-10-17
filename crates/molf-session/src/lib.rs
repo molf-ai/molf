@@ -147,6 +147,16 @@ pub fn spawn_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
     None
 }
 
+/// Chooses the ConPTY now, from the environment this process was started
+/// with (`MOLF_CONPTY`). The daemon calls it before its environment becomes
+/// the person's from the registry (D266), which knows nothing of molf's own
+/// knobs: chosen later, at the first session, it found none and took the
+/// system's (seen in the live layer on the stand). Nothing to choose on Unix.
+pub fn choose_conpty() {
+    #[cfg(windows)]
+    pty::choose();
+}
+
 /// The environment a session starts from, before molf adds its own: the
 /// daemon's on Unix — which is the login shell's (D208) — and on Windows the
 /// person's as the registry has it at this moment (D266), so a program

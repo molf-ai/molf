@@ -299,6 +299,9 @@ fn menu(hwnd: HWND) {
         let chosen =
             TrackPopupMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, hwnd, std::ptr::null()) as usize;
         DestroyMenu(popup);
+        // The live test reads it: a menu closed by a click it did not take
+        // and an action that went nowhere look the same from outside.
+        tracing::info!(chosen, "tray: menu closed");
         match chosen {
             OPEN_WINDOW => with_actions(|actions| actions.open_window()),
             STOP_DAEMON => with_actions(|actions| actions.stop_daemon()),

@@ -283,6 +283,19 @@ impl Shell {
     /// Another window process has the seat and this one shows nothing yet:
     /// its start is handed over, and it leaves.
     fn hand_over(&mut self) {
+        // Windows lets a process bring its window to the front only when the
+        // one in front lets it: this process was started by the person — a
+        // terminal, the tray, a shortcut — and passes that on to the window
+        // process, which would otherwise only flash in the taskbar. Any
+        // process, for the moment this one has left: it does not know
+        // which process holds the seat.
+        #[cfg(windows)]
+        // SAFETY: a plain call.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
+                windows_sys::Win32::UI::WindowsAndMessaging::ASFW_ANY,
+            );
+        }
         let request = Call::OpenWindow { request_id: request_id(), cwd: self.launch.cwd.clone().map(WirePath::new) };
         // Whatever comes back, this process is done: a lost answer is not
         // asked again.

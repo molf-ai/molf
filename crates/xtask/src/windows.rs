@@ -314,7 +314,7 @@ fn layer3(ssh: &Ssh, _out: &Path) -> Result<(), String> {
 }
 
 /// `cargo xtask windows-package`: the release build of this tree in a fresh
-/// VM, packed by `package.ps1` and brought back to
+/// VM, packed by `package.ps1`, tried by `package-smoke.ps1` and brought back to
 /// `target/windows-package/molf-windows-x86_64.zip`. A release build of the
 /// window compiles its shaders with `fxc.exe`, so it is made on Windows.
 fn package(home: &Home) -> Result<(), String> {
@@ -329,6 +329,15 @@ fn package(home: &Home) -> Result<(), String> {
             "powershell -NoProfile -ExecutionPolicy Bypass -File crates\\xtask\\src\\windows\\package.ps1 \
              -Out C:\\stand\\molf-windows-x86_64.zip",
         ))?;
+        // The zip as a person gets it, on the desktop: unpacked, `molf`
+        // typed in cmd, the window, its daemon and molf's ConPTY found
+        // beside the programs.
+        let smoke = "powershell -NoProfile -ExecutionPolicy Bypass -File \
+                     crates\\xtask\\src\\windows\\package-smoke.ps1 -Zip C:\\stand\\molf-windows-x86_64.zip";
+        match desk(&ssh, smoke, None)? {
+            0 => {}
+            code => return Err(format!("the package smoke exited with {code}")),
+        }
         let zip = out.join("molf-windows-x86_64.zip");
         ssh.get("C:/stand/molf-windows-x86_64.zip", &zip)?;
         eprintln!("{}", zip.display());

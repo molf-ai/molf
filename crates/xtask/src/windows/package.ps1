@@ -23,6 +23,9 @@ Copy-Item 'assets\icon\molf.png' $stage
 Copy-Item 'assets\windows\README.txt' $stage
 
 if (Test-Path $Out) { Remove-Item -Force $Out }
-Compress-Archive -Path $stage -DestinationPath $Out
+# Windows' own bsdtar, not Compress-Archive: PowerShell 5.1's writes the
+# names with backslashes, which the zip format does not have.
+& tar.exe -a -c -f $Out -C $work molf
+if ($LASTEXITCODE -ne 0) { throw "tar could not pack $Out" }
 Remove-Item -Recurse -Force $work
 Write-Output "packed $Out"

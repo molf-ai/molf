@@ -216,10 +216,18 @@ fn agent() {
         fake_bin.display(),
         gates.display()
     ));
-    wait_until("the prompt to name the session, and the agent at work", SOON, || {
+    let working = live::poll(SOON, || {
         with_agent(&app, session)
             .filter(|s| s.name == "fix the tests" && state(s) == Some(molf_proto::AgentState::Working))
     });
+    if working.is_none() {
+        let info = app.observer().session(session);
+        let screen = app.screen(session).unwrap_or_default();
+        panic!(
+            "the prompt never named the session with the agent at work: {info:?}\nThe screen:\n{screen}\nThe daemon's log:\n{}",
+            app.daemon_log()
+        );
+    }
 
     open(&gates, 1);
     wait_until("the agent waiting", SOON, || {

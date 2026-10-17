@@ -184,7 +184,14 @@ fn sync(ssh: &Ssh) -> Result<(), String> {
     let result = (|| {
         ssh.put(&tar_file, "C:/stand/tree.tar")?;
         ssh.check("if exist C:\\molf rmdir /s /q C:\\molf")?;
-        ssh.check("mkdir C:\\molf && tar -xf C:\\stand\\tree.tar -C C:\\molf && del C:\\stand\\tree.tar")
+        ssh.check("mkdir C:\\molf && tar -xf C:\\stand\\tree.tar -C C:\\molf && del C:\\stand\\tree.tar")?;
+        // The stand's own scripts as this tree has them: the image keeps
+        // the ones of the day it was made, and `env.cmd` has changed since
+        // (`MOLF_CONPTY`: without it every run took the system's ConPTY).
+        for script in ["env.cmd", "bridge.ps1"] {
+            ssh.put(&image::scripts().join(script), &format!("C:/stand/{script}"))?;
+        }
+        Ok(())
     })();
     let _ = std::fs::remove_file(&tar_file);
     result

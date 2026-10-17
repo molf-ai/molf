@@ -7,8 +7,12 @@
 #   FAKE_AGENT_GATE      the directory the gate files appear in
 
 # The title carries a glyph; the console's code page would turn it into `?`.
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-$OutputEncoding = [Text.Encoding]::UTF8
+# Without a byte order mark: `[Text.Encoding]::UTF8` writes one in front of
+# what is piped to a hook, and the JSON after it no longer parses — the
+# prompt never named the session (seen on the stand). Claude Code sends none.
+$utf8 = New-Object System.Text.UTF8Encoding $false
+[Console]::OutputEncoding = $utf8
+$OutputEncoding = $utf8
 
 $settings = $null
 for ($i = 0; $i -lt $args.Count; $i++) {

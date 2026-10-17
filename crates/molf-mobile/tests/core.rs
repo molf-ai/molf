@@ -1214,7 +1214,7 @@ fn the_last_state_is_what_stays_written() {
 }
 
 /// The phone paints a screen in its own theme, Ayu Dark, whatever the desk
-/// told the daemon of its own (T11, D274): the red of the program is the
+/// told the daemon of its own (T11, D283): the red of the program is the
 /// phone's red, the background the phone's.
 #[test]
 fn the_phone_paints_a_screen_in_its_own_theme() {

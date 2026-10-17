@@ -613,7 +613,7 @@ mod frames {
     }
 
     /// The sixteen leave as numbers, so that each client paints them in its
-    /// own theme (T11, D274); whatever the theme is not asked about leaves
+    /// own theme (T11, D283); whatever the theme is not asked about leaves
     /// as RGB.
     #[test]
     fn the_ansi_colours_leave_as_numbers_for_whoever_draws_them() {

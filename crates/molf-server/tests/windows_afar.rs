@@ -154,7 +154,7 @@ const LIGHT: Theme = Theme { fg: 0x202020, bg: 0xf0f1f2, ansi: [0xeeeeee; 16] };
 /// answer is read back and printed with its escapes spelled out.
 const ASK_BACKGROUND: &str = r#"stty -echo -icanon min 0 time 10; printf '\033]11;?\007'; r=$(dd bs=64 count=1 2>/dev/null); stty sane; printf '%s\n' "$r" | cat -v"#;
 
-/// The bug this answers (D274): one session on two desktops with two themes
+/// The bug this answers (D283): one session on two desktops with two themes
 /// was painted in whichever theme was sent last, on both. The daemon sends
 /// colours by name, and each window paints them in its own theme (T11).
 #[test]

@@ -1,7 +1,7 @@
 //! Colours of a screen as they travel (T11): what the program asked for,
 //! turned into RGB by whoever draws it, with its own theme. The daemon used
 //! to send RGB made with the one palette its engine holds, and two desktops
-//! watching a session repainted each other's tabs (D274).
+//! watching a session repainted each other's tabs (D283).
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 

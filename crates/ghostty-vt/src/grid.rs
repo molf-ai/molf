@@ -747,7 +747,7 @@ fn wraps(grid_ref: &GridRef) -> bool {
 /// "ANSI colour 3", "the default" — and every client turns that into RGB
 /// with its own theme. Resolved here instead, with the one palette the
 /// engine holds, two desktops watching a session repainted each other's
-/// tabs, the last to send its theme winning (D274).
+/// tabs, the last to send its theme winning (D283).
 #[derive(Clone)]
 pub(crate) struct Colours {
     palette: [Rgb; 256],

@@ -443,6 +443,37 @@ impl App {
         );
     }
 
+    /// Text typed into molf's window in front, without Enter.
+    pub fn type_text(&self, text: &str) {
+        self.to_front();
+        let input = xa11y::input_sim().unwrap_or_else(|err| panic!("no SendInput: {err}"));
+        input.keyboard().type_text(text).unwrap_or_else(|err| panic!("typing failed: {err}"));
+    }
+
+    /// Keys by their virtual key codes, each `(key, down)`, through the
+    /// keyboard layout of the window in front — unlike `type_text`, which
+    /// hands over characters and asks no layout.
+    pub fn virtual_keys(&self, keys: &[(u16, bool)]) {
+        self.to_front();
+        windows::send_virtual_keys(keys);
+    }
+
+    /// The German layout for molf's window in front: AltGr and dead keys
+    /// are its own there.
+    pub fn german_keyboard(&self) {
+        self.to_front();
+        let top = windows::of(self.pid()).into_iter().next().expect("a window of molf's");
+        windows::switch_layout(top.hwnd, "00000407");
+    }
+
+    /// A left-button drag as a hand makes one, over most of a second: GPUI
+    /// waits for the pointer to travel before a drag begins.
+    pub fn drag(&self, from: (i32, i32), to: (i32, i32)) {
+        let input = xa11y::input_sim().unwrap_or_else(|err| panic!("no SendInput: {err}"));
+        let options = xa11y::DragOptions::new().duration(Duration::from_millis(800));
+        input.mouse().drag_with(from, to, options).unwrap_or_else(|err| panic!("the drag failed: {err}"));
+    }
+
     /// Types into the window in front with the keyboard, as a hand does:
     /// `SendInput`, molf's window brought forward first if it is not.
     pub fn keys(&self, text: &str) {
@@ -759,7 +790,8 @@ pub mod windows {
             AllowSetForegroundWindow, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetCursorPos,
             GetForegroundWindow, GetMenuItemCount, GetMenuItemRect, GetMenuStringW, GetWindow, GetWindowLongPtrW,
             GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HMENU, IsWindowVisible, MF_BYPOSITION,
-            MN_GETHMENU, PostMessageW, SendMessageW, WM_APP, WM_CONTEXTMENU, WS_EX_TOOLWINDOW,
+            MN_GETHMENU, PostMessageW, SendMessageW, WM_APP, WM_CONTEXTMENU, WM_INPUTLANGCHANGEREQUEST,
+            WS_EX_TOOLWINDOW,
         },
     };
 
@@ -917,6 +949,59 @@ pub mod windows {
         // SAFETY: a rectangle to fill for a window of this desktop.
         unsafe { GetWindowRect(window as HWND, &mut rect) };
         ((rect.left + rect.right) / 2, rect.top + 12)
+    }
+
+    /// The rectangle of `window` on the screen: left, top, right, bottom.
+    pub fn rect(window: isize) -> (i32, i32, i32, i32) {
+        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: a rectangle to fill for a window of this desktop.
+        unsafe { GetWindowRect(window as HWND, &mut rect) };
+        (rect.left, rect.top, rect.right, rect.bottom)
+    }
+
+    /// Asks `window`'s thread to type with keyboard layout `id` (`00000407`
+    /// is German), as the language switch in the taskbar does.
+    pub fn switch_layout(window: isize, id: &str) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{KLF_ACTIVATE, LoadKeyboardLayoutW};
+        let id: Vec<u16> = id.encode_utf16().chain([0]).collect();
+        // SAFETY: a NUL-terminated layout id; a message to a window of this
+        // desktop.
+        unsafe {
+            let layout = LoadKeyboardLayoutW(id.as_ptr(), KLF_ACTIVATE);
+            assert!(!layout.is_null(), "no keyboard layout: {}", std::io::Error::last_os_error());
+            PostMessageW(window as HWND, WM_INPUTLANGCHANGEREQUEST, 0, layout as LPARAM);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+
+    /// Key presses and releases by virtual key, with the scan code the
+    /// layout gives each: what a keyboard sends. Right Alt is an extended
+    /// key — AltGr on a layout that has one.
+    pub fn send_virtual_keys(keys: &[(u16, bool)]) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
+            MapVirtualKeyW, SendInput, VK_RMENU,
+        };
+        let inputs: Vec<INPUT> = keys
+            .iter()
+            .map(|&(key, down)| {
+                // SAFETY: a plain lookup.
+                let scan = unsafe { MapVirtualKeyW(u32::from(key), MAPVK_VK_TO_VSC) } as u16;
+                let mut flags = if down { 0 } else { KEYEVENTF_KEYUP };
+                if key == VK_RMENU {
+                    flags |= KEYEVENTF_EXTENDEDKEY;
+                }
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT { wVk: key, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 },
+                    },
+                }
+            })
+            .collect();
+        // SAFETY: inputs of the size given.
+        unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
 
     /// Lets process `pid` bring a window of its own to the front.

@@ -44,7 +44,11 @@ zbus = "5"
 # `SendInput`; the desktop's windows through the Win32 API.
 [target.'cfg(windows)'.dependencies]
 xa11y = { version = "0.15", features = ["testing"] }
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # macOS: the WindowServer's list of what is on screen (TS9), the one thing a
 # process without the accessibility permission can still read.

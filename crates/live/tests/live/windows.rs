@@ -253,6 +253,79 @@ fn layout_and_paste() {
     app.wait_output(&line, SOON);
 }
 
+/// A tab carried out of the window by the mouse becomes a window of its own
+/// with the same process; carried back onto the first window it rejoins it
+/// and the second closes (windowing.md, acceptance 2 and 3).
+#[test]
+fn a_tab_dragged_out_and_back() {
+    use xa11y::Key::{Ctrl, Shift};
+    let app = App::launch();
+    app.chord('t', &[Ctrl, Shift]);
+    app.wait_layout("two tabs", |l| l.windows()[0].terminals() == 2);
+    let torn = app.front_session();
+    let name = format!("torn-{}", nonce());
+    app.observer().call(molf_proto::Call::Rename { session: torn, name: Some(name.clone()) });
+    let incarnation =
+        wait_until("the session renamed", SOON, || app.observer().session(torn).filter(|s| s.name == name)).incarnation;
+    let tab = live::named(live::role::TAB, &name);
+    let centre = |bounds: live::win::Rect| (bounds.x + bounds.width as i32 / 2, bounds.y + bounds.height as i32 / 2);
+    let at = |app: &App| {
+        let found = app.wait_for(&tab, SOON).into_iter().next().unwrap();
+        centre(found.data().bounds.expect("a tab with bounds"))
+    };
+
+    // Out, onto empty desktop to the right of the window.
+    let first = app.windows_on_screen().into_iter().next().unwrap();
+    let (_, top, right, _) = live::win::windows::rect(first.hwnd);
+    app.drag(at(&app), (right + 40, top + 200));
+    app.wait_layout("a second window", |l| l.windows().len() == 2);
+    wait_until("two windows on the desktop", SOON, || (app.windows_on_screen().len() == 2).then_some(()));
+    assert_eq!(app.observer().session(torn).unwrap().incarnation, incarnation, "the same process");
+
+    // Back onto the first window's terminal.
+    // Where the first window still shows: the second, moved onto the
+    // display, lies over most of it.
+    let (left, top, _, bottom) = live::win::windows::rect(first.hwnd);
+    let second = app.windows_on_screen().into_iter().find(|w| w.hwnd != first.hwnd).unwrap();
+    let (second_left, _, _, _) = live::win::windows::rect(second.hwnd);
+    assert!(second_left > left + 40, "the second window covers the first: {second_left} over {left}");
+    let from = at(&app);
+    let to = (left + 20, (top + bottom) / 2);
+    app.drag(from, to);
+    let back = live::poll(SOON, || app.layout().filter(|l| l.windows().len() == 1 && l.windows()[0].terminals() == 2));
+    if back.is_none() {
+        let windows: Vec<_> =
+            app.windows_on_screen().into_iter().map(|w| (w.title.clone(), live::win::windows::rect(w.hwnd))).collect();
+        let layout = app.layout().map(|l| l.windows().iter().map(|w| w.terminals()).collect::<Vec<_>>());
+        panic!("the tab dragged from {from:?} to {to:?} did not rejoin: terminals per window {layout:?}; {windows:?}");
+    }
+    wait_until("one window on the desktop", SOON, || (app.windows_on_screen().len() == 1).then_some(()));
+}
+
+/// A layout with AltGr and dead keys (WIN16): `@` is AltGr+Q and `ê` is
+/// `^` then `e` on the German one — typed through it, with the keys a
+/// keyboard sends, the characters reach the shell.
+#[test]
+fn altgr_and_dead_keys_of_another_layout() {
+    const VK_RMENU: u16 = 0xa5;
+    const VK_OEM_5: u16 = 0xdc;
+    let (q, e) = (u16::from(b'Q'), u16::from(b'E'));
+    let app = App::launch();
+    app.german_keyboard();
+
+    let mark = format!("a{}", nonce());
+    app.type_text(&format!("echo {mark}"));
+    app.virtual_keys(&[(VK_RMENU, true), (q, true), (q, false), (VK_RMENU, false)]);
+    app.keys("b");
+    let typed = live::poll(SOON, || app.screen(app.front_session()).filter(|s| s.contains(&format!("{mark}@b"))));
+    assert!(typed.is_some(), "AltGr+Q gave no @:\n{}", app.screen(app.front_session()).unwrap_or_default());
+
+    app.type_text(&format!("echo {mark}"));
+    app.virtual_keys(&[(VK_OEM_5, true), (VK_OEM_5, false), (e, true), (e, false)]);
+    app.keys("");
+    app.wait_output(&format!("{mark}\u{ea}"), SOON);
+}
+
 fn identities(sessions: &[SessionInfo]) -> Vec<(SessionId, u32, String)> {
     sessions.iter().map(|s| (s.id, s.incarnation, s.name.clone())).collect()
 }

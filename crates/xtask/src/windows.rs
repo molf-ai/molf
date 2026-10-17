@@ -297,7 +297,10 @@ fn stand(ssh: &Ssh, _out: &Path) -> Result<(), String> {
 /// live ones. Session 0 is enough — nothing here shows a window.
 fn layer1(ssh: &Ssh, _out: &Path) -> Result<(), String> {
     // xtask is the host's: it drives QEMU and the emulator, and has no
-    // business building for Windows.
+    // business building for Windows. Clippy runs here too: nothing on Linux
+    // lints the Windows code (`cargo xwin` cannot build libghostty-vt, zig
+    // finds no MSVC headers there).
+    ssh.check(&in_tree("cargo clippy --locked --workspace --exclude xtask --all-targets -- -D warnings"))?;
     ssh.check(&in_tree("cargo test --locked --workspace --exclude live --exclude xtask"))
 }
 

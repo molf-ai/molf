@@ -190,8 +190,8 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
 2026-10-17, на стенде TS11 (Windows 11 Enterprise evaluation 26H2, WARP),
 со своей ConPTY 1.25.
 
-- **Слой 1 по ssh** (`cargo xtask windows-live layer1`: `cargo test
-  --workspace --exclude live --exclude xtask`) — зелёный целиком.
+- **Слой 1 по ssh** (`cargo xtask windows-live layer1`: clippy и `cargo
+  test --workspace --exclude live --exclude xtask`) — зелёный целиком.
   - `molf-session` `tests_windows.rs`: вывод и код выхода целиком, размер и
     его смена, ввод, ответ на `CSI c`, окружение из реестра для следующей
     сессии (WIN10), повешение с job и отсрочкой (WIN9), передний план — в cmd и
@@ -248,9 +248,12 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
 - **Job запускающего** (`molf-platform`): демон, запущенный из процесса в
   job с `KILL_ON_JOB_CLOSE`, переживает закрытие job, если тот выпускает
   (`BREAKAWAY_OK`), и уходит вместе с ним, если нет — запасной путь WIN5.
-- **С Linux**: `cargo xwin clippy --target x86_64-pc-windows-msvc
-  --workspace --exclude xtask --all-targets -D warnings` чистый; Linux не
-  изменился (`cargo test --workspace --exclude live`, clippy).
+- **Clippy под Windows** — на стенде, в шаге `layer1` (`cargo clippy
+  --workspace --exclude xtask --all-targets -D warnings`), чистый. С Linux
+  `cargo xwin clippy` его не заменяет: `zig build` libghostty-vt для
+  `windows-msvc` не находит заголовков MSVC (`stdlib.h`), раньше это прятал
+  кеш сборки. Linux не изменился (`cargo test --workspace --exclude live`,
+  `cargo xtask live`, clippy).
 
 - **Поставка** (`cargo xtask windows-package`, A10c): release, zip, проба в
   столе — `molf` в cmd и в Git Bash (WIN2), окно, демон со своей ConPTY

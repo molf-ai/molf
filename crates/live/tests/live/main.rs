@@ -17,6 +17,8 @@ mod restore;
 #[cfg(target_os = "linux")]
 mod smoke;
 #[cfg(target_os = "linux")]
+mod stand_far;
+#[cfg(target_os = "linux")]
 mod tearoff;
 #[cfg(target_os = "linux")]
 mod tray;

@@ -326,6 +326,38 @@ fn altgr_and_dead_keys_of_another_layout() {
     app.wait_output(&format!("{mark}\u{ea}"), SOON);
 }
 
+/// Another host over the system's `ssh` (spec/remote.md RM4,
+/// plan/windows.md slice 9): Win32-OpenSSH reaches an `sshd` on the host
+/// running the stand (`stand_far.rs`), `molf-server proxy` there starts a
+/// daemon, a session it shows comes into the window's list, and what is
+/// typed in its tab here is read over there.
+#[test]
+#[ignore = "run by `cargo xtask windows-live hosts`, with the far side on the host"]
+fn a_host_over_ssh() {
+    use xa11y::Key::Ctrl;
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is the step's to set"));
+    let (host, name, typed) = (var("MOLF_TEST_HOST"), var("MOLF_TEST_FAR_NAME"), var("MOLF_TEST_FAR_TYPED"));
+    let app =
+        App::launch_with(Options { settings: Some(format!(r#"{{ "hosts": ["{host}"] }}"#)), ..Options::default() });
+    let row = live::named(live::role::LIST_ITEM, &name);
+    app.wait_for(&row, std::time::Duration::from_secs(300));
+    // The far host's rows come after this machine's: the second.
+    app.chord('2', &[Ctrl]);
+    app.wait_terminal_line(&name);
+    // A click into the terminal that shows it: the row brought it forward,
+    // the keyboard stays where it was until a hand moves it.
+    let terminal = app
+        .all(live::role::TERMINAL)
+        .into_iter()
+        .find(|terminal| terminal.data().value.as_deref().is_some_and(|text| text.contains(&name)))
+        .expect("the far session's terminal");
+    let bounds = terminal.data().bounds.expect("a terminal with bounds");
+    app.click((bounds.x + bounds.width as i32 / 2, bounds.y + bounds.height as i32 / 2));
+    app.keys(&format!("echo {typed}"));
+    // Run over there and shown here: the shell there printed it back.
+    app.wait_terminal_line(&typed);
+}
+
 fn identities(sessions: &[SessionInfo]) -> Vec<(SessionId, u32, String)> {
     sessions.iter().map(|s| (s.id, s.incarnation, s.name.clone())).collect()
 }

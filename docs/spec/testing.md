@@ -208,7 +208,9 @@ Wayland (sway) не делается: поведение на niri провер�
   WARP и его дерево в UIA; `layer1` — `cargo test --workspace --exclude
   live --exclude xtask` по ssh (тестовая оболочка — `sh` из Git for
   Windows); `layer3` — сценарии `live::win` в столе, по одному
-  (`--test-threads=1`: стол и клавиатура одни). `sync` кладёт и свежие
+  (`--test-threads=1`: стол и клавиатура одни); `phone` — ядро телефона
+  на хосте спаривается с демоном стенда через порт, который QEMU
+  пробрасывает на сетевую карту VM, — сквозь брандмауэр Windows. `sync` кладёт и свежие
   `env.cmd` и `bridge.ps1` стенда: образ хранит свои, дня сборки.
   `cargo xtask windows-package` — release, zip и его проба в столе (A10c).
 - **Проверено** (шаг `stand`): пример `a11y` из самого GPUI открывается в

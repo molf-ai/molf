@@ -94,7 +94,9 @@ fn a_pin_is_a_flag_and_moves_no_row() {
 #[cfg(windows)]
 #[test]
 fn powershell_and_cmd_tell_their_folder() {
-    for shell in [None, Some("cmd.exe")] {
+    // The default is PowerShell 7 where it is installed; Windows PowerShell
+    // 5.1 is on every Windows and takes the same script.
+    for shell in [None, Some("powershell.exe"), Some("cmd.exe")] {
         let temp = common::temp_dir("molf-t");
         if let Some(shell) = shell {
             let config = temp.path().join("config");
@@ -107,11 +109,11 @@ fn powershell_and_cmd_tell_their_folder() {
         peer.call(Call::Subscribe);
         let places = tempfile::tempdir().unwrap();
         let (first, second) = (folder(places.path(), "first"), folder(places.path(), "second"));
-        // The session's shell: PowerShell by default, `cmd` when set.
+        // The session's shell: PowerShell 7 by default, or the one set.
         let session = peer.spawn(&first);
         let go = match shell {
-            None => format!("Set-Location '{}'", second.display()),
-            Some(_) => format!("cd /d \"{}\"", second.display()),
+            Some("cmd.exe") => format!("cd /d \"{}\"", second.display()),
+            _ => format!("Set-Location '{}'", second.display()),
         };
         peer.type_line(&session, &go);
         assert!(until(|| sessions(&peer)[0].name == "second"), "{shell:?}: {:?}", sessions(&peer)[0]);

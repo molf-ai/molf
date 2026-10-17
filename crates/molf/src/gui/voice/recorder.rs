@@ -50,6 +50,8 @@ pub fn open(
     let spawned = thread::Builder::new().name("molf-voice-open".into()).spawn(move || {
         let _ = sender.send(open(device, ended).map_err(Failure::Audio));
     });
+    #[cfg(test)]
+    let spawned = settled(spawned);
     async move {
         if let Err(error) = spawned {
             return Err(Failure::NoThread(error.to_string()));
@@ -69,12 +71,27 @@ pub fn stop<T: Send + 'static>(
     let spawned = thread::Builder::new().name("molf-voice".into()).spawn(move || {
         let _ = sender.send(recorder.stop().map(finish).map_err(Failure::Audio));
     });
+    #[cfg(test)]
+    let spawned = settled(spawned);
     async move {
         if let Err(error) = spawned {
             return Err(Failure::NoThread(error.to_string()));
         }
         receiver.await.unwrap_or(Err(Failure::StopBroke))
     }
+}
+
+/// Under GPUI's test scheduler a thread's answer that lands after the
+/// future's first poll wakes the scheduler from that thread, which it takes
+/// for a test that is not deterministic — and a thread starts slowly enough
+/// on Windows to lose that race (seen on the stand). The tests' recorders
+/// answer at once, so the thread is waited for here and its answer is in
+/// the channel before anybody polls.
+#[cfg(test)]
+fn settled(spawned: std::io::Result<thread::JoinHandle<()>>) -> std::io::Result<()> {
+    spawned.map(|handle| {
+        let _ = handle.join();
+    })
 }
 
 /// Throws the recording away: closing a stream may wait on the audio

@@ -22,6 +22,16 @@ function Molf([string]$words) {
 $status = Molf '--status'
 if ($status.Code -ne 1 -or $status.Text -notmatch 'not running') { throw "before the start: $($status.Code) $($status.Text)" }
 
+# Git Bash looks for `.exe` only: `molf` there is molf.exe itself, which
+# speaks on the console it was started from (WIN2).
+$bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
+if (Test-Path $bash) {
+    $unix = $dir -replace '\\', '/'
+    $said = & $bash -lc "cd '$unix' && ./molf --config-dir '$root/config' --state-dir '$root/state' --runtime-dir '$root/run' --status" 2>&1
+    if ($LASTEXITCODE -ne 1 -or ($said -join ' ') -notmatch 'not running') { throw "from Git Bash: $LASTEXITCODE $said" }
+    "Git Bash: $($said -join ' ')"
+}
+
 $window = Start-Process -PassThru (Join-Path $dir 'molf.exe') -ArgumentList "$dirs"
 $deadline = (Get-Date).AddSeconds(60)
 do {

@@ -1248,3 +1248,32 @@ fn the_last_state_is_what_stays_written() {
     let kept = molf_mobile::Stored::load(MemoryStorage::with(storage.bytes().unwrap()).as_ref());
     assert_eq!(kept.current, core.current(None));
 }
+
+/// A daemon on another machine — the Windows stand's, through the port QEMU
+/// forwards (`cargo xtask windows-live phone`): the link its `molf --pair`
+/// printed, its address replaced with the forward. With the firewall's
+/// rule missing the pairing never gets through; with it, the phone pairs,
+/// opens a terminal there and sees what it typed come back.
+#[test]
+#[ignore = "run by `cargo xtask windows-live phone`, against the stand"]
+fn a_phone_pairs_with_a_daemon_on_another_machine() {
+    let link = std::env::var("MOLF_TEST_PAIR_LINK").expect("MOLF_TEST_PAIR_LINK");
+    let refused = std::env::var("MOLF_TEST_EXPECT_REFUSED").is_ok_and(|value| value == "1");
+    let (core, _noted) = phone(Arc::new(MemoryStorage::default()));
+    let paired = core.pair(link);
+    if refused {
+        assert!(paired.is_err(), "paired through a firewall that has no rule for the daemon");
+        return;
+    }
+    let host = paired.expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected), "not connected");
+    let id = core.spawn(host.clone(), 80, 24).expect("a session there");
+    core.attach(host.clone(), id, 80, 24);
+    let mark = format!("phone-{}", std::process::id());
+    core.text(host.clone(), id, format!("echo {mark}\r"));
+    assert!(
+        until(|| screen_text(&core, &host, id).contains(&format!("\n{mark}"))),
+        "{}",
+        screen_text(&core, &host, id)
+    );
+}

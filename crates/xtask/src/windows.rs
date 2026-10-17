@@ -5,7 +5,8 @@
 //! - `cargo xtask windows-live [filter]` — a fresh VM, this tree in it, the
 //!   tests, the VM gone. The steps: `stand` (GPUI's own example and UIA
 //!   through the bridge), `layer1` (the workspace's tests over ssh),
-//!   `layer3` (the live scenarios on the desktop).
+//!   `layer3` (the live scenarios on the desktop), `phone` (a phone's core
+//!   on this host pairing with the stand's daemon over its network card).
 //! - `cargo xtask windows-package` — a release build in a fresh VM, packed
 //!   as the zip a person unpacks, in `target/windows-package/` (slice 10).
 //! - `cargo xtask windows <verb>` — the same pieces by hand, for working on
@@ -277,7 +278,7 @@ fn live(home: &Home, args: &[String]) -> Result<(), String> {
 type Step = fn(&Ssh, &Path) -> Result<(), String>;
 
 /// What `windows-live` runs, in order; a filter picks by name.
-const STEPS: &[(&str, Step)] = &[("stand", stand), ("layer1", layer1), ("layer3", layer3)];
+const STEPS: &[(&str, Step)] = &[("stand", stand), ("layer1", layer1), ("layer3", layer3), ("phone", phone)];
 
 /// Slice 1's check: GPUI's own example opens a window on WARP in molf's
 /// desktop session, and xa11y-windows reads its tree through UIA — the
@@ -345,4 +346,76 @@ fn package(home: &Home) -> Result<(), String> {
     })();
     vm.stop(&ssh);
     result
+}
+
+/// The phone over the network (slice 8): the stand's daemon listens on its
+/// network card, and a phone's core on this host pairs with it through the
+/// port QEMU forwards — through Windows' own firewall. Refused first, as a
+/// first start is until the person answers the firewall's question; let in
+/// once the rule that answer makes is there.
+fn phone(ssh: &Ssh, _out: &Path) -> Result<(), String> {
+    ssh.check(&in_tree("cargo build --locked -q -p molf -p molf-server -p molf-com"))?;
+    // Copied, not written over ssh: a JSON's quotes do not survive cmd and
+    // PowerShell in one line.
+    let config = std::env::temp_dir().join(format!("molf-phone-daemon-{}.json", std::process::id()));
+    std::fs::write(&config, r#"{ "net": { "enabled": true, "listen": ["Ethernet:7337"] }, "tray": false }"#)
+        .map_err(|e| e.to_string())?;
+    ssh.check("if not exist C:\\phone\\config mkdir C:\\phone\\config")?;
+    let put = ssh.put(&config, "C:/phone/config/daemon.json");
+    let _ = std::fs::remove_file(&config);
+    put?;
+    let pair_once = |expect_refused: bool| -> Result<(), String> {
+        let _ = ssh.output("del C:\\phone\\pair.txt 2>nul");
+        let pairing = ssh.clone();
+        let waiting = std::thread::spawn(move || {
+            pairing.output(&in_tree(
+                "M:\\target\\debug\\molf-com.exe --config-dir C:\\phone\\config --state-dir C:\\phone\\state \
+                 --runtime-dir C:\\phone\\run --pair > C:\\phone\\pair.txt 2>&1",
+            ))
+        });
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let link = loop {
+            let out = ssh.output("type C:\\phone\\pair.txt 2>nul")?;
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            if let Some(line) = text.lines().find(|line| line.starts_with("molf://pair?")) {
+                break line.to_string();
+            }
+            if Instant::now() > deadline {
+                return Err(format!("no pairing link from the stand:\n{text}"));
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        };
+        // The address the stand wrote is its own network's; this host
+        // reaches it through the forward. The fingerprint pins the rest.
+        let forwarded = forward(&link, &format!("127.0.0.1:{}", vm::PHONE_PORT));
+        let mut test = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        test.current_dir(workspace())
+            .args(["test", "-q", "-p", "molf-mobile", "--test", "core", "--", "--ignored", "--exact"])
+            .arg("a_phone_pairs_with_a_daemon_on_another_machine")
+            .env("MOLF_TEST_PAIR_LINK", &forwarded)
+            .env("MOLF_TEST_EXPECT_REFUSED", if expect_refused { "1" } else { "0" });
+        let passed = test.status().map_err(|e| e.to_string())?.success();
+        if expect_refused {
+            // Nobody paired: the stand's `--pair` waits for its expiry; it
+            // is ended with its daemon below.
+            let _ = ssh.output("taskkill /f /im molf-server.exe /im molf.exe /im molf-com.exe");
+        }
+        let _ = waiting.join();
+        if passed { Ok(()) } else { Err(format!("the phone's check failed (refused expected: {expect_refused})")) }
+    };
+    let _ = ssh.output("netsh advfirewall firewall delete rule name=molf-server");
+    pair_once(true)?;
+    ssh.check(
+        "netsh advfirewall firewall add rule name=molf-server dir=in action=allow \
+         program=M:\\target\\debug\\molf-server.exe enable=yes profile=any",
+    )?;
+    pair_once(false)
+}
+
+/// `link` with every `addr=` replaced by `addr`.
+fn forward(link: &str, addr: &str) -> String {
+    let (head, query) = link.split_once('?').unwrap_or((link, ""));
+    let mut parts: Vec<String> = query.split('&').filter(|part| !part.starts_with("addr=")).map(String::from).collect();
+    parts.insert(0, format!("addr={addr}"));
+    format!("{head}?{}", parts.join("&"))
 }

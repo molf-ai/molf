@@ -152,7 +152,11 @@ impl Vm {
                 .args(["-device", "ide-cd,drive=answers,bus=ahci.3"]);
         }
         qemu.arg("-netdev")
-            .arg(format!("user,id=net,hostfwd=tcp:127.0.0.1:{}-:22", home.ssh_port()))
+            // ssh, and the daemon's port for a phone on this host (`phone`).
+            .arg(format!(
+                "user,id=net,hostfwd=tcp:127.0.0.1:{}-:22,hostfwd=tcp:127.0.0.1:{PHONE_PORT}-:7337",
+                home.ssh_port()
+            ))
             .args(["-device", "e1000e,netdev=net"])
             .args(["-device", "qemu-xhci", "-device", "usb-tablet"])
             .args(["-vga", "std", "-display", "none"])
@@ -325,9 +329,14 @@ impl Screen {
     }
 }
 
+/// Where this host reaches the stand's daemon on its network card, port
+/// 7337 there (`windows-live phone`).
+pub const PHONE_PORT: u16 = 52337;
+
 /// ssh into the VM. Its own options only — `-F /dev/null` keeps the person's
 /// `~/.ssh/config` (a `ControlMaster`, a `Host *`) out of it — and the host
 /// key is not remembered: every run is a new machine with the same key.
+#[derive(Clone)]
 pub struct Ssh {
     key: PathBuf,
     port: u16,

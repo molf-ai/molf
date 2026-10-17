@@ -77,8 +77,7 @@ AltGr — спайк.
 
 Запуск демона из VS Code и Windows Terminal — выходит ли он из их job
 (WIN5; запасные WMI и `ShellExecute` не сделаны, пока такой job не
-встретился); PowerShell 5.1 (на стенде по умолчанию 7); `molf` в Git Bash
-(ищет `.exe`, WIN2); `exec` в Git Bash внутри сессии.
+встретился); `exec` в Git Bash внутри сессии.
 
 ## После порта
 

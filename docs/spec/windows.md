@@ -171,9 +171,10 @@ PRIMARY нет: `terminal.primary_selection` на Windows не показыва�
     сессии (WIN10), повешение с job и отсрочкой (WIN9), передний план — в cmd и
     в Git Bash из процесса без консоли (WIN12), Shift+Enter и Esc в
     PowerShell как клавиши (WIN13).
-  - `molf-server`: сессии, список (папка из интеграции PowerShell и cmd,
-    WIN11), экраны, медленный клиент, сеть с TLS и отказом телефону (WIN19),
-    голос, настройки, рабочий стол; `end_to_end_windows.rs` — шим, `.cmd`
+  - `molf-server`: сессии, список (папка из интеграции PowerShell 7,
+    Windows PowerShell 5.1 и cmd, WIN11), экраны, медленный клиент, сеть
+    с TLS и отказом телефону (WIN19), голос, настройки, рабочий стол;
+    `end_to_end_windows.rs` — шим, `.cmd`
     в духе npm с пробелом и кавычкой в пути, exec-хук Claude и строка
     Codex через `%COMSPEC% /C` (WIN14, WIN15).
   - `molf-mobile` `tests/core.rs` — ядро телефона против демона на Windows
@@ -194,6 +195,10 @@ PRIMARY нет: `terminal.primary_selection` на Windows не показыва�
   --workspace --exclude xtask --all-targets -D warnings` чистый; Linux не
   изменился (`cargo test --workspace --exclude live`, clippy).
 
+- **Поставка** (`cargo xtask windows-package`, A10c): release, zip, проба в
+  столе — `molf` в cmd и в Git Bash (WIN2), окно, демон со своей ConPTY
+  из папки поставки без `MOLF_CONPTY`, трей, `--stop`.
+
 Замеры по ходу: первый запуск программы по новому пути стоит Windows
 0,6–1,6 с (`CreateProcess`, проверка образа), сам хук — 10 мс; ConPTY
 молча глотает `CSI 27;2;13~` и понимает записи win32-input-mode; консоль
@@ -203,8 +208,8 @@ Cygwin под ConPTY не отображает эхом мышиные посл�
 иконка; трей после перезапуска Explorer и меню; клавиши с AltGr и мёртвые;
 голос (звука в VM нет); телефон по настоящей сети и брандмауэр; хосты
 через настоящий Win32-OpenSSH; Defender и SmartScreen на чистом снимке;
-запуск демона из VS Code и Windows Terminal (выход из их job); PowerShell
-5.1; `molf` в Git Bash; поставка на чужой машине.
+запуск демона из VS Code и Windows Terminal (выход из их job); поставка
+на чужой машине.
 
 ## Из архива
 

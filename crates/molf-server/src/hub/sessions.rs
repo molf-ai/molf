@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-use molf_proto::{CallError, ErrorCode, Lifecycle, RefusedReason, SessionId, SessionInfo, Spawn, Update};
+use molf_proto::{CallError, ErrorCode, Lifecycle, RefusedReason, SessionId, SessionInfo, Spawn, Theme, Update};
 use molf_session::Session;
 
 use super::{Hub, random_u64};
@@ -35,7 +35,9 @@ impl Hub {
         self.registry.lock().unwrap().listed().cloned().collect()
     }
 
-    pub fn spawn(self: &Arc<Self>, request: Spawn) -> Result<SessionInfo, CallError> {
+    /// `theme` is the creator's, with its client number: the first to
+    /// answer the program's questions about colours (T11).
+    pub fn spawn(self: &Arc<Self>, request: Spawn, theme: Option<(u64, Theme)>) -> Result<SessionInfo, CallError> {
         let cwd = existing_dir(request.cwd.as_path())?;
         let entry = {
             let mut registry = self.registry.lock().unwrap();
@@ -49,11 +51,13 @@ impl Hub {
                     cwd: crate::cwd::CwdTrack::new(cwd.clone()),
                     cols: request.cols,
                     rows: request.rows,
-                    colors: request.colors,
-                    palette: request.palette,
+                    theme: theme.map(|(_, theme)| theme),
                     ..Default::default()
                 },
             );
+            if let Some((client, _)) = theme {
+                entry.theme_of.store(client, Ordering::Release);
+            }
             // Registered before the pty exists: a program that exits at once
             // still finds the record its exit belongs to (DM6). Nobody is told
             // about the session until it has actually started.
@@ -95,7 +99,7 @@ impl Hub {
             return Err(CallError::new(ErrorCode::Missing).with_message(format!("{} is not a folder", cwd.display())));
         }
         let config = self.config();
-        let (incarnation, cols, rows, colors, palette) = {
+        let (incarnation, cols, rows, theme) = {
             let mut meta = entry.meta.lock().unwrap();
             let incarnation = entry.next_incarnation(&mut meta);
             meta.lifecycle = Lifecycle::Running;
@@ -104,11 +108,10 @@ impl Hub {
             meta.cwd.restart(cwd.clone());
             meta.agent.reset();
             meta.title.clear();
-            (incarnation, meta.cols, meta.rows, meta.colors, meta.palette)
+            (incarnation, meta.cols, meta.rows, meta.theme)
         };
 
-        let palette = palette.map(|colors| colors.map(crate::convert::to_rgb));
-        let start = Start { session: entry.id, incarnation, cwd, program, args, cols, rows, colors, palette };
+        let start = Start { session: entry.id, incarnation, cwd, program, args, cols, rows, theme };
         let launch = self.launcher.launch(&config, start);
         let (hub, weak_entry) = (Arc::downgrade(self), Arc::downgrade(entry));
         // Holds neither the hub nor the entry: a session that is gone must
@@ -231,22 +234,26 @@ impl Hub {
         self.request_pump();
     }
 
-    /// The theme of the window watching (T12). Kept so that a restart of the
-    /// process starts in it; not written down.
-    pub fn set_colors(&self, entry: &Entry, fg: u32, bg: u32, palette: Option<[u32; 16]>) {
+    /// What a program in the session is told its colours are when it asks
+    /// (OSC 4, 10, 11): `client`'s theme (T11). Every client draws the
+    /// screen in its own, but a program asks once and gets one answer, so
+    /// one of them answers — whoever typed there last, as the size follows
+    /// whoever typed last (MB3), or the session's creator before that.
+    pub fn set_theme(&self, entry: &Entry, client: u64, theme: Theme) {
+        entry.theme_of.store(client, Ordering::Release);
         {
             let mut meta = entry.meta.lock().unwrap();
-            meta.colors = Some((fg, bg));
-            if palette.is_some() {
-                meta.palette = palette;
+            if meta.theme == Some(theme) {
+                return;
             }
+            meta.theme = Some(theme);
         }
         if let Some(live) = entry.live() {
-            live.set_colors(crate::convert::to_rgb(fg), crate::convert::to_rgb(bg));
-            if let Some(colors) = palette {
-                live.set_palette(colors.map(crate::convert::to_rgb));
-            }
+            live.set_colors(crate::convert::to_rgb(theme.fg), crate::convert::to_rgb(theme.bg));
+            live.set_palette(theme.ansi.map(crate::convert::to_rgb));
         }
+        // What of the palette is the program's own is told apart from the
+        // theme by value (`ghostty-vt`), so a frame may read otherwise now.
         entry.dirty.store(true, Ordering::Release);
         self.request_pump();
     }

@@ -34,7 +34,7 @@ use molf_client::{
     search::Match,
     selection::{Selection, Side},
 };
-use molf_proto::{Cell, Cells, CursorShape, Line, Span, attrs};
+use molf_proto::{Cell, Cells, CursorShape, Line, Span, Theme, attrs};
 
 use super::view::TerminalView;
 
@@ -99,8 +99,9 @@ pub struct Snapshot {
     pub shift: f32,
     /// Where to draw the cursor and how; `None` when there is none to draw.
     pub cursor: Option<(Cell, CursorShape)>,
-    pub fg: u32,
-    pub bg: u32,
+    /// What the screen's colours are painted as: this window's theme under
+    /// the program's own defaults (T11).
+    pub colours: Theme,
     /// Absolute row of the first row drawn: selection, matches and the
     /// hovered link are held in absolute rows.
     pub offset: u64,
@@ -130,8 +131,9 @@ pub struct Snapshot {
 #[derive(Default)]
 pub struct RowCache {
     /// What every kept row was laid out for: a change of font or of the
-    /// default colour invalidates all of them.
-    style: Option<(SharedString, u32, u32)>,
+    /// colours invalidates all of them — a row names its colours, and the
+    /// theme says what they are.
+    style: Option<(SharedString, u32, Theme)>,
     metrics: Option<Metrics>,
     /// By the address of the row. The entry holds the row, so the address
     /// cannot be reused by another row while it is here.
@@ -177,8 +179,8 @@ fn font_of(base: &Font, bits: u8) -> Font {
     }
 }
 
-fn foreground(span: &Span, default_fg: u32) -> Hsla {
-    let mut fg = color(span.fg.unwrap_or(default_fg));
+fn foreground(span: &Span, colours: &Theme) -> Hsla {
+    let mut fg = color(span.fg.map_or(colours.fg, |fg| colours.rgb(fg)));
     if span.attrs & attrs::FAINT != 0 {
         fg.a *= 0.6;
     }
@@ -187,7 +189,7 @@ fn foreground(span: &Span, default_fg: u32) -> Hsla {
 
 /// Backgrounds and text batches of one row, in columns — no pixels and no
 /// window, so it is the same for every frame the row is on screen.
-fn layout_row(row: &[Span], default_fg: u32, base: &Font) -> (Vec<Background>, Vec<Batch>) {
+fn layout_row(row: &[Span], colours: &Theme, base: &Font) -> (Vec<Background>, Vec<Batch>) {
     let mut backgrounds: Vec<Background> = Vec::new();
     let mut batches: Vec<Batch> = Vec::new();
     let mut open: Option<Batch> = None;
@@ -197,7 +199,7 @@ fn layout_row(row: &[Span], default_fg: u32, base: &Font) -> (Vec<Background>, V
         if width == 0 {
             continue;
         }
-        if let Some(bg) = span.bg {
+        if let Some(bg) = span.bg.map(|bg| colours.rgb(bg)) {
             // Neighbouring runs of one colour become one rectangle.
             match backgrounds.last_mut() {
                 Some(last) if last.color == bg && last.col + last.width == col => last.width += width,
@@ -213,7 +215,7 @@ fn layout_row(row: &[Span], default_fg: u32, base: &Font) -> (Vec<Background>, V
             col += width;
             continue;
         }
-        let fg = foreground(span, default_fg);
+        let fg = foreground(span, colours);
         let run = TextRun {
             len: span.text.len(),
             font: font_of(base, span.attrs),
@@ -396,7 +398,7 @@ fn cursor(snapshot: &Snapshot, grid: Grid, at: Cell, shape: CursorShape, base: &
             let run = TextRun {
                 len: content.len(),
                 font: font_of(base, span.attrs),
-                color: color(snapshot.bg),
+                color: color(snapshot.colours.bg),
                 background_color: None,
                 underline: None,
                 strikethrough: None,
@@ -448,7 +450,7 @@ impl Element for TerminalElement {
     ) -> Layout {
         let snapshot = &self.snapshot;
         let mut cache = self.cache.borrow_mut();
-        let style = (snapshot.font_family.clone(), snapshot.font_size.to_bits(), snapshot.fg);
+        let style = (snapshot.font_family.clone(), snapshot.font_size.to_bits(), snapshot.colours);
         if cache.style.as_ref() != Some(&style) {
             cache.rows.clear();
             cache.metrics = Some(metrics(window, &snapshot.font_family, snapshot.font_size));
@@ -487,7 +489,7 @@ impl Element for TerminalElement {
             let layout = match kept.get(&key).cloned().or_else(|| cache.rows.remove(&key)) {
                 Some(layout) => layout,
                 None => {
-                    let (backgrounds, batches) = layout_row(line, snapshot.fg, &base);
+                    let (backgrounds, batches) = layout_row(line, &snapshot.colours, &base);
                     let batches = batches.into_iter().map(|batch| shape(batch, metrics, font_size, window)).collect();
                     Rc::new(RowLayout { _line: line.clone(), backgrounds, batches })
                 }
@@ -555,9 +557,9 @@ impl Element for TerminalElement {
                 bounds.origin.y + metrics.line_height * row as f32 - shift,
             )
         };
-        let fg = color(self.snapshot.fg);
+        let fg = color(self.snapshot.colours.fg);
         window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
-            window.paint_quad(fill(bounds, color(self.snapshot.bg)));
+            window.paint_quad(fill(bounds, color(self.snapshot.colours.bg)));
             for (row, laid_out) in &layout.rows {
                 for background in &laid_out.backgrounds {
                     let origin = at(background.col, *row);
@@ -594,9 +596,12 @@ impl Element for TerminalElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use molf_proto::Colour;
+
+    const THEME: Theme = Theme { fg: 0xffffff, bg: 0, ansi: [0x30; 16] };
 
     fn span(text: &str, bg: Option<u32>, cells: Cells) -> Span {
-        Span { text: text.into(), bg, cells, ..Span::default() }
+        Span { text: text.into(), bg: bg.map(Colour::Rgb), cells, ..Span::default() }
     }
 
     #[test]
@@ -607,7 +612,7 @@ mod tests {
             span("  ", Some(1), Cells::Narrow),
             span("日本", Some(2), Cells::Wide),
         ];
-        let (backgrounds, batches) = layout_row(&row, 0xffffff, &base);
+        let (backgrounds, batches) = layout_row(&row, &THEME, &base);
         assert_eq!(
             backgrounds,
             vec![Background { col: 0, width: 4, color: 1 }, Background { col: 4, width: 4, color: 2 }]
@@ -615,6 +620,25 @@ mod tests {
         let placed: Vec<(u16, &str, Option<u16>)> =
             batches.iter().map(|b| (b.col, b.text.as_str(), b.columns)).collect();
         assert_eq!(placed, vec![(0, "ab", Some(1)), (4, "日本", Some(2))], "a run of wide text is one line to shape");
+    }
+
+    /// A row names its colours; this window's theme says what they are
+    /// (T11), and the same row is painted otherwise under another.
+    #[test]
+    fn named_colours_are_painted_in_the_windows_theme() {
+        let base = gpui_kit::font("Lilex");
+        let row = [
+            Span { text: "a".into(), bg: Some(Colour::Ansi(3)), ..Span::default() },
+            Span { text: "b".into(), bg: Some(Colour::Foreground), ..Span::default() },
+        ];
+        let mut theme = THEME;
+        theme.ansi[3] = 0x123456;
+        let (backgrounds, _) = layout_row(&row, &theme, &base);
+        let colours: Vec<u32> = backgrounds.iter().map(|b| b.color).collect();
+        assert_eq!(colours, vec![0x123456, 0xffffff]);
+        let light = Theme { fg: 0x101010, ..theme };
+        let (backgrounds, _) = layout_row(&row, &light, &base);
+        assert_eq!(backgrounds[1].color, 0x101010, "inverse stands on this theme's text colour");
     }
 
     #[test]
@@ -627,7 +651,7 @@ mod tests {
             span("e\u{301}", None, Cells::Cluster { wide: false }),
             span("c", None, Cells::Narrow),
         ];
-        let (_, batches) = layout_row(&row, 0xffffff, &base);
+        let (_, batches) = layout_row(&row, &THEME, &base);
         let placed: Vec<(u16, &str, usize)> = batches.iter().map(|b| (b.col, b.text.as_str(), b.runs.len())).collect();
         assert_eq!(placed, vec![(0, "ab", 2), (2, "e\u{301}", 1), (3, "c", 1)]);
     }
@@ -645,8 +669,8 @@ mod tests {
                 (0..12)
                     .map(|w| Span {
                         text: format!("w{n:05}x{w:03} "),
-                        fg: Some(w),
-                        bg: (w % 3 == 0).then_some(7),
+                        fg: Some(Colour::Ansi(w as u8)),
+                        bg: (w % 3 == 0).then_some(Colour::Ansi(7)),
                         ..Span::default()
                     })
                     .collect()
@@ -656,7 +680,7 @@ mod tests {
         let started = std::time::Instant::now();
         for _ in 0..runs {
             for row in &rows {
-                std::hint::black_box(layout_row(row, 0xffffff, &base));
+                std::hint::black_box(layout_row(row, &THEME, &base));
             }
         }
         eprintln!("layout of 40 changed rows of 120 columns: {:?}", started.elapsed() / runs);

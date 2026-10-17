@@ -140,8 +140,6 @@ mod layout {
             ("GhosttyTerminalScrollViewportTag", "DELTA", SCROLL_DELTA),
             ("GhosttyTerminalScrollViewportTag", "ROW", SCROLL_ROW),
             ("GhosttyRenderStateData", "ROW_ITERATOR", RS_DATA_ROW_ITERATOR),
-            ("GhosttyRenderStateData", "COLOR_BACKGROUND", RS_DATA_COLOR_BACKGROUND),
-            ("GhosttyRenderStateData", "COLOR_FOREGROUND", RS_DATA_COLOR_FOREGROUND),
             ("GhosttyRenderStateData", "CURSOR_VISUAL_STYLE", RS_DATA_CURSOR_VISUAL_STYLE),
             ("GhosttyRenderStateData", "CURSOR_VISIBLE", RS_DATA_CURSOR_VISIBLE),
             ("GhosttyRenderStateData", "CURSOR_BLINKING", RS_DATA_CURSOR_BLINKING),
@@ -153,8 +151,6 @@ mod layout {
             ("GhosttyRenderStateRowData", "CELLS", ROW_DATA_CELLS),
             ("GhosttyRenderStateRowCellsData", "RAW", CELLS_DATA_RAW),
             ("GhosttyRenderStateRowCellsData", "STYLE", CELLS_DATA_STYLE),
-            ("GhosttyRenderStateRowCellsData", "BG_COLOR", CELLS_DATA_BG_COLOR),
-            ("GhosttyRenderStateRowCellsData", "FG_COLOR", CELLS_DATA_FG_COLOR),
             ("GhosttyRenderStateRowCellsData", "HAS_STYLING", CELLS_DATA_HAS_STYLING),
             ("GhosttyRenderStateRowCellsData", "GRAPHEMES_UTF8", CELLS_DATA_GRAPHEMES_UTF8),
             ("GhosttyResult", "OUT_OF_SPACE", OUT_OF_SPACE),
@@ -498,21 +494,26 @@ mod frames {
         assert_eq!(find("struck-faint").attrs, attrs::STRIKETHROUGH | attrs::FAINT);
     }
 
+    /// Inverse arrives swapped, the default colours named rather than
+    /// resolved: each client has its own (T11).
     #[test]
     fn inverse_arrives_as_colours() {
         let mut term = term();
         term.set_default_colors(Rgb { r: 200, g: 200, b: 200 }, Rgb { r: 10, g: 10, b: 10 });
-        term.feed(b"\x1b[7minv\x1b[0m \x1b[7;38;2;1;2;3;48;2;4;5;6mboth\x1b[0m \x1b[8;48;2;9;9;9mhid\x1b[0m");
+        term.feed(b"\x1b[7minv\x1b[0m \x1b[7;38;2;1;2;3;48;2;4;5;6mboth\x1b[0m \x1b[31;7mred\x1b[0m");
+        term.feed(b" \x1b[8;48;2;9;9;9mhid\x1b[0m \x1b[8mbare\x1b[0m");
         let frame = frame_of(&term);
         let find = |text: &str| frame.rows[0].iter().find(|span| span.text == text).unwrap().clone();
         let inv = find("inv");
-        assert_eq!(inv.fg, Some(Rgb { r: 10, g: 10, b: 10 }));
-        assert_eq!(inv.bg, Some(Rgb { r: 200, g: 200, b: 200 }));
+        assert_eq!((inv.fg, inv.bg), (Some(Colour::Background), Some(Colour::Foreground)));
         let both = find("both");
-        assert_eq!(both.fg, Some(Rgb { r: 4, g: 5, b: 6 }));
-        assert_eq!(both.bg, Some(Rgb { r: 1, g: 2, b: 3 }));
+        assert_eq!(both.fg, Some(Colour::Rgb(Rgb { r: 4, g: 5, b: 6 })));
+        assert_eq!(both.bg, Some(Colour::Rgb(Rgb { r: 1, g: 2, b: 3 })));
+        let red = find("red");
+        assert_eq!((red.fg, red.bg), (Some(Colour::Background), Some(Colour::Ansi(1))));
         let hid = find("hid");
         assert_eq!(hid.fg, hid.bg, "invisible text is its own background");
+        assert_eq!(find("bare").fg, Some(Colour::Background), "the default one too");
     }
 
     /// A cell's text has no fixed limit: forty-odd bytes of combining marks
@@ -611,20 +612,50 @@ mod frames {
         assert_eq!(frame_of(&term).cursor, None);
     }
 
+    /// The sixteen leave as numbers, so that each client paints them in its
+    /// own theme (T11, D274); whatever the theme is not asked about leaves
+    /// as RGB.
     #[test]
-    fn the_ansi_colours_are_the_theme() {
+    fn the_ansi_colours_leave_as_numbers_for_whoever_draws_them() {
         let mut term = term();
         let mut ansi = [Rgb::default(); 16];
         for (i, colour) in ansi.iter_mut().enumerate() {
             *colour = Rgb { r: i as u8, g: 100, b: 200 };
         }
         term.set_palette(ansi);
-        term.feed(b"\x1b[31mred\x1b[0m \x1b[94mbright\x1b[0m \x1b[38;5;196mcube\x1b[0m");
+        term.feed(b"\x1b[31mred\x1b[0m \x1b[94mbright\x1b[0m \x1b[38;5;196mcube\x1b[0m \x1b[44m\x1b[Kerased");
         let frame = frame_of(&term);
-        let find = |text: &str| frame.rows[0].iter().find(|span| span.text == text).unwrap().clone();
-        assert_eq!(find("red").fg, Some(ansi[1]));
-        assert_eq!(find("bright").fg, Some(ansi[12]));
-        assert_eq!(find("cube").fg, Some(Rgb { r: 255, g: 0, b: 0 }), "the cube is not the theme's to change");
+        let find = |frame: &Frame, text: &str| frame.rows[0].iter().find(|span| span.text == text).unwrap().clone();
+        assert_eq!(find(&frame, "red").fg, Some(Colour::Ansi(1)));
+        assert_eq!(find(&frame, "bright").fg, Some(Colour::Ansi(12)));
+        assert_eq!(find(&frame, "cube").fg, Some(Colour::Rgb(Rgb { r: 255, g: 0, b: 0 })), "the cube is no theme's");
+        let painted = frame.rows[0].iter().rev().find(|span| span.bg.is_some()).unwrap();
+        assert_eq!(painted.bg, Some(Colour::Ansi(4)), "the colour an erase leaves in the cell");
+
+        // Another theme on the engine changes nothing on the wire.
+        ansi[1] = Rgb { r: 9, g: 9, b: 9 };
+        term.set_palette(ansi);
+        assert_eq!(frame_of(&term).rows, frame.rows);
+
+        // The program's own red is the program's, on every screen.
+        term.feed(b"\x1b]4;1;rgb:11/22/33\x07");
+        assert_eq!(find(&frame_of(&term), "red").fg, Some(Colour::Rgb(Rgb { r: 0x11, g: 0x22, b: 0x33 })));
+        assert_eq!(find(&frame_of(&term), "bright").fg, Some(Colour::Ansi(12)), "and only that one");
+    }
+
+    /// The frame's colours are the program's own, and nothing while the
+    /// program has set none — whatever the engine was told the theme is.
+    #[test]
+    fn the_frame_carries_only_the_programs_own_default_colours() {
+        let mut term = term();
+        assert_eq!((frame_of(&term).fg, frame_of(&term).bg), (None, None), "no theme yet");
+        term.set_default_colors(Rgb { r: 1, g: 1, b: 1 }, Rgb { r: 2, g: 2, b: 2 });
+        assert_eq!((frame_of(&term).fg, frame_of(&term).bg), (None, None), "the watcher's theme");
+        term.feed(b"\x1b]11;rgb:aa/bb/cc\x07");
+        let frame = frame_of(&term);
+        assert_eq!((frame.fg, frame.bg), (None, Some(Rgb { r: 0xaa, g: 0xbb, b: 0xcc })));
+        term.feed(b"\x1b]111\x07");
+        assert_eq!(frame_of(&term).bg, None, "reset to the theme's");
     }
 }
 
@@ -685,13 +716,13 @@ mod grid_access {
 
         let frame = frame_of(&term);
         let top = term.scrollbar().offset;
-        let beyond = term.rows_at(top, frame.rows.len(), frame.fg, frame.bg);
+        let beyond = term.rows_at(top, frame.rows.len());
         assert_eq!(beyond, frame.rows, "the viewport, read as history is read");
 
         // The same rows once they have scrolled off into history.
         term.feed("\r\n".repeat(20).as_bytes());
         assert!(term.scrollbar().offset > top + 8, "the rows are history now");
-        assert_eq!(term.rows_at(top, frame.rows.len(), frame.fg, frame.bg), frame.rows, "and still read the same");
+        assert_eq!(term.rows_at(top, frame.rows.len()), frame.rows, "and still read the same");
     }
 
     #[test]
@@ -699,8 +730,8 @@ mod grid_access {
         let mut term = Term::new(20, 5, 1000);
         numbered(&mut term, 10);
         let total = term.scrollbar().total;
-        assert_eq!(term.rows_at(total - 2, 5, Rgb::default(), Rgb::default()).len(), 2);
-        assert!(term.rows_at(total + 10, 5, Rgb::default(), Rgb::default()).is_empty());
+        assert_eq!(term.rows_at(total - 2, 5).len(), 2);
+        assert!(term.rows_at(total + 10, 5).is_empty());
     }
 
     #[test]
@@ -1038,12 +1069,11 @@ fn measure_rows_at() {
             .as_bytes(),
         );
     }
-    let frame = frame_of(&term);
     let top = term.scrollbar().offset;
     let start = std::time::Instant::now();
     let runs = 100;
     for _ in 0..runs {
-        std::hint::black_box(term.rows_at(top - 100, 100, frame.fg, frame.bg));
+        std::hint::black_box(term.rows_at(top - 100, 100));
     }
     let per = start.elapsed() / runs;
     let start = std::time::Instant::now();

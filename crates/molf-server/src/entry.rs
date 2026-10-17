@@ -29,8 +29,10 @@ pub struct Meta {
     /// See `SessionInfo::pinned`. Written only with the registry held: it
     /// decides the session's side of the list.
     pub pinned: bool,
-    pub colors: Option<(u32, u32)>,
-    pub palette: Option<[u32; 16]>,
+    /// What a program here is told its colours are when it asks (T11): the
+    /// theme of `Entry::theme_of`. Kept so that a restart of the process
+    /// starts in it; not written down.
+    pub theme: Option<molf_proto::Theme>,
 }
 
 impl Meta {
@@ -97,6 +99,10 @@ pub struct Entry {
     /// copy the program makes goes to that client's machine (OSC 52), not
     /// to whichever window happens to hold this machine's seat.
     pub last_typist: AtomicU64,
+    /// The client whose theme answers a program here (T11): who typed last,
+    /// or started the session; 0 for nobody. Not `last_typist`, which a
+    /// session's creator is not until it types.
+    pub theme_of: AtomicU64,
     /// Held from clearing `dirty` to publishing. The pump thread renders, and
     /// so does a connection that must answer with the newest picture (a
     /// scroll, a search, an attach); without a turn each, the one that took
@@ -121,6 +127,7 @@ impl Entry {
             history_touched: AtomicBool::new(false),
             history_read: AtomicBool::new(false),
             last_typist: AtomicU64::new(0),
+            theme_of: AtomicU64::new(0),
             render: Mutex::new(None),
             published: Mutex::new(Published::default()),
             watchers: Mutex::new(Vec::new()),

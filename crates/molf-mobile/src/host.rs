@@ -500,6 +500,9 @@ impl Worker {
             Effect::Link(common::Effect::Disconnect) => self.model.lock().client = None,
             Effect::Link(common::Effect::Subscribe(attempt)) => {
                 let Some(client) = self.model.lock().client.clone() else { return };
+                // Ahead of anything spawned or typed from here: what a
+                // program started from the phone hears its colours are (T11).
+                client.send(Call::SetTheme(crate::types::THEME));
                 // Answered through the connection's own order: nothing that
                 // follows the snapshot is taken in before it.
                 let to_self = self.to_self.clone();

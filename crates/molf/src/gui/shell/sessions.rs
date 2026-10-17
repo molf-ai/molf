@@ -85,22 +85,12 @@ impl Shell {
         cwd: PathBuf,
         (program, args): (Option<String>, Vec<String>),
         place: Place,
-        cx: &mut Context<Self>,
+        _: &mut Context<Self>,
     ) {
         if !self.connected_to(host) {
             return;
         }
-        let look = self.look(cx);
-        let request = Spawn {
-            cwd: WirePath::new(cwd),
-            program,
-            args,
-            cols: 80,
-            rows: 24,
-            name: None,
-            colors: Some((look.colors.foreground, look.colors.background)),
-            palette: Some(look.colors.palette),
-        };
+        let request = Spawn { cwd: WirePath::new(cwd), program, args, cols: 80, rows: 24, name: None };
         // Answered in its place among the updates: a session that ends at
         // once is removed after it was shown, never shown after it was
         // removed.

@@ -85,6 +85,13 @@ impl Connection {
         if answers {
             entry.last_typist.store(self.client, Ordering::Release);
             self.hub.typed_into(&entry);
+            // And the program's questions about colours follow it the same
+            // way: whoever types is who starts the next program (T11).
+            if let Some(theme) = self.theme
+                && entry.theme_of.load(Ordering::Acquire) != self.client
+            {
+                self.hub.set_theme(&entry, self.client, theme);
+            }
         }
         let outcome = match input.3 {
             InputEvent::Key(key) => session.input_key(&molf_session::Key {

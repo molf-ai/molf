@@ -215,15 +215,11 @@ pub enum Call {
     MarkSeen {
         session: SessionId,
     },
-    SetColors {
-        session: SessionId,
-        fg: u32,
-        bg: u32,
-        /// Sixteen ANSI colours, `0xRRGGBB` (T12). Absent keeps the engine's;
-        /// any other count is a malformed call, not a palette to ignore.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        palette: Option<[u32; 16]>,
-    },
+    /// This client's theme (T11): what a program in a session it types
+    /// into is told when it asks for its colours. Nothing is drawn with it —
+    /// every client draws with its own. Sent again when the theme changes;
+    /// a connection that never sends one leaves the answers to others.
+    SetTheme(crate::Theme),
     Scroll {
         session: SessionId,
         to: ScrollTo,
@@ -351,13 +347,6 @@ pub struct Spawn {
     pub rows: u16,
     #[serde(default)]
     pub name: Option<String>,
-    /// `[fg, bg]` from the client's theme: the theme belongs to the person
-    /// watching, not to the machine running the shell (T12).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub colors: Option<(u32, u32)>,
-    /// As in `SetColors`: sixteen, or a malformed call.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub palette: Option<[u32; 16]>,
 }
 
 fn is_zero(value: &u16) -> bool {

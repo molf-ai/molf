@@ -2,13 +2,29 @@
 //! protocol carries. Nothing here holds state.
 
 use molf_client::View;
-use molf_proto::{AgentState, CursorShape, ExtraKey, SessionInfo};
+use molf_proto::{AgentState, CursorShape, ExtraKey, SessionInfo, Theme};
 use serde::{Deserialize, Serialize};
 
 use crate::showing::Showing;
 
-/// One run of cells of a screen row (PR3). `cells`: 0 narrow, 1 wide, 2
-/// one cluster, 3 one wide cluster.
+/// The phone's one theme, Ayu Dark (spec/mobile.md): the text and
+/// background of the mockup, which Kotlin paints the rest with too, and the
+/// sixteen ANSI colours the window derives from the theme file
+/// (`molf/src/gui/look.rs`). Screens arrive with their colours by name, and
+/// this is what the phone makes of them (T11); a daemon is told of it so
+/// that a program started from the phone hears it has a dark background.
+pub(crate) const THEME: Theme = Theme {
+    fg: 0xd5d2c8,
+    bg: 0x0b0e14,
+    ansi: [
+        0x0d1016, 0xef7177, 0xaad84c, 0xfeb454, 0x5ac1fe, 0xd2a6ff, 0x5a728b, 0xb3b1ad, 0x52514f, 0xc25e64, 0x8bb041,
+        0xce9348, 0x4b9ed0, 0xab88d0, 0x4b5e74, 0xffffff,
+    ],
+};
+
+/// One run of cells of a screen row (PR3), its colours in RGB: `None` is
+/// the screen's own `fg` or `bg`. `cells`: 0 narrow, 1 wide, 2 one
+/// cluster, 3 one wide cluster.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SpanSnapshot {
     pub text: String,
@@ -54,6 +70,8 @@ pub struct ScreenSnapshot {
     /// while a finger is on it.
     pub position: ScrollPosition,
     pub cursor: Option<CursorSnapshot>,
+    /// The text and background: the phone's own, or the program's where it
+    /// set them (OSC 10/11).
     pub fg: u32,
     pub bg: u32,
     pub scroll_total: u64,
@@ -551,6 +569,7 @@ impl ScreenSnapshot {
         let first_row = screen.scrollback.offset.saturating_sub(overscan);
         let end = screen.scrollback.offset + screen.rows.len() as u64;
         let last = (end + overscan).min(screen.scrollback.total.max(end));
+        let theme = THEME.under(screen.fg, screen.bg);
         ScreenSnapshot {
             generation: replica.generation,
             cols: screen.cols,
@@ -562,8 +581,8 @@ impl ScreenSnapshot {
                             line.iter()
                                 .map(|span| SpanSnapshot {
                                     text: span.text.clone(),
-                                    fg: span.fg,
-                                    bg: span.bg,
+                                    fg: span.fg.map(|fg| theme.rgb(fg)),
+                                    bg: span.bg.map(|bg| theme.rgb(bg)),
                                     attrs: span.attrs,
                                     cells: match span.cells {
                                         molf_proto::Cells::Narrow => 0,
@@ -593,8 +612,8 @@ impl ScreenSnapshot {
                     blink,
                 }),
             },
-            fg: screen.fg,
-            bg: screen.bg,
+            fg: theme.fg,
+            bg: theme.bg,
             scroll_total: screen.scrollback.total,
             scroll_offset: screen.scrollback.offset,
             scroll_len: screen.scrollback.len,

@@ -298,8 +298,9 @@ fn shift_enter_and_esc_reach_a_console_program_as_keys() {
 
 /// A program Git Bash runs is no child of bash by Windows' count: MSYS's
 /// `exec` starts it from a process that then ends. It is found as the
-/// foreground all the same, on the session's console. In a child of this
-/// test without a console of its own, as the daemon runs: a process with a
+/// foreground all the same, on the session's console — and so is one the
+/// shell itself was replaced by with `exec`. In a child of this test
+/// without a console of its own, as the daemon runs: a process with a
 /// console cannot look into another's.
 #[test]
 fn what_git_bash_runs_is_the_foreground() {
@@ -365,13 +366,39 @@ fn git_bash_foreground() {
     probe.wait_text("$");
     probe.session.write(b"'C:/Program Files/Git/usr/bin/sleep.exe' 30\r").unwrap();
     let deadline = Instant::now() + PATIENCE;
+    // Not the first process in front that is not the shell: drawing its
+    // prompt, Git Bash forks a subshell for `__git_ps1`, a second `bash`
+    // for a moment.
     let busy = loop {
-        if let Some(foreground) = probe.session.foreground().filter(|f| !f.leader) {
+        if let Some(foreground) = probe.session.foreground().filter(|f| !f.leader && f.comm == "sleep") {
             break foreground;
         }
         assert!(Instant::now() < deadline, "the sleep never showed as the foreground:\n{}", probe.screen());
         std::thread::sleep(Duration::from_millis(50));
     };
-    assert_eq!(busy.comm, "sleep");
     assert_eq!(busy.command(), "sleep 30");
+
+    // The shell replaced by the program: MSYS keeps a stand-in of the shell
+    // waiting for it, so the session lives on and the program is in front.
+    let mut launch = cmd("");
+    launch.program = git_sh.to_string_lossy().into_owned();
+    launch.args = vec!["-i".into()];
+    let mut probe = Probe::spawn(launch);
+    probe.wait_text("$");
+    probe.session.write(b"exec 'C:/Program Files/Git/usr/bin/sleep.exe' 31\r").unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    let replaced = loop {
+        if let Some(foreground) = probe.session.foreground().filter(|f| !f.leader && f.comm == "sleep") {
+            break foreground;
+        }
+        assert!(Instant::now() < deadline, "the exec'd sleep never showed as the foreground:\n{}", probe.screen());
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(replaced.command(), "sleep 31");
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(
+        probe.session.foreground().is_some_and(|f| f.comm == "sleep"),
+        "the session lost its program a second after the exec:\n{}",
+        probe.screen()
+    );
 }

@@ -195,7 +195,7 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
   - `molf-session` `tests_windows.rs`: вывод и код выхода целиком, размер и
     его смена, ввод, ответ на `CSI c`, окружение из реестра для следующей
     сессии (WIN10), повешение с job и отсрочкой (WIN9), передний план — в cmd и
-    в Git Bash из процесса без консоли (WIN12), Shift+Enter и Esc в
+    в Git Bash из процесса без консоли, и после `exec` оболочки (WIN12), Shift+Enter и Esc в
     PowerShell как клавиши (WIN13).
   - `molf-server`: сессии, список (папка из интеграции PowerShell 7,
     Windows PowerShell 5.1 и cmd, WIN11), экраны, медленный клиент, сеть

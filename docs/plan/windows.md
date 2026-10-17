@@ -76,7 +76,7 @@ passphrase через `molf.exe` как askpass. Не проверено: два
 
 Job, запрещающий выход (WIN5): запасные WMI и `ShellExecute` не сделаны,
 пока такой job не встретился — у настоящих VS Code и Windows Terminal не
-замерено; `exec` в Git Bash внутри сессии.
+замерено.
 
 ## После порта
 

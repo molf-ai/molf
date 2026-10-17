@@ -181,12 +181,18 @@ mod tests {
 
     #[test]
     fn a_folder_under_home_is_shown_from_the_tilde() {
-        let home = Some(Path::new("/home/ada"));
+        // Paths as this system writes them: the rest after `~` keeps the
+        // separators it came with.
+        #[cfg(unix)]
+        let (ada, under, adam) = ("/home/ada", "/home/ada/src/molf", "/home/adam");
+        #[cfg(windows)]
+        let (ada, under, adam) = (r"C:\Users\ada", r"C:\Users\ada\src\molf", r"C:\Users\adam");
+        let home = Some(Path::new(ada));
         let shown = |path: &str, home| WirePath::from(path).display_from(home);
-        assert_eq!(shown("/home/ada", home), "~");
-        assert_eq!(shown("/home/ada/src/molf", home), format!("~{0}src{0}molf", std::path::MAIN_SEPARATOR));
+        assert_eq!(shown(ada, home), "~");
+        assert_eq!(shown(under, home), format!("~{0}src{0}molf", std::path::MAIN_SEPARATOR));
         // A prefix of the name is not a parent folder.
-        assert_eq!(shown("/home/adam", home), "/home/adam");
-        assert_eq!(shown("/home/ada/x", None), "/home/ada/x");
+        assert_eq!(shown(adam, home), adam);
+        assert_eq!(shown(under, None), under);
     }
 }

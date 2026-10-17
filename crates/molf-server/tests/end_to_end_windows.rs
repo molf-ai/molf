@@ -12,8 +12,9 @@
 //! Claude Code in exec form, Codex as one string through `%COMSPEC% /C`
 //! (`codex-rs/hooks/src/engine/command_runner.rs`).
 //!
-//! `molf-shim.exe` must lie beside `molf-server.exe`: `cargo test
-//! --workspace` builds it there, `cargo test -p molf-server` alone does not.
+//! `molf-shim.exe` must lie beside `molf-server.exe`, where the daemon looks
+//! for it. Cargo builds another package's program for that package's tests
+//! only, so the first bench builds it, as the live layer builds the window.
 
 #![cfg(windows)]
 
@@ -43,6 +44,11 @@ fn hook() -> &'static Path {
         if std::fs::hard_link(SERVER, &link).is_err() {
             std::fs::copy(SERVER, &link).unwrap();
         }
+        // The first start of a program at a new path costs Windows a second
+        // and more (measured on the stand: 1.6 s to `CreateProcess`, 10 ms
+        // for the hook itself). The daemon makes its link once and agents
+        // call it thousands of times; the tests time the hook, not that.
+        let _ = Command::new(&link).env_clear().output();
         link
     });
     &LINK
@@ -62,9 +68,26 @@ struct Launch {
     run: String,
 }
 
+/// `molf-shim.exe` beside the server, built once per test binary into the
+/// same target directory and profile.
+fn shim_beside_server() {
+    static BUILT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    BUILT.get_or_init(|| {
+        let shim = Path::new(SERVER).with_file_name("molf-shim.exe");
+        let profile = Path::new(SERVER).parent().expect("target/<profile>");
+        let target = profile.parent().expect("a target directory");
+        let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        cargo.current_dir(env!("CARGO_MANIFEST_DIR")).args(["build", "-p", "molf-shim", "--target-dir"]).arg(target);
+        if profile.file_name().is_some_and(|name| name == "release") {
+            cargo.arg("--release");
+        }
+        let built = cargo.status().expect("cargo runs");
+        assert!(built.success() && shim.is_file(), "{} was not built: {built}", shim.display());
+    });
+}
+
 fn bench() -> Bench {
-    let shim = Path::new(SERVER).with_file_name("molf-shim.exe");
-    assert!(shim.is_file(), "{} is missing: build the workspace (cargo test --workspace)", shim.display());
+    shim_beside_server();
     let root = tempfile::tempdir().unwrap();
     // A space and a quote in the folders, as a person's profile may have —
     // except the runtime directory, which Codex's adapter needs plain.
@@ -292,7 +315,8 @@ fn run_hook(mut command: Command, env: Vec<(&'static str, OsString)>, payload: &
     let _ = child.stdin.take().unwrap().write_all(payload.to_string().as_bytes());
     let output = child.wait_with_output().unwrap();
     assert_silent_success(&output);
-    assert!(started.elapsed() < Duration::from_secs(timeout), "slower than the CLI's patience");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(timeout), "slower than the CLI's patience: {took:?}");
 }
 
 fn assert_silent_success(output: &Output) {

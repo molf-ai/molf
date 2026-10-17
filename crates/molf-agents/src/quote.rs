@@ -111,6 +111,8 @@ mod tests {
         assert_eq!(sh("a\"b"), "'a\"b'");
     }
 
+    // `/bin/sh` reads it back: the shim on Unix is a POSIX script.
+    #[cfg(unix)]
     #[test]
     fn a_shell_reads_back_exactly_what_was_quoted() {
         for word in ["/my dir/it's here/molf-hook", "a\\b", "tab\there", "$(rm -rf x)", "*", "~", "-n", "new\nline"] {
@@ -127,6 +129,8 @@ mod tests {
         assert_eq!(toml_basic("bell\u{7}"), "\"bell\\u0007\"");
     }
 
+    // Unix paths for `$SHELL`; Windows has `windows_tests` above.
+    #[cfg(unix)]
     #[test]
     fn a_plain_path_is_absolute_and_asks_nothing_of_any_shell() {
         for path in ["/run/user/1000/molf/molf-hook", "/var/folders/x_y/T/molf.1/molf-hook", "/nix/store/a-b+c/bin"] {

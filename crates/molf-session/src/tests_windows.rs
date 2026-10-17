@@ -309,6 +309,11 @@ fn what_git_bash_runs_is_the_foreground() {
     };
     let me = std::env::current_exe().unwrap();
     let args = ["--ignored", "--exact", "tests_windows::git_bash_foreground_detached"].map(String::from);
+    // The child has no console to say why it failed; it writes it here.
+    let report = std::env::temp_dir().join(format!("molf-detached-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&report);
+    // SAFETY: set before the child starts, read only by it.
+    unsafe { std::env::set_var(REPORT, &report) };
     let pid = molf_platform::windows::spawn_detached(&me, &args).unwrap();
     // SAFETY: a handle to the child, opened at once, closed by `Handle`.
     let child = molf_platform::windows::Handle::checked(unsafe {
@@ -321,14 +326,30 @@ fn what_git_bash_runs_is_the_foreground() {
         WaitForSingleObject(child.raw(), INFINITE);
         GetExitCodeProcess(child.raw(), &mut code);
     }
-    assert_eq!(code, 0, "the detached test failed; run it alone to see why");
+    let said = std::fs::read_to_string(&report).unwrap_or_default();
+    let _ = std::fs::remove_file(&report);
+    assert_eq!(code, 0, "the detached test failed: {said}");
 }
+
+/// Where the detached half writes its failure.
+const REPORT: &str = "MOLF_TEST_DETACHED_REPORT";
 
 /// The other half of the test above: run by it, without a console.
 #[test]
 #[ignore = "run by what_git_bash_runs_is_the_foreground, in a process without a console"]
 fn git_bash_foreground_detached() {
-    git_bash_foreground();
+    let outcome = std::panic::catch_unwind(git_bash_foreground);
+    if let Err(panic) = outcome {
+        let said = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|text| text.to_string()))
+            .unwrap_or_default();
+        if let Some(report) = std::env::var_os(REPORT) {
+            let _ = std::fs::write(report, said);
+        }
+        std::panic::resume_unwind(panic);
+    }
 }
 
 fn git_bash_foreground() {

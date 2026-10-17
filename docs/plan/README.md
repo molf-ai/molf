@@ -49,7 +49,9 @@
   windows-package`, пройти SmartScreen, `molf` в терминале и с ярлыка, агент
   Claude Code в pwsh, toast, трей, диктовка с ключом Gemini (`ctrl-q`,
   фраза, `ctrl-q`). И вопрос по пути: срок `--version` для
-  шима на Windows ([windows.md](windows.md), срез 4).
+  шима на Windows ([windows.md](windows.md), срез 4). И подпись exe: Smart
+  App Control, если он включён, блокирует неподписанные файлы без обхода
+  (D269 под сомнением, [windows.md](windows.md), срез 4).
 
 - Закрытие окна на Mac с Touch Bar (D271): со сборкой после 2026-10-16
   закрыть окна десяток раз — красной кнопкой и ⌘W; процесс не падает.

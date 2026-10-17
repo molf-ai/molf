@@ -197,6 +197,11 @@ impl App {
         assert!(procs::alive(pid), "the window process {pid} ended during the start. Its stderr:\n{stderr}");
     }
 
+    /// The window program under test.
+    pub fn binary(&self) -> &Path {
+        &self.binary
+    }
+
     /// The directory everything of this test lives under.
     pub fn root(&self) -> &Path {
         &self.root

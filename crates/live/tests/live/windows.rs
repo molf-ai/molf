@@ -461,6 +461,32 @@ fn an_agent_waiting_out_of_sight_is_a_toast() {
     wait_until("the toast taken back with the agent's end", SOON, || (app.toasts_saying(&name) == 0).then_some(()));
 }
 
+/// A window started without a console — a shortcut, opened by Explorer,
+/// whose "Start in" is System32 — opens its first terminal at home, not in
+/// the launcher's folder (S5); started from a terminal it keeps that folder,
+/// as every other test here does.
+#[test]
+fn a_shortcut_opens_at_home() {
+    let app = App::bare(Options::default());
+    let shortcut = app.root().join("molf.lnk");
+    let quoted: Vec<String> = app.dirs.as_args().iter().map(|arg| format!("\"{arg}\"")).collect();
+    let script = format!(
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{}'); $s.TargetPath = '{}'; \
+         $s.Arguments = '{}'; $s.WorkingDirectory = \"$env:SystemRoot\\System32\"; $s.Save()",
+        shortcut.display(),
+        app.binary().display(),
+        quoted.join(" "),
+    );
+    let made = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).status();
+    assert!(made.is_ok_and(|status| status.success()), "the shortcut was not made");
+    // Explorer opens it as a double click does: molf.exe is its child, with
+    // no console to inherit.
+    let _ = std::process::Command::new("explorer.exe").arg(&shortcut).status();
+    let sessions = wait_until("the first terminal", STARTUP, || app.sessions().filter(|s| !s.is_empty()));
+    let home = std::path::PathBuf::from(std::env::var("USERPROFILE").expect("a profile"));
+    assert_eq!(sessions[0].cwd.0, home, "the first terminal's folder");
+}
+
 /// The settings window (C13, C14): opened by the window's button, a choice in it
 /// lands in `settings.json` and shows as made, and its own button closes
 /// it.

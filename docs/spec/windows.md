@@ -52,7 +52,10 @@ CREATE_BREAKAWAY_FROM_JOB`, без наследования handle — ни ко
 предупреждение в журнале. Журнал демона — его stdout и stderr
 (`SetStdHandle`), их получают трей и программы-помощники. Единственность —
 `LockFileEx` на дальнем байте `daemon.lock`: запись `pid сборка` (D242) в
-начале файла остаётся читаемой. Logoff демон не переживает.
+начале файла остаётся читаемой. Logoff демон не переживает. Окно, у
+запустившего которого нет консоли (Explorer, ярлык, трей), открывает первый
+терминал в домашнем каталоге, а не в своей рабочей папке — System32 или
+папке exe (D282, S5); из терминала — там, где набрали `molf`.
 
 **WIN6. Остановка** (D277, DM4). SIGTERM на Windows — именованное событие
 `Global\molf-{роль}-{pid}-leave` (роль — `daemon` или `tray`): процесс ждёт
@@ -217,7 +220,8 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
   `a_tab_dragged_out_and_back` — вкладка мышью в новое окно с тем же
   процессом и обратно; `altgr_and_dead_keys_of_another_layout` — в немецкой
   раскладке AltGr+Q даёт `@`, `^` и `e` — `ê`;
-  `settings` — окно настроек открывается кнопкой окна, выбор «Light»
+  `a_shortcut_opens_at_home` — ярлык с рабочей папкой System32, открытый
+  Explorer, даёт первый терминал в профиле (WIN5); `settings` — окно настроек открывается кнопкой окна, выбор «Light»
   пишется в `settings.json` и показан выбранным, своя кнопка закрывает окно
   (C13, C14); `dictation_hears_the_microphone` — `ctrl-q` открывает микрофон звуковой
   карты VM (`hda-micro` с бэкендом `none`: пишет нули, на хосте ничего не
@@ -243,6 +247,18 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
 - **Поставка** (`cargo xtask windows-package`, A10c): release, zip, проба в
   столе — `molf` в cmd и в Git Bash (WIN2), окно, демон со своей ConPTY
   из папки поставки без `MOLF_CONPTY`, трей, `--stop`.
+- **Поставка без подписи** (спайк вручную, D269): zip с пометкой интернета
+  (`Zone.Identifier`, ZoneId=3), распакованный папкой zip Explorer, —
+  пометка на каждом файле. Двойной клик по `molf.exe` — SmartScreen
+  «Windows protected your PC», «More info» → «Run anyway», и окно, демон и
+  ConPTY стартуют без новых вопросов; через `ShellExecute` из другой
+  программы вместо SmartScreen — «Open File – Security Warning» с «Run»;
+  `molf` из cmd не спрашивает ничего. Defender с защитой в реальном времени
+  пропустил неподписанные `molf.exe`, `molf-server.exe`, `molf-shim.exe` вне
+  исключений стенда. Smart App Control стенда — в режиме оценки; включённый
+  (`VerifiedAndReputablePolicyState=1`) заблокировал `molf.com` из zip без
+  кнопки «выполнить» — тот же файл и под другим именем; прочие exe zip и
+  свежие сборки прошли: приговор облака по хешу, предсказать его нельзя.
 
 Замеры по ходу: первый запуск программы по новому пути стоит Windows
 0,6–1,6 с (`CreateProcess`, проверка образа), сам хук — 10 мс; ConPTY
@@ -252,7 +268,8 @@ Cygwin под ConPTY не отображает эхом мышиные посл�
 Не проверено (план, [windows.md](../plan/windows.md)): голос с настоящей речью
 до распознавания (в VM только нули, ключа Gemini на стенде нет); вопрос
 брандмауэра на столе при первом `listen` и сеть Public; вопрос `ssh`
-(askpass) через `molf.exe`; SmartScreen; поставка на чужой машине.
+(askpass) через `molf.exe`; поставка на чужой машине и Smart App Control,
+включённый самой Windows, а не ключом реестра.
 
 Замер слоя 3: тест не может вывести окно вперёд ни одним вызовом API,
 пока передний план держат панели оболочки (после перезапуска Explorer или

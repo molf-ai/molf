@@ -196,7 +196,33 @@ fn main() {
             }
         },
     };
+    // Explorer, a shortcut or the tray start the window in a folder of their
+    // own — System32, the folder of the exe — which means nothing to the
+    // person: the first terminal opens at home, as an empty window's does
+    // (S5). From a terminal, where `molf` was typed is meant.
+    #[cfg(windows)]
+    if !started_from_a_console()
+        && let Some(home) = &dirs.home
+    {
+        let _ = std::env::set_current_dir(home);
+    }
     std::process::exit(gui::run(dirs, cwd, cli.json));
+}
+
+/// Whether whoever started this window program has a console: `molf.com`,
+/// or a shell under ConPTY that ran `molf.exe` by that name. Explorer,
+/// shortcuts and the daemon have none. Asked by attaching and letting go.
+#[cfg(windows)]
+fn started_from_a_console() -> bool {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, FreeConsole};
+    // SAFETY: plain calls; the window holds no console before or after.
+    unsafe {
+        if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+            return false;
+        }
+        FreeConsole();
+    }
+    true
 }
 
 /// A window program on Windows has no console; a command role speaks to

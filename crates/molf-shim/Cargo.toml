@@ -1,0 +1,26 @@
+[package]
+name = "molf-shim"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The agents' shim on Windows (D270): copied under each CLI's name into
+# `%LOCALAPPDATA%\molf\run\bin`, it finds the real CLI on PATH, adds molf's
+# hooks for that run and waits for it — Windows has no `exec`. Small and
+# with nothing but `windows-sys`, so its file stays the same from build to
+# build while its code does, and Defender learns it once. On Linux and macOS
+# the shim is a `/bin/sh` script (molf-agents) and this program only says so.
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

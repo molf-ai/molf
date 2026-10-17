@@ -2,13 +2,15 @@
 //! socket, a stream through `ssh`, TLS over TCP. Finding the daemon and
 //! starting one is `daemon.rs`.
 
+use std::path::Path;
 #[cfg(feature = "tls")]
 use std::{
     net::{SocketAddr, TcpStream},
     sync::Arc,
     time::Duration,
 };
-use std::{os::unix::net::UnixStream, path::Path};
+
+use molf_platform::socket::UnixStream;
 
 #[cfg(feature = "tls")]
 use molf_proto::Role;

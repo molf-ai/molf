@@ -1,11 +1,16 @@
 //! Exit observation independent of PTY traffic. A pidfd stays attached to the
 //! opened process even if its numeric PID is later reused (Linux 5.3+); a
-//! kqueue `EVFILT_PROC` filter is the same thing on macOS.
+//! kqueue `EVFILT_PROC` filter is the same thing on macOS; a process handle
+//! is the same thing on Windows.
+#[cfg(unix)]
 use molf_platform::wake::{self, Waker};
 use std::sync::Arc;
 
 pub struct Watch {
+    #[cfg(unix)]
     cancel: Arc<Waker>,
+    #[cfg(windows)]
+    cancel: molf_platform::windows::Handle,
 }
 
 impl std::fmt::Debug for Watch {
@@ -16,8 +21,54 @@ impl std::fmt::Debug for Watch {
 
 impl Drop for Watch {
     fn drop(&mut self) {
+        #[cfg(unix)]
         self.cancel.wake();
+        // SAFETY: the event this watch made and holds.
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::System::Threading::SetEvent(self.cancel.raw());
+        }
     }
+}
+
+#[cfg(windows)]
+pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Result<Arc<Watch>> {
+    use molf_platform::windows::Handle;
+    use windows_sys::Win32::{
+        Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, WAIT_OBJECT_0},
+        System::Threading::{
+            CreateEventW, GetCurrentProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForMultipleObjects,
+        },
+    };
+    if pid == 0 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid agent PID"));
+    }
+    // SAFETY: plain calls; each handle is owned right after.
+    let process = Handle::checked(unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) }).ok();
+    let cancel = Handle::checked(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) })?;
+    // The thread waits on its own copy: the watch's is closed when dropped.
+    let mut copy: HANDLE = std::ptr::null_mut();
+    // SAFETY: duplicating a handle of ours within this process.
+    let duplicated = unsafe {
+        DuplicateHandle(GetCurrentProcess(), cancel.raw(), GetCurrentProcess(), &mut copy, 0, 0, DUPLICATE_SAME_ACCESS)
+    };
+    if duplicated == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let cancelled = Handle(copy);
+    std::thread::Builder::new().name("molf-agent-exit".into()).stack_size(128 * 1024).spawn(move || {
+        // A pid that cannot be opened is a process already gone.
+        if let Some(process) = process {
+            let both = [process.raw(), cancelled.raw()];
+            // SAFETY: two handles we own, for as long as the wait.
+            let woke = unsafe { WaitForMultipleObjects(2, both.as_ptr(), 0, INFINITE) };
+            if woke != WAIT_OBJECT_0 {
+                return;
+            }
+        }
+        exited();
+    })?;
+    Ok(Arc::new(Watch { cancel }))
 }
 
 #[cfg(target_os = "linux")]
@@ -147,12 +198,12 @@ pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Resul
     Ok(Arc::new(Watch { cancel }))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub fn watch(_pid: u32, _exited: impl FnOnce() + Send + 'static) -> std::io::Result<Arc<Watch>> {
     Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "native agent exit observation is unavailable"))
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
 mod tests {
     use super::*;
     use std::{process::Command, sync::mpsc, time::Duration};
@@ -172,7 +223,10 @@ mod tests {
 
     #[test]
     fn exit_is_observed_before_the_parent_reaps_the_child() {
+        #[cfg(unix)]
         let mut child = Command::new("sleep").arg("60").spawn().unwrap();
+        #[cfg(windows)]
+        let mut child = Command::new("ping").args(["-n", "60", "127.0.0.1"]).spawn().unwrap();
         let (sent, received) = mpsc::channel();
         let _watch = watch(child.id(), move || {
             let _ = sent.send(());

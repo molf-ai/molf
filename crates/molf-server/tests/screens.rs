@@ -2,11 +2,9 @@
 mod common;
 use common::*;
 use molf_client::{ScreenReplica, grid, search};
+use molf_platform::socket::UnixStream;
 use molf_proto::*;
-use std::{
-    os::unix::net::UnixStream,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 type Raw = Framed<UnixStream>;
 
@@ -58,6 +56,19 @@ fn read_until(
     panic!("nothing came in time");
 }
 
+/// Screens until none has come for a quarter of a second.
+fn settle(framed: &mut Raw, replica: &mut ScreenReplica) {
+    // `raw` reads with a 50 ms timeout, so a quiet link wakes this loop.
+    let mut quiet_since = Instant::now();
+    while quiet_since.elapsed() < Duration::from_millis(250) {
+        if let Ok(Recv::Message(ServerMessage::Update(Update::Screen { delta }))) = framed.recv::<ServerMessage>() {
+            framed.send(&ClientMessage::Ack { session: delta.session, generation: delta.generation }).unwrap();
+            replica.apply(&delta).expect("no gaps on one connection");
+            quiet_since = Instant::now();
+        }
+    }
+}
+
 fn visible(replica: &ScreenReplica) -> String {
     (0..replica.screen.rows.len()).map(|row| text(replica, row)).collect::<Vec<_>>().join("\n")
 }
@@ -70,7 +81,7 @@ fn a_search_answer_arrives_after_the_screen_it_speaks_of() {
     let daemon = start();
     let control = connect(&daemon);
     let script = "i=1; while [ $i -le 200 ]; do printf 'entry-%03d\\n' $i; i=$((i+1)); done; echo READY; sleep 60";
-    let session = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", script]);
+    let session = control.spawn_program(&common::tmp(), Some(common::sh()), &["-c", script]);
 
     let mut framed = raw(&daemon);
     let mut replica = ScreenReplica::default();
@@ -102,7 +113,7 @@ fn rows_around_the_viewport_come_with_it() {
     let daemon = start();
     let control = connect(&daemon);
     let script = "i=1; while [ $i -le 200 ]; do printf 'entry-%03d\\n' $i; i=$((i+1)); done; echo READY; sleep 60";
-    let session = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", script]);
+    let session = control.spawn_program(&common::tmp(), Some(common::sh()), &["-c", script]);
 
     let mut framed = raw(&daemon);
     let mut replica = ScreenReplica { overscan: 10, ..ScreenReplica::default() };
@@ -110,6 +121,11 @@ fn rows_around_the_viewport_come_with_it() {
         Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false, overscan: 10 };
     framed.send(&ClientMessage::Request(Request { id: 1, call: attach })).unwrap();
     read_until(&mut framed, &mut replica, |replica, _| visible(replica).contains("READY"));
+    // The line break after READY may come a frame later: ConPTY paints the
+    // word and moves the cursor in two writes (measured on Windows: 2279
+    // bytes at READY, the last 2 some milliseconds after). The bottom is
+    // where the output stopped, not where the word first showed.
+    settle(&mut framed, &mut replica);
     let around_text = |replica: &ScreenReplica, row: u64| replica.line_at(row).map(|line| grid::text(line));
     let offset = replica.screen.scrollback.offset;
     assert_eq!(replica.around.len(), 10, "ten rows above the bottom, none below");
@@ -140,8 +156,13 @@ fn rows_around_the_viewport_come_with_it() {
 fn the_next_screen_waits_for_the_ack_of_the_last_and_is_the_newest() {
     let daemon = start();
     let control = connect(&daemon);
-    let script = "i=0; while :; do i=$((i+1)); printf 'tick-%d\\n' $i; sleep 0.01; done";
-    let session = control.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", script]);
+    // Paced by counting rather than by `sleep`: a `sleep` is a process, and
+    // on Windows a process of Git's MSYS costs 30 to 90 ms (measured on the
+    // stand), so the ticks of half a second would be too few to tell the
+    // newest screen from the next one.
+    let script =
+        "i=0; while :; do i=$((i+1)); printf 'tick-%d\\n' $i; j=0; while [ $j -lt 2000 ]; do j=$((j+1)); done; done";
+    let session = control.spawn_program(&common::tmp(), Some(common::sh()), &["-c", script]);
 
     let mut framed = raw(&daemon);
     let attach =
@@ -187,11 +208,7 @@ fn the_next_screen_waits_for_the_ack_of_the_last_and_is_the_newest() {
 fn the_window_and_the_engine_find_the_same_matches() {
     let daemon = start();
     let control = connect(&daemon);
-    let session = control.spawn_program(
-        std::path::Path::new("/tmp"),
-        Some("/bin/sh"),
-        &["-c", "printf 'x aİb ΣΑΣ\\n'; sleep 60"],
-    );
+    let session = control.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "printf 'x aİb ΣΑΣ\\n'; sleep 60"]);
     let mut replica = control.attach(session.id);
     assert!(control.wait_for_text(session.id, &mut replica, "ΣΑΣ"));
     for query in ["İb", "iİB", "σας"] {
@@ -224,8 +241,8 @@ fn a_window_that_attaches_late_learns_the_mouse_mode() {
     let daemon = start();
     let control = connect(&daemon);
     let session = control.spawn_program(
-        std::path::Path::new("/tmp"),
-        Some("/bin/sh"),
+        &common::tmp(),
+        Some(common::sh()),
         &["-c", "printf '\\033[?1049h\\033[?1000h\\033[?1006hREADY'; sleep 60"],
     );
     let mut replica = control.attach(session.id);

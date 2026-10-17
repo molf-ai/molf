@@ -6,14 +6,15 @@
 //! has.
 
 use std::{
+    fs::File,
     io,
-    os::fd::AsRawFd,
     time::{Duration, Instant},
 };
 
 use crate::Dirs;
 
-/// How long a daemon may take to let go of its lock after `SIGTERM`.
+/// How long a daemon may take to let go of its lock after being asked to
+/// leave.
 const LEAVE: Duration = Duration::from_secs(10);
 
 /// Whether a daemon holds the lock of `dirs` now. Asked of the lock, not of
@@ -25,12 +26,71 @@ pub fn lock_held(dirs: &Dirs) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    // SAFETY: plain syscalls on a descriptor we own.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
-        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+    if try_lock(&file, false)? {
+        unlock(&file);
         return Ok(false);
     }
     Ok(true)
+}
+
+/// Takes the daemon's lock on `file` without waiting: `Ok(false)` when
+/// somebody holds it. `exclusive` is the daemon's; a shared one only looks.
+///
+/// `flock` on Unix. On Windows `LockFileEx` on one byte far past the end:
+/// its locks are mandatory, and a lock over the record would keep every
+/// reader from it (D242). `File::try_lock` would lock the whole file.
+#[cfg(unix)]
+pub fn try_lock(file: &File, exclusive: bool) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    let kind = if exclusive { libc::LOCK_EX } else { libc::LOCK_SH };
+    // SAFETY: a plain syscall on a descriptor we own.
+    if unsafe { libc::flock(file.as_raw_fd(), kind | libc::LOCK_NB) } == 0 {
+        return Ok(true);
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::EWOULDBLOCK) { Ok(false) } else { Err(error) }
+}
+
+#[cfg(windows)]
+pub fn try_lock(file: &File, exclusive: bool) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Foundation::ERROR_LOCK_VIOLATION,
+        Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx},
+    };
+    let mut overlapped = far_byte();
+    let flags = LOCKFILE_FAIL_IMMEDIATELY | if exclusive { LOCKFILE_EXCLUSIVE_LOCK } else { 0 };
+    // SAFETY: a handle we own and an OVERLAPPED that outlives the call,
+    // which on a synchronous handle returns before it is done with it.
+    if unsafe { LockFileEx(file.as_raw_handle(), flags, 0, 1, 0, &mut overlapped) } != 0 {
+        return Ok(true);
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) { Ok(false) } else { Err(error) }
+}
+
+/// The byte the lock lies on, past anything the record will ever be.
+#[cfg(windows)]
+fn far_byte() -> windows_sys::Win32::System::IO::OVERLAPPED {
+    let mut overlapped: windows_sys::Win32::System::IO::OVERLAPPED = unsafe { std::mem::zeroed() };
+    overlapped.Anonymous.Anonymous.Offset = u32::MAX - 1;
+    overlapped.Anonymous.Anonymous.OffsetHigh = u32::MAX >> 1;
+    overlapped
+}
+
+#[cfg(unix)]
+fn unlock(file: &File) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: a plain syscall on a descriptor we own.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+}
+
+#[cfg(windows)]
+fn unlock(file: &File) {
+    use std::os::windows::io::AsRawHandle;
+    let mut overlapped = far_byte();
+    // SAFETY: as in `try_lock`.
+    unsafe { windows_sys::Win32::Storage::FileSystem::UnlockFileEx(file.as_raw_handle(), 0, 1, 0, &mut overlapped) };
 }
 
 /// The daemon of `dirs`, as its lock says.
@@ -46,7 +106,7 @@ pub enum Daemon {
     Changing,
     /// The lock's holder: its pid and its build — `"unknown"` for a daemon
     /// that wrote its pid alone, as builds before D242 did.
-    Running { pid: libc::pid_t, build: String },
+    Running { pid: u32, build: String },
 }
 
 /// The line a daemon writes into its lock as it takes it: pid and build,
@@ -78,7 +138,7 @@ pub fn build(dirs: &Dirs) -> Option<String> {
 }
 
 /// A whole record: a line with the pid and, after a space, the build.
-fn parse(text: &str) -> Option<(libc::pid_t, String)> {
+fn parse(text: &str) -> Option<(u32, String)> {
     let line = text.strip_suffix('\n')?;
     let (pid, build) = line.split_once(' ').unwrap_or((line, ""));
     let pid = pid.parse().ok().filter(|pid| *pid > 0)?;
@@ -87,24 +147,51 @@ fn parse(text: &str) -> Option<(libc::pid_t, String)> {
 }
 
 /// Whether a process `pid` exists, ours to signal or not.
-fn alive(pid: libc::pid_t) -> bool {
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
     // SAFETY: signal 0 only asks; nothing is sent.
     let asked = unsafe { libc::kill(pid, 0) };
     asked == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// `SIGTERM` to the pid in the lock file, then a wait for the lock to come
-/// free. Its sessions end as in a crash; the next daemon starts with none
-/// (DM13).
-pub fn stop(dirs: &Dirs) -> io::Result<()> {
-    let Daemon::Running { pid, .. } = daemon(dirs) else {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "no whole record in the daemon's lock file"));
-    };
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    crate::windows::process_alive(pid)
+}
+
+/// Asks the daemon `pid` to leave the way it leaves on `Shutdown` (DM4).
+#[cfg(unix)]
+fn ask_to_leave(pid: u32) -> io::Result<()> {
+    let pid = libc::pid_t::try_from(pid).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
     // SAFETY: a plain syscall. The pid is read under the daemon's own lock,
     // which it holds for its whole life, so the number is its.
     if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    Ok(())
+}
+
+/// The daemon's leave event (`windows::LeaveEvent`) when it has one; a
+/// process that has none — killed half-way through its start — is ended
+/// outright, as the last resort the plan names.
+#[cfg(windows)]
+fn ask_to_leave(pid: u32) -> io::Result<()> {
+    if crate::windows::LeaveEvent::set("daemon", pid)? {
+        return Ok(());
+    }
+    tracing::warn!(pid, "the daemon has no leave event; terminating it");
+    crate::windows::terminate(pid)
+}
+
+/// Asks the daemon in the lock file to leave, then waits for the lock to
+/// come free. Its sessions end as in a crash; the next daemon starts with
+/// none (DM13).
+pub fn stop(dirs: &Dirs) -> io::Result<()> {
+    let Daemon::Running { pid, .. } = daemon(dirs) else {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "no whole record in the daemon's lock file"));
+    };
+    ask_to_leave(pid)?;
     let deadline = Instant::now() + LEAVE;
     while lock_held(dirs)? {
         if Instant::now() > deadline {
@@ -125,7 +212,38 @@ pub fn stop(dirs: &Dirs) -> io::Result<()> {
 /// not be read: then the person is asked, never the daemon replaced.
 pub fn sessions(dirs: &Dirs) -> Option<usize> {
     let Daemon::Running { pid, .. } = daemon(dirs) else { return None };
-    children_with_terminal(pid as u32).map(|children| children.len())
+    children_with_terminal(pid).map(|children| children.len())
+}
+
+/// On Windows a session is a pseudoconsole, and every pseudoconsole is a
+/// console host the daemon started: `OpenConsole.exe` from molf's own
+/// ConPTY, `conhost.exe` from the system's. One per session, and nothing
+/// else the daemon starts has one of its own — its helpers run without a
+/// console (`CREATE_NO_WINDOW`).
+#[cfg(windows)]
+fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    if !alive(parent) {
+        return None;
+    }
+    // SAFETY: a plain call; the handle is owned right after.
+    let snapshot = crate::windows::Handle::checked(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }).ok()?;
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let mut hosts = Vec::new();
+    // SAFETY: a snapshot handle we own and an entry with its size set.
+    let mut more = unsafe { Process32FirstW(snapshot.raw(), &mut entry) } != 0;
+    while more {
+        let name = crate::windows::from_wide(&entry.szExeFile).to_string_lossy().to_ascii_lowercase();
+        if entry.th32ParentProcessID == parent && (name == "openconsole.exe" || name == "conhost.exe") {
+            hosts.push(entry.th32ProcessID);
+        }
+        // SAFETY: as above.
+        more = unsafe { Process32NextW(snapshot.raw(), &mut entry) } != 0;
+    }
+    Some(hosts)
 }
 
 /// The children of `parent` that have a controlling terminal, by pid.
@@ -202,21 +320,26 @@ mod tests {
     /// is gone, is a daemon changing — never a build to name.
     #[test]
     fn a_held_lock_without_a_whole_record_is_changing() {
+        #[cfg(windows)]
+        let lock_it = |lock: &std::fs::File| assert!(try_lock(lock, true).unwrap());
         let temp = tempfile::tempdir().unwrap();
         let dirs = Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
         std::fs::create_dir_all(&dirs.runtime).unwrap();
         assert_eq!(daemon(&dirs), Daemon::None);
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dirs.lock()).unwrap();
+        #[cfg(unix)]
         // SAFETY: a plain syscall on a descriptor we own.
-        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        #[cfg(windows)]
+        lock_it(&lock);
         assert_eq!(daemon(&dirs), Daemon::Changing, "empty");
         std::fs::write(dirs.lock(), format!("{} ab", std::process::id())).unwrap();
         assert_eq!(daemon(&dirs), Daemon::Changing, "cut short");
         // A pid no process has: the record of a daemon that crashed.
-        std::fs::write(dirs.lock(), record(i32::MAX as u32, "old")).unwrap();
+        std::fs::write(dirs.lock(), record(i32::MAX as u32 - 3, "old")).unwrap();
         assert_eq!(daemon(&dirs), Daemon::Changing, "a dead pid's");
         std::fs::write(dirs.lock(), record(std::process::id(), "abc")).unwrap();
-        let me = std::process::id() as libc::pid_t;
+        let me = std::process::id();
         assert_eq!(daemon(&dirs), Daemon::Running { pid: me, build: "abc".into() });
         drop(lock);
         // A test beside this one forks with `pre_exec`, and until its child

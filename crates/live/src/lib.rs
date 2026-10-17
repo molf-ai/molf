@@ -23,6 +23,12 @@
 //! it, its files and the WindowServer's list of windows: synthetic input and
 //! the accessibility tree need permissions a process from ssh or a runner
 //! does not have. The scenarios are `tests/live/macos.rs`.
+//!
+//! On Windows ([`win`], plan/windows.md slice 3) the application runs on the
+//! desktop of the stand's logged-on user, reached through the stand's
+//! bridge; it is driven over the protocol and, where a key is the point,
+//! with `SendInput`, and observed through the protocol, its files and UI
+//! Automation. The scenarios are `tests/live/windows.rs`.
 
 #[cfg(target_os = "linux")]
 pub mod app;
@@ -35,6 +41,8 @@ pub mod observer;
 pub mod procs;
 #[cfg(target_os = "linux")]
 pub mod ssh;
+#[cfg(windows)]
+pub mod win;
 #[cfg(target_os = "linux")]
 pub mod x;
 
@@ -107,13 +115,23 @@ pub mod role {
     pub const WINDOW: &str = "window";
     /// `Role::Terminal`. AT-SPI reads it as a text area and narrows one
     /// without the multi-line state to a text field.
+    #[cfg(not(windows))]
     pub const TERMINAL: &str = "text_field";
+    /// `Role::Terminal` on Windows: AccessKit gives UIA a Document control
+    /// (`accesskit_windows` `node.rs`), which xa11y names a web area. Read
+    /// in the sources, not yet off a dump of the stand.
+    #[cfg(windows)]
+    pub const TERMINAL: &str = "web_area";
     pub const TAB: &str = "tab";
     pub const BUTTON: &str = "button";
     /// `Role::ListItem`: a row of the session list.
     pub const LIST_ITEM: &str = "list_item";
     /// `Role::Label`: AT-SPI's label, xa11y's static text.
     pub const LABEL: &str = "static_text";
+    /// An item of a native menu: the Windows tray's.
+    pub const MENU_ITEM: &str = "menu_item";
+    /// `Role::RadioButton`: one of the settings' segmented choices.
+    pub const RADIO: &str = "radio_button";
 }
 
 /// `button[name='Split right']`: a role and the label `control(role, label)`
@@ -135,6 +153,7 @@ pub fn centre(bounds: Rect) -> (i32, i32) {
 /// daemon asks `$SHELL -l -i -c COMMAND` for its environment; this puts the
 /// exports in front of the command, so they win over whatever the profile
 /// set. A value may name `$PATH`, which the profile has set by then.
+#[cfg(unix)]
 pub fn login_shell(root: &std::path::Path, exports: &[(String, String)]) -> std::path::PathBuf {
     let real = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/sh".into());
     let prefix: String =

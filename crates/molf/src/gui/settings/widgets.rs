@@ -186,8 +186,13 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .children(options.into_iter().enumerate().map(|(index, (value, label))| {
             let on = value == current;
             let pick = pick.clone();
+            // A radio button to whoever reads the window from outside: its
+            // words, and which one is picked (TS7).
             div()
                 .id(ElementId::NamedInteger(id.into(), index as u64))
+                .role(gpui_kit::Role::RadioButton)
+                .aria_label(label.clone())
+                .aria_toggled(if on { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False })
                 .debug_selector(move || format!("{id}-{index}"))
                 .h(rems_from_px(26.))
                 .px_3()

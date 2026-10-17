@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+# `cargo xtask windows-image` and `windows-live` (plan/windows.md) build and
+# drive the Windows stand: a VM of their own, QEMU from the dev shell.
 # `cargo xtask live [filter]` (TS5): builds the application and runs layer 3.
 # Nothing else — every test sets up its own display and buses, so there is no
 # environment here to start or to clean up.
@@ -14,6 +16,8 @@ publish.workspace = true
 molf-client = { path = "../molf-client" }
 molf-proto = { path = "../molf-proto" }
 molf-platform = { path = "../molf-platform" }
+# QMP, the Windows stand's line to QEMU (src/windows/vm.rs).
+serde_json.workspace = true
 
 [lints]
 workspace = true

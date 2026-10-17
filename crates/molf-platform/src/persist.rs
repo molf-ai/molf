@@ -324,6 +324,7 @@ impl Writer {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
@@ -425,6 +426,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&kept[1]).unwrap(), "second");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_that_cannot_be_read_gets_no_writer() {
         let temp = tempfile::tempdir().unwrap();
@@ -440,6 +442,7 @@ mod tests {
         assert_eq!(read(&path).n, 7, "untouched, and fine once the permission is fixed");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_that_cannot_be_set_aside_gets_no_writer() {
         let temp = tempfile::tempdir().unwrap();
@@ -458,6 +461,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "not json");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_failed_write_is_reported_and_leaves_the_previous_file() {
         let temp = tempfile::tempdir().unwrap();
@@ -479,6 +483,7 @@ mod tests {
         assert_eq!(read(&path).n, 7, "the previous valid version is untouched");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_document_that_failed_to_be_written_is_written_by_the_next_flush() {
         let temp = tempfile::tempdir().unwrap();
@@ -500,6 +505,7 @@ mod tests {
         assert!(writer.last_error().is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_failure_is_reported_once_and_so_is_the_recovery() {
         let temp = tempfile::tempdir().unwrap();

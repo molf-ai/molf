@@ -80,6 +80,12 @@ impl Hub {
 
 // Signal zero checks existence without signalling the process. Never let an
 // untrusted run token turn into kill(0) or a negative process-group target.
+#[cfg(windows)]
+pub(super) fn process_is_gone(pid: u32) -> bool {
+    pid != 0 && !molf_platform::windows::process_alive(pid)
+}
+
+#[cfg(unix)]
 pub(super) fn process_is_gone(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
     if pid <= 0 {
@@ -113,9 +119,18 @@ mod tests {
     #[test]
     fn only_a_missing_positive_pid_proves_exit() {
         assert!(!process_is_gone(0));
+        // A negative process group on Unix; on Windows a pid like any other.
+        #[cfg(unix)]
         assert!(!process_is_gone(u32::MAX));
         assert!(!process_is_gone(std::process::id()));
+        #[cfg(unix)]
         let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        #[cfg(windows)]
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
         let pid = child.id();
         assert!(!process_is_gone(pid));
         child.kill().unwrap();

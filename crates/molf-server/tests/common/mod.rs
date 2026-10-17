@@ -26,10 +26,63 @@ pub struct Daemon {
 }
 
 /// A unix socket path is capped near 108 bytes, so the runtime directory goes
-/// under `/tmp` whatever `TMPDIR` says.
+/// under `/tmp` whatever `TMPDIR` says; on Windows the temporary directory
+/// of the profile is short enough.
 pub fn start() -> Daemon {
-    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
-    start_in(temp)
+    start_in(temp_dir("molf-t"))
+}
+
+/// A fresh directory for one test, where a socket path fits.
+pub fn temp_dir(prefix: &str) -> tempfile::TempDir {
+    #[cfg(unix)]
+    return tempfile::Builder::new().prefix(prefix).tempdir_in("/tmp").expect("temp dir");
+    #[cfg(windows)]
+    tempfile::Builder::new().prefix(prefix).tempdir().expect("temp dir")
+}
+
+/// The folder most tests start their sessions in: `/tmp`, the temporary
+/// directory on Windows — canonical, as session folders are.
+pub fn tmp() -> PathBuf {
+    #[cfg(unix)]
+    return PathBuf::from("/tmp");
+    #[cfg(windows)]
+    molf_platform::system::canonical(std::env::temp_dir()).expect("a temp dir")
+}
+
+/// The POSIX shell the tests script their sessions with: `/bin/sh`, and on
+/// Windows Git Bash's — the stand has Git for Windows (TS11), and the tests
+/// are about the daemon, not about which shell talks to it.
+pub fn sh() -> &'static str {
+    #[cfg(unix)]
+    return "/bin/sh";
+    #[cfg(windows)]
+    {
+        static SH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        SH.get_or_init(|| git_tool("bin\\sh.exe"))
+    }
+}
+
+/// A path as the test shell reads it: as it is on Unix; with forward
+/// slashes on Windows, where Git Bash takes a backslash for an escape.
+pub fn sh_path(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
+/// A program of the POSIX userland by name: on the `PATH` on Unix, from
+/// Git for Windows' `usr\bin` on Windows.
+pub fn tool(name: &str) -> String {
+    #[cfg(unix)]
+    return name.to_string();
+    #[cfg(windows)]
+    git_tool(&format!("usr\\bin\\{name}.exe"))
+}
+
+#[cfg(windows)]
+fn git_tool(relative: &str) -> String {
+    let root = std::env::var_os("ProgramFiles").map_or_else(|| PathBuf::from("C:\\Program Files"), PathBuf::from);
+    let path = root.join("Git").join(relative);
+    assert!(path.is_file(), "{} is missing: the tests need Git for Windows", path.display());
+    path.to_string_lossy().into_owned()
 }
 
 pub fn start_in(temp: tempfile::TempDir) -> Daemon {
@@ -38,8 +91,7 @@ pub fn start_in(temp: tempfile::TempDir) -> Daemon {
 
 /// With the waits a test shortens (`molf_server::Timing`).
 pub fn start_timed(timing: Timing) -> Daemon {
-    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
-    start_timed_in(temp, timing)
+    start_timed_in(temp_dir("molf-t"), timing)
 }
 
 fn start_timed_in(temp: tempfile::TempDir, timing: Timing) -> Daemon {
@@ -75,7 +127,7 @@ pub fn connect_as(daemon: &Daemon, encoding: Encoding) -> Peer {
 /// A window on another machine, as `molf-server proxy` would carry it
 /// (D206): the proxy only pipes bytes, so the unix socket itself stands in.
 pub fn connect_afar(daemon: &Daemon) -> Peer {
-    let stream = std::os::unix::net::UnixStream::connect(daemon.dirs.socket()).expect("socket");
+    let stream = molf_platform::socket::UnixStream::connect(daemon.dirs.socket()).expect("socket");
     peer(
         molf_client::over(stream, Encoding::MessagePack, ClientHello::new("test-afar", Role::WindowAfar))
             .expect("connect"),
@@ -229,6 +281,32 @@ impl Peer {
     }
 }
 
+impl Peer {
+    /// Folds screen updates into the replica until none has come for a
+    /// quarter of a second. A program's last bytes may come a frame after
+    /// the text a test waited for: ConPTY paints a word and moves the
+    /// cursor in two writes (measured on the Windows stand).
+    pub fn settle(&self, session: SessionId, replica: &mut ScreenReplica) {
+        let mut quiet_since = Instant::now();
+        while quiet_since.elapsed() < Duration::from_millis(250) {
+            let delta = match self.events.recv_timeout(Duration::from_millis(50)) {
+                Ok(Event::Update(update)) => match *update {
+                    Update::Screen { delta } if delta.session == session => delta,
+                    other => {
+                        self.seen.lock().unwrap().push(other);
+                        continue;
+                    }
+                },
+                _ => continue,
+            };
+            if replica.apply(&delta).is_err() {
+                *replica = self.attach(session);
+            }
+            quiet_since = Instant::now();
+        }
+    }
+}
+
 pub fn text_of(replica: &ScreenReplica) -> String {
     replica
         .screen
@@ -242,7 +320,27 @@ pub fn text_of(replica: &ScreenReplica) -> String {
 pub fn folder(temp: &Path, name: &str) -> PathBuf {
     let dir = temp.join(name);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(dir).unwrap()
+    molf_platform::system::canonical(dir).unwrap()
+}
+
+/// How many bytes wait unread in a socket's receive buffer.
+pub fn buffered(socket: &molf_platform::socket::UnixStream) -> usize {
+    #[cfg(unix)]
+    {
+        let mut buffered: libc::c_int = 0;
+        // SAFETY: a plain ioctl on a socket we own, into an int of ours.
+        assert_eq!(unsafe { libc::ioctl(std::os::fd::AsRawFd::as_raw_fd(socket), libc::FIONREAD, &mut buffered) }, 0);
+        buffered as usize
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Networking::WinSock::{FIONREAD, SOCKET, ioctlsocket};
+        let mut buffered: u32 = 0;
+        // SAFETY: as above, Winsock's spelling.
+        let socket = std::os::windows::io::AsRawSocket::as_raw_socket(socket) as SOCKET;
+        assert_eq!(unsafe { ioctlsocket(socket, FIONREAD, &mut buffered) }, 0);
+        buffered as usize
+    }
 }
 
 pub fn until(mut check: impl FnMut() -> bool) -> bool {

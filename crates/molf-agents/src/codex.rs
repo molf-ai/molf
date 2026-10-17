@@ -102,6 +102,15 @@ const EVENTS: &[(&str, bool)] = &[
 ];
 
 pub(crate) fn prepare(hook: &Path) -> std::io::Result<Injection> {
+    // A profile with a space in its name is common on Windows; its 8.3 name
+    // has none (plan/windows.md).
+    #[cfg(windows)]
+    let short = short_path(hook);
+    #[cfg(windows)]
+    let hook = match &short {
+        Some(short) if !plain_path(utf8(hook)?) => short.as_path(),
+        _ => hook,
+    };
     let hook = utf8(hook)?;
     if !plain_path(hook) {
         return Err(std::io::Error::new(
@@ -110,6 +119,23 @@ pub(crate) fn prepare(hook: &Path) -> std::io::Result<Injection> {
         ));
     }
     Ok(Injection { words: overrides(hook), stand_aside: &[] })
+}
+
+/// The 8.3 form of `path`, when the volume keeps one.
+#[cfg(windows)]
+fn short_path(path: &Path) -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut buffer = vec![0u16; 1024];
+    // SAFETY: a NUL-terminated input and a buffer of the length given.
+    let len = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(
+            wide.as_ptr(),
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+        )
+    } as usize;
+    (len > 0 && len < buffer.len()).then(|| std::ffi::OsString::from_wide(&buffer[..len]).into())
 }
 
 pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
@@ -151,6 +177,7 @@ fn overrides(hook: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_plain_path_reads_plainly() {
         let words = overrides("/run/user/1000/molf/molf-hook");
@@ -164,6 +191,7 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_path_that_needs_quoting_is_refused() {
         for hook in ["/opt/my apps/molf-hook", "/opt/it's/molf-hook", "relative/molf-hook"] {
@@ -175,6 +203,7 @@ mod tests {
 
     /// The command of every hook, as Codex hands it to `$SHELL -c`. The path
     /// is plain, so the TOML string holds it unescaped.
+    #[cfg(unix)]
     fn commands(hook: &str) -> Vec<String> {
         overrides(hook)
             .iter()
@@ -189,6 +218,7 @@ mod tests {
     /// Every shell on this machine that a user might have as `$SHELL` reads
     /// the command as the same argv. fish is the one that reads quotes its
     /// own way; when it is absent here, `plain_path` is what stands in for it.
+    #[cfg(unix)]
     #[test]
     fn every_shell_present_runs_the_hook_with_the_same_words() {
         use std::os::unix::fs::PermissionsExt;

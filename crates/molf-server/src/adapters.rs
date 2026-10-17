@@ -30,7 +30,7 @@ pub fn install(
     // test the executable is the test runner, and a hook must never run that.
     let hook_bin = std::env::current_exe()
         .ok()
-        .map(|exe| exe.with_file_name("molf-server"))
+        .map(|exe| exe.with_file_name(format!("molf-server{}", std::env::consts::EXE_SUFFIX)))
         .unwrap_or_else(|| "molf-server".into());
     let shim_dir = dirs.shim_dir();
     {
@@ -40,6 +40,11 @@ pub fn install(
         }
     }
     let (reported, shims) = (found.clone(), shim_dir.clone());
+    // Told once either way: by the version check, or at once when nothing
+    // could be installed — a rescan waiting for a check that never runs
+    // would never be answered.
+    let then = Arc::new(Mutex::new(Some(then)));
+    let told = then.clone();
     let installed = molf_agents::install(&shim_dir, &dirs.runtime, &hook_bin, move |reports| {
         for report in &reports {
             match report.outcome {
@@ -49,14 +54,22 @@ pub fn install(
         }
         let agents: Vec<InstalledAgent> = reports.iter().map(|report| installed(report, &shims)).collect();
         *reported.lock().unwrap() = agents.clone();
-        then(agents);
+        if let Some(then) = told.lock().unwrap().take() {
+            then(agents);
+        }
     });
     if let Err(error) = installed {
         tracing::warn!("agent adapters not installed: {error}");
         let detail = error.to_string();
-        let mut found = found.lock().unwrap();
-        for agent in found.iter_mut() {
-            agent.hooks = AgentHooks::Failed { detail: detail.clone() };
+        let agents = {
+            let mut found = found.lock().unwrap();
+            for agent in found.iter_mut() {
+                agent.hooks = AgentHooks::Failed { detail: detail.clone() };
+            }
+            found.clone()
+        };
+        if let Some(then) = then.lock().unwrap().take() {
+            then(agents);
         }
     }
 }
@@ -92,15 +105,35 @@ fn installed(report: &Report, shims: &Path) -> InstalledAgent {
 /// a shim directory sits next to the `molf-hook` link of its runtime.
 fn on_path(agent: Agent, shims: &Path) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
+    let hook = format!("molf-hook{}", std::env::consts::EXE_SUFFIX);
     std::env::split_paths(&path)
-        .filter(|dir| dir != shims && !dir.parent().is_some_and(|runtime| runtime.join("molf-hook").exists()))
-        .map(|dir| dir.join(agent.name()))
+        .filter(|dir| dir != shims && !dir.parent().is_some_and(|runtime| runtime.join(&hook).exists()))
+        .flat_map(|dir| candidates(&dir, agent.name()))
         .find(|candidate| is_executable(candidate))
 }
 
+/// The names a CLI may have in a directory: itself on Unix; on Windows
+/// each extension `PATHEXT` allows, as `cmd.exe` would look.
+fn candidates(dir: &Path, name: &str) -> Vec<PathBuf> {
+    #[cfg(unix)]
+    return vec![dir.join(name)];
+    #[cfg(windows)]
+    std::env::var("PATHEXT")
+        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
+        .split(';')
+        .filter(|ext| !ext.is_empty())
+        .map(|ext| dir.join(format!("{name}{}", ext.to_ascii_lowercase())))
+        .collect()
+}
+
 fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    #[cfg(unix)]
+    return {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    #[cfg(windows)]
+    path.is_file()
 }
 
 /// Listens for hooks until the returned listener is shut down, which also

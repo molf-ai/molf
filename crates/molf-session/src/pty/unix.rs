@@ -1,6 +1,6 @@
-//! The pty under a session: opening the pair, starting the program on it,
-//! the threads that read and write it, and waiting for the program's end.
-//! What a session does with the bytes is the root's.
+//! The pty under a session on Linux and macOS: opening the pair, starting
+//! the program on it, the threads that read and write it, and waiting for
+//! the program's end. What a session does with the bytes is the root's.
 
 use std::{
     fs::File,
@@ -14,18 +14,99 @@ use std::{
     time::{Duration, Instant},
 };
 
-use molf_platform::wake::{Ready, WakeReader, Waker};
+use molf_platform::wake::{self, Ready, WakeReader, Waker};
 
-use crate::{Event, Exit, Launch, PtyId, Shared, Size, input::write_queued};
+use super::default_env;
+use crate::{Event, Exit, Foreground, Launch, PtyId, Shared, Size, input::write_queued, process::foreground_process};
+
+/// The pty's leader side and the program on it, as the session keeps them.
+pub(crate) struct Terminal {
+    master: File,
+    child: libc::pid_t,
+}
+
+/// What the threads take: the master twice and the wake-up of the exit.
+pub(crate) struct Ends {
+    writer: File,
+    reader: File,
+    exit_heard: (Waker, WakeReader),
+    child: libc::pid_t,
+}
+
+impl Terminal {
+    /// A pty of `size` with the program on it. An error means there is no
+    /// program; everything that can fail is done before the child exists.
+    pub(crate) fn spawn(id: PtyId, launch: &Launch, size: Size) -> io::Result<(Self, Ends)> {
+        let (master, slave) = open_terminal(size)?;
+        let writer = master.try_clone()?;
+        let reader = master.try_clone()?;
+        let exit_heard = wake::pair()?;
+        let child = start(id, launch, slave)?;
+        Ok((Self { master, child }, Ends { writer, reader, exit_heard, child }))
+    }
+
+    /// The program's pid.
+    #[cfg(test)]
+    pub(crate) fn child_id(&self) -> u32 {
+        self.child as u32
+    }
+
+    pub(crate) fn resize(&self, size: Size) {
+        let ws = winsize(size);
+        unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &ws) };
+    }
+
+    /// The foreground process group, from the kernel.
+    pub(crate) fn foreground(&self) -> Option<Foreground> {
+        let pgid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        if pgid <= 0 {
+            return None;
+        }
+        foreground_process(pgid).map(|foreground| Foreground { leader: pgid == self.child, ..foreground })
+    }
+
+    /// What the kernel does when a real terminal hangs up (see
+    /// `Session::kill`): SIGHUP and then SIGCONT to the session leader's
+    /// group and to the foreground group. Called with the exit lock held and
+    /// the program not reaped, so the pid is still the child's.
+    pub(crate) fn hang_up(&self) {
+        // The child called `setsid`, so its pid names its group as well.
+        let mut groups = vec![self.child];
+        let foreground = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        if foreground > 1 && foreground != self.child {
+            groups.push(foreground);
+        }
+        for group in groups {
+            unsafe {
+                libc::killpg(group, libc::SIGHUP);
+                libc::killpg(group, libc::SIGCONT);
+            }
+        }
+    }
+}
+
+/// What the program reads with TIOCGWINSZ. The pixel fields are the
+/// engine's nominal cell (see [`ghostty_vt::NOMINAL_CELL_PIXELS`]),
+/// computed wide: 8 × 8192 columns does not fit a u16.
+fn winsize(size: Size) -> libc::winsize {
+    let (width, height) = ghostty_vt::NOMINAL_CELL_PIXELS;
+    let pixels = |cells: u16, per_cell: u32| u16::try_from(u32::from(cells) * per_cell).unwrap_or(u16::MAX);
+    libc::winsize {
+        ws_row: size.rows,
+        ws_col: size.cols,
+        ws_xpixel: pixels(size.cols, width),
+        ws_ypixel: pixels(size.rows, height),
+    }
+}
 
 /// How long `reap` pauses before waiting again for a child it found running.
 /// Only reached when `waitid` fails without the child having exited.
-pub(crate) const REAP_RETRY: Duration = Duration::from_millis(50);
+const REAP_RETRY: Duration = Duration::from_millis(50);
 
 /// Blocks until the child has exited, leaving it a zombie (`WNOWAIT`) so
 /// that the pid stays the child's until it is reaped. Returns whether that
 /// was seen; a failure other than an interruption is not an exit.
-pub(crate) fn wait_for_exit(child: libc::pid_t) -> bool {
+fn wait_for_exit(child: libc::pid_t) -> bool {
     loop {
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
         let rc = unsafe { libc::waitid(libc::P_PID, child as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
@@ -42,7 +123,7 @@ pub(crate) fn wait_for_exit(child: libc::pid_t) -> bool {
 /// child is a zombie and this returns at once; if that wait failed — the
 /// child is not ours to wait for — this must not block with the lock held
 /// either. `None` is a child still running.
-pub(crate) fn try_reap(child: libc::pid_t) -> Option<Exit> {
+fn try_reap(child: libc::pid_t) -> Option<Exit> {
     loop {
         let mut status: libc::c_int = 0;
         let rc = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
@@ -64,17 +145,6 @@ pub(crate) fn try_reap(child: libc::pid_t) -> Option<Exit> {
     }
 }
 
-fn default_env(id: PtyId) -> Vec<(String, String)> {
-    vec![
-        // No terminfo of our own ships, so the name every program knows.
-        ("TERM".to_string(), "xterm-256color".to_string()),
-        ("COLORTERM".to_string(), "truecolor".to_string()),
-        ("TERM_PROGRAM".to_string(), "molf".to_string()),
-        ("TERM_PROGRAM_VERSION".to_string(), env!("CARGO_PKG_VERSION").to_string()),
-        ("MOLF_SESSION".to_string(), id.0.to_string()),
-    ]
-}
-
 /// Start the program on the slave side of a pty, as the leader of a new
 /// session with the pty as its controlling terminal — what `login_tty` does,
 /// without doing it by hand after a raw `fork`.
@@ -86,7 +156,7 @@ fn default_env(id: PtyId) -> Vec<(String, String)> {
 /// quietly as it does in any other terminal; and a program that cannot be
 /// executed or a folder that cannot be entered comes back as an error
 /// instead of a child that exits 127.
-pub(crate) fn start(id: PtyId, launch: &Launch, slave: File) -> io::Result<libc::pid_t> {
+fn start(id: PtyId, launch: &Launch, slave: File) -> io::Result<libc::pid_t> {
     let mut command = Command::new(&launch.program);
     command
         .args(&launch.args)
@@ -127,7 +197,7 @@ pub(crate) fn start(id: PtyId, launch: &Launch, slave: File) -> io::Result<libc:
 // only these two are written: another system is a port to make, not a build
 // that happens to compile and then misbehaves.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-compile_error!("molf-session opens ptys on Linux and macOS only");
+compile_error!("molf-session opens ptys on Linux, macOS and (pty/windows.rs) Windows only");
 
 /// A new pty pair, both ends close-on-exec. Nothing but the child may hold
 /// the slave: a copy inherited by any other process — a concurrent launch in
@@ -145,7 +215,7 @@ pub(crate) fn open_terminal(size: Size) -> io::Result<(File, File)> {
         return Err(io::Error::last_os_error());
     }
     let slave = open_slave(&master)?;
-    if unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &size.winsize()) } < 0 {
+    if unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &winsize(size)) } < 0 {
         return Err(io::Error::last_os_error());
     }
     Ok((master, slave))
@@ -195,13 +265,8 @@ fn open_slave(master: &File) -> io::Result<File> {
 
 /// The reader and the writer. Both hold the session's shared part; neither
 /// holds the `Session`, whose drop is what kills the program.
-pub(crate) fn spawn_threads(
-    shared: &Arc<Shared>,
-    writer_master: File,
-    reader_master: File,
-    (waker, wake_reader): (Waker, WakeReader),
-    child: libc::pid_t,
-) {
+pub(crate) fn spawn_threads(shared: &Arc<Shared>, ends: Ends) {
+    let Ends { writer: writer_master, reader: reader_master, exit_heard: (waker, wake_reader), child } = ends;
     let id = shared.id;
     let waker = Arc::new(waker);
     let writer = shared.clone();
@@ -272,7 +337,26 @@ fn read_until_exit(shared: &Shared, mut master: File, child: libc::pid_t, waker:
         shared.emit(Event::Output);
     }
     shared.input.close();
-    let exit = shared.reap(child);
+    let exit = reap(shared, child);
     shared.emit(Event::Output);
     shared.emit(Event::Exited(exit));
+}
+
+/// Wait for the child without reaping it, then reap it under the lock
+/// `kill` signals under: between a reap and the note of it, the pid is
+/// free for the system to hand to a stranger.
+fn reap(shared: &Shared, child: libc::pid_t) -> Exit {
+    loop {
+        wait_for_exit(child);
+        let mut exit = shared.exit.lock().unwrap();
+        if let Some(code) = try_reap(child) {
+            *exit = Some(code);
+            return code;
+        }
+        // Still running: the wait above failed rather than saw an exit.
+        // Recording an exit now would call a living program dead, so it
+        // is waited for again, without the lock and not in a tight loop.
+        drop(exit);
+        std::thread::sleep(REAP_RETRY);
+    }
 }

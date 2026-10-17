@@ -4,10 +4,11 @@
 //! a process that spawns its sibling can hand over exactly the directories it
 //! was given itself (`as_args`).
 
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::{
     ffi::OsString,
     fs, io,
-    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -45,6 +46,11 @@ struct Env {
     /// macOS's per-user temporary directory, from `confstr` rather than
     /// `$TMPDIR`: the same answer whatever the environment of the process.
     darwin_temp: Option<PathBuf>,
+    /// Windows' `FOLDERID_RoamingAppData` and `FOLDERID_LocalAppData`, from
+    /// the shell rather than `%APPDATA%`: the same answer whatever the
+    /// environment of the process (D207).
+    roaming: Option<PathBuf>,
+    local: Option<PathBuf>,
     uid: u32,
 }
 
@@ -58,13 +64,27 @@ impl Env {
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute())
         };
-        Self {
+        #[cfg(unix)]
+        return Self {
             home: absolute("HOME"),
             xdg_config_home: absolute("XDG_CONFIG_HOME"),
             xdg_state_home: absolute("XDG_STATE_HOME"),
             darwin_temp: darwin_user_temp_dir().or_else(|| absolute("TMPDIR")),
+            roaming: None,
+            local: None,
             // SAFETY: getuid has no preconditions and cannot fail.
             uid: unsafe { libc::getuid() },
+        };
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_RoamingAppData};
+            let _ = absolute;
+            Self {
+                home: crate::windows::known_folder(&FOLDERID_Profile),
+                roaming: crate::windows::known_folder(&FOLDERID_RoamingAppData),
+                local: crate::windows::known_folder(&FOLDERID_LocalAppData),
+                ..Self::default()
+            }
         }
     }
 }
@@ -156,6 +176,24 @@ impl Dirs {
     /// predictable, so somebody else may have made the directory first. A
     /// socket inside a directory another user owns is a socket they can
     /// replace; that is refused rather than repaired.
+    ///
+    /// On Windows the directory is in the person's profile, whose ACL already
+    /// lets in only them, the system and administrators; what is left to
+    /// refuse is a link put in its place.
+    #[cfg(windows)]
+    pub fn ensure_runtime(&self) -> io::Result<()> {
+        fs::create_dir_all(&self.runtime)?;
+        let metadata = fs::symlink_metadata(&self.runtime)?;
+        if !metadata.is_dir() || metadata.is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is not a directory", self.runtime.display()),
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
     pub fn ensure_runtime(&self) -> io::Result<()> {
         match fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.runtime) {
             Ok(()) => {}
@@ -199,20 +237,29 @@ fn resolve_with(platform: Platform, env: &Env, args: &[String]) -> Dirs {
 // sockets, and are lost with the OS session like they are.
 
 fn default_config(platform: Platform, env: &Env, runtime: &Path) -> PathBuf {
+    if platform == Platform::Windows {
+        return env.roaming.as_ref().map_or_else(|| runtime.join("config"), |roaming| roaming.join("molf"));
+    }
     match (platform, &env.xdg_config_home, &env.home) {
         (Platform::Linux, Some(base), _) => base.join("molf"),
         (Platform::Linux, None, Some(home)) => home.join(".config").join("molf"),
         (Platform::MacOs, _, Some(home)) => home.join("Library").join("Application Support").join("molf"),
-        (_, _, None) => runtime.join("config"),
+        (_, _, _) => runtime.join("config"),
     }
 }
 
+/// On Windows the state is the machine's, not the person's across
+/// machines: `windows.json` speaks of this machine's monitors, so it lives in
+/// Local, not Roaming (plan/windows.md).
 fn default_state(platform: Platform, env: &Env, runtime: &Path) -> PathBuf {
+    if platform == Platform::Windows {
+        return env.local.as_ref().map_or_else(|| runtime.join("state"), |local| local.join("molf"));
+    }
     match (platform, &env.xdg_state_home, &env.home) {
         (Platform::Linux, Some(base), _) => base.join("molf"),
         (Platform::Linux, None, Some(home)) => home.join(".local").join("state").join("molf"),
         (Platform::MacOs, _, Some(home)) => home.join("Library").join("Application Support").join("molf").join("state"),
-        (_, _, None) => runtime.join("state"),
+        (_, _, _) => runtime.join("state"),
     }
 }
 
@@ -227,6 +274,13 @@ fn default_runtime(platform: Platform, env: &Env) -> PathBuf {
     match platform {
         Platform::Linux => PathBuf::from("/tmp").join(per_user),
         Platform::MacOs => env.darwin_temp.clone().unwrap_or_else(|| PathBuf::from("/tmp")).join(per_user),
+        // Not `%TEMP%`: Storage Sense and Disk Cleanup empty it, and with it
+        // the hooks and shims the sessions run (plan/temp-cleanup.md tells
+        // the same story on macOS). Local is the machine's and is left alone.
+        Platform::Windows => env
+            .local
+            .as_ref()
+            .map_or_else(|| std::env::temp_dir().join(per_user), |local| local.join("molf").join("run")),
     }
 }
 
@@ -246,7 +300,7 @@ fn darwin_user_temp_dir() -> Option<PathBuf> {
     Some(PathBuf::from(OsString::from_vec(buf)))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn darwin_user_temp_dir() -> Option<PathBuf> {
     None
 }
@@ -291,8 +345,21 @@ mod tests {
             xdg_config_home: None,
             xdg_state_home: None,
             darwin_temp: Some(PathBuf::from("/var/folders/xy/T")),
+            roaming: Some(PathBuf::from("C:\\Users\\ada\\AppData\\Roaming")),
+            local: Some(PathBuf::from("C:\\Users\\ada\\AppData\\Local")),
             uid: 1000,
         }
+    }
+
+    /// Settings roam with the person; state, sockets and shims stay with
+    /// the machine, out of `%TEMP%` (plan/windows.md).
+    #[test]
+    fn windows_defaults_split_roaming_and_local() {
+        let dirs = resolve_with(Platform::Windows, &env(), &[]);
+        assert_eq!(dirs.config, PathBuf::from("C:\\Users\\ada\\AppData\\Roaming").join("molf"));
+        assert_eq!(dirs.state, PathBuf::from("C:\\Users\\ada\\AppData\\Local").join("molf"));
+        assert_eq!(dirs.runtime, PathBuf::from("C:\\Users\\ada\\AppData\\Local").join("molf").join("run"));
+        assert_eq!(daemon_log_with(Platform::Windows, &env(), &dirs.state), dirs.state.join("daemon.log"));
     }
 
     #[test]
@@ -369,6 +436,7 @@ mod tests {
         assert_eq!(dirs.state, PathBuf::from("/tmp/molf-1000/state"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn runtime_directory_is_private() {
         let temp = tempfile::tempdir().unwrap();

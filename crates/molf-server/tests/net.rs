@@ -62,7 +62,7 @@ fn quick() -> molf_server::Timing {
 }
 
 fn start_remote_timed(json: &str, addresses: Box<dyn AddressSource>, timing: molf_server::Timing) -> Daemon {
-    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let temp = common::temp_dir("molf-t");
     daemon_json(temp.path(), json);
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     let hub = molf_server::run_in_process_with(dirs.clone(), addresses, timing).expect("daemon");
@@ -70,7 +70,15 @@ fn start_remote_timed(json: &str, addresses: Box<dyn AddressSource>, timing: mol
 }
 
 fn listening(daemon: &Daemon) -> SocketAddr {
-    assert!(until(|| !daemon.hub.net_addrs().is_empty()), "no listener came up");
+    if !until(|| !daemon.hub.net_addrs().is_empty()) {
+        let peer = connect(daemon);
+        let status = peer.call(Call::NetStatus);
+        let problems = match peer.call(Call::Subscribe) {
+            CallResult::State(state) => format!("{:?}", state.problems),
+            other => format!("{other:?}"),
+        };
+        panic!("no listener came up: {status:?}; problems: {problems}");
+    }
     daemon.hub.net_addrs()[0]
 }
 
@@ -532,7 +540,7 @@ fn a_wildcard_is_a_problem_and_not_a_port() {
 
 #[test]
 fn an_unreadable_key_is_a_problem_and_never_a_new_key() {
-    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let temp = common::temp_dir("molf-t");
     let remote_dir = temp.path().join("state").join("net");
     std::fs::create_dir_all(&remote_dir).unwrap();
     std::fs::write(remote_dir.join("key.pem"), "garbage").unwrap();
@@ -699,7 +707,11 @@ fn the_size_follows_whoever_typed_last() {
     assert!(matches!(result, CallResult::Ok));
     let session = desk.spawn(daemon.dirs.state.parent().unwrap());
     let mut window = desk.attach(session.id);
+    // A prompt: `$` or `%` of a Unix shell, PowerShell's `PS …>`.
+    #[cfg(unix)]
     assert!(desk.wait_for_text(session.id, &mut window, "$") || desk.wait_for_text(session.id, &mut window, "%"));
+    #[cfg(windows)]
+    assert!(desk.wait_for_text(session.id, &mut window, ">"));
     let phone_screen = live.call(Call::Attach {
         session: session.id,
         cols: 40,
@@ -747,7 +759,7 @@ fn a_tilde_is_the_daemons_home_which_a_phone_cannot_know() {
         palette: None,
     }));
     let CallResult::Spawned { session } = spawned else { panic!("{spawned:?}") };
-    let home = std::fs::canonicalize(std::env::var("HOME").unwrap()).unwrap();
+    let home = molf_platform::system::home().unwrap();
     assert_eq!(session.cwd.as_path(), home.as_path());
     // It is told the home instead, to show folders from `~`.
     assert_eq!(live.client.hello.machine.home.as_ref().map(|h| h.as_path()), Some(home.as_path()));

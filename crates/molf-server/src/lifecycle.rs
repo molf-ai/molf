@@ -6,18 +6,12 @@
 //! takes it: a client that tested the lock before spawning left a gap in which
 //! two clients each started a daemon (`research/remote`, item 8).
 
-use std::{
-    io::ErrorKind,
-    os::{
-        fd::AsRawFd,
-        unix::{
-            fs::PermissionsExt,
-            net::{UnixListener, UnixStream},
-        },
-    },
-};
+use std::io::ErrorKind;
 
-use molf_platform::Dirs;
+use molf_platform::{
+    Dirs,
+    socket::{UnixListener, UnixStream},
+};
 
 /// The longest socket path both systems accept.
 const SOCKET_PATH_MAX: usize = 103;
@@ -29,6 +23,8 @@ pub struct DaemonLock {
     /// than ten days, but skips an object under a BSD lock "with everything
     /// below it" (`tmpfiles.d(5)`) — and a daemon that runs for weeks would
     /// otherwise lose its socket from under it (research/remote-ssh §1).
+    /// Windows keeps the directory in Local, which nothing empties.
+    #[cfg(unix)]
     _dir: std::fs::File,
 }
 
@@ -46,8 +42,7 @@ impl DaemonLock {
 pub fn try_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<DaemonLock>> {
     dirs.ensure_runtime()?;
     let file = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dirs.lock())?;
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if rc == 0 {
+    if molf_platform::running::try_lock(&file, true)? {
         // Who holds it — the pid, for `proxy --replace` and the count of
         // sessions, and the build, for a client of another build that
         // cannot read a hello (D204) — in one line written whole: read
@@ -60,21 +55,50 @@ pub fn try_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<DaemonLock>>
             file.seek(std::io::SeekFrom::Start(0))?;
             file.write_all(molf_platform::running::record(std::process::id(), build).as_bytes())
         });
-        let dir = std::fs::File::open(&dirs.runtime)?;
-        // SAFETY: a plain syscall on a descriptor we own.
-        if unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } != 0 {
-            tracing::warn!("runtime directory not locked: {}", std::io::Error::last_os_error());
+        #[cfg(unix)]
+        {
+            let dir = std::fs::File::open(&dirs.runtime)?;
+            if !molf_platform::running::try_lock(&dir, false).unwrap_or(false) {
+                tracing::warn!("runtime directory not locked: {}", std::io::Error::last_os_error());
+            }
+            return Ok(Some(DaemonLock { file, _dir: dir }));
         }
-        return Ok(Some(DaemonLock { file, _dir: dir }));
+        #[cfg(windows)]
+        return Ok(Some(DaemonLock { file }));
     }
-    let error = std::io::Error::last_os_error();
-    if error.raw_os_error() == Some(libc::EWOULDBLOCK) { Ok(None) } else { Err(error) }
+    Ok(None)
 }
 
 /// Detaches from whoever started us: a new session so the daemon does not die
 /// with the terminal that launched the app, and no inherited standard streams
 /// so that terminal gets its prompt back.
+///
+/// On Windows the starter has done the detaching already
+/// (`molf_platform::windows::spawn_detached`: no console, no job, no handle
+/// of its): what is left is the log, which becomes the standard output and
+/// error. Rust's `stderr` asks Windows for the handle on every write, so the
+/// subscriber installed before writes into the log from here on.
+#[cfg(windows)]
 pub fn daemonise(dirs: &Dirs) -> std::io::Result<()> {
+    use std::os::windows::io::IntoRawHandle;
+    use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+    let log_path = dirs.daemon_log();
+    if let Some(parent) = log_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let log = std::fs::OpenOptions::new().create(true).append(true).open(log_path)?;
+    let out = log.try_clone()?;
+    // SAFETY: two handles of our own, given to the process for its life.
+    unsafe {
+        SetStdHandle(STD_ERROR_HANDLE, log.into_raw_handle().cast());
+        SetStdHandle(STD_OUTPUT_HANDLE, out.into_raw_handle().cast());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+pub fn daemonise(dirs: &Dirs) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
     // The log is opened before the lock, including on a first-ever launch,
     // so its directory has to exist first.
     let log_path = dirs.daemon_log();
@@ -128,7 +152,9 @@ pub fn bind(dirs: &Dirs, _lock: &DaemonLock) -> std::io::Result<UnixListener> {
     let listener = UnixListener::bind(&path)?;
     // The socket is the whole authority on this machine: whoever can connect
     // can start processes as this user. It holds only while there is no
-    // network surface.
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    // network surface. On Windows the runtime directory's ACL — the
+    // profile's — is what keeps others out.
+    #[cfg(unix)]
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     Ok(listener)
 }

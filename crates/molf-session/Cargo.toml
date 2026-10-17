@@ -11,5 +11,18 @@ libc.workspace = true
 molf-platform.workspace = true
 tracing.workspace = true
 
+# The pseudoconsole and the program in it on Windows (pty/windows.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Environment",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
 [lints]
 workspace = true

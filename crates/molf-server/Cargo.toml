@@ -38,7 +38,6 @@ molf-voice = { workspace = true, features = ["service"] }
 # of those interfaces from the kernel.
 molf-tls.workspace = true
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
-nix = { version = "0.31", features = ["net"] }
 serde.workspace = true
 tungstenite.workspace = true
 # kill(2), flock(2), pipe(2) and setsid(2) for `proxy`, and the daemon's own
@@ -56,6 +55,24 @@ i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester
 i18n-embed-fl = "0.10"
 rust-embed = "8"
 once_cell = "1"
+
+# The interfaces' addresses from the kernel (MB5), on Unix.
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["net"] }
+
+# Windows: the log as standard error, the leave event, the interfaces'
+# addresses (plan/windows.md).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
 
 # The hook's tests live here because cargo hands the path of a built binary
 # (`CARGO_BIN_EXE_molf-server`) only to the tests of the package that owns

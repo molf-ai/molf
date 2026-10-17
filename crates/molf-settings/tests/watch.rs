@@ -2,9 +2,10 @@
 
 #![cfg(feature = "watch")]
 
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::{
     fs,
-    os::unix::fs::symlink,
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, channel},
     time::Duration,
@@ -109,6 +110,8 @@ fn a_save_before_the_watch_started_is_not_lost() {
     assert_eq!(content, Content::Text("{}".to_string()));
 }
 
+// A symbolic link on Windows needs Developer Mode.
+#[cfg(unix)]
 #[test]
 fn a_linked_file_is_heard_where_it_really_lives() {
     let temp = tempfile::tempdir().unwrap();
@@ -127,6 +130,8 @@ fn a_linked_file_is_heard_where_it_really_lives() {
     assert_eq!(content, Content::Text("{ }".to_string()));
 }
 
+// A symbolic link on Windows needs Developer Mode.
+#[cfg(unix)]
 #[test]
 fn a_link_made_after_the_start_is_followed() {
     let temp = tempfile::tempdir().unwrap();

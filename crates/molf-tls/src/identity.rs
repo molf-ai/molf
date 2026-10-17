@@ -146,12 +146,17 @@ impl Identity {
 
     /// Writes both files, readable by the owner alone.
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
-        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        use std::io::Write;
         std::fs::create_dir_all(dir)?;
         for (name, content) in [("key.pem", &self.key_pem), ("cert.pem", &self.certificate_pem)] {
             let path = dir.join(name);
-            let mut file =
-                std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path)?;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            // On Windows the state directory is in the profile, whose ACL
+            // already keeps everybody else out.
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options.open(&path)?;
             file.write_all(content.as_bytes())?;
             file.sync_all()?;
         }

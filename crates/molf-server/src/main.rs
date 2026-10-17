@@ -50,7 +50,7 @@ fn main() {
     let program = args.next().unwrap_or_default();
     // First and before anything else: an agent waits for its hooks, and the
     // hook needs neither a subscriber nor a directory.
-    if Path::new(&program).file_name().is_some_and(|name| name == "molf-hook") {
+    if Path::new(&program).file_stem().is_some_and(|name| name == "molf-hook") {
         molf_agents::hook::run(args);
         return;
     }
@@ -150,10 +150,10 @@ fn options(args: Vec<String>, revoke: bool) -> (Dirs, Option<String>) {
 /// lies beside this file. On a server it does not, and there is no tray —
 /// nor a desktop to show one on.
 fn start_tray(dirs: &Dirs) -> Option<molf_server::StartTray> {
-    if !cfg!(any(target_os = "linux", target_os = "macos")) {
+    if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
         return None;
     }
-    let molf = std::env::current_exe().ok()?.with_file_name("molf");
+    let molf = std::env::current_exe().ok()?.with_file_name(format!("molf{}", std::env::consts::EXE_SUFFIX));
     if !molf.is_file() {
         return None;
     }

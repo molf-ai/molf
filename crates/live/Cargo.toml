@@ -40,6 +40,16 @@ xa11y = { version = "0.15", features = ["testing"] }
 # own bus. The same major as xa11y's, so one copy is built.
 zbus = "5"
 
+# Windows (plan/windows.md, slice 3): the same xa11y over UI Automation and
+# `SendInput`; the desktop's windows through the Win32 API.
+[target.'cfg(windows)'.dependencies]
+xa11y = { version = "0.15", features = ["testing"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 # macOS: the WindowServer's list of what is on screen (TS9), the one thing a
 # process without the accessibility permission can still read.
 [target.'cfg(target_os = "macos")'.dependencies]

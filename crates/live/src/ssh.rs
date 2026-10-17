@@ -58,6 +58,21 @@ fn keygen(path: &Path, passphrase: &str) {
     assert!(made.success());
 }
 
+/// A copy of the key at `from`, at `to` and behind `passphrase`: the same
+/// way in, asked for.
+pub fn locked_copy(from: &Path, to: &Path, passphrase: &str) {
+    std::fs::copy(from, to).expect("the key is readable");
+    let mut permissions = std::fs::metadata(to).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o600);
+    std::fs::set_permissions(to, permissions).unwrap();
+    let locked = Command::new(tool("ssh-keygen"))
+        .args(["-q", "-p", "-P", "", "-N", passphrase, "-f"])
+        .arg(to)
+        .status()
+        .expect("ssh-keygen runs");
+    assert!(locked.success());
+}
+
 impl Sshd {
     /// Started under `root`, with `server` — this build's `molf-server` —
     /// put where the window looks for it on the far side.

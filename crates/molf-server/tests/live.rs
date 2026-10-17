@@ -30,6 +30,10 @@
 //! dialog, by passing that acceptance as one more flag of *the user's*; the
 //! product itself never does this (see `molf-agents/src/codex.rs`).
 
+// The real CLIs, through the `/bin/sh` shim; on Windows the shim is
+// molf-shim.exe, driven by its own tests.
+#![cfg(unix)]
+
 use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::net::{UnixListener, UnixStream},

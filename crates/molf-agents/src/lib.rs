@@ -41,7 +41,6 @@ use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
     io,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
 };
@@ -92,7 +91,9 @@ pub struct HookEvent {
 
 /// The pid of the agent process a run id was made for. The shim `exec`s the
 /// CLI, so its own pid is the agent's; the daemon can use it to notice an agent
-/// that died without saying `Ended`.
+/// that died without saying `Ended`. On Windows there is no `exec`: it is the
+/// shim's pid, and the shim lives exactly as long as the agent it waits for
+/// (plan/windows.md, D270).
 pub fn run_pid(run: &str) -> Option<u32> {
     run.split('-').next()?.parse().ok()
 }
@@ -152,8 +153,18 @@ impl std::fmt::Display for Report {
 /// The name of the link to `molf-hook` inside `runtime_dir`. Hooks name this
 /// path and not the binary's real one, so that a hook's definition — which
 /// Codex hashes to remember that the user trusted it — survives an update that
-/// moves the binary.
+/// moves the binary. On Windows it is a hard link (a symlink needs Developer
+/// Mode), or a copy where the two are on different volumes.
+#[cfg(unix)]
 const HOOK_LINK: &str = "molf-hook";
+#[cfg(windows)]
+const HOOK_LINK: &str = "molf-hook.exe";
+
+/// The shim on Windows: a small program of its own beside `molf-server.exe`
+/// (D270), copied under each CLI's name. What a copy adds to a launch it
+/// reads from a file beside itself (`shim::config`).
+#[cfg(windows)]
+pub const SHIM_BIN: &str = "molf-shim.exe";
 
 /// Writes a shim per CLI into `shim_dir` and the adapters' own files into
 /// `runtime_dir`, then returns at once. Idempotent, and touches only files
@@ -196,7 +207,7 @@ pub fn install_with_path(
         let mut generations = GENERATIONS.lock().unwrap();
         let generation = generations.entry(shim_dir.to_path_buf()).or_default();
         *generation += 1;
-        (Agent::ALL.map(|agent| (agent, attach(agent, shim_dir, runtime_dir, &hook))), *generation)
+        (Agent::ALL.map(|agent| (agent, attach(agent, shim_dir, runtime_dir, &hook, hook_bin))), *generation)
     };
     let (shim_dir, runtime_dir) = (shim_dir.to_path_buf(), runtime_dir.to_path_buf());
     std::thread::Builder::new().name("agent-versions".into()).spawn(move || {
@@ -228,20 +239,42 @@ pub fn install_with_path(
 /// between the look and the removal.
 static GENERATIONS: LazyLock<Mutex<HashMap<PathBuf, u64>>> = LazyLock::new(Default::default);
 
+/// The shim's file in `shim_dir`: the CLI's own name, with `.exe` on Windows.
+fn shim_path(agent: Agent, shim_dir: &Path) -> PathBuf {
+    shim_dir.join(format!("{}{}", agent.name(), std::env::consts::EXE_SUFFIX))
+}
+
 /// The adapter's own file and its shim. A failure leaves no shim behind: an
 /// old one would hand the CLI hooks that nothing maintains.
-fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path) -> io::Result<()> {
-    let shim_path = shim_dir.join(agent.name());
+/// `hook_bin` is `molf-server` itself, whose directory has the Windows shim.
+fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path, hook_bin: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    let _ = hook_bin;
+    let shim_path = shim_path(agent, shim_dir);
     let written = (|| {
         let injection = agent.prepare(runtime_dir, hook)?;
         let needs_file = agent.file(runtime_dir);
-        let script = shim::script(&shim::Shim {
+        let shim = shim::Shim {
             name: agent.name(),
             inject: &injection.words,
             needs_file: needs_file.as_deref().map(adapter::utf8).transpose()?,
             stand_aside: injection.stand_aside,
-        });
-        files::write_if_changed(&shim_path, script.as_bytes(), 0o755)
+        };
+        #[cfg(unix)]
+        return files::write_if_changed(&shim_path, shim::script(&shim).as_bytes(), 0o755);
+        #[cfg(windows)]
+        {
+            // The program beside the daemon's, its settings beside the copy.
+            let program = std::path::absolute(hook_bin)?.with_file_name(SHIM_BIN);
+            if !program.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("{SHIM_BIN} is not beside {}", hook_bin.display()),
+                ));
+            }
+            files::write_if_changed(&shim::config_path(&shim_path), shim::config(&shim).as_bytes(), 0o644)?;
+            files::copy_if_changed(&shim_path, &program)
+        }
     })();
     if written.is_err() {
         let _ = remove(agent, &shim_path, runtime_dir);
@@ -265,7 +298,7 @@ fn check(agent: Agent, shim_dir: &Path, runtime_dir: &Path, path: &OsStr, genera
     if generations.get(shim_dir) != Some(&generation) {
         return outcome;
     }
-    match remove(agent, &shim_dir.join(agent.name()), runtime_dir) {
+    match remove(agent, &shim_path(agent, shim_dir), runtime_dir) {
         Ok(()) => outcome,
         Err(error) => Outcome::Failed(error),
     }
@@ -276,20 +309,24 @@ fn check(agent: Agent, shim_dir: &Path, runtime_dir: &Path, path: &OsStr, genera
 /// lives.
 pub fn uninstall(shim_dir: &Path, runtime_dir: &Path) -> io::Result<()> {
     for agent in Agent::ALL {
-        remove(agent, &shim_dir.join(agent.name()), runtime_dir)?;
+        remove(agent, &shim_path(agent, shim_dir), runtime_dir)?;
     }
     files::remove_if_present(&runtime_dir.join(HOOK_LINK))
 }
 
 fn remove(agent: Agent, shim_path: &Path, runtime_dir: &Path) -> io::Result<()> {
     files::remove_if_present(shim_path)?;
+    #[cfg(windows)]
+    files::remove_if_present(&shim::config_path(shim_path))?;
     agent.file(runtime_dir).map_or(Ok(()), |file| files::remove_if_present(&file))
 }
 
 /// The first executable of that name on `path` that is not our own shim — the
 /// same search the shim does, for the same reason, empty entries skipped as
 /// the shim skips them.
+#[cfg(unix)]
 fn find_real(name: &str, shim_dir: &Path, path: &OsStr) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
     let ours = std::fs::metadata(shim_dir.join(name)).ok().map(|meta| (meta.dev(), meta.ino()));
     std::env::split_paths(path).filter(|dir| !dir.as_os_str().is_empty()).map(|dir| dir.join(name)).find(|candidate| {
         std::fs::metadata(candidate)
@@ -297,9 +334,29 @@ fn find_real(name: &str, shim_dir: &Path, path: &OsStr) -> Option<PathBuf> {
     })
 }
 
-#[cfg(test)]
+/// On Windows: every name `PATHEXT` allows in every directory of `path`, in
+/// that order, as `cmd.exe` searches — `claude.exe`, then `claude.cmd` that
+/// npm writes — and never one in the shim directory itself.
+#[cfg(windows)]
+fn find_real(name: &str, shim_dir: &Path, path: &OsStr) -> Option<PathBuf> {
+    let ours = std::fs::canonicalize(shim_dir).ok();
+    let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    std::env::split_paths(path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .filter(|dir| ours.is_none() || std::fs::canonicalize(dir).ok() != ours)
+        .flat_map(|dir| {
+            extensions
+                .split(';')
+                .filter(|ext| !ext.is_empty())
+                .map(|ext| dir.join(format!("{name}{}", ext.to_ascii_lowercase())))
+                .collect::<Vec<_>>()
+        })
+        .find(|candidate| candidate.is_file())
+}
+
+#[cfg(all(test, unix))]
 mod busy;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod shim_tests;
 
 #[cfg(test)]

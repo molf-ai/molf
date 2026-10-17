@@ -11,7 +11,7 @@ use ksni::{
     menu::StandardItem,
 };
 
-use super::{Actions, Icon, Summary};
+use super::{Actions, Icon, Summary, dot};
 use crate::t;
 
 /// The application icon made small once (`crates/molf/assets/tray.png`, 64 px,
@@ -142,19 +142,6 @@ fn pixmap(marked: bool) -> ksni::Icon {
         data.extend_from_slice(&[a, r, g, b]);
     }
     ksni::Icon { width, height, data }
-}
-
-fn dot(size: f32, x: f32, y: f32) -> Option<[u8; 4]> {
-    let radius = size * 0.2;
-    let (cx, cy) = (size - radius - 1.0, size - radius - 1.0);
-    let distance = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
-    if distance <= radius - size * 0.06 {
-        Some([0xf5, 0x9e, 0x0b, 0xff])
-    } else if distance <= radius {
-        Some([0xff, 0xff, 0xff, 0xff])
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]

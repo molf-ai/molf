@@ -9,7 +9,7 @@ use molf_proto::*;
 fn typed_text_reaches_the_shell_and_its_output_comes_back_as_a_screen() {
     let daemon = start();
     let peer = connect(&daemon);
-    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     assert_eq!(session.incarnation, 1);
     let mut replica = peer.attach(session.id);
     peer.type_line(&session, "echo mar''ker-$((40+2))");
@@ -31,13 +31,13 @@ fn a_call_nobody_has_heard_of_ends_the_connection() {
 fn a_snapshot_and_the_events_after_it_never_lose_a_session() {
     let daemon = start();
     let first = connect(&daemon);
-    let before = first.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let before = first.spawn_program(&common::tmp(), Some(common::sh()), &[]);
 
     let watcher = connect(&daemon);
     let CallResult::State(DaemonState { sessions, .. }) = watcher.call(Call::Subscribe) else { panic!() };
     assert_eq!(sessions.iter().map(|s| s.id).collect::<Vec<_>>(), vec![before.id]);
 
-    let after = first.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let after = first.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     let added = watcher.wait_for(|u| match u {
         Update::SessionAdded { session } => Some(session.id),
         _ => None,
@@ -46,7 +46,7 @@ fn a_snapshot_and_the_events_after_it_never_lose_a_session() {
 
     // A client that never subscribed is not told.
     let quiet = connect(&daemon);
-    first.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    first.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(quiet.events.try_recv().is_err());
 }
@@ -55,7 +55,7 @@ fn a_snapshot_and_the_events_after_it_never_lose_a_session() {
 fn input_for_a_process_that_is_no_longer_there_is_rejected_by_name() {
     let daemon = start();
     let peer = connect(&daemon);
-    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     let id = peer.client.input(session.id, session.incarnation + 7, InputEvent::Text { text: "rm -rf /".into() });
     let rejected = peer.wait_for(|u| match u {
         Update::InputRejected { input_id, error, .. } => Some((*input_id, error.code)),
@@ -96,7 +96,7 @@ fn a_program_that_exits_at_once_leaves_no_session() {
     let peer = connect(&daemon);
     peer.call(Call::Subscribe);
     for _ in 0..20 {
-        let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "exit 3"]);
+        let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "exit 3"]);
         assert!(until(|| !daemon.hub.has_session(session.id)), "remaining sessions: {:?}", daemon.hub.sessions());
     }
     let CallResult::Sessions { sessions, .. } = peer.call(Call::ListSessions) else { panic!() };
@@ -108,7 +108,7 @@ fn natural_exit_removes_the_session() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::Subscribe);
-    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     let mut replica = peer.attach(session.id);
     peer.type_line(&session, "echo before-exit");
     assert!(peer.wait_for_text(session.id, &mut replica, "before-exit"));
@@ -127,7 +127,7 @@ fn natural_exit_removes_the_session() {
 fn natural_exit_without_any_gui_also_removes_the_session() {
     let daemon = start();
     let peer = connect(&daemon);
-    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", "sleep 0.2; exit"]);
+    let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "sleep 0.2; exit"]);
     drop(peer);
     assert!(until(|| !daemon.hub.has_session(session.id)), "remaining sessions: {:?}", daemon.hub.sessions());
     assert!(daemon.hub.sessions().is_empty());
@@ -157,7 +157,7 @@ fn kill_removes_the_session_and_says_so() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::Subscribe);
-    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     assert_eq!(
         peer.error(Call::Kill { session: session.id, incarnation: 5, if_idle: false }).code,
         ErrorCode::StaleIncarnation
@@ -189,20 +189,27 @@ fn kill_if_idle_spares_a_running_program_and_names_it() {
     };
 
     // An interactive shell has job control: what it runs is a group of its own.
-    let shell = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-i"]);
-    peer.type_line(&shell, "sleep 30");
+    // On Windows `cmd.exe`, whose programs are its children: what Git Bash
+    // runs is found on the session's console, which a process with a
+    // console of its own — this test — cannot read (molf-session checks
+    // that part, from a process without one).
+    #[cfg(unix)]
+    let (shell, typed) = (peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]), "sleep 30");
+    #[cfg(windows)]
+    let (shell, typed) = (peer.spawn_program(&common::tmp(), Some("cmd.exe"), &["/d", "/k"]), "ping -n 30 127.0.0.1");
+    peer.type_line(&shell, typed);
     // Asked too early the answer is "idle", and the session would go: the
     // shell is given time to start the program.
     std::thread::sleep(std::time::Duration::from_secs(1));
-    assert_eq!(busy(peer.error(Call::Kill { session: shell.id, incarnation: 1, if_idle: true })), "sleep 30");
+    assert_eq!(busy(peer.error(Call::Kill { session: shell.id, incarnation: 1, if_idle: true })), typed);
     assert!(listed(&peer).contains(&shell.id), "refused, and alive");
 
     // A session started with a program that is no shell is that program.
-    let program = peer.spawn_program(std::path::Path::new("/tmp"), Some("sleep"), &["30"]);
+    let program = peer.spawn_program(&common::tmp(), Some(&common::tool("sleep")), &["30"]);
     assert_eq!(busy(peer.error(Call::Kill { session: program.id, incarnation: 1, if_idle: true })), "sleep 30");
 
     // A shell at its prompt goes without a question.
-    let idle = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-i"]);
+    let idle = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]);
     assert!(until(|| matches!(
         peer.call(Call::Kill { session: idle.id, incarnation: 1, if_idle: true }),
         CallResult::Ok
@@ -220,7 +227,7 @@ fn an_observer_looks_and_does_not_touch() {
     let daemon = start();
     let gui = connect(&daemon);
     gui.ok(Call::RegisterGui);
-    let session = gui.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = gui.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     gui.attach(session.id);
 
     let watcher = connect(&daemon);
@@ -308,7 +315,7 @@ fn a_clipboard_write_goes_to_the_gui_only() {
     // "copied" and "picked" in base64, then a title as a marker that both
     // writes are behind us.
     let script = "printf '\\033]52;c;Y29waWVk\\007\\033]52;p;cGlja2Vk\\007\\033]0;done\\007'; exec sleep 30";
-    let session = gui.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &["-c", script]);
+    let session = gui.spawn_program(&common::tmp(), Some(common::sh()), &["-c", script]);
 
     let copied = |u: &Update| match u {
         Update::Clipboard { session: id, primary, text } if *id == session.id => Some((*primary, text.clone())),
@@ -329,7 +336,7 @@ fn json_and_msgpack_clients_see_the_same_daemon() {
     let daemon = start();
     let packed = connect_as(&daemon, Encoding::MessagePack);
     let plain = connect_as(&daemon, Encoding::Json);
-    let session = packed.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = packed.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     let CallResult::Sessions { sessions, .. } = plain.call(Call::ListSessions) else { panic!() };
     assert_eq!(sessions[0].id, session.id);
     assert_eq!(packed.client.hello.run, plain.client.hello.run);
@@ -342,7 +349,7 @@ fn json_and_msgpack_clients_see_the_same_daemon() {
 fn after_shutdown_the_next_daemon_starts_with_no_sessions() {
     let daemon = start();
     let peer = connect(&daemon);
-    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     peer.ok(Call::Shutdown);
     assert!(peer.wait_for(|u| matches!(u, Update::ShuttingDown).then_some(())).is_some(), "said before leaving");
     assert!(until(|| daemon.hub.has_left()), "the daemon left");
@@ -378,7 +385,7 @@ fn colours_set_later_reach_the_screen() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.ok(Call::RegisterGui);
-    let session = peer.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     let mut replica = peer.attach(session.id);
     peer.ok(Call::SetColors { session: session.id, fg: 0x102030, bg: 0xf0f1f2, palette: None });
     let deadline = std::time::Instant::now() + WAIT;
@@ -400,7 +407,7 @@ fn colours_set_later_reach_the_screen() {
 fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
     use std::sync::{Arc, Mutex};
 
-    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let temp = common::temp_dir("molf-t");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     let started: Arc<Mutex<Vec<molf_server::InProcess>>> = Arc::default();
     let launcher = {
@@ -428,16 +435,14 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
 /// starting a second one that would only lose the race for the lock.
 #[test]
 fn a_daemon_on_its_way_is_waited_for_not_started_again() {
-    use std::os::fd::AsRawFd as _;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let temp = common::temp_dir("molf-t");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     dirs.ensure_runtime().unwrap();
     let lock =
         std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.lock()).unwrap();
-    // SAFETY: a plain syscall on a descriptor we own.
-    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+    assert!(molf_platform::running::try_lock(&lock, true).unwrap());
     std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "test")).unwrap();
     let binding = {
         let dirs = dirs.clone();
@@ -461,12 +466,10 @@ fn a_daemon_on_its_way_is_waited_for_not_started_again() {
 
 /// The lock held by somebody, as a daemon holds it, with `record` in it.
 fn hold_lock(dirs: &molf_platform::Dirs, record: &str) -> std::fs::File {
-    use std::os::fd::AsRawFd as _;
     dirs.ensure_runtime().unwrap();
     let lock =
         std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.lock()).unwrap();
-    // SAFETY: a plain syscall on a descriptor we own.
-    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+    assert!(molf_platform::running::try_lock(&lock, true).unwrap());
     std::fs::write(dirs.lock(), record).unwrap();
     lock
 }
@@ -479,7 +482,7 @@ fn hold_lock(dirs: &molf_platform::Dirs, record: &str) -> std::fs::File {
 fn a_daemon_taking_the_lock_is_waited_for_not_named() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let temp = common::temp_dir("molf-t");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     let lock = hold_lock(&dirs, &molf_platform::running::record(i32::MAX as u32, "old-build"));
     let binding = {
@@ -507,7 +510,7 @@ fn a_daemon_taking_the_lock_is_waited_for_not_named() {
 /// named, not spoken to.
 #[test]
 fn a_socket_that_answers_is_checked_for_its_build() {
-    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let temp = common::temp_dir("molf-t");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     let lock = hold_lock(&dirs, &molf_platform::running::record(std::process::id(), "test"));
     let binding = {
@@ -536,7 +539,7 @@ fn a_socket_that_answers_is_checked_for_its_build() {
 fn a_daemon_that_never_came_is_started_again() {
     use std::sync::{Arc, Mutex};
 
-    let temp = tempfile::Builder::new().prefix("molf-t").tempdir_in("/tmp").expect("temp dir");
+    let temp = common::temp_dir("molf-t");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     dirs.ensure_runtime().unwrap();
     let started: Arc<Mutex<Vec<molf_server::InProcess>>> = Arc::default();
@@ -562,7 +565,7 @@ fn a_daemon_that_never_came_is_started_again() {
 fn a_connection_that_never_says_hello_is_dropped() {
     use std::io::Read as _;
     let daemon = start();
-    let mut stray = std::os::unix::net::UnixStream::connect(daemon.dirs.socket()).unwrap();
+    let mut stray = molf_platform::socket::UnixStream::connect(daemon.dirs.socket()).unwrap();
     stray.set_read_timeout(Some(WAIT)).unwrap();
     // Closed by the daemon — at the end of the wait, or at once by a daemon
     // already leaving — and not timed out here.

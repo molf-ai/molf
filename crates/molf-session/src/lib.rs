@@ -15,9 +15,7 @@
 //! engine's mutex, held for one operation at a time.
 
 use std::{
-    fs::File,
     io,
-    os::fd::AsRawFd,
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
@@ -34,13 +32,11 @@ pub use ghostty_vt::{
     Cells, Clipboard, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll, Scrollbar,
     SearchMatch, Span, attrs,
 };
-use ghostty_vt::{Hooks, KeyEvent, NOMINAL_CELL_PIXELS, Renderer, SearchAnchor, Term};
+use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
-use molf_platform::wake;
 pub use process::Foreground;
-use process::foreground_process;
-use pty::{REAP_RETRY, open_terminal, spawn_threads, start, try_reap, wait_for_exit};
+use pty::{Terminal, spawn_threads};
 pub use pwd::{Location, decode_pwd};
 
 /// One picture of a session and what it is drawn in: the viewport, where it
@@ -140,6 +136,38 @@ impl Launch {
 /// reads it too (D231).
 pub use molf_platform::system::login_shell;
 
+/// Hold while starting a process with `std::process::Command` in a process
+/// that also runs sessions: on Windows a child started while a pseudoconsole
+/// is being made could inherit its pipes (`pty::spawn_guard`). Nothing to
+/// guard on Unix, where the pty's descriptors are close-on-exec from birth.
+pub fn spawn_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
+    #[cfg(windows)]
+    return Some(pty::spawn_guard());
+    #[cfg(unix)]
+    None
+}
+
+/// Chooses the ConPTY now, from the environment this process was started
+/// with (`MOLF_CONPTY`). The daemon calls it before its environment becomes
+/// the person's from the registry (D266), which knows nothing of molf's own
+/// knobs: chosen later, at the first session, it found none and took the
+/// system's (seen in the live layer on the stand). Nothing to choose on Unix.
+pub fn choose_conpty() {
+    #[cfg(windows)]
+    pty::choose();
+}
+
+/// The environment a session starts from, before molf adds its own: the
+/// daemon's on Unix — which is the login shell's (D208) — and on Windows the
+/// person's as the registry has it at this moment (D266), so a program
+/// installed after the daemon started is found by the next session.
+pub fn base_environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    #[cfg(unix)]
+    return std::env::vars_os().collect();
+    #[cfg(windows)]
+    pty::fresh_environment()
+}
+
 /// What the engine has told us about the program so far. Kept outside the
 /// engine so the sidebar and the state snapshot can read it without a lock on
 /// the terminal.
@@ -162,20 +190,6 @@ impl Size {
     pub fn new(cols: u16, rows: u16) -> Self {
         Self { cols: cols.max(2), rows: rows.max(1) }
     }
-
-    /// What the program reads with TIOCGWINSZ. The pixel fields are the
-    /// engine's nominal cell (see [`NOMINAL_CELL_PIXELS`]), computed wide:
-    /// 8 × 8192 columns does not fit a u16.
-    fn winsize(self) -> libc::winsize {
-        let (width, height) = NOMINAL_CELL_PIXELS;
-        let pixels = |cells: u16, per_cell: u32| u16::try_from(u32::from(cells) * per_cell).unwrap_or(u16::MAX);
-        libc::winsize {
-            ws_row: self.rows,
-            ws_col: self.cols,
-            ws_xpixel: pixels(self.cols, width),
-            ws_ypixel: pixels(self.rows, height),
-        }
-    }
 }
 
 pub struct Session {
@@ -185,8 +199,7 @@ pub struct Session {
     /// Consumes the engine's dirty flags on update, so there is exactly one
     /// per terminal — it lives with the terminal, not with a view.
     renderer: Mutex<Renderer>,
-    master: File,
-    child: libc::pid_t,
+    terminal: Terminal,
     size: Mutex<Size>,
     /// Where the program was started: the answer of last resort to "where is
     /// it now".
@@ -261,25 +274,6 @@ impl Shared {
                 Reported::Clipboard { clipboard, text } => Event::Clipboard { clipboard, text },
             };
             self.emit(event);
-        }
-    }
-
-    /// Wait for the child without reaping it, then reap it under the lock
-    /// `kill` signals under: between a reap and the note of it, the pid is
-    /// free for the system to hand to a stranger.
-    fn reap(&self, child: libc::pid_t) -> Exit {
-        loop {
-            wait_for_exit(child);
-            let mut exit = self.exit.lock().unwrap();
-            if let Some(code) = try_reap(child) {
-                *exit = Some(code);
-                return code;
-            }
-            // Still running: the wait above failed rather than saw an exit.
-            // Recording an exit now would call a living program dead, so it
-            // is waited for again, without the lock and not in a tight loop.
-            drop(exit);
-            std::thread::sleep(REAP_RETRY);
         }
     }
 }
@@ -361,13 +355,9 @@ impl Session {
         term.set_option_as_alt(launch.option_as_alt);
         term.resize(size.cols, size.rows);
 
-        let (master, slave) = open_terminal(size)?;
         // Everything that can fail is done before the child exists: after,
         // an early return would leave it running with nobody to wait for it.
-        let for_writer = master.try_clone()?;
-        let for_reader = master.try_clone()?;
-        let exit_heard = wake::pair()?;
-        let child = start(id, &launch, slave)?;
+        let (terminal, ends) = Terminal::spawn(id, &launch, size)?;
         let shared = Arc::new_cyclic(|weak| {
             term.set_hooks(Box::new(EngineHooks(weak.clone())));
             Shared {
@@ -382,14 +372,13 @@ impl Session {
                 silenced: AtomicBool::new(false),
             }
         });
-        spawn_threads(&shared, for_writer, for_reader, exit_heard, child);
+        spawn_threads(&shared, ends);
 
         Ok(Self {
             id,
             shared,
             renderer: Mutex::new(Renderer::new()),
-            master,
-            child,
+            terminal,
             size: Mutex::new(size),
             start_cwd: launch.cwd,
             search: Mutex::new(None),
@@ -411,6 +400,10 @@ impl Session {
     pub fn input_key(&self, key: &Key) -> Result<(), InputError> {
         let event = KeyEvent { key: &key.key, mods: key.mods, text: key.text.as_deref(), action: key.action };
         let follow = key.action != KeyAction::Release;
+        #[cfg(windows)]
+        return self
+            .send(follow, |term| pty::keys::for_conpty(&key.key, key.mods, key.action, term.encode_key(&event)));
+        #[cfg(not(windows))]
         self.send(follow, |term| term.encode_key(&event))
     }
 
@@ -520,8 +513,7 @@ impl Session {
         }
         *size = new;
         self.shared.term.lock().unwrap().resize(new.cols, new.rows);
-        let ws = new.winsize();
-        unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &ws) };
+        self.terminal.resize(new);
     }
 
     pub fn size(&self) -> Size {
@@ -649,11 +641,7 @@ impl Session {
     /// Resolve the foreground group through the platform, so changing a shell's
     /// directory does not depend on that shell emitting OSC 7.
     pub fn foreground(&self) -> Option<Foreground> {
-        let pgid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
-        if pgid <= 0 {
-            return None;
-        }
-        foreground_process(pgid).map(|foreground| Foreground { leader: pgid == self.child, ..foreground })
+        self.terminal.foreground()
     }
 
     /// The working directory as best we know it: what the shell reported, or
@@ -695,18 +683,7 @@ impl Session {
         if exit.is_some() {
             return;
         }
-        // The child called `setsid`, so its pid names its group as well.
-        let mut groups = vec![self.child];
-        let foreground = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
-        if foreground > 1 && foreground != self.child {
-            groups.push(foreground);
-        }
-        for group in groups {
-            unsafe {
-                libc::killpg(group, libc::SIGHUP);
-                libc::killpg(group, libc::SIGCONT);
-            }
-        }
+        self.terminal.hang_up();
     }
 }
 
@@ -718,5 +695,7 @@ impl Drop for Session {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
+#[cfg(all(test, windows))]
+mod tests_windows;

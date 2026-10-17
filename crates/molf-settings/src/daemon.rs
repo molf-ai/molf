@@ -187,7 +187,7 @@ impl Document for DaemonSettings {
 
     fn absent_on(platform: Platform) -> &'static [&'static str] {
         match platform {
-            Platform::Linux => &["terminal.option_as_alt"],
+            Platform::Linux | Platform::Windows => &["terminal.option_as_alt"],
             Platform::MacOs => &[],
         }
     }

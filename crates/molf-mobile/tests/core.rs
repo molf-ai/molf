@@ -35,11 +35,23 @@ fn daemon_json(config: &Path, port: u16) {
 }
 
 /// The network on, and `extra` — more members of the object — as written.
+/// On Windows the shell is Git Bash's `sh`: the tests type POSIX into it,
+/// and the default there is PowerShell.
 fn daemon_json_with(config: &Path, port: u16, extra: &str) {
     std::fs::create_dir_all(config).unwrap();
+    #[cfg(unix)]
+    let shell = String::new();
+    #[cfg(windows)]
+    let shell = {
+        let root =
+            std::env::var_os("ProgramFiles").map_or_else(|| "C:\\Program Files".into(), std::path::PathBuf::from);
+        let sh = root.join("Git").join("bin").join("sh.exe");
+        assert!(sh.is_file(), "{} is missing: the tests need Git for Windows", sh.display());
+        format!(r#", "terminal": {{ "shell": {} }}"#, serde_json::to_string(&sh.to_string_lossy()).unwrap())
+    };
     std::fs::write(
         config.join("daemon.json"),
-        format!(r#"{{ "net": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{extra} }}"#),
+        format!(r#"{{ "net": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{shell}{extra} }}"#),
     )
     .unwrap();
 }
@@ -51,16 +63,51 @@ fn free_port() -> u16 {
 }
 
 fn start(port: u16) -> Daemon {
+    // Under `/tmp`, where a unix socket path fits whatever `TMPDIR` says; on
+    // Windows the profile's temporary directory is short enough.
+    #[cfg(unix)]
     let temp = tempfile::Builder::new().prefix("molf-m").tempdir_in("/tmp").expect("temp dir");
+    #[cfg(windows)]
+    let temp = tempfile::Builder::new().prefix("molf-m").tempdir().expect("temp dir");
     start_in(temp, port)
 }
 
 fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
+    #[cfg(windows)]
+    tell_msys_on_failure();
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     daemon_json(&dirs.config, port);
     let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
     assert!(until(|| !hub.net_addrs().is_empty()), "no listener");
     Daemon { hub, dirs, _temp: temp }
+}
+
+/// Git's bash on the stand died at start with `fatal error - add_item
+/// ("\??\C:\Program Files\Git", "/", ...) failed, errno 1` when the boot's
+/// first MSYS process came over ssh (the stand now starts one on the
+/// desktop first): a failing test names every MSYS process alive, with its
+/// session and parent, should anything like it come back.
+#[cfg(windows)]
+fn tell_msys_on_failure() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            default(info);
+            let listed = std::process::Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '*\\Git\\*' } | \
+                     ForEach-Object { '{0} session={1} parent={2} {3}' -f $_.ProcessId, $_.SessionId, \
+                     $_.ParentProcessId, $_.CommandLine }",
+                ])
+                .output();
+            if let Ok(listed) = listed {
+                eprintln!("MSYS processes alive:\n{}", String::from_utf8_lossy(&listed.stdout));
+            }
+        }));
+    });
 }
 
 fn until(mut check: impl FnMut() -> bool) -> bool {
@@ -488,16 +535,26 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     core.scroll(host.clone(), session.id.0, -1.5, 3, 2);
     core.scroll(host.clone(), session.id.0, -0.5, 3, 2);
     core.scroll(host.clone(), session.id.0, 1.0, 3, 2);
+    // `cat -v` prints them once the line ends. Linux's tty shows them as
+    // they come too (`echoctl`); Cygwin's console under ConPTY echoes no
+    // mouse report (seen on the Windows stand), so the line is ended here.
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
     assert!(
         until(|| screen_text(&core, &host, session.id.0).contains("^[[<64;4;3M^[[<64;4;3M^[[<65;4;3M")),
         "{}",
         screen_text(&core, &host, session.id.0)
     );
+    let prompts = |text: &str| text.lines().filter(|line| line.starts_with('$')).count();
+    let before = prompts(&screen_text(&core, &host, session.id.0));
     core.key(host.clone(), session.id.0, "c".into(), 2, Some("c".into()));
     // Ended, the mouse off and a line from the desk: the phone sees it.
     // Typed only once `^C` is through — over another connection, and the
     // terminal throws away whatever input was waiting when it took it.
-    assert!(until(|| screen_text(&core, &host, session.id.0).contains("^C")));
+    // Linux's tty shows `^C`; under ConPTY the shell's next prompt says it.
+    assert!(until(|| {
+        let text = screen_text(&core, &host, session.id.0);
+        text.contains("^C") || prompts(&text) > before
+    }));
     desk.input(
         session.id,
         session.incarnation,
@@ -570,7 +627,7 @@ fn the_phone_starts_names_pins_and_stops_sessions() {
     let other = spawn(&desk, &folder, "other");
     assert!(until(|| core.sessions(host.clone()).len() == 2));
     // Outside the home, the folder is shown whole.
-    let home = std::fs::canonicalize(std::env::var("HOME").unwrap()).unwrap();
+    let home = molf_platform::system::canonical(std::env::home_dir().unwrap()).unwrap();
     if !other.cwd.as_path().starts_with(&home) {
         let shown = core.sessions(host.clone()).into_iter().find(|s| s.id == other.id.0).unwrap().cwd;
         assert_eq!(shown, other.cwd.display());
@@ -965,10 +1022,13 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     // other text than it shows. The prompt row is the one the next command
     // is typed on — from the desk here, which is not the phone's typing and
     // does not end a selection by itself.
-    let (prompt, _) = find_row(&core, &host, id, "seq-done").map(|(row, _)| (row + 3, 0)).unwrap();
-    core.select_word(host.clone(), id, 0.2, prompt).expect("a word");
-    assert!(core.selection(host.clone(), id).is_some());
+    // The row typed on is found by what was typed on it, whatever the
+    // shell's prompt looks like and however many rows it takes.
     desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo x".into() });
+    let (prompt, at) = until_some(|| find_row(&core, &host, id, "echo x"));
+    core.select_word(host.clone(), id, f32::from(at) + 0.2, prompt).expect("a word");
+    assert!(core.selection(host.clone(), id).is_some());
+    desk.input(session.id, session.incarnation, InputEvent::Text { text: "y".into() });
     assert!(
         until(|| core.selection(host.clone(), id).is_none()),
         "a rewritten row drops it: row {prompt} {:?}\n{}",
@@ -1217,4 +1277,33 @@ fn the_last_state_is_what_stays_written() {
     }
     let kept = molf_mobile::Stored::load(MemoryStorage::with(storage.bytes().unwrap()).as_ref());
     assert_eq!(kept.current, core.current(None));
+}
+
+/// A daemon on another machine — the Windows stand's, through the port QEMU
+/// forwards (`cargo xtask windows-live phone`): the link its `molf --pair`
+/// printed, its address replaced with the forward. With the firewall's
+/// rule missing the pairing never gets through; with it, the phone pairs,
+/// opens a terminal there and sees what it typed come back.
+#[test]
+#[ignore = "run by `cargo xtask windows-live phone`, against the stand"]
+fn a_phone_pairs_with_a_daemon_on_another_machine() {
+    let link = std::env::var("MOLF_TEST_PAIR_LINK").expect("MOLF_TEST_PAIR_LINK");
+    let refused = std::env::var("MOLF_TEST_EXPECT_REFUSED").is_ok_and(|value| value == "1");
+    let (core, _noted) = phone(Arc::new(MemoryStorage::default()));
+    let paired = core.pair(link);
+    if refused {
+        assert!(paired.is_err(), "paired through a firewall that has no rule for the daemon");
+        return;
+    }
+    let host = paired.expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected), "not connected");
+    let id = core.spawn(host.clone(), 80, 24).expect("a session there");
+    core.attach(host.clone(), id, 80, 24);
+    let mark = format!("phone-{}", std::process::id());
+    core.text(host.clone(), id, format!("echo {mark}\r"));
+    assert!(
+        until(|| screen_text(&core, &host, id).contains(&format!("\n{mark}"))),
+        "{}",
+        screen_text(&core, &host, id)
+    );
 }

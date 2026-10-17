@@ -10,25 +10,32 @@
 //! connection. Both encodings carry the same `serde` types.
 
 #[cfg(feature = "framing")]
-use std::{io, os::fd::RawFd, time::Duration};
+use std::{io, time::Duration};
 
 use serde::{Serialize, de::DeserializeOwned};
+
+/// What `poll` waits on: a descriptor on Unix, a `SOCKET` on Windows —
+/// the same type `molf_platform::socket::RawSocket` names.
+#[cfg(all(feature = "framing", unix))]
+pub type RawSocket = std::os::fd::RawFd;
+#[cfg(all(feature = "framing", windows))]
+pub type RawSocket = std::os::windows::io::RawSocket;
 
 #[cfg(feature = "framing")]
 /// What a connection runs over: a unix socket for the window, TCP under TLS
 /// for the phone (MB5). The loop on either side needs three things of it
-/// besides bytes — a descriptor to `poll` on, a switch to non-blocking for
+/// besides bytes — a socket to `poll` on, a switch to non-blocking for
 /// draining what is there, and a read timeout for the handshake — and
 /// nothing else, so the same loop serves both.
 pub trait Transport: io::Read + io::Write + Send + 'static {
-    fn raw_fd(&self) -> RawFd;
+    fn raw_socket(&self) -> RawSocket;
     fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()>;
     fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
 }
 
-#[cfg(feature = "framing")]
+#[cfg(all(feature = "framing", unix))]
 impl Transport for std::os::unix::net::UnixStream {
-    fn raw_fd(&self) -> RawFd {
+    fn raw_socket(&self) -> RawSocket {
         std::os::fd::AsRawFd::as_raw_fd(self)
     }
     fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
@@ -39,10 +46,26 @@ impl Transport for std::os::unix::net::UnixStream {
     }
 }
 
+#[cfg(all(feature = "framing", windows))]
+impl Transport for uds_windows::UnixStream {
+    fn raw_socket(&self) -> RawSocket {
+        std::os::windows::io::AsRawSocket::as_raw_socket(self)
+    }
+    fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        uds_windows::UnixStream::set_nonblocking(self, nonblocking)
+    }
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        uds_windows::UnixStream::set_read_timeout(self, timeout)
+    }
+}
+
 #[cfg(feature = "framing")]
 impl Transport for std::net::TcpStream {
-    fn raw_fd(&self) -> RawFd {
-        std::os::fd::AsRawFd::as_raw_fd(self)
+    fn raw_socket(&self) -> RawSocket {
+        #[cfg(unix)]
+        return std::os::fd::AsRawFd::as_raw_fd(self);
+        #[cfg(windows)]
+        std::os::windows::io::AsRawSocket::as_raw_socket(self)
     }
     fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
         std::net::TcpStream::set_nonblocking(self, nonblocking)
@@ -257,8 +280,8 @@ impl<S: Transport> Framed<S> {
         received
     }
 
-    pub fn raw_fd(&self) -> RawFd {
-        self.socket.get_ref().raw_fd()
+    pub fn raw_socket(&self) -> RawSocket {
+        self.socket.get_ref().raw_socket()
     }
 
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {

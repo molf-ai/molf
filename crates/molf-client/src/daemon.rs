@@ -18,7 +18,6 @@
 
 use std::{
     io,
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -30,6 +29,7 @@ use std::{
 use molf_platform::{
     Dirs,
     running::{self, Daemon},
+    socket::UnixStream,
 };
 
 /// How long between looks at the socket while a daemon is starting. Measured
@@ -181,6 +181,18 @@ pub fn ensure(
 /// serve (DM2). Its standard output is nobody's — the proxy's is the
 /// protocol — and its error output is the starter's until it detaches,
 /// so a daemon that cannot even get that far says so where someone looks.
+///
+/// On Windows there is no fork to detach with: the daemon is started apart
+/// from the outset (`molf_platform::windows::spawn_detached`), and opens its
+/// own log for its error output.
+#[cfg(windows)]
+pub fn spawn(server: &Path, dirs: &Dirs) -> io::Result<()> {
+    let mut args = vec!["daemon".to_string()];
+    args.extend(dirs.as_args());
+    molf_platform::windows::spawn_detached(server, &args).map(drop)
+}
+
+#[cfg(unix)]
 pub fn spawn(server: &Path, dirs: &Dirs) -> io::Result<()> {
     std::process::Command::new(server)
         .arg("daemon")
@@ -231,6 +243,8 @@ impl From<NoServer> for io::Error {
 /// another host is still the caller's to say — the window and its
 /// command line take this one, `molf-server` takes itself.
 pub fn server_beside_exe() -> Result<PathBuf, NoServer> {
-    let server = std::env::current_exe().map_err(NoServer::NoExecutable)?.with_file_name("molf-server");
+    let server = std::env::current_exe()
+        .map_err(NoServer::NoExecutable)?
+        .with_file_name(format!("molf-server{}", std::env::consts::EXE_SUFFIX));
     if server.is_file() { Ok(server) } else { Err(NoServer::Missing(server)) }
 }

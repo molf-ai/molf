@@ -30,6 +30,7 @@ use crate::{context, keystroke, registry};
 const DEFAULT_KEYMAP: &str = include_str!("../keymaps/default.json");
 const DEFAULT_KEYMAP_LINUX: &str = include_str!("../keymaps/default-linux.json");
 const DEFAULT_KEYMAP_MACOS: &str = include_str!("../keymaps/default-macos.json");
+const DEFAULT_KEYMAP_WINDOWS: &str = include_str!("../keymaps/default-windows.json");
 
 /// The name of the person's file, as problems call it.
 pub const USER_FILE: &str = "keymap.json";
@@ -41,7 +42,7 @@ pub const USER_FILE: &str = "keymap.json";
 pub enum Source {
     /// `default.json`: the same everywhere.
     Default,
-    /// `default-linux.json` or `default-macos.json`. A layer rather than a
+    /// `default-linux.json`, `default-macos.json` or `default-windows.json`. A layer rather than a
     /// condition inside one file, because platforms rarely differ by a
     /// modifier alone: macOS expects `cmd-d` to split because iTerm2 taught
     /// that, Linux expects `ctrl-shift` from GNOME Terminal.
@@ -66,6 +67,7 @@ impl Source {
             (Source::Default, _) => "default.json",
             (Source::Platform, Platform::Linux) => "default-linux.json",
             (Source::Platform, Platform::MacOs) => "default-macos.json",
+            (Source::Platform, Platform::Windows) => "default-windows.json",
             (Source::User, _) => USER_FILE,
         }
     }
@@ -75,6 +77,7 @@ impl Source {
             (Source::Default, _) => DEFAULT_KEYMAP,
             (Source::Platform, Platform::Linux) => DEFAULT_KEYMAP_LINUX,
             (Source::Platform, Platform::MacOs) => DEFAULT_KEYMAP_MACOS,
+            (Source::Platform, Platform::Windows) => DEFAULT_KEYMAP_WINDOWS,
             (Source::User, _) => unreachable!("the person's file is not embedded"),
         }
     }
@@ -382,5 +385,30 @@ fn range_of(value: &Ast<'_>) -> Range {
         Ast::Object(node) => node.range,
         Ast::Array(node) => node.range,
         Ast::NullKeyword(node) => node.range,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Windows layer is Linux's and `ctrl-v` to paste (plan/windows.md):
+    /// a binding added to one file and forgotten in the other fails here.
+    #[test]
+    fn the_windows_layer_is_linuxs_and_ctrl_v() {
+        let rows = |platform| -> Vec<(String, Option<String>, Option<String>)> {
+            load(platform, None)
+                .bindings
+                .into_iter()
+                .filter(|binding| binding.source == Source::Platform)
+                .map(|binding| (binding.keystrokes, binding.command, binding.context))
+                .collect()
+        };
+        let mut windows = rows(Platform::Windows);
+        let paste = ("ctrl-v".to_string(), Some("terminal::Paste".to_string()), Some("Terminal".to_string()));
+        assert!(windows.contains(&paste), "{windows:?}");
+        windows.retain(|row| *row != paste);
+        assert_eq!(windows, rows(Platform::Linux));
+        assert!(load(Platform::Windows, None).problems.is_empty());
     }
 }

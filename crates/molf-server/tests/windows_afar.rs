@@ -34,7 +34,7 @@ fn two_windows_on_one_daemon_both_type_and_the_size_follows_the_last() {
     let here = connect(&daemon);
     here.ok(Call::RegisterGui);
     let afar = connect_afar(&daemon);
-    let session = here.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = here.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     let mut near = attach(&here, session.id, 80, 24);
     let mut far = attach(&afar, session.id, 100, 30);
     // Attaching is showing, and showing takes the size (DM8), as a phone's does.
@@ -68,7 +68,7 @@ fn focus_and_a_released_key_do_not_take_the_size() {
     let here = connect(&daemon);
     here.ok(Call::RegisterGui);
     let afar = connect_afar(&daemon);
-    let session = here.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = here.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     attach(&afar, session.id, 100, 30);
     attach(&here, session.id, 80, 24);
     assert!(until(|| size(&daemon, session.id) == (80, 24)));
@@ -89,7 +89,7 @@ fn when_the_last_typist_leaves_the_size_stays() {
     let daemon = start();
     let here = connect(&daemon);
     here.ok(Call::RegisterGui);
-    let session = here.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = here.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     attach(&here, session.id, 80, 24);
     {
         let afar = connect_afar(&daemon);
@@ -108,7 +108,7 @@ fn when_the_last_typist_leaves_the_size_stays() {
 fn a_size_too_small_to_draw_in_is_raised() {
     let daemon = start();
     let here = connect(&daemon);
-    let session = here.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = here.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     attach(&here, session.id, 145, 1);
     assert!(until(|| size(&daemon, session.id) == (145, 4)), "one row: an agent's TUI redraws a single line");
     here.ok(Call::Resize { session: session.id, cols: 3, rows: 2, overscan: 0 });
@@ -124,7 +124,7 @@ fn a_copy_goes_to_the_window_that_typed_last() {
     let here = connect(&daemon);
     here.ok(Call::RegisterGui);
     let afar = connect_afar(&daemon);
-    let session = here.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let session = here.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     attach(&here, session.id, 80, 24);
     attach(&afar, session.id, 80, 24);
     // Titles reach those who follow the list.

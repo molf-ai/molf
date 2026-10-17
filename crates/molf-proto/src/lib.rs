@@ -60,7 +60,7 @@ pub use session::*;
 pub use settings::*;
 pub use wire::{Encoding, ProtocolError};
 #[cfg(feature = "framing")]
-pub use wire::{Framed, Recv, Transport};
+pub use wire::{Framed, RawSocket, Recv, Transport};
 
 /// The first version has no protocol versioning: the window and the daemon
 /// are one build of one binary, and nothing is kept so that a peer of another

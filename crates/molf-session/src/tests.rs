@@ -329,7 +329,9 @@ mod events {
         let deadline = Instant::now() + PATIENCE;
         let sleep = loop {
             // Not the foreground call: without job control both share a group.
-            let found = std::process::Command::new("pgrep").args(["-P", &probe.session.child.to_string()]).output();
+            let found = std::process::Command::new("pgrep")
+                .args(["-P", &probe.session.terminal.child_id().to_string()])
+                .output();
             let pid = found.ok().and_then(|out| String::from_utf8_lossy(&out.stdout).trim().parse::<i32>().ok());
             if let Some(pid) = pid {
                 break pid;
@@ -719,7 +721,7 @@ fn another_program_cannot_keep_a_terminal_slave_open() {
         sync::mpsc,
         time::Duration,
     };
-    let (mut master, slave) = super::open_terminal(Size::new(80, 24)).unwrap();
+    let (mut master, slave) = crate::pty::open_terminal(Size::new(80, 24)).unwrap();
     let mut other = Command::new("sleep")
         .arg("10")
         .stdin(Stdio::null())

@@ -19,7 +19,10 @@ use crate::{
 /// Names of shells, for "a shell is in the foreground" (T14, D115): only
 /// then does the kernel's idea of the folder mean the person's `cd` and not a
 /// build tool's, and only then is closing the tab losing nothing.
-const SHELLS: &[&str] = &["sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "pwsh", "xonsh", "elvish"];
+/// By the program's name without its extension — `pwsh`, not `pwsh.exe` —
+/// and on Windows without regard to case.
+const SHELLS: &[&str] =
+    &["sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "pwsh", "xonsh", "elvish", "powershell", "cmd"];
 
 impl Hub {
     /// How sessions are started: what a window's hello tells it (D208).
@@ -255,7 +258,9 @@ impl Hub {
 /// Whether a process called `comm` is a shell: one of the known ones, or the
 /// one daemon.json names.
 pub(super) fn is_shell(comm: &str, configured: Option<&str>) -> bool {
-    SHELLS.contains(&comm) || configured.is_some_and(|s| Path::new(s).file_name().is_some_and(|n| n == comm))
+    let same = |name: &str| if cfg!(windows) { name.eq_ignore_ascii_case(comm) } else { name == comm };
+    SHELLS.iter().any(|shell| same(shell))
+        || configured.is_some_and(|s| Path::new(s).file_stem().and_then(|n| n.to_str()).is_some_and(same))
 }
 
 /// Random and below 2^53: see `SessionId`.
@@ -269,7 +274,7 @@ fn new_session_id(registry: &Registry) -> SessionId {
 }
 
 pub(super) fn canonical(path: &Path) -> Option<PathBuf> {
-    std::fs::canonicalize(path).ok()
+    molf_platform::system::canonical(path).ok()
 }
 
 /// `~` is the daemon's home: a phone cannot know it and asks for it by

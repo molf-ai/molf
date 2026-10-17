@@ -106,7 +106,7 @@ impl Client {
     ) -> Result<Arc<Self>, ProtocolError> {
         // The waiting is `poll`'s; reads only take what is there (try_recv).
         framed.set_read_timeout(None)?;
-        let fd = framed.raw_fd();
+        let fd = framed.raw_socket();
         let (waker, mut wake_reader) = wake::pair()?;
         let waker = Arc::new(waker);
         let (out_tx, out_rx) = channel::<ClientMessage>();
@@ -224,7 +224,7 @@ impl Thread {
     fn run<S: Transport>(
         &self,
         framed: &mut Framed<S>,
-        fd: i32,
+        fd: molf_proto::RawSocket,
         outgoing: &Receiver<ClientMessage>,
         wake_reader: &mut wake::WakeReader,
         sink: &Sink,

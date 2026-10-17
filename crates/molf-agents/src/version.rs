@@ -5,7 +5,6 @@
 
 use std::{
     io::{self, Read},
-    os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
     sync::mpsc,
@@ -50,15 +49,16 @@ pub(crate) fn ask(executable: &Path) -> Option<String> {
 fn ask_within(executable: &Path, deadline: Duration) -> Option<String> {
     let started = Instant::now();
     let mut child = loop {
-        match Command::new(executable)
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            // A group of its own, so that what it started goes with it.
-            .process_group(0)
-            .spawn()
-        {
+        let mut command = Command::new(executable);
+        command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        // A group of its own, so that what it started goes with it.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        // No console of its own flashing up for a moment: the daemon has
+        // none to share.
+        #[cfg(windows)]
+        molf_platform::windows::without_console(&mut command);
+        match command.spawn() {
             Ok(child) => break child,
             // Somebody has the file open for writing: an updater replacing the
             // CLI as the daemon starts. It is a matter of moments; "too old to
@@ -73,6 +73,11 @@ fn ask_within(executable: &Path, deadline: Duration) -> Option<String> {
     // otherwise wait for a reader that is waiting for it to exit. The reader
     // is left behind if the deadline passes; killing the group below closes
     // the pipe under it.
+    // On Windows the group is a job that ends everything in it when its last
+    // handle goes. Assigned right after the start: a `--version` starts
+    // nothing in the microseconds before.
+    #[cfg(windows)]
+    let _job = tree::Job::around(&child);
     let mut stdout = child.stdout.take()?;
     let (sender, output) = mpsc::channel();
     std::thread::spawn(move || {
@@ -85,9 +90,56 @@ fn ask_within(executable: &Path, deadline: Duration) -> Option<String> {
     // group is still ours to signal, because its leader is not reaped yet.
     // SAFETY: kill(2) with a negative pid signals that process group; no
     // memory is involved.
-    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL)
+    };
+    #[cfg(windows)]
+    let _ = child.kill();
     let _ = child.wait();
     text.filter(|text| !text.trim().is_empty())
+}
+
+#[cfg(windows)]
+mod tree {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+
+    /// A job that kills what is in it when dropped.
+    pub(super) struct Job(windows_sys::Win32::Foundation::HANDLE);
+
+    impl Job {
+        pub(super) fn around(child: &std::process::Child) -> Option<Self> {
+            // SAFETY: plain calls on a handle we create and own.
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if job.is_null() {
+                    return None;
+                }
+                let job = Job(job);
+                let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let set = SetInformationJobObject(
+                    job.0,
+                    JobObjectExtendedLimitInformation,
+                    (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                (set != 0 && AssignProcessToJobObject(job.0, child.as_raw_handle()) != 0).then_some(job)
+            }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: the job's handle, closed once; closing it ends the job.
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+        }
+    }
 }
 
 #[cfg(test)]
@@ -109,6 +161,7 @@ mod tests {
         assert!(Version([1, 0, 0]) > Version([0, 999, 999]));
     }
 
+    #[cfg(unix)]
     fn script(dir: &Path, body: &str) -> std::path::PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join("cli");
@@ -117,6 +170,7 @@ mod tests {
         path
     }
 
+    #[cfg(unix)]
     #[test]
     fn more_output_than_a_pipe_holds_is_still_read() {
         let dir = tempfile::tempdir().unwrap();

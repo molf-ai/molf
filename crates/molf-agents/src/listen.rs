@@ -58,13 +58,6 @@
 
 use std::{
     io::{self, Read},
-    os::{
-        fd::AsRawFd,
-        unix::{
-            fs::PermissionsExt,
-            net::{UnixListener, UnixStream},
-        },
-    },
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -74,6 +67,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use molf_platform::socket::{self, UnixListener, UnixStream};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -145,10 +139,12 @@ fn listen_with_deadline(
     // Not what keeps others out — between `bind` and this the socket has the
     // umask's mode, and only the private directory covers that moment (see
     // the module doc). It says the same thing on the file itself, for anyone
-    // who moves the socket somewhere less private.
-    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+    // who moves the socket somewhere less private. On Windows the directory
+    // is in the profile, and its ACL is the whole story.
+    #[cfg(unix)]
+    std::fs::set_permissions(socket, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
-    let (wake, woken) = UnixStream::pair()?;
+    let (wake, woken) = socket::pair()?;
     let stopped = Arc::new(AtomicBool::new(false));
     let seen_stopped = stopped.clone();
 
@@ -178,10 +174,9 @@ struct Loop {
 impl Loop {
     fn run(mut self) {
         loop {
-            let mut fds: Vec<libc::pollfd> = [self.woken.as_raw_fd(), self.listener.as_raw_fd()]
+            let sockets: Vec<socket::RawSocket> = [socket::raw(&self.woken), socket::raw(&self.listener)]
                 .into_iter()
-                .chain(self.clients.iter().map(|client| client.stream.as_raw_fd()))
-                .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 })
+                .chain(self.clients.iter().map(|client| socket::raw(&client.stream)))
                 .collect();
             let timeout = self
                 .clients
@@ -189,23 +184,17 @@ impl Loop {
                 .map(|client| self.deadline.saturating_sub(client.accepted.elapsed()))
                 .min()
                 // Rounded up, so a deadline is never polled for just before it.
-                .map_or(-1, |left| left.as_millis() as libc::c_int + 1);
-            // SAFETY: `fds` is a live, correctly sized array of pollfd for the
-            // duration of the call, and every fd in it is owned by `self`.
-            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
-            if ready < 0 {
-                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
+                .map(|left| left + Duration::from_millis(1));
+            let Ok(ready) = socket::poll(&sockets, timeout) else {
                 return;
-            }
-            if fds[0].revents != 0 {
+            };
+            if ready[0] {
                 return;
             }
 
             // Clients first, in accept order, and only then new connections:
             // whoever connects now can only be later than everyone already here.
-            let readable: Vec<bool> = fds[2..].iter().map(|fd| fd.revents != 0).collect();
+            let readable: Vec<bool> = ready[2..].to_vec();
             let clients = std::mem::take(&mut self.clients);
             self.clients = clients
                 .into_iter()
@@ -213,7 +202,7 @@ impl Loop {
                 .filter_map(|(client, is_readable)| self.serve(client, is_readable))
                 .collect();
 
-            if fds[1].revents != 0 {
+            if ready[1] {
                 self.accept();
             }
         }

@@ -7,7 +7,9 @@
     reason = "each value compared is exact by construction (a table, a file, a literal, an exact division): equality is the claim"
 )]
 
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::fs;
+#[cfg(unix)]
+use std::{os::unix::fs::PermissionsExt, path::Path};
 
 use molf_platform::Platform;
 use molf_settings::{
@@ -32,7 +34,9 @@ fn key(problem: &Problem) -> Option<&str> {
 }
 
 /// Whether permission bits mean anything to this process. They do not for
-/// root, and then the "denied" tests have nothing to check.
+/// root, and then the "denied" tests have nothing to check. Unix's: on
+/// Windows the same refusal is an ACL, which these tests do not build.
+#[cfg(unix)]
 fn permissions_are_enforced(directory: &Path) -> bool {
     let probe = directory.join("probe");
     fs::create_dir(&probe).unwrap();
@@ -65,7 +69,7 @@ fn first_start_without_files_is_the_defaults() {
 }
 
 #[test]
-fn defaults_of_both_platforms_fit_the_types() {
+fn defaults_of_every_platform_fit_the_types() {
     for platform in Platform::ALL {
         let temp = tempfile::tempdir().unwrap();
         let gui = Store::<GuiSettings>::open(temp.path().join("settings.json"), platform);
@@ -85,6 +89,11 @@ fn defaults_of_both_platforms_fit_the_types() {
                 assert_eq!(knob, None, "no dead knob on macOS");
                 assert!(!gui.settings().terminal.primary_selection);
                 assert_eq!(option, Some(&json!(false)));
+            }
+            Platform::Windows => {
+                assert_eq!(knob, None, "no primary selection on Windows");
+                assert!(!gui.settings().terminal.primary_selection);
+                assert_eq!(option, None, "no Option key on Windows");
             }
         }
         assert_eq!(daemon.settings().terminal.option_as_alt, OptionAsAlt::Both(false));
@@ -415,6 +424,7 @@ fn a_file_somebody_is_typing_in_is_not_restructured() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "{ \"terminal\": { ");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_denied_write_is_an_error_and_not_a_saved_value() {
     let temp = tempfile::tempdir().unwrap();
@@ -457,6 +467,7 @@ fn deleting_the_file_is_an_explicit_return_to_the_defaults() {
     assert!(store.snapshot().problems.is_empty(), "a deleted file is not an error");
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unreadable_file_keeps_the_last_valid_configuration() {
     let temp = tempfile::tempdir().unwrap();

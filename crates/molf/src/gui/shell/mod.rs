@@ -197,7 +197,7 @@ impl Shell {
         let backend = Box::new(driver::Daemon::new(dirs.clone(), encoding));
         let start_dir = std::env::current_dir()
             .ok()
-            .and_then(|d| std::fs::canonicalize(d).ok())
+            .and_then(|d| molf_platform::system::canonical(d).ok())
             // Not the window process's own working directory, which is
             // whatever the launcher happened to use.
             .unwrap_or_else(|| molf_core::window::home_or_root(dirs.home.as_deref()));
@@ -476,8 +476,8 @@ fn write_clipboard(primary: bool, text: String, cx: &mut App) {
     let item = ClipboardItem::new_string(text);
     if !primary {
         cx.write_to_clipboard(item);
-        return;
+    } else {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        cx.write_to_primary(item);
     }
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    cx.write_to_primary(item);
 }

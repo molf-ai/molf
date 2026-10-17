@@ -1,5 +1,6 @@
 //! Layer 3 (TS3): one test binary, one module per scenario. Linux drives the
-//! window under Xvfb; macOS (TS9) drives the daemon and watches the desktop.
+//! window under Xvfb; macOS (TS9) drives the daemon and watches the desktop;
+//! Windows (plan/windows.md, slice 3) runs on the stand's desktop.
 
 #[cfg(target_os = "linux")]
 mod agent;
@@ -16,6 +17,8 @@ mod restore;
 #[cfg(target_os = "linux")]
 mod smoke;
 #[cfg(target_os = "linux")]
+mod stand_far;
+#[cfg(target_os = "linux")]
 mod tearoff;
 #[cfg(target_os = "linux")]
 mod tray;
@@ -23,3 +26,5 @@ mod tray;
 mod voice;
 #[cfg(target_os = "linux")]
 mod wheel;
+#[cfg(windows)]
+mod windows;

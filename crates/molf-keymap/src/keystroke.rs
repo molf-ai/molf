@@ -85,7 +85,7 @@ impl Keystroke {
                 "cmd" | "super" | "win" => keystroke.platform = true,
                 "secondary" => match platform {
                     Platform::MacOs => keystroke.platform = true,
-                    Platform::Linux => keystroke.ctrl = true,
+                    Platform::Linux | Platform::Windows => keystroke.ctrl = true,
                 },
                 other => {
                     return Err(KeystrokeError::NotAModifier { modifier: other.to_string() });

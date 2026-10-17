@@ -17,9 +17,13 @@ serde_bytes.workspace = true
 # holds a socket. `molf-core`, which only reads the types, goes without.
 tungstenite = { workspace = true, optional = true }
 
+# The local socket on Windows, which std does not have (plan/windows.md).
+[target.'cfg(windows)'.dependencies]
+uds_windows = { workspace = true, optional = true }
+
 [features]
 default = ["framing"]
-framing = ["dep:tungstenite"]
+framing = ["dep:tungstenite", "dep:uds_windows"]
 
 [lints]
 workspace = true

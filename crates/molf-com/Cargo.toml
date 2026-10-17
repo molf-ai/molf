@@ -1,0 +1,25 @@
+[package]
+name = "molf-com"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# `molf.com` on Windows (plan/windows.md, decided by the owner): the console
+# program a terminal finds first when `molf` is typed — `PATHEXT` puts `.COM`
+# before `.EXE` — beside the window program `molf.exe`, as `devenv.com` sits
+# beside `devenv.exe`. The build calls it `molf-com.exe`; the delivery names
+# it `molf.com` (the extension says nothing to Windows, the header does).
+# Std and the two calls it waits with: it only starts `molf.exe` and waits
+# for it — for a command to its end, for the window until it is up.
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

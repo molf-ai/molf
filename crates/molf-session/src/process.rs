@@ -64,7 +64,12 @@ fn command_line(pid: i32) -> Option<String> {
     Some(words.join(" "))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+fn command_line(pid: i32) -> Option<String> {
+    molf_platform::windows::process::command_line(pid as u32)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn command_line(_: i32) -> Option<String> {
     None
 }

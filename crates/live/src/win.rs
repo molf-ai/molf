@@ -294,6 +294,11 @@ impl App {
         std::fs::read_to_string(self.dirs.daemon_log()).unwrap_or_default()
     }
 
+    /// What the window wrote to its stderr since its last start: its log.
+    pub fn window_log(&self) -> String {
+        std::fs::read_to_string(self.stderr_file(self.starts)).unwrap_or_default()
+    }
+
     // ── What the daemon says ────────────────────────────────────────────
 
     pub fn observer(&self) -> std::cell::RefMut<'_, Observer> {

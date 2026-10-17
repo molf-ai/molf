@@ -65,9 +65,10 @@ phone`); вопрос брандмауэра на столе, Private и Public,
 
 ### 9. Другие хосты
 
-Сделан и проверен по ключу (WIN19, `windows-live hosts`). Не проверено:
-вопрос `ssh` (пароль, passphrase) через `molf.exe` как askpass и два
-вопроса на связь и заливку — без `ControlMaster` в Win32-OpenSSH (#405).
+Сделан и проверен (WIN19, `windows-live hosts`): по ключу и по ключу под
+passphrase через `molf.exe` как askpass. Не проверено: два вопроса подряд на
+связь и заливку сервера — без `ControlMaster` в Win32-OpenSSH (#405) их
+задаст каждый `ssh`, а заливки на стенде нет (сервер там уже лежит).
 Сервер для Linux-хоста окно положить не может (D212) — до
 [server-builds.md](server-builds.md) вручную.
 

@@ -466,25 +466,34 @@ fn hosts(ssh: &Ssh, out: &Path) -> Result<(), String> {
         }
         ssh.check("if not exist C:\\Users\\molf\\.ssh mkdir C:\\Users\\molf\\.ssh")?;
         ssh.put(&far_files.join("id"), "C:/Users/molf/.ssh/molftest_id")?;
+        ssh.put(&far_files.join("id-locked"), "C:/Users/molf/.ssh/molftest_locked")?;
         ssh.put(&far_files.join("config"), "C:/Users/molf/.ssh/config")?;
         ssh.check(&in_tree(
             "cargo build --locked -q -p molf -p molf-server -p molf-com -p molf-shim && \
              cargo test --locked -q -p live --test live --no-run",
         ))?;
-        let env = [
+        // First the host behind a passphrase: the plain one ends the far
+        // side once the typed line is there.
+        let locked = [
+            ("MOLF_APP_BIN", "M:\\target\\debug\\molf.exe"),
+            ("MOLF_TEST_HOST", "molftest-locked"),
+            ("MOLF_TEST_FAR_NAME", name.as_str()),
+            ("MOLF_TEST_PASSPHRASE", "open-sesame"),
+        ];
+        let plain = [
             ("MOLF_APP_BIN", "M:\\target\\debug\\molf.exe"),
             ("MOLF_TEST_HOST", "molftest"),
             ("MOLF_TEST_FAR_NAME", name.as_str()),
             ("MOLF_TEST_FAR_TYPED", typed.as_str()),
         ];
-        match desk(
-            ssh,
-            "cargo test --locked -p live --test live -- --ignored --exact windows::a_host_over_ssh",
-            Some(&env[..]),
-        )? {
-            0 => Ok(()),
-            code => Err(format!("the stand's window exited with {code}")),
+        for (test, env) in [("a_host_behind_a_passphrase", &locked[..]), ("a_host_over_ssh", &plain[..])] {
+            let run = format!("cargo test --locked -p live --test live -- --ignored --exact windows::{test}");
+            match desk(ssh, &run, Some(env))? {
+                0 => {}
+                code => return Err(format!("windows::{test} on the stand exited with {code}")),
+            }
         }
+        Ok(())
     })();
     if result.is_err() {
         let _ = far.kill();

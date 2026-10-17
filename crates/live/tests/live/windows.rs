@@ -358,6 +358,52 @@ fn a_host_over_ssh() {
     app.wait_terminal_line(&typed);
 }
 
+/// A key behind a passphrase (D201, D213), on Windows: Win32-OpenSSH asks
+/// through `SSH_ASKPASS` — `molf.exe`, a window program whose answer goes
+/// out on the pipe `ssh` gave it — and the window asks in a sheet. Each
+/// question is answered until the far session shows: without
+/// `ControlMaster` every `ssh` of the window asks its own (#405).
+#[test]
+#[ignore = "run by `cargo xtask windows-live hosts`, with the far side on the host"]
+fn a_host_behind_a_passphrase() {
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is the step's to set"));
+    let (host, name, passphrase) = (var("MOLF_TEST_HOST"), var("MOLF_TEST_FAR_NAME"), var("MOLF_TEST_PASSPHRASE"));
+    let app =
+        App::launch_with(Options { settings: Some(format!(r#"{{ "hosts": ["{host}"] }}"#)), ..Options::default() });
+    let (connect, row) = (live::named(live::role::BUTTON, "Connect"), live::named(live::role::LIST_ITEM, &name));
+    let mut asked = 0;
+    let found = live::poll(Duration::from_secs(300), || {
+        if !app.all(&connect).is_empty() {
+            asked += 1;
+            app.keys(&passphrase);
+            let answered = live::poll(SOON, || app.all(&connect).is_empty().then_some(()));
+            assert!(
+                answered.is_some(),
+                "question {asked} stayed after the answer. The tree:\n{}\nThe window's log:\n{}",
+                app.dump(),
+                app.window_log()
+            );
+        }
+        (!app.all(&row).is_empty()).then_some(())
+    });
+    assert!(
+        found.is_some(),
+        "the far session never showed after {asked} questions. The tree:\n{}\nThe window's log:\n{}",
+        app.dump(),
+        app.window_log()
+    );
+    assert!(asked > 0, "the far host was reached without its passphrase");
+    eprintln!("the passphrase was asked {asked} times");
+    // `ssh` runs without a console of its own: one would open an empty
+    // terminal window over molf's and take the keyboard.
+    let stray: Vec<String> = live::win::windows::all()
+        .into_iter()
+        .map(|window| window.title)
+        .filter(|title| title.to_lowercase().contains("ssh"))
+        .collect();
+    assert!(stray.is_empty(), "windows of ssh on the desktop: {stray:?}");
+}
+
 fn identities(sessions: &[SessionInfo]) -> Vec<(SessionId, u32, String)> {
     sessions.iter().map(|s| (s.id, s.incarnation, s.name.clone())).collect()
 }

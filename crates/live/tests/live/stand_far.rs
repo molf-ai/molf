@@ -13,6 +13,9 @@ use molf_proto::{Call, CallResult, Spawn, WirePath};
 /// Long enough for the stand to build and start its window.
 const STAND: Duration = Duration::from_secs(600);
 
+/// What the locked key's host is asked, and the stand's test answers.
+const PASSPHRASE: &str = "open-sesame";
+
 fn var(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is the step's to set"))
 }
@@ -35,15 +38,17 @@ fn far_side_for_the_windows_stand() {
     let user = std::env::var("USER").unwrap_or_default();
     std::fs::create_dir_all(&out).unwrap();
     std::fs::copy(root.join("ssh/id"), out.join("id")).unwrap();
-    std::fs::write(
-        out.join("config"),
+    // The same key behind a passphrase, for the host that is asked for one.
+    live::ssh::locked_copy(&root.join("ssh/id"), &out.join("id-locked"), PASSPHRASE);
+    let entry = |host: &str, key: &str| {
         format!(
-            "Host {}\r\n  HostName 10.0.2.2\r\n  Port {port}\r\n  User {user}\r\n  IdentityFile ~/.ssh/molftest_id\r\n  \
-             IdentitiesOnly yes\r\n  StrictHostKeyChecking no\r\n  UserKnownHostsFile NUL\r\n  LogLevel ERROR\r\n",
-            live::ssh::HOST
-        ),
-    )
-    .unwrap();
+            "Host {host}\r\n  HostName 10.0.2.2\r\n  Port {port}\r\n  User {user}\r\n  IdentityFile ~/.ssh/{key}\r\n  \
+             IdentitiesOnly yes\r\n  StrictHostKeyChecking no\r\n  UserKnownHostsFile NUL\r\n  LogLevel ERROR\r\n"
+        )
+    };
+    let config =
+        entry(live::ssh::HOST, "molftest_id") + &entry(&format!("{}-locked", live::ssh::HOST), "molftest_locked");
+    std::fs::write(out.join("config"), config).unwrap();
     std::fs::write(out.join("ready"), "").unwrap();
 
     wait_until("a daemon started over ssh from the stand", STAND, || sshd.dirs.socket().exists().then_some(()));

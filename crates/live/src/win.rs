@@ -34,7 +34,7 @@ use molf_proto::{Encoding, InputEvent, KeyAction, KeyInput, SessionId, SessionIn
 use serde::Deserialize;
 pub use xa11y::{Element, Rect};
 
-use crate::{POLL, SOON, STARTUP, nonce, observer::Observer, role, wait_until};
+use crate::{POLL, SOON, STARTUP, nonce, observer::Observer, poll, role, wait_until};
 
 const ROOT_PREFIX: &str = "molf-live-";
 
@@ -443,14 +443,112 @@ impl App {
         );
     }
 
-    /// Types into the window with the keyboard, as a hand does: the
-    /// terminal focused through UIA, then `SendInput`.
+    /// Types into the window in front with the keyboard, as a hand does:
+    /// `SendInput`, molf's window brought forward first if it is not.
     pub fn keys(&self, text: &str) {
-        let terminal = self.wait_for(role::TERMINAL, SOON).into_iter().next().expect("waited for one");
-        terminal.focus().unwrap_or_else(|err| panic!("the terminal took no focus: {err}"));
+        self.to_front();
         let input = xa11y::input_sim().unwrap_or_else(|err| panic!("no SendInput: {err}"));
         input.keyboard().type_text(text).unwrap_or_else(|err| panic!("typing failed: {err}"));
         input.keyboard().press(xa11y::Key::Enter).unwrap_or_else(|err| panic!("Enter failed: {err}"));
+    }
+
+    /// A chord with the keyboard into molf's window in front:
+    /// `chord('t', &[Key::Ctrl, Key::Shift])`.
+    pub fn chord(&self, key: char, held: &[xa11y::Key]) {
+        self.to_front();
+        let input = xa11y::input_sim().unwrap_or_else(|err| panic!("no SendInput: {err}"));
+        input.keyboard().chord(xa11y::Key::Char(key), held).unwrap_or_else(|err| panic!("{key} failed: {err}"));
+    }
+
+    /// How many of molf's toasts the shell holds that say `text`: its
+    /// notification history for molf's app identity (WIN17), read through
+    /// WinRT from PowerShell. A toast on screen is out of UI Automation's
+    /// and `EnumWindows`'s reach — the shell keeps it in a band of its own.
+    pub fn toasts_saying(&self, text: &str) -> usize {
+        let script = "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, \
+                      ContentType = WindowsRuntime] | Out-Null; \
+                      [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('molf.app') \
+                      | ForEach-Object { $_.Content.GetXml() + [char]0 }";
+        let out =
+            Command::new("powershell").args(["-NoProfile", "-Command", script]).output().expect("powershell runs");
+        String::from_utf8_lossy(&out.stdout).split('\0').filter(|toast| toast.contains(text)).count()
+    }
+
+    // ── The tray ─────────────────────────────────────────────────────────
+
+    /// The tray's menu, opened as a right click on its icon opens it — the
+    /// icon itself sits in Windows 11's overflow, out of the test's reach:
+    /// the shell's callback message to the tray's hidden window. Its items
+    /// and where each is on the screen, read from the menu itself: UI
+    /// Automation shows a popup menu as nobody's application, and xa11y
+    /// finds no process for it.
+    pub fn tray_menu(&self, tray: u32) -> Vec<(String, (i32, i32))> {
+        let window = wait_until("the tray's window", SOON, || windows::hidden_of_class(tray, "MolfTray"));
+        // What Explorer does before it tells an icon of a click: lets its
+        // process come to the front, or the menu cannot take the mouse and
+        // closes on the first click without a choice. Ours to give after
+        // an input of our own.
+        let input = xa11y::input_sim().unwrap_or_else(|err| panic!("no SendInput: {err}"));
+        input.mouse().move_to(windows::cursor()).unwrap_or_else(|err| panic!("the pointer did not move: {err}"));
+        windows::allow_foreground(tray);
+        windows::post_context_menu(window);
+        let menu = wait_until("the tray's menu on screen", SOON, || windows::hidden_of_class(tray, "#32768"));
+        wait_until("the tray's menu items", SOON, || {
+            let items = windows::menu_items(menu);
+            (!items.is_empty()).then_some(items)
+        })
+    }
+
+    /// A left click at `at` on the screen, as a hand makes it: there first,
+    /// a moment for what is under the pointer to see it, then the click.
+    pub fn click(&self, at: (i32, i32)) {
+        let input = xa11y::input_sim().unwrap_or_else(|err| panic!("no SendInput: {err}"));
+        input.mouse().move_to(at).unwrap_or_else(|err| panic!("the pointer did not move to {at:?}: {err}"));
+        std::thread::sleep(Duration::from_millis(300));
+        input.mouse().click(at).unwrap_or_else(|err| panic!("the click at {at:?} failed: {err}"));
+    }
+
+    /// The window of this test's molf in front of everything, so that the
+    /// keyboard's next keys are its: the topmost of its windows, brought
+    /// forward by the test after an input of its own, which is what lets a
+    /// process do that on Windows. Another program's window — an Explorer
+    /// a previous run opened — would take the keys otherwise.
+    /// Nothing when a window of molf's is in front already: which of its
+    /// windows and which of its terminals have the keyboard is molf's to
+    /// say — a torn-off tab's, the new one's. Brought forward, the window
+    /// gives the keyboard to its terminal itself; asked through UIA, the
+    /// first terminal found would be another window's.
+    fn to_front(&self) {
+        if windows::foreground_owner() == Some(self.pid()) {
+            return;
+        }
+        // A click on its title bar, as a person brings a window forward: the
+        // shell's own panels hold the front after Explorer restarts or a
+        // toast, and `SetForegroundWindow` — plain, with joined input, after
+        // Alt — an activation or a focus through UI Automation are all
+        // refused then (each tried on the stand). Input is not.
+        let top = windows::of(self.pid()).into_iter().next().expect("a window of molf's on the desktop");
+        self.click(windows::title_bar(top.hwnd));
+        let front = poll(SOON, || (windows::foreground_owner() == Some(self.pid())).then_some(()));
+        assert!(
+            front.is_some(),
+            "molf's window would not come to the front; in front: {:?}",
+            windows::foreground_owner().map(|pid| (pid, molf_platform::windows::process::image(pid)))
+        );
+    }
+
+    /// Ends Explorer and starts it again, as an Explorer that crashed comes
+    /// back: the taskbar is made anew and says so with `TaskbarCreated`.
+    pub fn restart_explorer(&self) {
+        let ended = Command::new("taskkill").args(["/f", "/im", "explorer.exe"]).output().expect("taskkill runs");
+        assert!(ended.status.success(), "Explorer did not end: {ended:?}");
+        let windows = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        // Not waited for: the shell outlives every test, as it should. Not
+        // in the test's folder either: Explorer would hold it for the rest of
+        // the desktop's life, and the next copy of the tree could not
+        // replace it.
+        #[allow(clippy::zombie_processes, reason = "the shell is the desktop's, not the test's")]
+        Command::new(windows.join("explorer.exe")).current_dir(&windows).spawn().expect("Explorer starts");
     }
 
     // ── What the desktop says ───────────────────────────────────────────
@@ -656,10 +754,12 @@ pub mod procs {
 /// The desktop's top-level windows: what a person sees in the taskbar.
 pub mod windows {
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM},
+        Foundation::{HWND, LPARAM, POINT, RECT},
         UI::WindowsAndMessaging::{
-            EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
-            IsWindowVisible, WS_EX_TOOLWINDOW,
+            AllowSetForegroundWindow, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetCursorPos,
+            GetForegroundWindow, GetMenuItemCount, GetMenuItemRect, GetMenuStringW, GetWindow, GetWindowLongPtrW,
+            GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HMENU, IsWindowVisible, MF_BYPOSITION,
+            MN_GETHMENU, PostMessageW, SendMessageW, WM_APP, WM_CONTEXTMENU, WS_EX_TOOLWINDOW,
         },
     };
 
@@ -699,5 +799,138 @@ pub mod windows {
     /// The windows of one process.
     pub fn of(pid: u32) -> Vec<OnScreen> {
         all().into_iter().filter(|w| w.owner == pid).collect()
+    }
+
+    /// A top-level window of `pid` with the window class `class`, shown or
+    /// not: the tray's own is never shown.
+    pub fn hidden_of_class(pid: u32, class: &str) -> Option<isize> {
+        struct Search {
+            pid: u32,
+            class: Vec<u16>,
+            found: Option<isize>,
+        }
+        unsafe extern "system" fn each(hwnd: HWND, search: LPARAM) -> i32 {
+            // SAFETY: `search` is the struct passed below, alive for the call.
+            let search = unsafe { &mut *(search as *mut Search) };
+            let mut owner = 0u32;
+            let mut class = [0u16; 64];
+            // SAFETY: a window handle the system hands to the callback.
+            let len = unsafe {
+                GetWindowThreadProcessId(hwnd, &mut owner);
+                GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32)
+            };
+            if owner == search.pid && class[..len.max(0) as usize] == search.class[..] {
+                search.found = Some(hwnd as isize);
+                return 0;
+            }
+            1
+        }
+        let mut search = Search { pid, class: class.encode_utf16().collect(), found: None };
+        // SAFETY: the callback only touches `search`, which outlives the call.
+        unsafe { EnumWindows(Some(each), &mut search as *mut Search as LPARAM) };
+        search.found
+    }
+
+    /// The class, the title and whether it is shown, of every top-level
+    /// window of `pid`: what a failure about that process prints, and how a
+    /// toast is found.
+    pub fn classes_of(pid: u32) -> Vec<(String, String, bool)> {
+        type Found = (u32, Vec<(String, String, bool)>);
+        unsafe extern "system" fn each(hwnd: HWND, found: LPARAM) -> i32 {
+            // SAFETY: `found` is the pair passed below, alive for the call.
+            let (pid, found) = unsafe { &mut *(found as *mut Found) };
+            let mut owner = 0u32;
+            let (mut class, mut title) = ([0u16; 64], [0u16; 128]);
+            // SAFETY: a window handle the system hands to the callback.
+            unsafe {
+                GetWindowThreadProcessId(hwnd, &mut owner);
+                if owner == *pid {
+                    let class_len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+                    let title_len = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32).max(0) as usize;
+                    found.push((
+                        String::from_utf16_lossy(&class[..class_len]),
+                        String::from_utf16_lossy(&title[..title_len]),
+                        IsWindowVisible(hwnd) != 0,
+                    ));
+                }
+            }
+            1
+        }
+        let mut found: Found = (pid, Vec::new());
+        // SAFETY: the callback only touches `found`, which outlives the call.
+        unsafe { EnumWindows(Some(each), &mut found as *mut Found as LPARAM) };
+        found.1
+    }
+
+    /// The items of the popup menu window `menu` — its text, and the middle
+    /// of its rectangle on the screen — separators left out.
+    pub fn menu_items(menu: isize) -> Vec<(String, (i32, i32))> {
+        // SAFETY: plain calls about a menu window of this session; the
+        // buffers outlive them.
+        unsafe {
+            let handle = SendMessageW(menu as HWND, MN_GETHMENU, 0, 0) as HMENU;
+            if handle.is_null() {
+                return Vec::new();
+            }
+            let count = GetMenuItemCount(handle).max(0) as u32;
+            (0..count)
+                .filter_map(|index| {
+                    let mut text = [0u16; 128];
+                    let len = GetMenuStringW(handle, index, text.as_mut_ptr(), text.len() as i32, MF_BYPOSITION);
+                    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                    if len <= 0 || GetMenuItemRect(std::ptr::null_mut(), handle, index, &mut rect) == 0 {
+                        return None;
+                    }
+                    let name = String::from_utf16_lossy(&text[..len as usize]);
+                    Some((name, ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)))
+                })
+                .collect()
+        }
+    }
+
+    /// Where the pointer is.
+    pub fn cursor() -> (i32, i32) {
+        let mut at = POINT { x: 0, y: 0 };
+        // SAFETY: a point to fill.
+        unsafe { GetCursorPos(&mut at) };
+        (at.x, at.y)
+    }
+
+    /// The process whose window has the keyboard.
+    pub fn foreground_owner() -> Option<u32> {
+        // SAFETY: plain calls; a null window owns nothing.
+        unsafe {
+            let window = GetForegroundWindow();
+            if window.is_null() {
+                return None;
+            }
+            let mut owner = 0u32;
+            GetWindowThreadProcessId(window, &mut owner);
+            Some(owner)
+        }
+    }
+
+    /// A point in the title bar of `window`: its middle, a little below the
+    /// top edge — where a click brings a window forward and does nothing else.
+    pub fn title_bar(window: isize) -> (i32, i32) {
+        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: a rectangle to fill for a window of this desktop.
+        unsafe { GetWindowRect(window as HWND, &mut rect) };
+        ((rect.left + rect.right) / 2, rect.top + 12)
+    }
+
+    /// Lets process `pid` bring a window of its own to the front.
+    pub fn allow_foreground(pid: u32) {
+        // SAFETY: a plain call.
+        let allowed = unsafe { AllowSetForegroundWindow(pid) };
+        assert_ne!(allowed, 0, "could not let {pid} come to the front: {}", std::io::Error::last_os_error());
+    }
+
+    /// What the shell sends the tray's window on a right click of its icon
+    /// (`NOTIFYICON_VERSION_4`: the event in the low word).
+    pub fn post_context_menu(window: isize) {
+        // SAFETY: a message to a window of another process; nothing points
+        // anywhere.
+        unsafe { PostMessageW(window as HWND, WM_APP + 1, 0, WM_CONTEXTMENU as LPARAM) };
     }
 }

@@ -258,3 +258,123 @@ pub fn terminate(pid: u32) -> io::Result<()> {
 }
 
 pub mod process;
+
+#[cfg(test)]
+mod tests {
+    //! What a detached start does inside a job like the ones Windows
+    //! Terminal and VS Code put what they start in: one that ends everything
+    //! in it when its last handle goes. The start happens in a child of the
+    //! test placed in such a job — the test itself would end with it.
+
+    use std::{
+        path::{Path, PathBuf},
+        time::{Duration, Instant},
+    };
+
+    use windows_sys::Win32::System::{
+        JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JobObjectExtendedLimitInformation, SetInformationJobObject,
+        },
+        Threading::GetCurrentProcess,
+    };
+
+    use super::*;
+
+    fn kill_on_close_job(breakaway: bool) -> Handle {
+        // SAFETY: an anonymous job, owned right after.
+        let job = Handle::checked(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) }).unwrap();
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | if breakaway { JOB_OBJECT_LIMIT_BREAKAWAY_OK } else { 0 };
+        // SAFETY: the job's limits, of the size given.
+        let set = unsafe {
+            SetInformationJobObject(
+                job.raw(),
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        assert_ne!(set, 0, "{}", io::Error::last_os_error());
+        job
+    }
+
+    /// `starter` below, run in `job`; the pid of the `ping` it started
+    /// detached.
+    fn detached_from(job: &Handle, report: &Path) -> u32 {
+        use std::os::windows::io::AsRawHandle;
+        let me = std::env::current_exe().unwrap();
+        let mut child = std::process::Command::new(me)
+            .args(["--ignored", "--exact", "windows::tests::starter"])
+            .arg(report)
+            .spawn()
+            .unwrap();
+        // SAFETY: the child's handle, open while `child` lives.
+        assert_ne!(unsafe { AssignProcessToJobObject(job.raw(), child.as_raw_handle()) }, 0);
+        assert!(child.wait().unwrap().success(), "the starter failed");
+        std::fs::read_to_string(report).unwrap().trim().parse().unwrap()
+    }
+
+    fn gone_within(pid: u32, within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        while Instant::now() < deadline {
+            if !process_alive(pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    fn report(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("molf-detached-{name}-{}.txt", std::process::id()))
+    }
+
+    #[test]
+    fn a_detached_start_leaves_a_job_that_lets_it() {
+        let job = kill_on_close_job(true);
+        let report = report("leaves");
+        let pid = detached_from(&job, &report);
+        drop(job);
+        assert!(!gone_within(pid, Duration::from_secs(1)), "the daemon ended with the starter's job");
+        let _ = terminate(pid);
+        let _ = std::fs::remove_file(report);
+    }
+
+    /// The fallback: started inside, said in the log, and gone with the job.
+    #[test]
+    fn a_job_that_forbids_leaving_takes_the_start_with_it() {
+        let job = kill_on_close_job(false);
+        let report = report("stays");
+        let pid = detached_from(&job, &report);
+        assert!(process_alive(pid), "started all the same");
+        drop(job);
+        assert!(gone_within(pid, Duration::from_secs(5)), "outlived a job it could not leave");
+        let _ = std::fs::remove_file(report);
+    }
+
+    /// The other half of the two above: waits to be put in the job, starts
+    /// `ping` detached and writes its pid where the last argument says.
+    #[test]
+    #[ignore = "run by the tests above, inside a job"]
+    fn starter() {
+        let report = std::env::args().next_back().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let mut inside = 0;
+            // SAFETY: this process's own pseudo handle; any job.
+            unsafe { IsProcessInJob(GetCurrentProcess(), std::ptr::null_mut(), &mut inside) };
+            if inside != 0 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "never put in a job");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let windows = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let ping = windows.join("System32").join("PING.EXE");
+        let pid = spawn_detached(&ping, &["-n".into(), "30".into(), "127.0.0.1".into()]).unwrap();
+        std::fs::write(report, pid.to_string()).unwrap();
+    }
+}

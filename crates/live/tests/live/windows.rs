@@ -22,6 +22,12 @@ fn smoke() {
     let daemons = app.daemons();
     assert_eq!(daemons.len(), 1, "daemons: {daemons:?}");
     assert!(app.dirs.socket().exists(), "the socket is in the test's runtime directory");
+    // Given one, molf's own ConPTY, chosen before the daemon's environment
+    // became the registry's (WIN8, WIN10).
+    if std::env::var_os("MOLF_CONPTY").is_some() {
+        let log = app.daemon_log();
+        assert!(log.contains("ConPTY: molf's own"), "not molf's ConPTY:\n{log}");
+    }
 
     // The protocol's screen and the window's own copy, read as Narrator
     // reads it, show the same line.
@@ -163,8 +169,9 @@ fn restore() {
 }
 
 /// The tray's process lives exactly as long as the daemon (TR2) and is a
-/// child of it; the icon is added while it lives; `"tray": false` ends it
-/// without a restart.
+/// child of it; the icon is added while it lives and again after Explorer
+/// restarts; its menu opens a window and stops the daemon (TR4);
+/// `"tray": false` ends it without a restart.
 #[test]
 fn tray() {
     let mut app = App::launch_with(Options { tray: true, ..Options::default() });
@@ -173,19 +180,77 @@ fn tray() {
     let tray = wait_until("the tray's process", SOON, || app.trays().first().copied());
     assert_eq!(procs::parent_of(tray), Some(daemons[0]), "the daemon started it");
     assert_eq!(app.windows_processes(), vec![app.pid()], "the tray is not a window process");
-    wait_until("the icon added", SOON, || app.daemon_log().contains("tray: icon added").then_some(()));
+    let added = |app: &App| app.daemon_log().matches("tray: icon added").count();
+    wait_until("the icon added", SOON, || (added(&app) == 1).then_some(()));
     assert!(live::win::windows::of(tray).is_empty(), "the tray shows no window of its own");
+
+    // A restarted Explorer makes a new taskbar; the icon comes back to it.
+    app.restart_explorer();
+    wait_until("the icon added again after Explorer", STARTUP, || (added(&app) == 2).then_some(()));
+
+    // The menu: what is, then what can be done; chosen with the mouse.
+    let at = |items: &[(String, (i32, i32))], name: &str| {
+        items.iter().find(|(text, _)| text == name).map(|(_, at)| *at).unwrap_or_else(|| panic!("no {name}"))
+    };
+    let items = app.tray_menu(tray);
+    let names: Vec<&str> = items.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(names, ["1 session", "Open window", "Stop daemon"], "the menu");
+    // With a window open, Open window is `molf` without a folder: the window
+    // there comes to the front (TR4, «Расхождение»), handed the right to by
+    // the `molf` the tray started.
+    app.click(at(&items, "Open window"));
+    wait_until("the tray's choice taken", SOON, || {
+        app.daemon_log().contains("tray: menu closed chosen=1").then_some(())
+    });
+    wait_until("the window in front", SOON, || {
+        (live::win::windows::foreground_owner() == Some(app.pid())).then_some(())
+    });
+    assert_eq!(app.layout().map(|l| l.windows().len()), Some(1), "raised, not opened");
 
     std::fs::write(app.dirs.daemon_file(), live::win::daemon_json(false)).unwrap();
     wait_until("the tray's process gone", SOON, || app.trays().is_empty().then_some(()));
     std::fs::write(app.dirs.daemon_file(), live::win::daemon_json(true)).unwrap();
-    wait_until("the tray's process back", SOON, || app.trays().first().copied());
+    let tray = wait_until("the tray's process back", SOON, || app.trays().first().copied());
 
-    let stop = app.run_molf(&["--stop"]);
-    assert!(stop.success(), "--stop: {:?}\n{}", stop.status, stop.stderr);
+    let items = app.tray_menu(tray);
+    app.click(at(&items, "Stop daemon"));
+    wait_until("the daemon stopped from the tray", SOON, || app.daemons().is_empty().then_some(()));
     wait_until("the tray to leave with the daemon", SOON, || app.trays().is_empty().then_some(()));
     let window = app.wait_window_exit(SOON);
     assert!(window.success(), "the window process leaves with {window:?}");
+}
+
+/// Tabs, a split and a tab torn off into a window and closed again, all
+/// from the keyboard with the Windows layer's keys (windowing.md, WIN16);
+/// `ctrl-v` pastes the clipboard into the terminal.
+#[test]
+fn layout_and_paste() {
+    use xa11y::Key::{Ctrl, Shift};
+    let app = App::launch();
+    // The session list is a group too; the terminals' are counted.
+    let groups = |l: &molf_layout::Workspace| {
+        l.windows()[0].groups().filter(|g| g.tabs().iter().any(|t| t.session().is_some())).count()
+    };
+
+    app.chord('t', &[Ctrl, Shift]);
+    app.wait_layout("a second tab", |l| l.windows()[0].terminals() == 2);
+    app.chord('d', &[Ctrl, Shift]);
+    app.wait_layout("a split beside it", |l| groups(l) == 2 && l.windows()[0].terminals() == 3);
+    app.chord('n', &[Ctrl, Shift]);
+    app.wait_layout("the tab torn off into a window", |l| l.windows().len() == 2);
+    wait_until("two windows on the desktop", SOON, || (app.windows_on_screen().len() == 2).then_some(()));
+    app.chord('w', &[Ctrl, Shift]);
+    app.wait_layout("the torn-off window closed with its tab", |l| l.windows().len() == 1);
+
+    let line = format!("p-{}", nonce());
+    let copied = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-Command", &format!("Set-Clipboard -Value 'echo {line}'")])
+        .status()
+        .expect("powershell runs");
+    assert!(copied.success());
+    app.chord('v', &[Ctrl]);
+    app.keys("");
+    app.wait_output(&line, SOON);
 }
 
 fn identities(sessions: &[SessionInfo]) -> Vec<(SessionId, u32, String)> {
@@ -251,6 +316,44 @@ fn agent() {
     wait_until("the agent gone with its process", SOON, || {
         app.observer().session(session).filter(|s| s.agent.is_none())
     });
+}
+
+/// A turn in a tab nobody looks at is news (S11): a toast with the
+/// session's name, shown by the shell through GPUI's notifications and the
+/// app identity molf registers (WIN17).
+#[test]
+fn an_agent_waiting_out_of_sight_is_a_toast() {
+    use xa11y::Key::{Ctrl, Shift};
+    let fake_bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join("fake-bin");
+    let app = App::launch();
+    let gates = app.root().join("gates");
+    std::fs::create_dir_all(&gates).unwrap();
+    let session = app.front_session();
+    // Another tab in front: the agent's is out of sight.
+    app.chord('t', &[Ctrl, Shift]);
+    app.wait_layout("a second tab in front", |l| {
+        l.front_session().is_some_and(|front| front.id != session.0) && l.windows()[0].terminals() == 2
+    });
+    app.type_line(
+        session,
+        &format!("set \"PATH=%PATH%;{}\" & set \"FAKE_AGENT_GATE={}\" & claude", fake_bin.display(), gates.display()),
+    );
+    wait_until("the agent at work", SOON, || with_agent(&app, session).filter(|s| s.name == "fix the tests"));
+    // A name of this run's own: the shell keeps other runs' toasts.
+    let name = format!("toast-{}", nonce());
+    app.observer().call(molf_proto::Call::Rename { session, name: Some(name.clone()) });
+    wait_until("the session renamed", SOON, || app.observer().session(session).filter(|s| s.name == name));
+    open(&gates, 1);
+    wait_until("the agent waiting", SOON, || {
+        with_agent(&app, session).filter(|s| state(s) == Some(molf_proto::AgentState::Waiting))
+    });
+    wait_until("a toast with the session's name", SOON, || (app.toasts_saying(&name) == 1).then_some(()));
+    // The agent ends: its note is taken back, not left to time out.
+    open(&gates, 2);
+    open(&gates, 3);
+    open(&gates, 4);
+    app.wait_output("bye", SOON);
+    wait_until("the toast taken back with the agent's end", SOON, || (app.toasts_saying(&name) == 0).then_some(()));
 }
 
 fn with_agent(app: &App, session: SessionId) -> Option<SessionInfo> {

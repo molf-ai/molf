@@ -128,6 +128,8 @@ pub mod role {
     pub const LIST_ITEM: &str = "list_item";
     /// `Role::Label`: AT-SPI's label, xa11y's static text.
     pub const LABEL: &str = "static_text";
+    /// An item of a native menu: the Windows tray's.
+    pub const MENU_ITEM: &str = "menu_item";
 }
 
 /// `button[name='Split right']`: a role and the label `control(role, label)`

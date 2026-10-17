@@ -218,7 +218,9 @@ fn in_tree(command: &str) -> String {
 /// (bridge.ps1) and prints its output as it comes; `env` is extra
 /// `set NAME=value` lines. Returns the exit code.
 fn desk(ssh: &Ssh, command: &str, env: Option<&[(&str, &str)]>) -> Result<i32, String> {
-    let id = format!("{}-{}", std::process::id(), Instant::now().elapsed().as_nanos() % 100_000);
+    // A count, not a clock: two jobs of one run must never share a folder.
+    static JOBS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let id = format!("{}-{}", std::process::id(), JOBS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let job = format!("C:\\stand\\jobs\\{id}");
     let mut script = String::from("@echo off\r\ncall C:\\stand\\env.cmd\r\ncd /d C:\\molf\r\n");
     for (name, value) in env.unwrap_or_default() {

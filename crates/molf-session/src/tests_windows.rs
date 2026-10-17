@@ -339,18 +339,18 @@ const REPORT: &str = "MOLF_TEST_DETACHED_REPORT";
 #[test]
 #[ignore = "run by what_git_bash_runs_is_the_foreground, in a process without a console"]
 fn git_bash_foreground_detached() {
-    let outcome = std::panic::catch_unwind(git_bash_foreground);
-    if let Err(panic) = outcome {
-        let said = panic
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| panic.downcast_ref::<&str>().map(|text| text.to_string()))
-            .unwrap_or_default();
-        if let Some(report) = std::env::var_os(REPORT) {
-            let _ = std::fs::write(report, said);
+    // Every panic, on whatever thread and with whatever payload, is told:
+    // a failure once came back with an empty report.
+    let report = std::env::var_os(REPORT);
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(report) = &report {
+            use std::io::Write as _;
+            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(report) {
+                let _ = writeln!(file, "{info}");
+            }
         }
-        std::panic::resume_unwind(panic);
-    }
+    }));
+    git_bash_foreground();
 }
 
 fn git_bash_foreground() {

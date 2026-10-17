@@ -316,6 +316,9 @@ impl Shell {
             let current = link.core.current(attempt);
             let effects = link.core.apply(common::Event::Synced(attempt, synced, std::time::SystemTime::now()));
             if current && let Some(state) = state {
+                // Ahead of whatever the snapshot sets off: a session spawned
+                // or attached from here answers in this window's theme (T11).
+                shell.send_theme(host, cx);
                 shell.on_snapshot(host, state, cx);
             }
             shell.carry_out(host, effects, cx);

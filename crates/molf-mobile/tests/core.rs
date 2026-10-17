@@ -242,8 +242,6 @@ fn a_link_pairs_and_the_list_follows_the_daemon_live() {
             cols: 80,
             rows: 24,
             name: Some("from the desk".into()),
-            colors: None,
-            palette: None,
         }),
         WAIT,
     ) {
@@ -375,8 +373,6 @@ fn the_list_comes_back_by_itself_after_the_daemon_restarts() {
             cols: 80,
             rows: 24,
             name: Some("after".into()),
-            colors: None,
-            palette: None,
         }),
         WAIT,
     );
@@ -393,8 +389,6 @@ fn spawn(desk: &Client, folder: &Path, name: &str) -> SessionInfo {
             cols: 80,
             rows: 24,
             name: Some(name.into()),
-            colors: None,
-            palette: None,
         }),
         WAIT,
     ) {
@@ -1306,4 +1300,31 @@ fn a_phone_pairs_with_a_daemon_on_another_machine() {
         "{}",
         screen_text(&core, &host, id)
     );
+}
+
+/// The phone paints a screen in its own theme, Ayu Dark, whatever the desk
+/// told the daemon of its own (T11, D283): the red of the program is the
+/// phone's red, the background the phone's.
+#[test]
+fn the_phone_paints_a_screen_in_its_own_theme() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let light = molf_proto::Theme { fg: 0x101010, bg: 0xfafafa, ansi: [0x777777; 16] };
+    let _ = desk.call_blocking(Call::SetTheme(light), WAIT);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 40, 12);
+    core.text(host.clone(), session.id.0, r"printf '\033[31mre''d\033[0m\n'".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    let red = || {
+        let screen = core.screen(host.clone(), session.id.0)?;
+        let span = screen.rows.iter().flat_map(|r| r.spans.iter()).find(|s| s.text.starts_with("red"))?.clone();
+        Some((span.fg, screen.fg, screen.bg))
+    };
+    assert!(until(|| red().is_some()), "{}", screen_text(&core, &host, session.id.0));
+    assert_eq!(red(), Some((Some(0xef7177), 0xd5d2c8, 0x0b0e14)));
 }

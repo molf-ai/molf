@@ -146,3 +146,80 @@ fn a_copy_goes_to_the_window_that_typed_last() {
     let titled = |u: &Update| matches!(u, Update::Meta(m) if m.title.as_deref() == Some("done")).then_some(());
     assert_eq!(afar.wait_for(|u| copied(u).map(Err).or_else(|| titled(u).map(Ok))), Some(Ok(())));
 }
+
+const DARK: Theme = Theme { fg: 0xe0e0e0, bg: 0x102030, ansi: [0x111111; 16] };
+const LIGHT: Theme = Theme { fg: 0x202020, bg: 0xf0f1f2, ansi: [0xeeeeee; 16] };
+
+/// What a program asking its background (OSC 11) hears, made visible: the
+/// answer is read back and printed with its escapes spelled out.
+const ASK_BACKGROUND: &str = r#"stty -echo -icanon min 0 time 10; printf '\033]11;?\007'; r=$(dd bs=64 count=1 2>/dev/null); stty sane; printf '%s\n' "$r" | cat -v"#;
+
+/// The bug this answers (D283): one session on two desktops with two themes
+/// was painted in whichever theme was sent last, on both. The daemon sends
+/// colours by name, and each window paints them in its own theme (T11).
+#[test]
+fn two_windows_in_two_themes_get_one_session_in_colours_by_name() {
+    let daemon = start();
+    let here = connect(&daemon);
+    here.ok(Call::RegisterGui);
+    here.ok(Call::SetTheme(DARK));
+    let afar = connect_afar(&daemon);
+    afar.ok(Call::SetTheme(LIGHT));
+    let session = here.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let (mut near, mut far) = (attach(&here, session.id, 80, 24), attach(&afar, session.id, 80, 24));
+    here.type_line(&session, r"printf '\033[31mre''d\033[0m\n'");
+    assert!(here.wait_for_text(session.id, &mut near, "red"));
+    assert!(afar.wait_for_text(session.id, &mut far, "red"));
+    let red = |replica: &ScreenReplica| {
+        let rows = replica.screen.rows.iter().flat_map(|row| row.iter());
+        rows.filter(|span| span.text.starts_with("red")).map(|span| span.fg).next()
+    };
+    assert_eq!(red(&near), Some(Some(Colour::Ansi(1))));
+    assert_eq!(red(&far), Some(Some(Colour::Ansi(1))));
+    assert_eq!((near.screen.fg, near.screen.bg), (None, None), "the defaults are each window's own");
+}
+
+/// A program asks once and gets one answer: the theme of whoever typed in
+/// the session last, as the size follows them (MB3).
+#[test]
+fn a_program_asking_its_colours_hears_the_theme_of_who_typed_last() {
+    let daemon = start();
+    let here = connect(&daemon);
+    here.ok(Call::RegisterGui);
+    here.ok(Call::SetTheme(DARK));
+    let afar = connect_afar(&daemon);
+    afar.ok(Call::SetTheme(LIGHT));
+    let session = here.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let mut near = attach(&here, session.id, 80, 24);
+    let mut far = attach(&afar, session.id, 80, 24);
+
+    here.type_line(&session, ASK_BACKGROUND);
+    assert!(here.wait_for_text(session.id, &mut near, "rgb:1010/2020/3030"), "{}", text_of(&near));
+    afar.type_line(&session, ASK_BACKGROUND);
+    assert!(afar.wait_for_text(session.id, &mut far, "rgb:f0f0/f1f1/f2f2"), "{}", text_of(&far));
+
+    // A theme changed by the one answering answers at once; by another, not.
+    here.ok(Call::SetTheme(Theme { bg: 0x405060, ..DARK }));
+    afar.ok(Call::SetTheme(Theme { bg: 0xa0b0c0, ..LIGHT }));
+    afar.type_line(&session, ASK_BACKGROUND);
+    assert!(afar.wait_for_text(session.id, &mut far, "rgb:a0a0/b0b0/c0c0"), "{}", text_of(&far));
+    here.type_line(&session, ASK_BACKGROUND);
+    assert!(here.wait_for_text(session.id, &mut near, "rgb:4040/5050/6060"), "{}", text_of(&near));
+}
+
+/// A session nobody answered for — one a new daemon restored (DM13), or
+/// started by a client without a theme — takes the theme of whoever looks
+/// at it first; a client without one typing there changes nothing.
+#[test]
+fn a_session_without_a_theme_takes_the_first_watchers() {
+    let daemon = start();
+    let here = connect(&daemon);
+    here.ok(Call::RegisterGui);
+    let session = here.spawn_program(std::path::Path::new("/tmp"), Some("/bin/sh"), &[]);
+    let mut near = attach(&here, session.id, 80, 24);
+    let afar = connect_afar(&daemon);
+    afar.ok(Call::SetTheme(LIGHT));
+    let _far = attach(&afar, session.id, 80, 24);
+    here.type_line(&session, ASK_BACKGROUND);
+    assert!(here.wait_for_text(session.id, &mut near, "rgb:f0f0/f1f1/f2f2"), "{}", text_of(&near));
+}

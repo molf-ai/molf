@@ -23,8 +23,10 @@ use serde::{
 
 use crate::session::SessionId;
 
+mod colour;
 mod span;
 
+pub use colour::{Colour, Theme};
 pub use span::{Cells, Span, attrs};
 
 /// One row of the screen. Shared: a row that did not change between two
@@ -159,8 +161,10 @@ pub struct Screen {
     /// shorter than the grid whenever the right edge is blank.
     pub cols: u16,
     pub cursor: Cursor,
-    pub fg: u32,
-    pub bg: u32,
+    /// The program's own default colours (OSC 10/11), `0xRRGGBB`; `None`
+    /// while they are the theme's of whoever draws the screen (T11).
+    pub fg: Option<u32>,
+    pub bg: Option<u32>,
     pub scrollback: crate::Scrollbar,
     pub history_revision: u64,
     /// The program has a mouse mode on, and the wheel and clicks are its
@@ -280,10 +284,10 @@ pub struct ScreenDelta {
     /// Absent means the cursor did not change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
+    /// `Screen::fg` and `Screen::bg`, when either changed. Absent means
+    /// they did not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fg: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bg: Option<u32>,
+    pub colours: Option<(Option<u32>, Option<u32>)>,
     /// Where the viewport sits now. Sent only when it moved, which on a
     /// session nobody is scrolling is never.
     #[serde(default, skip_serializing_if = "Option::is_none")]

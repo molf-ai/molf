@@ -11,8 +11,8 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 
 use crate::{
-    Cells, DATA_ACTIVE_SCREEN, Result_, Rgb, SUCCESS, Scroll, Span, Style, Term, Terminal, apply_style, ghostty_free,
-    ghostty_terminal_get, push_cell,
+    Cells, Colour, DATA_ACTIVE_SCREEN, DATA_COLOR_PALETTE_DEFAULT, Result_, Rgb, SUCCESS, Scroll, Span, Style,
+    StyleColor, Term, Terminal, apply_style, ghostty_free, ghostty_terminal_get, push_cell,
 };
 
 /// A cell by absolute row and column.
@@ -102,8 +102,13 @@ const CELL_CONTENT_BG_COLOR_RGB: c_int = 3;
 const STYLE_COLOR_PALETTE: c_int = 1;
 const STYLE_COLOR_RGB: c_int = 2;
 
-// GhosttyTerminalData: the palette as it stands, overrides included.
+// GhosttyTerminalData: each colour as it stands, a program's override
+// included, and the default under it.
+const DATA_COLOR_FOREGROUND: c_int = 18;
+const DATA_COLOR_BACKGROUND: c_int = 19;
 const DATA_COLOR_PALETTE: c_int = 21;
+const DATA_COLOR_FOREGROUND_DEFAULT: c_int = 22;
+const DATA_COLOR_BACKGROUND_DEFAULT: c_int = 23;
 
 // GhosttyCellWide
 const CELL_WIDE_WIDE: c_int = 1;
@@ -560,13 +565,11 @@ impl Term {
     /// The render state only ever holds the viewport, and a second one would
     /// take the dirty flags the first one needs (render.zig: "we're the only
     /// consumer of dirty state"). So these rows are read through grid
-    /// references, and the palette is resolved here, which the render state
-    /// does on its own for the viewport. `fg` and `bg` are the frame's: what
-    /// inverse stands on is the render state's idea of "default", which is
-    /// not always something the terminal would report.
-    pub fn rows_at(&self, first: u64, count: usize, fg: Rgb, bg: Rgb) -> Vec<Vec<Span>> {
+    /// references, and their colours by the same rule as the viewport's
+    /// (`Colours`).
+    pub fn rows_at(&self, first: u64, count: usize) -> Vec<Vec<Span>> {
         let (cols, _) = self.size();
-        let colours = Colours::of(self.raw, fg, bg);
+        let colours = Colours::of(self.raw);
         let mut graphemes = vec![0u32; 16];
         let mut uri = vec![0u8; 256];
         let mut out = Vec::with_capacity(count);
@@ -613,33 +616,14 @@ impl Term {
                     text.push(' ');
                 }
 
-                // A cell with no text may still be painted: an erase under a
-                // background colour leaves the colour in the cell itself.
-                let mut bg = match tag {
-                    CELL_CONTENT_BG_COLOR_PALETTE => {
-                        let mut index = 0u8;
-                        unsafe {
-                            ghostty_cell_get(cell, CELL_DATA_COLOR_PALETTE, &mut index as *mut u8 as *mut c_void)
-                        };
-                        Some(colours.palette[index as usize])
-                    }
-                    CELL_CONTENT_BG_COLOR_RGB => {
-                        let mut rgb = Rgb::default();
-                        unsafe { ghostty_cell_get(cell, CELL_DATA_COLOR_RGB, &mut rgb as *mut Rgb as *mut c_void) };
-                        Some(rgb)
-                    }
-                    _ => None,
+                let mut style = Style { size: std::mem::size_of::<Style>(), ..Style::default() };
+                let styled = styled && unsafe { ghostty_grid_ref_style(&grid_ref, &mut style) } == SUCCESS;
+                let style = styled.then_some(&style);
+                let (fg, bg) = colours.cell(cell, tag, style);
+                let (attrs, fg, bg) = match style {
+                    Some(style) => apply_style(style, fg, bg),
+                    None => (0, fg, bg),
                 };
-                let mut fg = None;
-                let mut attrs = 0u8;
-                if styled {
-                    let mut style = Style { size: std::mem::size_of::<Style>(), ..Style::default() };
-                    if unsafe { ghostty_grid_ref_style(&grid_ref, &mut style) } == SUCCESS {
-                        fg = colours.resolve(style.fg_color.tag, style.fg_color.value);
-                        bg = colours.resolve(style.bg_color.tag, style.bg_color.value).or(bg);
-                        (attrs, fg, bg) = apply_style(&style, fg, bg, colours.fg, colours.bg);
-                    }
-                }
 
                 let mut link = None;
                 if linked {
@@ -758,31 +742,108 @@ fn wraps(grid_ref: &GridRef) -> bool {
     }
 }
 
-/// The colours a style's palette indices and defaults stand for, read once
-/// per call rather than once per cell.
-struct Colours {
-    fg: Rgb,
-    bg: Rgb,
+/// What the engine's colours mean at one moment, read once per frame rather
+/// than once per cell (T11). A cell is sent as the program asked for it —
+/// "ANSI colour 3", "the default" — and every client turns that into RGB
+/// with its own theme. Resolved here instead, with the one palette the
+/// engine holds, two desktops watching a session repainted each other's
+/// tabs, the last to send its theme winning (D283).
+#[derive(Clone)]
+pub(crate) struct Colours {
     palette: [Rgb; 256],
+    /// Bit `i`: ANSI colour `i` is still the theme's, not one the program
+    /// redefined with OSC 4. Told apart by value: a program that sets a
+    /// colour to exactly what the theme has is not told from one that left
+    /// it alone, and nothing shows the difference.
+    themed: u16,
+    /// The program's own text and background (OSC 10/11), told apart the
+    /// same way; `None` while they are the watcher's.
+    pub(crate) fg: Option<Rgb>,
+    pub(crate) bg: Option<Rgb>,
+}
+
+impl Default for Colours {
+    fn default() -> Self {
+        Self { palette: [Rgb::default(); 256], themed: u16::MAX, fg: None, bg: None }
+    }
 }
 
 impl Colours {
-    fn of(raw: Terminal, fg: Rgb, bg: Rgb) -> Self {
-        let mut colours = Self { fg, bg, palette: [Rgb::default(); 256] };
-        unsafe { ghostty_terminal_get(raw, DATA_COLOR_PALETTE, colours.palette.as_mut_ptr() as *mut c_void) };
-        colours
+    pub(crate) fn of(raw: Terminal) -> Self {
+        let palette = |data: c_int| {
+            let mut palette = [Rgb::default(); 256];
+            unsafe { ghostty_terminal_get(raw, data, palette.as_mut_ptr() as *mut c_void) };
+            palette
+        };
+        let (current, default) = (palette(DATA_COLOR_PALETTE), palette(DATA_COLOR_PALETTE_DEFAULT));
+        let themed = (0..16).filter(|&i| current[i] == default[i]).fold(0u16, |bits, i| bits | 1 << i);
+        // Either may have no value: a session no window has spoken to yet
+        // has no default at all.
+        let colour = |data: c_int| {
+            let mut rgb = Rgb::default();
+            let rc = unsafe { ghostty_terminal_get(raw, data, &mut rgb as *mut Rgb as *mut c_void) };
+            (rc == SUCCESS).then_some(rgb)
+        };
+        let own = |effective: c_int, default: c_int| colour(effective).filter(|&rgb| colour(default) != Some(rgb));
+        Self {
+            palette: current,
+            themed,
+            fg: own(DATA_COLOR_FOREGROUND, DATA_COLOR_FOREGROUND_DEFAULT),
+            bg: own(DATA_COLOR_BACKGROUND, DATA_COLOR_BACKGROUND_DEFAULT),
+        }
+    }
+
+    /// Palette entry `index`: by number while it is the theme's to say, as
+    /// it stands otherwise. The cube and the grey ramp are no theme's (T12).
+    fn entry(&self, index: u8) -> Colour {
+        if index < 16 && self.themed & (1 << index) != 0 {
+            Colour::Ansi(index)
+        } else {
+            Colour::Rgb(self.palette[index as usize])
+        }
     }
 
     /// A style colour, whose value is a union: a palette index or an RGB
     /// triple, both from its first byte on.
-    fn resolve(&self, tag: c_int, value: u64) -> Option<Rgb> {
-        let bytes = value.to_ne_bytes();
-        match tag {
-            STYLE_COLOR_PALETTE => Some(self.palette[bytes[0] as usize]),
-            STYLE_COLOR_RGB => Some(Rgb { r: bytes[0], g: bytes[1], b: bytes[2] }),
+    fn style(&self, colour: &StyleColor) -> Option<Colour> {
+        let bytes = colour.value.to_ne_bytes();
+        match colour.tag {
+            STYLE_COLOR_PALETTE => Some(self.entry(bytes[0])),
+            STYLE_COLOR_RGB => Some(Colour::Rgb(Rgb { r: bytes[0], g: bytes[1], b: bytes[2] })),
             _ => None,
         }
     }
+
+    /// A cell's text and background before inverse: what its style says,
+    /// over the colour an erase left in the cell itself — a cell with no
+    /// text may still be painted. `tag` is the cell's [`content_tag`], which
+    /// the history's walk has in hand already.
+    pub(crate) fn cell(&self, cell: u64, tag: c_int, style: Option<&Style>) -> (Option<Colour>, Option<Colour>) {
+        let erased = match tag {
+            CELL_CONTENT_BG_COLOR_PALETTE => {
+                let mut index = 0u8;
+                unsafe { ghostty_cell_get(cell, CELL_DATA_COLOR_PALETTE, &mut index as *mut u8 as *mut c_void) };
+                Some(self.entry(index))
+            }
+            CELL_CONTENT_BG_COLOR_RGB => {
+                let mut rgb = Rgb::default();
+                unsafe { ghostty_cell_get(cell, CELL_DATA_COLOR_RGB, &mut rgb as *mut Rgb as *mut c_void) };
+                Some(Colour::Rgb(rgb))
+            }
+            _ => None,
+        };
+        match style {
+            Some(style) => (self.style(&style.fg_color), self.style(&style.bg_color).or(erased)),
+            None => (None, erased),
+        }
+    }
+}
+
+/// What a cell holds: text, or only a colour an erase left (`GhosttyCellContentTag`).
+pub(crate) fn content_tag(cell: u64) -> c_int {
+    let mut tag: c_int = 0;
+    unsafe { ghostty_cell_get(cell, CELL_DATA_CONTENT_TAG, &mut tag as *mut c_int as *mut c_void) };
+    tag
 }
 
 /// An empty cell is a space: columns must keep their distance in the text,
@@ -868,6 +929,17 @@ pub(crate) mod layout {
             ("GhosttyCellData", "WIDE", CELL_DATA_WIDE),
             ("GhosttyCellData", "HAS_HYPERLINK", CELL_DATA_HAS_HYPERLINK),
             ("GhosttyCellContentTag", "CODEPOINT_GRAPHEME", CELL_CONTENT_CODEPOINT_GRAPHEME),
+            ("GhosttyCellContentTag", "BG_COLOR_PALETTE", CELL_CONTENT_BG_COLOR_PALETTE),
+            ("GhosttyCellContentTag", "BG_COLOR_RGB", CELL_CONTENT_BG_COLOR_RGB),
+            ("GhosttyCellData", "COLOR_PALETTE", CELL_DATA_COLOR_PALETTE),
+            ("GhosttyCellData", "COLOR_RGB", CELL_DATA_COLOR_RGB),
+            ("GhosttyStyleColorTag", "PALETTE", STYLE_COLOR_PALETTE),
+            ("GhosttyStyleColorTag", "RGB", STYLE_COLOR_RGB),
+            ("GhosttyTerminalData", "COLOR_FOREGROUND", DATA_COLOR_FOREGROUND),
+            ("GhosttyTerminalData", "COLOR_BACKGROUND", DATA_COLOR_BACKGROUND),
+            ("GhosttyTerminalData", "COLOR_PALETTE", DATA_COLOR_PALETTE),
+            ("GhosttyTerminalData", "COLOR_FOREGROUND_DEFAULT", DATA_COLOR_FOREGROUND_DEFAULT),
+            ("GhosttyTerminalData", "COLOR_BACKGROUND_DEFAULT", DATA_COLOR_BACKGROUND_DEFAULT),
             ("GhosttyCellWide", "WIDE", CELL_WIDE_WIDE),
             ("GhosttyCellWide", "SPACER_TAIL", CELL_WIDE_SPACER_TAIL),
             ("GhosttyCellWide", "SPACER_HEAD", CELL_WIDE_SPACER_HEAD),

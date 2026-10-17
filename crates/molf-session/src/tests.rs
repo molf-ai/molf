@@ -694,21 +694,23 @@ mod history {
         assert_eq!(text, Some(format!("before\n{long}\nafter")), "and the line is still one line");
     }
 
+    /// The theme on the engine is what the program is told of (OSC 4); the
+    /// screen keeps the colour's number for each watcher to paint (T11).
     #[test]
-    fn the_theme_reaches_the_ansi_colours() {
+    fn the_theme_answers_the_program_and_leaves_the_screen_alone() {
         let mut palette = [Rgb::default(); 16];
         palette[2] = Rgb { r: 1, g: 2, b: 3 };
-        let mut launch = launch("printf '\\033[32mgreen\\033[0m'");
+        let mut launch = launch("printf '\\033[32mgreen\\033[0m'; exec sleep 5");
         launch.palette = Some(palette);
         let mut probe = Probe::spawn(launch);
-        probe.wait_exit();
+        probe.wait_text("green");
         let colour = |session: &Session| {
             session.frame().rows[0].iter().find(|span| span.text.starts_with("green")).and_then(|span| span.fg)
         };
-        assert_eq!(colour(&probe.session), Some(palette[2]));
+        assert_eq!(colour(&probe.session), Some(Colour::Ansi(2)));
         palette[2] = Rgb { r: 9, g: 8, b: 7 };
         probe.session.set_palette(palette);
-        assert_eq!(colour(&probe.session), Some(palette[2]), "what is already printed follows the theme");
+        assert_eq!(colour(&probe.session), Some(Colour::Ansi(2)), "another theme is another watcher's business");
     }
 }
 
@@ -749,19 +751,15 @@ fn another_program_cannot_keep_a_terminal_slave_open() {
 mod colours {
     use super::*;
 
-    /// A session started before a window has spoken has no theme colours,
-    /// and gets them from the window afterwards (T11): the next frame must
-    /// carry them, not the engine's defaults from the start.
+    /// The colours the engine is told are what a program asking is
+    /// answered with; the frame carries none of them (T11).
     #[test]
-    fn colours_set_after_the_first_frame_reach_the_next_one() {
+    fn colours_set_on_the_engine_are_not_the_frames() {
         let mut probe = Probe::start("echo ready; exec sleep 5");
         probe.wait_text("ready");
-        let before = probe.session.frame();
-        let (fg, bg) = (Rgb { r: 1, g: 2, b: 3 }, Rgb { r: 250, g: 251, b: 252 });
-        probe.session.set_colors(fg, bg);
-        let after = probe.session.frame();
-        assert_ne!((before.fg, before.bg), (fg, bg));
-        assert_eq!((after.fg, after.bg), (fg, bg));
+        probe.session.set_colors(Rgb { r: 1, g: 2, b: 3 }, Rgb { r: 250, g: 251, b: 252 });
+        let frame = probe.session.frame();
+        assert_eq!((frame.fg, frame.bg), (None, None));
     }
 }
 

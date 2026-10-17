@@ -7,6 +7,7 @@ use std::{path::PathBuf, sync::Arc};
 use futures::StreamExt as _;
 use gpui_kit::{App, Context};
 use molf_layout::{Place, WindowId};
+use molf_proto::Call;
 use molf_settings::{ApplyError, Edit, GuiSettings, Problem, Store, gui::Mode};
 
 use crate::{
@@ -136,18 +137,28 @@ impl Shell {
     }
 
     /// The theme for the mode the desktop is in now, and its colours into
-    /// every terminal (T11): the palette belongs to whoever is watching.
+    /// every terminal (T11): each screen is painted here, in this window's
+    /// theme, whatever another window watching it shows.
     pub fn apply_appearance(&mut self, cx: &mut Context<Self>) {
         let appearance = cx.window_appearance();
         crate::gui::themes::apply(&self.settings().appearance, appearance, cx);
         let look = self.look(cx);
         for (view, _) in self.views.values() {
-            view.update(cx, |view, cx| {
-                view.set_look(look.clone(), cx);
-                view.send_colors(cx);
-            });
+            view.update(cx, |view, cx| view.set_look(look.clone(), cx));
+        }
+        let hosts: Vec<_> = self.links.keys().copied().filter(|&host| self.connected_to(host)).collect();
+        for host in hosts {
+            self.send_theme(host, cx);
         }
         cx.refresh_windows();
+    }
+
+    /// This window's theme to a daemon (T11): what a program in a session
+    /// typed into from here is told its colours are when it asks. Nothing
+    /// there is drawn with it.
+    pub(in crate::gui) fn send_theme(&mut self, host: HostId, cx: &App) {
+        let theme = self.look(cx).colors.theme();
+        self.request(host, Call::SetTheme(theme), |_, _, _| {});
     }
 
     /// Choosing a theme is an edit of `settings.json` like any other (C12):

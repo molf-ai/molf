@@ -19,7 +19,7 @@ use std::{
 use molf_platform::wake::{self, Ready, WakeReader};
 use molf_proto::{
     CallError, CallResult, ClientMessage, Framed, ProtocolError, Recv, RefusedReason, Role, ScreenDelta, ServerHello,
-    ServerMessage, SessionId, Transport, Update,
+    ServerMessage, SessionId, Theme, Transport, Update,
 };
 
 use crate::{entry::Entry, hub::Hub, net::Peer, registry::Outbox, tracker::ScreenTracker};
@@ -85,6 +85,9 @@ struct Connection {
     peer: Option<Peer>,
     /// A guest's time to send `Pair`.
     guest_deadline: Option<Instant>,
+    /// This client's theme (T11), once it has said: what a program in a
+    /// session it types into is told its colours are.
+    theme: Option<Theme>,
 }
 
 /// How a connection ended, and as whom: a guest that paired ends as a
@@ -140,6 +143,7 @@ fn serve_opened<S: Transport>(
         attachments: HashMap::new(),
         peer,
         guest_deadline: matches!(peer, Some(Peer::Guest(_))).then(|| Instant::now() + hub.timing.guest_wait),
+        theme: None,
     };
     let ended = handshake(stream).and_then(|framed| {
         shaken();

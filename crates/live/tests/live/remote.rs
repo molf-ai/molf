@@ -42,8 +42,6 @@ fn remote() {
         cols: 80,
         rows: 24,
         name: None,
-        colors: None,
-        palette: None,
     };
     let Some(CallResult::Spawned { session }) = there.call(Call::Spawn(spawn)) else { panic!("no session over there") };
 

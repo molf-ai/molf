@@ -29,7 +29,7 @@ mod pty;
 mod pwd;
 
 pub use ghostty_vt::{
-    Cells, Clipboard, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll, Scrollbar,
+    Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll, Scrollbar,
     SearchMatch, Span, attrs,
 };
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
@@ -105,9 +105,10 @@ pub struct Launch {
     pub cols: u16,
     pub rows: u16,
     pub scrollback: usize,
-    /// Default foreground and background, from the theme.
+    /// Default foreground and background the program is told of, from a
+    /// watcher's theme (T11).
     pub colors: Option<(Rgb, Rgb)>,
-    /// The sixteen ANSI colours, from the theme (T12).
+    /// The sixteen ANSI colours, likewise (T12).
     pub palette: Option<[Rgb; 16]>,
     /// Whether Option is Alt on macOS (T4); read by no other system.
     pub option_as_alt: OptionAsAlt,
@@ -490,14 +491,13 @@ impl Session {
             let term = self.shared.term.lock().unwrap();
             renderer.update(&term);
             let scrollbar = term.scrollbar();
-            let (fg, bg) = renderer.colours();
             let n = u64::from(overscan);
             let first = scrollbar.offset.saturating_sub(n);
-            let above = term.rows_at(first, (scrollbar.offset - first) as usize, fg, bg);
+            let above = term.rows_at(first, (scrollbar.offset - first) as usize);
             let below = if overscan == 0 {
                 Vec::new()
             } else {
-                term.rows_at(scrollbar.offset + scrollbar.len, overscan as usize, fg, bg)
+                term.rows_at(scrollbar.offset + scrollbar.len, overscan as usize)
             };
             (scrollbar, term.history_revision(), above, below)
         };
@@ -613,12 +613,13 @@ impl Session {
         self.shared.term.lock().unwrap().scrollbar()
     }
 
-    /// The theme changed under a running program.
+    /// The colours the program is told it has when it asks (T11): one
+    /// watcher's, while each draws the screen in its own.
     pub fn set_colors(&self, fg: Rgb, bg: Rgb) {
         self.shared.term.lock().unwrap().set_default_colors(fg, bg);
     }
 
-    /// The sixteen ANSI colours of the theme (T12).
+    /// The sixteen ANSI colours the program is told of when it asks (T12).
     pub fn set_palette(&self, palette: [Rgb; 16]) {
         self.shared.term.lock().unwrap().set_palette(palette);
     }

@@ -14,6 +14,14 @@ pub struct TerminalColors {
     pub palette: [u32; 16],
 }
 
+impl TerminalColors {
+    /// What screens are painted with here, and what a daemon is told of
+    /// this window's theme (T11).
+    pub fn theme(&self) -> molf_proto::Theme {
+        molf_proto::Theme { fg: self.foreground, bg: self.background, ansi: self.palette }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TerminalLook {
     /// Shared: every frame of every terminal names it.

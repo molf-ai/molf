@@ -28,7 +28,9 @@ Windows при сборке либо консольная, либо оконна
 консоли, а код — его. Окну не даётся ни stdin, ни stdout, а stderr —
 только если это консоль, не пайп. Git Bash ищет `.exe`: `molf.exe` для
 команд и для ошибки «нет такой папки» сам цепляется к консоли родителя
-(`AttachConsole`).
+(`AttachConsole`). Второй `molf`, отдающий запрос окну (A4), разрешает
+процессу окна выйти вперёд (`AllowSetForegroundWindow`): иначе Windows
+только мигнёт кнопкой на панели задач.
 
 **WIN3. Иконка.** Ресурс №1 `molf.exe` — `assets/windows/molf.ico`
 (`crates/molf/build.rs`, `embed-resource`): GPUI ставит его окнам и панели
@@ -69,7 +71,9 @@ pid из записи замка.
 **WIN8. ConPTY** (D275). Своя `conpty.dll` и `OpenConsole.exe` из NuGet
 `Microsoft.Windows.Console.ConPTY` 1.25.260930003 (пин и хеш —
 `vendor/fetch-conpty.sh`), рядом с программой или в `MOLF_CONPTY`;
-`MOLF_CONPTY=system` и отсутствие своей — системная. С 1.22 ConPTY
+`MOLF_CONPTY=system` и отсутствие своей — системная. Выбирается при
+старте демона, до того как его окружение станет реестровым (WIN10): в
+реестре `MOLF_CONPTY` нет. С 1.22 ConPTY
 пропускает VT программы насквозь: OSC 7/133/9;9, kitty keyboard, мышь,
 2026. Флаг `GLYPH_WIDTH_GRAPHEMES`. Сразу после старта —
 `ConptyReleasePseudoConsole`: конец вывода — `ERROR_BROKEN_PIPE`, как EIO.
@@ -140,9 +144,12 @@ Windows нет. Передний план — верхний потомок об
 у Windows Terminal; программе клавиша возвращается строкой в `keymap.json`.
 PRIMARY нет: `terminal.primary_selection` на Windows не показывается.
 
-**WIN17. Уведомления.** Путь GPUI: `set_app_identity("molf.app", "molf")`
-регистрирует AppUserModelID в `HKCU`, `IconUri` там же — `molf.png` рядом с
-программой. Звука у GPUI на Windows нет (`agent.sound` не исполняется).
+**WIN17. Уведомления** (D280). Заметка об агенте — toast оболочки через
+GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserModelID в
+`HKCU`, `IconUri` там же — `molf.png` рядом с программой. Тег — сессия:
+новая заметка заменяет её прежнюю, увиденная или закончившаяся сессия свою
+снимает (`Hide`), клик — сессия в окне. Звука у GPUI на Windows нет
+(`agent.sound` не исполняется).
 
 **WIN18. Трей** (TR1). `molf --tray` — `Shell_NotifyIconW` на скрытом окне
 верхнего уровня (не message-only: после перезапуска Explorer иконка
@@ -190,7 +197,16 @@ PRIMARY нет: `terminal.primary_selection` на Windows не показыва�
   падение демона уводит `ping` (WIN9); `tray` — помощник ребёнок демона,
   иконка добавлена, `"tray": false` убирает его без перезапуска;
   `agent` — подменный `claude.cmd` за шимом: имя из промпта, состояние,
-  заголовок, конец.
+  заголовок, конец; `an_agent_waiting_out_of_sight_is_a_toast` — агент во
+  вкладке в фоне ждёт: toast с именем сессии есть в истории уведомлений
+  оболочки, конец агента его снимает (WIN17); `layout_and_paste` —
+  вкладка, сплит, отрыв вкладки в окно и его закрытие клавишами слоя
+  Windows, `ctrl-v` вставляет буфер (WIN16); `tray` дополнен: после
+  перезапуска Explorer иконка добавлена снова, меню из трёх строк, Open
+  window поднимает окно вперёд, Stop daemon останавливает демон.
+- **Job запускающего** (`molf-platform`): демон, запущенный из процесса в
+  job с `KILL_ON_JOB_CLOSE`, переживает закрытие job, если тот выпускает
+  (`BREAKAWAY_OK`), и уходит вместе с ним, если нет — запасной путь WIN5.
 - **С Linux**: `cargo xwin clippy --target x86_64-pc-windows-msvc
   --workspace --exclude xtask --all-targets -D warnings` чистый; Linux не
   изменился (`cargo test --workspace --exclude live`, clippy).
@@ -204,12 +220,15 @@ PRIMARY нет: `terminal.primary_selection` на Windows не показыва�
 молча глотает `CSI 27;2;13~` и понимает записи win32-input-mode; консоль
 Cygwin под ConPTY не отображает эхом мышиные последовательности.
 
-Не проверено (план, [windows.md](../plan/windows.md)): показ toast и его
-иконка; трей после перезапуска Explorer и меню; клавиши с AltGr и мёртвые;
-голос (звука в VM нет); телефон по настоящей сети и брандмауэр; хосты
-через настоящий Win32-OpenSSH; Defender и SmartScreen на чистом снимке;
-запуск демона из VS Code и Windows Terminal (выход из их job); поставка
-на чужой машине.
+Не проверено (план, [windows.md](../plan/windows.md)): клавиши с AltGr и
+мёртвые; перетаскивание вкладок мышью; голос (звука в VM нет); телефон по
+настоящей сети и брандмауэр; хосты через настоящий Win32-OpenSSH;
+SmartScreen; поставка на чужой машине.
+
+Замер слоя 3: тест не может вывести окно вперёд ни одним вызовом API,
+пока передний план держат панели оболочки (после перезапуска Explorer или
+toast) — ни `SetForegroundWindow` (и с присоединённым вводом, и после Alt),
+ни активацией или фокусом UIA; клик по заголовку окна выводит.
 
 ## Из архива
 

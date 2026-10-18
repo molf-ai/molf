@@ -977,18 +977,19 @@ mod tests {
     #[test]
     fn a_hosts_own_orca_gives_that_hosts_projects_with_their_favicons() {
         let reading = read(&host_fixture(), &Value::Null).of_host("opolelink");
-        let shape: Vec<(Option<&str>, &str, Option<&str>, Option<&str>)> = reading
+        assert!(reading.found.iter().all(|f| f.host.as_deref() == Some("opolelink")), "the host's");
+        let shape: Vec<[&str; 3]> = reading
             .found
             .iter()
-            .map(|f| (f.host.as_deref(), f.name.as_str(), f.icon.as_deref(), f.color.as_deref()))
+            .map(|f| [f.name.as_str(), f.icon.as_deref().unwrap_or("-"), f.color.as_deref().unwrap_or("-")])
             .collect();
         assert_eq!(
             shape,
             [
-                (Some("opolelink"), "nuder-brain", Some("favicon:dreamaichat.com"), Some("#737373")),
-                (Some("opolelink"), "Golove", Some("favicon:goloveai.com"), Some("#737373")),
-                (Some("opolelink"), "seoffy", Some("layers"), Some("#22c55e")),
-                (Some("opolelink"), "undress", Some("favicon:undress.app"), Some("#f97316")),
+                ["nuder-brain", "favicon:dreamaichat.com", "#737373"],
+                ["Golove", "favicon:goloveai.com", "#737373"],
+                ["seoffy", "layers", "#22c55e"],
+                ["undress", "favicon:undress.app", "#f97316"],
             ]
         );
         assert_eq!(reading.left, [Left::Home { host: Some("opolelink".into()), path: "/home/fleffy".into() }]);

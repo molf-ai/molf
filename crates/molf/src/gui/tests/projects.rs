@@ -293,12 +293,15 @@ fn a_head_says_what_its_agents_are_doing_folded_or_not(cx: &mut TestAppContext) 
 /// and the count at the end of the head stays whole.
 #[gpui_kit::test]
 fn a_narrow_list_keeps_the_glyphs_and_the_count(cx: &mut TestAppContext) {
-    use molf_proto::AgentState::{Waiting, Working};
+    use molf_proto::AgentState::{Done, Waiting, Working};
     let settings = r#"{ "projects": [ { "name": "nuder-brain", "path": "/app" } ] }"#;
-    let window = start_in(cx, Daemon::default(), settings, &["/app", "/app", "/app"]);
+    let window = start_in(cx, Daemon::default(), settings, &["/app", "/app", "/app", "/app"]);
+    // All three glyphs, one with its count: the widest a head gets.
     change(cx, 2, |info| info.agent = agent(Working, false));
     change(cx, 3, |info| info.agent = agent(Working, false));
-    change(cx, 4, |info| info.agent = agent(Waiting, false));
+    // Not the session in front, which is looked at as it finishes.
+    change(cx, 4, |info| info.agent = agent(Done, false));
+    change(cx, 5, |info| info.agent = agent(Waiting, false));
     let mut vcx = VisualTestContext::from_window(window, cx);
     vcx.simulate_resize(gpui_kit::size(px(500.), px(600.)));
     vcx.run_until_parked();
@@ -306,6 +309,7 @@ fn a_narrow_list_keeps_the_glyphs_and_the_count(cx: &mut TestAppContext) {
     assert!(head.size.width < px(200.), "the list at its narrowest: {head:?}");
     let count = vcx.debug_bounds("project-count-0").expect("the count");
     let glyphs = vcx.debug_bounds("project-0-activity").expect("the glyphs");
+    assert!(vcx.debug_bounds("project-0-activity-done").is_some(), "all three");
     assert!(count.right() <= head.right(), "the count is whole: {count:?} in {head:?}");
     assert!(glyphs.right() <= count.left(), "the glyphs before it: {glyphs:?}, {count:?}");
 }

@@ -64,6 +64,9 @@ pub fn fetch_with_curl(url: &str, to: &Path) -> Result<(), String> {
     let mut curl = Command::new(program);
     curl.args(["--fail", "--silent", "--show-error", "--location", "--max-redirs", "5"])
         .args(["--proto", "=https", "--proto-redir", "=https"])
+        // The address is one address: `[1-9]` and `{a,b}` in it are not
+        // curl's ranges to fetch many.
+        .arg("--globoff")
         .args(["--connect-timeout", CONNECT, "--max-time", WAIT])
         .arg("--max-filesize")
         .arg(MOST.to_string())

@@ -334,37 +334,48 @@ impl SessionList {
                 })
             })
             .child(icon)
+            // The name, what its agents do, and whose it is, as one part
+            // that takes the room left: no empty spacer between them and the
+            // end, whose gap a list at its narrowest cannot spare (D390).
             .child(
                 div()
-                    .debug_selector(move || name_selector.clone())
-                    .flex_shrink(1.)
-                    .min_w(floor)
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_size(rems_from_px(look::TEXT_LABEL))
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(theme.foreground)
-                    .child(name),
-            )
-            .children(doing)
-            // Another host's folders say whose they are, as its rows do
-            // (D211).
-            // With a single other host there is nothing to tell apart, and
-            // its name on every folder is noise (flof).
-            .children(shell.far_name(host).filter(|_| shell.remote_hosts() > 1).map(|far| {
-                div()
+                    .flex()
+                    .items_center()
+                    .gap(rems_from_px(look::ACTIVITY_GAP + 1.))
+                    .flex_1()
+                    // Laid out by what is in it, not by the whole name.
                     .min_w_0()
-                    // The host goes before the name does.
-                    .flex_shrink(8.)
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_size(rems_from_px(11.))
-                    .text_color(theme.muted_foreground)
-                    .child(SharedString::from(far))
-            }))
-            .child(div().flex_1())
+                    .child(
+                        div()
+                            .debug_selector(move || name_selector.clone())
+                            .flex_shrink(1.)
+                            .min_w(floor)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(rems_from_px(look::TEXT_LABEL))
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(theme.foreground)
+                            .child(name),
+                    )
+                    .children(doing)
+                    // Another host's folders say whose they are, as its
+                    // rows do (D211). With a single other host there is
+                    // nothing to tell apart, and its name on every folder
+                    // is noise (flof).
+                    .children(shell.far_name(host).filter(|_| shell.remote_hosts() > 1).map(|far| {
+                        div()
+                            .min_w_0()
+                            // The host goes before the name does.
+                            .flex_shrink(8.)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(rems_from_px(11.))
+                            .text_color(theme.muted_foreground)
+                            .child(SharedString::from(far))
+                    })),
+            )
             .children(hint)
             .child(end)
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {

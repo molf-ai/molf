@@ -43,7 +43,7 @@ pub enum ClientMessage {
     },
     /// This screen of the session has arrived, and every one before it (MB8,
     /// D144). The daemon keeps at most four of an attachment's screens
-    /// unacknowledged (D287) and sends the next only after an ack, and then
+    /// unacknowledged (D288) and sends the next only after an ack, and then
     /// the newest: the pace is whatever the link carries, and nothing piles
     /// up in a socket buffer to arrive seconds late — VNC's request per
     /// update, mosh's acknowledged state. Sent on receipt, by the client

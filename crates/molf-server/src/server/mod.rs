@@ -36,7 +36,7 @@ use socket::handshake;
 pub use socket::listen;
 
 /// Screens an attachment may have sent and not yet had acknowledged (D144,
-/// D287). One was the first rule: across 200 ms of ping that is five
+/// D288). One was the first rule: across 200 ms of ping that is five
 /// pictures a second, and an agent's TUI redrawing as a person types lags a
 /// whole round trip behind every key. Four keep a link that far away busy
 /// and still let nothing pile up: the fifth waits, and is then the newest.

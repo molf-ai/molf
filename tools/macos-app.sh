@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Builds flof.app from the release binaries without Nix: the bundle
+# nix/macos-app.nix makes for molf (A10b) — Info.plist, the .icns, and both
+# `molf` and `molf-server` side by side in Contents/MacOS — under flof's name
+# and identifier, installed to /Applications, where the window looks for its
+# server (RM4, reach.rs).
+# Usage: tools/macos-app.sh [dest]   (default /Applications)
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+dest="${1:-/Applications}"
+release="$root/target/release"
+for bin in molf molf-server; do
+  [ -x "$release/$bin" ] || { echo "no $release/$bin: cargo build --release -p $bin first" >&2; exit 1; }
+done
+
+version="$(cd "$root" && git describe --always --dirty 2>/dev/null || echo dev)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+app="$work/flof.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+sed -e "s/@version@/$version/g" \
+  -e "s|<string>molf.app</string>|<string>flof.app</string>|" \
+  -e "/CFBundleName/s|<string>molf</string>|<string>flof</string>|" \
+  -e "/CFBundleDisplayName/s|<string>molf</string>|<string>flof</string>|" \
+  -e "/NSMicrophoneUsageDescription/s|<string>molf |<string>flof |" \
+  "$root/assets/macos/Info.plist" >"$app/Contents/Info.plist"
+
+# The rounded square sits in an 824px box on the 1024px canvas, as in the
+# Nix build, or the icon stands a fifth larger than the rest of the Dock.
+iconset="$work/molf.iconset"
+mkdir -p "$iconset"
+sips -Z 824 "$root/assets/icon/molf.png" --out "$work/824.png" >/dev/null
+sips -p 1024 1024 "$work/824.png" --out "$work/1024.png" >/dev/null
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$work/1024.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+  double=$((size * 2))
+  sips -z "$double" "$double" "$work/1024.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/molf.icns"
+
+cp "$release/molf" "$release/molf-server" "$app/Contents/MacOS/"
+codesign --force --deep --sign - "$app"
+
+rm -rf "$dest/flof.app"
+mv "$app" "$dest/flof.app"
+echo "$dest/flof.app ($version)"

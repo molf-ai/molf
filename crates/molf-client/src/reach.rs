@@ -466,7 +466,7 @@ fn remote_command(build: &str, replace: bool) -> String {
     // The `missing` line is the one `ProxyStatus` the shell writes: a test
     // below reads it with that type.
     let script = format!(
-        r#"b="{build}"; w="{wire}"; c="$HOME/.molf/server/$b/molf-server"; for t in "version $b" "wire $w"; do for f in "$c" "$HOME/.local/bin/molf-server" "/Applications/molf.app/Contents/MacOS/molf-server" "$HOME/Applications/molf.app/Contents/MacOS/molf-server" "$(command -v molf-server 2>/dev/null)"; do if [ -n "$f" ] && [ -x "$f" ] && [ "$("$f" ${{t% *}} 2>/dev/null)" = "${{t#* }}" ]; then exec "$f" {proxy}; fi; done; done; printf '{{"status":"missing","platform":"%s","path":"%s"}}\n' "$(uname -sm)" "$c""#
+        r#"b="{build}"; w="{wire}"; c="$HOME/.molf/server/$b/molf-server"; for t in "version $b" "wire $w"; do for f in "$c" "$HOME/.local/bin/molf-server" "/Applications/flof.app/Contents/MacOS/molf-server" "$HOME/Applications/flof.app/Contents/MacOS/molf-server" "/Applications/molf.app/Contents/MacOS/molf-server" "$HOME/Applications/molf.app/Contents/MacOS/molf-server" "$(command -v molf-server 2>/dev/null)"; do if [ -n "$f" ] && [ -x "$f" ] && [ "$("$f" ${{t% *}} 2>/dev/null)" = "${{t#* }}" ]; then exec "$f" {proxy}; fi; done; done; printf '{{"status":"missing","platform":"%s","path":"%s"}}\n' "$(uname -sm)" "$c""#
     );
     // The script's own quotes are single ones only in printf's format,
     // which the outer single quotes cannot hold: they are closed and

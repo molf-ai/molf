@@ -68,15 +68,16 @@ ctl-usage =
                                         start a session in DIR and type CMD into it
       wait ID [--until idle|working] [--timeout SECONDS] [--quiet-ms MS]
                                         wait until the session's agent is idle, or working
-      last-message ID [--transcript FILE]
-                                        what Claude Code in the session said last
+      last-message ID [--transcript FILE] [--wait SECONDS]
+                                        what Claude Code in the session said last; out of its turn, the answer
+                                        to the last prompt, waited for up to SECONDS (5) to reach the transcript
       kill ID                           end a session
       worktree new --repo DIR --branch NAME [--base REF] [--name NAME] [--command CMD]
                                         add a git worktree beside the repository, start a session in it
 
     ID is a session's id as "sessions" lists it, or a beginning of it no other id shares.
     With --json every command prints one JSON object, failures included.
-    Exit codes: 0 done; 1 not yet (a wait that timed out, no message); 2 a mistake or no daemon; 3 no such session.
+    Exit codes: 0 done; 1 not yet (a wait that timed out, no message or no answer yet); 2 a mistake or no daemon; 3 no such session.
 ctl-unknown-command = Unknown ctl command: { $command }. "molf-server ctl help" lists them.
 ctl-missing-id = Which session? Give its id.
 ctl-missing-option = { $option } is required.
@@ -93,6 +94,7 @@ ctl-not-a-folder = { $path } is not a folder.
 ctl-no-transcript = No Claude Code transcript was found for session { $id }.
 ctl-transcript-unreadable = The transcript { $path } could not be read: { $error }
 ctl-no-message = The transcript { $path } has no assistant message yet.
+ctl-no-answer = The agent of session { $id } has not answered its last prompt in { $path } yet.
 ctl-worktree-exists = { $path } already exists.
 ctl-git-failed = git failed: { $error }
 ctl-not-a-repository = { $path } is not in a git repository.

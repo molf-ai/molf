@@ -146,7 +146,8 @@ impl WindowView {
                 })
                 .into_any_element()
         });
-        reattach.into_iter().chain(dictation).chain(badge).chain([settings]).chain(toggle).collect()
+        let changes = crate::gui::changes::toggle_button(self.id, cx);
+        reattach.into_iter().chain(dictation).chain(badge).chain([changes, settings]).chain(toggle).collect()
     }
 
     /// The line at the island's foot (D289): about the terminal in front —
@@ -157,7 +158,8 @@ impl WindowView {
         let chrome = frame.chrome;
         shell.model().window(self.id)?;
         let front = shell.front_of(self.id);
-        let host = front.map_or_else(|| shell.host_for(self.id), |key| key.host);
+        // Without a terminal, the host the empty island offers one on.
+        let host = front.map_or_else(|| shell.new_terminal_at(self.id, None).0, |key| key.host);
         let info = front.and_then(|key| shell.session(key));
         let reached = shell.connected_to(host);
         let small = rems_from_px(look::TEXT_SMALL);

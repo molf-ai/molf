@@ -42,9 +42,9 @@ mod row;
 use row::Row;
 
 /// Closing the tab of an unpinned session with a program running (D115):
-/// pin it and hide the tab, stop it, or leave everything as it was. The
-/// process asked about is the one stopped: a shell replaced meanwhile is
-/// not.
+/// stop it, or leave everything as it was. The process asked about is the
+/// one stopped: a shell replaced meanwhile is not. "Pin & hide" went with
+/// Pinned (D290, D314); the protocol's flag stays.
 pub fn confirm_close(session: Key, incarnation: u32, name: String, program: String, window: &mut Window, cx: &mut App) {
     window.open_alert_dialog(cx, move |alert, _, _| {
         let button = |id: &'static str, button: Button| div().debug_selector(move || id.into()).child(button);
@@ -65,15 +65,6 @@ pub fn confirm_close(session: Key, incarnation: u32, name: String, program: Stri
                             move |_, window, cx| {
                                 window.close_dialog(cx);
                                 shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
-                            },
-                        ),
-                    ))
-                    .child(button(
-                        "close-pin",
-                        Button::new("close-pin").label(t!("close-confirm-pin")).primary().on_click(
-                            move |_, window, cx| {
-                                window.close_dialog(cx);
-                                shell::later(cx, move |shell, cx| shell.pin_and_hide(session, cx));
                             },
                         ),
                     )),

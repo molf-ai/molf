@@ -61,6 +61,20 @@ pub const TEXT_BODY: f32 = 13.0;
 pub const TEXT_LABEL: f32 = 12.0;
 pub const TEXT_SMALL: f32 = 11.0;
 
+/// How much of a name a tab or a row keeps whatever stands beside it — a
+/// badge of changed lines, a host: about eight characters (the Changes
+/// panel's badge squeezed "golove-frontend" down to "g…").
+const NAME_FLOOR_CHARS: usize = 8;
+/// A character of the body text, on the narrow side: the floor must not
+/// widen a short name past its own width.
+const NAME_FLOOR_CHAR_PX: f32 = 6.5;
+
+/// The least width of `name` on a tab or a row: its first eight characters,
+/// or all of it when it is shorter.
+pub fn name_floor(name: &str) -> gpui_kit::Rems {
+    rems_from_px(NAME_FLOOR_CHAR_PX * name.chars().count().min(NAME_FLOOR_CHARS) as f32)
+}
+
 // ── Fills ───────────────────────────────────────────────────────────────
 
 /// The window's material over the blurred desktop: its tint at this share

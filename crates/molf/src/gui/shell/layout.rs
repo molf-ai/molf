@@ -214,15 +214,30 @@ impl Shell {
         cx.emit(ShellEvent::FocusTerminal(window));
     }
 
-    /// The terminal `window` is about: the one in front of its active group,
-    /// or with the list in front there, the one last looked at in the window
-    /// — what the island's foot line speaks of (D289).
+    /// The terminal `window` is about: the one in front of its active group
+    /// — what the island's foot line speaks of (D289). With the list the
+    /// active group — a click into the sidebar makes it so — the one in
+    /// front on the island: of the group last looked at when it is split,
+    /// else of the first.
+    ///
+    /// Never merely the last looked at that has a tab here (D312): a tab
+    /// comes to the front without being looked at — its neighbour closed
+    /// while the list had the keyboard, the window restored with the list
+    /// active — and the line then spoke of a tab behind, or of no tab at
+    /// all, this machine's name with no folder, while another host's
+    /// terminal was in front.
     pub fn front_of(&self, window: WindowId) -> Option<Key> {
         let model = self.layout.model();
-        model.selected_session(window).or_else(|| {
-            let tab = model.first_shown_in(window, self.table.recent().iter().copied())?;
-            model.tab(tab)?.session()
-        })
+        if let Some(session) = model.selected_session(window) {
+            return Some(session);
+        }
+        let fronts: Vec<Key> = model
+            .window(window)?
+            .groups()
+            .filter(|group| !group.only_list())
+            .filter_map(|group| group.selected()?.session())
+            .collect();
+        self.table.recent().iter().copied().find(|key| fronts.contains(key)).or_else(|| fronts.first().copied())
     }
 
     /// Whether the person is looking at this session: its tab is the selected

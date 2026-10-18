@@ -92,7 +92,7 @@ pub fn run(args: Vec<String>) -> i32 {
         Command::Send { id, text, enter, typed, delay } => send(&dirs, &id, text, typed, enter, delay),
         Command::New(spec) => new(&dirs, &spec, None),
         Command::Wait { id, until, timeout, quiet } => wait::wait(&dirs, &id, until, timeout, quiet),
-        Command::LastMessage { id, transcript } => last_message(&dirs, &id, transcript),
+        Command::LastMessage { id, transcript, wait } => last_message(&dirs, &id, transcript, wait),
         Command::Kill { id } => kill(&dirs, &id),
         Command::WorktreeNew { repo, branch, base, session } => worktree_new(&dirs, &repo, &branch, base, session),
     };
@@ -329,29 +329,42 @@ fn transcript_of(info: &SessionInfo, process: Option<&SessionProcess>) -> Option
     claude::find(info.cwd.as_path(), &configs, since)
 }
 
-fn last_message(dirs: &Dirs, id: &str, transcript: Option<PathBuf>) -> Result<Answer, Failure> {
+/// What the agent last said. Out of its turn that is the answer to the
+/// last prompt, which reaches the transcript a moment after the agent says
+/// it is idle: it is waited for, up to `wait` (D313). In a turn, what it
+/// said so far is all there is, and nothing is waited for.
+fn last_message(dirs: &Dirs, id: &str, transcript: Option<PathBuf>, wait: Duration) -> Result<Answer, Failure> {
     let conn = Conn::open(dirs, false)?;
     let found = conn.find(id);
     conn.close();
     let info = found?;
-    let path = match transcript {
-        Some(path) => path,
-        None => {
-            let processes = molf_platform::running::session_processes(dirs).unwrap_or_default();
-            transcript_of(&info, process_of(&processes, &info))
-                .ok_or_else(|| Failure::new("no_transcript", 1, t!("ctl-no-transcript", id = info.id.to_string())))?
+    let working = info.agent.as_ref().is_some_and(|agent| agent.state == molf_proto::AgentState::Working);
+    let processes = match transcript {
+        Some(_) => Vec::new(),
+        None => molf_platform::running::session_processes(dirs).unwrap_or_default(),
+    };
+    let locate = || transcript.clone().or_else(|| transcript_of(&info, process_of(&processes, &info)));
+    let (path, reading) =
+        claude::read_answered(locate, if working { Duration::ZERO } else { wait }).map_err(|unread| match unread {
+            claude::Unread::Missing => {
+                Failure::new("no_transcript", 1, t!("ctl-no-transcript", id = info.id.to_string()))
+            }
+            claude::Unread::Failed(path, error) => Failure::new(
+                "no_transcript",
+                1,
+                t!("ctl-transcript-unreadable", path = path.display().to_string(), error = error.to_string()),
+            ),
+        })?;
+    let shown = path.display().to_string();
+    let message = match (reading.last, reading.answered || working) {
+        (Some(message), true) => message,
+        (None, _) => return Err(Failure::new("no_message", 1, t!("ctl-no-message", path = shown))),
+        // The answer before is not this prompt's: saying it would be a
+        // wrong answer that looks right.
+        (Some(_), false) => {
+            return Err(Failure::new("no_answer", 1, t!("ctl-no-answer", id = info.id.to_string(), path = shown)));
         }
     };
-    let shown = path.display().to_string();
-    let text = std::fs::read_to_string(&path).map_err(|error| {
-        Failure::new(
-            "no_transcript",
-            1,
-            t!("ctl-transcript-unreadable", path = shown.clone(), error = error.to_string()),
-        )
-    })?;
-    let message = claude::last_message(&text)
-        .ok_or_else(|| Failure::new("no_message", 1, t!("ctl-no-message", path = shown.clone())))?;
     let value = json!({
         "id": info.id.to_string(),
         "transcript": shown,

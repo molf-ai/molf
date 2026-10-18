@@ -213,6 +213,15 @@ impl WindowView {
                 shell.apply(cx, |ws| ws.toggle_list(id, edge)).ok();
             })
         }))
+        // The Changes panel (D300): dropping it closes it.
+        .on_action(cx.listener(|this, _: &ws_actions::ToggleChanges, window, cx| {
+            let id = this.id;
+            this.changes = match this.changes.take() {
+                Some(_) => None,
+                None => Some(cx.new(|cx| crate::gui::changes::ChangesPanel::new(id, window, cx))),
+            };
+            cx.notify();
+        }))
         .on_action(cx.listener(|this, _: &ws_actions::FocusSidebar, _, cx| {
             // Into the list, showing it if it is hidden (W10, S2): its group
             // becomes the active one, and the keyboard follows the model there.

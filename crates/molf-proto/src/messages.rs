@@ -19,6 +19,7 @@ use crate::{
     accounts::Accounts,
     chat::{ChatItem, ChatLive},
     error::CallError,
+    git::{GitDiff, GitState},
     input::Input,
     net::{DeviceInfo, ExtraKey, PairingClosedReason},
     path::WirePath,
@@ -357,6 +358,62 @@ pub enum Call {
         #[serde(with = "serde_bytes")]
         audio: Vec<u8>,
     },
+    // ---- git (D300): the repository the session's folder is in, on its
+    // host, asked in the session's environment
+    /// What it looks like now: `GitStatus`.
+    GitStatus {
+        session: SessionId,
+    },
+    /// The sessions whose repositories this connection hears about, each
+    /// call replacing the one before; both empty is none. `focused` — what
+    /// a Changes panel shows — is looked at every few seconds, the rest of
+    /// `sessions` — the list's badges — less often. Every change comes as
+    /// `Update::GitStatus`, and every session's first state right after
+    /// this call.
+    GitWatch {
+        sessions: Vec<SessionId>,
+        #[serde(default)]
+        focused: Vec<SessionId>,
+    },
+    /// One file's changes against HEAD, staged and not: `GitDiff`. `from`
+    /// is where a renamed file came from.
+    GitDiff {
+        session: SessionId,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
+    /// A commit with `message`: of everything, as after `git add -A`, when
+    /// `all`; of what is staged otherwise. `GitCommitted`.
+    GitCommit {
+        session: SessionId,
+        message: String,
+        all: bool,
+    },
+    /// The branch to its upstream, or — with none, or one of another name —
+    /// to a branch of its own name on the remote, which it then tracks:
+    /// `GitPushed`.
+    GitPush {
+        session: SessionId,
+    },
+    /// A title and a body for a pull request, from the branch's commits:
+    /// `GitPrDraft`.
+    GitPrDraft {
+        session: SessionId,
+    },
+    /// `gh pr create` on the host: `PullRequest`.
+    GitPr {
+        session: SessionId,
+        title: String,
+        body: String,
+        draft: bool,
+    },
+    /// A commit message drafted by `claude -p` on the host from the
+    /// change's stat and its first lines (D303): `Text`. A request on the
+    /// person's Claude plan, so only ever asked for by a person.
+    GitSuggest {
+        session: SessionId,
+    },
     // ---- Claude Code accounts (D295); windows only
     /// Asks every account's usage now rather than at the next look: a
     /// window opening the accounts' menu. Answered at once; what comes of it
@@ -551,6 +608,27 @@ pub enum CallResult {
         agents: Vec<InstalledAgent>,
     },
     NetStatus(NetStatus),
+    /// The answer to `GitStatus` (D300).
+    GitStatus(GitState),
+    GitDiff(GitDiff),
+    /// The commit made, abbreviated.
+    GitCommitted {
+        commit: String,
+    },
+    /// Where the branch went: `origin/feature`.
+    GitPushed {
+        upstream: String,
+    },
+    GitPrDraft {
+        title: String,
+        body: String,
+    },
+    /// The pull request's page. `existed`: one was open for the branch
+    /// already, and nothing new was made.
+    PullRequest {
+        url: String,
+        existed: bool,
+    },
     /// Newest first.
     Conversations {
         conversations: Vec<Conversation>,
@@ -673,6 +751,12 @@ pub enum Update {
     /// To a connection that asked with `SubscribeDaemonSettings`, whenever
     /// the values of `daemon.json` change: an editor's save or an edit.
     DaemonSettings(DaemonSettingsState),
+    /// To a connection that watches the session (`GitWatch`): its
+    /// repository looks different now (D300).
+    GitStatus {
+        session: SessionId,
+        state: GitState,
+    },
 }
 
 /// What a subscriber holds of its daemon (D259): the answer to `Subscribe`,

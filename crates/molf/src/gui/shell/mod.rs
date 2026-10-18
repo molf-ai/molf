@@ -460,6 +460,8 @@ impl Shell {
             Update::DevicePaired { device } => self.notice(t!("device-paired", name = device.name), cx),
             Update::PairingClosed { id, reason } => self.pairing_closed(id, reason, cx),
             Update::DaemonSettings(state) => self.take_daemon_settings(host, state, cx),
+            // A watched repository looks different (D300): `changes`.
+            Update::GitStatus { session, state } => self.take_git_status(host, session, state, cx),
         }
     }
 

@@ -15,6 +15,12 @@ use crate::gui::{
 };
 use crate::t;
 
+/// How much faster a tab's name gives way than what stands beside it: a
+/// long name shrinks to its floor (`look::name_floor`) before the badge
+/// beside it loses a character, and a short one keeps its floor while the
+/// badge is cut.
+const NAME_SHRINKS: f32 = 1000.;
+
 /// What a dragged tab shows under the cursor.
 pub(super) struct DragGhost(pub(super) SharedString);
 
@@ -101,13 +107,32 @@ impl WindowView {
                 Some(dictating) => tab.child(dictating),
                 None => tab.children(glyph),
             })
-            .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
+            .child({
+                // The name gives way first, down to its floor; then what
+                // stands beside it is cut (`changes::badge`).
+                let mut name = div()
+                    .debug_selector(move || format!("tab-name-{}", tab_id.0))
+                    .min_w(look::name_floor(&label))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(label);
+                name.style().flex_shrink = Some(NAME_SHRINKS);
+                name
+            })
+            // Lines changed in its repository, while a Changes panel is open (D300).
+            .children(key.and_then(|k| crate::gui::changes::badge(k, cx)))
             // With more than one host in the window each tab says whose it
             // is, after its name: two sessions of one name on two machines
             // are told apart (D211). Quietly: muted text, nothing round it.
+            // Cut, as the badge is, before the name goes below its floor or
+            // the close button out of the tab: a Mac's own name is long.
             .children(key.filter(|_| frame.hosts).map(|k| {
                 div()
-                    .flex_none()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
                     .text_size(rems_from_px(look::TEXT_SMALL))
                     .text_color(chrome.muted)
                     .child(SharedString::from(shell.host_name(k.host)))

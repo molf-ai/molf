@@ -353,6 +353,7 @@ VNC и mosh). `Ack` подтверждает и все экраны до сво�
 | `SubscribeDaemonSettings` / `EditDaemonSettings { edits }` | значения `daemon.json` сейчас и каждое изменение после — окну настроек; правки, которые пишет демон, единственный писатель своего файла (удаление ключа — умолчание) — **новые**, [settings.md](settings.md) C14, D155 |
 | `Agents { rescan }` / `NetStatus` | найденные агенты (путь на `PATH` демона мимо шимов, версия, что с адаптером) и что слушает сеть (записи `net.listen` и их адреса, число телефонов, интерфейсы хоста) — **новые**, для окна настроек |
 | `Conversations { folders, limit }` | прошлые разговоры Claude Code в этих папках и внутри них, новые первыми, не больше `limit` на папку: id, папка, название, время, каталог конфигурации, если не `~/.claude` — **новый**, [sessions.md](sessions.md) S13, D290; телефону не открыт |
+| `GitStatus` / `GitWatch { sessions, focused }` / `GitDiff { session, path, from? }` / `GitCommit { session, message, all }` / `GitPush` / `GitPrDraft` / `GitPr { session, title, body, draft }` / `GitSuggest` | репозиторий папки сессии на её хосте, для панели изменений — **новые**, [changes.md](changes.md), D300–D303; телефону не разрешены |
 | `WorktreeBases { folder }` | что новому worktree репозитория `folder` предложить: основная копия, ветка по умолчанию, до двенадцати веток, файл setup (`.flof/setup.sh` или `orca.yaml`), неотслеживаемые `.env*` — **новый**, [sessions.md](sessions.md) S18, D315; телефону не открыт |
 | `CreateWorktree { repo, branch, base?, path?, fetch, copy_env, setup }` | `git worktree add` на хосте (ветка из `base`, `--no-track`; существующая — выгружается), папка по умолчанию — `<основная копия>-<ветка>`; `fetch` — сначала `git fetch` удалённой ветки базы (до 30 с); копии `.env*`; скрипт setup в git-каталоге worktree (D316). Ответ `WorktreeCreated { path, branch, repo, new_branch, copied, setup? }` — **новый**, S18, D315; им же пользуется `ctl worktree new` |
 | `WorktreeState { path }` / `RemoveWorktree { path, discard }` | что удаление потеряет — незакоммиченное, незапушенное (`None` без remote), смёржена ли ветка, сессии демона в папке, основная ли копия; удаление — сессии остановлены, `git worktree remove` (`--force` только с `discard`), ветка — только смёрженная. Ответ удаления несёт ветку и коммит для undo — **новые**, S19, D317 |
@@ -392,7 +393,9 @@ VNC и mosh). `Ack` подтверждает и все экраны до сво�
 — [mobile.md](mobile.md); `DaemonSettings` —
 значения `daemon.json` подписанным на них, при каждом перечтении и правке
 ([settings.md](settings.md) C14). Вызовы окна настроек — только по
-unix-сокету: в белом списке телефона их нет.
+unix-сокету: в белом списке телефона их нет. `GitStatus { session, state }`
+— соединению, которое следит за этой сессией (`GitWatch`), когда её
+репозиторий стал выглядеть иначе ([changes.md](changes.md) CH3).
 
 **PR7. Разрыв** (архив PR16). Окно помечает вкладки disconnected, отключает
 ввод и переподключается раз в секунду (допущение). Новый run демона —

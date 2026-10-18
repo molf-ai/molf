@@ -305,12 +305,6 @@ impl Shell {
         });
     }
 
-    /// "Pin & hide" from that question: the session stays, out of sight.
-    pub fn pin_and_hide(&mut self, session: Key, cx: &mut Context<Self>) {
-        self.set_pinned(session, true, cx);
-        self.apply(cx, |ws| ws.tab_of(session).map(|tab| ws.close_tab(tab)));
-    }
-
     /// Stop exactly this process: the session leaves the list (S2, DM10): a question answered after the shell was
     /// replaced does not end the new one.
     pub fn stop_incarnation(&mut self, session: Key, incarnation: u32, cx: &mut Context<Self>) {

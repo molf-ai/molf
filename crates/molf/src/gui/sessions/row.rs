@@ -251,7 +251,9 @@ impl SessionList {
         };
         v_flex()
             .flex_1()
-            .min_w_0()
+            // What stands at the row's end — a badge of changed lines — is
+            // cut before the name goes below its floor.
+            .min_w(look::name_floor(&info.name))
             .gap(px(2.))
             .child(gpui_kit::component::h_flex().gap(rems_from_px(8.)).items_center().child(name).children(since))
             .child(
@@ -310,16 +312,17 @@ impl SessionList {
                 cx.stop_propagation();
                 this.stop(id, window, cx);
             }));
-        where_label
-            .map(|label| {
+        // Lines changed in its repository, while a Changes panel is open (D300).
+        crate::gui::changes::badge(id, cx)
+            .into_iter()
+            .chain(where_label.map(|label| {
                 div()
                     .flex_none()
                     .text_size(rems_from_px(look::TEXT_SMALL))
                     .text_color(theme.muted_foreground)
                     .child(label)
                     .into_any_element()
-            })
-            .into_iter()
+            }))
             .chain(bring.map(IntoElement::into_any_element))
             .chain(std::iter::once(stop.into_any_element()))
             .collect()

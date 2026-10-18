@@ -5,6 +5,7 @@
 
 mod accounts;
 mod attention;
+mod changes;
 mod chat;
 mod fake_daemon;
 mod hosts;

@@ -135,6 +135,7 @@ cmd-workspace-move-tab-to-pane-down = Move tab to the pane below
 cmd-workspace-move-tab-to-pane-left = Move tab to the pane on the left
 cmd-workspace-move-tab-to-pane-right = Move tab to the pane on the right
 cmd-workspace-toggle-sidebar = Show or hide the session list
+cmd-workspace-toggle-changes = Show or hide changes
 cmd-workspace-focus-sidebar = Go to the session list
 cmd-workspace-command-palette = Command palette
 cmd-workspace-switch-session = Switch session
@@ -298,6 +299,9 @@ session-stop = Stop
 ## Projects in the list (spec/sessions.md S12)
 
 sessions-section-other = Other
+# This machine's "Other" folder while another host's stands beside it (D311).
+sessions-section-this-mac = This Mac
+sessions-section-this-computer = This computer
 project-new-terminal = New terminal here
 project-new-agent = New agent here
 project-new-worktree = New worktree…
@@ -491,9 +495,8 @@ ask-not-kept = Asked by ssh. flof does not keep it.
 ask-connect = Connect
 ask-trust = Trust
 close-confirm-title = Close “{ $name }”?
-close-confirm-body = “{ $program }” is running in this session. Closing the tab ends it. Pin the session to hide the tab and keep it running.
+close-confirm-body = “{ $program }” is running in this session. Closing the tab ends it.
 close-confirm-stop = Stop
-close-confirm-pin = Pin & hide
 stop-confirm-title = Stop the session?
 stop-confirm-body = An agent is running in “{ $name }”. Stopping the session ends it too.
 stop-confirm-ok = Stop
@@ -951,6 +954,102 @@ settings-tray-about = Open a window, stop the daemon, see which agents wait. On 
 settings-idle = Stop when idle
 settings-idle-about = Seconds after the last window closes with no terminal left.
 settings-idle-net = Not used while devices are let in: the daemon stays up for them.
+
+## The Changes panel (D300): the repository of the session in front
+
+changes-title = Changes
+changes-close = Close changes
+changes-no-session = Bring a terminal to the front to see the changes in its folder.
+changes-not-connected = Not connected to { $host }.
+changes-looking = Looking at the repository…
+changes-not-a-repository = { $folder } is not in a git repository.
+changes-detached = Detached HEAD
+changes-ahead = { $count } to push
+changes-behind = { $count } to pull
+changes-clean = No changes
+changes-files = { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+}
+changes-truncated = Only the first { $count } files are listed.
+changes-lines-added = +{ $count }
+changes-lines-removed = −{ $count }
+# The same on a tab or a row, where the room is the name's: thousands and
+# millions of lines, rounded down.
+changes-lines-added-thousands = +{ $count }k
+changes-lines-removed-thousands = −{ $count }k
+changes-lines-added-millions = +{ $count }M
+changes-lines-removed-millions = −{ $count }M
+changes-binary = binary
+# A changed file's kind: the letter git shows in a list, and what it means
+# when the pointer rests on it.
+changes-letter-added = A
+changes-letter-untracked = U
+changes-letter-deleted = D
+changes-letter-modified = M
+changes-letter-renamed = R
+changes-letter-copied = C
+changes-letter-type-changed = T
+changes-letter-conflicted = !
+changes-added = Added
+changes-untracked = New, not tracked yet
+changes-deleted = Deleted
+changes-modified = Modified
+changes-renamed = Renamed
+changes-copied = Copied
+changes-type-changed = Type changed
+changes-conflicted = Conflict to resolve
+changes-renamed-from = Renamed from { $path }
+changes-copied-from = Copied from { $path }
+changes-diff-moved = { $from } → { $path }
+changes-diff-close = Back to the files
+changes-diff-loading = Loading the diff…
+changes-diff-binary = A binary file: no lines to show.
+changes-diff-empty = This file no longer differs.
+changes-diff-truncated = The diff is cut here: the rest is too large to show.
+changes-message-placeholder = Commit message
+changes-suggest = Suggest
+changes-suggest-about = Asks claude -p on { $host } to draft a message from the change. It uses your Claude plan.
+changes-suggesting = Asking claude -p on { $host }…
+changes-staged-only = Only what is staged
+changes-commit = Commit
+changes-commit-push = Commit & push
+changes-commit-push-key = Commit, then push. Cmd+Enter in the message does the same.
+changes-commit-push-key-other = Commit, then push. Ctrl+Enter in the message does the same.
+changes-push = Push
+changes-committing = Committing…
+changes-pushing = Pushing…
+changes-committed = Committed { $commit }.
+changes-pushed = Pushed to { $upstream }.
+changes-open-pr = Open pull request
+changes-pr-title-placeholder = Title
+changes-pr-body-placeholder = What it changes and why
+changes-pr-draft = Draft
+changes-pr-cancel = Cancel
+changes-pr-create = Create pull request
+changes-drafting = Writing a title from the commits…
+changes-pr-creating = Opening the pull request…
+changes-pr-opened = Pull request opened.
+changes-pr-existed = This branch already has an open pull request.
+changes-pr-view = View
+changes-error-no-git = git is not installed on { $host }.
+changes-error-not-a-repository = This folder is not in a git repository.
+changes-error-nothing-to-commit = Nothing to commit.
+changes-error-empty-message = Write a message first.
+changes-error-detached = HEAD is not on a branch: check one out to push or to open a pull request.
+changes-error-no-remote = This repository has no remote to push to.
+changes-error-not-pushed = Push the branch before opening a pull request.
+changes-error-rejected = The remote refused the push: { $detail }
+changes-error-no-gh = The GitHub CLI (gh) is not installed on { $host }. Install it there and run gh auth login.
+changes-error-gh-auth = The GitHub CLI on { $host } is not logged in. Run gh auth login there.
+changes-error-no-claude = Claude Code (claude) is not installed on { $host }.
+changes-error-bad-path = That file is outside the repository.
+changes-error-timed-out = { $seconds ->
+    [one] It took longer than a second and was stopped.
+   *[other] It took longer than { $seconds } seconds and was stopped.
+}
+changes-error-command-silent = { $program } failed and said nothing.
+changes-error-command = { $program } failed: { $detail }
 
 ## Writing to an agent outside its terminal (D291)
 

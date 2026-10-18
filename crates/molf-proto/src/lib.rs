@@ -41,6 +41,7 @@
 pub mod accounts;
 pub mod chat;
 pub mod error;
+pub mod git;
 pub mod input;
 pub mod messages;
 pub mod net;
@@ -55,6 +56,7 @@ pub mod worktree;
 pub use accounts::*;
 pub use chat::*;
 pub use error::*;
+pub use git::*;
 pub use input::*;
 pub use messages::*;
 pub use net::*;

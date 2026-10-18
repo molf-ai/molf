@@ -156,6 +156,8 @@ pub struct WindowView {
     /// macOS buttons were placed: a settings change is news only when one
     /// of them moved.
     backdrop: Option<(Surfaces, f32)>,
+    /// The Changes panel at the right edge, while open (D300).
+    changes: Option<gpui_kit::Entity<crate::gui::changes::ChangesPanel>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -222,6 +224,7 @@ impl WindowView {
             title: String::new(),
             ask: None,
             backdrop: None,
+            changes: None,
             _subscriptions: vec![observe, events, activation, bounds],
         }
     }
@@ -480,7 +483,8 @@ impl WindowView {
             .bg(frame.surfaces.island(&frame.chrome))
             .shadow(look::island_shadow())
             .overflow_hidden()
-            .child(div().flex_1().min_h_0().min_w_0().flex().child(content))
+            // The Changes panel, while open, at the island's right (D300).
+            .child(div().flex_1().min_h_0().min_w_0().flex().child(content).children(self.changes.clone()))
             .children(self.island_foot(shell, frame, cx))
             .into_any_element()
     }

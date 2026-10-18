@@ -37,8 +37,8 @@ fn a_hidden_session_comes_back_from_the_list(cx: &mut TestAppContext) {
 }
 
 /// D115: closing the tab of an unpinned session with a program running asks
-/// first. Cancel leaves everything, Pin & hide keeps the session out of
-/// sight, Stop ends exactly the process asked about.
+/// first. Cancel leaves everything, Stop ends exactly the process asked
+/// about; "Pin & hide" is gone with Pinned (D314).
 #[gpui_kit::test]
 fn closing_a_busy_session_asks_what_to_do(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
@@ -66,16 +66,16 @@ fn closing_a_busy_session_asks_what_to_do(cx: &mut TestAppContext) {
     assert_eq!((sessions(cx).len(), terminal_tabs(&model(cx), 0)), (3, 3), "and nothing happened");
 
     cx.simulate_keystrokes(window, "ctrl-shift-w");
-    press(cx, "close-pin");
-    assert_eq!(pinned(cx), vec![3]);
-    assert_eq!(sessions(cx), vec![3, 1, 2], "pinned, it heads the list");
-    assert_eq!(order(&model(cx)), vec![1, 2], "and its tab is hidden");
+    assert!(dialog(cx));
+    assert!(!has(cx, window, "close-pin"), "nothing to pin with");
+    press(cx, "close-cancel");
 
     let tab = model(cx).tab_of(SessionId::new(0, 2)).unwrap();
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.close_tab(tab, cx)));
     cx.run_until_parked();
     press(cx, "close-stop");
-    assert_eq!(sessions(cx), vec![3, 1]);
+    assert_eq!(sessions(cx), vec![1, 3]);
+    assert!(pinned(cx).is_empty());
     let last = daemon.0.calls.borrow().last().cloned();
     assert!(
         matches!(last, Some(Call::Kill { session: molf_proto::SessionId(2), incarnation: 1, if_idle: false })),

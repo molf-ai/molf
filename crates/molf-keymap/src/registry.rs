@@ -288,6 +288,9 @@ commands! {
             "right" => "cmd-workspace-move-tab-to-pane-right",
         ];
         ToggleSidebar () => "cmd-workspace-toggle-sidebar";
+        /// The Changes panel at the window's right edge: the repository of
+        /// the session in front (D300).
+        ToggleChanges () => "cmd-workspace-toggle-changes";
         /// Into the session list, opening it if hidden (W10, S2).
         FocusSidebar () => "cmd-workspace-focus-sidebar";
         CommandPalette () => "cmd-workspace-command-palette";

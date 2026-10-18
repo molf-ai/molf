@@ -132,6 +132,13 @@ pub struct TerminalView {
     /// fractions, and rounding each one away loses slow scrolls entirely.
     wheel_debt: f32,
     thumb_grab: Option<f32>,
+    /// Buttons whose press went to the program and whose release has not.
+    /// Only those are released to it: the terminal hears a release anywhere
+    /// in the window (`on_mouse_up_out`), and a click on the sidebar is no
+    /// button of the program's.
+    held: Vec<WireButton>,
+    #[cfg(test)]
+    mouse_reports: SharedCell<usize>,
     search: Option<Search>,
     matches: Option<Matches>,
     /// The rows as text runs of the accessibility tree (TS5): built per
@@ -222,6 +229,9 @@ impl TerminalView {
             resize_later: None,
             wheel_debt: 0.0,
             thumb_grab: None,
+            held: Vec::new(),
+            #[cfg(test)]
+            mouse_reports: SharedCell::new(0),
             search: None,
             matches: None,
             spoken: Rc::new([]),
@@ -235,6 +245,13 @@ impl TerminalView {
             chat: None,
             chat_shown: false,
         }
+    }
+
+    /// How many mouse events went to the program: the stand-in daemon of
+    /// the tests has no line for input to go down.
+    #[cfg(test)]
+    pub fn mouse_reports(&self) -> usize {
+        self.mouse_reports.get()
     }
 
     fn client(&self, _: &App) -> Option<Arc<Client>> {
@@ -706,8 +723,15 @@ impl TerminalView {
     }
 
     /// Terminal | Chat while the agent can be shown as a chat: over the
-    /// screen's top right corner, or — `floating` off — in the chat's own
-    /// header, where it covers no message.
+    /// screen's top right corner — under the find bar, not over its close
+    /// button — or, `floating` off, in the chat's own header, where it
+    /// covers no message.
+    ///
+    /// Floating, it is the switch's to click, not the screen's (D310): the
+    /// screen under it hears neither the press nor the release — a program
+    /// with the mouse would get a click it never saw the pointer reach — and
+    /// only the wheel goes through. What a click on the pane does besides,
+    /// bring its group forward, the switch then does itself.
     fn mode_switch(&self, floating: bool, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         if !(self.chat_possible() || self.chat_shown) {
             return None;
@@ -717,7 +741,9 @@ impl TerminalView {
         Some(
             div()
                 .debug_selector(|| "mode-switch".to_string())
-                .when(floating, |el| el.absolute().top(rems_from_px(6.)).right(rems_from_px(14.)))
+                .when(floating, |el| {
+                    el.absolute().top(rems_from_px(6.)).right(rems_from_px(14.)).block_mouse_except_scroll()
+                })
                 .flex()
                 .gap(rems_from_px(2.))
                 .p(rems_from_px(2.))
@@ -734,7 +760,10 @@ impl TerminalView {
                         .ghost()
                         .xsmall()
                         .selected(!chat)
-                        .on_click(cx.listener(|this, _, window, cx| this.show_chat(false, window, cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.show_chat(false, window, cx);
+                            this.come_forward(cx);
+                        })),
                 )
                 .child(
                     Button::new("mode-chat")
@@ -745,9 +774,27 @@ impl TerminalView {
                         .xsmall()
                         .selected(chat)
                         .tooltip_with_action(t!("chat-switch-chat"), &ToggleChat, None)
-                        .on_click(cx.listener(|this, _, window, cx| this.show_chat(true, window, cx))),
-                ),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.show_chat(true, window, cx);
+                            this.come_forward(cx);
+                        })),
+                )
+                // The Changes panel beside it (D300).
+                .child(crate::gui::changes::mode_button(key(self.host, self.session), cx)),
         )
+    }
+
+    /// This tab's group the active one, as a click anywhere else on the
+    /// pane makes it: the keyboard just went into it, and the next layout
+    /// change would otherwise give it back to the group the model thinks
+    /// is in front.
+    fn come_forward(&self, cx: &mut Context<Self>) {
+        let session = key(self.host, self.session);
+        shell::later(cx, move |shell, cx| {
+            if let Some(tab) = shell.model().tab_of(session) {
+                drop(shell.apply(cx, |ws| ws.select(tab)));
+            }
+        });
     }
 
     /// The field shown or put away, and the keyboard with it.
@@ -1017,12 +1064,13 @@ impl Render for TerminalView {
                     .on_action(cx.listener(Self::on_cancel_dictation))
                     .child(element)
                     .children(pill)
+                    // Only says where a link goes: clicks pass through it.
                     .children(target.map(|url| link_target(url, popover, popover_text, border)))
-                    .children(thumb.map(|(start, length)| self.scrollbar(start, length, bar_color, cx))),
+                    .children(thumb.map(|(start, length)| self.scrollbar(start, length, bar_color, cx)))
+                    .children(self.mode_switch(true, cx)),
             )
             .children(compose)
             .children(self.status_line(cx))
-            .children(self.mode_switch(true, cx))
             .into_any_element()
     }
 }

@@ -1,10 +1,11 @@
 # What macOS reads before it runs anything (MC1, D156): `molf.app` around the
-# two binaries. The identifier in assets/macos/Info.plist is the phone
-# client's, one name for the product on both systems; without it
-# `UNUserNotificationCenter` aborts the process and GPUI turns system
-# notifications off, which is the whole reason the bundle exists. The
-# microphone line is molf's own; without it the question went to the
-# terminal molf was started from.
+# two binaries. The identifier in assets/macos/Info.plist is flof's
+# (`flof.app`; the phone keeps `molf.app`), and the name macOS shows — menu
+# bar, Dock, notifications, privacy prompts — is `flof`; without an
+# identifier `UNUserNotificationCenter` aborts the process and GPUI turns
+# system notifications off, which is the whole reason the bundle exists. The
+# microphone line is the app's own; without it the question went to the
+# terminal it was started from.
 #
 # The result is the install step: `molf` (window and tray) and `molf-server`
 # must sit next to each other (`current_exe`), so both move into

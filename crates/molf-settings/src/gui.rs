@@ -149,6 +149,11 @@ pub struct Sidebar {
     /// How many past conversations of an agent each project offers to
     /// resume under its sessions (S13); 0 shows none.
     pub conversations: u8,
+    /// How many days of nothing committed or touched make a worktree whose
+    /// branch is not merged old enough to clean up (D352); 0 offers only
+    /// merged ones, asks the hosts nothing ahead of a look, and shows no
+    /// "N old" on a project's head.
+    pub stale_days: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]

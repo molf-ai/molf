@@ -236,6 +236,7 @@ impl Shell {
         self.links.remove(&host);
         self.forget_forwards(host);
         self.worktrees.forget(host);
+        self.facts.forget(host);
         let changes = self.table.drop_host(host);
         self.carry_out_table(changes, cx);
         self.views.retain(|key, _| key.host != host);

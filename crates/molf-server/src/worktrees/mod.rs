@@ -8,6 +8,7 @@
 //! a thread of their own (`server/worktrees.rs`), never on the one that
 //! carries keystrokes.
 
+pub mod facts;
 mod git;
 pub mod setup;
 #[cfg(test)]
@@ -272,20 +273,38 @@ pub fn sessions_in<'a>(path: &Path, sessions: impl IntoIterator<Item = &'a Sessi
         .collect()
 }
 
+/// What a branch is merged into when it is merged (D317): the repository's
+/// default branch and the main checkout's. The one rule behind
+/// `WorktreeState::merged` and `WorktreeFacts::merged` (D351).
+struct Targets {
+    default: String,
+    ours: Option<String>,
+}
+
+impl Targets {
+    fn of(main: &Path) -> Self {
+        Self { default: default_base(main), ours: checked_out(main) }
+    }
+
+    /// The default branch itself is what others are merged into, not a
+    /// branch to clean up.
+    fn is_one(&self, branch: &str) -> bool {
+        Some(branch) == self.default.strip_prefix("origin/")
+            || Some(branch) == self.ours.as_deref()
+            || branch == self.default
+    }
+
+    fn all(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.default.as_str()).chain(self.ours.as_deref())
+    }
+}
+
 /// Whether `branch` is in the repository's default branch or in the main
 /// checkout's: its commits are not lost with it.
 fn merged(main: &Path, branch: &str) -> bool {
-    let default = default_base(main);
-    let ours = checked_out(main);
-    // The default branch itself is what others are merged into, not a
-    // branch to clean up.
-    if Some(branch) == default.strip_prefix("origin/") || Some(branch) == ours.as_deref() || branch == default {
-        return false;
-    }
-    [Some(default), ours]
-        .into_iter()
-        .flatten()
-        .any(|target| succeeds(git(main).args(["merge-base", "--is-ancestor", branch, &target])))
+    let targets = Targets::of(main);
+    !targets.is_one(branch)
+        && targets.all().any(|target| succeeds(git(main).args(["merge-base", "--is-ancestor", branch, target])))
 }
 
 /// `WorktreeState`: what removing the worktree at `path` would lose.

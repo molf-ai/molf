@@ -5,6 +5,7 @@ use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, prelude::*}
 use molf_layout::{Content, GroupId, Place};
 
 use super::{Targets, WindowView};
+use crate::gui::look::{self, Surfaces};
 use crate::gui::scale::rems_from_px;
 use crate::gui::{
     control::control_with_id,
@@ -23,7 +24,7 @@ impl Render for DragGhost {
         div()
             .px_2()
             .py_1()
-            .rounded(rems_from_px(4.))
+            .rounded(rems_from_px(look::CONTROL_RADIUS))
             .bg(theme.secondary)
             .border_1()
             .border_color(theme.border)
@@ -79,23 +80,36 @@ impl WindowView {
             if hides { (IconName::Minus, t!("tab-hide")) } else { (IconName::Close, t!("tab-close")) };
         let ghost = label.clone();
         let targets = targets.clone();
-        let hover = theme.secondary_hover;
+        let hover = theme.foreground.opacity(look::HOVER_ALPHA);
+        // A pill (D287): the selected tab a lighter fill, and where the
+        // keyboard goes — the selected tab of the active group — the accent
+        // in its text and a hairline of it round the pill.
+        let focused = selected && active;
         control_with_id(("tab", tab_id.0), Role::Tab, label.clone())
             .debug_selector(move || format!("tab-{}", tab_id.0))
             .flex_none()
             .max_w(rems_from_px(220.))
-            .px_3()
-            .h_full()
+            .h(rems_from_px(look::STRIP_HEIGHT - look::TAB_INSET))
+            .pl(rems_from_px(10.))
+            .pr(rems_from_px(5.))
             .flex()
             .items_center()
-            .gap_2()
+            .gap(rems_from_px(6.))
             .text_sm()
-            .text_color(if selected { theme.tab_active_foreground } else { theme.tab_foreground })
+            .rounded(rems_from_px(look::CONTROL_RADIUS))
+            .border_1()
+            .border_color(if focused {
+                theme.primary.opacity(look::ACCENT_EDGE_ALPHA)
+            } else {
+                gpui_kit::transparent_black()
+            })
+            .text_color(match (selected, active) {
+                (true, true) => theme.primary,
+                (true, false) => theme.tab_active_foreground,
+                (false, _) => theme.tab_foreground,
+            })
             .when(selected, |d| d.bg(theme.tab_active))
-            // Where the keyboard goes: the selected tab of the active
-            // group carries the accent.
-            .border_t_2()
-            .border_color(if selected && active { theme.primary } else { gpui_kit::transparent_black() })
+            .when(!selected, |d| d.hover(move |s| s.bg(hover)))
             .map(|tab| match dictating {
                 Some(dictating) => tab.child(dictating),
                 None => tab.children(dot),
@@ -104,19 +118,34 @@ impl WindowView {
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             // Another host's session says whose it is, after its name:
             // two sessions of one name on two machines are told apart
-            // (D211). This machine's carry nothing.
+            // (D211). This machine's carry nothing. A chip with a dot for
+            // whether the host is reached now.
             .children(key.filter(|k| k.host != LOCAL).map(|k| {
+                let reached = shell.connected_to(k.host);
                 div()
                     .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(rems_from_px(4.))
+                    .px(rems_from_px(6.))
+                    .h(rems_from_px(18.))
+                    .rounded(rems_from_px(look::HOVER_RADIUS))
+                    .border_1()
+                    .border_color(Surfaces::hairline(theme))
                     .text_xs()
                     .text_color(theme.muted_foreground)
+                    .child(div().flex_none().size(rems_from_px(6.)).rounded_full().bg(if reached {
+                        theme.success
+                    } else {
+                        theme.muted_foreground
+                    }))
                     .child(SharedString::from(shell.host_name(k.host)))
             }))
             .child(
                 control_with_id(("close", tab_id.0), Role::Button, close_label.clone())
                     .debug_selector(move || format!("close-{}", tab_id.0))
-                    .p(rems_from_px(2.))
-                    .rounded(rems_from_px(3.))
+                    .p(rems_from_px(3.))
+                    .rounded(rems_from_px(look::HOVER_RADIUS))
                     .text_color(theme.muted_foreground)
                     .hover(move |s| s.bg(hover))
                     .child(gpui_kit::component::Icon::new(close_icon).xsmall())

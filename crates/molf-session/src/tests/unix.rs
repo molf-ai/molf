@@ -407,6 +407,23 @@ mod queue {
         }
     }
 
+    /// A paste many times the pty's buffer reaches the program whole, and
+    /// what is typed after it still arrives: the writer waits for a slow
+    /// reader rather than taking a full pty for a gone one (91a2294).
+    #[test]
+    fn a_paste_bigger_than_the_ptys_buffer_arrives_whole_and_input_goes_on() {
+        let mut probe = Probe::start(
+            "stty raw -echo; printf 'ready>'; sleep 1; head -c 60000 | wc -c | tr -d ' '; stty sane; read x; echo \"after-$x\"; exec sleep 30",
+        );
+        probe.wait_text("ready>");
+        let paste: Vec<u8> =
+            (0..).flat_map(|n: u32| format!("line {n:05} of a long prompt\n").into_bytes()).take(60000).collect();
+        probe.session.paste(&paste).unwrap();
+        probe.wait_text("60000");
+        probe.session.write(b"ok\r").unwrap();
+        probe.wait_text("after-ok");
+    }
+
     /// The engine answers a program's queries through the same queue, in
     /// order with what is typed.
     #[test]

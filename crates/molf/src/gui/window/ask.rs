@@ -1,16 +1,17 @@
-//! `ssh`'s question as a sheet under the top bar (D213).
+//! `ssh`'s question as a sheet under the top strips (D213).
 
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::{AnyElement, Context, Focusable, SharedString, Window, div, prelude::*};
 
 use super::WindowView;
+use crate::gui::look;
 use crate::gui::scale::rems_from_px;
 use crate::gui::shell::{self};
 use crate::t;
 
 impl WindowView {
     /// `ssh`'s question, in the window in front, as a sheet under the top
-    /// bar (D213): the known ones in words of ours, anything else as `ssh`
+    /// strips (D213): the known ones in words of ours, anything else as `ssh`
     /// put it. Enter answers, Escape and Cancel say no.
     pub(super) fn ask_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::askpass::Asked;
@@ -59,7 +60,8 @@ impl WindowView {
             .id("ask-sheet")
             .debug_selector(|| "ask-sheet".into())
             .absolute()
-            .top(rems_from_px(28.))
+            // Under the top strips, floating as the cards do (D287).
+            .top(rems_from_px(look::GAP + 2. * look::STRIP_INSET + look::STRIP_HEIGHT))
             .left_0()
             .right_0()
             .flex()
@@ -71,9 +73,8 @@ impl WindowView {
                     .gap_3()
                     .bg(theme.popover)
                     .border_1()
-                    .border_t_0()
                     .border_color(theme.border)
-                    .rounded_b(rems_from_px(10.))
+                    .rounded(rems_from_px(look::PANEL_RADIUS))
                     .shadow_lg()
                     .on_action(cx.listener(move |this, _: &gpui_kit::component::input::Escape, window, cx| {
                         this.answer_ask(id, None, window, cx)

@@ -6,17 +6,25 @@
 //!
 //! Here the view, its focus and its frame; `actions` the commands, `drag`
 //! a tab or row being dragged, `group` the splits and groups, `tab` one tab
-//! of a strip, `top_bar` the bars above the layout, `ask` `ssh`'s question.
+//! of a strip, `top_bar` what the window says of itself, `ask` `ssh`'s
+//! question.
+//!
+//! The window is drawn as cards on a frame (D287): every group a rounded
+//! card with a gap round it, over a frame the desktop may show through. On
+//! macOS the system's titlebar is transparent and its buttons sit on the
+//! strip of the card in the top left corner.
 
 use std::rc::Rc;
 
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::{
-    App, Context, DragMoveEvent, FocusHandle, Focusable, MouseButton, Subscription, Window, div, prelude::*,
+    App, Bounds, Context, Div, DragMoveEvent, ElementId, FocusHandle, Focusable, MouseButton, Pixels, Stateful,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*,
 };
-use molf_layout::{Content, GroupId, TabId, WindowId, Zone};
+use molf_layout::{Axis, Content, GroupId, Node, TabId, WindowId, Zone};
 
 use super::{
+    look::{self, Surfaces},
     sessions::SessionList,
     shell::{self, Dragged, Shell, ShellEvent},
 };
@@ -33,6 +41,70 @@ mod top_bar;
 /// The other windows a tab here can be sent to (P16 in the archive), by
 /// number: worked out once a frame, shared by every tab's menu.
 type Targets = Rc<[(u32, WindowId)]>;
+
+/// What a frame decides once for every group it draws (D287).
+pub(super) struct Frame {
+    pub surfaces: Surfaces,
+    /// The group in the window's top left corner: its strip begins with the
+    /// window's own items, after the macOS buttons when `lights`.
+    pub top_left: Option<GroupId>,
+    /// The group in the top right corner: its strip ends with the rest.
+    pub top_right: Option<GroupId>,
+    /// The macOS buttons are over the top-left strip: not in full screen,
+    /// where the system hides them, and not under the status line, which
+    /// then takes them.
+    pub lights: bool,
+    /// More than one group: the edge of the active one says it is.
+    pub split: bool,
+}
+
+/// The group in a top corner of the tree: the first child of every split
+/// down, but the last of a row for the right corner.
+fn corner(node: &Node, right: bool) -> Option<GroupId> {
+    match node {
+        Node::Group(group) => Some(group.id),
+        Node::Split(split) => {
+            let child = match (split.axis, right) {
+                (Axis::Horizontal, true) => split.children.last(),
+                _ => split.children.first(),
+            };
+            corner(&child?.node, right)
+        }
+    }
+}
+
+/// Options of a terminal window (D287). On macOS the system's titlebar is
+/// transparent with its buttons on the top-left strip, and the window moves
+/// by what molf draws: AppKit, left to drag the titlebar itself, would take
+/// a tab dragged in the top strip for the window, and since macOS 27 holds
+/// every click there back to tell it from a double click.
+pub fn options(bounds: Bounds<Pixels>, surfaces: Surfaces, zoom: f32) -> WindowOptions {
+    let macos = cfg!(target_os = "macos");
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        app_id: Some("molf".to_string()),
+        titlebar: Some(TitlebarOptions {
+            title: None,
+            appears_transparent: macos,
+            traffic_light_position: macos.then(|| look::traffic_lights(zoom)),
+        }),
+        app_owns_titlebar_drag: macos,
+        window_background: surfaces.backdrop(),
+        ..Default::default()
+    }
+}
+
+/// What a window of ours shows behind it, brought in line with the settings
+/// (D287): the backdrop it asks the desktop for, and the widget library's
+/// root, which paints the theme's background opaque under everything unless
+/// told otherwise. The view paints the frame itself.
+pub fn apply_backdrop(surfaces: Surfaces, window: &mut Window, cx: &mut App) {
+    window.set_background_appearance(surfaces.backdrop());
+    gpui_kit::base::Root::update(window, cx, |root, _, cx| {
+        root.style().background = Some(gpui_kit::transparent_black().into());
+        cx.notify();
+    });
+}
 
 pub struct WindowView {
     pub id: WindowId,
@@ -54,13 +126,20 @@ pub struct WindowView {
     /// The field of `ssh`'s question being asked here, by the question's
     /// id (D213).
     ask: Option<(u64, gpui_kit::Entity<gpui_kit::component::input::InputState>, Subscription)>,
+    /// What the window last asked the desktop for, and at which zoom the
+    /// macOS buttons were placed: a settings change is news only when one
+    /// of them moved.
+    backdrop: Option<(Surfaces, f32)>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl WindowView {
     pub fn new(id: WindowId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let shell = shell::shell(cx);
-        let observe = cx.observe(&shell, |_, _, cx| cx.notify());
+        let observe = cx.observe_in(&shell, window, |this: &mut Self, _, window, cx| {
+            this.follow_backdrop(window, cx);
+            cx.notify();
+        });
         // The keyboard follows the model when the layout changes — a click
         // on a strip or a border must not leave it on the root, which takes
         // focus on any click it sees — and not on news that leaves the layout
@@ -96,8 +175,13 @@ impl WindowView {
             Self::request_close(id, cx);
             false
         });
-        // A window that opens takes the keyboard where its model says.
-        cx.defer_in(window, |this, window, cx| this.refocus(window, cx));
+        // A window that opens takes the keyboard where its model says. Its
+        // backdrop is followed from here on: the library's root, which it
+        // touches, exists only once this view does.
+        cx.defer_in(window, |this, window, cx| {
+            this.follow_backdrop(window, cx);
+            this.refocus(window, cx);
+        });
         Self {
             id,
             focused: None,
@@ -111,8 +195,50 @@ impl WindowView {
             to_terminal: false,
             title: String::new(),
             ask: None,
+            backdrop: None,
             _subscriptions: vec![observe, events, activation, bounds],
         }
+    }
+
+    /// `window.opacity`, `window.blur` and the zoom, live (D287): the
+    /// backdrop, and the macOS buttons kept centred on a strip that grows
+    /// with the zoom.
+    fn follow_backdrop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (surfaces, zoom) = {
+            let shell = shell::shell(cx);
+            let settings = shell.read(cx).settings();
+            (Surfaces::new(&settings.window), settings.appearance.zoom.get())
+        };
+        if self.backdrop == Some((surfaces, zoom)) {
+            return;
+        }
+        self.backdrop = Some((surfaces, zoom));
+        apply_backdrop(surfaces, window, cx);
+        #[cfg(target_os = "macos")]
+        window.set_traffic_light_position(look::traffic_lights(zoom));
+    }
+
+    /// Empty chrome the window moves by (D287) — the room of the macOS
+    /// buttons, a strip past its tabs, the top edge. The press itself hands
+    /// the move to the system (`performWindowDragWithEvent:` wants the
+    /// mouse-down event), and the second press of a double click does what
+    /// the desktop's titlebar double click does — Tauri's drag regions on
+    /// macOS work the same way. Starting on the first move instead, as GPUI
+    /// Kit's title bar does, would hand AppKit a drag event it is not
+    /// documented to take. Elsewhere the system's titlebar is still there,
+    /// and this is a plain element.
+    fn grip(&self, id: impl Into<ElementId>, element: Div) -> Stateful<Div> {
+        let element = element.id(id);
+        if !cfg!(target_os = "macos") {
+            return element;
+        }
+        element.on_mouse_down(MouseButton::Left, |event, window, _| {
+            if event.click_count >= 2 {
+                window.titlebar_double_click();
+            } else {
+                window.start_window_move();
+            }
+        })
     }
 
     /// The window's close button. The model decides: another window alive —
@@ -214,7 +340,8 @@ impl Focusable for WindowView {
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shell_entity = shell::shell(cx);
-        let (title, dragging, layout, status, top_bar, other_build) = {
+        let lights = cfg!(target_os = "macos") && !window.is_fullscreen();
+        let (title, dragging, layout, status, other_build, surfaces) = {
             let shell = shell_entity.read(cx);
             let Some(model) = shell.model().window(self.id) else { return div().into_any_element() };
             // "flof", and with two or more windows "flof — N" (W8).
@@ -225,9 +352,17 @@ impl Render for WindowView {
             };
             let targets: Targets =
                 shell.model().windows().iter().filter(|w| w.id != self.id).map(|w| (w.number, w.id)).collect();
-            let layout = self.node(model.root(), model.active_group(), shell, &targets, cx);
+            let status = self.status(shell, lights, cx);
+            let frame = Frame {
+                surfaces: Surfaces::new(&shell.settings().window),
+                top_left: corner(model.root(), false),
+                top_right: corner(model.root(), true),
+                lights: lights && status.is_none(),
+                split: matches!(model.root(), Node::Split(_)),
+            };
+            let layout = self.node(model.root(), model.active_group(), shell, &targets, &frame, cx);
             let other_build = self.other_build(shell, cx);
-            (title, shell.drag().is_some(), layout, self.status(shell, cx), self.top_bar(shell, cx), other_build)
+            (title, shell.drag().is_some(), layout, status, other_build, frame.surfaces)
         };
         if title != self.title {
             window.set_window_title(&title);
@@ -236,6 +371,7 @@ impl Render for WindowView {
 
         let sheet = self.ask_sheet(window, cx);
         let theme = cx.theme();
+        let gap = rems_from_px(look::GAP);
         let root = div()
             .id("root")
             .relative()
@@ -244,7 +380,10 @@ impl Render for WindowView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            // The frame: cards stand on it with a gap round each (D287).
+            .p(gap)
+            .gap(gap)
+            .bg(surfaces.frame(theme))
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             // The window that started a drag hears every move and the
@@ -259,8 +398,10 @@ impl Render for WindowView {
                 }),
             );
         let root = self.register_actions(root, cx);
+        // The gap above the cards moves the window, as a titlebar would.
+        let top_edge = self.grip("grip-top", div().absolute().top_0().left_0().right_0().h(gap));
         let layout = div().min_w_0().h_full().flex().child(layout);
-        let body = div().id("body").flex_1().min_h_0().flex();
+        let body = div().id("body").flex_1().min_h_0().flex().gap(gap);
         let body = match other_build {
             // The list keeps a column of its own at its edge, and the
             // question takes the place of the terminal (D223).
@@ -270,6 +411,6 @@ impl Render for WindowView {
             }
             None => body.child(layout.flex_1()),
         };
-        root.child(top_bar).children(status).child(body).children(sheet).into_any_element()
+        root.children(status).child(body).child(top_edge).children(sheet).into_any_element()
     }
 }

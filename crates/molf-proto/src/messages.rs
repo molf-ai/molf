@@ -27,7 +27,8 @@ use crate::{
     session::{SessionId, SessionInfo, SessionMeta},
     settings::{DaemonSettingsState, InstalledAgent, NetStatus, SettingEdit},
     worktree::{
-        MadeWorktree, NewWorktree, RemoveWorktree, RemovedWorktree, WorktreeBases, WorktreeFailure, WorktreeState,
+        MadeWorktree, NewWorktree, RemoveWorktree, RemovedWorktree, RepoWorktrees, WorktreeBases, WorktreeFailure,
+        WorktreeState,
     },
 };
 
@@ -442,6 +443,13 @@ pub enum Call {
     /// Its sessions stopped, the worktree removed, its branch deleted when
     /// merged: the answer is `WorktreeRemoved`.
     RemoveWorktree(RemoveWorktree),
+    /// Every worktree of the repository each folder is in, as git lists
+    /// them (D332): the answer is `Worktrees`. A window asks when its
+    /// projects or its sessions' repositories change, and when it comes
+    /// back to the person — the daemon watches nothing for it.
+    Worktrees {
+        folders: Vec<WirePath>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -638,6 +646,10 @@ pub enum CallResult {
     WorktreeCreated(MadeWorktree),
     WorktreeState(WorktreeState),
     WorktreeRemoved(RemovedWorktree),
+    /// One entry per folder asked that is in a repository.
+    Worktrees {
+        repos: Vec<RepoWorktrees>,
+    },
     /// A worktree call that did nothing, and why.
     WorktreeRefused(WorktreeFailure),
     Error(CallError),

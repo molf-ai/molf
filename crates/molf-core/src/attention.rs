@@ -249,6 +249,7 @@ mod tests {
             agent: Some(AgentInfo { name: "claude".into(), state, what: None, seen }),
             pinned: false,
             repo: None,
+            ports: None,
         }
     }
 

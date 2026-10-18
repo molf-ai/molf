@@ -250,6 +250,7 @@ impl WorktreeSheet {
             shell.request(target.host, Call::CreateWorktree(request), move |shell, result, cx| match result {
                 CallResult::WorktreeCreated(made) => {
                     let command = agent.then(|| shell.agent_command()).flatten();
+                    shell.ask_worktrees(Some(target.host), true, cx);
                     let setup = made.setup.as_ref().map(|script| script.as_path());
                     let line = start_line(setup, command.as_deref());
                     let prompt = prompt.filter(|_| command.is_some());

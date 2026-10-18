@@ -24,6 +24,7 @@ fn session() -> SessionInfo {
         }),
         pinned: false,
         repo: None,
+        ports: None,
     }
 }
 

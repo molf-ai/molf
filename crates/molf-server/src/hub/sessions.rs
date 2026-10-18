@@ -148,6 +148,7 @@ impl Hub {
             meta.cwd.restart(cwd.clone());
             meta.agent.reset();
             meta.title.clear();
+            meta.ports.clear();
             meta.program = program.clone();
             meta.args = args.clone();
             (incarnation, meta.cols, meta.rows, meta.theme)

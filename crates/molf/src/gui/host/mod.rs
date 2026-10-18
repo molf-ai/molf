@@ -229,6 +229,8 @@ impl Shell {
         self.close_questions(host);
         // Its link goes first: nothing it still says is taken in.
         self.links.remove(&host);
+        self.forget_forwards(host);
+        self.worktrees.forget(host);
         let changes = self.table.drop_host(host);
         self.carry_out_table(changes, cx);
         self.views.retain(|key, _| key.host != host);

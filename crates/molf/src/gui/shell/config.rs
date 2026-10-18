@@ -140,6 +140,7 @@ impl Shell {
         self.follow_hosts(cx);
         // Projects added or taken out (S13); nothing asked when they stayed.
         self.ask_conversations(None, false, cx);
+        self.ask_worktrees(None, false, cx);
         cx.notify();
     }
 

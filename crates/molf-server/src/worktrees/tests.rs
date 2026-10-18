@@ -276,6 +276,7 @@ fn a_session_is_in_a_worktree_by_its_folder() {
         repo: worktree.map(|w| {
             Box::new(molf_proto::Repo { root: WirePath::from("/g/app"), worktree: WirePath::from(w), branch: None })
         }),
+        ports: None,
     };
     let sessions = [
         info(1, "/g/app-x/src", Some("/g/app-x")),
@@ -291,7 +292,56 @@ fn backups_of_env_files_are_not_copied() {
     for name in [".env", ".env.local", ".env.development", ".env.production.local"] {
         assert!(super::is_env_file(name), "{name}");
     }
-    for name in [".env.bak-2026-08-26-acctfix", ".env.pre-ahrefs-20260912.bak", ".env.backup", ".env~", ".env.orig", "env"] {
+    for name in
+        [".env.bak-2026-08-26-acctfix", ".env.pre-ahrefs-20260912.bak", ".env.backup", ".env~", ".env.orig", "env"]
+    {
         assert!(!super::is_env_file(name), "{name}");
     }
+}
+
+#[test]
+fn the_list_of_worktrees_is_read_as_git_writes_it() {
+    let porcelain = "worktree /g/app\nHEAD 1111\nbranch refs/heads/main\n\n\
+                     worktree /g/app-feed\nHEAD 2222\nbranch refs/heads/feat/feed\n\n\
+                     worktree /g/app-check\nHEAD 3333\ndetached\n\n\
+                     worktree /g/app/.claude/worktrees/wf_1\nHEAD 4444\nbranch refs/heads/wf_1\nlocked claude agent\n\n\
+                     worktree /tmp/gone\nHEAD 5555\nbranch refs/heads/gone\nprunable gitdir file points to non-existent location\n";
+    let listed = parse_list(porcelain);
+    let shape: Vec<(&str, Option<&str>, bool, bool)> = listed
+        .iter()
+        .map(|w| (w.path.as_path().to_str().unwrap(), w.branch.as_deref(), w.locked, w.prunable))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            ("/g/app", Some("main"), false, false),
+            ("/g/app-feed", Some("feat/feed"), false, false),
+            ("/g/app-check", None, false, false),
+            ("/g/app/.claude/worktrees/wf_1", Some("wf_1"), true, false),
+            ("/tmp/gone", Some("gone"), false, true),
+        ]
+    );
+    let bare = parse_list("worktree /g/app.git\nbare\n\nworktree /g/app-x\nHEAD 1\nbranch refs/heads/x\n");
+    assert_eq!(bare.len(), 1, "a bare repository's own entry is no checkout");
+    assert_eq!(bare[0].path.as_path(), Path::new("/g/app-x"));
+    assert!(parse_list("").is_empty());
+}
+
+#[test]
+fn every_worktree_of_a_project_is_listed_from_any_folder_of_it() {
+    let repos = repos();
+    let made = create(&new(&repos.main, "feed")).unwrap();
+    let plain = repos.top.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let folders =
+        [WirePath::new(repos.main.join("apps/web")), WirePath::new(&plain), WirePath::new(made.path.as_path())];
+    let lists = lists(&folders);
+    assert_eq!(lists.len(), 2, "the plain folder is in no repository");
+    for list in &lists {
+        assert_eq!(list.repo.as_path(), repos.main, "the main checkout");
+        let paths: Vec<&Path> = list.worktrees.iter().map(|w| w.path.as_path()).collect();
+        assert_eq!(paths, [repos.main.as_path(), made.path.as_path()]);
+        assert_eq!(list.worktrees[1].branch.as_deref(), Some("feed"));
+    }
+    assert_eq!(lists[0].folder, folders[0], "each answer names the folder asked");
 }

@@ -20,10 +20,18 @@ use crate::gui::look::{self, AgentLook};
 use crate::gui::scale::rems_from_px;
 use crate::gui::{
     control::control_with_id,
+    ports::Forwarding,
     shell::{self, Dragged, Shell},
     table::{Key, LOCAL},
 };
 use crate::t;
+
+/// How many of a session's ports its row shows: a dev server and its
+/// helpers fit, a session listening on a dozen is not drawn as a dozen.
+const SHOWN_PORTS: usize = 3;
+
+/// The mark beside a port: Lucide's `arrow-up-right`, "opens elsewhere".
+const OPEN: &str = "icons/arrow-up-right.svg";
 
 /// What a dragged row shows under the cursor.
 struct RowGhost(SharedString);
@@ -236,6 +244,7 @@ impl SessionList {
                 .child(SharedString::from(look::ago(at.elapsed())))
         });
         let place = shell.far_name(id.host).filter(|_| shell.remote_hosts() > 1);
+        let ports = if away { Vec::new() } else { self.port_chips(id, info, shell, cx) };
         let under: AnyElement = match (away, state) {
             (true, _) => div().child(SharedString::from(t!("session-offline"))).into_any_element(),
             (false, AgentLook::NeedsYou) => div()
@@ -264,8 +273,59 @@ impl SessionList {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .child(under)
+                    .children(ports)
                     .children(place.map(|place| div().flex_none().child(SharedString::from(place)))),
             )
+    }
+
+    /// The ports the session listens on (D330), lowest first, a few of
+    /// them: each a click away from the browser — another host's forwarded
+    /// first (D331). A forwarded one is in the focus colour; "Stop
+    /// forwarding" is in the row's menu.
+    fn port_chips(&self, id: Key, info: &SessionInfo, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
+        let chrome = look::Chrome::of(cx.theme());
+        let here = shell.far_name(id.host).is_none();
+        let hover = chrome.hover();
+        info.ports()
+            .iter()
+            .take(SHOWN_PORTS)
+            .map(|&port| {
+                let number = port.to_string();
+                let forwarding = shell.forwarding(id.host, port);
+                let label = match (here, forwarding) {
+                    (true, _) => t!("port-open", port = number.as_str()),
+                    (false, None) => t!("port-forward-open", port = number.as_str()),
+                    (false, Some(Forwarding::Opening)) => t!("port-forwarding", port = number.as_str()),
+                    (false, Some(Forwarding::Open(local))) => t!("port-forwarded", local = local.to_string()),
+                };
+                let lit = matches!(forwarding, Some(Forwarding::Open(_)));
+                let selector = format!("port-{}-{port}", tag(id));
+                let tooltip: SharedString = label.clone().into();
+                let host = id.host;
+                control_with_id(SharedString::from(selector.clone()), Role::Button, label)
+                    .debug_selector(move || selector.clone())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .px(rems_from_px(4.))
+                    .rounded(rems_from_px(4.))
+                    .text_color(if lit { chrome.focus } else { chrome.secondary })
+                    .when(forwarding == Some(Forwarding::Opening), |chip| chip.opacity(0.6))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                    .child(SharedString::from(number))
+                    .child(gpui_kit::component::Icon::default().path(OPEN).size(rems_from_px(10.)))
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        // The browser, not the session: the row stays as
+                        // it is.
+                        cx.stop_propagation();
+                        shell::later(cx, move |shell, cx| shell.open_port(host, port, cx));
+                    }))
+                    .into_any_element()
+            })
+            .collect()
     }
 
     /// The row's end: where the session is when not here, the arrow that
@@ -361,7 +421,22 @@ fn row_menu(menu: PopupMenu, id: Key, here: molf_layout::WindowId, foreign: bool
             shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(target), cx))
         }));
     }
-    menu.item(PopupMenuItem::new(t!("session-open-in-new-window")).action(Box::new(OpenInNewWindow)))
-        .separator()
-        .item(PopupMenuItem::new(t!("session-stop")).action(Box::new(Stop)))
+    menu = menu.item(PopupMenuItem::new(t!("session-open-in-new-window")).action(Box::new(OpenInNewWindow)));
+    // Its ports forwarded here, each to let go of (D331).
+    let forwarded: Vec<u16> = {
+        let shell = shell::shell(cx);
+        let shell = shell.read(cx);
+        let ports = shell.session(id).map(|info| info.ports().to_vec()).unwrap_or_default();
+        ports.into_iter().filter(|port| shell.forwarding(id.host, *port).is_some()).collect()
+    };
+    if !forwarded.is_empty() {
+        menu = menu.separator();
+    }
+    for port in forwarded {
+        menu = menu.item(
+            PopupMenuItem::new(t!("port-stop-forwarding", port = port.to_string()))
+                .on_click(move |_, _, cx| shell::later(cx, move |shell, cx| shell.stop_forward(id.host, port, cx))),
+        );
+    }
+    menu.separator().item(PopupMenuItem::new(t!("session-stop")).action(Box::new(Stop)))
 }

@@ -635,6 +635,13 @@ impl Session {
         self.terminal.foreground()
     }
 
+    /// The program's process id: on Unix the leader of the session every
+    /// process it starts belongs to, unless one leaves it (`setsid`). What
+    /// the daemon walks the tree of processes from (D330).
+    pub fn pid(&self) -> u32 {
+        self.terminal.child_id()
+    }
+
     /// The working directory as best we know it: what the shell reported, or
     /// what the kernel says about the foreground process, or where we started.
     pub fn cwd(&self) -> PathBuf {

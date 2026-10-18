@@ -398,6 +398,41 @@ impl Ssh {
         (said, reader)
     }
 
+    /// `local` on this machine's loopback to `remote` on the host's, over
+    /// the master connection the link already keeps (D331): no handshake,
+    /// no question, nothing to end later but the forward itself. Fails
+    /// when the master is gone — the link is down — or the port here is
+    /// taken.
+    pub fn forward(&self, local: u16, remote: u16) -> Result<(), Fault> {
+        self.ask_master(Forward::Open, local, remote)
+    }
+
+    /// The forward [`forward`](Self::forward) made, ended.
+    pub fn cancel_forward(&self, local: u16, remote: u16) -> Result<(), Fault> {
+        self.ask_master(Forward::Cancel, local, remote)
+    }
+
+    fn ask_master(&self, what: Forward, local: u16, remote: u16) -> Result<(), Fault> {
+        if cfg!(windows) {
+            return Err(Fault::NoSsh("no connection sharing on Windows".into()));
+        }
+        let mut ssh = forward_command(&self.program, &self.control, &self.name, what, local, remote);
+        molf_platform::process::no_console(&mut ssh);
+        let output = ssh
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| Fault::NoSsh(e.to_string()))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&output.stderr);
+        let said = said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or_default();
+        tracing::info!(host = %self.name, local, remote, "ssh -O: {said}");
+        Err(if said.is_empty() { Fault::Closed } else { Fault::Said(said.to_string()) })
+    }
+
     /// A socket to the daemon of `build` there, or why not. With `replace`,
     /// a daemon of another build there is stopped for one of `build`
     /// (D204).
@@ -444,6 +479,37 @@ impl Ssh {
         self.release(Slot::Connect, id);
         Err(Unreached::Answered(status))
     }
+}
+
+/// What `ssh -O` asks of a master connection about a port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Forward {
+    Open,
+    Cancel,
+}
+
+/// `ssh -O forward` (or `cancel`) `-L <local>:localhost:<remote>` to the
+/// master behind `control` (D331). `localhost` on the far side, resolved
+/// there as the server there resolved it when it bound "localhost": `sshd`
+/// tries each address the name has, so Vite on `::1` is reached where
+/// `localhost` names `::1` too. A server bound to `::1` by hand on a host
+/// whose `localhost` is `127.0.0.1` alone (Debian's `/etc/hosts`) is not.
+/// No bind address here: `ssh` binds loopback, both families, and nothing
+/// else.
+fn forward_command(program: &Path, control: &Path, name: &str, what: Forward, local: u16, remote: u16) -> Command {
+    let mut ssh = Command::new(program);
+    ssh.arg("-o")
+        .arg(format!("ControlPath={}", control.display()))
+        .arg("-O")
+        .arg(match what {
+            Forward::Open => "forward",
+            Forward::Cancel => "cancel",
+        })
+        .arg("-L")
+        .arg(format!("{local}:localhost:{remote}"))
+        .arg("--")
+        .arg(name);
+    ssh
 }
 
 /// What runs over there, through whatever shell the account has: the
@@ -686,6 +752,52 @@ mod tests {
 
     fn remote(dir: &Path, body: Body, stall: Duration) -> Arc<Ssh> {
         Arc::new(Ssh::with_program("devbox".into(), &dir.join("r"), None, fake_ssh(dir, body), stall))
+    }
+
+    /// D331: a forward asks the master the link keeps, by its socket, for
+    /// `localhost` on the far side — and cancels the same spelling.
+    #[test]
+    fn a_port_is_forwarded_over_the_master_the_link_keeps() {
+        let control = Path::new("/run/molf/ssh-0123456789abcdef");
+        let args = |what| {
+            let command = forward_command(Path::new("ssh"), control, "opolelink", what, 3001, 3000);
+            command.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            args(Forward::Open),
+            [
+                "-o",
+                "ControlPath=/run/molf/ssh-0123456789abcdef",
+                "-O",
+                "forward",
+                "-L",
+                "3001:localhost:3000",
+                "--",
+                "opolelink"
+            ]
+        );
+        assert_eq!(args(Forward::Cancel)[3], "cancel");
+        assert_eq!(args(Forward::Cancel)[5], "3001:localhost:3000", "the same forward, ended");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_forward_says_what_ssh_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let refused = Body {
+            unix: "echo 'mux_client_forward: forwarding request failed: Port forwarding failed' >&2; exit 255",
+            windows: "",
+        };
+        let ssh = remote(dir.path(), refused, INSTALL_STALL);
+        assert_eq!(
+            ssh.forward(3000, 3000),
+            Err(Fault::Said("mux_client_forward: forwarding request failed: Port forwarding failed".into()))
+        );
+        let ok = tempfile::tempdir().unwrap();
+        let ssh = remote(ok.path(), Body { unix: "exit 0", windows: "" }, INSTALL_STALL);
+        assert_eq!(ssh.forward(3000, 3000), Ok(()));
+        assert_eq!(ssh.cancel_forward(3000, 3000), Ok(()));
+        assert!(nothing_kept(&ssh), "a forward keeps no process: the master holds it");
     }
 
     /// The master's socket fits a socket path under macOS's runtime

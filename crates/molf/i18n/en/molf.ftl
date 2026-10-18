@@ -295,6 +295,14 @@ session-rename = Rename
 session-reset-name = Reset name
 session-open-in-new-window = Open in new window
 session-stop = Stop
+# A port a session listens on (D330, D331): the number is the port, as the host has it.
+port-open = Open localhost:{ $port } in the browser
+port-forward-open = Forward { $port } here and open it in the browser
+port-forwarding = Forwarding { $port }…
+port-forwarded = Forwarded to localhost:{ $local }. Click to open it.
+port-stop-forwarding = Stop forwarding { $port }
+port-no-free = No port near { $port } is free on this machine to forward it to.
+port-forward-failed = Port { $port } could not be forwarded: { $reason }
 
 ## Projects in the list (spec/sessions.md S12)
 
@@ -309,6 +317,8 @@ project-add-folder = Add folder…
 project-remove = Remove project
 project-keep = Keep as project
 project-change-icon = Change icon…
+# Worktrees of tools — Claude Code's, ~/worktrees, locked ones — shown too (D332).
+project-show-all-worktrees = Show all worktrees
 look-picker-title = Icon of { $project }
 look-picker-search = Search icons
 look-picker-about = Pick a colour, then an icon. A project without one shows a folder in a colour of its own.

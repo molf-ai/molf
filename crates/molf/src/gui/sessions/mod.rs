@@ -96,7 +96,20 @@ pub struct SessionList {
     /// Folders folded in this window's list (S12); the others' stay as
     /// they are. Not kept past the window process.
     folded: HashSet<Fold>,
+    /// Folders showing their tools' worktrees too (D332), here only, as
+    /// folding is.
+    all_worktrees: HashSet<Fold>,
+    /// The head or worktree line under the pointer: only it shows its
+    /// buttons, which otherwise take no room from the name (D333).
+    hovered: Option<Hovered>,
     _subscription: Subscription,
+}
+
+/// What of the list the pointer is over, for the buttons it shows.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Hovered {
+    Head(Fold),
+    Line(HostId, PathBuf),
 }
 
 /// A place in the list: before this index of the person's order, in the
@@ -142,6 +155,8 @@ impl SessionList {
             open_line: None,
             accounts: cx.new(|cx| crate::gui::accounts::AccountSwitcher::new(window, cx)),
             folded: HashSet::new(),
+            all_worktrees: HashSet::new(),
+            hovered: None,
             _subscription: cx.observe(&shell, |_, _, cx| cx.notify()),
         }
     }
@@ -314,6 +329,29 @@ impl SessionList {
         cx.notify();
     }
 
+    /// A folder's tools' worktrees shown or left out again, here only
+    /// (D332).
+    fn toggle_all_worktrees(&mut self, fold: Fold, cx: &mut Context<Self>) {
+        if !self.all_worktrees.remove(&fold) {
+            self.all_worktrees.insert(fold);
+        }
+        cx.notify();
+    }
+
+    /// The pointer came onto `what`, or left it.
+    fn hover(&mut self, what: Hovered, hovered: bool, cx: &mut Context<Self>) {
+        let now = match (hovered, &self.hovered) {
+            (true, _) => Some(what),
+            (false, Some(current)) if *current == what => None,
+            // Left one after entering another: the other stays.
+            (false, _) => return,
+        };
+        if self.hovered != now {
+            self.hovered = now;
+            cx.notify();
+        }
+    }
+
     fn with_cursor(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Self, Key, &mut Context<Self>)) {
         if let Some(session) = self.cursor {
             f(self, session, cx);
@@ -337,33 +375,40 @@ impl SessionList {
             let target = Slot { index: first, group };
             let fold = Fold::of(folder);
             let folded = self.folded.contains(&fold);
+            let all = self.all_worktrees.contains(&fold);
             rows.push(self.folder_head(folder, group, target, fold, folded, shell, cx));
             if folded {
                 continue;
             }
-            let mut worktree: Option<&PathBuf> = None;
-            for (n, filed) in folder.rows.iter().enumerate() {
-                if filed.worktree.as_ref() != worktree {
-                    worktree = filed.worktree.as_ref();
-                    if let Some(worktree) = worktree {
-                        // Named by its branch, as the daemon read it from
-                        // the checkout; by its folder when it has none.
-                        let branch = sessions[filed.index]
-                            .1
-                            .repo
-                            .as_ref()
-                            .filter(|repo| repo.worktree.as_path() == worktree.as_path())
-                            .and_then(|repo| repo.branch.clone());
-                        rows.push(self.worktree_line(folder, worktree, branch, cx));
-                    }
-                }
+            let row = |n: usize, filed: &molf_core::projects::Filed<Key>| {
                 let next = folder.rows.get(n + 1).map(|row| row.index);
                 let info = sessions[filed.index].1;
                 // Shown here, in another window, or nowhere: the layout's
                 // knowledge; everything else is the daemon's.
                 let place = shell.model().whereabouts(filed.key, self.window);
                 let row = Row { key: filed.key, index: filed.index, group, next, info, place };
-                rows.push(self.row(row, focused, shell, cx));
+                self.row(row, focused, shell, cx)
+            };
+            // The project's own rows, then each worktree's line over its
+            // rows — those sessions work in first, in the order the rows
+            // are in, then the idle ones the host listed (D332).
+            for (n, filed) in folder.rows.iter().enumerate().filter(|(_, filed)| filed.worktree.is_none()) {
+                rows.push(row(n, filed));
+            }
+            for line in shell.worktree_lines_of(folder, all) {
+                // Named by its branch, as git or the daemon read it from
+                // the checkout; by its folder when it has none.
+                let branch = line.branch.clone().or_else(|| {
+                    folder.rows.iter().find(|r| r.worktree.as_ref() == Some(&line.path)).and_then(|filed| {
+                        let repo = sessions[filed.index].1.repo.as_ref()?;
+                        (repo.worktree.as_path() == line.path.as_path()).then(|| repo.branch.clone()).flatten()
+                    })
+                });
+                rows.push(self.worktree_line(folder, &line, branch, shell, cx));
+                let in_line = |filed: &&molf_core::projects::Filed<Key>| filed.worktree.as_ref() == Some(&line.path);
+                for (n, filed) in folder.rows.iter().enumerate().filter(|(_, filed)| in_line(filed)) {
+                    rows.push(row(n, filed));
+                }
             }
             rows.extend(self.conversations(&folders, group, shell, cx));
         }

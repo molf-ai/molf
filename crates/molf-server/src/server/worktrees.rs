@@ -47,6 +47,7 @@ fn answer(hub: &Arc<Hub>, call: Call) -> Result<CallResult, WorktreeFailure> {
             })?;
             CallResult::WorktreeRemoved(removed)
         }
+        Call::Worktrees { folders } => CallResult::Worktrees { repos: worktrees::lists(&folders) },
         other => CallResult::Error(CallError::failed(format!("not a worktree call: {other:?}"))),
     })
 }

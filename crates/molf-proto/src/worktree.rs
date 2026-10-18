@@ -140,6 +140,36 @@ pub struct RemovedWorktree {
     pub stopped: Vec<SessionId>,
 }
 
+/// One worktree of a repository as `git worktree list` says it (D332):
+/// what the list shows under its project, whether sessions work in it or
+/// not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worktree {
+    pub path: WirePath,
+    /// Its branch; none when its `HEAD` is detached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Locked against `git worktree prune` (`git worktree lock`): a tool's
+    /// own, kept for it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+    /// Its folder is gone: `git worktree prune` would forget it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub prunable: bool,
+}
+
+/// The worktrees of the repository one folder is in: an answer to
+/// `Worktrees` per folder asked that is in one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoWorktrees {
+    /// The folder as it was asked about.
+    pub folder: WirePath,
+    /// The repository's main checkout.
+    pub repo: WirePath,
+    /// Every worktree of it, the main checkout first, in git's order.
+    pub worktrees: Vec<Worktree>,
+}
+
 /// Why a worktree call did nothing, typed so the window picks its own
 /// words (PR8) — the answer `WorktreeRefused`. A result of its own rather
 /// than a field of `ErrorDetails`: every call's error would carry its room.

@@ -33,6 +33,10 @@ const OPENED_KEPT: usize = 32;
 
 /// What to do with an `OpenWindow`.
 #[derive(Debug)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a `CallResult` is as large as the session it may carry; the answer here is only ever `Ok` or an error, made once per window opened"
+)]
 pub enum Open {
     /// Answer at once.
     Answer(CallResult),

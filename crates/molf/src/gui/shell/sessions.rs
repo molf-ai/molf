@@ -167,6 +167,14 @@ impl Shell {
             Update::SessionChanged { .. } => self.ask_conversations(Some(host), false, cx),
             _ => {}
         }
+        // The same for the worktrees (D332), asked only when the folders or
+        // the worktrees sessions are in changed; and the ports of the
+        // host's sessions against its forwards (D331).
+        if matches!(update, Update::SessionAdded { .. } | Update::SessionRemoved { .. } | Update::SessionChanged { .. })
+        {
+            self.ask_worktrees(Some(host), false, cx);
+            self.follow_ports(host, cx);
+        }
         // A new worktree's agent that has come up takes its first prompt
         // (D315).
         self.prompt_when_ready(host, &update, cx);

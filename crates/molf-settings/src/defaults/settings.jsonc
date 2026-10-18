@@ -53,6 +53,11 @@
     // under its sessions; 0 shows none.
     "conversations": 3
   },
+  "ports": {
+    // Forward a port of another host here as soon as a session there listens
+    // on it, rather than at the first click on it in the session list.
+    "auto": false
+  },
   "agent": {
     // When to notify: an agent is "waiting" for an answer, has "done" its
     // turn (which includes waiting), or "never".

@@ -245,6 +245,7 @@ mod tests {
             agent: agent.map(|(state, seen)| AgentInfo { name: "claude".into(), state, what: None, seen }),
             pinned: false,
             repo: None,
+            ports: None,
         }
     }
 

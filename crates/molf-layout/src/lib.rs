@@ -189,8 +189,9 @@ pub enum Whereabouts {
 }
 
 /// The share of the window the session list takes when it is shown at an
-/// edge and has no width of its own yet: 240 of 1100 pixels.
-pub const LIST_SHARE: f32 = 0.22;
+/// edge and has no width of its own yet: 264 of the 1100 pixels a new
+/// window has (D333) — room for a project's name beside its buttons.
+pub const LIST_SHARE: f32 = 0.24;
 
 fn list_share() -> f32 {
     LIST_SHARE

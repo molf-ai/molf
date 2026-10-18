@@ -357,6 +357,15 @@ VNC и mosh). `Ack` подтверждает и все экраны до сво�
 | `WorktreeBases { folder }` | что новому worktree репозитория `folder` предложить: основная копия, ветка по умолчанию, до двенадцати веток, файл setup (`.flof/setup.sh` или `orca.yaml`), неотслеживаемые `.env*` — **новый**, [sessions.md](sessions.md) S18, D315; телефону не открыт |
 | `CreateWorktree { repo, branch, base?, path?, fetch, copy_env, setup }` | `git worktree add` на хосте (ветка из `base`, `--no-track`; существующая — выгружается), папка по умолчанию — `<основная копия>-<ветка>`; `fetch` — сначала `git fetch` удалённой ветки базы (до 30 с); копии `.env*`; скрипт setup в git-каталоге worktree (D316). Ответ `WorktreeCreated { path, branch, repo, new_branch, copied, setup? }` — **новый**, S18, D315; им же пользуется `ctl worktree new` |
 | `WorktreeState { path }` / `RemoveWorktree { path, discard }` | что удаление потеряет — незакоммиченное, незапушенное (`None` без remote), смёржена ли ветка, сессии демона в папке, основная ли копия; удаление — сессии остановлены, `git worktree remove` (`--force` только с `discard`), ветка — только смёрженная. Ответ удаления несёт ветку и коммит для undo — **новые**, S19, D317 |
+| `Worktrees { folders }` | `git worktree list --porcelain` репозитория каждой папки: ответ `Worktrees { repos }` — по записи на папку в репозитории (`folder` как спрошен, основная копия, worktree: путь, ветка, `locked`, `prunable`; голый репозиторий своей записи не даёт). Демон ничего не кэширует и не наблюдает — окно спрашивает само — **новый**, [sessions.md](sessions.md) S12, D332; телефону не открыт |
+
+Порты сессии — поле `ports` в `SessionInfo` (D330, [sessions.md](sessions.md)
+S20): TCP-порты, которые слушают её процессы, по возрастанию, только
+доступные через loopback и не из диапазона ядра для `bind(0)`. Демон
+смотрит через секунду после вывода сессии (macOS — через три; `ps` и
+`lsof`) и раз в 10 с, пока хоть одна сессия что-то слушает; на Linux взгляд
+кончается на чтении `/proc/net/tcp*`, если слушающие сокеты те же.
+Меняется — `SessionChanged`; вызова нет.
 
 Вызовы worktree работают на своём потоке и отвечают, когда `git` закончил:
 поток соединения дальше носит ввод. Отказ — ответ `WorktreeRefused { why }`:

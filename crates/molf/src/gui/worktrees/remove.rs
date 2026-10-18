@@ -115,11 +115,15 @@ impl RemoveDialog {
         let request = RemoveWorktree { path: state.path.clone(), discard: self.discard };
         let (me, host, handle) = (cx.weak_entity(), self.host, self.handle);
         shell::later(cx, move |shell, _| {
-            shell.request(host, Call::RemoveWorktree(request), move |_, result, cx| match result {
-                CallResult::WorktreeRemoved(removed) => cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| window.close_dialog(cx));
-                    undo_toast(host, removed, handle, cx);
-                }),
+            shell.request(host, Call::RemoveWorktree(request), move |shell, result, cx| match result {
+                CallResult::WorktreeRemoved(removed) => {
+                    // Its line goes from the list with it (D332).
+                    shell.ask_worktrees(Some(host), true, cx);
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| window.close_dialog(cx));
+                        undo_toast(host, removed, handle, cx);
+                    })
+                }
                 other => {
                     let said = refusal(&other);
                     let _ = me.update(cx, |dialog: &mut RemoveDialog, cx| {
@@ -188,6 +192,7 @@ impl Shell {
         let window = self.model().active_window();
         self.request(host, Call::CreateWorktree(request), move |shell, result, cx| match result {
             CallResult::WorktreeCreated(made) => {
+                shell.ask_worktrees(Some(host), true, cx);
                 shell.start_in(host, made.path.as_path().to_path_buf(), None, None, Place::Window(window), cx)
             }
             other => shell.notice(refusal(&other), cx),

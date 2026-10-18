@@ -20,6 +20,7 @@ pub struct GuiSettings {
     pub terminal: TerminalLook,
     pub sidebar: Sidebar,
     pub agent: Agent,
+    pub ports: Ports,
     pub microphone: Microphone,
     pub voice: Voice,
     /// Other hosts whose sessions this window shows beside its own, by
@@ -155,6 +156,14 @@ pub struct Sidebar {
 pub enum Side {
     Left,
     Right,
+}
+
+/// The ports sessions listen on, as their rows show them (D330, D331).
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Ports {
+    /// Forward a port of another host here as soon as a session there
+    /// listens on it, without a click; the browser still waits for one.
+    pub auto: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]

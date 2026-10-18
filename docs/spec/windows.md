@@ -164,8 +164,10 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
 `HKCU`, `IconUri` там же — `molf.png` рядом с программой. Тег — сессия:
 новая заметка заменяет её прежнюю, увиденная или закончившаяся сессия свою
 снимает (`Hide`), клик — сессия в окне. Пробная заметка из настроек (C13)
-идёт тем же toast, не заметкой Kit (`gui/notify.rs`, D284). Звука у GPUI на Windows нет
-(`agent.sound` не исполняется).
+идёт тем же toast, не заметкой Kit (`gui/notify.rs`, D284). Звука у GPUI на Windows нет,
+своих звуков окно здесь не играет (`agent.sounds` и `agent.volume` не
+исполняются, D380): в настройках — только «No sound» и «Notification
+default», без ▶, файла и громкости.
 
 **WIN18. Трей** (TR1). `molf --tray` — `Shell_NotifyIconW` на скрытом окне
 верхнего уровня (не message-only: после перезапуска Explorer иконка
@@ -195,9 +197,9 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
 
 ## Чего нет
 
-- **Звук заметок.** GPUI на Windows зашит в «тихо»: `agent.sound` не
-  исполняется. Патч на `gpui-pre-windows` в `vendor/patches/` (D271) — когда
-  владелец захочет звук.
+- **Звук заметок.** GPUI на Windows зашит в «тихо», а свой проигрыватель
+  окна (D380) здесь пуст: `agent.sounds` не исполняется. `PlaySoundW` в
+  `gui/sound.rs` — когда владелец захочет звук.
 - **Клик по toast после окна.** Доходит, пока процесс окна жив; после —
   нужен COM-активатор.
 - **Запасные пути из job, запрещающего выход** (WIN5): WMI и

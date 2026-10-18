@@ -15,11 +15,13 @@
     "zoom": 1
   },
   "window": {
-    // 1 is opaque; down to 0.5 the desktop shows through the window and a
+    // 1 is opaque (flof's default: the see-through window was dropped by
+    // the owner); down to 0.5 the desktop shows through the window and a
     // terminal's default background. Text and program colours stay opaque.
-    "opacity": 0.92,
+    // Not on the settings page any more; the file still takes it.
+    "opacity": 1,
     // Blur what shows through, where the desktop can.
-    "blur": true
+    "blur": false
   },
   "terminal": {
     // Lilex travels inside the binary; any other name falls back to it.
@@ -67,8 +69,19 @@
     // When to notify: an agent is "waiting" for an answer, has "done" its
     // turn (which includes waiting), or "never".
     "notify": "done",
-    // "system" plays the desktop's notification sound, "none" none.
-    "sound": "system",
+    // What plays with a notification: for an agent that has "done" its turn,
+    // and for one "waiting" for an answer. "none"; "system", the desktop's
+    // own notification sound; a sound of the system by its name — on a Mac
+    // the files in /System/Library/Sounds and ~/Library/Sounds: "Basso",
+    // "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse", "Ping",
+    // "Pop", "Purr", "Sosumi", "Submarine", "Tink"; on Linux the freedesktop
+    // sound theme: "complete", "message"; or the path of an audio file:
+    // "~/Sounds/done.wav" (.aiff, .wav, .mp3, .m4a, .caf and more). A sound
+    // that is not there plays as "system".
+    "sounds": { "done": "Glass", "waiting": "Ping" },
+    // How loud the named sounds and files play: 0 is silent, 1 is as loud as
+    // the system's output is set.
+    "volume": 0.6,
     // What a new agent runs, typed into a new terminal on its host: the new
     // agent key, a new worktree, a conversation resumed (with --resume <id>
     // added). Flags go here too: "claude --dangerously-skip-permissions".

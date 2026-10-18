@@ -9109,8 +9109,9 @@ worktree — такой же слот на одну кнопку агента. �
 `Targets` в `worktrees/mod.rs`), удалённая ветка (`ahead`, `behind`,
 `gone`), незапушенное (`rev-list HEAD --not --remotes`), незакоммиченное
 (`status --porcelain`), сессии демона в нём, когда его трогали (последнее
-из `logs/HEAD`, `index` его git-каталога и записи разговора Claude Code в
-его папке, `conversations::last_used`), `locked`, `prunable`. Git
+из самого коммита, `logs/HEAD`, `index` его git-каталога и записи
+разговора Claude Code в его папке, `conversations::last_used`), `locked`,
+`prunable`. Git
 запускается как у панели изменений (`git::run::Job`: своя группа
 процессов, лимит), с `LC_ALL=C` (`for-each-ref` переводит «ahead»,
 «behind», «gone») и `GIT_OPTIONAL_LOCKS=0`. На репозиторий — один

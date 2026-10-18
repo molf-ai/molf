@@ -238,7 +238,10 @@ pub fn facts(
                 unpushed: looked.unpushed,
                 changes: looked.changes,
                 sessions: sessions_of(path),
-                used: if worktree.prunable { None } else { last_used(path, home) },
+                // A commit is a sign of life too: a commit made elsewhere
+                // and checked out here is newer than the checkout's HEAD log
+                // would say, and "used" before "committed" reads wrong.
+                used: if worktree.prunable { None } else { last_used(path, home).max(committed) },
                 locked: worktree.locked,
                 prunable: worktree.prunable,
             }

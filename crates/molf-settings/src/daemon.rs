@@ -124,10 +124,10 @@ pub enum OptionSide {
     Right,
 }
 
-/// The coding agents molf follows (DM15, S4).
+/// The coding agents flof follows (DM15, S4).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Agents {
-    /// New sessions get the shims that start an agent with molf's hooks.
+    /// New sessions get the shims that start an agent with flof's hooks.
     /// Off: an agent runs as an ordinary program — no state, no names.
     pub track: bool,
     /// The first prompt of an agent run names the session (S4).
@@ -181,7 +181,7 @@ pub struct Gemini {
 impl Document for DaemonSettings {
     const FILE_NAME: &'static str = "daemon.json";
     const DEFAULTS: &'static str = include_str!("defaults/daemon.jsonc");
-    const TITLE: &'static str = "molf daemon settings";
+    const TITLE: &'static str = "flof daemon settings";
     // The phone's network (D250): "remote" means another host by `ssh`.
     const RENAMED: &'static [(&'static str, &'static str)] = &[("remote", "net")];
 

@@ -115,7 +115,7 @@ pub struct Agent {
     pub sound: Sound,
 }
 
-/// What a notification sounds like. The desktop owns the sounds; molf only
+/// What a notification sounds like. The desktop owns the sounds; flof only
 /// says whether to play its default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -154,7 +154,7 @@ pub enum Notify {
 impl Document for GuiSettings {
     const FILE_NAME: &'static str = "settings.json";
     const DEFAULTS: &'static str = include_str!("defaults/settings.jsonc");
-    const TITLE: &'static str = "molf settings";
+    const TITLE: &'static str = "flof settings";
 
     fn absent_on(platform: Platform) -> &'static [&'static str] {
         match platform {

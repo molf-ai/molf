@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=molf
+Name=flof
 GenericName=Terminal Workspace
 Comment=Native terminal workspace for coding agents
 Exec=molf %f

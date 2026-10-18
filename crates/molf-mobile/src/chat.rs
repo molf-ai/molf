@@ -26,6 +26,11 @@ pub struct ChatSnapshot {
     pub question: Option<ChatQuestion>,
     /// The model of the last answer, as the agent names it.
     pub model: Option<String>,
+    /// What to call that model: its product name as the agent wrote it
+    /// down, else read from its id (`Opus 5.5`, D362).
+    pub model_label: Option<String>,
+    /// The effort the agent's turns run at (`high`), once a turn said it.
+    pub effort: Option<String>,
     /// The permission mode, as Claude Code names it.
     pub mode: Option<String>,
 }
@@ -35,20 +40,12 @@ pub struct ChatSnapshot {
 /// conversation: a stable key for a list.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum ChatRow {
-    User {
-        number: u64,
-        text: String,
-    },
+    /// `images`: pictures sent with it, which the text names `[Image #N]`.
+    User { number: u64, text: String, images: u32 },
     /// Markdown.
-    Assistant {
-        number: u64,
-        text: String,
-    },
+    Assistant { number: u64, text: String },
     /// Shown folded.
-    Thinking {
-        number: u64,
-        text: String,
-    },
+    Thinking { number: u64, text: String },
     /// `output` once the tool answered; `failed` when it answered with an
     /// error.
     Tool {
@@ -60,11 +57,8 @@ pub enum ChatRow {
         output: Option<String>,
         failed: bool,
     },
-    Note {
-        number: u64,
-        kind: ChatNote,
-        text: String,
-    },
+    /// `detail`: what opens under it — a background task's result.
+    Note { number: u64, kind: ChatNote, text: String, detail: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -77,6 +71,17 @@ pub enum ChatNote {
     Interrupted,
     /// The conversation was compacted; the interface finds the words.
     Compacted,
+    /// A command the person ran (`/model sonnet`, `!ls`): `text` is it, as
+    /// typed. Not a message (D360).
+    Command,
+    /// A background task came back: `text` is its summary, `detail` its
+    /// result. `Task` is one whose ending was not said.
+    TaskDone,
+    TaskFailed,
+    TaskStopped,
+    Task,
+    /// The agent's program told the person something: `text` is it.
+    Notice,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -150,7 +155,7 @@ impl ChatSnapshot {
             .filter_map(|(i, item)| {
                 let number = store.first() + i as u64;
                 Some(match item {
-                    ChatItem::User { text } => ChatRow::User { number, text: text.clone() },
+                    ChatItem::User { text, images } => ChatRow::User { number, text: text.clone(), images: *images },
                     ChatItem::Assistant { text } => ChatRow::Assistant { number, text: text.clone() },
                     ChatItem::Thinking { text } => ChatRow::Thinking { number, text: text.clone() },
                     ChatItem::Tool { id, name, summary, detail } => {
@@ -167,15 +172,22 @@ impl ChatSnapshot {
                     }
                     // On its tool's row.
                     ChatItem::Result { .. } => return None,
-                    ChatItem::Note { note, text } => ChatRow::Note {
+                    ChatItem::Note { note, text, detail } => ChatRow::Note {
                         number,
                         kind: match note {
                             NoteKind::Output => ChatNote::Output,
                             NoteKind::Error => ChatNote::Error,
                             NoteKind::Interrupted => ChatNote::Interrupted,
                             NoteKind::Compacted => ChatNote::Compacted,
+                            NoteKind::Command => ChatNote::Command,
+                            NoteKind::TaskDone => ChatNote::TaskDone,
+                            NoteKind::TaskFailed => ChatNote::TaskFailed,
+                            NoteKind::TaskStopped => ChatNote::TaskStopped,
+                            NoteKind::Task => ChatNote::Task,
+                            NoteKind::Notice => ChatNote::Notice,
                         },
                         text: text.clone(),
+                        detail: detail.clone(),
                     },
                 })
             })
@@ -205,6 +217,8 @@ impl ChatSnapshot {
                 answerable: ask.answerable,
             }),
             model: live.model.clone(),
+            model_label: molf_core::chat::models::current_label(live.model.as_deref(), live.model_name.as_deref()),
+            effort: live.effort.clone(),
             mode: live.mode.clone(),
         }
     }

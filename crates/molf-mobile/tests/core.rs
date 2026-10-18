@@ -1439,7 +1439,7 @@ fn the_phone_shows_an_agent_as_a_chat_and_writes_to_it() {
     assert!(chat().is_none(), "nothing before it is attached");
     core.chat_attach(host.clone(), session.id.0);
     assert!(until(|| chat().is_some_and(|c| c.loaded && !c.rows.is_empty())), "{:?}", chat());
-    assert_eq!(chat().unwrap().rows, vec![ChatRow::User { number: 0, text: "an earlier message".into() }]);
+    assert_eq!(chat().unwrap().rows, vec![ChatRow::User { number: 0, text: "an earlier message".into(), images: 0 }]);
     assert!(noted.chats.lock().unwrap().contains(&session.id.0));
 
     // Sent from the phone: pending at once, delivered as one paste and its
@@ -1455,6 +1455,32 @@ fn the_phone_shows_an_agent_as_a_chat_and_writes_to_it() {
     let mut file = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
     std::io::Write::write_all(&mut file, said("fix the build").as_bytes()).unwrap();
     assert!(until(|| chat().unwrap().pending.is_empty() && chat().unwrap().rows.len() == 2), "{:?}", chat());
+
+    // D360, D362: a background task's news is a note, not the person's
+    // message; the effort a turn's hook says comes along.
+    let task = serde_json::json!({
+        "type": "user", "uuid": "n1", "origin": { "kind": "task-notification" },
+        "message": { "role": "user", "content":
+            "<task-notification><status>completed</status><summary>Tests passed</summary><result>42 passed</result></task-notification>" }
+    })
+    .to_string()
+        + "\n";
+    std::io::Write::write_all(&mut file, task.as_bytes()).unwrap();
+    daemon.hub.agent_event(event(molf_agents::Signal::Effort { level: "high".into() }));
+    assert!(
+        until(|| chat().unwrap().rows.len() == 3 && chat().unwrap().effort.as_deref() == Some("high")),
+        "{:?}",
+        chat()
+    );
+    assert_eq!(
+        chat().unwrap().rows[2],
+        ChatRow::Note {
+            number: 2,
+            kind: molf_mobile::ChatNote::TaskDone,
+            text: "Tests passed".into(),
+            detail: "42 passed".into()
+        }
+    );
 
     // A permission question, answered from the phone: Enter into the pty.
     daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "Bash".into() }));

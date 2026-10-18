@@ -274,8 +274,8 @@ impl TerminalView {
         let restarted = info.incarnation != self.info.incarnation;
         self.info = info;
         if let Some((chat, _)) = &self.chat {
-            let working = self.info.agent.as_ref().is_some_and(|agent| agent.state == molf_proto::AgentState::Working);
-            chat.update(cx, |chat, cx| chat.set_working(working, cx));
+            let state = self.info.agent.as_ref().map(|agent| agent.state);
+            chat.update(cx, |chat, cx| chat.set_state(state, cx));
         }
         if restarted {
             // Another process: what was selected and searched belonged to the
@@ -694,9 +694,8 @@ impl TerminalView {
                 None => {
                     let (host, session, client) = (self.host, self.session, self.client.clone());
                     let chat = cx.new(|cx| ChatView::new(host, session, client, window, cx));
-                    let working =
-                        self.info.agent.as_ref().is_some_and(|agent| agent.state == molf_proto::AgentState::Working);
-                    chat.update(cx, |chat, cx| chat.set_working(working, cx));
+                    let state = self.info.agent.as_ref().map(|agent| agent.state);
+                    chat.update(cx, |chat, cx| chat.set_state(state, cx));
                     let subscription =
                         cx.subscribe_in(&chat, window, |this, _, event: &ChatEvent, window, cx| match event {
                             ChatEvent::ShowTerminal => this.show_chat(false, window, cx),
@@ -752,28 +751,36 @@ impl TerminalView {
                 .border_1()
                 .border_color(theme.border)
                 .opacity(if chat { 1.0 } else { 0.85 })
+                // Each placement its own ids: the copy in the chat's header
+                // is another button than the one over the screen, and
+                // carries no hover of the one the click just took away.
                 .child(
-                    Button::new("mode-terminal")
+                    Button::new(("mode-terminal", floating as usize))
                         .debug_selector(|| "mode-terminal".to_string())
                         .label(t!("chat-switch-terminal"))
                         .icon(IconName::SquareTerminal)
                         .ghost()
                         .xsmall()
                         .selected(!chat)
+                        .when(chat, |button| button.tooltip_with_action(t!("chat-switch-terminal"), &ToggleChat, None))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.show_chat(false, window, cx);
                             this.come_forward(cx);
                         })),
                 )
                 .child(
-                    Button::new("mode-chat")
+                    // Only the way to the other mode says its key: the one
+                    // selected is where the person already is, and its
+                    // tooltip, raised by the pointer still resting where the
+                    // click was, lay over the conversation (D363).
+                    Button::new(("mode-chat", floating as usize))
                         .debug_selector(|| "mode-chat".to_string())
                         .label(t!("chat-switch-chat"))
                         .icon(IconName::Bot)
                         .ghost()
                         .xsmall()
                         .selected(chat)
-                        .tooltip_with_action(t!("chat-switch-chat"), &ToggleChat, None)
+                        .when(!chat, |button| button.tooltip_with_action(t!("chat-switch-chat"), &ToggleChat, None))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.show_chat(true, window, cx);
                             this.come_forward(cx);

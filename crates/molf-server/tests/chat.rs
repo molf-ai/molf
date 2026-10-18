@@ -48,7 +48,37 @@ fn chat(peer: &Peer, session: SessionId) -> (bool, u64, Vec<ChatItem>, ChatLive)
 }
 
 fn user(text: &str) -> ChatItem {
-    ChatItem::User { text: text.into() }
+    ChatItem::User { text: text.into(), images: 0 }
+}
+
+/// D362: the effort a turn's hook says reaches whoever shows the chat, with
+/// the file the conversation is read from.
+#[test]
+fn the_effort_of_a_turn_and_the_file_reach_the_chat() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-c", RECORDER]);
+    let dir = common::temp_dir("molf-chat-effort");
+    let transcript = dir.path().join(".claude/projects/-srv-app/7d2e.jsonl");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    append(&transcript, &said("hello"));
+    hook(&daemon, &session, Signal::Started);
+    hook(&daemon, &session, Signal::Conversation { id: "7d2e".into(), transcript: transcript.clone() });
+    peer.ok(Call::ChatAttach { session: session.id });
+    let (_, _, _, live) = chat(&peer, session.id);
+    assert_eq!(live.transcript.map(|path| path.0), Some(transcript.clone()));
+    assert_eq!(live.effort, None, "no turn has said it yet");
+
+    hook(&daemon, &session, Signal::Done);
+    hook(&daemon, &session, Signal::Effort { level: "xhigh".into() });
+    let effort = loop {
+        if let Some(effort) = chat(&peer, session.id).3.effort {
+            break effort;
+        }
+    };
+    assert_eq!(effort, "xhigh");
+    peer.ok(Call::ChatDetach { session: session.id });
+    peer.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 
 #[test]

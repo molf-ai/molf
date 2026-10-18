@@ -11,7 +11,7 @@ pub mod transcript;
 
 use std::{collections::HashSet, path::PathBuf};
 
-use molf_proto::{ChatAsk, ChatItem, ChatLive, SessionId, Update};
+use molf_proto::{ChatAsk, ChatItem, ChatLive, SessionId, Update, WirePath};
 
 /// Items kept per conversation. A long one sheds its oldest rows in blocks,
 /// so the numbering a client holds stays valid for what it still has.
@@ -94,6 +94,7 @@ impl Chat {
         // before and stopped (the agent ended, then was resumed into it) is
         // read on from where reading stopped.
         let known = self.read_path.as_ref() == Some(&conversation.transcript);
+        let transcript = Some(WirePath::from(conversation.transcript.as_path()));
         self.conversation = Some(conversation);
         if known {
             return false;
@@ -103,10 +104,25 @@ impl Chat {
         *self = Chat {
             conversation: self.conversation.take(),
             viewers: viewers.into_iter().map(|v| Viewer { sent: None, ..v }).collect(),
-            live: ChatLive { ask: live.ask, ..ChatLive::default() },
+            // The question and the effort are the run's, not the
+            // conversation's: `/clear` keeps both.
+            live: ChatLive { ask: live.ask, effort: live.effort, transcript, ..ChatLive::default() },
             live_version: self.live_version + 1,
             ..Chat::default()
         };
+        true
+    }
+
+    /// The effort the run's hooks said last (D362). Returns whether it
+    /// changed. None — no hook has said it, or the run ended — keeps the
+    /// last one known: a chat read after the agent left still says what it
+    /// ran at.
+    pub fn set_effort(&mut self, effort: Option<String>) -> bool {
+        if effort.is_none() || effort == self.live.effort {
+            return false;
+        }
+        self.live.effort = effort;
+        self.live_version += 1;
         true
     }
 
@@ -188,6 +204,13 @@ impl Chat {
         let mut changed = false;
         if line.model.is_some() && line.model != self.live.model {
             self.live.model = line.model;
+            // An answer names its model without a product name: the name
+            // known is another model's now.
+            self.live.model_name = line.model_name;
+            self.live_version += 1;
+            changed = true;
+        } else if line.model_name.is_some() && line.model_name != self.live.model_name {
+            self.live.model_name = line.model_name;
             self.live_version += 1;
             changed = true;
         }

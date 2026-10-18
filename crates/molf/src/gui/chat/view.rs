@@ -1,7 +1,10 @@
 //! An agent's session as a chat (D292): the same run as its terminal, shown
 //! as messages — the person's on the right, the agent's answers as
 //! Markdown, its tools as rows that open — with its permission questions as
-//! buttons (D293) and a field to write in (D291).
+//! buttons (D293) and a composer to write in (D291, D363). What the agent's
+//! program says in the person's name — a background task back, a command
+//! run, a notice — is a quiet line of its own, never the person's bubble
+//! (D360).
 //!
 //! Everything comes from the daemon (`Update::Chat`) and goes back as calls;
 //! the agent stays in its pty, so the terminal is one switch away and
@@ -11,7 +14,7 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, Theme,
+    ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
     message_scroller::{MessageScroller, MessageScrollerState},
     spinner::Spinner,
@@ -26,11 +29,12 @@ use molf_proto::{
     AgentState, Call, CallResult, ChatAsk, ChatItem, ChatLine, ChatLive, InputEvent, LineMark, NoteKind, SessionId,
 };
 
-use super::compose::{Compose, ComposeEvent};
+use super::composer::{ChatComposer, ComposerEvent};
 use crate::{
     gui::{
         control::control_with_id,
         host::driver::ClientSlot,
+        look,
         scale::rems_from_px,
         shell,
         table::{HostId, key},
@@ -61,6 +65,8 @@ enum Row {
     User {
         number: u64,
         text: SharedString,
+        /// Pictures that came with it: the text names them `[Image #N]`.
+        images: u32,
     },
     Assistant {
         number: u64,
@@ -87,6 +93,26 @@ enum Row {
         note: NoteKind,
         text: SharedString,
     },
+    /// A background task back, or the CLI's own notice: one quiet line,
+    /// opened for what it left (D360).
+    Notice {
+        number: u64,
+        note: NoteKind,
+        text: SharedString,
+        detail: SharedString,
+        open: bool,
+    },
+    /// A command the person ran: a small pill on their side.
+    Command {
+        number: u64,
+        text: SharedString,
+    },
+    /// A command's output: its first line, opened for the rest.
+    Output {
+        number: u64,
+        text: SharedString,
+        open: bool,
+    },
     Pending {
         id: u64,
         text: SharedString,
@@ -107,11 +133,11 @@ pub struct ChatView {
     opened: HashSet<SharedString>,
     rows: Rc<Vec<Row>>,
     scroller: Entity<MessageScrollerState>,
-    compose: Entity<Compose>,
+    composer: Entity<ChatComposer>,
     attached: bool,
-    /// The agent is in a turn, as its session says: a tool without a
+    /// The agent's state, as its session says: in a turn, a tool without a
     /// result is running, not abandoned.
-    working: bool,
+    state: Option<AgentState>,
     _subscription: Subscription,
 }
 
@@ -125,11 +151,12 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let compose = cx.new(|cx| Compose::new(t!("chat-placeholder").into(), window, cx));
-        let subscription = cx.subscribe_in(&compose, window, |this, _, event: &ComposeEvent, _, cx| match event {
-            ComposeEvent::Submit(text) => this.send(text.clone(), cx),
-            ComposeEvent::Escape => this.interrupt(cx),
-            ComposeEvent::Close => {}
+        let composer = cx.new(|cx| ChatComposer::new(window, cx));
+        let subscription = cx.subscribe_in(&composer, window, |this, _, event: &ComposerEvent, _, cx| match event {
+            ComposerEvent::Send(text) => this.send(text.clone(), cx),
+            ComposerEvent::Command(command) => this.command(command.clone(), cx),
+            ComposerEvent::Interrupt => this.interrupt(cx),
+            ComposerEvent::ShowTerminal => cx.emit(ChatEvent::ShowTerminal),
         });
         let rows = Rc::new(vec![Row::Loading]);
         let scroller = cx.new(|cx| MessageScrollerState::new(rows.len(), cx));
@@ -142,16 +169,16 @@ impl ChatView {
             opened: HashSet::new(),
             rows,
             scroller,
-            compose,
+            composer,
             attached: false,
-            working: false,
+            state: None,
             _subscription: subscription,
         }
     }
 
     /// The composer's field: where the keyboard goes while the chat shows.
     pub fn field_focus(&self, cx: &App) -> FocusHandle {
-        self.compose.focus_handle(cx)
+        self.composer.read(cx).field_focus(cx)
     }
 
     // ------------------------------------------------------------ the daemon
@@ -186,12 +213,22 @@ impl ChatView {
         shell::later(cx, move |shell, cx| shell.call(host, Call::ChatDetach { session }, cx));
     }
 
-    /// What the agent does now, from the session's list entry.
-    pub fn set_working(&mut self, working: bool, cx: &mut Context<Self>) {
-        if self.working != working {
-            self.working = working;
+    /// What the agent does now, from the session's list entry: `None` when
+    /// none is there.
+    pub fn set_state(&mut self, state: Option<AgentState>, cx: &mut Context<Self>) {
+        if self.state == state {
+            return;
+        }
+        let was_working = self.working();
+        self.state = state;
+        self.composer.update(cx, |composer, cx| composer.set_state(state, cx));
+        if self.working() != was_working {
             self.rebuild(cx);
         }
+    }
+
+    fn working(&self) -> bool {
+        self.state == Some(AgentState::Working)
     }
 
     /// The link went and came back: whatever was attached is attached anew.
@@ -204,6 +241,10 @@ impl ChatView {
 
     /// One `Update::Chat`. A gap is filled by attaching again.
     pub fn apply(&mut self, reset: bool, first: u64, items: Vec<ChatItem>, live: ChatLive, cx: &mut Context<Self>) {
+        let news = live != *self.store.live();
+        if news {
+            self.composer.update(cx, |composer, cx| composer.set_live(&live, cx));
+        }
         match self.store.apply(reset, first, items, live) {
             Applied::Taken { changed: true } => self.rebuild(cx),
             Applied::Taken { changed: false } => {}
@@ -247,6 +288,22 @@ impl ChatView {
                             view.rebuild(cx);
                         });
                     }
+                }
+            });
+        });
+    }
+
+    /// A command of the composer's toolbar (D362), typed for the person as a
+    /// message would be (D291) but with no bubble: the conversation shows it
+    /// as a command once the agent took it. A refusal is said as any failed
+    /// call is.
+    fn command(&mut self, text: String, cx: &mut Context<Self>) {
+        let (host, session) = (self.host, self.session);
+        shell::later(cx, move |shell, _| {
+            let Some(incarnation) = shell.session(key(host, session)).map(|info| info.incarnation) else { return };
+            shell.request(host, Call::Submit { session, incarnation, text }, move |shell, result, cx| {
+                if let CallResult::Error(error) = result {
+                    shell.fail(host, &error, cx);
                 }
             });
         });
@@ -323,21 +380,20 @@ impl ChatView {
             .skip(skip)
             .filter_map(|(i, item)| {
                 let number = self.store.first() + i as u64;
+                let opened = |kind: &str| self.opened.contains(&SharedString::from(format!("{kind}-{number}")));
                 Some(match item {
-                    ChatItem::User { text } => Row::User { number, text: text.clone().into() },
+                    ChatItem::User { text, images } => Row::User { number, text: text.clone().into(), images: *images },
                     ChatItem::Assistant { text } => Row::Assistant { number, text: text.clone().into() },
-                    ChatItem::Thinking { text } => Row::Thinking {
-                        number,
-                        text: text.clone().into(),
-                        open: self.opened.contains(&SharedString::from(format!("thinking-{number}"))),
-                    },
+                    ChatItem::Thinking { text } => {
+                        Row::Thinking { number, text: text.clone().into(), open: opened("thinking") }
+                    }
                     ChatItem::Tool { id, name, summary, detail } => {
                         let id: SharedString = id.clone().into();
                         let result = results.get(id.as_ref()).map(|(text, error)| ((*text).to_string().into(), *error));
                         Row::Tool {
                             number,
                             open: self.opened.contains(&id),
-                            running: result.is_none() && self.working,
+                            running: result.is_none() && self.working(),
                             result,
                             id,
                             name: name.clone().into(),
@@ -347,7 +403,24 @@ impl ChatView {
                     }
                     // Drawn on its tool's row.
                     ChatItem::Result { .. } => return None,
-                    ChatItem::Note { note, text } => Row::Note { note: *note, text: text.clone().into() },
+                    ChatItem::Note { note, text, detail } => match note {
+                        NoteKind::Command => Row::Command { number, text: text.clone().into() },
+                        NoteKind::Output => Row::Output { number, text: text.clone().into(), open: opened("output") },
+                        NoteKind::TaskDone
+                        | NoteKind::TaskFailed
+                        | NoteKind::TaskStopped
+                        | NoteKind::Task
+                        | NoteKind::Notice => Row::Notice {
+                            number,
+                            note: *note,
+                            text: text.clone().into(),
+                            detail: detail.clone().into(),
+                            open: opened("notice"),
+                        },
+                        NoteKind::Error | NoteKind::Interrupted | NoteKind::Compacted => {
+                            Row::Note { note: *note, text: text.clone().into() }
+                        }
+                    },
                 })
             })
             .collect();
@@ -386,7 +459,49 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
     match row {
         Row::Loading => quiet(t!("chat-loading"), theme),
         Row::Empty => quiet(t!("chat-empty"), theme),
-        Row::User { number, text } => {
+        Row::User { number, text, images } => {
+            let number = *number;
+            // A picture of the conversation's is not sent to the window:
+            // a tile says one was there, the text says where (`[Image #N]`).
+            let tiles = (*images > 0).then(|| {
+                div().flex().flex_wrap().justify_end().gap(rems_from_px(4.)).children((1..=*images).map(|n| {
+                    div()
+                        .debug_selector(move || format!("chat-image-tile-{number}-{n}"))
+                        .size(rems_from_px(36.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(rems_from_px(8.))
+                        .bg(theme.muted)
+                        .child(Icon::default().path("icons/image.svg").small().text_color(theme.muted_foreground))
+                }))
+            });
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(rems_from_px(4.))
+                .children(tiles)
+                .when(!text.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .debug_selector(move || format!("chat-user-{number}"))
+                            .max_w(gpui_kit::relative(0.8))
+                            .px(rems_from_px(12.))
+                            .py(rems_from_px(8.))
+                            .rounded(rems_from_px(12.))
+                            .bg(theme.secondary)
+                            .text_color(theme.secondary_foreground)
+                            .child(text.clone()),
+                    )
+                })
+                .into_any_element()
+        }
+        Row::Notice { number, note, text, detail, open } => {
+            notice_row(NoticeRow { number: *number, note: *note, text, detail, open: *open }, view, theme)
+        }
+        Row::Command { number, text } => {
             let number = *number;
             div()
                 .w_full()
@@ -394,17 +509,32 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
                 .justify_end()
                 .child(
                     div()
-                        .debug_selector(move || format!("chat-user-{number}"))
+                        .debug_selector(move || format!("chat-command-{number}"))
                         .max_w(gpui_kit::relative(0.8))
-                        .px(rems_from_px(12.))
-                        .py(rems_from_px(8.))
-                        .rounded(rems_from_px(12.))
-                        .bg(theme.secondary)
-                        .text_color(theme.secondary_foreground)
-                        .child(text.clone()),
+                        .flex()
+                        .items_center()
+                        .gap(rems_from_px(6.))
+                        .px(rems_from_px(8.))
+                        .py(rems_from_px(3.))
+                        .rounded(rems_from_px(look::COMMAND_RADIUS))
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_xs()
+                        .text_color(look::notice_fg(theme))
+                        .child(Icon::new(IconName::SquareTerminal).xsmall())
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .font_family(mono.clone())
+                                .child(text.clone()),
+                        ),
                 )
                 .into_any_element()
         }
+        Row::Output { number, text, open } => output_row(*number, text, *open, view, theme),
         Row::Assistant { number, text } => {
             let number = *number;
             div()
@@ -439,16 +569,6 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
             tool_row(tool, view, theme)
         }
         Row::Note { note, text } => match note {
-            NoteKind::Output => div()
-                .px(rems_from_px(10.))
-                .py(rems_from_px(6.))
-                .rounded(rems_from_px(6.))
-                .bg(theme.muted)
-                .font_family(mono)
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(text.clone())
-                .into_any_element(),
             NoteKind::Error => div()
                 .flex()
                 .gap(rems_from_px(6.))
@@ -460,6 +580,8 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
                 .into_any_element(),
             NoteKind::Interrupted => quiet(t!("chat-interrupted"), theme),
             NoteKind::Compacted => quiet(t!("chat-compacted"), theme),
+            // Drawn as rows of their own (`rows`).
+            _ => div().into_any_element(),
         },
         Row::Pending { id, text, state, why } => pending_row(*id, text, *state, why, view, theme),
         Row::Ask(ask) => ask_card(ask, view, theme, cx),
@@ -534,6 +656,107 @@ fn tool_row(tool: ToolRow, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyEle
             .children(output)
     });
     div().flex().flex_col().gap(rems_from_px(4.)).child(header).children(body).into_any_element()
+}
+
+/// What a notice row is drawn from.
+struct NoticeRow<'a> {
+    number: u64,
+    note: NoteKind,
+    text: &'a SharedString,
+    detail: &'a SharedString,
+    open: bool,
+}
+
+/// A background task back or the CLI's notice (D360): one muted line — how
+/// it ended, its summary — that opens for what it left, when it left
+/// anything. Never a bubble: the person did not write it.
+fn notice_row(notice: NoticeRow, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyElement {
+    let NoticeRow { number, note, text, detail, open } = notice;
+    let muted = look::notice_fg(theme);
+    let (icon, colour, title) = match note {
+        NoteKind::TaskDone => (Icon::new(IconName::CircleCheck), theme.success, Some(t!("chat-task-done"))),
+        NoteKind::TaskFailed => (Icon::new(IconName::CircleX), theme.danger, Some(t!("chat-task-failed"))),
+        NoteKind::TaskStopped => (Icon::default().path("icons/circle-stop.svg"), muted, Some(t!("chat-task-stopped"))),
+        NoteKind::Task => (Icon::new(IconName::Info), muted, Some(t!("chat-task"))),
+        _ => (Icon::new(IconName::Info), muted, None),
+    };
+    let openable = !detail.is_empty();
+    let label: SharedString = title.clone().map(SharedString::from).unwrap_or_else(|| text.clone());
+    let hover = theme.secondary_hover.opacity(look::HOVER_ALPHA);
+    let line = control_with_id(("chat-notice", number as usize), Role::Button, label)
+        .debug_selector(move || format!("chat-notice-{number}"))
+        .w_full()
+        .min_h(rems_from_px(22.))
+        .px(rems_from_px(6.))
+        .flex()
+        .items_center()
+        .gap(rems_from_px(8.))
+        .rounded(rems_from_px(look::HOVER_RADIUS))
+        .text_xs()
+        .text_color(muted)
+        .child(icon.xsmall().text_color(colour).flex_none())
+        .children(
+            title
+                .map(|title| div().flex_none().text_color(theme.secondary_foreground).child(SharedString::from(title))),
+        )
+        .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(text.clone()))
+        .when(openable, |line| {
+            line.cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(
+                    Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight })
+                        .xsmall()
+                        .text_color(muted)
+                        .flex_none(),
+                )
+                .on_click(toggle(view, format!("notice-{number}").into()))
+        });
+    let body = (open && openable).then(|| {
+        div()
+            .ml(rems_from_px(26.))
+            .px(rems_from_px(10.))
+            .py(rems_from_px(6.))
+            .rounded(rems_from_px(6.))
+            .bg(theme.muted)
+            .font_family(theme.mono_font_family.clone())
+            .text_xs()
+            .text_color(muted)
+            .child(detail.clone())
+    });
+    div().flex().flex_col().gap(rems_from_px(4.)).child(line).children(body).into_any_element()
+}
+
+/// A command's output: its first line, muted and monospaced; longer, a
+/// chevron opens the rest.
+fn output_row(number: u64, text: &SharedString, open: bool, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyElement {
+    let muted = look::notice_fg(theme);
+    let first = text.lines().next().unwrap_or_default().to_string();
+    let longer = text.lines().nth(1).is_some();
+    let hover = theme.secondary_hover;
+    let shown: SharedString = if open || !longer { text.clone() } else { first.into() };
+    control_with_id(("chat-output", number as usize), Role::Button, shown.clone())
+        .debug_selector(move || format!("chat-output-{number}"))
+        .w_full()
+        .flex()
+        .items_start()
+        .gap(rems_from_px(6.))
+        .px(rems_from_px(10.))
+        .py(rems_from_px(6.))
+        .rounded(rems_from_px(6.))
+        .bg(theme.muted)
+        .font_family(theme.mono_font_family.clone())
+        .text_xs()
+        .text_color(muted)
+        .child(div().flex_1().min_w_0().when(!open, |el| el.overflow_hidden().text_ellipsis()).child(shown))
+        .when(longer, |row| {
+            row.cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(
+                    Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).xsmall().flex_none(),
+                )
+                .on_click(toggle(view, format!("output-{number}").into()))
+        })
+        .into_any_element()
 }
 
 /// A message of ours the conversation does not show yet: dimmed while on
@@ -864,9 +1087,9 @@ impl Render for ChatView {
                     .flex()
                     .justify_center()
                     .px(rems_from_px(12.))
-                    .pb(rems_from_px(8.))
+                    .pb(rems_from_px(10.))
                     .pt(rems_from_px(4.))
-                    .child(div().w_full().max_w(rems_from_px(COLUMN)).child(self.compose.clone())),
+                    .child(div().w_full().max_w(rems_from_px(COLUMN)).child(self.composer.clone())),
             )
     }
 }

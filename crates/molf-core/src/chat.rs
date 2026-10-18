@@ -7,7 +7,9 @@
 //! they press Enter, however far the daemon is — and leaves when the
 //! transcript brings it back as the person's message.
 
-use molf_proto::{ChatItem, ChatLive};
+pub mod models;
+
+use molf_proto::{ChatItem, ChatLive, NoteKind};
 
 /// What became of an update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,17 +156,28 @@ impl ChatStore {
     }
 
     /// The person's messages that came in: each takes the pending one it
-    /// is — or, written down differently than it was typed (a long paste,
-    /// a command), the oldest one delivered.
+    /// is — or, written down differently than it was typed (a long paste),
+    /// the oldest one delivered. A command sent from here comes back as a
+    /// command (D360), and takes only the one it is: a command typed in the
+    /// terminal meanwhile is not the message on its way.
     fn settle(&mut self, new: &[ChatItem]) {
         for item in new {
-            let ChatItem::User { text } = item else { continue };
+            let (text, command) = match item {
+                ChatItem::User { text, .. } => (text, false),
+                ChatItem::Note { note: NoteKind::Command, text, .. } => (text, true),
+                _ => continue,
+            };
             let said = normal(text);
             let index = self
                 .pending
                 .iter()
                 .position(|pending| pending.state != Sending::Refused && normal(&pending.text) == said)
-                .or_else(|| self.pending.iter().position(|pending| pending.state == Sending::Delivered));
+                .or_else(|| {
+                    if command {
+                        return None;
+                    }
+                    self.pending.iter().position(|pending| pending.state == Sending::Delivered)
+                });
             if let Some(index) = index {
                 self.pending.remove(index);
             }
@@ -183,7 +196,25 @@ mod tests {
     use super::*;
 
     fn user(text: &str) -> ChatItem {
-        ChatItem::User { text: text.into() }
+        ChatItem::User { text: text.into(), images: 0 }
+    }
+
+    fn command(text: &str) -> ChatItem {
+        ChatItem::Note { note: NoteKind::Command, text: text.into(), detail: String::new() }
+    }
+
+    #[test]
+    fn a_command_sent_from_here_comes_back_as_a_command_and_takes_only_itself() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![], ChatLive::default());
+        let message = store.send("a long message".into());
+        let compact = store.send("/compact".into());
+        store.delivered(message);
+        store.delivered(compact);
+        store.apply(false, 0, vec![command("/model sonnet")], ChatLive::default());
+        assert_eq!(store.pending().len(), 2, "a command typed in the terminal is neither of them");
+        store.apply(false, 1, vec![command("/compact")], ChatLive::default());
+        assert_eq!(store.pending().iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["a long message"]);
     }
 
     fn answer(text: &str) -> ChatItem {

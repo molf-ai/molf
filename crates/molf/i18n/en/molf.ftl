@@ -1093,3 +1093,36 @@ chat-working = Claude is working…
 chat-waiting = Claude is waiting for your answer
 chat-stop = Stop
 chat-jump-to-latest = Jump to latest
+
+## What Claude Code says in the person's name, as notices (D360)
+
+chat-task-done = Background task finished
+chat-task-failed = Background task failed
+chat-task-stopped = Background task stopped
+chat-task = Background task
+
+## The chat's composer: model, effort, commands (D362, D363)
+
+# The model pill when no answer has named a model yet.
+chat-model = Model
+chat-model-title = Model
+chat-model-default = Default
+# Claude's model families, as `/model` takes them: product names.
+chat-model-opus = Opus
+chat-model-sonnet = Sonnet
+chat-model-haiku = Haiku
+chat-model-fable = Fable
+# The effort pill before a turn has said the effort.
+chat-effort = Effort
+chat-effort-title = Effort
+chat-effort-auto = Auto
+chat-effort-low = Low
+chat-effort-medium = Medium
+chat-effort-high = High
+chat-effort-xhigh = Extra high
+chat-effort-max = Max
+chat-more = More
+chat-compact = Compact the conversation
+chat-clear = Clear the conversation
+chat-interrupt = Stop the turn
+chat-copy-path = Copy the conversation's path

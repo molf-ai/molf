@@ -89,7 +89,10 @@ fn an_agent_is_shown_as_a_chat_and_written_to_from_it(cx: &mut TestAppContext) {
         cx,
         true,
         0,
-        vec![ChatItem::User { text: "fix it".into() }, ChatItem::Assistant { text: "Done, see `main.rs`.".into() }],
+        vec![
+            ChatItem::User { text: "fix it".into(), images: 0 },
+            ChatItem::Assistant { text: "Done, see `main.rs`.".into() },
+        ],
         ChatLive::default(),
     );
     assert!(has(cx, window, "chat-user-0"));
@@ -100,7 +103,7 @@ fn an_agent_is_shown_as_a_chat_and_written_to_from_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(submitted(&daemon), ["and the tests"]);
     assert!(has(cx, window, "chat-pending-1"), "shown at once");
-    chat_update(cx, false, 2, vec![ChatItem::User { text: "and the tests".into() }], ChatLive::default());
+    chat_update(cx, false, 2, vec![ChatItem::User { text: "and the tests".into(), images: 0 }], ChatLive::default());
     assert!(!has(cx, window, "chat-pending-1"), "and replaced by the conversation's own");
     assert!(has(cx, window, "chat-user-2"));
 
@@ -209,6 +212,140 @@ fn the_switch_of_a_group_behind_brings_it_forward(cx: &mut TestAppContext) {
         gpui_kit::Focusable::focus_handle(view.read(cx), cx).is_focused(window)
     });
     assert!(in_chat, "the chat's field keeps the keyboard");
+}
+
+/// The chat of session 1, shown, with a conversation the daemon sent.
+fn chat_shown(cx: &mut TestAppContext, state: molf_proto::AgentState) -> (Daemon, AnyWindowHandle) {
+    let daemon = Daemon::default();
+    let window = start_with(cx, 1, daemon.clone());
+    claude(cx, state);
+    cx.simulate_keystrokes(window, "ctrl-shift-j");
+    cx.run_until_parked();
+    (daemon, window)
+}
+
+fn note(note: molf_proto::NoteKind, text: &str, detail: &str) -> molf_proto::ChatItem {
+    molf_proto::ChatItem::Note { note, text: text.into(), detail: detail.into() }
+}
+
+/// D360: what Claude Code says in the person's name is never their bubble:
+/// a background task back is a quiet line that opens, a command a pill, a
+/// command's output its first line.
+#[gpui_kit::test]
+fn what_the_cli_says_for_the_person_is_no_bubble_of_theirs(cx: &mut TestAppContext) {
+    use molf_proto::{ChatItem, ChatLive, NoteKind};
+    let (_, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    chat_update(
+        cx,
+        true,
+        0,
+        vec![
+            ChatItem::User { text: "run the tests in the background".into(), images: 0 },
+            note(NoteKind::TaskDone, "Background command \"cargo test\" completed (exit code 0)", "42 passed"),
+            note(NoteKind::Command, "/model sonnet", ""),
+            note(NoteKind::Output, "Set model to sonnet\nfor this session", ""),
+            note(NoteKind::Notice, "Opus is overloaded: this turn used Sonnet.", ""),
+            ChatItem::User { text: "[Image #1] what is wrong".into(), images: 1 },
+        ],
+        ChatLive::default(),
+    );
+    assert!(has(cx, window, "chat-user-0"));
+    for (bubble, row) in [
+        ("chat-user-1", "chat-notice-1"),
+        ("chat-user-2", "chat-command-2"),
+        ("chat-user-3", "chat-output-3"),
+        ("chat-user-4", "chat-notice-4"),
+    ] {
+        assert!(!has(cx, window, leak(bubble.into())), "{bubble}");
+        assert!(has(cx, window, leak(row.into())), "{row}");
+    }
+    assert!(has(cx, window, "chat-user-5") && has(cx, window, "chat-image-tile-5-1"), "a picture's tile");
+
+    // The task opens for its result, the output for the rest of it.
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let closed = vcx.debug_bounds("chat-notice-1").unwrap().size.height;
+    press(cx, window, "chat-output-3");
+    press(cx, window, "chat-notice-1");
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let row = vcx.debug_bounds("chat-notice-1").unwrap();
+    let output = vcx.debug_bounds("chat-output-3").unwrap();
+    assert!(output.size.height > row.size.height, "the output's two lines: {output:?}");
+    assert_eq!(row.size.height, closed, "the line itself stays one line; its result opens under it");
+}
+
+/// The composer's commands, as the daemon was asked to type them.
+fn submitted_commands(daemon: &Daemon) -> Vec<String> {
+    submitted(daemon).into_iter().filter(|text| text.starts_with('/')).collect()
+}
+
+/// D362: the model menu types `/model <alias>` for the person — at once at
+/// the prompt; held while a turn runs and typed when it ends. No bubble.
+#[gpui_kit::test]
+fn a_model_from_the_menu_is_typed_now_or_when_the_turn_ends(cx: &mut TestAppContext) {
+    use molf_proto::{AgentState, ChatLive};
+    let (daemon, window) = chat_shown(cx, AgentState::Present);
+    let live =
+        ChatLive { model: Some("claude-opus-5-5".into()), model_name: Some("Opus 5.5".into()), ..Default::default() };
+    chat_update(cx, true, 0, Vec::new(), live);
+    press(cx, window, "chat-model-pill");
+    press(cx, window, "chat-model-sonnet");
+    assert_eq!(submitted_commands(&daemon), ["/model sonnet"]);
+    assert!(!has(cx, window, "chat-pending-1"), "a command of the toolbar's has no bubble");
+
+    claude(cx, AgentState::Working);
+    press(cx, window, "chat-model-pill");
+    press(cx, window, "chat-model-haiku");
+    assert_eq!(submitted_commands(&daemon), ["/model sonnet"], "held while the turn runs");
+    claude(cx, AgentState::Waiting);
+    assert_eq!(submitted_commands(&daemon).len(), 1, "and while it asks");
+    claude(cx, AgentState::Done);
+    assert_eq!(submitted_commands(&daemon), ["/model sonnet", "/model haiku"], "typed when it ended");
+}
+
+/// D362: the effort menu types `/effort <level>`; the pill says what the
+/// agent's hooks said.
+#[gpui_kit::test]
+fn an_effort_from_the_menu_is_typed_and_the_pill_says_the_agents(cx: &mut TestAppContext) {
+    use molf_proto::{AgentState, ChatLive};
+    let (daemon, window) = chat_shown(cx, AgentState::Done);
+    chat_update(cx, true, 0, Vec::new(), ChatLive { effort: Some("medium".into()), ..Default::default() });
+    let pill = |cx: &mut TestAppContext| {
+        VisualTestContext::from_window(window, cx).debug_bounds("chat-effort-pill").expect("the effort pill")
+    };
+    let before = pill(cx);
+    press(cx, window, "chat-effort-pill");
+    press(cx, window, "chat-effort-xhigh");
+    assert_eq!(submitted_commands(&daemon), ["/effort xhigh"]);
+    // "Extra high" is wider than "Medium": the pill says the choice at once.
+    assert!(pill(cx).size.width > before.size.width, "{:?} -> {:?}", before, pill(cx));
+    chat_update(cx, false, 0, Vec::new(), ChatLive { effort: Some("xhigh".into()), ..Default::default() });
+    assert!(pill(cx).size.width > before.size.width, "and the agent's word after");
+}
+
+/// D363: the send button is off with nothing to send, and sends the text.
+#[gpui_kit::test]
+fn the_send_button_sends_only_text(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    chat_update(cx, true, 0, Vec::new(), molf_proto::ChatLive::default());
+    press(cx, window, "chat-send");
+    assert!(submitted(&daemon).is_empty(), "an empty box sends nothing");
+    cx.simulate_input(window, "hello");
+    cx.run_until_parked();
+    press(cx, window, "chat-send");
+    assert_eq!(submitted(&daemon), ["hello"]);
+    assert!(has(cx, window, "chat-pending-1"));
+}
+
+/// D363: "…" types the agent's own commands, and only at its prompt.
+#[gpui_kit::test]
+fn the_more_menu_compacts_at_the_prompt(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    chat_update(cx, true, 0, Vec::new(), molf_proto::ChatLive::default());
+    assert!(has(cx, window, "chat-more"));
+    press(cx, window, "chat-more");
+    cx.simulate_keystrokes(window, "down enter");
+    cx.run_until_parked();
+    assert_eq!(submitted_commands(&daemon), ["/compact"]);
 }
 
 /// D293: a permission question is a card; Allow answers it by name.

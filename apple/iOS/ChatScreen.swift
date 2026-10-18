@@ -150,9 +150,9 @@ extension ChatRow {
     /// The item's place in the conversation: a key that stays.
     var number: UInt64 {
         switch self {
-        case .user(let number, _), .assistant(let number, _), .thinking(let number, _): number
+        case .user(let number, _, _), .assistant(let number, _), .thinking(let number, _): number
         case .tool(let number, _, _, _, _, _, _): number
-        case .note(let number, _, _): number
+        case .note(let number, _, _, _): number
         }
     }
 }
@@ -163,7 +163,9 @@ struct ChatRowView: View {
 
     var body: some View {
         switch row {
-        case .user(_, let text):
+        case .user(_, let text, _):
+            // The pictures' own tiles come with the chat's second part
+            // (D361); the text names them `[Image #N]`.
             UserBubble(text: text)
         case .assistant(_, let text):
             MarkdownText(text: text)
@@ -185,7 +187,7 @@ struct ChatRowView: View {
             }
         case .tool(let number, _, let name, let summary, let detail, let output, let failed):
             ToolRow(name: name, summary: summary, detail: detail, output: output, failed: failed, open: isOpen(number))
-        case .note(_, let kind, let text):
+        case .note(_, let kind, let text, _):
             NoteRow(kind: kind, text: text)
         }
     }
@@ -464,7 +466,37 @@ struct NoteRow: View {
             caption(Text(.chatInterrupted))
         case .compacted:
             caption(Text(.chatCompacted))
+        // What Claude Code said in the person's name (D360): a quiet line
+        // with its own words, never their bubble. Its look on the phone
+        // comes later; until then the words alone, with a mark.
+        case .command:
+            Text(verbatim: text)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        case .taskDone:
+            notice("checkmark.circle", Theme.done)
+        case .taskFailed:
+            notice("xmark.circle", Theme.error)
+        case .taskStopped:
+            notice("stop.circle", Theme.muted)
+        case .task, .notice:
+            notice("info.circle", Theme.muted)
         }
+    }
+
+    private func notice(_ symbol: String, _ tint: Color) -> some View {
+        Label {
+            Text(verbatim: text)
+                .foregroundStyle(Theme.muted)
+                .lineLimit(2)
+        } icon: {
+            Image(systemName: symbol)
+                .foregroundStyle(tint)
+        }
+        .font(.system(size: 12))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func caption(_ text: Text) -> some View {

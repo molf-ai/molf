@@ -6,7 +6,8 @@
 //! worktree again from the commit it was at.
 
 use std::{
-    path::{Component, Path, PathBuf},
+    collections::VecDeque,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -35,7 +36,7 @@ use crate::gui::{
 use crate::t;
 
 /// How long the undo is offered.
-const UNDO_FOR: Duration = Duration::from_secs(10);
+pub(crate) const UNDO_FOR: Duration = Duration::from_secs(10);
 
 /// The id of the undo toasts: one per worktree, by its folder.
 struct UndoRemoval;
@@ -45,12 +46,7 @@ struct UndoRemoval;
 /// (`.claude/worktrees/*`) are its to clean up — unless the person works in
 /// one through flof.
 pub(crate) fn removable(path: &Path, sessions: usize) -> bool {
-    sessions > 0 || !made_by_claude(path)
-}
-
-fn made_by_claude(path: &Path) -> bool {
-    let parts: Vec<Component> = path.components().collect();
-    parts.windows(2).any(|pair| pair[0].as_os_str() == ".claude" && pair[1].as_os_str() == "worktrees")
+    sessions > 0 || !molf_core::worktrees::claude_own(path)
 }
 
 /// What the dialog is doing.
@@ -173,22 +169,26 @@ fn undo_toast(host: HostId, removed: RemovedWorktree, handle: AnyWindowHandle, c
     .detach();
 }
 
+/// What makes `removed` again where it was, from the commit it was at — its
+/// branch, kept or made again; `None` on no branch.
+fn remade(removed: &RemovedWorktree) -> Option<NewWorktree> {
+    Some(NewWorktree {
+        repo: removed.repo.clone(),
+        branch: removed.branch.clone()?,
+        base: Some(removed.head.clone()),
+        path: Some(removed.path.clone()),
+        fetch: false,
+        copy_env: true,
+        setup: false,
+    })
+}
+
 impl Shell {
-    /// The worktree back where it was, from the commit it was at — its
-    /// branch, kept or made again — with a terminal in it, so that it is
+    /// The worktree back where it was, with a terminal in it, so that it is
     /// in the list again. Changes it had that were not committed are not
     /// in any commit, and do not come back.
     pub fn undo_removal(&mut self, host: HostId, removed: RemovedWorktree, _: &mut Context<Self>) {
-        let Some(branch) = removed.branch.clone() else { return };
-        let request = NewWorktree {
-            repo: removed.repo.clone(),
-            branch,
-            base: Some(removed.head.clone()),
-            path: Some(removed.path.clone()),
-            fetch: false,
-            copy_env: true,
-            setup: false,
-        };
+        let Some(request) = remade(&removed) else { return };
         let window = self.model().active_window();
         self.request(host, Call::CreateWorktree(request), move |shell, result, cx| match result {
             CallResult::WorktreeCreated(made) => {
@@ -196,6 +196,24 @@ impl Shell {
                 shell.start_in(host, made.path.as_path().to_path_buf(), None, None, Place::Window(window), cx)
             }
             other => shell.notice(refusal(&other), cx),
+        });
+    }
+
+    /// The clean-up's undo (D354): each back where it was, one after
+    /// another — the repository's locks again — and no terminal in any:
+    /// their lines come back by themselves (D332), where a terminal each
+    /// would bury the window in tabs.
+    pub fn undo_removals(&mut self, host: HostId, mut left: VecDeque<RemovedWorktree>, cx: &mut Context<Self>) {
+        let Some(removed) = left.pop_front() else {
+            self.ask_worktrees(Some(host), true, cx);
+            return;
+        };
+        let Some(request) = remade(&removed) else { return self.undo_removals(host, left, cx) };
+        self.request(host, Call::CreateWorktree(request), move |shell, result, cx| {
+            if !matches!(result, CallResult::WorktreeCreated(_)) {
+                shell.notice(refusal(&result), cx);
+            }
+            shell.undo_removals(host, left, cx);
         });
     }
 }
@@ -303,6 +321,5 @@ mod tests {
         assert!(removable(claude, 1));
         assert!(removable(Path::new("/home/u/Git/app-fix"), 0));
         assert!(removable(Path::new("/home/u/worktrees/seoffy/839e"), 0));
-        assert!(!made_by_claude(Path::new("/home/u/.claude/projects")));
     }
 }

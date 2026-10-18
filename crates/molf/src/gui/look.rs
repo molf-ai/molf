@@ -242,3 +242,48 @@ pub fn terminal_look(settings: &Settings, zoom: f32, surfaces: Surfaces, cx: &Ap
         opacity: surfaces.opacity,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the desktop `desktop` looks like through the frame and a card
+    /// painted `card` over it.
+    fn seen(desktop: f32, surfaces: Surfaces, card: Hsla, theme: &Theme) -> [f32; 3] {
+        let (frame, card) = (Rgba::from(surfaces.frame(theme)), Rgba::from(card));
+        let over = |top: f32, alpha: f32, under: f32| top * alpha + under * (1.0 - alpha);
+        let channel = |frame_c: f32, card_c: f32| over(card_c, card.a, over(frame_c, frame.a, desktop));
+        [channel(frame.r, card.r), channel(frame.g, card.g), channel(frame.b, card.b)]
+    }
+
+    /// D287: whatever is behind the window, a card comes out as its colour
+    /// at the window's opacity, though it is painted over the frame.
+    #[test]
+    fn a_card_over_the_frame_comes_out_at_the_opacity() {
+        let colors = gpui_kit::component::ThemeColor {
+            title_bar: gpui_kit::rgb(0x16161e).into(),
+            ..gpui_kit::component::ThemeColor::default()
+        };
+        let theme = Theme::from(&colors);
+        let want = Rgba::from(Hsla::from(gpui_kit::rgb(0x1a1b26)));
+        for opacity in [0.5, 0.82, 1.0] {
+            let surfaces = Surfaces { opacity, blur: true };
+            let card = surfaces.card(want.into(), &theme);
+            for desktop in [0.0, 1.0] {
+                let got = seen(desktop, surfaces, card, &theme);
+                let expected = [want.r, want.g, want.b].map(|c| c * opacity + desktop * (1.0 - opacity));
+                for (g, e) in got.iter().zip(expected) {
+                    assert!((g - e).abs() < 1e-3, "opacity {opacity}, desktop {desktop}: {got:?} != {expected:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_see_through_window_asks_for_a_backdrop() {
+        let at = |opacity, blur| Surfaces { opacity, blur }.backdrop();
+        assert_eq!(at(1.0, true), WindowBackgroundAppearance::Opaque);
+        assert_eq!(at(0.82, true), WindowBackgroundAppearance::Blurred);
+        assert_eq!(at(0.82, false), WindowBackgroundAppearance::Transparent);
+    }
+}

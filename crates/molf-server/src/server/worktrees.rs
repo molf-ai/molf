@@ -1,4 +1,4 @@
-//! The worktree calls (D315, D317): `git` takes its time, so each runs on
+//! The worktree calls (D315, D317, D332, D351): `git` takes its time, so each runs on
 //! a thread of its own and answers through the outbox, as `Transcribe`
 //! does; the connection's own thread goes on carrying keystrokes.
 
@@ -51,6 +51,12 @@ fn answer(hub: &Arc<Hub>, call: Call) -> Result<CallResult, WorktreeFailure> {
             CallResult::WorktreeRemoved(removed)
         }
         Call::Worktrees { folders } => CallResult::Worktrees { repos: worktrees::lists(&folders) },
+        Call::WorktreeFacts { folder, paths } => {
+            let infos: Vec<molf_proto::SessionInfo> = hub.entries().iter().map(|entry| entry.info()).collect();
+            let sessions_of = |path: &std::path::Path| worktrees::sessions_in(path, &infos).len() as u32;
+            let home = hub.dirs.home.clone();
+            CallResult::WorktreeFacts(worktrees::facts::facts(folder.as_path(), &paths, sessions_of, home.as_deref())?)
+        }
         other => CallResult::Error(CallError::failed(format!("not a worktree call: {other:?}"))),
     })
 }

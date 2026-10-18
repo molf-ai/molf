@@ -69,8 +69,8 @@ pub use wire::{Encoding, ProtocolError};
 #[cfg(feature = "framing")]
 pub use wire::{Framed, RawSocket, Recv, Transport};
 pub use worktree::{
-    MadeWorktree, NewWorktree, RemoveWorktree, RemovedWorktree, RepoWorktrees, Worktree, WorktreeBases,
-    WorktreeFailure, WorktreeState,
+    MadeWorktree, NewWorktree, RemoveWorktree, RemovedWorktree, RepoFacts, RepoWorktrees, Upstream, Worktree,
+    WorktreeBases, WorktreeFacts, WorktreeFailure, WorktreeState,
 };
 
 /// The first version has no protocol versioning: nothing is kept so that a

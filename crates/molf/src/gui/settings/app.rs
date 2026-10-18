@@ -10,8 +10,7 @@ use gpui_kit::{
 use molf_settings::{
     Edit,
     daemon::{OptionAsAlt, OptionSide},
-    gui::{Bell, Cursor, Mode, Notify, Sound},
-    values::Opacity,
+    gui::{Bell, Cursor, Mode, Notify},
 };
 
 use super::{
@@ -32,6 +31,8 @@ pub struct State {
     /// "Send test notification" was pressed: the row says what to make of
     /// silence.
     tested: bool,
+    /// The sounds' volume (`sounds.rs`).
+    pub(super) volume: Option<super::sounds::Volume>,
 }
 
 /// Font sizes a person can step through, in points.
@@ -110,30 +111,6 @@ impl SettingsView {
             |_, _, cx| with_shell(cx, |shell, cx| shell.zoom(Zoom::In, cx)),
             mono(cx),
         );
-        // In steps of 5%, onto the grid from a value written by hand (D287).
-        let window = shell.read(cx).settings().window.clone();
-        let opacity = window.opacity.get();
-        let set_opacity = |up: bool| {
-            let twentieths = opacity * 20.0;
-            let next = if up { (twentieths + 1e-3).floor() + 1.0 } else { (twentieths - 1e-3).ceil() - 1.0 };
-            let value = ((next / 20.0).clamp(Opacity::MIN, 1.0) * 100.0).round() / 100.0;
-            move |_: &gpui_kit::ClickEvent, _: &mut gpui_kit::Window, cx: &mut App| {
-                with_shell(cx, move |shell, cx| shell.edit_settings(vec![Edit::set(&["window", "opacity"], value)], cx))
-            }
-        };
-        let opacity_percent = (opacity * 100.0).round() as i64;
-        let opacity_stepper = stepper(
-            colors,
-            "window-opacity",
-            t!("settings-window-opacity-value", percent = opacity_percent),
-            56.,
-            set_opacity(false),
-            set_opacity(true),
-            mono(cx),
-        );
-        let blur = switch("window-blur", t!("settings-window-blur"), window.blur, |on, _, cx| {
-            with_shell(cx, move |shell, cx| shell.edit_settings(vec![Edit::set(&["window", "blur"], on)], cx))
-        });
         v_flex()
             .gap_6()
             .child(card(
@@ -153,18 +130,6 @@ impl SettingsView {
                         theme_select("theme-light", false, appearance.light.clone(), cx),
                     ),
                     row(colors, t!("settings-zoom"), Some(t!("settings-zoom-about").into()), zoom),
-                ],
-            ))
-            .child(card(
-                colors,
-                [
-                    row(
-                        colors,
-                        t!("settings-window-opacity"),
-                        Some(t!("settings-window-opacity-about").into()),
-                        opacity_stepper,
-                    ),
-                    row(colors, t!("settings-window-blur"), Some(t!("settings-window-blur-about").into()), blur),
                 ],
             ))
             .child(card(
@@ -395,26 +360,7 @@ impl SettingsView {
                     ))
                     .into_any_element()
             });
-        let sound = select(
-            colors,
-            "sound",
-            220.,
-            match agent.sound {
-                Sound::System => t!("settings-sound-system"),
-                Sound::None => t!("settings-sound-none"),
-            },
-            move |menu, _, _| {
-                let pick = |sound: Sound| {
-                    move |_: &mut gpui_kit::Window, cx: &mut App| {
-                        with_shell(cx, move |shell, cx| {
-                            shell.edit_settings(vec![Edit::set(&["agent", "sound"], sound)], cx)
-                        })
-                    }
-                };
-                menu.item(choice(t!("settings-sound-system"), agent.sound == Sound::System, pick(Sound::System)))
-                    .item(choice(t!("settings-sound-none"), agent.sound == Sound::None, pick(Sound::None)))
-            },
-        );
+        let mut how = self.sound_rows(colors, &agent, cx);
         let view = cx.entity();
         let test = gpui_kit::component::button::Button::new("send-test")
             .label(t!("settings-send-test"))
@@ -428,6 +374,7 @@ impl SettingsView {
                 with_shell(cx, |shell, cx| shell.test_notification(cx));
             });
         let tested = if self.app.tested { t!("settings-test-sent") } else { t!("settings-test-about") };
+        how.push(row(colors, t!("settings-try-it"), Some(tested.into()), test));
         v_flex()
             .gap_6()
             .child(section(colors, t!("settings-notify-me"), card(colors, radios)))
@@ -435,13 +382,7 @@ impl SettingsView {
                 v_flex()
                     .gap_2()
                     .child(widgets::caption_text(colors, t!("settings-how")))
-                    .child(card(
-                        colors,
-                        [
-                            row(colors, t!("settings-sound"), Some(t!("settings-sound-about").into()), sound),
-                            row(colors, t!("settings-try-it"), Some(tested.into()), test),
-                        ],
-                    ))
+                    .child(card(colors, how))
                     .child(note(colors, t!("settings-notify-note"))),
             )
             .into_any_element()

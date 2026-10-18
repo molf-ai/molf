@@ -47,7 +47,12 @@ if xcrun --find actool >/dev/null 2>&1; then
 fi
 
 cp "$release/molf" "$release/molf-server" "$app/Contents/MacOS/"
-codesign --force --deep --sign - "$app"
+# A stable identity keeps macOS's privacy answers (Documents, microphone)
+# across rebuilds: an ad-hoc signature is a new app to TCC every time
+# (flof). FLOF_SIGN_IDENTITY names one; otherwise the first valid Apple
+# Development identity of the keychain, else ad-hoc.
+identity="${FLOF_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
+codesign --force --deep --sign "${identity:--}" "$app"
 
 rm -rf "$dest/flof.app"
 mv "$app" "$dest/flof.app"

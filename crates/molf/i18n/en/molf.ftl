@@ -401,6 +401,135 @@ worktree-removed-branch-deleted = Removed { $name } and its merged branch { $bra
 worktree-removed-branch-kept = Removed { $name }. Branch { $branch } is kept: it is not merged.
 worktree-undo = Undo
 
+## A worktree's card under the pointer (D353)
+
+worktree-card-asking = Asking { $host }…
+worktree-card-detached = On no branch
+worktree-card-main = The repository’s main checkout
+worktree-card-commit-now = Last commit just now
+worktree-card-commit-minutes = { $count ->
+    [one] Last commit a minute ago
+   *[other] Last commit { $count } minutes ago
+}
+worktree-card-commit-hours = { $count ->
+    [one] Last commit an hour ago
+   *[other] Last commit { $count } hours ago
+}
+worktree-card-commit-days = { $count ->
+    [one] Last commit a day ago
+   *[other] Last commit { $count } days ago
+}
+worktree-card-used-now = Used just now
+worktree-card-used-minutes = { $count ->
+    [one] Last used a minute ago
+   *[other] Last used { $count } minutes ago
+}
+worktree-card-used-hours = { $count ->
+    [one] Last used an hour ago
+   *[other] Last used { $count } hours ago
+}
+worktree-card-used-days = { $count ->
+    [one] Last used a day ago
+   *[other] Last used { $count } days ago
+}
+# { $base } is a branch: origin/main.
+worktree-card-merged = Merged into { $base }
+worktree-card-not-merged = Not merged into { $base }
+worktree-card-no-upstream = Tracks no remote branch
+worktree-card-upstream-even = Up to date with { $upstream }
+worktree-card-upstream-ahead = { $count ->
+    [one] One commit ahead of { $upstream }
+   *[other] { $count } commits ahead of { $upstream }
+}
+worktree-card-upstream-behind = { $count ->
+    [one] One commit behind { $upstream }
+   *[other] { $count } commits behind { $upstream }
+}
+worktree-card-upstream-diverged = { $ahead } ahead of { $upstream }, { $behind } behind it
+worktree-card-upstream-gone = { $upstream } is gone from the remote
+worktree-card-no-remote = The repository has no remote
+worktree-card-pushed = Every commit is on a remote
+worktree-card-unpushed = { $count ->
+    [one] One commit is on no remote
+   *[other] { $count } commits are on no remote
+}
+worktree-card-clean = Nothing uncommitted
+worktree-card-changes = { $count ->
+    [one] One uncommitted change
+   *[other] { $count } uncommitted changes
+}
+worktree-card-sessions = { $count ->
+    [one] A session works here
+   *[other] { $count } sessions work here
+}
+worktree-card-stale-merged = Old enough to clean up: merged
+worktree-card-stale-idle = { $count ->
+    [one] Old enough to clean up: nothing for a day
+   *[other] Old enough to clean up: nothing for { $count } days
+}
+worktree-card-head-none = No worktrees besides the main checkout
+worktree-card-head-worktrees = { $count ->
+    [one] One worktree
+   *[other] { $count } worktrees
+}
+worktree-card-head-working = { $count ->
+    [one] Sessions work in one of them
+   *[other] Sessions work in { $count } of them
+}
+worktree-card-head-dirty = { $count ->
+    [one] One has uncommitted changes
+   *[other] { $count } have uncommitted changes
+}
+worktree-card-head-stale = { $count ->
+    [one] One is old enough to clean up
+   *[other] { $count } are old enough to clean up
+}
+
+## Cleaning up old worktrees (D354)
+
+project-clean-up = Clean up worktrees…
+# The muted count on a project's head; spoken and in its tooltip.
+project-stale = { $count ->
+    [one] One old worktree: clean up…
+   *[other] { $count } old worktrees: clean up…
+}
+worktree-cleanup-title = Clean up worktrees
+worktree-cleanup-asking = Asking { $host } about the worktrees…
+worktree-cleanup-none = Nothing to clean up: every worktree was used lately or is the main checkout.
+worktree-cleanup-about = Ticked worktrees are removed. A merged branch goes with its worktree; any other branch is kept, so no commit is lost.
+worktree-cleanup-merged = Merged into { $base }
+worktree-cleanup-idle = { $count ->
+    [one] Nothing for a day, every commit on a remote
+   *[other] Nothing for { $count } days, every commit on a remote
+}
+worktree-cleanup-dirty = { $count ->
+    [one] One uncommitted change: remove it on its own, with “Remove worktree…”
+   *[other] { $count } uncommitted changes: remove it on its own, with “Remove worktree…”
+}
+worktree-cleanup-sessions = Sessions work in it: stop them first
+worktree-cleanup-unpushed = { $count ->
+    [one] One commit is on no remote: its branch is kept
+   *[other] { $count } commits are on no remote: its branch is kept
+}
+worktree-cleanup-gone = Its upstream is gone from the remote, merged by squash perhaps: its branch is kept
+worktree-cleanup-no-remote = The repository has no remote: its branch is kept
+worktree-cleanup-unknown = { $host } did not say everything in time: its branch is kept
+worktree-cleanup-remove = { $count ->
+    [0] Remove
+    [one] Remove one worktree
+   *[other] Remove { $count } worktrees
+}
+worktree-cleanup-removing = Removing { $done } of { $count }…
+worktree-cleanup-started = A session started in it meanwhile.
+# { $name } is a worktree's folder; { $said } why it stayed.
+worktree-cleanup-refused = { $name }: { $said }
+worktree-cleanup-done = { $count ->
+    [0] No worktree was removed.
+    [one] Removed one worktree.
+   *[other] Removed { $count } worktrees.
+}
+worktree-cleanup-close = Close
+
 ## Claude Code accounts at the foot of the list (D295)
 
 accounts-button = Claude Code account: { $account }
@@ -708,11 +837,6 @@ settings-light-theme-about = Used when the mode is light.
 settings-zoom = Zoom
 settings-zoom-about = The interface and the terminals together. The terminal’s font size is its size at 100%.
 settings-zoom-value = { $percent }%
-settings-window-opacity = Window opacity
-settings-window-opacity-about = How much of the desktop shows through the window and the terminals’ background. Text stays solid.
-settings-window-opacity-value = { $percent }%
-settings-window-blur = Blur behind the window
-settings-window-blur-about = What shows through is blurred, where the desktop can blur it.
 settings-language = Language
 settings-language-about = Menus, dialogs and messages.
 settings-language-follow = Follow the system
@@ -759,13 +883,25 @@ settings-notify-waiting-about = A question or a permission prompt.
 settings-notify-never = Never
 settings-notify-never-about = Watch the session list instead.
 settings-how = How
-settings-sound = Sound
-settings-sound-about = Played with each notification. System default is the desktop’s own.
-settings-sound-system = System default
+settings-sound-done = When a session finishes
+settings-sound-done-about = An agent finished its turn.
+settings-sound-waiting = When a session needs you
+settings-sound-waiting-about = A question or a permission prompt.
+settings-sound-off-done = Not played: you are notified only when an agent waits.
+settings-sound-off = Not played while notifications are off.
+settings-sound-system = Notification default
 settings-sound-none = No sound
+settings-sound-choose = Choose file…
+settings-sound-choose-message = Choose a sound for flof’s notifications.
+settings-sound-clear = Back to the default sound
+settings-sound-play = Play this sound
+settings-sound-not-audio = { $file } is not a sound flof can play: choose an .aiff, .wav, .mp3, .m4a or .caf file.
+settings-volume = Volume
+settings-volume-about = Of the sounds above. The notification default plays as loud as the system says.
+settings-volume-value = { $percent }%
 settings-try-it = Try it
 settings-send-test = Send test notification
-settings-test-about = Shows one now, with the sound above.
+settings-test-about = Shows one now, with the sound of a finished turn.
 settings-test-sent = Sent. If nothing showed up, the desktop blocks flof’s notifications.
 settings-notify-note = Only agents flof tracks can notify: see Daemon · Agents. A session you are looking at never notifies.
 notify-test-title = flof

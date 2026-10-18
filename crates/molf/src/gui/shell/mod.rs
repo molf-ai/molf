@@ -15,6 +15,7 @@
 //! link — its events and the daemon's updates — is taken in and handed on.
 
 pub(crate) mod config;
+pub(crate) mod facts;
 pub(crate) mod layout;
 mod notices;
 pub(crate) mod projects;
@@ -168,6 +169,8 @@ pub struct Shell {
     /// Every worktree of the projects' repositories, as each host last
     /// said (D332).
     pub(in crate::gui) worktrees: projects::Worktrees,
+    /// What the hosts said of those worktrees (D351).
+    pub(in crate::gui) facts: facts::Facts,
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -292,6 +295,7 @@ impl Shell {
                 forwards: Default::default(),
                 ports_free: std::rc::Rc::new(crate::gui::ports::free_here),
                 worktrees: Default::default(),
+                facts: Default::default(),
             }
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));

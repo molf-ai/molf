@@ -59,7 +59,7 @@
     "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true,
     "copy_on_select": false, "clipboard_write": true, "primary_selection": true
   },
-  "sidebar": { "side": "left", "conversations": 3 },
+  "sidebar": { "side": "left", "conversations": 3, "stale_days": 14 },
   "ports": { "auto": false },
   "agent": { "notify": "done", "sound": "system", "command": "claude" },
   "microphone": { "device": null },
@@ -111,7 +111,11 @@ worktree репозитория проекта попадают под него 
 `icon` — имя иконки Lucide, без него — `folder-git-2` и цвет по имени);
 `sidebar.conversations` — сколько
 прошлых разговоров Claude Code показывать под проектом, 0 — ни одного
-(S13); `ports.auto` — пробрасывать порт сессии другого хоста сюда, как
+(S13); `sidebar.stale_days` — через сколько дней без коммитов и без
+признаков жизни несмёрженный worktree с запушенными коммитами считается
+старым для очистки; 0 — старыми бывают только смёрженные, а числа на
+шапке и вопросов хосту заранее нет ([sessions.md](sessions.md) S21,
+D352); `ports.auto` — пробрасывать порт сессии другого хоста сюда, как
 только она его слушает, а не по первому клику ([sessions.md](sessions.md)
 S20, D331); `hosts` — другие хосты окна, по имени для
 `ssh` ([remote.md](remote.md) RM4, D201); `name` в `daemon.json` — как

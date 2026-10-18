@@ -51,7 +51,12 @@
     "side": "left",
     // How many past Claude Code conversations each project offers to resume
     // under its sessions; 0 shows none.
-    "conversations": 3
+    "conversations": 3,
+    // After how many days of nothing committed or touched a worktree whose
+    // branch is not merged counts as old: offered by "Clean up worktrees…"
+    // and counted on its project's head. 0 offers merged ones only and
+    // counts none.
+    "stale_days": 14
   },
   "ports": {
     // Forward a port of another host here as soon as a session there listens

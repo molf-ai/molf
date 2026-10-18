@@ -573,6 +573,7 @@ impl Shell {
             folders.dedup();
             if folders.is_empty() || !self.connected_to(host) {
                 self.worktrees.forget(host);
+                self.facts.forget(host);
                 continue;
             }
             let mut working: Vec<String> = self
@@ -591,7 +592,11 @@ impl Shell {
             let call = Call::Worktrees { folders: folders.into_iter().map(WirePath::new).collect() };
             self.request(host, call, move |shell, result, cx| {
                 if let CallResult::Worktrees { repos } = result {
+                    // The heads' "N old" (D352): asked with the list when
+                    // what is known of a repository has aged.
+                    let roots = repos.iter().map(|repo| repo.folder.as_path().to_path_buf()).collect();
                     shell.worktrees.by_host.insert(host, repos);
+                    shell.facts_ahead(host, roots, cx);
                     cx.notify();
                 }
             });

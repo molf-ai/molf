@@ -72,6 +72,44 @@ pub(super) fn run_for(command: &mut Command, limit: Duration) -> Result<(), Stri
     }
 }
 
+/// The environment `git` runs in for [`output_for`]: the daemon's, with no
+/// prompt, no lock taken for a refresh and git's own words in English —
+/// `for-each-ref` translates "ahead", "behind" and "gone".
+pub(super) fn quiet_env() -> crate::git::run::Env {
+    let mut env: crate::git::run::Env = std::env::vars_os()
+        .filter(|(name, _)| {
+            !["LC_ALL", "LANGUAGE", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS"].contains(&&*name.to_string_lossy())
+        })
+        .collect();
+    for (name, value) in [("GIT_TERMINAL_PROMPT", "0"), ("GIT_OPTIONAL_LOCKS", "0"), ("LC_ALL", "C")] {
+        env.push((name.into(), value.into()));
+    }
+    env
+}
+
+/// `git args` in `dir`, its output, given up after `limit` (D351): one
+/// worktree on a slow disk or a huge one costs its own facts, not the
+/// call. Run as the Changes panel runs git (`git::run::Job`): its own
+/// process group, so a hook or `ssh` it started goes with it.
+pub(super) fn output_for(dir: &Path, args: &[&str], env: &crate::git::run::Env, limit: Duration) -> Option<String> {
+    use crate::git::run::{Job, RunError};
+    match Job::new("git", dir, env).args(args).timeout(limit).cap(16 * 1024 * 1024).run() {
+        Ok(ran) if ran.ok() => Some(ran.text()),
+        Ok(ran) => {
+            tracing::debug!(dir = %dir.display(), ?args, "git refused: {}", ran.stderr.trim());
+            None
+        }
+        Err(RunError::TimedOut) => {
+            tracing::warn!(dir = %dir.display(), ?args, "git gave no answer in {} ms", limit.as_millis());
+            None
+        }
+        Err(error) => {
+            tracing::debug!(dir = %dir.display(), ?args, "git not run: {error:?}");
+            None
+        }
+    }
+}
+
 /// Git's words without its `fatal: ` and the blank lines around them.
 fn said(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);

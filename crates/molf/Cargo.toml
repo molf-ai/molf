@@ -38,6 +38,9 @@ fluent-langneg = "0.13"
 
 # The tray icon's PNG, decoded once into the pixmap the host wants (TR1).
 png = "0.18"
+# A session's name cut for the tray's menu on a whole character as a person
+# counts them (D410); already in the lock through GPUI.
+unicode-segmentation = "1"
 # The paired phones' dates in the host's own time zone; GPUI builds it
 # with the clock already.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -61,11 +64,18 @@ objc2 = "0.6"
 dispatch2 = "0.3"
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std", "NSString", "NSData", "NSObject", "NSGeometry", "NSThread",
+    "NSAttributedString", "NSDictionary", "NSArray", "NSRange",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std", "NSApplication", "NSResponder", "NSStatusBar", "NSStatusItem", "NSStatusBarButton",
     "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSImage", "NSColor",
     "NSRunningApplication", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
+    # The widget (D410): counts as an attributed title, rows with a column
+    # of ages, the window brought forward by its process id.
+    "NSAttributedString", "NSFont", "NSFontDescriptor", "NSParagraphStyle", "NSText", "NSStringDrawing",
+    "NSCell", "NSWindow", "libc",
+    # `MOLF_TRAY_SNAP`, the item drawn to a file in a debug build.
+    "NSBitmapImageRep", "NSImageRep",
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",

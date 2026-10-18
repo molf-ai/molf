@@ -278,6 +278,59 @@ fn the_gui_seat_is_taken_once_and_open_window_goes_to_its_holder() {
     assert!(until(|| matches!(late.call(Call::RegisterGui), CallResult::Ok)));
 }
 
+/// D411, D412: the window feeds the tray through its daemon — the seat's
+/// holder alone, and the feed goes when the holder does; a click in the
+/// tray goes to the holder, and with none it waits for the next one.
+#[test]
+fn the_tray_hears_the_window_and_the_window_hears_the_tray() {
+    let daemon = start();
+    let gui = connect(&daemon);
+    let other = connect(&daemon);
+    let tray = connect_watcher(&daemon);
+    let fed = |peer: &Peer| {
+        peer.wait_for(|u| match u {
+            Update::TrayFeed(feed) => Some(feed.clone()),
+            _ => None,
+        })
+    };
+    let shown = |peer: &Peer| {
+        peer.wait_for(|u| match u {
+            Update::ShowInWindow { what } => Some(what.clone()),
+            _ => None,
+        })
+    };
+    tray.ok(Call::WatchTrayFeed);
+    assert_eq!(fed(&tray), Some(TrayFeed::default()), "what there is, at once");
+
+    let feed = TrayFeed {
+        here: vec![Filed { session: SessionId(1), project: "flof".into() }],
+        hosts: Vec::new(),
+        window: Some(std::process::id()),
+    };
+    assert_eq!(gui.error(Call::FeedTray(feed.clone())).reason(), Some(RefusedReason::NoGui));
+    gui.ok(Call::RegisterGui);
+    assert_eq!(other.error(Call::FeedTray(feed.clone())).reason(), Some(RefusedReason::GuiAlreadyRegistered));
+    gui.ok(Call::FeedTray(feed.clone()));
+    assert_eq!(fed(&tray), Some(feed.clone()));
+
+    let what = InWindow::Session { host: Some("opolelink".into()), session: SessionId(9) };
+    tray.ok(Call::ShowInWindow { what: what.clone() });
+    assert_eq!(shown(&gui), Some(what));
+
+    // The window process went: what it saw goes with it.
+    drop(gui);
+    assert_eq!(fed(&tray), Some(TrayFeed::default()));
+    let refused = tray.error(Call::ShowInWindow { what: InWindow::Settings });
+    assert_eq!(refused.reason(), Some(RefusedReason::NoGui), "the tray starts a window on this");
+    assert!(until(|| matches!(other.call(Call::RegisterGui), CallResult::Ok)));
+    assert_eq!(shown(&other), Some(InWindow::Settings), "the next window shows what was clicked");
+
+    // The tray is this machine's: a window afar neither feeds nor watches it.
+    let afar = connect_afar(&daemon);
+    assert_eq!(afar.error(Call::WatchTrayFeed).reason(), Some(RefusedReason::LocalOnly));
+    assert_eq!(afar.error(Call::FeedTray(feed)).reason(), Some(RefusedReason::LocalOnly));
+}
+
 /// A4: a second `molf DIR` whose window the GUI never confirms — because the
 /// GUI died — is told the outcome is unknown instead of waiting for ever.
 #[test]

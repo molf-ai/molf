@@ -14,7 +14,8 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
     Subscription, Window, div, prelude::*,
 };
-use molf_proto::{AgentHooks, AgentState, Call, CallResult, InstalledAgent};
+use molf_proto::{AgentHooks, AgentState, Call, CallResult, InstalledAgent, SettingEdit};
+use molf_settings::daemon::TrayKey;
 use serde_json::Value;
 
 use super::{
@@ -456,19 +457,45 @@ impl SettingsView {
         let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return self.waiting(colors, cx) };
         let (tray, idle, remote) =
             (daemon.settings.tray, daemon.settings.idle_exit_seconds, daemon.settings.net.enabled);
+        let overridden = daemon.overridden.clone();
         show(&self.daemon.idle, idle.to_string(), window, cx);
         let font = mono(cx);
         let about = if remote { t!("settings-idle-net") } else { t!("settings-idle-about") };
         // The tray is this machine's: another host's daemon has no
         // desktop to put an icon on (spec/remote.md RM13).
         let here = shell.read(cx).settings_host() == crate::gui::table::LOCAL;
+        // "Hide from menu bar" in the tray's menu turns the first off, and
+        // this is where it comes back (D413). The counts are drawn on the
+        // macOS bar alone.
+        let tray_edit = move |key: TrayKey, on: bool| {
+            let (path, value) = tray.edit(&overridden, key, on);
+            SettingEdit { path, value: Some(value) }
+        };
+        let (tray_label, tray_about) = if cfg!(target_os = "macos") {
+            (t!("settings-tray-menu-bar"), t!("settings-tray-menu-bar-about"))
+        } else {
+            (t!("settings-tray"), t!("settings-tray-about"))
+        };
+        let visible_edit = tray_edit.clone();
         let tray_row = here.then(|| {
             row(
                 colors,
-                t!("settings-tray"),
-                Some(t!("settings-tray-about").into()),
-                switch("tray", t!("settings-tray"), tray, |on, _, cx| {
-                    with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["tray"], on)], cx))
+                tray_label.clone(),
+                Some(tray_about.into()),
+                switch("tray", tray_label, tray.visible(), move |on, _, cx| {
+                    let edit = visible_edit(TrayKey::Visible, on);
+                    with_shell(cx, move |shell, cx| shell.edit_daemon(vec![edit], cx))
+                }),
+            )
+        });
+        let counts_row = (here && cfg!(target_os = "macos") && tray.visible()).then(|| {
+            row(
+                colors,
+                t!("settings-tray-counts"),
+                Some(t!("settings-tray-counts-about").into()),
+                switch("tray-counts", t!("settings-tray-counts"), tray.counts(), move |on, _, cx| {
+                    let edit = tray_edit(TrayKey::Counts, on);
+                    with_shell(cx, move |shell, cx| shell.edit_daemon(vec![edit], cx))
                 }),
             )
         });
@@ -476,7 +503,7 @@ impl SettingsView {
             .gap_6()
             .child(card(
                 colors,
-                tray_row.into_iter().chain([row(
+                tray_row.into_iter().chain(counts_row).chain([row(
                     colors,
                     div().when(remote, |this| this.text_color(colors.faint)).child(t!("settings-idle")),
                     Some(about.into()),

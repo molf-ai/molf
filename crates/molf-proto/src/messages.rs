@@ -302,6 +302,21 @@ pub enum Call {
     WindowOpened {
         request_id: String,
     },
+    // ---- the tray (spec/tray.md TR9–TR11); this machine's clients only
+    /// From the GUI seat's holder: what the tray cannot ask this daemon for
+    /// — the projects of its sessions, the other hosts' agents (D411).
+    /// Replaces the last one; the daemon forgets it when the holder leaves.
+    FeedTray(crate::tray::TrayFeed),
+    /// From the tray: the window's feed as it is now, then each new one, as
+    /// `Update::TrayFeed`.
+    WatchTrayFeed,
+    /// From the tray: the window shows this (D412). Passed to the seat's
+    /// holder; with none, refused with `no_gui` and kept for the next
+    /// window process to take the seat within a minute — the tray starts
+    /// one.
+    ShowInWindow {
+        what: crate::tray::InWindow,
+    },
     /// Stops the daemon and every session in it (DM5).
     Shutdown,
     // ---- the settings window (spec/settings.md C13); local clients only
@@ -729,6 +744,14 @@ pub enum Update {
         #[serde(default)]
         cwd: Option<WirePath>,
     },
+    /// To the registered GUI: a click in the tray asks it to show this
+    /// (D412).
+    ShowInWindow {
+        what: crate::tray::InWindow,
+    },
+    /// To whoever asked with `WatchTrayFeed`: the window's feed, whole
+    /// (D411); empty once no window process holds the seat.
+    TrayFeed(crate::tray::TrayFeed),
     /// To the registered GUI only: a program in `session` put text on a
     /// clipboard (OSC 52, T5). The clipboard is this machine's, and the GUI
     /// is the one client on it that holds one; a phone or the CLI is not

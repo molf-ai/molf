@@ -5,9 +5,12 @@
 //! caller, and replies are returned rather than sent, so the rules are
 //! testable without a socket.
 
-use std::collections::{HashMap, VecDeque};
+use std::{
+    collections::{HashMap, VecDeque},
+    time::{Duration, Instant},
+};
 
-use molf_proto::{CallError, CallResult, ErrorCode, RefusedReason};
+use molf_proto::{CallError, CallResult, ErrorCode, InWindow, RefusedReason};
 
 /// A window asked for by `molf DIR` and not yet confirmed by the GUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,7 +26,16 @@ pub struct Seat {
     /// Requests the GUI has recently honoured: a repeat is answered, not
     /// opened twice. The newest [`OPENED_KEPT`], not every one of the run.
     opened: VecDeque<String>,
+    /// What the tray asked to show while no window process held the seat,
+    /// and when (D412): the tray starts one, and it is shown what was
+    /// clicked once it takes the seat.
+    waiting_show: Option<(InWindow, Instant)>,
 }
+
+/// How long a click in the tray waits for a window process to come: the
+/// start of one, with its link up, is seconds; a window that comes much
+/// later was started for something else.
+pub const SHOW_KEPT: Duration = Duration::from_secs(60);
 
 /// How many honoured requests are remembered. A repeat is a retry of a
 /// request whose answer was lost, sent right after it — not one from
@@ -60,6 +72,32 @@ impl Seat {
                 Ok(())
             }
         }
+    }
+
+    /// What the tray asked to show before this holder came, if it was
+    /// asked recently enough to still be what the person wants (D412).
+    /// Taken once.
+    pub fn take_waiting_show(&mut self, now: Instant) -> Option<InWindow> {
+        let (what, at) = self.waiting_show.take()?;
+        (now.saturating_duration_since(at) <= SHOW_KEPT).then_some(what)
+    }
+
+    /// The tray's click: to the holder, or kept for the next one and
+    /// refused with `no_gui`, which tells the tray to start a window.
+    pub fn show(&mut self, what: InWindow, now: Instant, connected: impl Fn(u64) -> bool) -> Result<u64, CallError> {
+        match self.holder(connected) {
+            Some(gui) => Ok(gui),
+            None => {
+                // The newest click is what the person wants now.
+                self.waiting_show = Some((what, now));
+                Err(CallError::refused(RefusedReason::NoGui))
+            }
+        }
+    }
+
+    /// Whether `client` holds the seat now.
+    pub fn is_holder(&self, client: u64) -> bool {
+        self.gui == Some(client)
     }
 
     pub fn open(&mut self, request_id: String, pending: Pending, connected: impl Fn(u64) -> bool) -> Open {
@@ -155,6 +193,28 @@ mod tests {
         assert_eq!(busy.reason(), Some(RefusedReason::Busy));
         assert!(seat.opened("r").is_some());
         assert!(matches!(ask(&mut seat), Open::Answer(CallResult::Ok)));
+    }
+
+    /// D412: a click in the tray with no window process is refused — the
+    /// tray starts one — and kept for the next holder, the newest click
+    /// only, once, and not after a minute.
+    #[test]
+    fn a_click_with_no_window_waits_for_the_next_one() {
+        let session = |id| InWindow::Session { host: None, session: molf_proto::SessionId(id) };
+        let now = Instant::now();
+        let mut seat = Seat::default();
+        let refused = seat.show(session(1), now, |_| true).unwrap_err();
+        assert_eq!(refused.reason(), Some(RefusedReason::NoGui));
+        seat.show(session(2), now, |_| true).unwrap_err();
+        seat.register(GUI, |_| true).unwrap();
+        assert_eq!(seat.take_waiting_show(now + Duration::from_secs(3)), Some(session(2)), "the newest");
+        assert_eq!(seat.take_waiting_show(now + Duration::from_secs(3)), None, "once");
+        assert_eq!(seat.show(session(3), now, |_| true).unwrap(), GUI, "with a holder it goes to it");
+        assert_eq!(seat.take_waiting_show(now), None, "and is not kept");
+
+        let mut seat = Seat::default();
+        seat.show(InWindow::Settings, now, |_| true).unwrap_err();
+        assert_eq!(seat.take_waiting_show(now + SHOW_KEPT + Duration::from_secs(1)), None, "too late");
     }
 
     #[test]

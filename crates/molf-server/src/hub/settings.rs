@@ -16,7 +16,7 @@ impl Hub {
     }
 
     pub fn set_config(&self, config: DaemonSettings) {
-        self.tray.want(config.tray);
+        self.tray.want(config.tray.visible());
         self.net.configure(&config.net);
         // Written and told under the registry lock, which `subscribe` reads
         // the configuration under: a subscriber gets the new values either

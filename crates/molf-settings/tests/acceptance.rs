@@ -123,6 +123,36 @@ fn option_as_alt_is_a_bool_or_a_side() {
     assert_eq!(daemon.settings().terminal.option_as_alt, OptionAsAlt::Both(false), "the default stands");
 }
 
+/// D413: `tray` is a section, and the switch the settings window wrote
+/// before it still reads, with no problem. An edit made by `Tray::edit`
+/// goes into either spelling and leaves the file readable.
+#[test]
+fn the_tray_reads_as_a_section_or_as_the_old_switch_and_takes_an_edit_in_both() {
+    use molf_settings::daemon::TrayKey;
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("daemon.json");
+    for (text, visible, counts) in [
+        (r#"{ "tray": false }"#, false, true),
+        (r#"{ "tray": true }"#, true, true),
+        (r#"{ "tray": { "counts": false } }"#, true, false),
+        (r#"{ "tray": { "visible": false } }"#, false, true),
+    ] {
+        fs::write(&file, text).unwrap();
+        let mut daemon = Store::<DaemonSettings>::open(&file, Platform::MacOs);
+        assert!(daemon.snapshot().problems.is_empty(), "{text}: {:?}", daemon.snapshot().problems);
+        let tray = daemon.settings().tray;
+        assert_eq!((tray.visible(), tray.counts()), (visible, counts), "{text}");
+
+        let (path, value) = tray.edit(&daemon.snapshot().overridden, TrayKey::Counts, !counts);
+        let edit = Edit::new(path, Some(value));
+        let revision = daemon.snapshot().revision.clone();
+        daemon.apply(revision, &[edit]).unwrap_or_else(|error| panic!("{text}: {error:?}"));
+        let tray = daemon.settings().tray;
+        assert_eq!((tray.visible(), tray.counts()), (visible, !counts), "{text} after the edit");
+        assert!(daemon.snapshot().problems.is_empty(), "{text}: {:?}", daemon.snapshot().problems);
+    }
+}
+
 #[test]
 fn the_two_owners_share_no_key() {
     // "Two clients with different themes do not change the daemon's config":

@@ -21,6 +21,7 @@ pub(crate) mod projects;
 mod rtt;
 mod sessions;
 pub(crate) mod settings;
+mod tray;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -168,6 +169,8 @@ pub struct Shell {
     /// Every worktree of the projects' repositories, as each host last
     /// said (D332).
     pub(in crate::gui) worktrees: projects::Worktrees,
+    /// What the tray was told and what it asked (D411, D412).
+    pub(super) tray: tray::TrayLink,
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -292,6 +295,7 @@ impl Shell {
                 forwards: Default::default(),
                 ports_free: std::rc::Rc::new(crate::gui::ports::free_here),
                 worktrees: Default::default(),
+                tray: Default::default(),
             }
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));
@@ -439,6 +443,15 @@ impl Shell {
                 let request = molf_core::link::window::OpenRequest { request_id, cwd: cwd.map(PathBuf::from) };
                 self.drive(host, molf_core::link::window::Event::OpenAsked(request), cx);
             }
+            // A click in the tray (D412), passed on by this machine's
+            // daemon: only the seat's holder hears it.
+            Update::ShowInWindow { what } => {
+                if host == LOCAL {
+                    self.show_from_tray(what, cx);
+                }
+            }
+            // The tray's own (D411): a window never asks for it.
+            Update::TrayFeed(_) => {}
             // Stopped on purpose — from a window, the tray or `molf --stop` —
             // is molf switched off: every window closes with the daemon, the
             // layout written down for the next start (D105). Left open, a
@@ -464,6 +477,8 @@ impl Shell {
                 if let Some(accounts) = change.accounts {
                     link.accounts = Some(accounts);
                 }
+                // The host's name and its account are the tray's too (D411).
+                self.share_with_tray(cx);
                 cx.notify();
             }
             // A phone came in through the pairing dialog or `molf --pair`

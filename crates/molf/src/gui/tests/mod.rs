@@ -18,6 +18,7 @@ mod ports;
 mod projects;
 mod settings;
 mod terminal;
+mod tray;
 mod voice;
 mod worktrees;
 

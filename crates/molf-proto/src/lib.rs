@@ -50,6 +50,7 @@ pub mod proxy;
 pub mod screen;
 pub mod session;
 pub mod settings;
+pub mod tray;
 pub mod wire;
 pub mod worktree;
 
@@ -65,6 +66,7 @@ pub use proxy::ProxyStatus;
 pub use screen::*;
 pub use session::*;
 pub use settings::*;
+pub use tray::*;
 pub use wire::{Encoding, ProtocolError};
 #[cfg(feature = "framing")]
 pub use wire::{Framed, RawSocket, Recv, Transport};

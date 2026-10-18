@@ -18,8 +18,8 @@ use std::{
 
 use molf_platform::wake::Waker;
 use molf_proto::{
-    CallError, CallResult, DaemonProblem, DaemonSettingsState, DaemonState, Reply, ServerMessage, SessionId,
-    SessionInfo, StateChange, Update,
+    CallError, CallResult, DaemonProblem, DaemonSettingsState, DaemonState, InWindow, RefusedReason, Reply,
+    ServerMessage, SessionId, SessionInfo, StateChange, TrayFeed, Update,
 };
 use molf_tls::Fingerprint;
 
@@ -112,6 +112,8 @@ struct Client {
     /// `molf-server proxy` (D206). Neither the seat's holder nor its
     /// observer.
     window_afar: bool,
+    /// Asked for the window's feed for the tray (`WatchTrayFeed`, D411).
+    tray_feed: bool,
 }
 
 impl Client {
@@ -150,6 +152,8 @@ pub struct Registry {
     /// What the network side reports: an entry of `net.listen` not
     /// listened on, an unreadable key (MB5).
     net_problems: Vec<DaemonProblem>,
+    /// The seat holder's last `FeedTray` (D411); empty without a holder.
+    tray_feed: TrayFeed,
 }
 
 impl Registry {
@@ -169,7 +173,15 @@ impl Registry {
         self.next_client += 1;
         self.clients.insert(
             id,
-            Client { outbox, subscribed: false, watcher: false, settings: false, peer, window_afar: false },
+            Client {
+                outbox,
+                subscribed: false,
+                watcher: false,
+                settings: false,
+                peer,
+                window_afar: false,
+                tray_feed: false,
+            },
         );
         Some(id)
     }
@@ -198,8 +210,15 @@ impl Registry {
 
     pub fn remove_client(&mut self, client: u64) {
         self.clients.remove(&client);
+        // The feed is the holder's view; a window process that is gone
+        // shows nothing any more, and the tray must not show it either.
+        let holder_left = self.seat.is_holder(client);
         for (pending, result) in self.seat.left(client) {
             self.reply_to(pending.requester, pending.reply_id, result);
+        }
+        if holder_left && self.tray_feed != TrayFeed::default() {
+            self.tray_feed = TrayFeed::default();
+            self.tell_tray_feed();
         }
     }
 
@@ -320,9 +339,50 @@ impl Registry {
 
     // ------------------------------------------------------------ the GUI seat
 
-    pub fn register_gui(&mut self, client: u64) -> Result<(), CallError> {
+    /// The seat, and what the tray asked to show while nobody held it
+    /// (D412), sent to the new holder behind the answer.
+    pub fn register_gui(&mut self, client: u64) -> Result<Option<InWindow>, CallError> {
         let clients = &self.clients;
-        self.seat.register(client, |id| clients.contains_key(&id))
+        self.seat.register(client, |id| clients.contains_key(&id))?;
+        Ok(self.seat.take_waiting_show(std::time::Instant::now()))
+    }
+
+    /// A click in the tray (D412): to the seat's holder, or kept for the
+    /// next one and refused with `no_gui`.
+    pub fn show_in_window(&mut self, what: InWindow) -> Result<(), CallError> {
+        let clients = &self.clients;
+        let gui = self.seat.show(what.clone(), std::time::Instant::now(), |id| clients.contains_key(&id))?;
+        self.send_to(gui, Update::ShowInWindow { what });
+        Ok(())
+    }
+
+    /// The holder's view for the tray (D411), to everyone watching it when
+    /// it is different. Anybody else is refused: a second window process
+    /// is handing over and leaving, and a window afar has its own tray.
+    pub fn feed_tray(&mut self, client: u64, feed: TrayFeed) -> Result<(), CallError> {
+        match self.gui() {
+            Some(gui) if gui == client => {}
+            Some(_) => return Err(CallError::refused(RefusedReason::GuiAlreadyRegistered)),
+            None => return Err(CallError::refused(RefusedReason::NoGui)),
+        }
+        if self.tray_feed != feed {
+            self.tray_feed = feed;
+            self.tell_tray_feed();
+        }
+        Ok(())
+    }
+
+    /// The feed as it is now, then every new one (D411).
+    pub fn watch_tray_feed(&mut self, client: u64) {
+        let Some(slot) = self.clients.get_mut(&client) else { return };
+        slot.tray_feed = true;
+        slot.outbox.update(Update::TrayFeed(self.tray_feed.clone()));
+    }
+
+    fn tell_tray_feed(&self) {
+        for client in self.clients.values().filter(|c| c.tray_feed) {
+            client.outbox.update(Update::TrayFeed(self.tray_feed.clone()));
+        }
     }
 
     /// The client holding the seat, if it is still connected.

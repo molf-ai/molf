@@ -17,13 +17,88 @@ pub struct DaemonSettings {
     pub name: Option<String>,
     /// How long the daemon outlives its last session, client and job.
     pub idle_exit_seconds: u64,
-    /// An icon in the system tray for as long as the daemon runs (TR1).
-    pub tray: bool,
+    /// The icon in the menu bar or the system tray for as long as the
+    /// daemon runs (TR1, D413).
+    pub tray: Tray,
     pub terminal: TerminalService,
     pub agents: Agents,
     pub voice: Voice,
     pub net: Net,
     pub mobile: Mobile,
+}
+
+/// The tray's section (TR1, D413). `"tray": true` and `"tray": false` —
+/// what the settings window wrote before the section had a second key —
+/// still say whether it is visible: a file of the person's that says so
+/// is not wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Tray {
+    Section(TraySection),
+    /// The switch alone: `visible`, with every other key at its default.
+    Switch(bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+pub struct TraySection {
+    /// The helper runs and its icon is there. False: neither — which is
+    /// what "Hide from menu bar" writes. Notifications are the window's.
+    pub visible: bool,
+    /// macOS: beside the icon, how many agents work, wait and finished
+    /// unseen. Absent elsewhere, where a tray shows no text.
+    #[serde(default = "counts_default")]
+    pub counts: bool,
+}
+
+fn counts_default() -> bool {
+    true
+}
+
+/// A key of the tray's section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayKey {
+    Visible,
+    Counts,
+}
+
+impl TrayKey {
+    fn name(self) -> &'static str {
+        match self {
+            TrayKey::Visible => "visible",
+            TrayKey::Counts => "counts",
+        }
+    }
+}
+
+impl Tray {
+    pub fn visible(&self) -> bool {
+        match self {
+            Tray::Section(section) => section.visible,
+            Tray::Switch(visible) => *visible,
+        }
+    }
+
+    pub fn counts(&self) -> bool {
+        match self {
+            Tray::Section(section) => section.counts,
+            Tray::Switch(_) => counts_default(),
+        }
+    }
+
+    /// The edit — a path and a value — that sets `key` to `on` in a file
+    /// whose set keys are `overridden` (`DaemonSettingsState::overridden`).
+    /// Under the old switch `"tray": true` there is no section to write a
+    /// key into, and the editor refuses to replace a value it would lose
+    /// (S8): the switch becomes a section that keeps what it said.
+    pub fn edit(&self, overridden: &[String], key: TrayKey, on: bool) -> (Vec<String>, serde_json::Value) {
+        if overridden.iter().any(|set| set == "tray") {
+            let mut section = serde_json::Map::new();
+            section.insert("visible".into(), serde_json::Value::Bool(self.visible()));
+            section.insert(key.name().into(), serde_json::Value::Bool(on));
+            return (vec!["tray".into()], serde_json::Value::Object(section));
+        }
+        (vec!["tray".into(), key.name().into()], serde_json::Value::Bool(on))
+    }
 }
 
 /// The network listener for the phone (MB5, D126). Off by default: there
@@ -191,7 +266,7 @@ impl Document for DaemonSettings {
 
     fn absent_on(platform: Platform) -> &'static [&'static str] {
         match platform {
-            Platform::Linux | Platform::Windows => &["terminal.option_as_alt"],
+            Platform::Linux | Platform::Windows => &["terminal.option_as_alt", "tray.counts"],
             Platform::MacOs => &[],
         }
     }
@@ -200,6 +275,35 @@ impl Document for DaemonSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D413: the tray's section, and the switch the settings window wrote
+    /// before it, both read; an edit goes into whichever the file has.
+    #[test]
+    fn the_tray_is_a_section_and_the_old_switch_still_reads() {
+        let read = |text: &str| serde_json::from_str::<Tray>(text).unwrap();
+        assert_eq!(read("false"), Tray::Switch(false));
+        assert!(!read("false").visible() && read("false").counts());
+        let section = read(r#"{ "visible": true, "counts": false }"#);
+        assert!(section.visible() && !section.counts());
+        assert!(read(r#"{ "visible": false }"#).counts(), "counts is absent off macOS");
+        assert!(serde_json::from_str::<Tray>(r#""yes""#).is_err());
+
+        let none: [String; 0] = [];
+        let path = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
+        assert_eq!(read("true").edit(&none, TrayKey::Visible, false), (path(&["tray", "visible"]), false.into()));
+        let set = ["tray".to_string()];
+        assert_eq!(
+            read("true").edit(&set, TrayKey::Counts, false),
+            (path(&["tray"]), serde_json::json!({ "visible": true, "counts": false })),
+            "the switch becomes a section and keeps what it said"
+        );
+        assert_eq!(
+            read("true").edit(&set, TrayKey::Visible, false),
+            (path(&["tray"]), serde_json::json!({ "visible": false }))
+        );
+        let inside = ["tray.visible".to_string()];
+        assert_eq!(section.edit(&inside, TrayKey::Counts, true), (path(&["tray", "counts"]), true.into()));
+    }
 
     /// MB6: the phone's rows before a daemon's are the file's defaults.
     #[test]

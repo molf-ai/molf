@@ -45,6 +45,43 @@ tray-agents-waiting = { $count ->
 tray-open-window = Open window
 tray-stop-daemon = Stop daemon
 
+## The tray's widget (TR9–TR11)
+
+tray-needs-you = Needs you
+tray-working = Working
+tray-finished = Finished
+tray-other = Other
+tray-project-on = { $project } · { $host }
+tray-other-on = Other · { $host }
+tray-more = { $count ->
+    [one] { $count } more in flof…
+   *[other] { $count } more in flof…
+}
+tray-quiet = No agent is working or waiting
+tray-count-working = { $count ->
+    [one] { $count } agent working
+   *[other] { $count } agents working
+}
+tray-count-needs-you = { $count ->
+    [one] { $count } needs you
+   *[other] { $count } need you
+}
+tray-count-finished = { $count ->
+    [one] { $count } finished while you were away
+   *[other] { $count } finished while you were away
+}
+tray-limits = Claude · 5h { $five }% · Week { $week }%
+tray-limits-five-hour = Claude · 5h { $five }%
+tray-limits-week = Claude · Week { $week }%
+tray-limits-on = { $host } · Claude · 5h { $five }% · Week { $week }%
+tray-limits-five-hour-on = { $host } · Claude · 5h { $five }%
+tray-limits-week-on = { $host } · Claude · Week { $week }%
+tray-open = Open flof
+tray-settings = Settings…
+tray-hide-menu-bar = Hide from menu bar
+tray-hide-tray = Hide from tray
+tray-quit = Quit flof
+
 daemon-connecting = Connecting to the daemon…
 daemon-connecting-on = Connecting to the daemon on { $host }…
 daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
@@ -956,6 +993,10 @@ settings-background = Background
 settings-background-about = What the daemon does when no window is open.
 settings-tray = Tray icon
 settings-tray-about = Open a window, stop the daemon, see which agents wait. On Linux it needs a tray host: KDE, waybar, quickshell; GNOME with AppIndicator.
+settings-tray-menu-bar = Menu bar icon
+settings-tray-menu-bar-about = Which agents are working and which wait for you; a click opens one. “Hide from menu bar” in its menu turns this off. Notifications come either way.
+settings-tray-counts = Counts beside the icon
+settings-tray-counts-about = How many agents are working, waiting for you, and finished while you were away. Off: the icon alone, with a dot while one needs you.
 settings-idle = Stop when idle
 settings-idle-about = Seconds after the last window closes with no terminal left.
 settings-idle-net = Not used while devices are let in: the daemon stays up for them.

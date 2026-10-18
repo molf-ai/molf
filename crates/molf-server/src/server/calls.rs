@@ -81,6 +81,11 @@ impl Connection {
                 hub.window_opened(&request_id);
                 CallResult::Ok
             }
+
+            // The tray (D411, D412).
+            Call::FeedTray(feed) => ok(hub.feed_tray(self.client, feed)),
+            Call::WatchTrayFeed => ok(hub.watch_tray_feed(self.client)),
+            Call::ShowInWindow { what } => ok(hub.show_in_window(self.client, what)),
             Call::Shutdown => {
                 tracing::info!("shutting down on request");
                 // The answer means "heard"; the end itself is announced to

@@ -40,7 +40,7 @@ fn an_edit_is_written_with_the_comments_and_told_to_every_settings_window() {
     assert!(until(|| state(peer.call(Call::SubscribeDaemonSettings)).values["terminal"]["scrollback"] == 5000));
     let other = connect(&daemon);
     let first = state(other.call(Call::SubscribeDaemonSettings));
-    assert_eq!(first.values["tray"], json!(true), "a default is among the values");
+    assert_eq!(first.values["tray"]["visible"], json!(true), "a default is among the values");
     assert!(first.overridden.contains(&"terminal.scrollback".to_string()), "{:?}", first.overridden);
 
     peer.ok(Call::EditDaemonSettings {
@@ -48,6 +48,8 @@ fn an_edit_is_written_with_the_comments_and_told_to_every_settings_window() {
     });
     let told = next_settings(&other);
     assert_eq!(told.values["terminal"]["scrollback"], json!(20000));
+    // The switch the settings window wrote before `tray` was a section
+    // still reads (D413).
     assert_eq!(told.values["tray"], json!(false));
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.starts_with("// mine\n{\n  // big history\n"), "{text}");

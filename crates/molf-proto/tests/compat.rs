@@ -410,3 +410,59 @@ fn choosing_an_account_and_asking_its_usage_are_calls() {
         json!({"call": "set_account", "dir": "/h/.claude"})
     );
 }
+
+fn tray_feed() -> TrayFeed {
+    TrayFeed {
+        here: vec![Filed { session: SessionId(4), project: "flof".into() }],
+        window: Some(4242),
+        hosts: vec![FarHost {
+            key: "opolelink".into(),
+            name: "opolelink".into(),
+            agents: vec![FarAgent {
+                session: SessionId(0x1f_ffff_ffff_ffff),
+                name: "fix the login flow".into(),
+                project: "api".into(),
+                agent: AgentInfo { name: "claude".into(), state: AgentState::Waiting, what: None, seen: true },
+                since: Some(1_790_000_000),
+            }],
+            account: accounts().list.into_iter().next(),
+        }],
+    }
+}
+
+/// The tray's feed and its one request (D411, D412): both directions
+/// round-trip in both encodings, an empty feed is two braces on the wire,
+/// and a thing to show that nobody knows is an error, not a guess.
+#[test]
+fn the_tray_feed_and_what_a_click_shows_round_trip() {
+    let update = ServerMessage::Update(Update::TrayFeed(tray_feed()));
+    for back in round_trip(&update) {
+        let ServerMessage::Update(Update::TrayFeed(back)) = back else { panic!("shape changed") };
+        assert_eq!(back, tray_feed());
+    }
+    let calls = [
+        Call::FeedTray(tray_feed()),
+        Call::WatchTrayFeed,
+        Call::ShowInWindow { what: InWindow::Session { host: Some("opolelink".into()), session: SessionId(7) } },
+        Call::ShowInWindow { what: InWindow::Session { host: None, session: SessionId(7) } },
+        Call::ShowInWindow { what: InWindow::Settings },
+    ];
+    for call in calls {
+        let message = ClientMessage::Request(Request { id: 9, call: call.clone() });
+        for back in round_trip(&message) {
+            let ClientMessage::Request(Request { id: 9, call: back }) = back else { panic!("shape changed") };
+            assert_eq!(format!("{back:?}"), format!("{call:?}"));
+        }
+    }
+    assert_eq!(serde_json::to_value(TrayFeed::default()).unwrap(), json!({}));
+    assert_eq!(
+        serde_json::to_value(Call::ShowInWindow { what: InWindow::Session { host: None, session: SessionId(7) } })
+            .unwrap(),
+        json!({"call": "show_in_window", "what": {"show": "session", "session": 7}})
+    );
+    let future = json!({"show": "the_moon"});
+    for encoding in BOTH {
+        let bytes = encoding.encode(&future).unwrap();
+        assert!(encoding.decode::<InWindow>(&bytes).is_err());
+    }
+}

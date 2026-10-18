@@ -141,6 +141,8 @@ impl Shell {
         // Projects added or taken out (S13); nothing asked when they stayed.
         self.ask_conversations(None, false, cx);
         self.ask_worktrees(None, false, cx);
+        // A project renamed is a name in the tray (D411).
+        self.share_with_tray(cx);
         cx.notify();
     }
 

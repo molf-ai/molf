@@ -131,6 +131,24 @@ fn a_badge_says_large_counts_short_and_never_more() {
     assert_eq!(changes::removed_short(48_000_000), "−48M");
 }
 
+/// Every answer reaches the panel inside the shell's update — the link's
+/// news is taken in there — and taking a diff in reads the shell for the
+/// host's name: done after the shell lets go, or the second lease aborts
+/// the window (seen live on the first click on a file).
+#[gpui_kit::test]
+fn a_diff_s_answer_is_taken_in_after_the_shell_lets_go(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_with(cx, 1, daemon.clone());
+    cx.simulate_keystrokes(window, "ctrl-shift-g");
+    cx.run_until_parked();
+    told(cx, 1, dirty());
+    press(cx, window, "changes-file-0");
+    let asked =
+        daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::GitDiff { path, .. } if path == "src/a.rs"));
+    assert!(asked, "the diff asked of the session's host");
+    assert!(has(cx, window, "changes-panel"), "and its answer taken in");
+}
+
 #[gpui_kit::test]
 fn a_new_session_joins_the_watch(cx: &mut TestAppContext) {
     let daemon = Daemon::default();

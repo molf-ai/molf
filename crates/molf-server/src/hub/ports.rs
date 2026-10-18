@@ -6,13 +6,14 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 
 use super::Hub;
+use crate::contain::contain;
 
 /// How long after output the ports are looked at: a server prints its
 /// address as it starts listening, or a moment before. On macOS a look
@@ -62,7 +63,9 @@ impl Hub {
             let spawned = std::thread::Builder::new().name("ports".into()).spawn({
                 let hub = hub.clone();
                 move || {
-                    if hub.look_at_ports() {
+                    // `/proc` and `lsof` read: a shape not foreseen ends the
+                    // look, not the daemon (D343); output asks for the next.
+                    if contain("ports", || hub.look_at_ports()) == Some(true) {
                         hub.arm_look(Wait::Listening);
                     }
                 }
@@ -84,8 +87,10 @@ impl Hub {
             .collect();
         // Held until the answer is in the sessions: of two looks at once,
         // the older answer must not land after the newer one. Taken before
-        // anything else, and nothing takes it after another lock.
-        let mut looked = self.ports.lock().unwrap();
+        // anything else, and nothing takes it after another lock. Only a
+        // look takes it, so a look that panicked holding it (D343) left
+        // nothing behind but what the last look saw.
+        let mut looked = self.ports.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(found) = looked.look(&leaders) {
             for entry in &entries {
                 let ports = found.get(&entry.id).cloned().unwrap_or_default();

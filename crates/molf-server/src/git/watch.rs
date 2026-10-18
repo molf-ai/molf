@@ -17,9 +17,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use molf_proto::{GitState, SessionId, Update};
+use molf_proto::{GitFailure, GitState, SessionId, Update};
 
-use crate::{hub::Hub, registry::Outbox};
+use crate::{contain::contain, hub::Hub, registry::Outbox};
 
 /// How often the session a panel shows is looked at.
 const FOCUSED_EVERY: Duration = Duration::from_secs(3);
@@ -121,6 +121,12 @@ fn due(state: &State, now: Instant) -> (Vec<SessionId>, Option<Instant>) {
     (due, next)
 }
 
+/// A look whose reading of git panicked (D343).
+fn unread() -> GitState {
+    let message = "the daemon could not read what git said".to_string();
+    GitState::Failed { failure: GitFailure::Command { program: "git".into(), code: None, message } }
+}
+
 fn run(hub: &Arc<Hub>, outbox: &Outbox, shared: &Shared) {
     let mut state = shared.state.lock().unwrap();
     loop {
@@ -144,9 +150,12 @@ fn run(hub: &Arc<Hub>, outbox: &Outbox, shared: &Shared) {
             .map(|session| {
                 let Ok(entry) = hub.find(session) else { return (session, None) };
                 let cwd = entry.meta.lock().unwrap().cwd.cwd().to_path_buf();
+                // What git prints, read with no lock held: a shape not
+                // foreseen fails this look, not the daemon (D343).
+                let look = || super::state(&cwd, super::session_env(hub, &cwd));
                 let state = by_folder
                     .entry(cwd.clone())
-                    .or_insert_with(|| super::state(&cwd, super::session_env(hub, &cwd)))
+                    .or_insert_with(|| contain("git-watch", look).unwrap_or_else(unread))
                     .clone();
                 (session, Some(state))
             })

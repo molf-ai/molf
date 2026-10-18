@@ -9,7 +9,10 @@ use std::time::Instant;
 use molf_proto::{Call, CallError, CallResult};
 
 use super::Connection;
-use crate::git::{self, Repo};
+use crate::{
+    contain::contain,
+    git::{self, Repo},
+};
 
 impl Connection {
     /// `None` when a thread took the work: the reply is its.
@@ -39,14 +42,19 @@ impl Connection {
         let changes = matches!(call, Call::GitCommit { .. } | Call::GitPush { .. } | Call::GitPr { .. });
         let spawned = std::thread::Builder::new().name("git".into()).spawn(move || {
             let started = Instant::now();
-            let env = git::session_env(&hub, &cwd);
-            let result = match call {
-                Call::GitStatus { .. } => CallResult::GitStatus(git::state(&cwd, env)),
-                call => Repo::open(&cwd, env).and_then(|repo| answer(&repo, call)).unwrap_or_else(|failure| {
-                    tracing::info!(session = %session, ?failure, "git call failed");
-                    CallResult::Error(CallError::git(failure))
-                }),
-            };
+            // What git prints is read here: a shape this reader did not
+            // foresee ends the call, not the daemon (D343).
+            let result = contain("git", || {
+                let env = git::session_env(&hub, &cwd);
+                match call {
+                    Call::GitStatus { .. } => CallResult::GitStatus(git::state(&cwd, env)),
+                    call => Repo::open(&cwd, env).and_then(|repo| answer(&repo, call)).unwrap_or_else(|failure| {
+                        tracing::info!(session = %session, ?failure, "git call failed");
+                        CallResult::Error(CallError::git(failure))
+                    }),
+                }
+            })
+            .unwrap_or_else(|| CallResult::Error(CallError::failed("the daemon failed at this git call")));
             if changes {
                 tracing::info!(session = %session, elapsed = ?started.elapsed(), "git call done");
                 // The watch tells the window what the commit or the push

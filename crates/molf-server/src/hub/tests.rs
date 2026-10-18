@@ -250,3 +250,35 @@ fn a_paired_phone_alone_has_the_usage_asked_and_told() {
     assert_eq!(report.five_hour.map(|l| l.percent), Some(93.0));
     assert_eq!(report.seven_day.map(|l| l.percent), Some(41.0));
 }
+
+/// D343: a transcript whose reading panicked left its chat's lock poisoned
+/// on the way out. That chat is read no further, and the tail goes on for
+/// every other — not a panic at the next look, which ends the daemon.
+#[test]
+fn a_chat_whose_reading_panicked_is_read_no_further_and_the_tail_goes_on() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub = hub(&temp);
+    let entry = crate::entry::Entry::new(molf_proto::SessionId(5), Default::default());
+    {
+        let mut registry = hub.registry.lock().unwrap();
+        registry.register(entry.clone());
+        registry.list(entry.id);
+    }
+    let transcript = temp.path().join("conversation.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    {
+        let mut chat = entry.chat.lock().unwrap();
+        chat.set_conversation(Some(crate::chat::Conversation { id: "c".into(), transcript }));
+        chat.add_viewer(1);
+    }
+    assert!(hub.chat_tail_once(), "watched");
+
+    let ended = crate::contain::contain("test", || {
+        let _reading = entry.chat.lock().unwrap();
+        panic!("a line this reader did not foresee");
+    });
+    assert!(ended.is_none() && entry.chat.is_poisoned());
+    assert!(!hub.chat_tail_once(), "nothing readable is watched any more");
+    assert!(!entry.chat.is_poisoned());
+    assert!(entry.chat.lock().unwrap().read_from().is_none(), "read no further");
+}

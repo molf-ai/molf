@@ -649,6 +649,7 @@ impl ChangesPanel {
             };
             h_flex()
                 .id(("changes-file", index))
+                .debug_selector(move || format!("changes-file-{index}"))
                 .h(rems_from_px(26.))
                 .px(rems_from_px(6.))
                 .gap_2()

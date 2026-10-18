@@ -320,7 +320,9 @@ impl Shell {
                 molf_settings::new_file::<DaemonSettings>(),
             ),
         };
-        if self.link(host).reach.is_local() {
+        // The tab in front named a host taken out since.
+        let Some(link) = self.links.get(&host) else { return };
+        if link.reach.is_local() {
             if let Err(error) = make_if_absent(&path, &new) {
                 tracing::warn!(path = %path.display(), "config file not created: {error}");
             }

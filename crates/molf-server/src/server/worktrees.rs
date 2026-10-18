@@ -7,7 +7,7 @@ use std::sync::Arc;
 use molf_proto::{Call, CallError, CallResult, WorktreeFailure};
 
 use super::Connection;
-use crate::{hub::Hub, worktrees};
+use crate::{contain::contain, hub::Hub, worktrees};
 
 impl Connection {
     /// `None`: the thread answers.
@@ -15,7 +15,10 @@ impl Connection {
         let hub = Arc::clone(&self.hub);
         let outbox = self.outbox.clone();
         let spawned = std::thread::Builder::new().name("worktree".into()).spawn(move || {
-            let result = answer(&hub, call).unwrap_or_else(CallResult::WorktreeRefused);
+            // git's output read: a shape not foreseen ends the call, not the
+            // daemon (D343).
+            let result = contain("worktree", || answer(&hub, call).unwrap_or_else(CallResult::WorktreeRefused))
+                .unwrap_or_else(|| CallResult::Error(CallError::failed("the daemon failed at this worktree call")));
             outbox.reply(id, result);
         });
         match spawned {

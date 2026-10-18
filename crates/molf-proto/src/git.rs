@@ -69,9 +69,14 @@ pub struct GitStatus {
 
 impl GitStatus {
     /// Lines added and removed over every listed file whose lines are
-    /// counted.
+    /// counted. Held at the most a `u32` says: a repository of generated
+    /// files adds up past it, and a sum that overflows panics in a debug
+    /// build — in a frame of the window, which then aborts.
     pub fn totals(&self) -> (u32, u32) {
-        self.files.iter().filter_map(|file| file.lines).fold((0, 0), |(a, r), (fa, fr)| (a + fa, r + fr))
+        self.files
+            .iter()
+            .filter_map(|file| file.lines)
+            .fold((0, 0), |(a, r), (fa, fr): (u32, u32)| (a.saturating_add(fa), r.saturating_add(fr)))
     }
 
     pub fn is_clean(&self) -> bool {
@@ -228,5 +233,12 @@ mod tests {
         };
         assert_eq!(status.totals(), (13, 1));
         assert!(status.has_unstaged() && !status.has_staged());
+    }
+
+    #[test]
+    fn totals_past_what_a_u32_holds_stay_at_its_most() {
+        let huge = GitFile { lines: Some((u32::MAX - 1, 3)), ..file(None, Some(GitChange::Untracked)) };
+        let status = GitStatus { files: vec![huge.clone(), huge], ..GitStatus::default() };
+        assert_eq!(status.totals(), (u32::MAX, 6));
     }
 }

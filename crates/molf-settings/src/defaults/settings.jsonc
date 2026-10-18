@@ -52,7 +52,8 @@
     // Where the session list sits: "left" or "right".
     "side": "left",
     // How many past Claude Code conversations each project offers to resume
-    // under its sessions; 0 shows none.
+    // under its sessions while no agent works in it (its menu has them all);
+    // 0 shows none.
     "conversations": 3
   },
   "ports": {

@@ -151,14 +151,15 @@ fn end(mut child: Child) {
     let _ = child.wait();
 }
 
-/// The socket of the master connection to `destination`, under `runtime`.
-/// Not `ssh`'s own `%C`: its 40 hex characters, and the 17 `ssh` appends
+/// The socket of the master connection to `destination`, under `runtime`:
+/// the window's links, and `molf --import-orca`, which goes through the
+/// window's master when there is one (D394). Not `ssh`'s own `%C`: its 40 hex characters, and the 17 `ssh` appends
 /// while it binds, take a path under macOS's `/var/folders/…/T/molf-$UID`
 /// past the 104 bytes a socket path may have there ("unix_listener: path
 /// … too long for Unix domain socket"). 64 bits of FNV-1a over the
 /// destination tell one person's hosts apart as well, and leave the path
 /// under 80 bytes on macOS.
-fn control_path(runtime: &Path, destination: &str) -> PathBuf {
+pub fn control_path(runtime: &Path, destination: &str) -> PathBuf {
     let hash = destination
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));

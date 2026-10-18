@@ -252,3 +252,197 @@ fn a_project_offers_its_past_conversations_to_resume(cx: &mut TestAppContext) {
     });
     assert_eq!(spawned.as_deref(), Some("/app/src"), "resumed where it ran");
 }
+
+fn agent(state: molf_proto::AgentState, seen: bool) -> Option<molf_proto::AgentInfo> {
+    Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen })
+}
+
+/// D390: a head says what its agents are doing — how many work, wait or
+/// finished unseen — folded or not, "Other" too; a count only past one,
+/// and nothing for a folder whose agents want nothing.
+#[gpui_kit::test]
+fn a_head_says_what_its_agents_are_doing_folded_or_not(cx: &mut TestAppContext) {
+    use molf_proto::AgentState::{Done, Waiting, Working};
+    let window = start_in(cx, Daemon::default(), SETTINGS, &["/app/src", "/app", "/app", "/elsewhere"]);
+    change(cx, 2, |info| info.agent = agent(Working, false));
+    change(cx, 3, |info| info.agent = agent(Working, false));
+    change(cx, 4, |info| info.agent = agent(Waiting, false));
+    // Not the session in front, which is looked at as it finishes.
+    change(cx, 1, |info| info.agent = agent(Done, false));
+    for selector in ["project-0-activity", "project-0-activity-working-2", "project-0-activity-waiting"] {
+        assert!(has(cx, window, selector), "{selector}");
+    }
+    assert!(!has(cx, window, "project-0-activity-waiting-1"), "one is said by the glyph alone");
+    assert!(!has(cx, window, "project-0-activity-done"));
+    assert!(has(cx, window, "other-0-activity-done"), "Other says it too");
+    assert!(!has(cx, window, "project-1-activity"), "an empty project says nothing");
+
+    press(cx, window, "project-0");
+    assert!(!has(cx, window, "session-2"), "folded");
+    assert!(has(cx, window, "project-0-activity-working-2"), "and still says what goes on inside");
+    assert!(has(cx, window, "project-0-activity-waiting"));
+
+    change(cx, 1, |info| info.agent = agent(Done, true));
+    assert!(!has(cx, window, "other-0-activity"), "a finished turn looked at is quiet");
+    change(cx, 4, |info| info.agent = agent(Working, false));
+    assert!(has(cx, window, "project-0-activity-working-3"));
+    assert!(!has(cx, window, "project-0-activity-waiting"));
+}
+
+/// D390: in a list at its narrowest the name gives way beside the glyphs,
+/// and the count at the end of the head stays whole.
+#[gpui_kit::test]
+fn a_narrow_list_keeps_the_glyphs_and_the_count(cx: &mut TestAppContext) {
+    use molf_proto::AgentState::{Waiting, Working};
+    let settings = r#"{ "projects": [ { "name": "nuder-brain", "path": "/app" } ] }"#;
+    let window = start_in(cx, Daemon::default(), settings, &["/app", "/app", "/app"]);
+    change(cx, 2, |info| info.agent = agent(Working, false));
+    change(cx, 3, |info| info.agent = agent(Working, false));
+    change(cx, 4, |info| info.agent = agent(Waiting, false));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_resize(gpui_kit::size(px(500.), px(600.)));
+    vcx.run_until_parked();
+    let head = vcx.debug_bounds("project-0").expect("the head");
+    assert!(head.size.width < px(200.), "the list at its narrowest: {head:?}");
+    let count = vcx.debug_bounds("project-count-0").expect("the count");
+    let glyphs = vcx.debug_bounds("project-0-activity").expect("the glyphs");
+    assert!(count.right() <= head.right(), "the count is whole: {count:?} in {head:?}");
+    assert!(glyphs.right() <= count.left(), "the glyphs before it: {glyphs:?}, {count:?}");
+}
+
+/// D391: the worktrees nobody works in fold into one line under the ones
+/// sessions work in; a click shows them, another folds them; a lone one is
+/// shown as it is; "Show all worktrees" shows the tools' too, unfolded.
+#[gpui_kit::test]
+fn idle_worktrees_fold_into_one_line(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let worktree = |path: &str, branch: &str| molf_proto::Worktree {
+        path: molf_proto::WirePath::from(path),
+        branch: Some(branch.into()),
+        locked: false,
+        prunable: false,
+    };
+    *daemon.0.worktrees.borrow_mut() = vec![molf_proto::RepoWorktrees {
+        folder: molf_proto::WirePath::from("/app"),
+        repo: molf_proto::WirePath::from("/app"),
+        worktrees: vec![
+            worktree("/app", "main"),
+            worktree("/app-busy", "busy"),
+            worktree("/app-b", "b"),
+            worktree("/app-c", "c"),
+            worktree("/app/.claude/worktrees/wf_1", "wf_1"),
+        ],
+    }];
+    let settings = r#"{ "projects": [ { "name": "app", "path": "/app" } ] }"#;
+    let window = start_in(cx, daemon.clone(), settings, &["/app-busy"]);
+    change(cx, 2, |info| {
+        info.repo = Some(Box::new(molf_proto::Repo {
+            root: molf_proto::WirePath::from("/app"),
+            worktree: molf_proto::WirePath::from("/app-busy"),
+            branch: Some("busy".into()),
+        }))
+    });
+    assert!(has(cx, window, "worktree-busy") && has(cx, window, "session-2"), "a line with its session");
+    assert!(has(cx, window, "worktrees-idle-0"), "the idle ones folded into one line");
+    assert!(!has(cx, window, "worktree-b") && !has(cx, window, "worktree-c"));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let (busy, idle) = (center(&mut vcx, "worktree-busy"), center(&mut vcx, "worktrees-idle-0"));
+    assert!(busy.y < idle.y, "under the one sessions work in");
+
+    press(cx, window, "worktrees-idle-0");
+    assert!(has(cx, window, "worktree-b") && has(cx, window, "worktree-c"), "opened here");
+    assert!(!has(cx, window, "worktree-wf_1"), "a tool's own still waits for Show all");
+    press(cx, window, "worktrees-idle-0");
+    assert!(!has(cx, window, "worktree-b"), "folded again");
+
+    let list = cx.update(|cx| {
+        let shell = shell::shell(cx);
+        let shell = shell.read(cx);
+        shell.layout.windows.values().next().map(|(_, view)| view.read(cx).list().clone()).unwrap()
+    });
+    let folder = cx.update(|cx| shell::shell(cx).read(cx).list_folders()[0].clone());
+    cx.update(|cx| list.update(cx, |list, cx| list.toggle_all_worktrees_of(&folder, cx)));
+    assert!(has(cx, window, "worktree-wf_1") && has(cx, window, "worktree-b"), "all of them, unfolded");
+    cx.update(|cx| list.update(cx, |list, cx| list.toggle_all_worktrees_of(&folder, cx)));
+    assert!(!has(cx, window, "worktree-wf_1") && !has(cx, window, "worktree-b"), "back to the fold");
+
+    // Down to one idle worktree: a line of its own, nothing folded.
+    daemon.0.worktrees.borrow_mut()[0].worktrees.retain(|w| w.branch.as_deref() != Some("c"));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.ask_worktrees(None, true, cx)));
+    cx.run_until_parked();
+    assert!(has(cx, window, "worktree-b") && !has(cx, window, "worktrees-idle-0"));
+}
+
+/// D392: while an agent works in a project its past conversations are not
+/// listed under it — the newest is most likely that agent's own — and
+/// they come back when no agent is left there.
+#[gpui_kit::test]
+fn conversations_wait_while_an_agent_works_in_the_project(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.conversations.borrow_mut() = vec![molf_proto::Conversation {
+        agent: "claude".into(),
+        id: "c1".into(),
+        cwd: molf_proto::WirePath::from("/app"),
+        title: "talk c1".into(),
+        modified: 10,
+        config_dir: None,
+    }];
+    let settings = r#"{ "sidebar": { "conversations": 1 }, "projects": [ { "name": "app", "path": "/app" } ] }"#;
+    let window = start_in(cx, daemon.clone(), settings, &["/app/src"]);
+    assert!(has(cx, window, "conversation-c1"), "a plain shell there: the way back in is shown");
+    change(cx, 2, |info| info.agent = agent(molf_proto::AgentState::Working, false));
+    assert!(!has(cx, window, "conversation-c1"), "an agent works there");
+    change(cx, 2, |info| info.agent = None);
+    assert!(has(cx, window, "conversation-c1"), "and back once it has gone");
+}
+
+/// D393: a mark that is a favicon or an image is fetched once into the
+/// state folder and drawn there; one that cannot be had shows the
+/// project's initial, as one still on its way does.
+#[gpui_kit::test]
+fn a_project_marked_with_an_image_shows_it_once_it_is_fetched(cx: &mut TestAppContext) {
+    let settings = r##"{ "projects": [
+        { "name": "web", "path": "/web", "icon": "favicon:ok.test" },
+        { "name": "gone", "path": "/gone", "icon": "favicon:nowhere.test" },
+        { "name": "pic", "path": "/pic", "icon": "url:https://ok.example/p.png", "color": "#9ece6a" },
+        { "name": "plain", "path": "/plain", "icon": "sparkles" }
+    ] }"##;
+    let window = start_in(cx, Daemon::default(), settings, &[]);
+    assert!(has(cx, window, "project-mark-0-image"), "the favicon");
+    assert!(!has(cx, window, "project-mark-0-initial"), "drawn, not stood in for");
+    assert!(has(cx, window, "project-mark-1-initial") && !has(cx, window, "project-mark-1-image"), "not to be had");
+    assert!(has(cx, window, "project-mark-2-image"), "an image by its address");
+    assert!(!has(cx, window, "project-mark-3-image") && !has(cx, window, "project-mark-3-initial"), "an icon");
+    let state = cx.update(|cx| shell::shell(cx).read(cx).dirs().state.clone());
+    let kept = crate::gui::shell::images::cached(&state, "https://www.google.com/s2/favicons?sz=64&domain=ok.test");
+    assert_eq!(std::fs::read(kept).unwrap(), crate::gui::shell::images::tests::PIXEL, "kept in the state folder");
+}
+
+/// D393: "Change icon…" takes a website's domain for its favicon: Enter
+/// writes `favicon:<domain>` into the project, and the head shows it; a
+/// domain that is none stays in the dialog with the reason.
+#[gpui_kit::test]
+fn the_picker_takes_a_website_for_its_favicon(cx: &mut TestAppContext) {
+    let window = start_in(cx, Daemon::default(), SETTINGS, &[]);
+    let folder = cx.update(|cx| shell::shell(cx).read(cx).list_folders()[0].clone());
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.update(|window, cx| crate::gui::sessions::look_picker::open(folder, window, cx));
+    vcx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let field = center(&mut vcx, "look-favicon");
+    vcx.simulate_click(field, Modifiers::default());
+    vcx.simulate_input("not a domain");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(dialog_open(cx, window), "still open");
+    assert!(has(cx, window, "look-image-refused"), "refused, in the dialog");
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_keystrokes("ctrl-a backspace");
+    vcx.simulate_input("https://OK.test/");
+    vcx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!dialog_open(cx, window), "written and closed");
+    let file = cx.update(|cx| std::fs::read_to_string(shell::shell(cx).read(cx).dirs().settings_file())).unwrap();
+    assert!(file.contains(r#""icon": "favicon:ok.test""#), "{file}");
+    assert!(has(cx, window, "project-mark-0-image"), "and the head shows it");
+}

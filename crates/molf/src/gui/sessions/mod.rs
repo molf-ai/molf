@@ -35,7 +35,7 @@ use crate::gui::scale::rems_from_px;
 use crate::t;
 
 pub(crate) mod add_project;
-mod look_picker;
+pub(crate) mod look_picker;
 pub(crate) mod project;
 mod row;
 
@@ -99,6 +99,9 @@ pub struct SessionList {
     /// Folders showing their tools' worktrees too (D332), here only, as
     /// folding is.
     all_worktrees: HashSet<Fold>,
+    /// Folders whose idle worktrees are shown, not folded into one line
+    /// (D391), here only, as folding is.
+    idle_open: HashSet<Fold>,
     /// The head or worktree line under the pointer: only it shows its
     /// buttons, which otherwise take no room from the name (D333).
     hovered: Option<Hovered>,
@@ -156,6 +159,7 @@ impl SessionList {
             accounts: cx.new(|cx| crate::gui::accounts::AccountSwitcher::new(window, cx)),
             folded: HashSet::new(),
             all_worktrees: HashSet::new(),
+            idle_open: HashSet::new(),
             hovered: None,
             _subscription: cx.observe(&shell, |_, _, cx| cx.notify()),
         }
@@ -330,10 +334,30 @@ impl SessionList {
     }
 
     /// A folder's tools' worktrees shown or left out again, here only
-    /// (D332).
+    /// (D332). Shown, they are not folded away (D391): the menu says "show",
+    /// and a count that merely grew is not what was asked for. Left out, the
+    /// idle ones fold again.
     fn toggle_all_worktrees(&mut self, fold: Fold, cx: &mut Context<Self>) {
-        if !self.all_worktrees.remove(&fold) {
-            self.all_worktrees.insert(fold);
+        if self.all_worktrees.remove(&fold) {
+            self.idle_open.remove(&fold);
+        } else {
+            self.all_worktrees.insert(fold.clone());
+            self.idle_open.insert(fold);
+        }
+        cx.notify();
+    }
+
+    /// "Show all worktrees" of `folder`'s menu, which the tests cannot open.
+    #[cfg(test)]
+    pub(crate) fn toggle_all_worktrees_of(&mut self, folder: &ListFolder, cx: &mut Context<Self>) {
+        self.toggle_all_worktrees(Fold::of(folder), cx);
+    }
+
+    /// A folder's idle worktrees shown under their line, or folded into it
+    /// again, here only (D391).
+    fn toggle_idle(&mut self, fold: Fold, cx: &mut Context<Self>) {
+        if !self.idle_open.remove(&fold) {
+            self.idle_open.insert(fold);
         }
         cx.notify();
     }
@@ -362,8 +386,9 @@ impl SessionList {
 
     /// The list as folders (S12, D290): each under its head, its own rows
     /// first, then each worktree's under a line of its name, then the
-    /// conversations it offers to resume (S13). Every host's rows in them,
-    /// in the person's order (D211).
+    /// worktrees nobody works in folded into one line (D391), then — while
+    /// no agent works in it — the conversations it offers to resume (S13,
+    /// D392). Every host's rows in them, in the person's order (D211).
     fn sections(&self, focused: bool, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
         let sessions = shell.sessions();
         let folders = shell.list_folders();
@@ -376,7 +401,9 @@ impl SessionList {
             let fold = Fold::of(folder);
             let folded = self.folded.contains(&fold);
             let all = self.all_worktrees.contains(&fold);
-            rows.push(self.folder_head(folder, group, target, fold, folded, shell, cx));
+            let resumable: Vec<molf_proto::Conversation> =
+                shell.conversations_of(&folders, group).into_iter().cloned().collect();
+            rows.push(self.folder_head(folder, group, target, fold.clone(), folded, resumable, shell, cx));
             if folded {
                 continue;
             }
@@ -395,7 +422,9 @@ impl SessionList {
             for (n, filed) in folder.rows.iter().enumerate().filter(|(_, filed)| filed.worktree.is_none()) {
                 rows.push(row(n, filed));
             }
-            for line in shell.worktree_lines_of(folder, all) {
+            let (busy, idle): (Vec<_>, Vec<_>) =
+                shell.worktree_lines_of(folder, all).into_iter().partition(|line| line.sessions > 0);
+            for line in busy {
                 // Named by its branch, as git or the daemon read it from
                 // the checkout; by its folder when it has none.
                 let branch = line.branch.clone().or_else(|| {
@@ -410,7 +439,24 @@ impl SessionList {
                     rows.push(row(n, filed));
                 }
             }
-            rows.extend(self.conversations(&folders, group, shell, cx));
+            // Those nobody works in: one line, unless there is just one or
+            // the person opened it here (D391).
+            let open = idle.len() < 2 || self.idle_open.contains(&fold);
+            if idle.len() >= 2 {
+                rows.push(self.idle_worktrees(folder, group, fold.clone(), &idle, open, cx));
+            }
+            if open {
+                for line in &idle {
+                    rows.push(self.worktree_line(folder, line, line.branch.clone(), shell, cx));
+                }
+            }
+            // While an agent works here, the newest conversation is most
+            // likely its own, and the rows are where the eye is: the
+            // conversations wait in the head's menu (D392).
+            let agents = folder.rows.iter().any(|filed| sessions[filed.index].1.agent.is_some());
+            if !agents {
+                rows.extend(self.conversations(&folders, group, shell, cx));
+            }
         }
         rows
     }

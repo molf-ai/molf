@@ -84,6 +84,17 @@ pub fn name_floor(name: &str) -> gpui_kit::Rems {
     rems_from_px(NAME_FLOOR_CHAR_PX * name.chars().count().min(NAME_FLOOR_CHARS) as f32)
 }
 
+/// A folder head's name beside the glyphs of what its agents are doing
+/// (D390) keeps six characters, not ten: in a list at its narrowest
+/// (200 px) ten, the glyphs and the buttons' room do not fit, and the count
+/// at the end was cut in half. What the agents do is what a narrow list is
+/// looked at for.
+const NAME_FLOOR_BESIDE_CHARS: usize = 6;
+
+pub fn name_floor_beside(name: &str) -> gpui_kit::Rems {
+    rems_from_px(NAME_FLOOR_CHAR_PX * name.chars().count().min(NAME_FLOOR_BESIDE_CHARS) as f32)
+}
+
 /// The room `buttons` icon buttons take at the end of a head or a line,
 /// whether they are shown or not (D350): what is beside them is laid out
 /// the same with the pointer over it and without, so nothing moves when
@@ -354,6 +365,46 @@ impl AgentLook {
     }
 }
 
+/// What the agents of a folder are doing, counted (D390): the three states
+/// that want the person's eye, the order [`AgentLook`] ranks them in.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Activity {
+    pub needs_you: usize,
+    pub working: usize,
+    pub done: usize,
+}
+
+impl Activity {
+    pub fn of(looks: impl IntoIterator<Item = AgentLook>) -> Self {
+        looks.into_iter().fold(Self::default(), |mut activity, look| {
+            match look {
+                AgentLook::NeedsYou => activity.needs_you += 1,
+                AgentLook::Working => activity.working += 1,
+                AgentLook::Done => activity.done += 1,
+                AgentLook::Failed | AgentLook::Quiet | AgentLook::Shell => {}
+            }
+            activity
+        })
+    }
+
+    pub fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
+    /// Each state there is, strongest first, with how many.
+    pub fn parts(self) -> impl Iterator<Item = (AgentLook, usize)> {
+        [(AgentLook::NeedsYou, self.needs_you), (AgentLook::Working, self.working), (AgentLook::Done, self.done)]
+            .into_iter()
+            .filter(|(_, count)| *count > 0)
+    }
+}
+
+/// A head's glyph of a state, smaller than a row's: it sits beside a name
+/// of the label size.
+pub const ACTIVITY_GLYPH: f32 = 10.0;
+/// Between two of a head's glyphs.
+pub const ACTIVITY_GAP: f32 = 5.0;
+
 /// A relative time, short: "now", "4m", "2h", "3d".
 pub fn ago(elapsed: Duration) -> String {
     let minutes = elapsed.as_secs() / 60;
@@ -535,6 +586,18 @@ mod tests {
         assert_eq!(at(1.0, true), WindowBackgroundAppearance::Opaque);
         assert_eq!(at(0.82, true), WindowBackgroundAppearance::Blurred);
         assert_eq!(at(0.82, false), WindowBackgroundAppearance::Transparent);
+    }
+
+    /// D390: a folder counts the agents that want the person's eye — those
+    /// waiting first — and nothing else.
+    #[test]
+    fn a_folder_counts_what_its_agents_are_doing() {
+        use AgentLook::*;
+        let activity = Activity::of([Working, Shell, Done, Working, Quiet, NeedsYou, Failed]);
+        assert_eq!(activity, Activity { needs_you: 1, working: 2, done: 1 });
+        assert_eq!(activity.parts().collect::<Vec<_>>(), [(NeedsYou, 1), (Working, 2), (Done, 1)]);
+        assert!(Activity::of([Shell, Quiet]).is_empty());
+        assert_eq!(Activity::of([Done]).parts().collect::<Vec<_>>(), [(Done, 1)]);
     }
 
     #[test]

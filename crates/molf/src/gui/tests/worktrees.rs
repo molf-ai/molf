@@ -378,5 +378,8 @@ fn every_worktree_of_a_project_is_listed_and_an_idle_one_starts_an_agent(cx: &mu
     // test's activation may have just used up).
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.ask_worktrees(None, true, cx)));
     cx.run_until_parked();
+    // Two idle ones now: folded into one line (D391), shown by a click.
+    assert!(has(cx, window, "worktrees-idle-0") && !has(cx, window, "worktree-late"));
+    press(cx, window, "worktrees-idle-0");
     assert!(has(cx, window, "worktree-late"), "made by hand meanwhile, found on the way back");
 }

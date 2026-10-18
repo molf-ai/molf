@@ -15,6 +15,7 @@
 //! link — its events and the daemon's updates — is taken in and handed on.
 
 pub(crate) mod config;
+pub(crate) mod images;
 pub(crate) mod layout;
 mod notices;
 pub(crate) mod projects;
@@ -95,6 +96,8 @@ pub(super) struct Wiring {
     pub(super) remote: RemoteBackend,
     pub(super) batch: Duration,
     pub(super) encoding: Encoding,
+    /// How a project's image is fetched (D393).
+    pub(super) fetch: images::Fetch,
 }
 
 /// How this window process came to be (W12, A1).
@@ -168,6 +171,10 @@ pub struct Shell {
     /// Every worktree of the projects' repositories, as each host last
     /// said (D332).
     pub(in crate::gui) worktrees: projects::Worktrees,
+    /// The images projects are marked with, as far as they are here
+    /// (D393), and how one is fetched.
+    pub(in crate::gui) images: images::Images,
+    pub(in crate::gui) fetch_image: images::Fetch,
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -220,7 +227,8 @@ impl Shell {
         let launch = Launch { cwd: launch_cwd, start_dir };
         let remote: RemoteBackend =
             Box::new(|name, dirs, encoding| Box::new(driver::Remote::new(name.to_string(), dirs, encoding)));
-        let wiring = Wiring { here: backend, remote, batch: BATCH, encoding };
+        let fetch: images::Fetch = std::sync::Arc::new(images::fetch_with_curl);
+        let wiring = Wiring { here: backend, remote, batch: BATCH, encoding, fetch };
         let shell = Self::new(dirs, settings, keymap, wiring, launch, cx);
         // Layer 2 of the tests watches no files: a watcher's thread would
         // wake the test scheduler from outside.
@@ -241,7 +249,7 @@ impl Shell {
         launch: Launch,
         cx: &mut App,
     ) -> Entity<Shell> {
-        let Wiring { here: backend, remote: remote_backend, batch, encoding } = wiring;
+        let Wiring { here: backend, remote: remote_backend, batch, encoding, fetch } = wiring;
         let shell = cx.new(|cx| {
             let machine = molf_client::machine::local(&dirs);
             let parts =
@@ -292,6 +300,8 @@ impl Shell {
                 forwards: Default::default(),
                 ports_free: std::rc::Rc::new(crate::gui::ports::free_here),
                 worktrees: Default::default(),
+                images: Default::default(),
+                fetch_image: fetch,
             }
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));
@@ -328,7 +338,13 @@ impl Shell {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
         let launch = Launch { cwd, start_dir };
-        let wiring = Wiring { here: backend, remote, batch: Duration::ZERO, encoding: Encoding::MessagePack };
+        let wiring = Wiring {
+            here: backend,
+            remote,
+            batch: Duration::ZERO,
+            encoding: Encoding::MessagePack,
+            fetch: images::tests::stand_in(),
+        };
         Self::new(dirs, settings, keymap, wiring, launch, cx)
     }
 

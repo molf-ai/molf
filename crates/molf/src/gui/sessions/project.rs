@@ -1,11 +1,15 @@
 //! A folder of the list (S12, D290): its head — the project's mark in its
-//! colour, its name, how many sessions, and on hover the chevron that folds
-//! it and a "+" for a terminal in its folder — a line per worktree, over
-//! that worktree's rows or alone and muted when nobody works in it (D332),
-//! and under the rows the agents' past conversations it offers to resume
-//! (S13).
+//! colour or its image (D393), its name, what its agents are doing (D390),
+//! how many sessions, and on hover the chevron that folds it and a "+" for a
+//! terminal in its folder — a line per worktree sessions work in, over its
+//! rows, the ones nobody works in folded into one line (D332, D391), and
+//! under the rows, while no agent works there, the agents' past
+//! conversations it offers to resume (S13, D392).
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
@@ -13,15 +17,17 @@ use gpui_kit::component::{
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     tooltip::Tooltip,
 };
-use gpui_kit::{AnyElement, ClickEvent, Context, DragMoveEvent, Hsla, Role, SharedString, div, prelude::*};
-use molf_core::projects::{Kind, worktree_name};
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, DragMoveEvent, Hsla, Role, SharedString, StyledImage as _, div, img, prelude::*,
+};
+use molf_core::projects::{Kind, Mark, worktree_name};
 use molf_layout::Place;
 use molf_proto::Conversation;
 
 use super::{Fold, Hovered, SessionList, Slot};
 use crate::gui::{
     control::control_with_id,
-    look,
+    look::{self, Activity, AgentLook},
     scale::rems_from_px,
     shell::{
         self, Dragged, Shell,
@@ -46,28 +52,119 @@ pub(crate) fn color(rgb: u32) -> Hsla {
     gpui_kit::rgb(rgb).into()
 }
 
-/// A project's mark: its Lucide icon in its colour, 14 px; a name the
-/// catalogue does not have is the name's first letter on that colour, as
-/// Orca draws a repository without an icon.
-pub(crate) fn mark(icon: &str, rgb: u32, name: &str) -> AnyElement {
+/// The size of a project's mark, and the rounding of one that is a letter
+/// or an image.
+const MARK: f32 = 14.;
+const MARK_RADIUS: f32 = 3.;
+
+/// A project's mark: its Lucide icon in its colour, 14 px, or its image
+/// (D393) once the window has `image`, rounded; a name the catalogue does
+/// not have, and an image not here (yet), is the name's first letter on that
+/// colour, as Orca draws a repository without an icon. `tag` names its
+/// parts for the tests.
+pub(crate) fn mark(icon: &str, rgb: u32, name: &str, image: Option<&Path>, tag: &str) -> AnyElement {
     let tint = color(rgb);
-    if let Some(path) = crate::gui::assets::lucide(icon) {
-        return Icon::default().path(path).text_color(tint).size(rems_from_px(14.)).flex_none().into_any_element();
+    let letter = {
+        let (name, tag) = (name.to_string(), format!("{tag}-initial"));
+        move || initial(tint, &name, &tag)
+    };
+    match Mark::parse(icon) {
+        Some(Mark::Lucide(lucide)) => match crate::gui::assets::lucide(&lucide) {
+            Some(path) => {
+                Icon::default().path(path).text_color(tint).size(rems_from_px(MARK)).flex_none().into_any_element()
+            }
+            None => letter(),
+        },
+        Some(Mark::Favicon(_) | Mark::Url(_)) => match image {
+            Some(path) => {
+                let selector = format!("{tag}-image");
+                div()
+                    .debug_selector(move || selector.clone())
+                    .size(rems_from_px(MARK))
+                    .flex_none()
+                    .child(
+                        img(path.to_path_buf())
+                            .size_full()
+                            .rounded(rems_from_px(MARK_RADIUS))
+                            .with_loading(letter.clone())
+                            .with_fallback(letter),
+                    )
+                    .into_any_element()
+            }
+            None => letter(),
+        },
+        None => letter(),
     }
+}
+
+/// The name's first letter on the project's colour.
+fn initial(tint: Hsla, name: &str, tag: &str) -> AnyElement {
     let initial: String = name.chars().next().map(String::from).unwrap_or_default();
+    let tag = tag.to_string();
     div()
-        .size(rems_from_px(14.))
+        .debug_selector(move || tag.clone())
+        .size(rems_from_px(MARK))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(rems_from_px(3.))
+        .rounded(rems_from_px(MARK_RADIUS))
         .bg(tint)
         .text_color(gpui_kit::white())
         .text_size(rems_from_px(9.))
         .font_weight(gpui_kit::FontWeight::BOLD)
         .child(SharedString::from(initial))
         .into_any_element()
+}
+
+/// What a folder's agents are doing (D390), beside its name, folded or not:
+/// a glyph per state there is — waiting, working, finished and not looked
+/// at — in its colour, and how many when more than one, quietly. Nothing
+/// when they do none of it.
+fn activity(activity: Activity, chrome: &look::Chrome, tag: &str) -> Option<AnyElement> {
+    if activity.is_empty() {
+        return None;
+    }
+    let spoken =
+        crate::t!("project-activity", waiting = activity.needs_you, working = activity.working, done = activity.done);
+    let parts = activity.parts().map(|(state, count)| {
+        let name = match state {
+            AgentLook::NeedsYou => "waiting",
+            AgentLook::Working => "working",
+            _ => "done",
+        };
+        let selector = format!("{tag}-{name}");
+        let counted = format!("{selector}-{count}");
+        div()
+            .debug_selector(move || selector.clone())
+            .flex()
+            .items_center()
+            .gap(rems_from_px(2.))
+            .flex_none()
+            .child(state.glyph(chrome, look::ACTIVITY_GLYPH, format!("{tag}-{name}-glyph")))
+            .when(count > 1, |part| {
+                part.child(
+                    div()
+                        .debug_selector(move || counted.clone())
+                        .text_size(rems_from_px(look::TEXT_SMALL))
+                        .text_color(chrome.muted)
+                        .child(SharedString::from(count.to_string())),
+                )
+            })
+    });
+    Some(
+        control_with_id(SharedString::from(tag.to_string()), Role::Status, spoken)
+            .debug_selector({
+                let tag = tag.to_string();
+                move || tag.clone()
+            })
+            .flex()
+            .items_center()
+            .gap(rems_from_px(look::ACTIVITY_GAP))
+            .flex_none()
+            .children(parts)
+            .into_any_element(),
+    )
 }
 
 /// Whose an "Other" folder is, as far as its name has to say.
@@ -133,6 +230,7 @@ impl SessionList {
         target: Slot,
         fold: Fold,
         folded: bool,
+        resumable: Vec<Conversation>,
         shell: &Shell,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -207,8 +305,25 @@ impl SessionList {
                 .flex_none()
                 .into_any_element()
         } else {
-            mark(&folder.icon, folder.color, &folder.name)
+            mark(
+                &folder.icon,
+                folder.color,
+                &folder.name,
+                shell.image_of(&folder.icon),
+                &format!("project-mark-{group}"),
+            )
         };
+        // What its agents are doing, folded or not (D390); a host away has
+        // nothing current to say.
+        let doing = if shell.connected_to(host) {
+            Activity::of(folder.rows.iter().filter_map(|row| shell.session(row.key)).map(AgentLook::of))
+        } else {
+            Activity::default()
+        };
+        let doing = activity(doing, &chrome, &format!("{selector}-activity"));
+        // Beside the glyphs the name gives way sooner, so the count at the
+        // end is not cut in a narrow list.
+        let floor = if doing.is_some() { look::name_floor_beside(&name) } else { look::name_floor(&name) };
         let count = folder.rows.len();
         let name_selector = format!("project-name-{group}");
         let shown = agent.is_some() || plus.is_some();
@@ -225,8 +340,10 @@ impl SessionList {
             .justify_end()
             // Nothing to count says nothing (D333).
             .when(count > 0, |end| {
+                let selector = format!("project-count-{group}");
                 end.child(
                     div()
+                        .debug_selector(move || selector.clone())
                         .flex_none()
                         .text_size(rems_from_px(look::TEXT_SMALL))
                         .text_color(theme.muted_foreground)
@@ -275,7 +392,7 @@ impl SessionList {
                 div()
                     .debug_selector(move || name_selector.clone())
                     .flex_shrink(1.)
-                    .min_w(look::name_floor(&name))
+                    .min_w(floor)
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
@@ -284,6 +401,7 @@ impl SessionList {
                     .text_color(theme.foreground)
                     .child(name),
             )
+            .children(doing)
             // Another host's folders say whose they are, as its rows do
             // (D211).
             // With a single other host there is nothing to tell apart, and
@@ -313,8 +431,9 @@ impl SessionList {
         if other {
             return head.into_any_element();
         }
-        head.context_menu(move |menu, _, _| {
-            let menu = folder_menu(menu, &menu_folder, here);
+        let resumable = Rc::new(resumable);
+        head.context_menu(move |menu, window, cx| {
+            let menu = folder_menu(menu, &menu_folder, &resumable, here, window, cx);
             // A repository's worktrees, a tool's own too (D332): only
             // where the host listed any.
             if menu_folder.root.is_none() {
@@ -434,6 +553,63 @@ impl SessionList {
             .into_any_element()
     }
 
+    /// The worktrees nobody works in, folded into one line (D391): how many,
+    /// and on hover which; a click shows them under it, here, until another
+    /// click. A worktree sessions work in keeps a line of its own, and a lone
+    /// idle one is shown as it is: one line folded into one says less.
+    pub(super) fn idle_worktrees(
+        &self,
+        folder: &ListFolder,
+        group: usize,
+        fold: Fold,
+        idle: &[WorktreeLine],
+        open: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme: &Theme = cx.theme();
+        let hover = look::Chrome::of(theme).hover();
+        let own = folder.root.clone().unwrap_or_default();
+        let selector = format!("worktrees-idle-{group}");
+        let label = t!("worktrees-idle", count = idle.len());
+        // Which, by the names their lines would show: a few, then how many
+        // more.
+        const NAMED: usize = 4;
+        let names: Vec<String> = idle
+            .iter()
+            .take(NAMED)
+            .map(|line| line.branch.clone().unwrap_or_else(|| worktree_name(&line.path, &own)))
+            .collect();
+        let more = idle.len().saturating_sub(NAMED);
+        let about: SharedString = match more {
+            0 => t!("worktrees-idle-about", names = names.join(", ")),
+            more => t!("worktrees-idle-about-more", names = names.join(", "), more = more),
+        }
+        .into();
+        let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
+        control_with_id(SharedString::from(selector.clone()), Role::Button, label.clone())
+            .debug_selector(move || selector.clone())
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(rems_from_px(22.))
+            .flex_none()
+            .pl(rems_from_px(26.))
+            .pr_1()
+            .rounded(rems_from_px(look::LIST_RADIUS))
+            .text_size(rems_from_px(look::TEXT_SMALL))
+            .text_color(theme.muted_foreground)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
+            .child(Icon::default().path(BRANCH).size(rems_from_px(11.)).flex_none())
+            .child(
+                div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(SharedString::from(label)),
+            )
+            .child(Icon::new(chevron).size(rems_from_px(11.)).flex_none())
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_idle(fold.clone(), cx)))
+            .into_any_element()
+    }
+
     /// The conversations the folder at `group` offers to resume (S13), at
     /// most `sidebar.conversations` of them, newest first: a line each, its
     /// title; a click resumes it in a new terminal of this window.
@@ -522,10 +698,17 @@ fn worktree_menu(
     )
 }
 
-/// A folder head's menu: a terminal there, its mark, another folder of it,
-/// out of the list — or, for a repository found by itself, kept as a
-/// project.
-fn folder_menu(menu: PopupMenu, folder: &ListFolder, here: molf_layout::WindowId) -> PopupMenu {
+/// A folder head's menu: an agent, a worktree or a terminal there, a
+/// conversation of it resumed, its mark, another folder of it, out of the
+/// list — or, for a repository found by itself, kept as a project.
+fn folder_menu(
+    menu: PopupMenu,
+    folder: &ListFolder,
+    resumable: &Rc<Vec<Conversation>>,
+    here: molf_layout::WindowId,
+    window: &mut gpui_kit::Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
     let host = folder.host;
     let mut menu = menu;
     if let Some(root) = folder.root.clone() {
@@ -548,6 +731,20 @@ fn folder_menu(menu: PopupMenu, folder: &ListFolder, here: molf_layout::WindowId
                 let root: PathBuf = root.clone();
                 shell::later(cx, move |shell, cx| shell.spawn_at(host, root, Place::Window(here), cx))
             }));
+    }
+    // Every conversation it offers, those the list leaves out while an
+    // agent works there too (D392).
+    if !resumable.is_empty() {
+        let resumable = resumable.clone();
+        menu = menu.submenu(t!("project-resume"), window, cx, move |menu, _, _| {
+            resumable.iter().fold(menu, |menu, conversation| {
+                let resumed = conversation.clone();
+                menu.item(PopupMenuItem::new(menu_title(&conversation.title)).on_click(move |_, _, cx| {
+                    let resumed = resumed.clone();
+                    shell::later(cx, move |shell, cx| shell.resume(host, &resumed, Place::Window(here), cx))
+                }))
+            })
+        });
     }
     let picked = folder.clone();
     menu = menu.item(
@@ -577,9 +774,29 @@ fn folder_menu(menu: PopupMenu, folder: &ListFolder, here: molf_layout::WindowId
     }
 }
 
+/// A conversation's title as a menu item holds it: its first line, cut
+/// short. A title is often the whole first prompt.
+fn menu_title(title: &str) -> String {
+    const MOST: usize = 48;
+    let line = title.lines().next().unwrap_or_default().trim();
+    match line.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}…", line[..at].trim_end()),
+        None => line.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_title_is_cut_for_the_menu() {
+        assert_eq!(menu_title("Fix the tests"), "Fix the tests");
+        assert_eq!(menu_title("first line\nsecond"), "first line");
+        let long = "a".repeat(60);
+        assert_eq!(menu_title(&long).chars().count(), 49);
+        assert!(menu_title(&long).ends_with('…'));
+    }
 
     /// D311: with another host in the window the two "Other" folders are
     /// not twins — this machine's is named for it; alone, it stays

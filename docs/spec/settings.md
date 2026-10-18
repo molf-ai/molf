@@ -108,10 +108,11 @@ RM14, D203, D214); `projects` — проекты списка сессий:
 `{ "name", "host"?, "path", "worktrees"?, "color"?, "icon"? }`
 ([sessions.md](sessions.md) S12, D290; `worktrees` — лишь дополнение:
 worktree репозитория проекта попадают под него сами, по `repo` сессии;
-`icon` — имя иконки Lucide, без него — `folder-git-2` и цвет по имени);
-`sidebar.conversations` — сколько
-прошлых разговоров Claude Code показывать под проектом, 0 — ни одного
-(S13); `ports.auto` — пробрасывать порт сессии другого хоста сюда, как
+`icon` — имя иконки Lucide, `favicon:<домен>` — favicon сайта или
+`url:<https-адрес>` — картинка (D393), без него — `folder-git-2` и цвет по
+имени); `sidebar.conversations` — сколько
+прошлых разговоров Claude Code показывать под проектом, пока в нём не
+работает агент, 0 — ни одного (S13, D392); `ports.auto` — пробрасывать порт сессии другого хоста сюда, как
 только она его слушает, а не по первому клику ([sessions.md](sessions.md)
 S20, D331); `hosts` — другие хосты окна, по имени для
 `ssh` ([remote.md](remote.md) RM4, D201); `name` в `daemon.json` — как

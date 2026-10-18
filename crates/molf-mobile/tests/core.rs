@@ -31,8 +31,8 @@ struct Daemon {
 }
 
 /// The network on, and `extra` — more members of the object — as written.
-/// On Windows the shell is Git Bash's `sh`: the tests type POSIX into it,
-/// and the default there is PowerShell.
+/// The tests type POSIX: `/bin/sh` on Unix, Git Bash's `sh` on Windows.
+/// A user's prompt can wrap the command a test expects to find on one row.
 fn daemon_json_with(config: &Path, port: u16, extra: &str) {
     daemon_json_terminal(config, port, &[], extra);
 }
@@ -40,8 +40,9 @@ fn daemon_json_with(config: &Path, port: u16, extra: &str) {
 /// As [`daemon_json_with`], with members of `terminal` besides the shell.
 fn daemon_json_terminal(config: &Path, port: u16, terminal: &[String], extra: &str) {
     std::fs::create_dir_all(config).unwrap();
-    #[allow(unused_mut)]
     let mut terminal = terminal.to_vec();
+    #[cfg(unix)]
+    terminal.push(r#""shell": "/bin/sh""#.to_string());
     #[cfg(windows)]
     {
         let root =
@@ -1075,10 +1076,18 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     // other text than it shows. The prompt row is the one the next command
     // is typed on — from the desk here, which is not the phone's typing and
     // does not end a selection by itself.
-    // The row typed on is found by what was typed on it, whatever the
-    // shell's prompt looks like and however many rows it takes.
+    // Find the typed word without assuming the prompt's column width.
     desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo x".into() });
-    let (prompt, at) = until_some(|| find_row(&core, &host, id, "echo x"));
+    let mut typed = None;
+    assert!(
+        until(|| {
+            typed = find_row(&core, &host, id, "echo x");
+            typed.is_some()
+        }),
+        "typed command was not found on one row; phone screen:\n{}",
+        screen_text(&core, &host, id)
+    );
+    let (prompt, at) = typed.unwrap();
     core.select_word(host.clone(), id, f32::from(at) + 0.2, prompt).expect("a word");
     assert!(core.selection(host.clone(), id).is_some());
     desk.input(session.id, session.incarnation, InputEvent::Text { text: "y".into() });

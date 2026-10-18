@@ -695,7 +695,12 @@ KVM; `rust-toolchain.toml` держит цели `aarch64-linux-android`
 пока только превью (D127). Строки — `res/values/strings.xml`, Lint с
 `HardcodedText`, `UnusedResources`, `MissingTranslation` как ошибками.
 
-- **Слой 1** — `cargo test -p molf-mobile` (`tests/core.rs`, ядро против
+- **Слой 1** — `cargo test -p molf-mobile`. Решено (D382): в
+  `tests/core.rs` тестовый `daemon.json` явно выбирает `/bin/sh` на Unix
+  (Linux и macOS), Git Bash `sh` на Windows; длинный prompt и стартовый
+  вывод личного zsh не участвуют в проверках экрана. Если набранная
+  команда не найдена в одной строке, тест выделения печатает экран,
+  который видит ядро телефона. (`tests/core.rs`, ядро против
   демона в процессе: спаривание по ссылке и живой список, повторная
   ссылка без `Pair`, чужой и мёртвый адрес, `Forget`, восстановление из
   блоба с той же личностью и текущим хостом; блоб прежней сборки без

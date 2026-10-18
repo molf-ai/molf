@@ -124,6 +124,62 @@ fn the_plus_of_a_project_opens_a_terminal_in_its_folder(cx: &mut TestAppContext)
     assert_eq!(listed(cx), vec![2, 1], "under the project, ahead of Other");
 }
 
+/// D350: a head and a worktree's line are laid out the same with the
+/// pointer over them and without — their buttons come into a room that is
+/// always there — so a name cut short stays cut where it was and the count
+/// stays put; the buttons still take a click.
+#[gpui_kit::test]
+fn the_pointer_over_a_head_or_a_line_moves_nothing(cx: &mut TestAppContext) {
+    const LONG: &str = "a-name-far-too-long-for-any-list-to-show-whole";
+    let daemon = Daemon::default();
+    let worktree = |path: &str, branch: &str| molf_proto::Worktree {
+        path: molf_proto::WirePath::from(path),
+        branch: Some(branch.into()),
+        locked: false,
+        prunable: false,
+    };
+    *daemon.0.worktrees.borrow_mut() = vec![molf_proto::RepoWorktrees {
+        folder: molf_proto::WirePath::from("/app"),
+        repo: molf_proto::WirePath::from("/app"),
+        worktrees: vec![worktree("/app", "main"), worktree("/app-long", LONG)],
+    }];
+    let settings =
+        format!(r#"{{ "agent": {{ "command": "claude" }}, "projects": [ {{ "name": "{LONG}", "path": "/app" }} ] }}"#);
+    let window = start_in(cx, daemon.clone(), &settings, &["/app"]);
+    let line = leak(format!("worktree-{LONG}"));
+    let items = [
+        ("project-0", "project-name-0", "project-new-0"),
+        (line, leak(format!("worktree-name-{LONG}")), leak(format!("worktree-agent-{LONG}"))),
+    ];
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    for (item, name, button) in items {
+        let away = point(px(1.), px(1.));
+        vcx.simulate_mouse_move(away, None, Modifiers::default());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds(button).is_none(), "{button}: only under the pointer");
+        let before = vcx.debug_bounds(name).expect("the name");
+        let head = vcx.debug_bounds(item).expect("the item");
+        assert!(before.right() < head.right() - px(20.), "{name} is cut short, with room kept after it");
+        let at = center(&mut vcx, item);
+        vcx.simulate_mouse_move(at, None, Modifiers::default());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds(button).is_some(), "{button} under the pointer");
+        assert_eq!(vcx.debug_bounds(name), Some(before), "{name} moved as the pointer came");
+        assert_eq!(vcx.debug_bounds(item).map(|b| b.size), Some(head.size), "{item} changed its size");
+    }
+    let head = center(&mut vcx, "project-0");
+    vcx.simulate_mouse_move(head, None, Modifiers::default());
+    let plus = center(&mut vcx, "project-new-0");
+    vcx.simulate_mouse_move(plus, None, Modifiers::default());
+    vcx.simulate_click(plus, Modifiers::default());
+    cx.run_until_parked();
+    let spawned = daemon.0.calls.borrow().iter().rev().find_map(|call| match call {
+        Call::Spawn(spawn) => Some(spawn.cwd.display()),
+        _ => None,
+    });
+    assert_eq!(spawned.as_deref(), Some("/app"), "the button still takes its click");
+}
+
 /// S12: a project added and one taken out are edits of `settings.json`,
 /// and the list follows them.
 #[gpui_kit::test]

@@ -25,7 +25,6 @@
 mod args;
 mod claude;
 mod conn;
-mod git;
 mod screen;
 mod submit;
 mod wait;
@@ -37,7 +36,7 @@ use std::{
 };
 
 use molf_platform::{Dirs, running::SessionProcess};
-use molf_proto::{AgentInfo, Call, CallResult, Lifecycle, SessionInfo, Spawn, WirePath};
+use molf_proto::{AgentInfo, Call, CallResult, Lifecycle, NewWorktree, SessionInfo, Spawn, WirePath, WorktreeFailure};
 use serde_json::{Value, json};
 
 use crate::t;
@@ -376,6 +375,13 @@ fn last_message(dirs: &Dirs, id: &str, transcript: Option<PathBuf>, wait: Durati
     Ok(Answer::ok(value, message.text))
 }
 
+/// How long making a worktree may take: `git worktree add` checks out the
+/// whole tree, which in a large repository is seconds, not the moment the
+/// other calls take.
+const WORKTREE_ANSWER: Duration = Duration::from_secs(120);
+
+/// A worktree made by the daemon's `CreateWorktree` — the window's call,
+/// so both make them alike (D315) — and a session in it.
 fn worktree_new(
     dirs: &Dirs,
     repo: &Path,
@@ -383,18 +389,51 @@ fn worktree_new(
     base: Option<String>,
     mut session: NewSession,
 ) -> Result<Answer, Failure> {
-    let made = git::add(repo, branch, base.as_deref()).map_err(|error| match error {
-        git::NoWorktree::Exists(path) => {
-            Failure::new("worktree_exists", 2, t!("ctl-worktree-exists", path = path.display().to_string()))
-        }
-        git::NoWorktree::Git(said) => Failure::new("git", 2, t!("ctl-git-failed", error = said)),
-    })?;
-    session.cwd = made.path.clone();
+    // The daemon's folder is not this command's: a relative path is made
+    // whole here.
+    let repo = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+    let request = NewWorktree {
+        repo: WirePath::new(repo),
+        branch: branch.to_string(),
+        base,
+        path: None,
+        fetch: false,
+        copy_env: false,
+        setup: false,
+    };
+    let conn = Conn::open(dirs, true)?;
+    let answered = conn.client.call_blocking(Call::CreateWorktree(request), WORKTREE_ANSWER);
+    conn.close();
+    let made = match answered {
+        CallResult::WorktreeCreated(made) => made,
+        CallResult::WorktreeRefused(refused) => return Err(worktree_failure(refused)),
+        other => return Err(conn::unexpected(other)),
+    };
+    session.cwd = made.path.as_path().to_path_buf();
     let worktree = json!({
-        "path": made.path.to_string_lossy(),
+        "path": made.path.display(),
         "branch": made.branch,
-        "repo": made.repo.to_string_lossy(),
+        "repo": made.repo.display(),
         "new_branch": made.new_branch,
     });
     new(dirs, &session, Some(worktree))
+}
+
+/// Why the daemon made no worktree, with the codes `worktree new` had
+/// before it asked the daemon.
+fn worktree_failure(refused: WorktreeFailure) -> Failure {
+    match refused {
+        WorktreeFailure::Exists { path } => {
+            Failure::new("worktree_exists", 2, t!("ctl-worktree-exists", path = path.display()))
+        }
+        WorktreeFailure::Git { said } => Failure::new("git", 2, t!("ctl-git-failed", error = said)),
+        WorktreeFailure::NotARepository { path } => {
+            Failure::new("git", 2, t!("ctl-not-a-repository", path = path.display()))
+        }
+        WorktreeFailure::BadBranch { branch } => Failure::new("git", 2, t!("ctl-bad-branch", branch = branch)),
+        // Neither is an answer to making one.
+        other @ (WorktreeFailure::Main | WorktreeFailure::Dirty { .. }) => {
+            Failure::new("git", 2, t!("ctl-git-failed", error = format!("{other:?}")))
+        }
+    }
 }

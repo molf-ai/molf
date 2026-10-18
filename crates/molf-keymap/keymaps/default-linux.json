@@ -13,6 +13,12 @@
         "ctrl-shift-d": "workspace::SplitRight",
         "ctrl-shift-e": "workspace::SplitDown",
         "ctrl-shift-n": "workspace::DetachTab",
+        // Orca's new agent and new worktree (D319), outside the zone: the
+        // zone's n is DetachTab. No program in a terminal of ours binds
+        // ctrl-alt-t or ctrl-alt-n; GNOME and KDE take ctrl-alt-t for
+        // themselves, and there the key is rebound in keymap.json.
+        "ctrl-alt-t": "workspace::NewAgent",
+        "ctrl-alt-n": "workspace::NewWorktree",
 
         // Outside the zone, for the habit of GNOME Terminal and kitty. The
         // price is named in C8: vim inside loses ctrl-pageup, readline loses

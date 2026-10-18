@@ -279,6 +279,21 @@ impl WindowView {
                     // Its middle a little above the island's: what the eye
                     // takes for the middle of a window.
                     .pb(rems_from_px(look::TAB_BAR_HEIGHT))
+                    // The agent first: what the window is for (D318).
+                    .children(shell.agent_command().map(|_| {
+                        action(
+                            "empty-new-agent",
+                            t!("island-empty-new-agent", host = host.as_str()),
+                            frame.new_agent_key.clone(),
+                            Box::new(ws_actions::NewAgent),
+                        )
+                    }))
+                    .child(action(
+                        "empty-new-worktree",
+                        t!("island-empty-new-worktree"),
+                        frame.new_worktree_key.clone(),
+                        Box::new(ws_actions::NewWorktree),
+                    ))
                     .child(action(
                         "empty-new-terminal",
                         t!("island-empty-new-terminal", host = host.as_str()),

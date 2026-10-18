@@ -41,6 +41,15 @@
 Всё реализовано и проверено нижними слоями; это проверки вживую, которые
 можно сделать только на его машине или его аккаунтах.
 
+- Worktree и новый агент (D315–D319), окно на Mac против opolelink с
+  `"agent": { "command": "claude --dangerously-skip-permissions" }` в
+  `settings.json`: приёмка 16–17 в [sessions.md](../spec/sessions.md) —
+  `cmd-alt-t`, `cmd-n` с промптом, setup и `.env` в новом worktree,
+  удаление с Undo. Отдельно: хватает ли 1,5 с после `SessionStart`, чтобы
+  первый промпт попал в Claude Code сервера целиком; как выглядит лист
+  (поля, галочки, выпадающие списки) и тост с Undo. Перед этим —
+  перезапуск демона на opolelink: протокол поменялся.
+
 - Windows на настоящем железе (решено: машину найдёт владелец):
   распаковать `molf-windows-x86_64.zip` из `cargo xtask windows-package`,
   пройти SmartScreen, `molf` в терминале и с ярлыка, агент Claude Code в

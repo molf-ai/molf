@@ -158,6 +158,8 @@ pub struct Shell {
     pub(super) conversations: projects::Conversations,
     /// The round trip to each host reached over the network (D289).
     pub(super) rtt: HashMap<HostId, rtt::Rtt>,
+    /// First prompts of new worktrees' agents, waiting for them (D315).
+    pub(super) prompts: crate::gui::worktrees::Prompts,
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -278,6 +280,7 @@ impl Shell {
                 _askpass: None,
                 conversations: projects::Conversations::default(),
                 rtt: HashMap::new(),
+                prompts: Default::default(),
             }
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));

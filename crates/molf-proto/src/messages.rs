@@ -26,6 +26,9 @@ use crate::{
     screen::ScreenDelta,
     session::{SessionId, SessionInfo, SessionMeta},
     settings::{DaemonSettingsState, InstalledAgent, NetStatus, SettingEdit},
+    worktree::{
+        MadeWorktree, NewWorktree, RemoveWorktree, RemovedWorktree, WorktreeBases, WorktreeFailure, WorktreeState,
+    },
 };
 
 // ---------------------------------------------------------------- client → daemon
@@ -422,6 +425,23 @@ pub enum Call {
     SetAccount {
         dir: WirePath,
     },
+    // ---- git worktrees (D315, D317); windows only
+    /// What a new worktree of the repository `folder` is in can start
+    /// from, and what comes with it: the answer is `WorktreeBases`.
+    WorktreeBases {
+        folder: WirePath,
+    },
+    /// A worktree made on the host — git, `.env*`, the setup's script —
+    /// answered by `WorktreeCreated`. The window opens its terminal.
+    CreateWorktree(NewWorktree),
+    /// What removing the worktree at `path` would lose and stop: the
+    /// answer is `WorktreeState`.
+    WorktreeState {
+        path: WirePath,
+    },
+    /// Its sessions stopped, the worktree removed, its branch deleted when
+    /// merged: the answer is `WorktreeRemoved`.
+    RemoveWorktree(RemoveWorktree),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -613,6 +633,13 @@ pub enum CallResult {
     Conversations {
         conversations: Vec<Conversation>,
     },
+    // ---- git worktrees (D315, D317)
+    WorktreeBases(WorktreeBases),
+    WorktreeCreated(MadeWorktree),
+    WorktreeState(WorktreeState),
+    WorktreeRemoved(RemovedWorktree),
+    /// A worktree call that did nothing, and why.
+    WorktreeRefused(WorktreeFailure),
     Error(CallError),
 }
 

@@ -241,6 +241,12 @@ commands! {
         /// A new terminal in the active group, in the active tab's folder
         /// (S5).
         NewTerminal () needs [Daemon] => "cmd-workspace-new-terminal";
+        /// A new terminal running `agent.command` (D318) where the session
+        /// in front works — the top of its worktree — on its host.
+        NewAgent () needs [Daemon] => "cmd-workspace-new-agent";
+        /// The sheet for a new git worktree of a project, made on its host,
+        /// with an agent in it (D315).
+        NewWorktree () needs [Daemon] => "cmd-workspace-new-worktree";
         /// A new terminal in the active group on a host chosen from the
         /// window's (spec/remote.md RM12), in its home.
         NewSessionOn () => "cmd-workspace-new-session-on";

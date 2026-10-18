@@ -102,7 +102,13 @@ impl Shell {
         });
     }
 
-    pub(super) fn show_spawned(&mut self, host: HostId, info: SessionInfo, place: Place, cx: &mut Context<Self>) {
+    pub(in crate::gui) fn show_spawned(
+        &mut self,
+        host: HostId,
+        info: SessionInfo,
+        place: Place,
+        cx: &mut Context<Self>,
+    ) {
         let id = key(host, info.id);
         // Taken in only if the list still holds it. The answer comes after
         // every update the daemon sent before it, so a session missing from
@@ -161,6 +167,9 @@ impl Shell {
             Update::SessionChanged { .. } => self.ask_conversations(Some(host), false, cx),
             _ => {}
         }
+        // A new worktree's agent that has come up takes its first prompt
+        // (D315).
+        self.prompt_when_ready(host, &update, cx);
         match update {
             Update::SessionAdded { session } | Update::SessionChanged { session } => {
                 let id = key(host, session.id);

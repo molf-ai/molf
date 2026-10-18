@@ -380,6 +380,31 @@ fn edits_keep_comments_and_keys_nobody_here_knows() {
 /// D290: projects are read with what is optional left out, written back
 /// whole through the same edit, and come back equal — the comments around
 /// them kept.
+/// D318: the agent a new worktree and the new-agent key start is
+/// `claude`, unless the person's file says a command line of their own;
+/// the schema says the default to an editor.
+#[test]
+fn the_agent_command_is_claude_unless_the_person_says_more() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert_eq!(store.settings().agent.command, "claude");
+    let schema = molf_settings::schema::document_schema::<GuiSettings>(Platform::Linux);
+    assert_eq!(schema["$defs"]["Agent"]["properties"]["command"]["default"], "claude");
+    assert_eq!(schema["$defs"]["Agent"]["properties"]["command"]["type"], "string");
+
+    fs::write(&file, r#"{ "agent": { "command": "claude --dangerously-skip-permissions" } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert!(store.snapshot().problems.is_empty(), "{:?}", store.snapshot().problems);
+    assert_eq!(store.settings().agent.command, "claude --dangerously-skip-permissions");
+    assert_eq!(store.settings().agent.notify, gui::Notify::Done, "the rest of the section from the defaults");
+
+    fs::write(&file, r#"{ "agent": { "command": ["claude"] } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert_eq!(store.snapshot().problems.iter().filter_map(key).collect::<Vec<_>>(), ["agent.command"]);
+    assert_eq!(store.settings().agent.command, "claude", "a bad value keeps the default");
+}
+
 #[test]
 fn projects_go_into_the_file_and_come_back_the_same() {
     let temp = tempfile::tempdir().unwrap();

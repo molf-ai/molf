@@ -60,6 +60,13 @@ pub(super) struct StandIn {
     /// The agents' past conversations `Conversations` answers with, all of
     /// them whatever folders are asked about (S13).
     pub(super) conversations: RefCell<Vec<molf_proto::Conversation>>,
+    /// What `WorktreeBases` answers (D315); `None` is a folder in no
+    /// repository.
+    pub(super) bases: RefCell<Option<molf_proto::WorktreeBases>>,
+    /// A refusal `CreateWorktree` answers with instead of making one.
+    pub(super) refuse_worktree: RefCell<Option<molf_proto::WorktreeFailure>>,
+    /// What `WorktreeState` answers (D317), whatever the path.
+    pub(super) worktree_state: RefCell<Option<molf_proto::WorktreeState>>,
 }
 
 impl StandIn {
@@ -195,6 +202,10 @@ impl StandIn {
             Call::Conversations { .. } => {
                 (CallResult::Conversations { conversations: self.conversations.borrow().clone() }, Vec::new())
             }
+            call @ (Call::WorktreeBases { .. }
+            | Call::CreateWorktree(_)
+            | Call::WorktreeState { .. }
+            | Call::RemoveWorktree(_)) => self.worktree(call, &mut sessions),
             Call::NetStatus => (
                 CallResult::NetStatus(molf_proto::NetStatus {
                     listening: Vec::new(),
@@ -207,6 +218,61 @@ impl StandIn {
                 }),
                 Vec::new(),
             ),
+            _ => (CallResult::Ok, Vec::new()),
+        }
+    }
+
+    /// Worktrees (D315, D317): made by name, removed with the sessions in
+    /// them.
+    fn worktree(&self, call: Call, sessions: &mut Vec<SessionInfo>) -> (CallResult, Vec<Update>) {
+        match call {
+            Call::WorktreeBases { folder } => match self.bases.borrow().clone() {
+                Some(bases) => (CallResult::WorktreeBases(bases), Vec::new()),
+                None => {
+                    let failure = molf_proto::WorktreeFailure::NotARepository { path: folder };
+                    (CallResult::WorktreeRefused(failure), Vec::new())
+                }
+            },
+            Call::CreateWorktree(new) => {
+                if let Some(refused) = self.refuse_worktree.borrow().clone() {
+                    return (CallResult::WorktreeRefused(refused), Vec::new());
+                }
+                let path = new.path.clone().unwrap_or_else(|| {
+                    molf_proto::WirePath::new(molf_proto::worktree::folder_for(new.repo.as_path(), &new.branch))
+                });
+                let made = molf_proto::MadeWorktree {
+                    setup: new.setup.then(|| molf_proto::WirePath::from("/g/app/.git/worktrees/x/flof-setup.sh")),
+                    copied: if new.copy_env { vec![".env".into()] } else { Vec::new() },
+                    path,
+                    branch: new.branch,
+                    repo: new.repo,
+                    new_branch: true,
+                };
+                (CallResult::WorktreeCreated(made), Vec::new())
+            }
+            Call::WorktreeState { .. } => match self.worktree_state.borrow().clone() {
+                Some(state) => (CallResult::WorktreeState(state), Vec::new()),
+                None => (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::Missing)), Vec::new()),
+            },
+            Call::RemoveWorktree(remove) => {
+                let state = self.worktree_state.borrow().clone().expect("a worktree to remove");
+                let stopped: Vec<molf_proto::SessionId> = sessions
+                    .iter()
+                    .filter(|s| s.cwd.as_path().starts_with(remove.path.as_path()))
+                    .map(|s| s.id)
+                    .collect();
+                sessions.retain(|s| !stopped.contains(&s.id));
+                let updates = stopped.iter().map(|id| Update::SessionRemoved { session: *id }).collect();
+                let removed = molf_proto::RemovedWorktree {
+                    path: remove.path,
+                    repo: state.repo,
+                    branch: state.branch,
+                    head: state.head,
+                    branch_deleted: state.merged,
+                    stopped,
+                };
+                (CallResult::WorktreeRemoved(removed), updates)
+            }
             _ => (CallResult::Ok, Vec::new()),
         }
     }

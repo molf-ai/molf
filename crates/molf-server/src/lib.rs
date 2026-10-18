@@ -39,6 +39,7 @@ mod submit;
 pub mod timing;
 mod tracker;
 mod tray;
+mod worktrees;
 
 use std::sync::{
     Arc,

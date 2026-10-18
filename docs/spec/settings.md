@@ -60,7 +60,7 @@
     "copy_on_select": false, "clipboard_write": true, "primary_selection": true
   },
   "sidebar": { "side": "left", "conversations": 3 },
-  "agent": { "notify": "done", "sound": "system" },
+  "agent": { "notify": "done", "sound": "system", "command": "claude" },
   "microphone": { "device": null },
   "voice": { "host": null },
   "hosts": [],
@@ -94,7 +94,12 @@
 вопроса (D115); `copy_on_select` кладёт законченное выделение в буфер, как
 `Copy`; `clipboard_write: false` не даёт программам писать в буфер (OSC 52,
 [terminal.md](terminal.md) T5); `agent.sound: "none"` — уведомление без звука рабочего стола
-(подсказка `suppress-sound`); `microphone.device` — вход по имени, которое
+(подсказка `suppress-sound`); `agent.command` — строка, которой flof
+запускает агента для человека: новый агент, новый worktree, возобновление
+разговора (с `--resume <id>`), набранная в оболочку нового терминала на
+хосте; пустая — обычный терминал (D318; у владельца —
+`"claude --dangerously-skip-permissions"`, как `agentDefaultArgs` его
+Orca); `microphone.device` — вход по имени, которое
 даёт звуковой стек, `null` — системный по умолчанию ([voice.md](voice.md)
 V3); `voice.host` — на каком хосте распознаётся диктовка, по имени
 хоста в окне, `null` — само ([voice.md](voice.md), [remote.md](remote.md)
@@ -133,6 +138,8 @@ worktree репозитория проекта попадают под него 
 принадлежит приложению и в терминале; необъявленное доходит до pty.
 Умолчания — в зоне `ctrl-shift-*` на Linux и `cmd-*` на macOS; исключения ради
 привычки GNOME Terminal и kitty — `ctrl-pageup/pagedown` и `alt-1..9`;
+ради клавиш Orca — `ctrl-alt-t` (новый агент) и `ctrl-alt-n` (новый
+worktree), на macOS `cmd-alt-t` и `cmd-n` (D319);
 по просьбе владельца — `ctrl-1..5` на строки списка сессий (D109, только
 Linux: на macOS `ctrl-цифра` занята Mission Control, там не привязаны);
 масштаб — `ctrl-=`, `ctrl-+`, `ctrl--`, `ctrl-0`, где его держат Ghostty,

@@ -34,6 +34,9 @@ pub(crate) const RESUME: &str = "icons/message-square-text.svg";
 /// The mark of a worktree's line: Lucide's `git-branch`.
 pub(crate) const BRANCH: &str = "icons/git-branch.svg";
 
+/// The mark of a new agent: Lucide's `bot`.
+pub(crate) const AGENT: &str = "icons/bot.svg";
+
 /// A colour of the settings as GPUI draws it.
 pub(crate) fn color(rgb: u32) -> Hsla {
     gpui_kit::rgb(rgb).into()
@@ -148,6 +151,29 @@ impl SessionList {
                 }));
             div().flex_none().debug_selector(move || selector.clone()).child(button)
         });
+        // An agent in the project's folder, beside the terminal's "+"
+        // (D318): what most new terminals there are for.
+        let agent =
+            folder.root.clone().filter(|_| shell.connected_to(host) && shell.agent_command().is_some()).map(|root| {
+                let selector = format!("project-agent-{group}");
+                let button = Button::new(SharedString::from(selector.clone()))
+                    .icon(Icon::default().path(AGENT))
+                    .ghost()
+                    .xsmall()
+                    .accessibility_label(t!("project-new-agent"))
+                    .invisible()
+                    .group_hover("folder-head", |s| s.visible())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        let root = root.clone();
+                        shell::later(cx, move |shell, cx| {
+                            let line = shell.agent_command();
+                            shell.start_in(host, root, line, None, Place::Window(here), cx)
+                        });
+                        this.keyboard_to_terminal(cx);
+                    }));
+                div().flex_none().debug_selector(move || selector.clone()).child(button)
+            });
         let tooltip: Option<SharedString> = folder.root.as_ref().map(|root| root.display().to_string().into());
         let menu_folder = folder.clone();
         let icon = if other {
@@ -217,6 +243,7 @@ impl SessionList {
                     .child(chevron(folded, theme))
                     .when(!folded, |c| c.invisible().group_hover("folder-head", |s| s.visible())),
             )
+            .children(agent)
             .children(plus)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_fold(fold.clone(), cx)))
             .on_drag_move(
@@ -243,6 +270,10 @@ impl SessionList {
         let name = branch.unwrap_or_else(|| worktree_name(worktree, &own));
         let tooltip: SharedString = worktree.display().to_string().into();
         let selector = format!("worktree-{name}");
+        let (host, here, path) = (folder.host, self.window, worktree.to_path_buf());
+        // A line is there because sessions work in it (D290).
+        let sessions = folder.rows.iter().filter(|row| row.worktree.as_deref() == Some(worktree)).count();
+        let removable = crate::gui::worktrees::remove::removable(worktree, sessions);
         div()
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
@@ -258,6 +289,7 @@ impl SessionList {
             .child(
                 div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(SharedString::from(name)),
             )
+            .context_menu(move |menu, _, _| worktree_menu(menu, host, &path, removable, here))
             .into_any_element()
     }
 
@@ -321,6 +353,33 @@ impl SessionList {
     }
 }
 
+/// A worktree line's menu (D317, D318): an agent in it, and — unless it is
+/// Claude Code's own and nobody works in it — its removal.
+fn worktree_menu(
+    menu: PopupMenu,
+    host: HostId,
+    path: &Path,
+    removable: bool,
+    here: molf_layout::WindowId,
+) -> PopupMenu {
+    let agent_path = path.to_path_buf();
+    let menu = menu.item(PopupMenuItem::new(t!("project-new-agent")).on_click(move |_, _, cx| {
+        let path = agent_path.clone();
+        shell::later(cx, move |shell, cx| {
+            let line = shell.agent_command();
+            shell.start_in(host, path, line, None, Place::Window(here), cx)
+        })
+    }));
+    if !removable {
+        return menu;
+    }
+    let path = path.to_path_buf();
+    menu.separator().item(
+        PopupMenuItem::new(t!("worktree-remove-menu"))
+            .on_click(move |_, window, cx| crate::gui::worktrees::remove::open(host, path.clone(), window, cx)),
+    )
+}
+
 /// A folder head's menu: a terminal there, its mark, another folder of it,
 /// out of the list — or, for a repository found by itself, kept as a
 /// project.
@@ -328,10 +387,25 @@ fn folder_menu(menu: PopupMenu, folder: &ListFolder, here: molf_layout::WindowId
     let host = folder.host;
     let mut menu = menu;
     if let Some(root) = folder.root.clone() {
-        menu = menu.item(PopupMenuItem::new(t!("project-new-terminal")).on_click(move |_, _, cx| {
-            let root: PathBuf = root.clone();
-            shell::later(cx, move |shell, cx| shell.spawn_at(host, root, Place::Window(here), cx))
-        }));
+        let agent_root = root.clone();
+        menu = menu
+            .item(PopupMenuItem::new(t!("project-new-agent")).on_click(move |_, _, cx| {
+                let root: PathBuf = agent_root.clone();
+                shell::later(cx, move |shell, cx| {
+                    let line = shell.agent_command();
+                    shell.start_in(host, root, line, None, Place::Window(here), cx)
+                })
+            }))
+            .item(PopupMenuItem::new(t!("project-new-worktree")).on_click({
+                let root = root.clone();
+                move |_, window, cx| {
+                    crate::gui::worktrees::sheet::open_for(here, Some((host, root.clone())), window, cx)
+                }
+            }))
+            .item(PopupMenuItem::new(t!("project-new-terminal")).on_click(move |_, _, cx| {
+                let root: PathBuf = root.clone();
+                shell::later(cx, move |shell, cx| shell.spawn_at(host, root, Place::Window(here), cx))
+            }));
     }
     let picked = folder.clone();
     menu = menu.item(

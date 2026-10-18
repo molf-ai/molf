@@ -1,5 +1,6 @@
 //! A request and its answer. `call` only says which kind a call is; the
-//! calls about one showing are in `screen`, speech in `voice`, and the rest —
+//! calls about one showing are in `screen`, speech in `voice`, worktrees in
+//! `worktrees`, and the rest —
 //! the list, the daemon, its settings, the phones — are short enough to stay
 //! here.
 
@@ -154,6 +155,12 @@ impl Connection {
                 CallResult::Ok
             }
             Call::SetAccount { dir } => ok(hub.set_account(dir.as_path())),
+
+            // Worktrees (D315, D317): `worktrees`.
+            worktree @ (Call::WorktreeBases { .. }
+            | Call::CreateWorktree(_)
+            | Call::WorktreeState { .. }
+            | Call::RemoveWorktree(_)) => return self.worktree(id, worktree),
         })
     }
 

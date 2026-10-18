@@ -97,3 +97,5 @@ ctl-no-message = The transcript { $path } has no assistant message yet.
 ctl-no-answer = The agent of session { $id } has not answered its last prompt in { $path } yet.
 ctl-worktree-exists = { $path } already exists.
 ctl-git-failed = git failed: { $error }
+ctl-not-a-repository = { $path } is not in a git repository.
+ctl-bad-branch = “{ $branch }” is not a name git takes for a branch.

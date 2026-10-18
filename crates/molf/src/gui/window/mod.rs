@@ -70,6 +70,10 @@ pub(super) struct Frame {
     /// now: said beside the search pill and the empty island's first action.
     pub palette_key: Option<gpui_kit::SharedString>,
     pub new_terminal_key: Option<gpui_kit::SharedString>,
+    /// The keys of a new agent and a new worktree (D318, D315): beside the
+    /// empty island's actions for them.
+    pub new_agent_key: Option<gpui_kit::SharedString>,
+    pub new_worktree_key: Option<gpui_kit::SharedString>,
 }
 
 /// The first keystroke bound to `action`, as macOS writes it (`⇧⌘P`) or as
@@ -504,6 +508,8 @@ impl Render for WindowView {
         let lights = cfg!(target_os = "macos") && !window.is_fullscreen();
         let palette_key = key_of(&molf_keymap::actions::workspace::CommandPalette, window);
         let new_terminal_key = key_of(&molf_keymap::actions::workspace::NewTerminal, window);
+        let new_agent_key = key_of(&molf_keymap::actions::workspace::NewAgent, window);
+        let new_worktree_key = key_of(&molf_keymap::actions::workspace::NewWorktree, window);
         let (title, dragging, body, banner, surfaces) = {
             let shell = shell_entity.read(cx);
             let Some(model) = shell.model().window(self.id) else { return div().into_any_element() };
@@ -545,6 +551,8 @@ impl Render for WindowView {
                 hosts: first.is_some_and(|first| hosts.any(|host| host != first)),
                 palette_key,
                 new_terminal_key,
+                new_agent_key,
+                new_worktree_key,
             };
             let body = self.body(&shape, model, lights && sidebar_left, shell, &targets, &frame, cx);
             (title, shell.drag().is_some(), body, banner, frame.surfaces)

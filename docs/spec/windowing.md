@@ -162,6 +162,8 @@ macOS тогда на ней.
 | команда | Linux | macOS |
 |---|---|---|
 | `workspace::NewTerminal` | `ctrl-shift-t` | `cmd-t` |
+| `workspace::NewAgent` — новый терминал с `agent.command` (D318) | `ctrl-alt-t` | `cmd-alt-t` |
+| `workspace::NewWorktree` — лист нового worktree (D315) | `ctrl-alt-n` | `cmd-n` |
 | `workspace::CloseTab` | `ctrl-shift-w` | `cmd-w` |
 | `workspace::SplitRight` / `SplitDown` | `ctrl-shift-d` / `ctrl-shift-e` | `cmd-d` / `cmd-shift-d` |
 | `workspace::DetachTab` | `ctrl-shift-n` | `cmd-shift-n` |

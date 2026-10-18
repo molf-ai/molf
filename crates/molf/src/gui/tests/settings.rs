@@ -81,17 +81,17 @@ fn a_command_gets_new_keys_and_its_old_ones_back(cx: &mut TestAppContext) {
     let settings = open_settings(cx, window, "nav-keyboard");
     // The first row is "New terminal".
     press(cx, settings, "keys-change-0");
-    cx.simulate_keystrokes(settings, "ctrl-alt-t");
+    cx.simulate_keystrokes(settings, "ctrl-alt-y");
     cx.run_until_parked();
     let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().keymap_file());
     let text = std::fs::read_to_string(&path).unwrap_or_default();
-    assert!(text.contains("\"ctrl-alt-t\": \"workspace::NewTerminal\""), "{text}");
+    assert!(text.contains("\"ctrl-alt-y\": \"workspace::NewTerminal\""), "{text}");
     assert!(text.contains("\"ctrl-shift-t\": null"), "{text}");
     let keys = cx.update(|cx| {
         let loaded = shell::shell(cx).read(cx).keymap().loaded().clone();
         crate::gui::settings::keys_for_tests(&loaded, "workspace::NewTerminal")
     });
-    assert_eq!(keys, ["ctrl-alt-t"]);
+    assert_eq!(keys, ["ctrl-alt-y"]);
 
     press(cx, settings, "keys-reset-0");
     let keys = cx.update(|cx| {

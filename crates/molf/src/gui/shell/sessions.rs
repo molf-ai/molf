@@ -101,7 +101,7 @@ impl Shell {
         });
     }
 
-    fn show_spawned(&mut self, host: HostId, info: SessionInfo, place: Place, cx: &mut Context<Self>) {
+    pub(super) fn show_spawned(&mut self, host: HostId, info: SessionInfo, place: Place, cx: &mut Context<Self>) {
         let id = key(host, info.id);
         // Taken in only if the list still holds it. The answer comes after
         // every update the daemon sent before it, so a session missing from
@@ -151,6 +151,12 @@ impl Shell {
         // already seen.
         self.mark_seen_if_looked_at(cx);
         let changes = self.table.update(host, &update);
+        // A session that comes or goes may have started or ended a
+        // conversation of an agent: the projects' list of them is asked
+        // again (S13).
+        if matches!(update, Update::SessionAdded { .. } | Update::SessionRemoved { .. }) {
+            self.ask_conversations(Some(host), true, cx);
+        }
         match update {
             Update::SessionAdded { session } | Update::SessionChanged { session } => {
                 let id = key(host, session.id);

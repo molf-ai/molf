@@ -55,6 +55,9 @@ pub(super) struct StandIn {
     pub(super) installs: std::cell::Cell<u32>,
     /// What the window last said of its questions (`Backend::asking`).
     pub(super) asking: std::cell::Cell<bool>,
+    /// The agents' past conversations `Conversations` answers with, all of
+    /// them whatever folders are asked about (S13).
+    pub(super) conversations: RefCell<Vec<molf_proto::Conversation>>,
 }
 
 impl StandIn {
@@ -175,6 +178,9 @@ impl StandIn {
                 (CallResult::Ok, vec![Update::DaemonSettings(self.daemon_settings())])
             }
             Call::Agents { .. } => (CallResult::Agents { agents: Vec::new() }, Vec::new()),
+            Call::Conversations { .. } => {
+                (CallResult::Conversations { conversations: self.conversations.borrow().clone() }, Vec::new())
+            }
             Call::NetStatus => (
                 CallResult::NetStatus(molf_proto::NetStatus {
                     listening: Vec::new(),

@@ -309,6 +309,16 @@ commands! {
         LeaveList () in "SessionList", hidden => "cmd-sessions-leave-list";
     }
 
+    projects {
+        /// A folder on one of the window's hosts as a project: the list
+        /// groups the sessions in it under its name (S12, D287).
+        Add () => "cmd-projects-add";
+        /// Another folder of a project — a git worktree beside it.
+        AddFolder () => "cmd-projects-add-folder";
+        /// A project out of `projects`; its sessions run on, under "Other".
+        Remove () => "cmd-projects-remove";
+    }
+
     switcher {
         /// The chosen session into this window, rather than shown where it
         /// is (S6).

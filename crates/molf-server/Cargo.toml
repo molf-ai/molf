@@ -39,6 +39,9 @@ molf-voice = { workspace = true, features = ["service"] }
 molf-tls.workspace = true
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
+# The lines of Claude Code's transcripts, for the conversations a project
+# offers to resume (S13).
+serde_json.workspace = true
 tungstenite.workspace = true
 tracing.workspace = true
 # The commands without a window (`cli.rs`) are clients of the daemon.

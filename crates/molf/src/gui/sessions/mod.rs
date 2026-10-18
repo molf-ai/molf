@@ -8,6 +8,12 @@
 //! machine's carry none. What keeps a host from being served is one line
 //! at the foot of the list, only while it does: a word, and a click for what
 //! to do about it — infrastructure stays out of sight while all is well.
+//!
+//! With projects in the settings (S12) the rows that are not pinned are
+//! filed under them by folder, the rest under "Other"; the order inside
+//! a group is still the person's one order.
+
+use std::{collections::HashSet, path::PathBuf};
 
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _,
@@ -20,17 +26,20 @@ use gpui_kit::{
     AnyElement, App, Context, DragMoveEvent, Entity, FocusHandle, Focusable, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
+use molf_core::projects::Section;
 use molf_keymap::actions::sessions::*;
 use molf_proto::{AgentState, SessionInfo};
 
 use super::{
     host::status::{Action, Status},
-    shell::{self, Dragged, Shell},
+    shell::{self, Dragged, Shell, projects::Shown},
     table::{HostId, Key},
 };
 use crate::gui::scale::rems_from_px;
 use crate::t;
 
+pub(crate) mod add_project;
+pub(crate) mod project;
 mod row;
 
 use row::Row;
@@ -119,14 +128,39 @@ pub struct SessionList {
     drop_index: Option<Slot>,
     /// The host whose foot line has its popover open.
     open_line: Option<HostId>,
+    /// Groups folded in this window's list (S12); the others' stay as
+    /// they are. Not kept past the window process.
+    folded: HashSet<Fold>,
     _subscription: Subscription,
 }
 
-/// A place in the list.
+/// A place in the list: before this index of the person's order, in this
+/// section — pinned or not (D115), and under which project (S12), so that a
+/// line is drawn only in the group the pointer is over.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Slot {
     index: usize,
-    pinned: bool,
+    section: Section,
+}
+
+/// A group that can be folded: a project by its host and folder, which
+/// outlive its index in the settings, or "Other".
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+enum Fold {
+    Project(HostId, PathBuf),
+    Other,
+}
+
+impl Fold {
+    fn of(section: Section, projects: &[Shown]) -> Option<Fold> {
+        match section {
+            Section::Pinned => None,
+            Section::Project(i) => projects.get(i).map(|p| Fold::Project(p.host, p.root.clone())),
+            // Without projects the rest is the plain "Sessions", which
+            // does not fold.
+            Section::Other => (!projects.is_empty()).then_some(Fold::Other),
+        }
+    }
 }
 
 impl SessionList {
@@ -144,6 +178,7 @@ impl SessionList {
             editing: None,
             drop_index: None,
             open_line: None,
+            folded: HashSet::new(),
             _subscription: cx.observe(&shell, |_, _, cx| cx.notify()),
         }
     }
@@ -156,7 +191,7 @@ impl SessionList {
         if self.cursor.is_none_or(|c| shell.session(c).is_none()) {
             let active = shell.model().selected_session(self.window);
             self.cursor =
-                active.filter(|s| shell.session(*s).is_some()).or_else(|| shell.sessions().first().map(|(k, _)| *k));
+                active.filter(|s| shell.session(*s).is_some()).or_else(|| self.visible(shell).first().copied());
         }
         window.focus(&self.focus, cx);
         cx.notify();
@@ -166,11 +201,24 @@ impl SessionList {
         self.focus.contains_focused(window, cx)
     }
 
+    /// The rows as they are shown, top to bottom: grouped (S12), a folded
+    /// group's left out.
+    fn visible(&self, shell: &Shell) -> Vec<Key> {
+        let projects = shell.projects();
+        shell
+            .list_groups(&projects)
+            .into_iter()
+            .filter(|group| Fold::of(group.section, &projects).is_none_or(|fold| !self.folded.contains(&fold)))
+            .flat_map(|group| group.rows)
+            .map(|(_, key)| key)
+            .collect()
+    }
+
     /// Through the rows as they are shown.
     fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
-        let shown: Vec<Key> = shell.sessions().into_iter().map(|(k, _)| k).collect();
+        let shown = self.visible(shell);
         if shown.is_empty() {
             return;
         }
@@ -272,9 +320,11 @@ impl SessionList {
     /// window's, whichever host the rows are of (D210).
     fn drop_row(&mut self, drag: &Dragged, fallback: Slot, cx: &mut Context<Self>) {
         let Dragged::Session(session) = *drag else { return };
-        let Slot { index: to, pinned } = self.drop_index.take().unwrap_or(fallback);
+        let Slot { index: to, section } = self.drop_index.take().unwrap_or(fallback);
         shell::shell(cx).update(cx, |shell, _| shell.take_drag());
-        shell::later(cx, move |shell, cx| shell.move_row(session, to, pinned, cx));
+        // Under a project or not is the folder's to say, not the drop's
+        // (S12): only the pin and the place in the order move.
+        shell::later(cx, move |shell, cx| shell.move_row(session, to, section.pinned(), cx));
         cx.notify();
     }
 
@@ -292,17 +342,23 @@ impl SessionList {
     }
 
     /// The head of a section (D115): its name and how many rows it holds. A
-    /// row dropped on it joins the section at the boundary — the end of the
-    /// pinned rows, the start of the others.
-    fn section_head(&self, pinned: bool, count: usize, boundary: usize, cx: &Context<Self>) -> AnyElement {
+    /// row dropped on it joins the section at `target` — the end of the
+    /// pinned rows, the start of the others. "Other" beside projects folds
+    /// like a project (S12).
+    fn section_head(&self, target: Slot, count: usize, fold: Option<Fold>, cx: &Context<Self>) -> AnyElement {
         let theme: &Theme = cx.theme();
-        let target = Slot { index: boundary, pinned };
-        let label = if pinned { t!("sessions-section-pinned") } else { t!("sessions-section-others") };
+        let pinned = target.section.pinned();
+        let label = match (pinned, &fold) {
+            (true, _) => t!("sessions-section-pinned"),
+            (false, Some(_)) => t!("sessions-section-other"),
+            (false, None) => t!("sessions-section-others"),
+        };
+        let folded = fold.as_ref().map(|fold| self.folded.contains(fold));
         div()
             .id(if pinned { "head-pinned" } else { "head-others" })
             .debug_selector(move || if pinned { "head-pinned".into() } else { "head-others".into() })
             .flex()
-            .items_baseline()
+            .items_center()
             .gap_2()
             .h(rems_from_px(26.))
             .px_2()
@@ -312,8 +368,12 @@ impl SessionList {
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(theme.muted_foreground)
             .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
+            .children(folded.map(|folded| project::chevron(folded, theme)))
             .child(SharedString::from(label))
             .child(div().font_weight(gpui_kit::FontWeight::NORMAL).child(SharedString::from(count.to_string())))
+            .when_some(fold, |head, fold| {
+                head.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(fold.clone(), cx)))
+            })
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
             )
@@ -321,10 +381,18 @@ impl SessionList {
             .into_any_element()
     }
 
+    /// A group folded or unfolded, here only.
+    fn toggle_fold(&mut self, fold: Fold, cx: &mut Context<Self>) {
+        if !self.folded.remove(&fold) {
+            self.folded.insert(fold);
+        }
+        cx.notify();
+    }
+
     /// Nothing pinned yet: where to drop a row to pin it.
     fn pinned_placeholder(&self, cx: &Context<Self>) -> AnyElement {
         let theme: &Theme = cx.theme();
-        let target = Slot { index: 0, pinned: true };
+        let target = Slot { index: 0, section: Section::Pinned };
         div()
             .id("pinned-empty")
             .debug_selector(|| "pinned-empty".into())
@@ -356,26 +424,55 @@ impl SessionList {
 
     /// Two sections (D115), the pinned rows first, then the others, each
     /// under its head; the boundary is one index. Every host's rows in
-    /// them, in the person's order (D211).
+    /// them, in the person's order (D211). With projects (S12) the others
+    /// are filed under a head per project — empty ones too, for their "+"
+    /// — and what no project holds under "Other", shown when it has rows.
     fn sections(&self, focused: bool, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
         let sessions = shell.sessions();
         let pinned = shell.pinned_count();
-        let mut rows = vec![self.section_head(true, pinned, pinned, cx)];
-        if pinned == 0 {
-            rows.push(self.pinned_placeholder(cx));
-        }
-        for (i, (key, info)) in sessions.iter().enumerate() {
-            if i == pinned {
-                rows.push(self.section_head(false, sessions.len() - pinned, pinned, cx));
+        let projects = shell.projects();
+        let mut rows = Vec::new();
+        for group in shell.list_groups(&projects) {
+            let section = group.section;
+            // A row dropped on the head lands before the group's first row;
+            // on the head of an empty group, or of the pinned ones, at the
+            // boundary.
+            let first = match section {
+                Section::Pinned => pinned,
+                _ => group.rows.first().map_or(pinned, |(index, _)| *index),
+            };
+            let target = Slot { index: first, section };
+            let fold = Fold::of(section, &projects);
+            match section {
+                Section::Pinned => {
+                    rows.push(self.section_head(target, group.rows.len(), None, cx));
+                    if group.rows.is_empty() {
+                        rows.push(self.pinned_placeholder(cx));
+                    }
+                }
+                Section::Project(i) => {
+                    let folded = fold.as_ref().is_some_and(|fold| self.folded.contains(fold));
+                    rows.push(self.project_head(&projects[i], group.rows.len(), target, folded, shell, cx));
+                }
+                Section::Other if projects.is_empty() || !group.rows.is_empty() => {
+                    rows.push(self.section_head(target, group.rows.len(), fold.clone(), cx));
+                }
+                Section::Other => {}
             }
-            let section_end = if info.pinned { pinned } else { sessions.len() };
-            // Shown here, in another window, or nowhere: the layout's
-            // knowledge; everything else is the daemon's.
-            let place = shell.model().whereabouts(*key, self.window);
-            rows.push(self.row(Row { key: *key, index: i, section_end, info, place }, focused, shell, cx));
-        }
-        if sessions.len() == pinned {
-            rows.push(self.section_head(false, 0, pinned, cx));
+            if fold.is_some_and(|fold| self.folded.contains(&fold)) {
+                continue;
+            }
+            for (n, &(index, key)) in group.rows.iter().enumerate() {
+                let next = group.rows.get(n + 1).map(|(index, _)| *index);
+                let info = sessions[index].1;
+                // Shown here, in another window, or nowhere: the layout's
+                // knowledge; everything else is the daemon's.
+                let place = shell.model().whereabouts(key, self.window);
+                rows.push(self.row(Row { key, index, section, next, info, place }, focused, shell, cx));
+            }
+            if let Section::Project(i) = section {
+                rows.extend(self.conversations(&projects[i], shell, cx));
+            }
         }
         rows
     }

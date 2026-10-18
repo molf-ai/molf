@@ -10,6 +10,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{AnyElement, App, ClickEvent, Context, DragMoveEvent, Role, SharedString, Window, div, prelude::*, px};
+use molf_core::projects::Section;
 use molf_keymap::actions::sessions::*;
 use molf_layout::Whereabouts;
 use molf_proto::SessionInfo;
@@ -46,9 +47,13 @@ pub(super) struct Row<'a> {
     pub key: Key,
     /// Its place in the person's order.
     pub index: usize,
-    /// One past the last index of its section: a drop after the section's
-    /// last row draws its line under it.
-    pub section_end: usize,
+    /// The part of the list it is shown in (D115, S12).
+    pub section: Section,
+    /// The place in the order of the row shown under it in the same group.
+    /// When that is not the very next place — the last row of a group, or
+    /// a row of another project in between — a drop just after this row
+    /// draws its line under it: no row below would draw it.
+    pub next: Option<usize>,
     pub info: &'a SessionInfo,
     /// Shown here, in another window, or nowhere — the layout's knowledge.
     pub place: Whereabouts,
@@ -78,7 +83,7 @@ fn tag(id: Key) -> String {
 
 impl SessionList {
     pub(super) fn row(&self, row: Row, focused: bool, shell: &Shell, cx: &Context<Self>) -> AnyElement {
-        let Row { key: id, index, section_end, info, place } = row;
+        let Row { key: id, index, section, next, info, place } = row;
         let theme: &Theme = cx.theme();
         let tag = tag(id);
         // Open in no window: dimmed; in another: its number; the active tab
@@ -131,15 +136,12 @@ impl SessionList {
             // The keyboard's row, the way the library's lists mark it.
             .when(at_cursor && !active, |s| s.bg(theme.list_active))
             .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
-            // Where a dragged row would land; after the last row of a section
-            // the line is under it, since the next row is in the other one.
-            .when(self.drop_index == Some(Slot { index, pinned: info.pinned }), |s| {
-                s.border_t_2().border_color(theme.drop_target)
+            // Where a dragged row would land; after the last row of a group
+            // the line is under it, since the next row is in another one.
+            .when(self.drop_index == Some(Slot { index, section }), |s| s.border_t_2().border_color(theme.drop_target))
+            .when(next != Some(index + 1) && self.drop_index == Some(Slot { index: index + 1, section }), |s| {
+                s.border_b_2().border_color(theme.drop_target)
             })
-            .when(
-                index + 1 == section_end && self.drop_index == Some(Slot { index: section_end, pinned: info.pinned }),
-                |s| s.border_b_2().border_color(theme.drop_target),
-            )
             .when_some(tooltip, |row, tooltip| {
                 row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             })
@@ -169,18 +171,12 @@ impl SessionList {
                 }
             })
             // A row dropped on a row joins that row's section (D115).
-            .on_drag_move({
-                let pinned = info.pinned;
-                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
-                    let (b, p) = (event.bounds, event.event.position);
-                    let at = if p.y < b.center().y { index } else { index + 1 };
-                    this.track_drop(event, Slot { index: at, pinned }, cx);
-                })
-            })
-            .on_drop({
-                let pinned = info.pinned;
-                cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, Slot { index, pinned }, cx))
-            })
+            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
+                let (b, p) = (event.bounds, event.event.position);
+                let at = if p.y < b.center().y { index } else { index + 1 };
+                this.track_drop(event, Slot { index: at, section }, cx);
+            }))
+            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, Slot { index, section }, cx)))
             .context_menu({
                 let (here, pinned) = (self.window, info.pinned);
                 move |menu, _, cx| row_menu(menu, id, here, pinned, foreign, cx)

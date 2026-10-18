@@ -15,6 +15,7 @@ mod adapters;
 mod agent;
 mod clock;
 mod compress;
+mod conversations;
 mod convert;
 mod cwd;
 mod entry;

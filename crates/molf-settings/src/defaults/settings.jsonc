@@ -41,7 +41,10 @@
   },
   "sidebar": {
     // Where the session list sits: "left" or "right".
-    "side": "left"
+    "side": "left",
+    // How many past Claude Code conversations each project offers to resume
+    // under its sessions; 0 shows none.
+    "conversations": 3
   },
   "agent": {
     // When to notify: an agent is "waiting" for an answer, has "done" its
@@ -66,5 +69,16 @@
   // Nothing to install by hand on the same system: the window finds an
   // installed molf-server of its build there, or puts its own there over
   // ssh.
-  "hosts": []
+  "hosts": [],
+  // Folders the session list groups sessions under, each on one host:
+  //   { "name": "app", "host": "devbox", "path": "~/src/app",
+  //     "worktrees": ["~/src/app-fix", "~/src/app-*"], "color": "#ec4899",
+  //     "icon": "sparkles" }
+  // "icon" is a Lucide icon by its name on lucide.dev; without one, the
+  // name's first letter.
+  // "host" is a name from "hosts"; without it, this machine. A session goes
+  // under the project whose folder or worktree holds its working directory,
+  // the deepest one winning; a worktree ending in * takes every folder whose
+  // path starts with the rest. The other sessions are under "Other".
+  "projects": []
 }

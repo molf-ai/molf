@@ -48,6 +48,13 @@ struct FlofApp: App {
                     if ProcessInfo.processInfo.arguments.contains("flof-hosts") {
                         model.showComputers = true
                     }
+                    if ProcessInfo.processInfo.arguments.contains("flof-accounts") {
+                        // The accounts come with the host's state.
+                        for _ in 0..<100 where model.shownAccounts == nil {
+                            try? await Task.sleep(for: .milliseconds(100))
+                        }
+                        model.openAccounts()
+                    }
                 }
             #endif
         }

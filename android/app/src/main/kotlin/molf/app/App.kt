@@ -228,6 +228,7 @@ internal fun noticeWords(notice: Notice, daemonOn: String?): String {
             Notice.VOICE_TOO_LONG -> R.string.voice_too_long
             Notice.VOICE_REFUSED -> R.string.voice_refused
             Notice.VOICE_FAILED -> R.string.voice_failed
+            Notice.ACCOUNT_REFUSED -> R.string.notice_account_refused
         },
     )
 }

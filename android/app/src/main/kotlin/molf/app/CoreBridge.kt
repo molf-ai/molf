@@ -211,6 +211,9 @@ class CoreBridge(
         // The phone draws no chat yet; the core holds it ready (D292).
         override fun chatChanged(host: String, session: ULong) {}
 
+        // Nor the host's accounts: the core holds them ready (D341).
+        override fun accountsChanged(host: String) {}
+
         override fun settingsChanged(host: String) {
             val rows = core.extraKeys(host)
             // Voice on or off here may change who hears a dictation

@@ -1,12 +1,13 @@
 //! The Claude Code accounts as clients hold them, and the sessions that
 //! follow a change of account (D295).
 //!
-//! The choice is the host's: a window sends `SetAccount` and shows what
-//! comes back. Every Claude Code session of this host that is not on the
-//! new account moves to it — stopped at its prompt, its conversation copied
-//! where the account looks for it, and started again with `--resume` in the
-//! same terminal by a line typed at its shell. One in the middle of a turn
-//! moves when the turn ends: a turn is never cut short.
+//! The choice is the host's: a window or a paired phone (D340) sends
+//! `SetAccount` and shows what comes back. Every Claude Code session of
+//! this host that is not on the new account moves to it — stopped at its
+//! prompt, its conversation copied where the account looks for it, and
+//! started again with `--resume` in the same terminal by a line typed at its
+//! shell. One in the middle of a turn moves when the turn ends: a turn is
+//! never cut short.
 
 use std::{
     path::{Path, PathBuf},
@@ -61,10 +62,10 @@ impl Hub {
         &self.accounts
     }
 
-    /// Whether a window is there to show the accounts: what the usage is
-    /// asked for (`accounts::poll`).
-    pub fn has_windows(&self) -> bool {
-        self.registry.lock().unwrap().has_windows()
+    /// Whether a window or a paired phone is there to show the accounts:
+    /// what the usage is asked for (`accounts::poll`, D340).
+    pub fn has_viewers(&self) -> bool {
+        self.registry.lock().unwrap().has_viewers()
     }
 
     /// The accounts' usage, now.
@@ -74,7 +75,14 @@ impl Hub {
 
     /// Starts the thread that keeps the accounts current, and puts the
     /// choice where the shim reads it: the runtime directory may be new.
+    /// The usage is asked of the service, or of the stand-in
+    /// `MOLF_USAGE_URL` names on this machine.
     pub fn start_accounts(self: &Arc<Self>) {
+        self.start_accounts_asking(accounts::usage::chosen());
+    }
+
+    /// `start_accounts` with the usage asked at `url`: a test's listener.
+    pub(crate) fn start_accounts_asking(self: &Arc<Self>, url: String) {
         if let Some(home) = &self.accounts.home {
             let found = accounts::discover(home, 0);
             let chosen = self.accounts.choice.read();
@@ -87,13 +95,13 @@ impl Hub {
         let (hub, wake) = (Arc::downgrade(self), self.accounts.wake.clone());
         std::thread::Builder::new()
             .name("accounts".into())
-            .spawn(move || accounts::poll::run(hub, wake))
+            .spawn(move || accounts::poll::run(hub, wake, url))
             .expect("accounts thread");
     }
 
-    /// What the poller found: told to every window that holds something
-    /// else. `active` is the active account's directory and whether it is
-    /// the default.
+    /// What the poller found: told to every subscriber that holds
+    /// something else. `active` is the active account's directory and
+    /// whether it is the default.
     pub fn publish_accounts(&self, list: Vec<ClaudeAccount>, active: Option<(PathBuf, bool)>) {
         let registry = self.registry.lock().unwrap();
         let mut shown = self.accounts.shown.lock().unwrap();
@@ -181,7 +189,7 @@ impl Hub {
         }
     }
 
-    /// What the windows hold of one session's move; `None` takes it out.
+    /// What clients hold of one session's move; `None` takes it out.
     fn set_move(&self, session: SessionId, state: Option<MoveState>) {
         let registry = self.registry.lock().unwrap();
         let mut shown = self.accounts.shown.lock().unwrap();

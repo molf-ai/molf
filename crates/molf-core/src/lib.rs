@@ -28,11 +28,14 @@
 //! - [`provider`] — not an automaton: which host carries out a service
 //!   that may run anywhere (voice), and whether there is a choice to show;
 //! - [`projects`] — not an automaton: which project's folder holds a
-//!   session, and the list in its groups.
+//!   session, and the list in its groups;
+//! - [`accounts`] — not an automaton: what a host's Claude Code accounts
+//!   are called, how their limits stand, and which one to offer.
 //!
 //! No GPUI, UniFFI, threads, sockets or clock here: time comes in as
 //! events, and a try's number makes news of an older one stale by type.
 
+pub mod accounts;
 pub mod attention;
 pub mod chat;
 pub mod hosts;

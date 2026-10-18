@@ -1,6 +1,371 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "accountsActive" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In use"
+          }
+        }
+      }
+    },
+    "accountsChecking" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asking for the usage…"
+          }
+        }
+      }
+    },
+    "accountsExpired" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usage unknown until Claude Code runs on this account again"
+          }
+        }
+      }
+    },
+    "accountsFailedCopy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%(session)@ stays: its conversation could not be copied"
+          }
+        }
+      }
+    },
+    "accountsFailedDidNotStop" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%(session)@ stays: Claude Code did not stop"
+          }
+        }
+      }
+    },
+    "accountsFailedNoShell" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%(session)@ stays: Claude Code was not started from a shell"
+          }
+        }
+      }
+    },
+    "accountsFailedNoTranscript" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%(session)@ stays: its conversation file is missing"
+          }
+        }
+      }
+    },
+    "accountsFailedPrint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%(session)@ stays: it runs with -p"
+          }
+        }
+      }
+    },
+    "accountsFiveHour" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5 hours"
+          }
+        }
+      }
+    },
+    "accountsFiveHourShort" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5h"
+          }
+        }
+      }
+    },
+    "accountsHint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choosing an account moves every Claude Code session on this host: idle ones at once, busy ones when their turn ends."
+          }
+        }
+      }
+    },
+    "accountsModelWeek" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%(model)@ week"
+          }
+        }
+      }
+    },
+    "accountsMovesAfterTurn" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%(count)lld session moves when its turn ends"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%(count)lld sessions move when their turn ends"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "accountsMovesMoving" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Moving %(count)lld session…"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Moving %(count)lld sessions…"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "accountsNoCredentials" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usage unknown: no login token on this host"
+          }
+        }
+      }
+    },
+    "accountsPill" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code account: %(account)@"
+          }
+        }
+      }
+    },
+    "accountsRefused" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The usage service said no (%(status)lld)"
+          }
+        }
+      }
+    },
+    "accountsResetsDays" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "resets in %(days)lld d %(hours)lld h"
+          }
+        }
+      }
+    },
+    "accountsResetsHours" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "resets in %(hours)lld h %(minutes)lld min"
+          }
+        }
+      }
+    },
+    "accountsResetsMinutes" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "resets in %(minutes)lld min"
+          }
+        }
+      }
+    },
+    "accountsStale" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As of %(minutes)lld min ago"
+          }
+        }
+      }
+    },
+    "accountsSwitch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch"
+          }
+        }
+      }
+    },
+    "accountsSwitchMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moves every Claude Code session on %(host)@ to %(account)@; busy ones after their turn."
+          }
+        }
+      }
+    },
+    "accountsSwitchTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch to %(account)@?"
+          }
+        }
+      }
+    },
+    "accountsSwitchTo" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch to %(account)@ (%(percent)lld%% used)"
+          }
+        }
+      }
+    },
+    "accountsTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code on %(host)@"
+          }
+        }
+      }
+    },
+    "accountsUnreachable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The usage service did not answer"
+          }
+        }
+      }
+    },
+    "accountsUsageUnknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usage unknown"
+          }
+        }
+      }
+    },
+    "accountsUsed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%(percent)lld%% used"
+          }
+        }
+      }
+    },
+    "accountsWeek" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Week"
+          }
+        }
+      }
+    },
+    "accountsWeekShort" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wk"
+          }
+        }
+      }
+    },
     "activityComputer" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -788,6 +1153,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No longer paired · pair again"
+          }
+        }
+      }
+    },
+    "noticeAccountRefused" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Claude Code account was not switched."
           }
         }
       }

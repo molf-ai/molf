@@ -72,6 +72,9 @@ pub(crate) struct HostModel {
     /// The connection of the latest try that reached the daemon.
     client: Option<Arc<Client>>,
     extra_keys: Option<Vec<Vec<ExtraKey>>>,
+    /// The host's Claude Code accounts as its daemon last said (D340);
+    /// `None` before it has, or from a daemon that tells phones none.
+    accounts: Option<molf_proto::Accounts>,
     /// Voice input on at the host (V8): off until the daemon says.
     voice: bool,
     /// The daemon's home, what session folders are shown from.
@@ -136,6 +139,7 @@ impl HostLink {
             link: molf_core::link::phone::Link::new(policy()),
             client: None,
             extra_keys: None,
+            accounts: None,
             voice: false,
             home: None,
             name: None,
@@ -219,6 +223,10 @@ impl HostLink {
 
     pub fn extra_keys(&self) -> Option<Vec<Vec<ExtraKey>>> {
         self.model.lock().extra_keys.clone()
+    }
+
+    pub fn accounts(&self) -> Option<molf_proto::Accounts> {
+        self.model.lock().accounts.clone()
     }
 
     /// This host as the rule of who carries out a service sees it
@@ -718,6 +726,9 @@ impl Worker {
                     extra_keys: state.extra_keys.clone(),
                     accounts: None,
                 });
+                // Whole, unlike a change: a daemon from before D340 tells
+                // phones none, and what an earlier connection held goes.
+                self.take_accounts(state.accounts.clone());
                 self.inner.synced(&self.host, state);
                 Ok(())
             }
@@ -735,6 +746,9 @@ impl Worker {
             self.model.lock().name = Some(name);
             self.inner.listener.hosts_changed();
         }
+        if let Some(accounts) = change.accounts {
+            self.take_accounts(Some(accounts));
+        }
         if change.voice.is_none() && change.extra_keys.is_none() {
             return;
         }
@@ -748,6 +762,20 @@ impl Worker {
             }
         }
         self.inner.listener.settings_changed(self.host.clone());
+    }
+
+    /// The host's accounts as its daemon says them now (D340), told to
+    /// the interface when they differ from what it held.
+    fn take_accounts(&self, accounts: Option<molf_proto::Accounts>) {
+        let changed = {
+            let mut model = self.model.lock();
+            let changed = model.accounts != accounts;
+            model.accounts = accounts;
+            changed
+        };
+        if changed {
+            self.inner.listener.accounts_changed(self.host.clone());
+        }
     }
 
     /// Every screen the phone was looking at, again and whole: all of them

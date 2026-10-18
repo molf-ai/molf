@@ -118,6 +118,7 @@
     <string name="notice_rename_refused">The session could not be renamed.</string>
     <string name="notice_pin_refused">The pin could not be changed.</string>
     <string name="notice_spawn_failed">A new session could not be started.</string>
+    <string name="notice_account_refused">The Claude Code account was not switched.</string>
     <string name="notice_stale">The text moved before it was copied. Select it again.</string>
 
     <!-- Pair -->

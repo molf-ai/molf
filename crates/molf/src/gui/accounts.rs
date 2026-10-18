@@ -22,6 +22,7 @@ use gpui_kit::{
     AnyElement, App, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window,
     div, prelude::*, px,
 };
+use molf_core::accounts::{Level, label, level, rounded, stale_minutes, suggestion};
 use molf_layout::WindowId;
 use molf_proto::{Accounts, Call, ClaudeAccount, Limit, MoveFailure, MoveState, UsageProblem, WirePath};
 
@@ -32,14 +33,6 @@ use super::{
     table::{HostId, key},
 };
 use crate::t;
-
-/// From this much of a limit used on, the bar warns; from the next, it is
-/// all but gone — and another account is offered.
-const WARN: f32 = 70.0;
-const FULL: f32 = 90.0;
-
-/// An answer older than this is said to be from then.
-const STALE_SECS: u64 = 10 * 60;
 
 impl Shell {
     /// The host whose accounts this window shows: the one of the session
@@ -183,7 +176,7 @@ impl Render for AccountSwitcher {
             let dir = other.dir.clone();
             Button::new("accounts-suggest")
                 .debug_selector(|| "accounts-suggest".into())
-                .label(t!("accounts-switch-to", account = label(&other), percent = percent))
+                .label(t!("accounts-switch-to", account = label(other), percent = percent))
                 .small()
                 .warning()
                 .w_full()
@@ -358,10 +351,10 @@ fn compact_bars(account: &ClaudeAccount, theme: &Theme) -> Option<AnyElement> {
 }
 
 fn bar(percent: f32, theme: &Theme) -> impl IntoElement {
-    let colour = match percent {
-        p if p >= FULL => theme.danger,
-        p if p >= WARN => theme.warning,
-        _ => theme.primary,
+    let colour = match level(percent) {
+        Level::Full => theme.danger,
+        Level::Warn => theme.warning,
+        Level::Fine => theme.primary,
     };
     div()
         .w_full()
@@ -436,54 +429,8 @@ fn status(account: &ClaudeAccount, now: u64) -> Option<(String, bool)> {
     }
     match &usage.report {
         None => Some((t!("accounts-checking"), false)),
-        Some(report) if now.saturating_sub(report.at) >= STALE_SECS => {
-            let minutes: u64 = now.saturating_sub(report.at) / 60;
-            Some((t!("accounts-stale", minutes = minutes), false))
-        }
-        Some(_) => None,
+        Some(report) => stale_minutes(report, now).map(|minutes| (t!("accounts-stale", minutes = minutes), false)),
     }
-}
-
-/// What an account is called: its address, else its directory's name.
-fn label(account: &ClaudeAccount) -> String {
-    account.email.clone().unwrap_or_else(|| {
-        account.dir.as_path().file_name().map_or_else(|| account.dir.display(), |n| n.to_string_lossy().into_owned())
-    })
-}
-
-/// The most used of an account's limits, in percent; `None` without an
-/// answer.
-fn most_used(account: &ClaudeAccount) -> Option<f32> {
-    let report = account.usage.report.as_ref()?;
-    report
-        .five_hour
-        .iter()
-        .chain(report.seven_day.iter())
-        .chain(report.scoped.iter().map(|s| &s.limit))
-        .map(|l| l.percent)
-        .reduce(f32::max)
-}
-
-/// Another account to offer when the active one is all but used up: the
-/// least used of those known to have room, with how much of it is used.
-/// Offered, never taken: the person clicks.
-fn suggestion(accounts: &Accounts) -> Option<(ClaudeAccount, u64)> {
-    let active = accounts.list.iter().find(|a| a.dir == accounts.active)?;
-    if most_used(active)? < FULL {
-        return None;
-    }
-    accounts
-        .list
-        .iter()
-        .filter(|a| a.dir != accounts.active)
-        .filter_map(|a| Some((a, most_used(a)?)))
-        .filter(|(_, used)| *used < FULL)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(a, used)| (a.clone(), rounded(used)))
-}
-
-fn rounded(percent: f32) -> u64 {
-    percent.max(0.0).round() as u64
 }
 
 /// When a window starts over, from `now`, in the largest units that say
@@ -505,53 +452,7 @@ fn now() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use molf_proto::{Usage, UsageReport};
-
     use super::*;
-
-    fn account(dir: &str, five: Option<f32>, week: Option<f32>) -> ClaudeAccount {
-        let limit = |percent| Limit { percent, resets_at: None };
-        ClaudeAccount {
-            dir: WirePath::from(dir),
-            email: None,
-            default: dir.ends_with(".claude"),
-            usage: Usage {
-                report: (five.is_some() || week.is_some()).then(|| UsageReport {
-                    at: 0,
-                    five_hour: five.map(limit),
-                    seven_day: week.map(limit),
-                    scoped: Vec::new(),
-                }),
-                problem: None,
-            },
-        }
-    }
-
-    fn accounts(active: &str, list: Vec<ClaudeAccount>) -> Accounts {
-        Accounts { list, active: WirePath::from(active), moves: Vec::new() }
-    }
-
-    #[test]
-    fn another_account_is_offered_only_when_this_one_is_all_but_used() {
-        let list = vec![account("/h/.claude", Some(40.0), Some(95.0)), account("/h/.claude-b", Some(12.0), Some(30.4))];
-        let (other, used) = suggestion(&accounts("/h/.claude", list.clone())).unwrap();
-        assert_eq!((other.dir.0.to_str(), used), (Some("/h/.claude-b"), 30));
-        // Room left: nothing offered.
-        assert!(suggestion(&accounts("/h/.claude-b", list)).is_none());
-        // Every other one full or unknown: nothing offered either.
-        let list = vec![account("/h/.claude", Some(100.0), None), account("/h/.claude-b", None, Some(99.0))];
-        assert!(suggestion(&accounts("/h/.claude", list)).is_none());
-        let list = vec![account("/h/.claude", Some(100.0), None), account("/h/.claude-c", None, None)];
-        assert!(suggestion(&accounts("/h/.claude", list)).is_none());
-    }
-
-    #[test]
-    fn an_account_is_its_address_else_its_folder() {
-        let mut named = account("/h/.claude-secondary", None, None);
-        assert_eq!(label(&named), ".claude-secondary");
-        named.email = Some("me@example.com".into());
-        assert_eq!(label(&named), "me@example.com");
-    }
 
     #[test]
     fn a_reset_is_said_in_the_largest_units_that_fit() {

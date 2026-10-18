@@ -1,0 +1,324 @@
+//! A host's Claude Code accounts as the phone shows them (D295, D341):
+//! what its daemon last said, read into what the interface draws — names,
+//! the two limits and a model's week, how old or why missing, the account
+//! to offer, the sessions still moving. The rules are `molf_core::accounts`,
+//! the window's too; the words are the interface's.
+//!
+//! Read-only but for one choice: `set_account` asks the daemon, which
+//! writes it down, moves the sessions and tells every window and phone.
+
+use molf_core::accounts as rules;
+use molf_proto::{Accounts, ClaudeAccount, Limit, MoveFailure, MoveState, UsageProblem};
+
+/// What `Core::accounts` hands out.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct HostAccounts {
+    /// The default first, then by directory name.
+    pub list: Vec<AccountInfo>,
+    /// Another account with room, offered while the active one is all but
+    /// used up; `None` otherwise. Offered, never taken.
+    pub suggestion: Option<AccountSuggestion>,
+    pub moves: AccountMoves,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct AccountInfo {
+    /// The account's directory on the host: its id for `set_account`.
+    pub dir: String,
+    /// What it is called: its address, else its directory's name. Data,
+    /// not a label of ours.
+    pub label: String,
+    pub email: Option<String>,
+    /// `~/.claude`, what Claude Code uses with nothing chosen.
+    pub default: bool,
+    /// New and running Claude Code sessions on the host are on it.
+    pub active: bool,
+    /// The rolling five hours.
+    pub five_hour: Option<UsageLimit>,
+    /// The week, all models together.
+    pub week: Option<UsageLimit>,
+    /// A model's own week — Fable's, when the plan has one.
+    pub models: Vec<ModelLimit>,
+    pub usage: UsageState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct UsageLimit {
+    /// Used, in percent as the service says it: above 100 when it says so.
+    pub percent: f32,
+    /// The same, whole and never below zero, as a person reads it.
+    pub rounded: u32,
+    pub level: UsageLevel,
+    /// When it starts over, in seconds since the epoch.
+    pub resets_at: Option<u64>,
+}
+
+/// How a limit stands, for its colour (`molf_core::accounts::level`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum UsageLevel {
+    Fine,
+    /// 70 % or more used.
+    Warn,
+    /// 90 % or more used.
+    Full,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ModelLimit {
+    /// The model's name as the service writes it: data, not a label.
+    pub model: String,
+    pub limit: UsageLimit,
+}
+
+/// How much is known of an account's limits: a problem first, else how
+/// old the last answer is — as the window says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum UsageState {
+    /// The last answer is recent.
+    Fresh,
+    /// Nothing has come yet.
+    Checking,
+    /// The last answer is this old: the daemon has not asked since, or
+    /// the service has not answered.
+    Stale { minutes: u32 },
+    /// No login token on the host — never logged in there, or a macOS
+    /// host, which keeps it in the Keychain.
+    NoCredentials,
+    /// Unknown until Claude Code runs on the account again and renews it.
+    Expired,
+    /// The service said no, with this status.
+    Refused { status: u16 },
+    /// The service did not answer.
+    Unreachable,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct AccountSuggestion {
+    pub dir: String,
+    pub label: String,
+    /// How much of it is used, at its most used limit, whole.
+    pub percent: u32,
+}
+
+/// The Claude Code sessions of the host not on the active account yet.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AccountMoves {
+    /// Busy: each moves when its turn ends.
+    pub after_turn: u32,
+    /// Being stopped and started again on the account now.
+    pub moving: u32,
+    /// Stayed where they were, each with its name and why.
+    pub failed: Vec<MoveFailed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MoveFailed {
+    pub session: u64,
+    pub name: String,
+    pub why: MoveWhy,
+}
+
+/// Why a session stayed: `molf_proto::MoveFailure`, its details left to
+/// the daemon's log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MoveWhy {
+    /// Claude Code is the session's own program, or behind tmux or ssh:
+    /// there is no shell to start it again at.
+    NoShell,
+    /// Run with `-p`: nothing to resume.
+    NotInteractive,
+    /// Its conversation's file is not where Claude Code said.
+    NoTranscript,
+    /// Asked to stop, it was still there after the wait.
+    DidNotStop,
+    /// Its conversation could not be copied.
+    Copy,
+}
+
+impl HostAccounts {
+    /// `accounts` as the daemon said them; `now` in seconds since the
+    /// epoch, `name` a session's name by its id. `None` while there is no
+    /// account to show.
+    pub fn new(accounts: &Accounts, now: u64, name: impl Fn(u64) -> Option<String>) -> Option<Self> {
+        if accounts.list.is_empty() {
+            return None;
+        }
+        let list = accounts.list.iter().map(|account| AccountInfo::new(account, account.dir == accounts.active, now));
+        let suggestion = rules::suggestion(accounts).map(|(account, percent)| AccountSuggestion {
+            dir: account.dir.0.to_string_lossy().into_owned(),
+            label: rules::label(account),
+            percent: percent.min(u32::MAX as u64) as u32,
+        });
+        let count = |want: fn(&MoveState) -> bool| accounts.moves.iter().filter(|m| want(&m.state)).count() as u32;
+        let failed = accounts
+            .moves
+            .iter()
+            .filter_map(|m| match &m.state {
+                MoveState::Failed { why } => Some(MoveFailed {
+                    session: m.session.0,
+                    name: name(m.session.0).unwrap_or_default(),
+                    why: MoveWhy::from(why),
+                }),
+                _ => None,
+            })
+            .collect();
+        Some(Self {
+            list: list.collect(),
+            suggestion,
+            moves: AccountMoves {
+                after_turn: count(|s| matches!(s, MoveState::AfterTurn)),
+                moving: count(|s| matches!(s, MoveState::Moving)),
+                failed,
+            },
+        })
+    }
+}
+
+impl AccountInfo {
+    fn new(account: &ClaudeAccount, active: bool, now: u64) -> Self {
+        let report = account.usage.report.as_ref();
+        let usage = match &account.usage.problem {
+            Some(UsageProblem::NoCredentials) => UsageState::NoCredentials,
+            Some(UsageProblem::Expired) => UsageState::Expired,
+            Some(UsageProblem::Refused { status }) => UsageState::Refused { status: *status },
+            Some(UsageProblem::Unreachable { .. }) => UsageState::Unreachable,
+            None => match report {
+                None => UsageState::Checking,
+                Some(report) => match rules::stale_minutes(report, now) {
+                    Some(minutes) => UsageState::Stale { minutes: minutes.min(u32::MAX as u64) as u32 },
+                    None => UsageState::Fresh,
+                },
+            },
+        };
+        Self {
+            dir: account.dir.0.to_string_lossy().into_owned(),
+            label: rules::label(account),
+            email: account.email.clone(),
+            default: account.default,
+            active,
+            five_hour: report.and_then(|r| r.five_hour).map(UsageLimit::from),
+            week: report.and_then(|r| r.seven_day).map(UsageLimit::from),
+            models: report
+                .map(|r| r.scoped.as_slice())
+                .unwrap_or_default()
+                .iter()
+                .map(|scoped| ModelLimit { model: scoped.name.clone(), limit: scoped.limit.into() })
+                .collect(),
+            usage,
+        }
+    }
+}
+
+impl From<Limit> for UsageLimit {
+    fn from(limit: Limit) -> Self {
+        Self {
+            percent: limit.percent,
+            rounded: rules::rounded(limit.percent).min(u32::MAX as u64) as u32,
+            level: match rules::level(limit.percent) {
+                rules::Level::Fine => UsageLevel::Fine,
+                rules::Level::Warn => UsageLevel::Warn,
+                rules::Level::Full => UsageLevel::Full,
+            },
+            resets_at: limit.resets_at,
+        }
+    }
+}
+
+impl From<&MoveFailure> for MoveWhy {
+    fn from(why: &MoveFailure) -> Self {
+        match why {
+            MoveFailure::NoShell => MoveWhy::NoShell,
+            MoveFailure::NotInteractive => MoveWhy::NotInteractive,
+            MoveFailure::NoTranscript => MoveWhy::NoTranscript,
+            MoveFailure::DidNotStop => MoveWhy::DidNotStop,
+            MoveFailure::Copy { .. } => MoveWhy::Copy,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use molf_proto::{Move, ScopedLimit, SessionId, Usage, UsageReport, WirePath};
+
+    use super::*;
+
+    const NOW: u64 = 1_792_400_000;
+
+    fn limit(percent: f32) -> Limit {
+        Limit { percent, resets_at: Some(NOW + 3600) }
+    }
+
+    fn account(dir: &str, email: Option<&str>, report: Option<UsageReport>) -> ClaudeAccount {
+        ClaudeAccount {
+            dir: WirePath::from(dir),
+            email: email.map(str::to_string),
+            default: dir.ends_with(".claude"),
+            usage: Usage { report, problem: None },
+        }
+    }
+
+    fn report(at: u64, five: f32, week: f32) -> UsageReport {
+        UsageReport { at, five_hour: Some(limit(five)), seven_day: Some(limit(week)), scoped: Vec::new() }
+    }
+
+    #[test]
+    fn the_accounts_are_read_with_their_limits_levels_and_age() {
+        let mut fable = report(NOW - 60, 93.4, 41.0);
+        fable.scoped.push(ScopedLimit { name: "Fable".into(), limit: limit(72.0) });
+        let mut refused = account("/h/.claude-c", None, Some(report(NOW - 3600, 5.0, 5.0)));
+        refused.usage.problem = Some(UsageProblem::Refused { status: 429 });
+        let accounts = Accounts {
+            list: vec![
+                account("/h/.claude", Some("main@example.com"), Some(fable)),
+                account("/h/.claude-b", None, Some(report(NOW - 11 * 60, 12.0, 30.0))),
+                refused,
+                account("/h/.claude-d", None, None),
+            ],
+            active: WirePath::from("/h/.claude"),
+            moves: Vec::new(),
+        };
+        let shown = HostAccounts::new(&accounts, NOW, |_| None).unwrap();
+        let [main, second, third, fourth] = &shown.list[..] else { panic!("{shown:?}") };
+        assert_eq!((main.label.as_str(), main.active, main.default), ("main@example.com", true, true));
+        let five = main.five_hour.unwrap();
+        assert_eq!((five.rounded, five.level, five.resets_at), (93, UsageLevel::Full, Some(NOW + 3600)));
+        assert_eq!(main.week.map(|w| (w.rounded, w.level)), Some((41, UsageLevel::Fine)));
+        assert_eq!(main.models[0].model, "Fable");
+        assert_eq!(main.models[0].limit.level, UsageLevel::Warn);
+        assert_eq!(main.usage, UsageState::Fresh);
+        assert_eq!((second.label.as_str(), second.active), (".claude-b", false));
+        assert_eq!(second.usage, UsageState::Stale { minutes: 11 });
+        assert_eq!(third.usage, UsageState::Refused { status: 429 }, "a problem is said before the age");
+        assert_eq!(fourth.usage, UsageState::Checking);
+        // The active one is all but spent: the least used with room is
+        // offered.
+        assert_eq!(
+            shown.suggestion,
+            Some(AccountSuggestion { dir: "/h/.claude-c".into(), label: ".claude-c".into(), percent: 5 })
+        );
+    }
+
+    #[test]
+    fn the_moves_are_counted_and_the_failed_named() {
+        let accounts = Accounts {
+            list: vec![account("/h/.claude", None, None)],
+            active: WirePath::from("/h/.claude"),
+            moves: vec![
+                Move { session: SessionId(1), state: MoveState::AfterTurn },
+                Move { session: SessionId(2), state: MoveState::AfterTurn },
+                Move { session: SessionId(3), state: MoveState::Moving },
+                Move { session: SessionId(4), state: MoveState::Failed { why: MoveFailure::NoShell } },
+            ],
+        };
+        let shown = HostAccounts::new(&accounts, NOW, |id| (id == 4).then(|| "tmux".to_string())).unwrap();
+        assert_eq!(shown.moves.after_turn, 2);
+        assert_eq!(shown.moves.moving, 1);
+        assert_eq!(shown.moves.failed, [MoveFailed { session: 4, name: "tmux".into(), why: MoveWhy::NoShell }]);
+        assert_eq!(shown.suggestion, None, "nothing known of the active one: nothing offered");
+    }
+
+    #[test]
+    fn a_host_without_accounts_has_nothing_to_show() {
+        assert_eq!(HostAccounts::new(&Accounts::default(), NOW, |_| None), None);
+    }
+}

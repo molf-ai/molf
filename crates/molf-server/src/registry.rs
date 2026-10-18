@@ -209,10 +209,12 @@ impl Registry {
         self.clients.values().any(|client| !client.watcher)
     }
 
-    /// Whether a window — here or afar — holds the daemon's state: what
-    /// the accounts' usage is asked for (D295). Not the tray, not a phone.
-    pub fn has_windows(&self) -> bool {
-        self.clients.values().any(|client| client.subscribed && !client.watcher && !client.is_device())
+    /// Whether somebody shows the accounts to a person: a window, here or
+    /// afar, or a paired phone holds the daemon's state. What the accounts'
+    /// usage is asked for (D295, D340). Not the tray, nor a guest — which
+    /// never subscribes.
+    pub fn has_viewers(&self) -> bool {
+        self.clients.values().any(|client| client.subscribed && !client.watcher)
     }
 
     pub fn set_window_afar(&mut self, client: u64) {
@@ -232,12 +234,12 @@ impl Registry {
     }
 
     /// The snapshot and the switch to "send me what follows", as one step
-    /// (D259). `state` is everybody's: the extra keys stay with phones.
+    /// (D259). `state` is everybody's: the extra keys stay with phones. The
+    /// accounts go to phones too (D340): the person away from the desk
+    /// sees the limits and switches from there.
     pub fn subscribe(&mut self, client: u64, reply_id: u32, mut state: DaemonState) {
         let Some(slot) = self.clients.get_mut(&client) else { return };
-        if slot.is_device() {
-            state.accounts = None;
-        } else {
+        if !slot.is_device() {
             state.extra_keys = None;
         }
         slot.subscribed = true;
@@ -249,9 +251,7 @@ impl Registry {
     pub fn tell_changed(&self, change: &StateChange) {
         for client in self.clients.values().filter(|c| c.subscribed) {
             let mut change = change.clone();
-            if client.is_device() {
-                change.accounts = None;
-            } else {
+            if !client.is_device() {
                 change.extra_keys = None;
             }
             if !change.is_empty() {

@@ -87,6 +87,8 @@ pub fn run(
     // with, where `MOLF_CONPTY` is; after the log took stderr, so the
     // choice is in it.
     molf_session::choose_conpty();
+    // A stand-in for the usage service as well (D340).
+    accounts::usage::choose();
     settle();
     let listener = lifecycle::bind(&dirs, &lock)?;
     // After `bind`: the helper's first act is to connect.

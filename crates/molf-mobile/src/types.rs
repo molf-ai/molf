@@ -456,6 +456,9 @@ pub enum Notice {
     VoiceRefused,
     /// A dictation: it could not be sent, or no answer came.
     VoiceFailed,
+    /// The daemon did not switch the Claude Code account (D341): the
+    /// account is gone from the host, or the choice could not be written.
+    AccountRefused,
 }
 
 impl Notice {

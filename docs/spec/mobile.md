@@ -440,7 +440,7 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 **Что можно удалённому клиенту** — белый список: `ListSessions`,
 `Subscribe`, `Spawn`, `Attach`/`Detach`/`Resize`,
 `Input`, `Scroll`, `ReadSelection`, `Kill`, `Rename`, `SetPinned`,
-`MarkSeen`, `Submit` (D291), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
+`MarkSeen`, `Submit` (D291), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `SetAccount`/`RefreshUsage` (D340), `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
 `Pair` от окна — `refused` `pairing_closed`. `Pair` от спаренного телефона
 при открытом окне — обычное спаривание (D130): телефон забыл хост, а
 хост его помнит, и код — достаточное доказательство; секрет тратится,
@@ -547,8 +547,21 @@ text)`: строка текста целиком, Enter нажимает дем�
   только ошибка), вопрос о разрешении — карточка с полосой цвета
   ожидания. Стекло iOS 26 — у шапки и у поля сообщения (D337). Терминал —
   Tokyo Night ядра (D335).
-- Расхода аккаунтов Claude Code в шапке нет: демон отдаёт `accounts`
-  только окнам (D339).
+- **Аккаунт Claude Code хоста** (D340–D342) — в шапке под строкой
+  состояния: пилюля с именем активного аккаунта и двумя тонкими полосами
+  «5h» и «Wk» с процентами — акцент, янтарный от 70 %, красный от 90 %;
+  старый ответ — полосы бледнее, без цифр — «Usage unknown». Активный
+  израсходован на 90 % и больше, а у другого есть место — под пилюлей
+  янтарная «Switch to X (N% used)». Тап по пилюле — лист «Claude Code on
+  <хост>»: каждый аккаунт с 5 часами, неделей и неделей модели (Fable),
+  процентом, сбросом и полосой, «In use» у активного, что не так с
+  расходом или сколько ему минут, переезды сессий. Тап по другому
+  аккаунту или по предложению — вопрос «Switch to X?» («Moves every Claude
+  Code session on <host> to <account>; busy ones after their turn»), и
+  только «Switch» шлёт `SetAccount`. Открытый лист просит `RefreshUsage`.
+  Ядро: `accounts(host)` — снимок с правилами окна (`molf_core::accounts`),
+  `set_account`, `refresh_usage`, `Listener::accounts_changed`, отказ —
+  `Notice::AccountRefused`.
 - Не перенесено с ветки: загрузка картинок, прогресс OSC 9;4, `resume`,
   ссылки по долгому нажатию, тесты Swift (D320).
 
@@ -557,7 +570,8 @@ text)`: строка текста целиком, Enter нажимает дем�
 Нужны Xcode 27, xcodegen и цели Rust `aarch64-apple-ios(-sim)`; `zig`
 не нужен — в ядре телефона нет ghostty. Отладочная сборка берёт из
 аргументов запуска ссылку `molf://pair?…`, `flof://open?host=…&session=…`
-(`&mode=terminal`), `flof-hosts` (лист хостов) и `flof-quiet` (без
+(`&mode=terminal`), `flof-hosts` (лист хостов), `flof-accounts` (лист
+аккаунтов хоста) и `flof-quiet` (без
 уведомлений и Live Activity, чей системный вопрос сценарий не ответит):
 `simctl openurl` спрашивает человека, а нажимать в симуляторе сценарию
 нечем.
@@ -588,6 +602,18 @@ opolelink — нет: его сеть для телефонов выключен
 цветами, лист хостов, настройки; приложение уведено в фон открытием
 Settings — через ~11 с баннеры «Waiting for you: Bash · devbox» и
 «Finished · devbox». Allow/Deny и набор в чате по-прежнему не нажимались.
+
+Проверены аккаунты (2026-10-19, агентом, D340–D342): симулятор iPhone 18
+Pro (iOS 27.0) против локального `molf-server` во временном каталоге,
+`HOME` которого — два аккаунта с выдуманными токенами, а расход — с
+подменного сервиса на `127.0.0.1` (`MOLF_USAGE_URL`, S13): пилюля
+«work@example.com» с 93 % красным и 64 %, янтарное «Switch to
+personal@example.com (38% used)», лист с 5 часами, неделей и Fable week
+обоих аккаунтов и временем сброса. Переключение с телефона — тестом ядра
+(`the_phone_sees_the_hosts_accounts_and_switches_them`) и демона
+(`a_paired_phone_sees_the_hosts_accounts_and_chooses_one`); вопрос
+«Switch to…?» в симуляторе не нажимался — сценарию нечем. Ни настоящего
+сервиса расхода, ни телефона владельца.
 
 ## Стек
 
@@ -693,7 +719,8 @@ KVM; `rust-toolchain.toml` держит цели `aarch64-linux-android`
   отозванный, подменённый демон, отзыв рвёт соединение, билетов нет),
   слушатель (`lo:0` — на macOS `lo0:0`, `molf_server::LOOPBACK`; wildcard, появление и исчезновение адреса на
   подменном источнике, нечитаемый ключ, выключение на лету, демон без
-  окна), ряды клавиш в снимке и в `StateChanged` (окну — никогда), белый список, `Transcribe`, размер по
+  окна), ряды клавиш в снимке и в `StateChanged` (окну — никогда), аккаунты Claude Code телефону
+  и его `SetAccount` (D340), белый список, `Transcribe`, размер по
   последнему вводу, `~` в `Spawn` — `$HOME` демона, он же в `Hello`.
 - **Слой 2** — Roborazzi на JVM: `gradle -p android verifyRoborazziDebug`
   сравнивает каждый экран макета с эталоном в `android/app/screenshots`

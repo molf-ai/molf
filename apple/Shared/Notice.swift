@@ -28,6 +28,7 @@ enum Toast: Equatable {
             case .voiceTooLong: .noticeTooLong
             case .voiceRefused: .noticeSpeechRefused
             case .voiceFailed: .noticeSpeechFailed
+            case .accountRefused: .noticeAccountRefused
             }
         }
     }

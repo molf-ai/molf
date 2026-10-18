@@ -165,11 +165,16 @@ impl ChangesPanel {
         let panel = cx.weak_entity();
         shell::later(cx, move |shell, _| {
             shell.request(key.host, call, move |_, result, cx| {
-                let _ = panel.update(cx, |panel, cx| {
-                    if panel.key == Some(key) {
-                        then(panel, result, cx);
-                        cx.notify();
-                    }
+                // Deferred: the answer arrives while the shell is being
+                // updated, and `then` reads the shell (a host's name) — a
+                // second lease of it aborts the process.
+                cx.defer(move |cx| {
+                    let _ = panel.update(cx, |panel, cx| {
+                        if panel.key == Some(key) {
+                            then(panel, result, cx);
+                            cx.notify();
+                        }
+                    });
                 });
             });
         });

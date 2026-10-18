@@ -27,8 +27,8 @@ use crate::{
     session::{SessionId, SessionInfo, SessionMeta},
     settings::{DaemonSettingsState, InstalledAgent, NetStatus, SettingEdit},
     worktree::{
-        MadeWorktree, NewWorktree, RemoveWorktree, RemovedWorktree, RepoWorktrees, WorktreeBases, WorktreeFailure,
-        WorktreeState,
+        MadeWorktree, NewWorktree, RemoveWorktree, RemovedWorktree, RepoFacts, RepoWorktrees, WorktreeBases,
+        WorktreeFailure, WorktreeState,
     },
 };
 
@@ -465,6 +465,15 @@ pub enum Call {
     Worktrees {
         folders: Vec<WirePath>,
     },
+    /// What the host knows of the worktrees of the repository `folder` is
+    /// in (D351) — of those at `paths`, or of every one when it is empty:
+    /// the answer is `WorktreeFacts`. Git runs in each of them, so a
+    /// window asks when the person looks, not with every `Worktrees`.
+    WorktreeFacts {
+        folder: WirePath,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        paths: Vec<WirePath>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -665,6 +674,7 @@ pub enum CallResult {
     Worktrees {
         repos: Vec<RepoWorktrees>,
     },
+    WorktreeFacts(RepoFacts),
     /// A worktree call that did nothing, and why.
     WorktreeRefused(WorktreeFailure),
     Error(CallError),

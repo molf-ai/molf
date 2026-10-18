@@ -53,15 +53,16 @@
 {
   "$schema": "./schemas/settings.json",
   "appearance": { "mode": "dark", "light": "Default Light", "dark": "Tokyo Night", "language": "system", "zoom": 1 },
-  "window": { "opacity": 0.92, "blur": true },
+  "window": { "opacity": 1, "blur": false },
   "terminal": {
     "font_family": "Lilex", "font_size": 13, "palette": null, "cursor": "block",
     "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true,
     "copy_on_select": false, "clipboard_write": true, "primary_selection": true
   },
-  "sidebar": { "side": "left", "conversations": 3 },
+  "sidebar": { "side": "left", "conversations": 3, "stale_days": 14 },
   "ports": { "auto": false },
-  "agent": { "notify": "done", "sound": "system", "command": "claude" },
+  "agent": { "notify": "done", "sounds": { "done": "Glass", "waiting": "Ping" }, "volume": 0.6,
+             "command": "claude" },
   "microphone": { "device": null },
   "voice": { "host": null },
   "hosts": [],
@@ -94,8 +95,11 @@
 `confirm_close: false` закрывает вкладку с работающей программой без
 вопроса (D115); `copy_on_select` кладёт законченное выделение в буфер, как
 `Copy`; `clipboard_write: false` не даёт программам писать в буфер (OSC 52,
-[terminal.md](terminal.md) T5); `agent.sound: "none"` — уведомление без звука рабочего стола
-(подсказка `suppress-sound`); `agent.command` — строка, которой flof
+[terminal.md](terminal.md) T5); `agent.sounds` — звук закончившего ход
+агента (`done`) и ждущего ответа (`waiting`): `"none"`, `"system"`, звук
+системы по имени или путь к файлу, `agent.volume` — их громкость 0–1
+([sessions.md](sessions.md) S11, D380; прежний `agent.sound` читается как
+оба — D381); `agent.command` — строка, которой flof
 запускает агента для человека: новый агент, новый worktree, возобновление
 разговора (с `--resume <id>`), набранная в оболочку нового терминала на
 хосте; пустая — обычный терминал (D318; у владельца —
@@ -111,7 +115,11 @@ worktree репозитория проекта попадают под него 
 `icon` — имя иконки Lucide, без него — `folder-git-2` и цвет по имени);
 `sidebar.conversations` — сколько
 прошлых разговоров Claude Code показывать под проектом, 0 — ни одного
-(S13); `ports.auto` — пробрасывать порт сессии другого хоста сюда, как
+(S13); `sidebar.stale_days` — через сколько дней без коммитов и без
+признаков жизни несмёрженный worktree с запушенными коммитами считается
+старым для очистки; 0 — старыми бывают только смёрженные, а числа на
+шапке и вопросов хосту заранее нет ([sessions.md](sessions.md) S21,
+D352); `ports.auto` — пробрасывать порт сессии другого хоста сюда, как
 только она его слушает, а не по первому клику ([sessions.md](sessions.md)
 S20, D331); `hosts` — другие хосты окна, по имени для
 `ssh` ([remote.md](remote.md) RM4, D201); `name` в `daemon.json` — как
@@ -213,13 +221,13 @@ GPUI Kit. Строка — имя команды и её клавиша; неч�
 не пиксели. Отдельного масштаба у окна или панели нет.
 
 **C19. Прозрачность окна** (решено D287, D289). `window.opacity` —
-непрозрачность острова и фона терминала по умолчанию, 0.5–1, у flof 0.92;
+непрозрачность острова и фона терминала по умолчанию, 0.5–1, у flof 1 — сплошное окно (владелец 2026-10-19: «режим прозрачности юзлесс, убирай»; со страницы Appearance строки убраны, файл ключи ещё принимает);
 материал под сайдбаром и вокруг острова прозрачнее (0.55), ниже ~0.68
 остров не прозрачнее материала с тенью;
 `window.blur` — размывать ли то, что видно сквозь окно (macOS: системный
 `NSVisualEffectView`, радиус задаёт система). 1 — окно непрозрачно и не
 платит за прозрачность. Текст и цвета, заданные программой, всегда
-непрозрачны. Меняется на странице Appearance (шаг 5 %) и правкой файла,
+непрозрачны. Меняется на странице Appearance (шаг 1 %) и правкой файла,
 применяется сразу ко всем окнам, окну настроек тоже: там список разделов
 на материале, страница — остров. Тема по умолчанию — Tokyo Night в тёмном
 режиме; шрифт интерфейса на macOS — системный (SF Pro), 13/12/11.
@@ -257,6 +265,18 @@ host…». Страница самого хоста — вид одной стр
 сегменты, выпадающий список, степпер или поле. Точек «изменено» нет:
 значение, отличное от умолчания, отдельно не помечается — кроме клавиш
 (C15).
+
+Notifications (D380): «Notify me» — три варианта `agent.notify`; под «How» —
+строки «When a session finishes» и «When a session needs you», у каждой
+список (No sound, Notification default, звуки системы — читаются, когда
+список открывается, — Choose file…), ▶ — тот звук сейчас, с выбранной
+громкостью, и у файла — его имя в списке и × назад к умолчанию; строка
+звука, который при нынешнем `agent.notify` не прозвучит, так и говорит.
+Ниже — Volume, ползунок `agent.volume`, пишется, когда его отпустили, и
+«Send test notification» со звуком законченного хода. Choose file… на Mac —
+`NSOpenPanel`, показывающая только то, что играет `NSSound`; на Linux —
+панель GPUI без фильтра, и не звуковой файл не пишется, а говорится. Выбор
+звука убирает из файла прежний `agent.sound` (D381).
 
 **C14. Правка — это правка файла.** Значения окна — из хранилища
 `settings.json` и `keymap.json` в памяти окна; правка уходит в файл CST-ом

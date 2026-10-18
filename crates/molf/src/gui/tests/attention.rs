@@ -116,3 +116,31 @@ fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(marked(&daemon), 1, "{:?}", daemon.0.calls.borrow());
 }
+
+/// D380: a note plays its sound — a finished turn's, a question's — once
+/// per note, and notes within a second of one heard are not heard: agents
+/// that finish together are one sound. The session in front makes no note
+/// and so no sound.
+#[gpui_kit::test]
+fn a_note_plays_its_sound_and_notes_together_play_one(cx: &mut TestAppContext) {
+    use crate::gui::sound::Played;
+    use molf_proto::AgentState;
+    let daemon = Daemon::default();
+    start_focused(cx, &daemon);
+    let (_folder, glass, ping) = sound_folder(cx);
+
+    agent_changed(cx, &daemon, 1, AgentState::Done);
+    assert_eq!(played(cx), [Played::File(glass, 0.6)]);
+    agent_changed(cx, &daemon, 1, AgentState::Waiting);
+    assert_eq!(cx.shown_system_notifications().len(), 2, "the note shows");
+    assert_eq!(played(cx).len(), 1, "but is not heard within the second");
+
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    agent_changed(cx, &daemon, 1, AgentState::Working);
+    agent_changed(cx, &daemon, 1, AgentState::Waiting);
+    assert_eq!(played(cx).last(), Some(&Played::File(ping, 0.6)));
+
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    agent_changed(cx, &daemon, 2, AgentState::Done);
+    assert_eq!(played(cx).len(), 2, "the person is looking at it");
+}

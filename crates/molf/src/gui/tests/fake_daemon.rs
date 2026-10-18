@@ -71,6 +71,11 @@ pub(super) struct StandIn {
     pub(super) worktree_state: RefCell<Option<molf_proto::WorktreeState>>,
     /// What `Worktrees` answers (D332): each listing whose folder is asked.
     pub(super) worktrees: RefCell<Vec<molf_proto::RepoWorktrees>>,
+    /// What `WorktreeFacts` answers (D351), those asked for of it; `None`
+    /// is a folder in no repository. A worktree `RemoveWorktree` removes
+    /// goes from it, and from `worktrees`, unless `worktree_state` says
+    /// what to remove.
+    pub(super) worktree_facts: RefCell<Option<molf_proto::RepoFacts>>,
     /// The forwards asked of this host's `ssh` (D331): here, there, and
     /// whether it was a cancel; a thread's, so behind a lock.
     pub(super) forwards: std::sync::Arc<std::sync::Mutex<Vec<(u16, u16, bool)>>>,
@@ -243,7 +248,8 @@ impl StandIn {
             | Call::CreateWorktree(_)
             | Call::WorktreeState { .. }
             | Call::RemoveWorktree(_)
-            | Call::Worktrees { .. }) => self.worktree(call, &mut sessions),
+            | Call::Worktrees { .. }
+            | Call::WorktreeFacts { .. }) => self.worktree(call, &mut sessions),
             Call::NetStatus => (
                 CallResult::NetStatus(molf_proto::NetStatus {
                     listening: Vec::new(),
@@ -296,6 +302,42 @@ impl StandIn {
                 let repos =
                     self.worktrees.borrow().iter().filter(|repo| folders.contains(&repo.folder)).cloned().collect();
                 (CallResult::Worktrees { repos }, Vec::new())
+            }
+            Call::WorktreeFacts { folder, paths } => match self.worktree_facts.borrow().clone() {
+                Some(mut facts) => {
+                    facts.worktrees.retain(|w| paths.is_empty() || paths.contains(&w.path));
+                    (CallResult::WorktreeFacts(facts), Vec::new())
+                }
+                None => {
+                    let failure = molf_proto::WorktreeFailure::NotARepository { path: folder };
+                    (CallResult::WorktreeRefused(failure), Vec::new())
+                }
+            },
+            Call::RemoveWorktree(remove) if self.worktree_state.borrow().is_none() => {
+                let mut facts = self.worktree_facts.borrow_mut();
+                let Some(repo) = facts.as_mut() else { return (CallResult::Ok, Vec::new()) };
+                let Some(at) = repo.worktrees.iter().position(|w| w.path == remove.path) else {
+                    let failure = molf_proto::WorktreeFailure::NotARepository { path: remove.path };
+                    return (CallResult::WorktreeRefused(failure), Vec::new());
+                };
+                let gone = repo.worktrees.remove(at);
+                if gone.changes.unwrap_or(0) > 0 && !remove.discard {
+                    let changes = gone.changes.unwrap_or(0);
+                    repo.worktrees.insert(at, gone);
+                    return (CallResult::WorktreeRefused(molf_proto::WorktreeFailure::Dirty { changes }), Vec::new());
+                }
+                for listed in self.worktrees.borrow_mut().iter_mut() {
+                    listed.worktrees.retain(|w| w.path != remove.path);
+                }
+                let removed = molf_proto::RemovedWorktree {
+                    path: remove.path,
+                    repo: repo.repo.clone(),
+                    head: format!("head-of-{}", gone.branch.clone().unwrap_or_default()),
+                    branch: gone.branch,
+                    branch_deleted: gone.merged,
+                    stopped: Vec::new(),
+                };
+                (CallResult::WorktreeRemoved(removed), Vec::new())
             }
             Call::RemoveWorktree(remove) => {
                 let state = self.worktree_state.borrow().clone().expect("a worktree to remove");

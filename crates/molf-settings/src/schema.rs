@@ -126,7 +126,7 @@ mod tests {
         assert_eq!(schema["$defs"]["TerminalLook"]["properties"]["font_size"]["default"], 13);
         assert_eq!(schema["$defs"]["Sidebar"]["properties"]["side"]["default"], "left");
         assert_eq!(schema["$defs"]["Appearance"]["properties"]["dark"]["default"], "Tokyo Night");
-        assert_eq!(schema["$defs"]["WindowLook"]["properties"]["opacity"]["default"], 0.92);
+        assert_eq!(schema["$defs"]["WindowLook"]["properties"]["opacity"]["default"], 1);
         assert!(schema["properties"]["$schema"].is_object());
         assert!(schema.get("required").is_none(), "a user file may omit everything");
 

@@ -452,3 +452,64 @@ fn an_account_name_is_a_plain_word_and_never_a_backup() {
     let long = "a".repeat(NEW_ACCOUNT_NAME_MAX + 1);
     assert!(account_name_ok(&long) && !new_account_name_ok(&long), "found on disk, yes; made anew, no");
 }
+
+/// D351: what a host knows of a repository's worktrees — every fact
+/// optional, an unknown one left out — and the call that asks it, `paths`
+/// left out when it asks for every worktree.
+#[test]
+fn the_facts_of_worktrees_round_trip_and_say_only_what_is_known() {
+    let facts = RepoFacts {
+        repo: WirePath::from("/home/user/app"),
+        default: "origin/main".into(),
+        remotes: true,
+        worktrees: vec![
+            WorktreeFacts {
+                path: WirePath::from("/home/user/app"),
+                branch: Some("main".into()),
+                main: true,
+                committed: Some(1_760_000_000),
+                subject: Some("Start".into()),
+                merged: false,
+                upstream: Some(Upstream { name: "origin/main".into(), ahead: 0, behind: 2, gone: false }),
+                unpushed: Some(0),
+                changes: Some(1),
+                sessions: 1,
+                used: Some(1_760_000_100),
+                locked: false,
+                prunable: false,
+            },
+            WorktreeFacts {
+                path: WirePath::from("/home/user/app-old"),
+                branch: None,
+                main: false,
+                committed: None,
+                subject: None,
+                merged: false,
+                upstream: None,
+                unpushed: None,
+                changes: None,
+                sessions: 0,
+                used: None,
+                locked: false,
+                prunable: true,
+            },
+        ],
+    };
+    let message = ServerMessage::Reply(Reply { id: 9, result: CallResult::WorktreeFacts(facts.clone()) });
+    for back in round_trip(&message) {
+        let ServerMessage::Reply(Reply { result: CallResult::WorktreeFacts(back), .. }) = back else {
+            panic!("shape changed")
+        };
+        assert_eq!(back, facts);
+    }
+    assert_eq!(
+        serde_json::to_value(&facts.worktrees[1]).unwrap(),
+        json!({"path": "/home/user/app-old", "prunable": true}),
+        "nothing unknown is said"
+    );
+    let every = Call::WorktreeFacts { folder: WirePath::from("/home/user/app"), paths: Vec::new() };
+    assert_eq!(serde_json::to_value(&every).unwrap(), json!({"call": "worktree_facts", "folder": "/home/user/app"}));
+    let one = json!({"call": "worktree_facts", "folder": "/a", "paths": ["/a-x"]});
+    let Call::WorktreeFacts { paths, .. } = serde_json::from_value(one).unwrap() else { panic!("shape changed") };
+    assert_eq!(paths, [WirePath::from("/a-x")]);
+}

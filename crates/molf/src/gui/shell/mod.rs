@@ -15,6 +15,7 @@
 //! link — its events and the daemon's updates — is taken in and handed on.
 
 pub(crate) mod config;
+pub(crate) mod facts;
 pub(crate) mod layout;
 mod notices;
 pub(crate) mod projects;
@@ -45,6 +46,7 @@ use crate::{
         },
         notify::Desktop,
         settings::SettingsView,
+        sound::Sounds,
         table::{HostId, Key, LOCAL, SessionTable, key},
         terminal::TerminalView,
         voice,
@@ -95,6 +97,9 @@ pub(super) struct Wiring {
     pub(super) remote: RemoteBackend,
     pub(super) batch: Duration,
     pub(super) encoding: Encoding,
+    /// The system's sounds and player; a recorder in the tests, which must
+    /// not make a sound on the machine they run on.
+    pub(super) sounds: Sounds,
 }
 
 /// How this window process came to be (W12, A1).
@@ -139,6 +144,11 @@ pub struct Shell {
     /// The desktop's notification server; without it, GPUI's notifications
     /// stand in.
     pub(super) desktop: Option<Desktop>,
+    /// What a note sounds like, played here (D380).
+    pub(in crate::gui) sounds: Sounds,
+    /// What the tests' speaker was asked to play.
+    #[cfg(test)]
+    pub(in crate::gui) played: crate::gui::sound::Recorder,
     /// The settings window, while it is open (C13): one at a time.
     pub(super) settings_window: Option<(AnyWindowHandle, Entity<SettingsView>)>,
     pub(super) quitting: bool,
@@ -168,6 +178,8 @@ pub struct Shell {
     /// Every worktree of the projects' repositories, as each host last
     /// said (D332).
     pub(in crate::gui) worktrees: projects::Worktrees,
+    /// What the hosts said of those worktrees (D351).
+    pub(in crate::gui) facts: facts::Facts,
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -220,7 +232,8 @@ impl Shell {
         let launch = Launch { cwd: launch_cwd, start_dir };
         let remote: RemoteBackend =
             Box::new(|name, dirs, encoding| Box::new(driver::Remote::new(name.to_string(), dirs, encoding)));
-        let wiring = Wiring { here: backend, remote, batch: BATCH, encoding };
+        let sounds = Sounds::of_system(dirs.home.as_deref());
+        let wiring = Wiring { here: backend, remote, batch: BATCH, encoding, sounds };
         let shell = Self::new(dirs, settings, keymap, wiring, launch, cx);
         // Layer 2 of the tests watches no files: a watcher's thread would
         // wake the test scheduler from outside.
@@ -241,7 +254,7 @@ impl Shell {
         launch: Launch,
         cx: &mut App,
     ) -> Entity<Shell> {
-        let Wiring { here: backend, remote: remote_backend, batch, encoding } = wiring;
+        let Wiring { here: backend, remote: remote_backend, batch, encoding, sounds } = wiring;
         let shell = cx.new(|cx| {
             let machine = molf_client::machine::local(&dirs);
             let parts =
@@ -281,6 +294,9 @@ impl Shell {
                 launch,
                 voice: voice::Voice::default(),
                 desktop: None,
+                sounds,
+                #[cfg(test)]
+                played: crate::gui::sound::Recorder::default(),
                 settings_window: None,
                 quitting: false,
                 platform: molf_client::reach::platform_here(),
@@ -293,6 +309,7 @@ impl Shell {
                 forwards: Default::default(),
                 ports_free: std::rc::Rc::new(crate::gui::ports::free_here),
                 worktrees: Default::default(),
+                facts: Default::default(),
             }
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));
@@ -329,8 +346,21 @@ impl Shell {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
         let launch = Launch { cwd, start_dir };
-        let wiring = Wiring { here: backend, remote, batch: Duration::ZERO, encoding: Encoding::MessagePack };
-        Self::new(dirs, settings, keymap, wiring, launch, cx)
+        // No system sounds until a test names its own folders.
+        let library = crate::gui::sound::Library::new(Vec::new(), dirs.home.clone());
+        let recorder = crate::gui::sound::Recorder::default();
+        let sounds = Sounds::new(library, Box::new(recorder.clone()));
+        let wiring = Wiring { here: backend, remote, batch: Duration::ZERO, encoding: Encoding::MessagePack, sounds };
+        let shell = Self::new(dirs, settings, keymap, wiring, launch, cx);
+        shell.update(cx, |shell, _| shell.played = recorder);
+        shell
+    }
+
+    /// The tests' system sounds: the folders in `library`, still heard only
+    /// by the recorder.
+    #[cfg(test)]
+    pub(in crate::gui) fn sound_library_for_tests(&mut self, library: crate::gui::sound::Library) {
+        self.sounds = Sounds::new(library, Box::new(self.played.clone()));
     }
 
     pub fn dirs(&self) -> &Dirs {

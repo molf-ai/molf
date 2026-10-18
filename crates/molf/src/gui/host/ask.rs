@@ -1,6 +1,6 @@
 //! `ssh`'s questions, asked in the window (D213). `askpass` — this
 //! executable, run by `ssh` — connects to the window's socket with the
-//! question and waits; the window shows it as a sheet under its top bar and
+//! question and waits; the window shows it as a sheet under its top strips and
 //! writes the answer back. One question at a time, in the order they came.
 
 use std::{

@@ -159,14 +159,14 @@ fn first_start_with_a_partly_bad_file_applies_the_good_keys() {
     "cursor": "bar"
   },
   "sidebar": { "side": "up" },
-  "appearance": { "mode": "dark" }
+  "appearance": { "mode": "light" }
 }"#,
     )
     .unwrap();
     let store = Store::<GuiSettings>::open(&file, Platform::Linux);
 
     assert_eq!(store.settings().terminal.cursor, Cursor::Bar);
-    assert_eq!(store.settings().appearance.mode, Mode::Dark);
+    assert_eq!(store.settings().appearance.mode, Mode::Light);
     assert_eq!(store.settings().terminal.font_size.get(), 13.0, "the key's built-in default");
     assert_eq!(store.settings().sidebar.side, Side::Left);
 
@@ -188,7 +188,7 @@ fn first_start_with_a_partly_bad_file_applies_the_good_keys() {
 fn a_broken_live_file_keeps_the_last_valid_configuration() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("settings.json");
-    fs::write(&file, r#"{ "terminal": { "font_size": 17 }, "appearance": { "mode": "dark" } }"#).unwrap();
+    fs::write(&file, r#"{ "terminal": { "font_size": 17 }, "appearance": { "mode": "light" } }"#).unwrap();
     let mut store = Store::<GuiSettings>::open(&file, Platform::Linux);
     assert_eq!(store.settings().terminal.font_size.get(), 17.0);
 
@@ -196,16 +196,16 @@ fn a_broken_live_file_keeps_the_last_valid_configuration() {
     fs::write(&file, "{ \"terminal\": { \"font_size\": 17 },\n  \"appearance\": { \"mode\": \n").unwrap();
     assert!(store.reload());
     assert_eq!(store.settings().terminal.font_size.get(), 17.0, "not reset to 13");
-    assert_eq!(store.settings().appearance.mode, Mode::Dark, "not reset to system");
+    assert_eq!(store.settings().appearance.mode, Mode::Light, "not reset to the default");
     assert_eq!(store.snapshot().source_of("terminal.font_size"), Source::User);
     let problems = &store.snapshot().problems;
     assert_eq!(problems.len(), 1);
     assert!(matches!(problems[0].kind, ProblemKind::Syntax { .. }), "{problems:?}");
     assert!(problems[0].place.unwrap().line >= 2, "{problems:?}");
 
-    fs::write(&file, r#"{ "terminal": { "font_size": 17 }, "appearance": { "mode": "light" } }"#).unwrap();
+    fs::write(&file, r#"{ "terminal": { "font_size": 17 }, "appearance": { "mode": "system" } }"#).unwrap();
     assert!(store.reload());
-    assert_eq!(store.settings().appearance.mode, Mode::Light);
+    assert_eq!(store.settings().appearance.mode, Mode::System);
     assert!(store.snapshot().problems.is_empty());
 }
 
@@ -377,7 +377,7 @@ fn edits_keep_comments_and_keys_nobody_here_knows() {
     assert_eq!(store.settings().terminal.font_size.get(), 16.0);
 }
 
-/// D287: projects are read with what is optional left out, written back
+/// D290: projects are read with what is optional left out, written back
 /// whole through the same edit, and come back equal — the comments around
 /// them kept.
 #[test]

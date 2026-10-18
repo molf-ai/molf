@@ -1,4 +1,4 @@
-//! The agents' past conversations under some folders (S13, D287): what the
+//! The agents' past conversations under some folders (S13, D290): what the
 //! list offers to resume under a project. Claude Code keeps one transcript
 //! per conversation, `<config>/projects/<folder>/<id>.jsonl`, the folder
 //! spelled with every character but letters and digits as `-`; `<config>`

@@ -22,7 +22,7 @@ impl HexColor {
 }
 
 /// Written the way it is read, `#rrggbb`: a project's colour goes back into
-/// the file (D287).
+/// the file (D290).
 impl Serialize for HexColor {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&format!("#{:06x}", self.0))
@@ -94,6 +94,47 @@ impl JsonSchema for PositiveF32 {
     }
 }
 
+/// How opaque the window is, from half to whole: below a half the text of a
+/// terminal stands on whatever is behind the window more than on its own
+/// background.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(try_from = "f32")]
+pub struct Opacity(f32);
+
+impl Opacity {
+    pub const MIN: f32 = 0.5;
+
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl TryFrom<f32> for Opacity {
+    type Error = String;
+
+    fn try_from(value: f32) -> Result<Self, String> {
+        if (Self::MIN..=1.0).contains(&value) {
+            Ok(Opacity(value))
+        } else {
+            Err(format!("{value} is not between {} and 1", Self::MIN))
+        }
+    }
+}
+
+impl JsonSchema for Opacity {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "Opacity".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "number", "minimum": Self::MIN, "maximum": 1 })
+    }
+}
+
 /// A program to run: a name or a path, never empty. An empty string would
 /// otherwise be a third way of saying "the login shell" next to `null`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -156,6 +197,17 @@ mod tests {
         assert_eq!(size(json!(12.5)).unwrap(), 12.5);
         assert!(size(json!(0)).is_err());
         assert!(size(json!(-1)).is_err());
+    }
+
+    #[test]
+    fn an_opacity_is_between_a_half_and_one() {
+        let opacity = |value: serde_json::Value| Opacity::deserialize(value).map(Opacity::get);
+        assert_eq!(opacity(json!(0.82)).unwrap(), 0.82);
+        assert_eq!(opacity(json!(1)).unwrap(), 1.0);
+        assert_eq!(opacity(json!(0.5)).unwrap(), 0.5);
+        for bad in [json!(0.49), json!(1.01), json!(0), json!(-1)] {
+            assert!(opacity(bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -13,7 +13,8 @@ use molf_settings::gui::{Appearance, Mode};
 
 use crate::gui::scale;
 
-/// Every theme file from GPUI Kit, verbatim (see `themes/NOTICE`).
+/// Every theme file from GPUI Kit — verbatim but for Tokyo Night, which
+/// carries its palette's whole token set (see `themes/NOTICE`).
 const EMBEDDED: &[(&str, &str)] = &[
     ("adventure", include_str!("../../themes/adventure.json")),
     ("alduin", include_str!("../../themes/alduin.json")),
@@ -92,5 +93,10 @@ pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) 
         // file carries a font size, so nothing else would put it back.
         theme.font_size = px(scale::BASE_REM * zoom);
         theme.mono_font_size = px(scale::BASE_MONO * zoom);
+        // The shapes are ours on top of any theme as well (D287): the
+        // library rounds its inputs, buttons, menus and dialogs with these,
+        // and they are pixels, so the zoom is applied here.
+        theme.radius = px(crate::gui::look::HOVER_RADIUS * zoom);
+        theme.radius_lg = px(crate::gui::look::PANEL_RADIUS * zoom);
     });
 }

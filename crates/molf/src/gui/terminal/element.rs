@@ -102,6 +102,12 @@ pub struct Snapshot {
     /// What the screen's colours are painted as: this window's theme under
     /// the program's own defaults (T11).
     pub colours: Theme,
+    /// The colour the card under the terminal already shows: the theme's
+    /// background (D287). A default background of that colour is not
+    /// painted, so a translucent window shows through it; one a program set
+    /// (OSC 11) is painted at `opacity`.
+    pub card: u32,
+    pub opacity: f32,
     /// Absolute row of the first row drawn: selection, matches and the
     /// hovered link are held in absolute rows.
     pub offset: u64,
@@ -199,7 +205,9 @@ fn layout_row(row: &[Span], colours: &Theme, base: &Font) -> (Vec<Background>, V
         if width == 0 {
             continue;
         }
-        if let Some(bg) = span.bg.map(|bg| colours.rgb(bg)) {
+        // The default background stands under every row already: painted
+        // again it would be opaque on a translucent window (D287).
+        if let Some(bg) = span.bg.map(|bg| colours.rgb(bg)).filter(|bg| *bg != colours.bg) {
             // Neighbouring runs of one colour become one rectangle.
             match backgrounds.last_mut() {
                 Some(last) if last.color == bg && last.col + last.width == col => last.width += width,
@@ -559,7 +567,9 @@ impl Element for TerminalElement {
         };
         let fg = color(self.snapshot.colours.fg);
         window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
-            window.paint_quad(fill(bounds, color(self.snapshot.colours.bg)));
+            if self.snapshot.colours.bg != self.snapshot.card {
+                window.paint_quad(fill(bounds, color(self.snapshot.colours.bg).opacity(self.snapshot.opacity)));
+            }
             for (row, laid_out) in &layout.rows {
                 for background in &laid_out.backgrounds {
                     let origin = at(background.col, *row);
@@ -639,6 +649,22 @@ mod tests {
         let light = Theme { fg: 0x101010, ..theme };
         let (backgrounds, _) = layout_row(&row, &light, &base);
         assert_eq!(backgrounds[1].color, 0x101010, "inverse stands on this theme's text colour");
+    }
+
+    /// D287: the default background is the card's, under every row; a cell
+    /// of that colour, named or not, is not painted again, so it stays as
+    /// see-through as the window. Any other colour is painted.
+    #[test]
+    fn the_default_background_is_left_to_the_card() {
+        let base = gpui_kit::font("Lilex");
+        let row = [
+            Span { text: "a".into(), bg: Some(Colour::Background), ..Span::default() },
+            Span { text: "b".into(), bg: Some(Colour::Rgb(THEME.bg)), ..Span::default() },
+            Span { text: "c".into(), bg: Some(Colour::Ansi(0)), ..Span::default() },
+            Span { text: "d".into(), bg: None, ..Span::default() },
+        ];
+        let (backgrounds, _) = layout_row(&row, &THEME, &base);
+        assert_eq!(backgrounds, vec![Background { col: 2, width: 1, color: 0x30 }]);
     }
 
     #[test]

@@ -78,7 +78,8 @@ impl Shell {
 
     pub fn look(&self, cx: &App) -> TerminalLook {
         let settings = self.settings();
-        look::terminal_look(&settings.terminal, settings.appearance.zoom.get(), cx)
+        let surfaces = look::Surfaces::new(&settings.window);
+        look::terminal_look(&settings.terminal, settings.appearance.zoom.get(), surfaces, cx)
     }
 
     /// One watch of the directory, not of the inodes: an editor that saves

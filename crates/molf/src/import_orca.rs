@@ -1,4 +1,4 @@
-//! `molf --import-orca` (spec/sessions.md S12, D287): the repositories Orca
+//! `molf --import-orca` (spec/sessions.md S12, D290): the repositories Orca
 //! knows, as projects of `settings.json` — each on its host, with its
 //! worktrees, its colour and its icon. Run once by a person moving over;
 //! run again it adds only what is new.

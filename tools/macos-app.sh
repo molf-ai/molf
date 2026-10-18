@@ -2,8 +2,8 @@
 # Builds flof.app from the release binaries without Nix: the bundle
 # nix/macos-app.nix makes for molf (A10b) — Info.plist, the .icns, and both
 # `molf` and `molf-server` side by side in Contents/MacOS — under flof's name
-# and identifier, installed to /Applications, where the window looks for its
-# server (RM4, reach.rs).
+# and identifier (both in assets/macos/Info.plist), installed to
+# /Applications, where the window looks for its server (RM4, reach.rs).
 # Usage: tools/macos-app.sh [dest]   (default /Applications)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,12 +18,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 app="$work/flof.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-sed -e "s/@version@/$version/g" \
-  -e "s|<string>molf.app</string>|<string>flof.app</string>|" \
-  -e "/CFBundleName/s|<string>molf</string>|<string>flof</string>|" \
-  -e "/CFBundleDisplayName/s|<string>molf</string>|<string>flof</string>|" \
-  -e "/NSMicrophoneUsageDescription/s|<string>molf |<string>flof |" \
-  "$root/assets/macos/Info.plist" >"$app/Contents/Info.plist"
+sed -e "s/@version@/$version/g" "$root/assets/macos/Info.plist" >"$app/Contents/Info.plist"
 
 # The rounded square sits in an 824px box on the 1024px canvas, as in the
 # Nix build, or the icon stands a fifth larger than the rest of the Dock.

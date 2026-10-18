@@ -1,4 +1,4 @@
-//! The projects of `settings.json` against the window's hosts (S12, D287):
+//! The projects of `settings.json` against the window's hosts (S12, D290):
 //! which of them the list shows, the list in its groups, and the edits that
 //! add a project, a folder of one, or take one out. An edit writes the
 //! whole list back, as `hosts` is written; the entries go back as they

@@ -1,5 +1,5 @@
 //! Which project a session is filed under, and the list in its groups (S12,
-//! D287). Not an automaton: a function of the list, the projects and where
+//! D290). Not an automaton: a function of the list, the projects and where
 //! each session's terminal is. The projects are the client's settings; a
 //! project's folders are on one host, so only that host's projects can hold
 //! a session.

@@ -26,6 +26,7 @@ use molf_layout::WindowId;
 use molf_proto::{Accounts, Call, ClaudeAccount, Limit, MoveFailure, MoveState, UsageProblem, WirePath};
 
 use super::{
+    look,
     scale::rems_from_px,
     shell::{self, Shell},
     table::{HostId, key},
@@ -125,17 +126,21 @@ impl Render for AccountSwitcher {
             .accessibility_label(t!("accounts-button", account = name.as_str()))
             .ghost()
             .w_full()
+            // As tall as its two lines: the library's fixed height cut the
+            // bars off (flof).
+            .h_auto()
+            .py(rems_from_px(6.))
             .child(
                 v_flex()
                     .w_full()
-                    .gap(rems_from_px(3.))
-                    .py(rems_from_px(2.))
+                    .gap(rems_from_px(5.))
                     .child(
                         h_flex()
                             .w_full()
                             .gap_2()
                             .text_sm()
-                            .child(Icon::new(IconName::CircleUser).xsmall().text_color(theme.muted_foreground))
+                            .text_color(look::Chrome::of(theme).text)
+                            .child(Icon::new(IconName::CircleUser).xsmall().text_color(look::Chrome::of(theme).secondary))
                             .child(
                                 div()
                                     .flex_1()
@@ -224,6 +229,10 @@ fn menu(
             .debug_selector(move || selector.clone())
             .ghost()
             .w_full()
+            // As tall as the account's lines (flof): the library's fixed
+            // height stacked them on top of each other.
+            .h_auto()
+            .py(rems_from_px(4.))
             .toggled(active)
             .on_click(move |_, _, cx| {
                 close(cx);
@@ -329,7 +338,7 @@ fn compact_bars(account: &ClaudeAccount, theme: &Theme) -> Option<AnyElement> {
             .flex_1()
             .min_w_0()
             .gap(rems_from_px(2.))
-            .child(div().text_xs().text_left().text_color(theme.muted_foreground).child(SharedString::from(text)))
+            .child(div().text_xs().text_left().text_color(look::Chrome::of(theme).secondary).child(SharedString::from(text)))
             .child(bar(limit.percent, theme))
     };
     let five = report.five_hour.map(|l| half(t!("accounts-five-hour-short", percent = rounded(l.percent)), l));
@@ -348,9 +357,9 @@ fn bar(percent: f32, theme: &Theme) -> impl IntoElement {
     };
     div()
         .w_full()
-        .h(px(3.))
+        .h(px(4.))
         .rounded_full()
-        .bg(theme.border)
+        .bg(look::Chrome::of(theme).raised)
         .child(div().h_full().rounded_full().bg(colour).w(gpui_kit::relative(percent.clamp(0.0, 100.0) / 100.0)))
 }
 

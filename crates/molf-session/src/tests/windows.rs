@@ -1,20 +1,12 @@
-//! The pseudoconsole and a real program in every test, on Windows: what the
-//! program received, what the engine made of what it printed, how the
-//! session ends. `cmd.exe` stands in for the shell — it is on every Windows
-//! and starts in milliseconds.
+//! What the pseudoconsole does on Windows that a Unix terminal has no word
+//! for: a 32-bit exit code, the registry's environment, the job that ends a
+//! session, the foreground without process groups, the console host's own
+//! answers and keys. `cmd.exe` stands in for the shell where one is needed —
+//! it is on every Windows and starts in milliseconds.
 
 use super::*;
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
-const PATIENCE: Duration = Duration::from_secs(15);
-
-struct Probe {
-    session: Session,
-    events: mpsc::Receiver<Event>,
-    seen: Vec<Event>,
-}
-
+/// A session running a `cmd.exe` line.
 fn cmd(script: &str) -> Launch {
     let mut launch = Launch::shell(std::env::temp_dir());
     launch.program = "cmd.exe".to_string();
@@ -26,63 +18,6 @@ impl Probe {
     fn start(script: &str) -> Self {
         Self::spawn(cmd(script))
     }
-
-    fn spawn(launch: Launch) -> Self {
-        let (tx, events) = mpsc::channel();
-        let listener: Listener = Arc::new(move |_, event| {
-            let _ = tx.send(event);
-        });
-        let session = Session::spawn(PtyId(1), launch, listener).expect("spawn");
-        Self { session, events, seen: Vec::new() }
-    }
-
-    fn screen(&self) -> String {
-        self.session
-            .frame()
-            .rows
-            .iter()
-            .map(|row| row.iter().map(|span| span.text.as_str()).collect::<String>().trim_end().to_string())
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    fn wait_text(&mut self, needle: &str) -> String {
-        let deadline = Instant::now() + PATIENCE;
-        loop {
-            let screen = self.screen();
-            if screen.contains(needle) {
-                return screen;
-            }
-            assert!(Instant::now() < deadline, "{needle:?} never appeared on:\n{screen}");
-            self.pump(Duration::from_millis(20));
-        }
-    }
-
-    fn pump(&mut self, wait: Duration) {
-        if let Ok(event) = self.events.recv_timeout(wait) {
-            self.seen.push(event);
-        }
-        self.seen.extend(self.events.try_iter());
-    }
-
-    fn wait_exit(&mut self) -> Exit {
-        let deadline = Instant::now() + PATIENCE;
-        loop {
-            if let Some(Event::Exited(exit)) = self.seen.iter().find(|event| matches!(event, Event::Exited(_))) {
-                return *exit;
-            }
-            assert!(Instant::now() < deadline, "the session never ended; screen:\n{}", self.screen());
-            self.pump(Duration::from_millis(20));
-        }
-    }
-}
-
-#[test]
-fn output_reaches_the_screen_and_the_exit_code_comes_back_whole() {
-    let mut probe = Probe::start("echo hello from cmd& exit /b 3");
-    probe.wait_text("hello from cmd");
-    assert_eq!(probe.wait_exit(), Exit::Code(3));
-    assert!(!probe.session.is_alive());
 }
 
 /// All 32 bits: a code past 255 is what a crash looks like on Windows.
@@ -90,18 +25,6 @@ fn output_reaches_the_screen_and_the_exit_code_comes_back_whole() {
 fn a_large_exit_code_is_not_cut() {
     let mut probe = Probe::start("exit /b -1073741819");
     assert_eq!(probe.wait_exit(), Exit::Code(-1073741819));
-}
-
-#[test]
-fn a_program_that_is_not_there_is_an_error_not_an_exit() {
-    let mut launch = cmd("echo x");
-    launch.program = "molf-no-such-program".to_string();
-    let error = Session::spawn(PtyId(1), launch, Arc::new(|_, _| {})).err().expect("no program");
-    assert_eq!(error.kind(), io::ErrorKind::NotFound);
-
-    let mut launch = cmd("echo x");
-    launch.cwd = std::env::temp_dir().join("molf-no-such-folder");
-    assert!(Session::spawn(PtyId(1), launch, Arc::new(|_, _| {})).is_err(), "a folder that is not there");
 }
 
 #[test]
@@ -133,24 +56,6 @@ fn a_variable_set_in_the_registry_reaches_the_next_session() {
     assert!(seen.contains("[from the registry]"), "{seen}");
 }
 
-#[test]
-fn the_program_learns_the_size_and_a_resize() {
-    let mut launch = cmd("mode con");
-    launch.cols = 101;
-    launch.rows = 33;
-    let mut probe = Probe::spawn(launch);
-    let screen = probe.wait_text("Columns:");
-    assert!(screen.contains("101"), "{screen}");
-    probe.wait_exit();
-
-    let mut launch = cmd("ping -n 3 127.0.0.1 >nul & mode con");
-    launch.cols = 80;
-    let mut probe = Probe::spawn(launch);
-    probe.session.resize(120, 40);
-    let screen = probe.wait_text("Columns:");
-    assert!(screen.contains("120"), "{screen}");
-}
-
 /// Typed input reaches an interactive program.
 #[test]
 fn input_reaches_the_program() {
@@ -162,17 +67,6 @@ fn input_reaches_the_program() {
     probe.wait_text("typed into molf");
     probe.session.write(b"exit 7\r").unwrap();
     assert_eq!(probe.wait_exit(), Exit::Code(7));
-}
-
-/// What the program left attached to the console does not keep the session
-/// going after the program's end (DM10).
-#[test]
-fn what_the_program_left_behind_does_not_keep_the_session() {
-    let started = Instant::now();
-    let mut probe = Probe::start("start /b ping -n 30 127.0.0.1 >nul & echo left one behind");
-    probe.wait_text("left one behind");
-    probe.wait_exit();
-    assert!(started.elapsed() < Duration::from_secs(10), "the session waited for what was left behind");
 }
 
 /// A hang-up ends the program and what it runs.
@@ -309,7 +203,7 @@ fn what_git_bash_runs_is_the_foreground() {
         WaitForSingleObject,
     };
     let me = std::env::current_exe().unwrap();
-    let args = ["--ignored", "--exact", "tests_windows::git_bash_foreground_detached"].map(String::from);
+    let args = ["--ignored", "--exact", "tests::windows::git_bash_foreground_detached"].map(String::from);
     // The child has no console to say why it failed; it writes it here.
     let report = std::env::temp_dir().join(format!("molf-detached-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&report);

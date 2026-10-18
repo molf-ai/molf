@@ -784,3 +784,28 @@ fn a_failed_install_says_why_and_tries_again(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(bare.0.installs.get(), 2, "Try again copies it again");
 }
+
+/// D289: another host's round trip is measured by a call and its answer;
+/// this machine's is not, and the line at the island's foot says it for
+/// a terminal of that host.
+#[gpui_kit::test]
+fn another_hosts_round_trip_is_measured(cx: &mut TestAppContext) {
+    let (devbox, window) = with_devbox(cx);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let id = shell.model().windows()[0].id;
+            shell.spawn_at(devbox, PathBuf::from("/srv"), Place::Window(id), cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.ping_hosts(false, cx)));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        assert!(shell.rtt(devbox).is_some(), "measured");
+        assert!(shell.rtt(crate::gui::table::LOCAL).is_none(), "this machine is not asked");
+    });
+    assert!(has(cx, window, "foot-rtt"), "said under the terminal of that host");
+    let devbox = Others::get(cx, "devbox");
+    assert!(devbox.0.calls.borrow().iter().any(|call| matches!(call, Call::ConnectionStats)));
+}

@@ -17,7 +17,7 @@
   "window": {
     // 1 is opaque; down to 0.5 the desktop shows through the window and a
     // terminal's default background. Text and program colours stay opaque.
-    "opacity": 0.82,
+    "opacity": 0.92,
     // Blur what shows through, where the desktop can.
     "blur": true
   },

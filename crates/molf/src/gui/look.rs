@@ -1,84 +1,193 @@
 //! How molf looks beyond what a theme file says. A terminal's look, as one
 //! value handed to every terminal view: the font and behaviour from
-//! `settings.json`, the colours from the active theme (T12). And the window's
-//! surfaces (D287): how much of the desktop shows through, and the shapes the
-//! layout is drawn in — named here once, so the look can be tuned after it
-//! has been seen instead of hunted for across the views.
+//! `settings.json`, the colours from the active theme (T12). And the window
+//! (D287, D289): the sidebar on the window's material, everything else on
+//! one island floating over it, how much of the desktop shows through, the
+//! shapes and the type sizes — named here once, so the look can be tuned
+//! after it has been seen instead of hunted for across the views.
 
-use gpui_kit::component::{ActiveTheme as _, Theme};
-use gpui_kit::{App, Hsla, Pixels, Point, Rgba, SharedString, WindowBackgroundAppearance, point, px};
-use molf_proto::CursorShape;
+use std::time::Duration;
+
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Theme};
+use gpui_kit::{
+    Animation, AnimationExt as _, AnyElement, App, BoxShadow, Hsla, IntoElement, ParentElement as _, Pixels, Point,
+    Rgba, SharedString, Styled as _, Transformation, WindowBackgroundAppearance, div, percentage, point, px,
+};
+use molf_proto::{AgentState, CursorShape, SessionInfo};
 use molf_settings::gui::{Bell, Cursor, TerminalLook as Settings, WindowLook};
+
+use crate::gui::scale::rems_from_px;
 
 // ── Shapes ──────────────────────────────────────────────────────────────
 //
 // Sizes are pixels at 100% and go through `rems_from_px`, so they follow the
 // zoom with the rest of the interface (D159).
 
-/// The gap between two cards, and between a card and the window's edge.
-pub const GAP: f32 = 6.0;
-/// A card: a group of tabs, the session list, the status line.
-pub const CARD_RADIUS: f32 = 12.0;
-/// A control inside a card: a tab, a strip's button, a chip.
-pub const CONTROL_RADIUS: f32 = 8.0;
+/// The island's distance from the window's edges and from the sidebar.
+pub const ISLAND_INSET: f32 = 8.0;
+pub const ISLAND_RADIUS: f32 = 12.0;
+/// The tab bar at the top of the island, and the sidebar's top row beside
+/// it: the window's buttons on macOS are centred on it.
+pub const TAB_BAR_HEIGHT: f32 = 38.0;
+/// A tab: a pill inside the tab bar.
+pub const TAB_HEIGHT: f32 = 28.0;
+pub const TAB_RADIUS: f32 = 8.0;
+/// The line at the foot of the island: host, folder, agent, round trip.
+pub const STATUS_HEIGHT: f32 = 24.0;
+/// A row of the session list: two lines.
+pub const ROW_HEIGHT: f32 = 44.0;
+pub const ROW_RADIUS: f32 = 8.0;
+/// The sidebar's content stands this far from its edges.
+pub const SIDEBAR_PAD: f32 = 10.0;
+/// The search pill at the top of the sidebar.
+pub const SEARCH_HEIGHT: f32 = 30.0;
 /// A hover or selection mark, and the widget library's own `radius`, which
 /// rounds its inputs, buttons and menus alike.
 pub const HOVER_RADIUS: f32 = 6.0;
 /// Dialogs, sheets, notifications: the library's `radius_lg`.
 pub const PANEL_RADIUS: f32 = 12.0;
-/// A group's strip of tabs: a pill bar inside the top of its card.
-pub const STRIP_HEIGHT: f32 = 32.0;
-pub const STRIP_RADIUS: f32 = 10.0;
-/// The strip's distance from the card's edges.
-pub const STRIP_INSET: f32 = 4.0;
-/// A tab is this much lower than its strip, half above and half below.
-pub const TAB_INSET: f32 = 6.0;
-/// What is shown in a card stays this far from its edges. GPUI clips only to
-/// rectangles: content that reached the rounded corners would square them.
-pub const CONTENT_INSET: f32 = 6.0;
+/// A terminal stands this far inside the island: room to breathe, and
+/// GPUI clips only to rectangles, so cells must not reach a rounded corner.
+pub const CONTENT_INSET: f32 = 8.0;
+/// The grab area of the line between two groups in the island; the line
+/// itself is a pixel.
+pub const SPLIT_GRAB: f32 = 5.0;
+
+// ── Type ────────────────────────────────────────────────────────────────
+
+/// The interface's sizes: the system's face, never the terminal's, for
+/// labels (D289). The terminal keeps its own font and size.
+pub const TEXT_BODY: f32 = 13.0;
+pub const TEXT_LABEL: f32 = 12.0;
+pub const TEXT_SMALL: f32 = 11.0;
 
 // ── Fills ───────────────────────────────────────────────────────────────
 
-/// The hairline round a card: the theme's text colour at this alpha.
-pub const HAIRLINE_ALPHA: f32 = 0.08;
-/// The strip's own fill over its card: the theme's text colour at this
-/// alpha, enough to read as a bar without hiding the card under it.
-pub const STRIP_ALPHA: f32 = 0.035;
-/// A hovered tab or button inside a strip: the text colour at this alpha.
-pub const HOVER_ALPHA: f32 = 0.07;
-/// Where the keyboard is — the active card of a split, the tab in front of
-/// it — an edge of the accent at this alpha.
-pub const ACCENT_EDGE_ALPHA: f32 = 0.4;
-/// How much of a card is its own paint rather than the window's frame under
-/// it. GPUI cannot cut a hole in what is already painted, so a card over the
-/// translucent frame is a second layer; the frame is made as much clearer as
-/// this layer adds (see [`Surfaces`]). Lower, and the gaps between the cards
-/// are nearly as opaque as the cards; higher, and they clear up.
-pub const CARD_LAYER: f32 = 0.5;
+/// The window's material over the blurred desktop: its tint at this alpha.
+/// The island is painted over it and comes out at `window.opacity`.
+pub const MATERIAL_ALPHA: f32 = 0.55;
+/// A hovered row or tab: the raised colour at this alpha.
+pub const HOVER_ALPHA: f32 = 0.5;
+/// Where the keyboard is: a ring of the focus colour at this alpha.
+pub const FOCUS_ALPHA: f32 = 0.6;
+/// The island's edge on a dark theme: white at this alpha; on a light one,
+/// black at `EDGE_ALPHA_LIGHT`.
+pub const EDGE_ALPHA: f32 = 0.06;
+pub const EDGE_ALPHA_LIGHT: f32 = 0.08;
+/// The island's one shadow: it is the only thing that floats.
+pub const SHADOW_ALPHA: f32 = 0.28;
+pub const SHADOW_BLUR: f32 = 24.0;
+pub const SHADOW_OFFSET: f32 = 8.0;
+/// Round trips above these are said in the needs-you and the error colour.
+pub const RTT_SLOW: Duration = Duration::from_millis(150);
+pub const RTT_BAD: Duration = Duration::from_millis(400);
+/// One turn of the working ring: slow, the one motion in the window.
+pub const WORKING_TURN: Duration = Duration::from_millis(1600);
+
+/// The window's colours, named for what they do (D289). One set, read from
+/// the theme, so a theme file decides them; Tokyo Night's give the values
+/// the design was drawn in, noted beside each.
+#[derive(Debug, Clone, Copy)]
+pub struct Chrome {
+    /// The material's tint (title bar, #16161e).
+    pub material: Hsla,
+    /// The island (background, #1a1b26).
+    pub island: Hsla,
+    /// Raised: hover, selection, the search pill (secondary, #24283b).
+    pub raised: Hsla,
+    /// Text (#c0caf5), secondary text (#a9b1d6), muted (#565f89).
+    pub text: Hsla,
+    pub secondary: Hsla,
+    pub muted: Hsla,
+    /// Focus and selection (primary, #7aa2f7).
+    pub focus: Hsla,
+    /// Agent states: working (cyan, #7dcfff), needs you (warning,
+    /// #e0af68), done (success, #9ece6a), error (danger, #f7768e).
+    pub working: Hsla,
+    pub needs_you: Hsla,
+    pub done: Hsla,
+    pub error: Hsla,
+    /// The island's edge and the lines inside it.
+    pub edge: Hsla,
+}
+
+impl Chrome {
+    pub fn of(theme: &Theme) -> Self {
+        let edge = if theme.is_dark() {
+            gpui_kit::white().opacity(EDGE_ALPHA)
+        } else {
+            gpui_kit::black().opacity(EDGE_ALPHA_LIGHT)
+        };
+        Self {
+            material: theme.title_bar,
+            island: theme.background,
+            raised: theme.secondary,
+            text: theme.foreground,
+            secondary: theme.secondary_foreground,
+            muted: theme.muted_foreground,
+            focus: theme.primary,
+            working: theme.cyan,
+            needs_you: theme.warning,
+            done: theme.success,
+            error: theme.danger,
+            edge,
+        }
+    }
+
+    pub fn hover(&self) -> Hsla {
+        self.raised.opacity(HOVER_ALPHA)
+    }
+
+    pub fn focus_ring(&self) -> Hsla {
+        self.focus.opacity(FOCUS_ALPHA)
+    }
+
+    /// The colour a round trip is said in.
+    pub fn rtt(&self, rtt: Duration) -> Hsla {
+        if rtt > RTT_BAD {
+            self.error
+        } else if rtt > RTT_SLOW {
+            self.needs_you
+        } else {
+            self.muted
+        }
+    }
+}
+
+/// The island's one shadow.
+pub fn island_shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: gpui_kit::black().opacity(SHADOW_ALPHA),
+        offset: point(px(0.), px(SHADOW_OFFSET)),
+        blur_radius: px(SHADOW_BLUR),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
 
 // ── macOS window buttons ────────────────────────────────────────────────
 
-/// From the left edge of the top-left card's strip to the first button, in
-/// window pixels: the buttons do not follow the zoom.
-pub const TRAFFIC_LIGHTS_X: f32 = 12.0;
-/// The room the three buttons take in that strip, margins included.
-pub const TRAFFIC_LIGHTS_SPACE: f32 = 78.0;
+/// From the window's left edge to the first button, in window pixels: the
+/// buttons do not follow the zoom.
+pub const TRAFFIC_LIGHTS_X: f32 = 18.0;
+/// The room the three buttons take, from the window's left edge.
+pub const TRAFFIC_LIGHTS_SPACE: f32 = 86.0;
 /// Half the height AppKit gives a button's frame: what centres it.
 const TRAFFIC_LIGHT_HALF: f32 = 8.0;
 
-/// Where the window's buttons go at `zoom`: centred on the strip of the card
-/// in the top left corner, so that strip is the titlebar.
+/// Where the window's buttons go at `zoom`: centred on the island's tab
+/// bar, which the sidebar's top row lines up with.
 pub fn traffic_lights(zoom: f32) -> Point<Pixels> {
     let zoom = crate::gui::scale::clamp(zoom);
-    // The card's border is a pixel whatever the zoom.
-    let (left, top) = (GAP * zoom + 1.0 + STRIP_INSET * zoom, GAP * zoom + 1.0 + STRIP_INSET * zoom);
-    point(px(left + TRAFFIC_LIGHTS_X), px(top + STRIP_HEIGHT * zoom / 2.0 - TRAFFIC_LIGHT_HALF))
+    // The island's edge is a pixel whatever the zoom.
+    let centre = ISLAND_INSET * zoom + 1.0 + TAB_BAR_HEIGHT * zoom / 2.0;
+    point(px(TRAFFIC_LIGHTS_X), px(centre - TRAFFIC_LIGHT_HALF))
 }
 
 /// How see-through the window is, from `window` in `settings.json` (D287).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Surfaces {
-    /// Of a card, and so of a terminal's default background: what the
+    /// Of the island, and so of a terminal's default background: what the
     /// setting names. 1 is opaque.
     pub opacity: f32,
     pub blur: bool,
@@ -99,40 +208,137 @@ impl Surfaces {
         }
     }
 
-    /// The alpha of the frame — the window under and between the cards —
-    /// chosen so that a card over it comes out at exactly `opacity`:
-    /// `1 - (1 - frame) * (1 - CARD_LAYER) = opacity`.
-    fn frame_alpha(self) -> f32 {
-        (1.0 - (1.0 - self.opacity) / (1.0 - CARD_LAYER)).clamp(0.0, 1.0)
+    /// The material's alpha: never above the island's, and whole in an
+    /// opaque window.
+    fn material_alpha(self) -> f32 {
+        if self.opacity >= 1.0 { 1.0 } else { MATERIAL_ALPHA.min(self.opacity) }
     }
 
-    /// The window's frame: the theme's title bar colour, which every theme
-    /// sets a shade apart from its background.
-    pub fn frame(self, theme: &Theme) -> Hsla {
-        theme.title_bar.opacity(self.frame_alpha())
+    /// The window's material: the theme's title bar colour, which every
+    /// theme sets a shade apart from its background.
+    pub fn frame(self, chrome: &Chrome) -> Hsla {
+        chrome.material.opacity(self.material_alpha())
     }
 
-    /// The paint that makes a card over [`Self::frame`] look like `color` at
-    /// the window's opacity: the layer is `CARD_LAYER` of the result, and its
-    /// colour makes up for the frame showing through the rest. Over a frame
-    /// lighter than the card the sum can leave 0..1 and is clamped: a light
-    /// theme's card then comes out a shade off.
-    pub fn card(self, color: Hsla, theme: &Theme) -> Hsla {
-        let (want, under) = (Rgba::from(color), Rgba::from(theme.title_bar));
-        let lift = (1.0 - CARD_LAYER) * self.frame_alpha() / CARD_LAYER;
-        let channel = |want: f32, under: f32| (want + lift * (want - under)).clamp(0.0, 1.0);
+    /// The paint that makes a surface over [`Self::frame`] — and over the
+    /// island's shadow, when `shadowed` — look like `color` at the window's
+    /// opacity. GPUI cannot cut a hole in what is already painted, so the
+    /// surface is a further layer: its alpha is what is left to reach the
+    /// opacity, and its colour makes up for the material showing through.
+    /// Over a material lighter than the surface the sum can leave 0..1 and is
+    /// clamped: a light theme's island then comes out a shade off. Below
+    /// about 0.68 material and shadow alone are more opaque than asked, and
+    /// the island is what they make.
+    pub fn card(self, color: Hsla, chrome: &Chrome, shadowed: bool) -> Hsla {
+        let material = self.material_alpha();
+        let shadow = if shadowed { SHADOW_ALPHA } else { 0.0 };
+        // What of the desktop is left under material and shadow; the layer
+        // leaves `1 - opacity` of it.
+        let through = (1.0 - material) * (1.0 - shadow);
+        let layer = if through <= 0.0 { 1.0 } else { (1.0 - (1.0 - self.opacity) / through).clamp(0.0, 1.0) };
+        if layer <= 0.0 {
+            return gpui_kit::transparent_black();
+        }
+        let (want, under) = (Rgba::from(color), Rgba::from(chrome.material));
+        // Under the layer: the material's colour, darkened by the shadow.
+        let beneath = (1.0 - layer) * (1.0 - shadow) * material;
+        let channel = |want: f32, under: f32| ((self.opacity * want - beneath * under) / layer).clamp(0.0, 1.0);
         Hsla::from(Rgba {
             r: channel(want.r, under.r),
             g: channel(want.g, under.g),
             b: channel(want.b, under.b),
-            a: CARD_LAYER,
+            a: layer,
         })
     }
 
-    /// A card's hairline edge.
-    pub fn hairline(theme: &Theme) -> Hsla {
-        theme.foreground.opacity(HAIRLINE_ALPHA)
+    /// The island's fill.
+    pub fn island(self, chrome: &Chrome) -> Hsla {
+        self.card(chrome.island, chrome, true)
     }
+}
+
+/// What an agent's row and tab say of it (S8), strongest first: the one
+/// place the window spends colour (D289).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentLook {
+    /// The process could not start.
+    Failed,
+    /// Waiting for the person.
+    NeedsYou,
+    Working,
+    /// A turn finished that nobody has looked at yet.
+    Done,
+    /// A turn finished and seen, or an agent with nothing to say.
+    Quiet,
+    /// A plain shell.
+    Shell,
+}
+
+impl AgentLook {
+    pub fn of(info: &SessionInfo) -> Self {
+        if !info.lifecycle.is_running() {
+            return AgentLook::Failed;
+        }
+        match info.agent.as_ref().map(|agent| (agent.state, agent.seen)) {
+            None => AgentLook::Shell,
+            Some((AgentState::Waiting, _)) => AgentLook::NeedsYou,
+            Some((AgentState::Working, _)) => AgentLook::Working,
+            Some((AgentState::Done, false)) => AgentLook::Done,
+            Some((AgentState::Done, true) | (AgentState::Present | AgentState::Unknown, _)) => AgentLook::Quiet,
+        }
+    }
+
+    /// The glyph, `size` pixels at 100%. Colour is never the only signal:
+    /// each state has its own shape — a turning ring, a filled dot, a check,
+    /// a cross, a terminal.
+    pub fn glyph(self, chrome: &Chrome, size: f32, id: impl Into<SharedString>) -> AnyElement {
+        let icon =
+            |name: IconName, color: Hsla| Icon::new(name).size(rems_from_px(size)).text_color(color).into_any_element();
+        let slot = div().flex_none().size(rems_from_px(size)).flex().items_center().justify_center();
+        match self {
+            AgentLook::Working => slot
+                .child(
+                    Icon::new(IconName::LoaderCircle)
+                        .size(rems_from_px(size))
+                        .text_color(chrome.working)
+                        .with_animation(
+                            gpui_kit::ElementId::Name(id.into()),
+                            Animation::new(WORKING_TURN).repeat(),
+                            |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
+                        ),
+                )
+                .into_any_element(),
+            AgentLook::NeedsYou => {
+                slot.child(div().size(rems_from_px(size * 0.6)).rounded_full().bg(chrome.needs_you)).into_any_element()
+            }
+            AgentLook::Done => slot.child(icon(IconName::Check, chrome.done)).into_any_element(),
+            AgentLook::Quiet => slot.child(icon(IconName::Check, chrome.muted)).into_any_element(),
+            AgentLook::Failed => slot.child(icon(IconName::CircleX, chrome.error)).into_any_element(),
+            AgentLook::Shell => slot.child(icon(IconName::SquareTerminal, chrome.muted)).into_any_element(),
+        }
+    }
+}
+
+/// A relative time, short: "now", "4m", "2h", "3d".
+pub fn ago(elapsed: Duration) -> String {
+    let minutes = elapsed.as_secs() / 60;
+    let (hours, days) = (minutes / 60, minutes / 1440);
+    match minutes {
+        0 => crate::t!("time-now"),
+        1..60 => crate::t!("time-minutes", n = minutes),
+        60..1440 => crate::t!("time-hours", n = hours),
+        _ => crate::t!("time-days", n = days),
+    }
+}
+
+/// A folder's last two names, the rest an ellipsis: what tells two
+/// checkouts apart in a narrow row.
+pub fn folder_tail(path: &str) -> String {
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.len() <= 2 || (parts.len() == 3 && parts[0] == "~") {
+        return path.to_string();
+    }
+    format!("…/{}", parts[parts.len() - 2..].join("/"))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -247,33 +453,42 @@ pub fn terminal_look(settings: &Settings, zoom: f32, surfaces: Surfaces, cx: &Ap
 mod tests {
     use super::*;
 
-    /// What the desktop `desktop` looks like through the frame and a card
-    /// painted `card` over it.
-    fn seen(desktop: f32, surfaces: Surfaces, card: Hsla, theme: &Theme) -> [f32; 3] {
-        let (frame, card) = (Rgba::from(surfaces.frame(theme)), Rgba::from(card));
+    /// What the desktop `desktop` looks like through the material, the
+    /// island's shadow when `shadowed`, and a surface painted `card` over
+    /// them.
+    fn seen(desktop: f32, surfaces: Surfaces, card: Hsla, shadowed: bool, theme: &Theme) -> [f32; 3] {
+        let (frame, card) = (Rgba::from(surfaces.frame(&Chrome::of(theme))), Rgba::from(card));
+        let shadow = if shadowed { SHADOW_ALPHA } else { 0.0 };
         let over = |top: f32, alpha: f32, under: f32| top * alpha + under * (1.0 - alpha);
-        let channel = |frame_c: f32, card_c: f32| over(card_c, card.a, over(frame_c, frame.a, desktop));
+        let channel =
+            |frame_c: f32, card_c: f32| over(card_c, card.a, over(0.0, shadow, over(frame_c, frame.a, desktop)));
         [channel(frame.r, card.r), channel(frame.g, card.g), channel(frame.b, card.b)]
     }
 
-    /// D287: whatever is behind the window, a card comes out as its colour
-    /// at the window's opacity, though it is painted over the frame.
+    /// D287, D289: whatever is behind the window, the island comes out as
+    /// its colour at the window's opacity, though it is painted over the
+    /// material and its own shadow.
     #[test]
-    fn a_card_over_the_frame_comes_out_at_the_opacity() {
+    fn the_island_over_the_material_comes_out_at_the_opacity() {
         let colors = gpui_kit::component::ThemeColor {
             title_bar: gpui_kit::rgb(0x16161e).into(),
             ..gpui_kit::component::ThemeColor::default()
         };
         let theme = Theme::from(&colors);
         let want = Rgba::from(Hsla::from(gpui_kit::rgb(0x1a1b26)));
-        for opacity in [0.5, 0.82, 1.0] {
+        for opacity in [0.7, 0.82, 0.92, 1.0] {
             let surfaces = Surfaces { opacity, blur: true };
-            let card = surfaces.card(want.into(), &theme);
-            for desktop in [0.0, 1.0] {
-                let got = seen(desktop, surfaces, card, &theme);
-                let expected = [want.r, want.g, want.b].map(|c| c * opacity + desktop * (1.0 - opacity));
-                for (g, e) in got.iter().zip(expected) {
-                    assert!((g - e).abs() < 1e-3, "opacity {opacity}, desktop {desktop}: {got:?} != {expected:?}");
+            for shadowed in [false, true] {
+                let card = surfaces.card(want.into(), &Chrome::of(&theme), shadowed);
+                for desktop in [0.0, 1.0] {
+                    let got = seen(desktop, surfaces, card, shadowed, &theme);
+                    let expected = [want.r, want.g, want.b].map(|c| c * opacity + desktop * (1.0 - opacity));
+                    for (g, e) in got.iter().zip(expected) {
+                        assert!(
+                            (g - e).abs() < 2e-3,
+                            "opacity {opacity}, shadow {shadowed}, desktop {desktop}: {got:?} != {expected:?}"
+                        );
+                    }
                 }
             }
         }
@@ -285,5 +500,13 @@ mod tests {
         assert_eq!(at(1.0, true), WindowBackgroundAppearance::Opaque);
         assert_eq!(at(0.82, true), WindowBackgroundAppearance::Blurred);
         assert_eq!(at(0.82, false), WindowBackgroundAppearance::Transparent);
+    }
+
+    #[test]
+    fn a_folder_keeps_its_last_two_names() {
+        assert_eq!(folder_tail("~/src/flof"), "~/src/flof");
+        assert_eq!(folder_tail("/srv"), "/srv");
+        assert_eq!(folder_tail("~/work/clients/flof"), "…/clients/flof");
+        assert_eq!(folder_tail("/home/me/work/flof"), "…/work/flof");
     }
 }

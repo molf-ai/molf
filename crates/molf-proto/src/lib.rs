@@ -39,6 +39,7 @@
 //! field names on the wire.
 
 pub mod error;
+pub mod git;
 pub mod input;
 pub mod messages;
 pub mod net;
@@ -50,6 +51,7 @@ pub mod settings;
 pub mod wire;
 
 pub use error::*;
+pub use git::*;
 pub use input::*;
 pub use messages::*;
 pub use net::*;

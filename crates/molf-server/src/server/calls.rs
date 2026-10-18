@@ -114,6 +114,16 @@ impl Connection {
 
             // Speech: `voice`.
             Call::Transcribe { audio } => return self.transcribe(id, audio),
+
+            // A session's repository (D300): `git`.
+            call @ (Call::GitStatus { .. }
+            | Call::GitWatch { .. }
+            | Call::GitDiff { .. }
+            | Call::GitCommit { .. }
+            | Call::GitPush { .. }
+            | Call::GitPrDraft { .. }
+            | Call::GitPr { .. }
+            | Call::GitSuggest { .. }) => return self.git(id, call),
         })
     }
 

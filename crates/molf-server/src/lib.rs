@@ -18,6 +18,7 @@ mod compress;
 mod convert;
 mod cwd;
 mod entry;
+mod git;
 mod hub;
 mod launch;
 mod lifecycle;

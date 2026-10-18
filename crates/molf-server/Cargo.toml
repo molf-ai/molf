@@ -43,7 +43,8 @@ ureq = "3"
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
 # The lines of Claude Code's transcripts: for the conversations a project
-# offers to resume, and for the chat (D292); the questions its hooks bring.
+# offers to resume, for the chat (D292) and the questions its hooks bring,
+# and for what `ctl` prints for scripts (D305).
 serde_json.workspace = true
 tungstenite.workspace = true
 tracing.workspace = true
@@ -79,7 +80,6 @@ libc.workspace = true
 # `tests/net.rs` plays the phone, over TLS; the tracker's tests build their
 # screens with the replica's helpers.
 molf-client = { workspace = true, features = ["tls", "testing"] }
-serde_json.workspace = true
 tempfile = "3"
 # What Codex itself parses `-c` values with; the tests read the generated
 # overrides the way the CLI will.

@@ -1,8 +1,8 @@
 # What molf-server says to a person on the command line. The daemon itself
 # says nothing to anyone: it answers in codes (L3).
 
-server-unknown-command = Unknown command: { $command }. The commands are daemon, proxy, status, stop, pair, devices, hook and version.
-server-no-command = molf-server is started by molf. The commands are daemon, proxy, status, stop, pair, devices, hook and version.
+server-unknown-command = Unknown command: { $command }. The commands are daemon, proxy, status, stop, pair, devices, ctl, hook and version.
+server-no-command = molf-server is started by molf. The commands are daemon, proxy, status, stop, pair, devices, ctl, hook and version.
 server-revoke-alone = --revoke goes with devices.
 server-unknown-option = Unknown option: { $option }
 server-missing-value = { $option } needs a value.
@@ -53,3 +53,45 @@ cli-device-revoked = Revoked { $name } ({ $fingerprint }).
 cli-device-not-found = No paired phone matches { $fingerprint }.
 device-dates-seen = paired { $paired }, last seen { $seen }
 device-dates-never-seen = paired { $paired }, not seen since pairing
+
+## The daemon for scripts: molf-server ctl
+
+ctl-usage =
+    Usage: molf-server ctl COMMAND [OPTIONS] [--json]
+
+    Commands:
+      sessions                          the sessions, their folders, branches and agents
+      screen ID [--lines N]             the text on a session's screen, its last N lines
+      send ID [--text TEXT] [--type] [--no-enter] [--delay-ms MS]
+                                        paste TEXT ("-" reads standard input), or type it as keys with --type, then press Enter
+      new --cwd DIR [--name NAME] [--command CMD]
+                                        start a session in DIR and type CMD into it
+      wait ID [--until idle|working] [--timeout SECONDS] [--quiet-ms MS]
+                                        wait until the session's agent is idle, or working
+      last-message ID [--transcript FILE]
+                                        what Claude Code in the session said last
+      kill ID                           end a session
+      worktree new --repo DIR --branch NAME [--base REF] [--name NAME] [--command CMD]
+                                        add a git worktree beside the repository, start a session in it
+
+    ID is a session's id as "sessions" lists it, or a beginning of it no other id shares.
+    With --json every command prints one JSON object, failures included.
+    Exit codes: 0 done; 1 not yet (a wait that timed out, no message); 2 a mistake or no daemon; 3 no such session.
+ctl-unknown-command = Unknown ctl command: { $command }. "molf-server ctl help" lists them.
+ctl-missing-id = Which session? Give its id.
+ctl-missing-option = { $option } is required.
+ctl-bad-number = { $option } takes a number, not { $value }.
+ctl-bad-until = --until takes idle or working, not { $value }.
+ctl-extra-argument = Unexpected argument: { $argument }
+ctl-no-session = No session matches { $id }.
+ctl-ambiguous = More than one session begins with { $id }.
+ctl-session-gone = Session { $id } has ended.
+ctl-input-rejected = The session did not take the input: { $error }
+ctl-daemon-refused = The daemon refused: { $error }
+ctl-stdin-unreadable = Standard input could not be read: { $error }
+ctl-not-a-folder = { $path } is not a folder.
+ctl-no-transcript = No Claude Code transcript was found for session { $id }.
+ctl-transcript-unreadable = The transcript { $path } could not be read: { $error }
+ctl-no-message = The transcript { $path } has no assistant message yet.
+ctl-worktree-exists = { $path } already exists.
+ctl-git-failed = git failed: { $error }

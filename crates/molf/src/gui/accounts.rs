@@ -140,7 +140,9 @@ impl Render for AccountSwitcher {
                             .gap_2()
                             .text_sm()
                             .text_color(look::Chrome::of(theme).text)
-                            .child(Icon::new(IconName::CircleUser).xsmall().text_color(look::Chrome::of(theme).secondary))
+                            .child(
+                                Icon::new(IconName::CircleUser).xsmall().text_color(look::Chrome::of(theme).secondary),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -338,7 +340,13 @@ fn compact_bars(account: &ClaudeAccount, theme: &Theme) -> Option<AnyElement> {
             .flex_1()
             .min_w_0()
             .gap(rems_from_px(2.))
-            .child(div().text_xs().text_left().text_color(look::Chrome::of(theme).secondary).child(SharedString::from(text)))
+            .child(
+                div()
+                    .text_xs()
+                    .text_left()
+                    .text_color(look::Chrome::of(theme).secondary)
+                    .child(SharedString::from(text)),
+            )
             .child(bar(limit.percent, theme))
     };
     let five = report.five_hour.map(|l| half(t!("accounts-five-hour-short", percent = rounded(l.percent)), l));

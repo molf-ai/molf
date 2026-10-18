@@ -54,6 +54,8 @@
         "ctrl-shift-p": "workspace::CommandPalette",
         "ctrl-shift-space": "workspace::SwitchSession",
         "ctrl-shift-b": "workspace::FocusSidebar",
+        // The Changes panel (D300): G for git, as in VS Code's source control.
+        "ctrl-shift-g": "workspace::ToggleChanges",
         // A field under the terminal for a whole message (D291).
         "ctrl-shift-l": "terminal::ToggleCompose",
         // The agent as a chat, or its terminal back (D292).

@@ -746,7 +746,9 @@ impl TerminalView {
                         .selected(chat)
                         .tooltip_with_action(t!("chat-switch-chat"), &ToggleChat, None)
                         .on_click(cx.listener(|this, _, window, cx| this.show_chat(true, window, cx))),
-                ),
+                )
+                // The Changes panel beside it (D300).
+                .child(crate::gui::changes::mode_button(key(self.host, self.session), cx)),
         )
     }
 

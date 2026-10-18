@@ -146,7 +146,8 @@ impl WindowView {
                 })
                 .into_any_element()
         });
-        reattach.into_iter().chain(dictation).chain(badge).chain([settings]).chain(toggle).collect()
+        let changes = crate::gui::changes::toggle_button(self.id, cx);
+        reattach.into_iter().chain(dictation).chain(badge).chain([changes, settings]).chain(toggle).collect()
     }
 
     /// The line at the island's foot (D289): about the terminal in front —

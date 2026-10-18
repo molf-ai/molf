@@ -100,7 +100,11 @@ pub struct ErrorDetails {
     pub reason: Option<RefusedReason>,
     /// For `failed` from `Transcribe`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub voice: Option<VoiceFailure>,
+    pub voice: Option<Box<VoiceFailure>>,
+    /// For `failed` from a git call (D302). This and `voice` are boxed:
+    /// every `Result` that can fail with a `CallError` carries its size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<Box<crate::git::GitFailure>>,
     /// For `stale` and `stale_incarnation`: the incarnation or the history
     /// revision the caller believed, and the one that is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -159,13 +163,25 @@ impl CallError {
     pub fn voice(failure: VoiceFailure) -> Self {
         Self {
             code: ErrorCode::Failed,
-            details: Some(ErrorDetails { voice: Some(failure), ..Default::default() }),
+            details: Some(ErrorDetails { voice: Some(Box::new(failure)), ..Default::default() }),
             message: None,
         }
     }
 
     pub fn voice_failure(&self) -> Option<&VoiceFailure> {
-        self.details.as_ref().and_then(|d| d.voice.as_ref())
+        self.details.as_ref().and_then(|d| d.voice.as_deref())
+    }
+
+    pub fn git(failure: crate::git::GitFailure) -> Self {
+        Self {
+            code: ErrorCode::Failed,
+            details: Some(ErrorDetails { git: Some(Box::new(failure)), ..Default::default() }),
+            message: None,
+        }
+    }
+
+    pub fn git_failure(&self) -> Option<&crate::git::GitFailure> {
+        self.details.as_ref().and_then(|d| d.git.as_deref())
     }
 
     pub fn reason(&self) -> Option<RefusedReason> {

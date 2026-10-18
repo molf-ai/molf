@@ -43,22 +43,14 @@ struct StatusText: View {
     }
 }
 
-enum Signal: Int, Comparable {
-    case quiet
-    case working
-    case finished
-    case waiting
-
-    static func < (lhs: Signal, rhs: Signal) -> Bool { lhs.rawValue < rhs.rawValue }
-}
-
-func signal(_ agent: AgentRow?) -> Signal {
-    switch agent?.state {
-    case .waiting: .waiting
-    case .working: .working
-    case .done where agent?.seen == false: .finished
-    default: .quiet
+/// A folder's last two names, the rest an ellipsis: the window's
+/// `folder_tail`, what tells two checkouts apart in a narrow row.
+func folderTail(_ path: String) -> String {
+    let parts = path.split(separator: "/")
+    if parts.count <= 2 || (parts.count == 3 && parts[0] == "~") {
+        return path
     }
+    return "…/" + parts.suffix(2).joined(separator: "/")
 }
 
 /// The row without the program's title, which no screen shows: a title
@@ -69,30 +61,101 @@ func untitled(_ row: SessionRow) -> SessionRow {
     return row
 }
 
-struct AgentBadge: View {
-    let signal: Signal
-    var size: CGFloat = 14
+/// What a row says of its agent, strongest first: the window's `AgentLook`
+/// (S8, D289), so a session looks the same on the desk and in the hand.
+/// Each state has its own shape, and colour is never the only signal.
+enum AgentLook: Equatable {
+    /// The process could not start, or has ended.
+    case failed
+    /// Waiting for the person.
+    case needsYou
+    case working
+    /// A turn finished that nobody has looked at yet.
+    case done
+    /// A turn finished and seen, or an agent with nothing to say.
+    case quiet
+    /// A plain shell.
+    case shell
+
+    init(_ row: SessionRow) {
+        guard row.running else {
+            self = .failed
+            return
+        }
+        guard let agent = row.agent else {
+            self = .shell
+            return
+        }
+        switch agent.state {
+        case .waiting: self = .needsYou
+        case .working: self = .working
+        case .done where !agent.seen: self = .done
+        default: self = .quiet
+        }
+    }
+
+    /// The ink of what is said about it: colour only where an agent wants
+    /// something or is at work.
+    var ink: Color {
+        switch self {
+        case .needsYou: Theme.needsYou
+        case .working: Theme.working
+        case .done: Theme.done
+        case .failed: Theme.error
+        case .quiet, .shell: Theme.muted
+        }
+    }
+}
+
+/// The glyph before a row: a turning ring, a dot, a check, a cross, a
+/// terminal — the window's, drawn with SF Symbols and a ring of our own.
+struct AgentGlyph: View {
+    let look: AgentLook
+    var size: CGFloat = 16
 
     var body: some View {
         Group {
-            switch signal {
-            case .waiting:
-                Image(systemName: "exclamationmark.circle.fill")
-                    .resizable()
-                    .foregroundStyle(.white, .orange)
-                    .symbolEffect(.pulse, options: .repeating)
+            switch look {
             case .working:
-                Image(systemName: "progress.indicator")
-                    .resizable()
-                    .foregroundStyle(.secondary)
-                    .symbolEffect(.variableColor.iterative, options: .repeating)
-            case .finished:
-                Circle().fill(Palette.dot).padding(size / 6)
-            case .quiet:
-                Color.clear
+                WorkingRing(size: size)
+            case .needsYou:
+                Circle()
+                    .fill(Theme.needsYou)
+                    .frame(width: size * 0.6, height: size * 0.6)
+            case .done, .quiet:
+                Image(systemName: "checkmark")
+                    .font(.system(size: size * 0.78, weight: .bold))
+                    .foregroundStyle(look.ink)
+            case .failed:
+                Image(systemName: "xmark.circle")
+                    .font(.system(size: size * 0.9, weight: .medium))
+                    .foregroundStyle(Theme.error)
+            case .shell:
+                Image(systemName: "apple.terminal")
+                    .font(.system(size: size * 0.8, weight: .regular))
+                    .foregroundStyle(Theme.muted)
             }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+}
+
+/// Lucide's `loader-circle` turning once in 1.6 s, the window's one motion
+/// (`WORKING_TURN`). A timeline rather than a repeating animation: inside a
+/// list, a repeating animation set on appear is taken over by the list's
+/// own changes and stops or jumps.
+struct WorkingRing: View {
+    let size: CGFloat
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
+            Circle()
+                .trim(from: 0, to: 0.8)
+                .stroke(Theme.working, style: StrokeStyle(lineWidth: max(1.5, size * 0.13), lineCap: .round))
+                .rotationEffect(.degrees(turn * 360))
+                .padding(size * 0.1)
+        }
     }
 }

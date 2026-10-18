@@ -14,12 +14,12 @@ struct SettingsView: View {
                                     .font(.system(size: 17))
                                 Text(mode.detail)
                                     .font(.system(size: 13))
-                                    .foregroundStyle(Palette.secondary)
+                                    .foregroundStyle(Theme.secondary)
                             }
                             Spacer(minLength: 8)
                             Image(systemName: "checkmark")
                                 .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(Palette.link)
+                                .foregroundStyle(Theme.accent)
                                 .opacity(model.notify == mode ? 1 : 0)
                         }
                         .contentShape(Rectangle())
@@ -27,11 +27,14 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(model.notify == mode ? .isSelected : [])
                     .accessibilityIdentifier("notify-\(mode.rawValue)")
+                    .themedRow()
                 }
             } header: {
                 Text(.notifyMe)
+                    .foregroundStyle(Theme.secondary)
             } footer: {
                 Text(.notifyFooter)
+                    .foregroundStyle(Theme.muted)
             }
             Section {
                 LabeledContent {
@@ -39,10 +42,13 @@ struct SettingsView: View {
                 } label: {
                     Text(.version)
                 }
+                .themedRow()
             } footer: {
                 Text(.versionFooter)
+                    .foregroundStyle(Theme.muted)
             }
         }
+        .themedList()
         .navigationTitle(Text(.settings))
         .navigationBarTitleDisplayMode(.large)
     }

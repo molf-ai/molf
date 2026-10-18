@@ -50,25 +50,25 @@ struct SubtitleView: View {
         switch subtitle {
         case .unreachable:
             Button(action: retry) {
-                Text(.unreachableRetrying).foregroundStyle(Palette.secondary)
+                Text(.unreachableRetrying).foregroundStyle(Theme.secondary)
             }
             .buttonStyle(.plain)
-        case .notPaired: Text(.notPairedAnymore).foregroundStyle(Palette.danger)
+        case .notPaired: Text(.notPairedAnymore).foregroundStyle(Theme.error)
         case .connecting:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
                 Text(.connecting)
             }
-            .foregroundStyle(Palette.secondary)
+            .foregroundStyle(Theme.secondary)
         case .needsYou(let computer): calling(Text(.hostNeedsYou(computer: computer)))
         case .manyNeedYou(let count): calling(Text(.computersNeedYou(count: count)))
-        case .address(let address): Text(verbatim: address).foregroundStyle(Palette.secondary)
+        case .address(let address): Text(verbatim: address).foregroundStyle(Theme.secondary)
         }
     }
 
     private func calling(_ text: Text) -> some View {
         HStack(spacing: 6) {
-            Circle().fill(Palette.dot).frame(width: 8, height: 8)
+            Circle().fill(Theme.needsYou).frame(width: 8, height: 8)
             text
         }
     }
@@ -84,21 +84,24 @@ struct ComputersSheet: View {
                 Section {
                     ForEach(model.hosts, id: \.id) { host in
                         row(host)
+                            .themedRow()
                     }
                 }
                 Section {
                     Button { model.showPair = true } label: {
                         Label(.pairAComputer, systemImage: "plus")
-                            .foregroundStyle(Palette.link)
+                            .foregroundStyle(Theme.accent)
                     }
+                    .themedRow()
                 }
             }
+            .themedList()
             .navigationTitle(.computers)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(role: .close) { model.showComputers = false }
-                        .tint(.primary)
+                        .tint(Theme.text)
                 }
             }
             .navigationDestination(for: String.self) { id in
@@ -106,6 +109,9 @@ struct ComputersSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationBackground(Theme.background)
+        .foregroundStyle(Theme.text, Theme.secondary, Theme.muted)
+        .tint(Theme.accent)
         .fullScreenCover(isPresented: $model.showPair) {
             PairView(model: model)
         }
@@ -121,13 +127,13 @@ struct ComputersSheet: View {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Palette.link)
+                        .foregroundStyle(Theme.accent)
                         .opacity(host.id == model.host?.id ? 1 : 0)
                         .frame(width: 24)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(verbatim: hostTitle(host))
                             .font(.system(size: 17))
-                            .foregroundStyle(line == .unreachable ? Palette.secondary : .primary)
+                            .foregroundStyle(line == .unreachable ? Theme.muted : Theme.text)
                         lineText(line)
                             .font(.system(size: 15))
                     }
@@ -139,7 +145,7 @@ struct ComputersSheet: View {
             Button { path.append(host.id) } label: {
                 Image(systemName: "info.circle")
                     .font(.system(size: 22))
-                    .foregroundStyle(Palette.link)
+                    .foregroundStyle(Theme.accent)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(Text(.details))
@@ -150,13 +156,13 @@ struct ComputersSheet: View {
     @ViewBuilder
     private func lineText(_ line: HostLine) -> some View {
         switch line {
-        case .unreachable: Text(.statusUnreachable).foregroundStyle(Palette.secondary)
+        case .unreachable: Text(.statusUnreachable).foregroundStyle(Theme.secondary)
         case .needsYou(let count, let sessions):
             HStack(spacing: 6) {
-                Circle().fill(Palette.dot).frame(width: 8, height: 8)
-                Text(.hostNeedsYouLine(count: count, sessions: sessions)).foregroundStyle(Palette.secondary)
+                Circle().fill(Theme.needsYou).frame(width: 8, height: 8)
+                Text(.hostNeedsYouLine(count: count, sessions: sessions)).foregroundStyle(Theme.secondary)
             }
-        case .address(let address, let sessions): Text(.hostLine(address: address, count: sessions)).foregroundStyle(Palette.secondary)
+        case .address(let address, let sessions): Text(.hostLine(address: address, count: sessions)).foregroundStyle(Theme.secondary)
         }
     }
 }
@@ -186,14 +192,18 @@ struct ComputerDetail: View {
                         Text(.sessions)
                     }
                 }
+                .themedRow()
                 Section {
                     Button(role: .destructive) { asking = true } label: {
-                        Text(.forgetThisComputer).foregroundStyle(Palette.danger)
+                        Text(.forgetThisComputer).foregroundStyle(Theme.error)
                     }
+                    .themedRow()
                 } footer: {
                     Text(.forgetFooter)
+                        .foregroundStyle(Theme.muted)
                 }
             }
+            .themedList()
             .navigationTitle(Text(verbatim: hostTitle(host)))
             .navigationBarTitleDisplayMode(.inline)
             .alert(Text(.forgetTitle(computer: hostTitle(host))), isPresented: $asking) {

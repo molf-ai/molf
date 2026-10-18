@@ -10,7 +10,7 @@ struct PairView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
+                Theme.background.ignoresSafeArea()
                 if camera == .authorized {
                     Scanner(enabled: !model.pairing && model.pairFailure == nil) { model.pair(link: $0) }
                         .ignoresSafeArea()
@@ -19,7 +19,7 @@ struct PairView: View {
                     cameraOff
                 } else {
                     Viewfinder()
-                        .stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .stroke(Theme.text, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                         .frame(width: 240, height: 240)
                         .offset(y: -60)
                 }
@@ -38,6 +38,8 @@ struct PairView: View {
             }
         }
         .environment(\.colorScheme, .dark)
+        .foregroundStyle(Theme.text, Theme.secondary, Theme.muted)
+        .tint(Theme.accent)
         .pairFailureAlert(model, shown: true)
         .task {
             if camera == .notDetermined {
@@ -55,13 +57,13 @@ struct PairView: View {
         VStack(spacing: 8) {
             Image(systemName: "video.slash")
                 .font(.system(size: 44, weight: .light))
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(Theme.secondary)
             Text(.cameraOffTitle)
                 .font(.system(size: 20, weight: .semibold))
                 .padding(.top, 8)
             Text(.cameraOffMessage)
                 .font(.system(size: 15))
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(Theme.secondary)
             Button {
                 if let settings = URL(string: UIApplication.openSettingsURLString) {
                     UIApplication.shared.open(settings)
@@ -69,12 +71,13 @@ struct PairView: View {
             } label: {
                 Text(.openSettings)
                     .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.background)
                     .padding(.horizontal, 8)
                     .frame(minHeight: 44)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)
-            .tint(Palette.action)
+            .tint(Theme.accent)
             .padding(.top, 12)
         }
         .multilineTextAlignment(.center)
@@ -86,9 +89,9 @@ struct PairView: View {
         VStack(spacing: 6) {
             Text(.pairHint)
                 .font(.system(size: 17, weight: .semibold))
-            Text(withCode(.pairHowTo, size: 14, color: .primary))
+            Text(withCode(.pairHowTo, size: 14, color: Theme.text))
                 .font(.system(size: 15))
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(Theme.secondary)
             if model.pairing {
                 Label {
                     Text(.pairing)
@@ -96,7 +99,7 @@ struct PairView: View {
                     ProgressView().controlSize(.small)
                 }
                 .font(.system(size: 15))
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(Theme.secondary)
                 .padding(.top, 6)
             }
             Button { pasteLink(model) } label: {
@@ -104,16 +107,16 @@ struct PairView: View {
                     .font(.system(size: 17, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 50)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
-            .tint(.white)
+            .tint(Theme.text)
             .accessibilityIdentifier("pair-paste")
             .padding(.top, 14)
             .disabled(model.pairing)
         }
         .multilineTextAlignment(.center)
         .padding(EdgeInsets(top: 22, leading: 20, bottom: 20, trailing: 20))
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }

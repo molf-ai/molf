@@ -91,7 +91,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
     init(model: Model) {
         self.model = model
         super.init(frame: .zero)
-        backgroundColor = Palette.terminal
+        backgroundColor = Theme.UI.background
         contentMode = .redraw
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: TerminalView, _: UITraitCollection) in
             view.setNeedsDisplay()
@@ -171,7 +171,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         guard let selection, (selection.startRow...selection.endRow).contains(absolute) else { return }
         let from = absolute == selection.startRow ? Int(selection.startCol) : 0
         let to = absolute == selection.endRow ? Int(selection.endCol) : Int(screen?.cols ?? UInt16(cols)) - 1
-        context.setFillColor(UIColor(red: 10 / 255, green: 132 / 255, blue: 1, alpha: 0.3).cgColor)
+        context.setFillColor(Theme.UI.selection.withAlphaComponent(0.6).cgColor)
         context.fill(CGRect(x: CGFloat(from) * cellWidth, y: top, width: CGFloat(to - from + 1) * cellWidth, height: cellHeight))
     }
 
@@ -179,7 +179,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         guard let selection, let start = cellOrigin(selection.startRow, selection.startCol),
               let end = cellOrigin(selection.endRow, selection.endCol + 1)
         else { return }
-        context.setFillColor(UIColor(red: 10 / 255, green: 132 / 255, blue: 1, alpha: 1).cgColor)
+        context.setFillColor(Theme.UI.accent.cgColor)
         context.fill(CGRect(x: start.x - 1, y: start.y - 2, width: 2, height: cellHeight + 2))
         context.fillEllipse(in: CGRect(x: start.x - 5, y: start.y - 10, width: 10, height: 10))
         context.fill(CGRect(x: end.x - 1, y: end.y, width: 2, height: cellHeight + 2))
@@ -294,7 +294,7 @@ final class TerminalView: UIView, UIKeyInput, UIEditMenuInteractionDelegate {
         guard (0...rows).contains(line) else { return }
         let left = CGFloat(cursor.col) * cellWidth
         let top = CGFloat(line) * cellHeight - shift
-        context.setFillColor((red ? Palette.cursorRecording.resolvedColor(with: traitCollection) : foreground).cgColor)
+        context.setFillColor((red ? Theme.UI.error : foreground).cgColor)
         switch cursor.shape {
         case 2: context.fill(CGRect(x: left, y: top, width: 2, height: cellHeight))
         case 3: context.fill(CGRect(x: left, y: top + cellHeight - 2, width: cellWidth, height: 2))

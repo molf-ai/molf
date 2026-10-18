@@ -34,6 +34,17 @@
         }
       }
     },
+    "agentNeedsYou" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs you"
+          }
+        }
+      }
+    },
     "agentWaiting" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -32,7 +32,12 @@ struct RootView: View {
             try? await Task.sleep(for: .seconds(3))
             model.notice = nil
         }
-        .tint(Palette.link)
+        // Tokyo Night, dark (D336): the primary, secondary and tertiary
+        // inks are the theme's, so text that names no colour is in them.
+        .foregroundStyle(Theme.text, Theme.secondary, Theme.muted)
+        .tint(Theme.accent)
+        .background(Theme.background.ignoresSafeArea())
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -42,15 +47,15 @@ struct NoticeCapsule: View {
     var body: some View {
         Label {
             Text(notice.text)
+                .foregroundStyle(Theme.text)
         } icon: {
             Image(systemName: "exclamationmark.circle")
-                .foregroundStyle(Palette.notice)
+                .foregroundStyle(Theme.needsYou)
         }
         .font(.system(size: 14))
         .padding(.vertical, 10)
         .padding(.horizontal, 16)
-        .background(Palette.raised, in: Capsule())
-        .shadow(color: .black.opacity(0.45), radius: 10, y: 6)
+        .glassEffect(.regular.tint(Theme.raised.opacity(0.6)), in: Capsule())
         .padding(.horizontal, 25)
         .padding(.top, 8)
     }

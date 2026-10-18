@@ -336,6 +336,7 @@ VNC и mosh). `Ack` подтверждает и все экраны до сво�
 | `OpenPairing` / `Pair { secret, name }` / `ListDevices` / `RevokeDevice { fingerprint }` | спаривание телефона и список устройств — **новые**, [mobile.md](mobile.md) MB4 |
 | `SubscribeDaemonSettings` / `EditDaemonSettings { edits }` | значения `daemon.json` сейчас и каждое изменение после — окну настроек; правки, которые пишет демон, единственный писатель своего файла (удаление ключа — умолчание) — **новые**, [settings.md](settings.md) C14, D155 |
 | `Agents { rescan }` / `NetStatus` | найденные агенты (путь на `PATH` демона мимо шимов, версия, что с адаптером) и что слушает сеть (записи `net.listen` и их адреса, число телефонов, интерфейсы хоста) — **новые**, для окна настроек |
+| `GitStatus` / `GitWatch { sessions, focused }` / `GitDiff { session, path, from? }` / `GitCommit { session, message, all }` / `GitPush` / `GitPrDraft` / `GitPr { session, title, body, draft }` / `GitSuggest` | репозиторий папки сессии на её хосте, для панели изменений — **новые**, [changes.md](changes.md), D300–D303; телефону не разрешены |
 
 **PR5. Ввод** (архив PR12). События клавиш, IME-текст, вставка, мышь, фокус;
 кодирует движок. Адрес — session + incarnation. Вставка неделима; отказ —
@@ -363,7 +364,9 @@ VNC и mosh). `Ack` подтверждает и все экраны до сво�
 — [mobile.md](mobile.md); `DaemonSettings` —
 значения `daemon.json` подписанным на них, при каждом перечтении и правке
 ([settings.md](settings.md) C14). Вызовы окна настроек — только по
-unix-сокету: в белом списке телефона их нет.
+unix-сокету: в белом списке телефона их нет. `GitStatus { session, state }`
+— соединению, которое следит за этой сессией (`GitWatch`), когда её
+репозиторий стал выглядеть иначе ([changes.md](changes.md) CH3).
 
 **PR7. Разрыв** (архив PR16). Окно помечает вкладки disconnected, отключает
 ввод и переподключается раз в секунду (допущение). Новый run демона —

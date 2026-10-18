@@ -103,10 +103,13 @@ struct Shown {
 
 /// The file whose diff is open: the file as the status listed it when its
 /// diff was asked for — another listing of it asks again — and the diff,
-/// `None` while it is on its way.
+/// `None` until the first one comes. While a newer one is on its way the
+/// older stays on screen, where it was scrolled to: an agent editing the
+/// file must not make the diff blink back to its top every few seconds.
 struct OpenFile {
     file: GitFile,
     diff: Option<Result<Shown, String>>,
+    asking: bool,
 }
 
 /// The pull request about to be opened.
@@ -167,7 +170,8 @@ impl ChangesPanel {
     }
 
     /// A call about the session in front, answered here; `then` is not run
-    /// if the panel is gone by then.
+    /// if the panel is gone by then, or shows another session: a commit's
+    /// "Committed" must not land under the tab brought forward meanwhile.
     fn ask(
         &self,
         key: Key,
@@ -179,8 +183,10 @@ impl ChangesPanel {
         shell::later(cx, move |shell, _| {
             shell.request(key.host, call, move |_, result, cx| {
                 let _ = panel.update(cx, |panel, cx| {
-                    then(panel, result, cx);
-                    cx.notify();
+                    if panel.key == Some(key) {
+                        then(panel, result, cx);
+                        cx.notify();
+                    }
                 });
             });
         });
@@ -219,8 +225,16 @@ impl ChangesPanel {
     fn show_file(&mut self, key: Key, file: GitFile, cx: &mut Context<Self>) {
         let call = Call::GitDiff { session: wire(key), path: file.path.clone(), from: file.from.clone() };
         let path = file.path.clone();
-        self.open = Some(OpenFile { file, diff: None });
-        self.diff_scroll = UniformListScrollHandle::new();
+        match self.open.as_mut().filter(|open| open.file.path == path) {
+            Some(open) => {
+                open.file = file;
+                open.asking = true;
+            }
+            None => {
+                self.open = Some(OpenFile { file, diff: None, asking: true });
+                self.diff_scroll = UniformListScrollHandle::new();
+            }
+        }
         self.ask(
             key,
             call,
@@ -228,6 +242,7 @@ impl ChangesPanel {
                 let host = panel.host_name(key, cx);
                 // Another file was opened meanwhile, or none.
                 let Some(open) = panel.open.as_mut().filter(|open| open.file.path == path) else { return };
+                open.asking = false;
                 open.diff = Some(match result {
                     CallResult::GitDiff(found) => {
                         let lines: Rc<[Line]> = diff::parse(&found.text).into();
@@ -253,7 +268,7 @@ impl ChangesPanel {
         let Some(open) = &self.open else { return };
         match status.files.iter().find(|file| file.path == open.file.path) {
             None => self.open = None,
-            Some(file) if *file != open.file && open.diff.is_some() => self.show_file(key, file.clone(), cx),
+            Some(file) if *file != open.file && !open.asking => self.show_file(key, file.clone(), cx),
             Some(_) => {}
         }
     }

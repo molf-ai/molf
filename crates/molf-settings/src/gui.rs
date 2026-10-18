@@ -10,7 +10,7 @@ use molf_platform::Platform;
 
 use crate::{
     Document,
-    values::{HexColor, Opacity, PositiveF32},
+    values::{HexColor, Opacity, PositiveF32, Volume},
 };
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -174,7 +174,11 @@ pub struct Ports {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Agent {
     pub notify: Notify,
-    pub sound: Sound,
+    /// What plays with a note, one sound per thing an agent asks (D380).
+    pub sounds: Sounds,
+    /// How loud flof's own sounds play — the named ones and files; the
+    /// desktop's own plays as loud as the desktop says.
+    pub volume: Volume,
     /// The command line that starts the agent wherever flof starts one for
     /// the person — a new agent, a new worktree, a conversation resumed
     /// (which adds `--resume <id>` to it) — typed into the shell of a new
@@ -183,13 +187,103 @@ pub struct Agent {
     pub command: String,
 }
 
-/// What a notification sounds like. The desktop owns the sounds; flof only
-/// says whether to play its default one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
+/// The sound of each note an agent's request makes (S11, D380): a turn
+/// finished, an answer wanted. Two, because which one it is matters more
+/// than that something happened, and an ear tells them apart before an eye
+/// finds the note.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Sounds {
+    pub done: Sound,
+    pub waiting: Sound,
+}
+
+/// One sound, written as one string: `"none"`, `"system"` — the
+/// desktop's own notification sound —, a sound of the system's by its name
+/// (`"Glass"`: a file in `~/Library/Sounds` or `/System/Library/Sounds` on
+/// a Mac, in the freedesktop sound theme on Linux), or an audio file by its
+/// path. A name has no `/` in it and a path has one, so the two cannot be
+/// taken for each other; a path starts at `/` or at `~`, as the file it
+/// names must be the same whatever directory flof was started in.
+///
+/// Whether the file is there is not this type's to say: a sound on a disk
+/// not mounted yet is still the person's choice. It is looked up when it
+/// plays, and the desktop's own sound stands in for one that is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
 pub enum Sound {
-    System,
     None,
+    System,
+    Named(String),
+    File(String),
+}
+
+impl Sound {
+    /// Audio files flof takes, by extension, on any system: what one
+    /// system's player cannot decode is found out when it plays.
+    pub const EXTENSIONS: &'static [&'static str] =
+        &["aiff", "aif", "aifc", "caf", "wav", "mp3", "m4a", "flac", "ogg", "oga"];
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            Sound::None => "none",
+            Sound::System => "system",
+            Sound::Named(text) | Sound::File(text) => text,
+        }
+    }
+
+    /// Whether `path` ends in one of [`Sound::EXTENSIONS`], in any case.
+    pub fn is_audio(path: &str) -> bool {
+        std::path::Path::new(path)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| Self::EXTENSIONS.iter().any(|known| extension.eq_ignore_ascii_case(known)))
+    }
+}
+
+impl TryFrom<String> for Sound {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        let path_like = text.contains(['/', '\\']) || text.starts_with('~');
+        match text.as_str() {
+            "" => Err("an empty sound: \"none\" is silence".into()),
+            "none" => Ok(Sound::None),
+            "system" => Ok(Sound::System),
+            _ if !path_like => Ok(Sound::Named(text)),
+            _ if !(std::path::Path::new(&text).is_absolute() || text.starts_with("~/")) => {
+                Err(format!("`{text}` is a path from nowhere: start it at / or at ~/"))
+            }
+            _ if !Self::is_audio(&text) => {
+                Err(format!("`{text}` is not an audio file: .{}", Self::EXTENSIONS.join(", .")))
+            }
+            _ => Ok(Sound::File(text)),
+        }
+    }
+}
+
+/// Written the way it is read: the settings window writes the choice back.
+impl Serialize for Sound {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl JsonSchema for Sound {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Sound".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "minLength": 1,
+            "examples": ["none", "system", "Glass", "~/Sounds/done.wav"]
+        })
+    }
 }
 
 /// Whose daemon turns dictation into text (D203).
@@ -230,5 +324,72 @@ impl Document for GuiSettings {
             Platform::MacOs | Platform::Windows => &["terminal.primary_selection"],
             Platform::Linux => &[],
         }
+    }
+
+    /// `agent.sound` — `"system"` or `"none"` for every note — was one
+    /// sound before there were two (D381): it is read as both, unless the
+    /// file says one of them itself. A person who silenced flof stays
+    /// silenced by a new build.
+    fn migrate(user: &mut serde_json::Value) {
+        let Some(agent) = user.get_mut("agent").and_then(serde_json::Value::as_object_mut) else { return };
+        let Some(old) = agent.get("sound").cloned() else { return };
+        agent.retain(|key, _| key != "sound");
+        let sounds = agent.entry("sounds").or_insert_with(|| serde_json::json!({}));
+        // A `sounds` that is not an object is the person's mistake, said
+        // as such by the type; the old key does not paper over it.
+        if let Some(sounds) = sounds.as_object_mut() {
+            for event in ["done", "waiting"] {
+                sounds.entry(event).or_insert_with(|| old.clone());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn sound(text: &str) -> Result<Sound, String> {
+        Sound::try_from(text.to_string())
+    }
+
+    #[test]
+    fn a_sound_is_none_system_a_name_or_an_audio_file() {
+        assert_eq!(sound("none"), Ok(Sound::None));
+        assert_eq!(sound("system"), Ok(Sound::System));
+        assert_eq!(sound("Glass"), Ok(Sound::Named("Glass".into())));
+        assert_eq!(sound("message-new-instant"), Ok(Sound::Named("message-new-instant".into())));
+        assert_eq!(sound("~/Sounds/peon.WAV"), Ok(Sound::File("~/Sounds/peon.WAV".into())));
+        assert_eq!(
+            sound("/System/Library/Sounds/Hero.aiff"),
+            Ok(Sound::File("/System/Library/Sounds/Hero.aiff".into()))
+        );
+        for bad in ["", "Sounds/peon.wav", "~peon.wav", "/tmp/notes.txt", "/tmp/no-extension", "~"] {
+            assert!(sound(bad).is_err(), "{bad:?}");
+        }
+        // Written back as it was read.
+        let written = serde_json::to_value(sound("~/Sounds/peon.wav").unwrap()).unwrap();
+        assert_eq!(written, json!("~/Sounds/peon.wav"));
+        assert_eq!(serde_json::to_value(Sound::System).unwrap(), json!("system"));
+    }
+
+    #[test]
+    fn the_one_old_sound_is_read_as_both() {
+        let mut user = json!({ "agent": { "notify": "waiting", "sound": "none" } });
+        GuiSettings::migrate(&mut user);
+        assert_eq!(user, json!({ "agent": { "notify": "waiting", "sounds": { "done": "none", "waiting": "none" } } }));
+
+        // What the file says of the new keys stands.
+        let mut user = json!({ "agent": { "sound": "system", "sounds": { "done": "Hero" } } });
+        GuiSettings::migrate(&mut user);
+        assert_eq!(user, json!({ "agent": { "sounds": { "done": "Hero", "waiting": "system" } } }));
+
+        // Nothing old, nothing moved.
+        let mut user = json!({ "agent": { "sounds": { "done": "Hero" } }, "hosts": [] });
+        let before = user.clone();
+        GuiSettings::migrate(&mut user);
+        assert_eq!(user, before);
     }
 }

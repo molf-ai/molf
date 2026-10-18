@@ -35,7 +35,8 @@
    снимок трея на Linux.
 5. **macOS: свой `UNUserNotificationCenter`** в `notify.rs` — `Desktop`
    с тем же `connect/show/retract`, delegate после `gpui_kit::init`,
-   звук по `agent.sound`, проверка разрешения на Send test. Проверка: по
+   проверка разрешения на Send test. Звук уже не его дело: его играет
+   само окно (`gui/sound.rs`, D380), заметка уходит без звука. Проверка: по
    `ssh laptop` собрать `molf.app`, уведомление ушло и снято, когда сессию
    показали; звук, клик и Focus — ждут владельца. На Windows заметки уже
    toast оболочки ([spec/windows.md](../spec/windows.md) WIN17, D280), без

@@ -25,7 +25,6 @@ use gpui_kit::{
     prelude::*, px,
 };
 use molf_keymap::actions::sessions::*;
-use molf_proto::{AgentState, SessionInfo};
 
 use super::{
     host::status::{Action, Status},
@@ -41,31 +40,6 @@ pub(crate) mod project;
 mod row;
 
 use row::Row;
-
-/// The agent's state as a dot (S8), on the row and on the tab alike; nothing
-/// when there is no agent. Colour is never the only signal: waiting is a
-/// thick ring, a finished turn not yet seen a filled dot, working a filled
-/// dot of the accent, anything else a thin ring.
-pub fn agent_dot(info: &SessionInfo, theme: &gpui_kit::component::Theme) -> Option<gpui_kit::Div> {
-    let agent = info.agent.as_ref()?;
-    let (color, hollow, thick) = match (agent.state, agent.seen) {
-        (AgentState::Waiting, _) => (theme.warning, true, true),
-        (AgentState::Done, false) => (theme.success, false, false),
-        (AgentState::Working, _) => (theme.primary, false, false),
-        (AgentState::Done, true) | (AgentState::Present, _) | (AgentState::Unknown, _) => {
-            (theme.muted_foreground, true, false)
-        }
-    };
-    Some(
-        div()
-            .size(rems_from_px(8.))
-            .rounded_full()
-            .flex_none()
-            .when(hollow && thick, |d| d.border_2().border_color(color))
-            .when(hollow && !thick, |d| d.border_1().border_color(color))
-            .when(!hollow, |d| d.bg(color)),
-    )
-}
 
 /// Closing the tab of an unpinned session with a program running (D115):
 /// pin it and hide the tab, stop it, or leave everything as it was. The

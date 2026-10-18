@@ -1,35 +1,33 @@
-//! One tab in a group's strip: its label, the dots beside it, its menu.
+//! One tab in a group's strip: its label, the agent's state beside it, its
+//! menu.
 
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, Theme, menu::ContextMenuExt as _};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, menu::ContextMenuExt as _};
 use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, prelude::*};
 use molf_layout::{Content, GroupId, Place};
 
-use super::{Targets, WindowView};
-use crate::gui::look::{self, Surfaces};
+use super::{Frame, Targets, WindowView};
+use crate::gui::look;
 use crate::gui::scale::rems_from_px;
 use crate::gui::{
     control::control_with_id,
     shell::{self, Dragged, Shell},
-    table::LOCAL,
     voice,
 };
 use crate::t;
 
 /// What a dragged tab shows under the cursor.
-struct DragGhost(SharedString);
+pub(super) struct DragGhost(pub(super) SharedString);
 
 impl Render for DragGhost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+        let chrome = look::Chrome::of(cx.theme());
         div()
-            .px_2()
-            .py_1()
-            .rounded(rems_from_px(look::CONTROL_RADIUS))
-            .bg(theme.secondary)
-            .border_1()
-            .border_color(theme.border)
-            .text_color(theme.foreground)
-            .text_sm()
+            .px(rems_from_px(10.))
+            .py(rems_from_px(5.))
+            .rounded(rems_from_px(look::TAB_RADIUS))
+            .bg(chrome.raised)
+            .text_color(chrome.text)
+            .text_size(rems_from_px(look::TEXT_BODY))
             .child(self.0.clone())
     }
 }
@@ -39,19 +37,21 @@ pub(super) struct Strip<'a> {
     pub group: GroupId,
     /// The index of the group's selected tab.
     pub selected: usize,
-    /// The group is the window's active one: its selected tab carries the
-    /// accent.
+    /// The group is the window's active one: its selected tab is the one
+    /// the keyboard is in.
     pub active: bool,
     pub shell: &'a Shell,
     pub targets: &'a Targets,
+    pub frame: &'a Frame,
 }
 
 impl WindowView {
-    /// The `i`-th tab of `strip`.
+    /// The `i`-th tab of `strip`: flat, a pill of the raised colour when it
+    /// is the one shown (D289).
     pub(super) fn tab(&self, strip: &Strip, i: usize, tab: &molf_layout::Tab, cx: &Context<Self>) -> AnyElement {
-        let Strip { group, active, shell, targets, .. } = *strip;
+        let Strip { group, active, shell, targets, frame, .. } = *strip;
         let selected = strip.selected == i;
-        let theme: &Theme = cx.theme();
+        let chrome = frame.chrome;
         let tab_id = tab.id;
         let key = tab.session();
         let session = key.and_then(|s| shell.session(s));
@@ -59,8 +59,8 @@ impl WindowView {
             Content::SessionList => t!("sessions-title").into(),
             Content::Session(_) => session.map(|s| s.name.clone()).unwrap_or_default().into(),
         };
-        // The agent's dot on the tab as in the list (W4, S8).
-        let dot = session.and_then(|s| crate::gui::sessions::agent_dot(s, theme));
+        // The agent's state on the tab as in the list (W4, S8).
+        let glyph = session.map(|s| look::AgentLook::of(s).glyph(&chrome, 12., format!("tab-glyph-{}", tab_id.0)));
         // Where dictated text will go (V5): in the agent's place for the
         // few seconds it lasts.
         let dictating = shell
@@ -76,74 +76,51 @@ impl WindowView {
             if hides { (IconName::Minus, t!("tab-hide")) } else { (IconName::Close, t!("tab-close")) };
         let ghost = label.clone();
         let targets = targets.clone();
-        let hover = theme.foreground.opacity(look::HOVER_ALPHA);
-        // A pill (D287): the selected tab a lighter fill, and where the
-        // keyboard goes — the selected tab of the active group — the accent
-        // in its text and a hairline of it round the pill.
-        let focused = selected && active;
+        let hover = chrome.hover();
+        // Where the keyboard is, when there is more than one group to be in:
+        // a ring of the focus colour (D289).
+        let ring = selected && active && frame.split;
         control_with_id(("tab", tab_id.0), Role::Tab, label.clone())
             .debug_selector(move || format!("tab-{}", tab_id.0))
             .flex_none()
             .max_w(rems_from_px(220.))
-            .h(rems_from_px(look::STRIP_HEIGHT - look::TAB_INSET))
+            .h(rems_from_px(look::TAB_HEIGHT))
             .pl(rems_from_px(10.))
-            .pr(rems_from_px(5.))
+            .pr(rems_from_px(4.))
             .flex()
             .items_center()
-            .gap(rems_from_px(6.))
-            .text_sm()
-            .rounded(rems_from_px(look::CONTROL_RADIUS))
+            .gap(rems_from_px(7.))
+            .text_size(rems_from_px(look::TEXT_BODY))
+            .rounded(rems_from_px(look::TAB_RADIUS))
             .border_1()
-            .border_color(if focused {
-                theme.primary.opacity(look::ACCENT_EDGE_ALPHA)
-            } else {
-                gpui_kit::transparent_black()
-            })
-            .text_color(match (selected, active) {
-                (true, true) => theme.primary,
-                (true, false) => theme.tab_active_foreground,
-                (false, _) => theme.tab_foreground,
-            })
-            .when(selected, |d| d.bg(theme.tab_active))
+            .border_color(if ring { chrome.focus_ring() } else { gpui_kit::transparent_black() })
+            .text_color(if selected { chrome.text } else { chrome.secondary })
+            .when(selected, |d| d.bg(if active { chrome.raised } else { hover }))
             .when(!selected, |d| d.hover(move |s| s.bg(hover)))
             .map(|tab| match dictating {
                 Some(dictating) => tab.child(dictating),
-                None => tab.children(dot),
+                None => tab.children(glyph),
             })
-            .when(bell, |d| d.child(div().size(rems_from_px(7.)).rounded_full().bg(theme.warning)))
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
-            // Another host's session says whose it is, after its name:
-            // two sessions of one name on two machines are told apart
-            // (D211). This machine's carry nothing. A chip with a dot for
-            // whether the host is reached now.
-            .children(key.filter(|k| k.host != LOCAL).map(|k| {
-                let reached = shell.connected_to(k.host);
+            // With more than one host in the window each tab says whose it
+            // is, after its name: two sessions of one name on two machines
+            // are told apart (D211). Quietly: muted text, nothing round it.
+            .children(key.filter(|_| frame.hosts).map(|k| {
                 div()
                     .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(rems_from_px(4.))
-                    .px(rems_from_px(6.))
-                    .h(rems_from_px(18.))
-                    .rounded(rems_from_px(look::HOVER_RADIUS))
-                    .border_1()
-                    .border_color(Surfaces::hairline(theme))
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(div().flex_none().size(rems_from_px(6.)).rounded_full().bg(if reached {
-                        theme.success
-                    } else {
-                        theme.muted_foreground
-                    }))
+                    .text_size(rems_from_px(look::TEXT_SMALL))
+                    .text_color(chrome.muted)
                     .child(SharedString::from(shell.host_name(k.host)))
             }))
+            .when(bell, |d| d.child(div().flex_none().size(rems_from_px(6.)).rounded_full().bg(chrome.needs_you)))
             .child(
                 control_with_id(("close", tab_id.0), Role::Button, close_label.clone())
                     .debug_selector(move || format!("close-{}", tab_id.0))
+                    .flex_none()
                     .p(rems_from_px(3.))
                     .rounded(rems_from_px(look::HOVER_RADIUS))
-                    .text_color(theme.muted_foreground)
-                    .hover(move |s| s.bg(hover))
+                    .text_color(chrome.muted)
+                    .hover(move |s| s.bg(hover).text_color(chrome.text))
                     .child(gpui_kit::component::Icon::new(close_icon).xsmall())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();

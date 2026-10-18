@@ -340,7 +340,7 @@ impl SettingsView {
         self.keyboard.cancel_recording(cx);
     }
 
-    fn sidebar(&self, colors: Colors, fill: gpui_kit::Hsla, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sidebar(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement {
         let item = |section: Section, label: SharedString, icon: Option<Glyph>, cx: &mut Context<Self>| {
             let on = self.section == section;
             let sub = icon.is_none();
@@ -382,9 +382,6 @@ impl SettingsView {
             .px_2()
             .py_3()
             .gap(rems_from_px(2.))
-            .bg(fill)
-            .border_r_1()
-            .border_color(colors.border)
             .child(group(t!("settings-group-app").into()))
             .child(item(Section::Appearance, t!("settings-appearance").into(), Some(Glyph::Palette), cx))
             .child(item(Section::Terminal, t!("settings-terminal").into(), Some(Glyph::Terminal), cx))
@@ -591,11 +588,11 @@ impl Render for SettingsView {
         let colors = widgets::colors(cx);
         let surfaces = crate::gui::look::Surfaces::new(&shell::shell(cx).read(cx).settings().window);
         let theme = cx.theme();
-        // The frame of a terminal window, and the page and the list of
-        // sections cards on it (D287).
-        let (frame, page_fill) = (surfaces.frame(theme), surfaces.card(colors.background, theme));
-        let nav_fill = surfaces.card(colors.card, theme);
-        let title_bar_border = theme.title_bar_border;
+        // As a terminal window is drawn (D289): the list of sections straight
+        // on the window's material, the page an island beside it.
+        let chrome = crate::gui::look::Chrome::of(theme);
+        let (frame, island) = (surfaces.frame(&chrome), surfaces.island(&chrome));
+        let inset = rems_from_px(crate::gui::look::ISLAND_INSET);
         let page = self.page(colors, window, cx);
         v_flex()
             .id("settings")
@@ -611,8 +608,6 @@ impl Render for SettingsView {
                     .flex_none()
                     .px_2()
                     .items_center()
-                    .border_b_1()
-                    .border_color(title_bar_border)
                     .child(div().w(rems_from_px(20.)))
                     .child(
                         div()
@@ -633,25 +628,29 @@ impl Render for SettingsView {
                     ),
             )
             .child(
-                h_flex().flex_1().min_h_0().items_start().child(self.sidebar(colors, nav_fill, cx)).child(
-                    div()
-                        .id("settings-page")
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .bg(page_fill)
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .child(
-                            v_flex()
-                                .pt(rems_from_px(28.))
-                                .px(rems_from_px(40.))
-                                .pb(rems_from_px(40.))
-                                .max_w(rems_from_px(780.))
-                                .gap_6()
-                                .child(self.header(colors, cx))
-                                .child(page),
-                        ),
+                h_flex().flex_1().min_h_0().items_start().child(self.sidebar(colors, cx)).child(
+                    div().flex_1().min_w_0().h_full().pr(inset).pb(inset).child(
+                        div()
+                            .id("settings-page")
+                            .size_full()
+                            .rounded(rems_from_px(crate::gui::look::ISLAND_RADIUS))
+                            .border_1()
+                            .border_color(chrome.edge)
+                            .bg(island)
+                            .shadow(crate::gui::look::island_shadow())
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                v_flex()
+                                    .pt(rems_from_px(28.))
+                                    .px(rems_from_px(40.))
+                                    .pb(rems_from_px(40.))
+                                    .max_w(rems_from_px(780.))
+                                    .gap_6()
+                                    .child(self.header(colors, cx))
+                                    .child(page),
+                            ),
+                    ),
                 ),
             )
     }

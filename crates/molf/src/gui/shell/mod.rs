@@ -18,6 +18,7 @@ pub(crate) mod config;
 pub(crate) mod layout;
 mod notices;
 pub(crate) mod projects;
+mod rtt;
 mod sessions;
 pub(crate) mod settings;
 
@@ -155,6 +156,8 @@ pub struct Shell {
     pub(super) _askpass: Option<crate::gui::host::ask::Listening>,
     /// The agents' past conversations under the projects (S13).
     pub(super) conversations: projects::Conversations,
+    /// The round trip to each host reached over the network (D289).
+    pub(super) rtt: HashMap<HostId, rtt::Rtt>,
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -214,6 +217,7 @@ impl Shell {
         shell.update(cx, |shell, cx| {
             shell.watch_config(cx);
             shell.connect_desktop(cx);
+            shell.start_pings(cx);
         });
         shell
     }
@@ -273,6 +277,7 @@ impl Shell {
                 asked: None,
                 _askpass: None,
                 conversations: projects::Conversations::default(),
+                rtt: HashMap::new(),
             }
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));

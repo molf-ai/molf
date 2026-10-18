@@ -431,7 +431,14 @@ fn hiding_the_last_tab_leaves_the_window_empty(cx: &mut TestAppContext) {
         gpui_kit::Focusable::focus_handle(view.read(cx), cx).contains_focused(window, cx)
     });
     assert!(!terminal_focused);
+    // D289: the list stays a sidebar beside an empty island, which offers
+    // a new terminal, and the window's own buttons stay.
+    for selector in ["sidebar", "island-empty", "empty-new-terminal", "open-settings"] {
+        assert!(has(cx, window, selector), "{selector}");
+    }
     // A new terminal from the empty window lands in it.
     cx.simulate_keystrokes(window, "ctrl-shift-t");
     assert_eq!(terminal_tabs(&model(cx), 0), 1);
+    assert!(!has(cx, window, "island-empty"));
+    assert!(has(cx, window, "island-foot"), "the island says what is in front");
 }

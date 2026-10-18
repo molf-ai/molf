@@ -5,6 +5,14 @@
 use gpui_kit::App;
 
 pub const UI_FAMILY: &str = "IBM Plex Sans";
+
+/// The interface's face: on macOS the system's own (SF Pro), which every
+/// other app there speaks in and which the system always has (D289);
+/// elsewhere the one that travels inside the binary, as the desktops'
+/// faces vary too much to rely on.
+pub fn ui_family() -> &'static str {
+    if cfg!(target_os = "macos") { ".SystemUIFont" } else { UI_FAMILY }
+}
 pub const MONO_FAMILY: &str = "Lilex";
 
 const UI_REGULAR: &[u8] = include_bytes!("../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf");

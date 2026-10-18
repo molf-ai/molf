@@ -629,6 +629,8 @@ impl TerminalView {
             shift: at.fraction,
             cursor,
             colours,
+            card: self.look.colors.background,
+            opacity: self.look.opacity,
             offset: at.top,
             cols: screen.cols,
             grid: self.grid,
@@ -688,6 +690,7 @@ impl Render for TerminalView {
             .flex()
             .flex_col()
             .border_1()
+            .rounded(rems_from_px(crate::gui::look::HOVER_RADIUS))
             .border_color(if self.flash { warning } else { gpui_kit::transparent_black() })
             .children(self.search_bar(cx))
             .child(

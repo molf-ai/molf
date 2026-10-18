@@ -1,10 +1,139 @@
-//! How a terminal looks, as one value handed to every terminal view: the font
-//! and behaviour from `settings.json`, the colours from the active theme (T12).
+//! How molf looks beyond what a theme file says. A terminal's look, as one
+//! value handed to every terminal view: the font and behaviour from
+//! `settings.json`, the colours from the active theme (T12). And the window's
+//! surfaces (D287): how much of the desktop shows through, and the shapes the
+//! layout is drawn in — named here once, so the look can be tuned after it
+//! has been seen instead of hunted for across the views.
 
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{App, Hsla, Rgba, SharedString};
+use gpui_kit::component::{ActiveTheme as _, Theme};
+use gpui_kit::{App, Hsla, Pixels, Point, Rgba, SharedString, WindowBackgroundAppearance, point, px};
 use molf_proto::CursorShape;
-use molf_settings::gui::{Bell, Cursor, TerminalLook as Settings};
+use molf_settings::gui::{Bell, Cursor, TerminalLook as Settings, WindowLook};
+
+// ── Shapes ──────────────────────────────────────────────────────────────
+//
+// Sizes are pixels at 100% and go through `rems_from_px`, so they follow the
+// zoom with the rest of the interface (D159).
+
+/// The gap between two cards, and between a card and the window's edge.
+pub const GAP: f32 = 6.0;
+/// A card: a group of tabs, the session list, the status line.
+pub const CARD_RADIUS: f32 = 12.0;
+/// A control inside a card: a tab, a strip's button, a chip.
+pub const CONTROL_RADIUS: f32 = 8.0;
+/// A hover or selection mark, and the widget library's own `radius`, which
+/// rounds its inputs, buttons and menus alike.
+pub const HOVER_RADIUS: f32 = 6.0;
+/// Dialogs, sheets, notifications: the library's `radius_lg`.
+pub const PANEL_RADIUS: f32 = 12.0;
+/// A group's strip of tabs: a pill bar inside the top of its card.
+pub const STRIP_HEIGHT: f32 = 32.0;
+pub const STRIP_RADIUS: f32 = 10.0;
+/// The strip's distance from the card's edges.
+pub const STRIP_INSET: f32 = 4.0;
+/// A tab is this much lower than its strip, half above and half below.
+pub const TAB_INSET: f32 = 6.0;
+/// What is shown in a card stays this far from its edges. GPUI clips only to
+/// rectangles: content that reached the rounded corners would square them.
+pub const CONTENT_INSET: f32 = 6.0;
+
+// ── Fills ───────────────────────────────────────────────────────────────
+
+/// The hairline round a card: the theme's text colour at this alpha.
+pub const HAIRLINE_ALPHA: f32 = 0.08;
+/// The strip's own fill over its card: the theme's text colour at this
+/// alpha, enough to read as a bar without hiding the card under it.
+pub const STRIP_ALPHA: f32 = 0.035;
+/// A hovered tab or button inside a strip: the text colour at this alpha.
+pub const HOVER_ALPHA: f32 = 0.07;
+/// Where the keyboard is — the active card of a split, the tab in front of
+/// it — an edge of the accent at this alpha.
+pub const ACCENT_EDGE_ALPHA: f32 = 0.4;
+/// How much of a card is its own paint rather than the window's frame under
+/// it. GPUI cannot cut a hole in what is already painted, so a card over the
+/// translucent frame is a second layer; the frame is made as much clearer as
+/// this layer adds (see [`Surfaces`]). Lower, and the gaps between the cards
+/// are nearly as opaque as the cards; higher, and they clear up.
+pub const CARD_LAYER: f32 = 0.5;
+
+// ── macOS window buttons ────────────────────────────────────────────────
+
+/// From the left edge of the top-left card's strip to the first button, in
+/// window pixels: the buttons do not follow the zoom.
+pub const TRAFFIC_LIGHTS_X: f32 = 12.0;
+/// The room the three buttons take in that strip, margins included.
+pub const TRAFFIC_LIGHTS_SPACE: f32 = 78.0;
+/// Half the height AppKit gives a button's frame: what centres it.
+const TRAFFIC_LIGHT_HALF: f32 = 8.0;
+
+/// Where the window's buttons go at `zoom`: centred on the strip of the card
+/// in the top left corner, so that strip is the titlebar.
+pub fn traffic_lights(zoom: f32) -> Point<Pixels> {
+    let zoom = crate::gui::scale::clamp(zoom);
+    // The card's border is a pixel whatever the zoom.
+    let (left, top) = (GAP * zoom + 1.0 + STRIP_INSET * zoom, GAP * zoom + 1.0 + STRIP_INSET * zoom);
+    point(px(left + TRAFFIC_LIGHTS_X), px(top + STRIP_HEIGHT * zoom / 2.0 - TRAFFIC_LIGHT_HALF))
+}
+
+/// How see-through the window is, from `window` in `settings.json` (D287).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Surfaces {
+    /// Of a card, and so of a terminal's default background: what the
+    /// setting names. 1 is opaque.
+    pub opacity: f32,
+    pub blur: bool,
+}
+
+impl Surfaces {
+    pub fn new(window: &WindowLook) -> Self {
+        Self { opacity: window.opacity.get().clamp(0.0, 1.0), blur: window.blur }
+    }
+
+    /// What the window asks the desktop for. Opaque costs nothing, and only
+    /// an opaque window gets the desktop's own text rendering.
+    pub fn backdrop(self) -> WindowBackgroundAppearance {
+        match (self.opacity >= 1.0, self.blur) {
+            (true, _) => WindowBackgroundAppearance::Opaque,
+            (false, true) => WindowBackgroundAppearance::Blurred,
+            (false, false) => WindowBackgroundAppearance::Transparent,
+        }
+    }
+
+    /// The alpha of the frame — the window under and between the cards —
+    /// chosen so that a card over it comes out at exactly `opacity`:
+    /// `1 - (1 - frame) * (1 - CARD_LAYER) = opacity`.
+    fn frame_alpha(self) -> f32 {
+        (1.0 - (1.0 - self.opacity) / (1.0 - CARD_LAYER)).clamp(0.0, 1.0)
+    }
+
+    /// The window's frame: the theme's title bar colour, which every theme
+    /// sets a shade apart from its background.
+    pub fn frame(self, theme: &Theme) -> Hsla {
+        theme.title_bar.opacity(self.frame_alpha())
+    }
+
+    /// The paint that makes a card over [`Self::frame`] look like `color` at
+    /// the window's opacity: the layer is `CARD_LAYER` of the result, and its
+    /// colour makes up for the frame showing through the rest. Over a frame
+    /// lighter than the card the sum can leave 0..1 and is clamped: a light
+    /// theme's card then comes out a shade off.
+    pub fn card(self, color: Hsla, theme: &Theme) -> Hsla {
+        let (want, under) = (Rgba::from(color), Rgba::from(theme.title_bar));
+        let lift = (1.0 - CARD_LAYER) * self.frame_alpha() / CARD_LAYER;
+        let channel = |want: f32, under: f32| (want + lift * (want - under)).clamp(0.0, 1.0);
+        Hsla::from(Rgba {
+            r: channel(want.r, under.r),
+            g: channel(want.g, under.g),
+            b: channel(want.b, under.b),
+            a: CARD_LAYER,
+        })
+    }
+
+    /// A card's hairline edge.
+    pub fn hairline(theme: &Theme) -> Hsla {
+        theme.foreground.opacity(HAIRLINE_ALPHA)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TerminalColors {
@@ -35,6 +164,9 @@ pub struct TerminalLook {
     /// The shape when the program asks for none (T13).
     pub cursor: CursorShape,
     pub colors: TerminalColors,
+    /// `window.opacity`: what a background a program set for itself is
+    /// painted at; the theme's own is the card's (D287).
+    pub opacity: f32,
 }
 
 fn rgb(color: Hsla) -> u32 {
@@ -45,8 +177,9 @@ fn rgb(color: Hsla) -> u32 {
 
 /// The palette comes out of the theme's own fields: background and foreground
 /// are black and white, the six base hues are the six colours, and the bright
-/// variants are the theme's `*_light` (T12). `terminal.palette` overrides it
-/// whole; a program's own OSC 4 stays the engine's business.
+/// variants are the theme's `*_light` (T12) — unless the theme ships a
+/// terminal palette of its own ([`THEME_PALETTES`]). `terminal.palette`
+/// overrides either whole; a program's own OSC 4 stays the engine's business.
 pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
     let theme = cx.theme();
     let (foreground, background) = (rgb(theme.foreground), rgb(theme.background));
@@ -71,13 +204,28 @@ pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
         rgb(theme.cyan_light),
         if theme.is_dark() { rgb(gpui_kit::white()) } else { background },
     ];
-    let palette = settings.palette.map_or(derived, |colors| colors.map(|color| color.rgb()));
+    let named = if theme.is_dark() { &theme.dark_theme.name } else { &theme.light_theme.name };
+    let shipped = THEME_PALETTES.iter().find(|(name, _)| *name == named.as_ref()).map(|(_, palette)| *palette);
+    let palette = settings.palette.map(|colors| colors.map(|color| color.rgb())).or(shipped).unwrap_or(derived);
     TerminalColors { foreground, background, palette }
 }
 
+/// Terminal palettes that come with a theme instead of out of its interface
+/// colours. Tokyo Night's sixteen are its own — what its iTerm2, Ghostty and
+/// kitty files carry — and its black, white and greys are none of the
+/// interface's: derived, `ls` and prompts come out a shade off what the
+/// theme's users know.
+const THEME_PALETTES: &[(&str, [u32; 16])] = &[(
+    "Tokyo Night",
+    [
+        0x15161e, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xa9b1d6, //
+        0x414868, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0caf5,
+    ],
+)];
+
 /// `zoom` is `appearance.zoom`: the terminal grows with the rest of the
 /// window, while `font_size` stays the size at 100% (D159).
-pub fn terminal_look(settings: &Settings, zoom: f32, cx: &App) -> TerminalLook {
+pub fn terminal_look(settings: &Settings, zoom: f32, surfaces: Surfaces, cx: &App) -> TerminalLook {
     TerminalLook {
         font_family: SharedString::from(settings.font_family.clone()),
         font_size: settings.font_size.get() * crate::gui::scale::clamp(zoom),
@@ -91,5 +239,6 @@ pub fn terminal_look(settings: &Settings, zoom: f32, cx: &App) -> TerminalLook {
             Cursor::Underline => CursorShape::Underline,
         },
         colors: colors(settings, cx),
+        opacity: surfaces.opacity,
     }
 }

@@ -73,10 +73,13 @@ impl WindowView {
                 shell::later(cx, move |shell, cx| {
                     let place = match target {
                         Some(other) => Place::Window(other),
-                        // The tab's strip lands under the cursor.
+                        // The tab's strip lands under the cursor: the strip of
+                        // the top-left card, past the macOS buttons (D287).
                         None => {
+                            use crate::gui::look::{GAP, STRIP_HEIGHT, STRIP_INSET, TRAFFIC_LIGHTS_SPACE};
+                            let (dx, dy) = (TRAFFIC_LIGHTS_SPACE + 40.0, GAP + 1.0 + STRIP_INSET + STRIP_HEIGHT / 2.0);
                             #[allow(unused_mut, reason = "moved onto the display on Windows only")]
-                            let mut bounds = molf_layout::Bounds { x: x - 60.0, y: y - 15.0, width, height };
+                            let mut bounds = molf_layout::Bounds { x: x - dx, y: y - dy, width, height };
                             #[cfg(windows)]
                             onto_display(&mut bounds, (x, y), cx);
                             Place::NewWindow { bounds: Some(bounds) }

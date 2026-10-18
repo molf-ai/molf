@@ -53,7 +53,7 @@
 {
   "$schema": "./schemas/settings.json",
   "appearance": { "mode": "dark", "light": "Default Light", "dark": "Tokyo Night", "language": "system", "zoom": 1 },
-  "window": { "opacity": 0.92, "blur": true },
+  "window": { "opacity": 1, "blur": false },
   "terminal": {
     "font_family": "Lilex", "font_size": 13, "palette": null, "cursor": "block",
     "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true,
@@ -213,7 +213,7 @@ GPUI Kit. Строка — имя команды и её клавиша; неч�
 не пиксели. Отдельного масштаба у окна или панели нет.
 
 **C19. Прозрачность окна** (решено D287, D289). `window.opacity` —
-непрозрачность острова и фона терминала по умолчанию, 0.5–1, у flof 0.92;
+непрозрачность острова и фона терминала по умолчанию, 0.5–1, у flof 1 — сплошное окно (владелец 2026-10-19: «режим прозрачности юзлесс, убирай»; со страницы Appearance строки убраны, файл ключи ещё принимает);
 материал под сайдбаром и вокруг острова прозрачнее (0.55), ниже ~0.68
 остров не прозрачнее материала с тенью;
 `window.blur` — размывать ли то, что видно сквозь окно (macOS: системный

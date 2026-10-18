@@ -15,11 +15,13 @@
     "zoom": 1
   },
   "window": {
-    // 1 is opaque; down to 0.5 the desktop shows through the window and a
+    // 1 is opaque (flof's default: the see-through window was dropped by
+    // the owner); down to 0.5 the desktop shows through the window and a
     // terminal's default background. Text and program colours stay opaque.
-    "opacity": 0.92,
+    // Not on the settings page any more; the file still takes it.
+    "opacity": 1,
     // Blur what shows through, where the desktop can.
-    "blur": true
+    "blur": false
   },
   "terminal": {
     // Lilex travels inside the binary; any other name falls back to it.

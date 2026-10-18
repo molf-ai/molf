@@ -19,7 +19,7 @@ struct WelcomeView: View {
                         .tracking(0.37)
                     Text(.welcomeSubtitle)
                         .font(.system(size: 17))
-                        .foregroundStyle(Palette.secondary)
+                        .foregroundStyle(Theme.secondary)
                 }
                 .multilineTextAlignment(.center)
                 VStack(alignment: .leading, spacing: 24) {
@@ -34,17 +34,18 @@ struct WelcomeView: View {
                 Button { model.showPair = true } label: {
                     Text(.scanCode)
                         .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Theme.background)
                         .frame(maxWidth: .infinity, minHeight: 52)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
-                .tint(Palette.action)
+                .tint(Theme.accent)
                 Button { pasteLink(model) } label: {
                     Text(.pastePairingLink)
                         .font(.system(size: 17))
                         .frame(maxWidth: .infinity, minHeight: 48)
                 }
-                .foregroundStyle(Palette.link)
+                .foregroundStyle(Theme.accent)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 8)
@@ -55,14 +56,14 @@ struct WelcomeView: View {
         HStack(alignment: .top, spacing: 18) {
             Image(systemName: symbol)
                 .font(.system(size: 30, weight: .light))
-                .foregroundStyle(Palette.link)
+                .foregroundStyle(Theme.accent)
                 .frame(width: 38, height: 38)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 17, weight: .semibold))
-                Text(withCode(detail, size: 14, color: .primary))
+                Text(withCode(detail, size: 14, color: Theme.text))
                     .font(.system(size: 15))
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
         }
     }

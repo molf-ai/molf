@@ -57,8 +57,8 @@ struct AgentsLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AgentsActivity.self) { context in
             LockScreenCard(state: context.state)
-                .activityBackgroundTint(Color.black.opacity(0.78))
-                .activitySystemActionForegroundColor(.white)
+                .activityBackgroundTint(Theme.background.opacity(0.9))
+                .activitySystemActionForegroundColor(Theme.text)
                 .opacity(context.isStale ? 0.6 : 1)
         } dynamicIsland: { context in
             let state = context.state
@@ -114,13 +114,13 @@ struct Needing: View {
     var body: some View {
         if count > 0 {
             HStack(spacing: 5) {
-                Circle().fill(Color(red: 64 / 255, green: 156 / 255, blue: 1)).frame(width: 8, height: 8)
+                Circle().fill(Theme.needsYou).frame(width: 8, height: 8)
                 if counted {
                     Text(count, format: .number).font(.system(size: 15, weight: .semibold))
                 }
             }
         } else {
-            ProgressView().progressViewStyle(.circular).tint(.white)
+            ProgressView().progressViewStyle(.circular).tint(Theme.working)
         }
     }
 }
@@ -143,7 +143,7 @@ struct IslandHeading: View {
     var body: some View {
         HStack(spacing: 10) {
             if focus.question == .finished {
-                Circle().fill(Color(red: 64 / 255, green: 156 / 255, blue: 1)).frame(width: 8, height: 8)
+                Circle().fill(Theme.done).frame(width: 8, height: 8)
             } else {
                 Logo(side: 34)
             }
@@ -183,9 +183,9 @@ struct Answers: View {
                 Text(.open)
                     .font(.system(size: 17, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Color.white.opacity(0.16), in: Capsule())
+                    .background(Theme.raised, in: Capsule())
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.text)
         }
     }
 }
@@ -221,7 +221,7 @@ struct LockScreenCard: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.text)
         .padding(16)
     }
 }

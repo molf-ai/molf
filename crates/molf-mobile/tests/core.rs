@@ -795,6 +795,42 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
     assert_eq!(core.hosts()[0].waiting, 0);
 }
 
+/// The phone's local notifications in the background (MB9, D338): for the
+/// grace the connection stays, and with it the list, so an agent that asks
+/// or finishes meanwhile is still news — the app is alive to post it.
+#[test]
+fn an_agent_that_asks_during_the_background_grace_is_still_news() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "agent");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    let event = |signal| molf_agents::HookEvent {
+        session: session.id.0,
+        incarnation: session.incarnation,
+        run: "r1".into(),
+        agent: molf_agents::Agent::Claude,
+        signal,
+    };
+    daemon.hub.agent_event(event(molf_agents::Signal::Started));
+    daemon.hub.agent_event(event(molf_agents::Signal::Working));
+
+    core.background();
+    let noted_as = |dot| {
+        let noted = noted.clone();
+        move || noted.attention.lock().unwrap().iter().any(|(s, _, k)| *s == session.id.0 && *k == Some(dot))
+    };
+    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "Bash".into() }));
+    assert!(until(noted_as(molf_mobile::AgentDot::Waiting)), "a question in the background was no news");
+    daemon.hub.agent_event(event(molf_agents::Signal::Working));
+    daemon.hub.agent_event(event(molf_agents::Signal::Done));
+    assert!(until(noted_as(molf_mobile::AgentDot::Done)), "a finished turn in the background was no news");
+    assert_eq!(core.hosts()[0].status.kind, HostKind::Connected, "closed before the grace");
+}
+
 #[test]
 fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     if std::env::var_os(molf_voice::API_KEY_VARIABLE).is_some() {
@@ -1316,9 +1352,9 @@ fn a_phone_pairs_with_a_daemon_on_another_machine() {
     );
 }
 
-/// The phone paints a screen in its own theme, Ayu Dark, whatever the desk
-/// told the daemon of its own (T11, D283): the red of the program is the
-/// phone's red, the background the phone's.
+/// The phone paints a screen in its own theme, Tokyo Night (D335), whatever
+/// the desk told the daemon of its own (T11, D283): the red of the program
+/// is the phone's red, the background the phone's.
 #[test]
 fn the_phone_paints_a_screen_in_its_own_theme() {
     let daemon = start(free_port());
@@ -1340,7 +1376,7 @@ fn the_phone_paints_a_screen_in_its_own_theme() {
         Some((span.fg, screen.fg, screen.bg))
     };
     assert!(until(|| red().is_some()), "{}", screen_text(&core, &host, session.id.0));
-    assert_eq!(red(), Some((Some(0xef7177), 0xd5d2c8, 0x0b0e14)));
+    assert_eq!(red(), Some((Some(0xf7768e), 0xc0caf5, 0x1a1b26)));
 }
 
 /// D292, D293 from the phone: the conversation as rows, a message shown at

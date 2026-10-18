@@ -16,38 +16,44 @@ struct ChatScreen: View {
     var body: some View {
         let chat = model.chat
         let working = model.row(ref)?.agent?.state == .working
-        VStack(spacing: 0) {
-            Group {
-                if let chat, chat.loaded {
-                    if chat.rows.isEmpty, chat.pending.isEmpty {
-                        ContentUnavailableView {
-                            Text(.chatEmpty)
-                        } description: {
-                            Text(.chatEmptyDetail)
-                        }
-                    } else {
-                        transcript(chat)
+        Group {
+            if let chat, chat.loaded {
+                if chat.rows.isEmpty, chat.pending.isEmpty {
+                    ContentUnavailableView {
+                        Text(.chatEmpty)
+                            .foregroundStyle(Theme.text)
+                    } description: {
+                        Text(.chatEmptyDetail)
+                            .foregroundStyle(Theme.secondary)
                     }
                 } else {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    transcript(chat)
                 }
+            } else {
+                ProgressView()
+                    .tint(Theme.muted)
             }
-            .frame(maxHeight: .infinity)
-            if let question = chat?.question {
-                QuestionCard(question: question) { allow in
-                    model.chatAnswer(question, allow: allow)
-                } terminal: {
-                    model.setMode(.terminal, for: ref)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.background)
+        // The question and the composer float over the conversation, which
+        // scrolls on under the glass (D337).
+        .safeAreaBar(edge: .bottom) {
+            VStack(spacing: 10) {
+                if let question = chat?.question {
+                    QuestionCard(question: question) { allow in
+                        model.chatAnswer(question, allow: allow)
+                    } terminal: {
+                        model.setMode(.terminal, for: ref)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                composer(working: working)
             }
-            composer(working: working, asking: chat?.question != nil)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
         }
         .animation(.snappy, value: chat?.question)
-        .background(Color(uiColor: .systemBackground))
     }
 
     private func transcript(_ chat: ChatSnapshot) -> some View {
@@ -56,7 +62,7 @@ struct ChatScreen: View {
                 if let line = [chat.model, chat.mode].compactMap({ $0 }).nonEmpty?.joined(separator: " · ") {
                     Text(verbatim: line)
                         .font(.system(size: 12))
-                        .foregroundStyle(Palette.secondary)
+                        .foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity)
                 }
                 ForEach(chat.rows, id: \.number) { row in
@@ -70,55 +76,59 @@ struct ChatScreen: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        // A bar's own edge is a hard line; the conversation should fade
+        // under the composer and the navigation bar instead.
+        .scrollEdgeEffectStyle(.soft, for: .all)
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("chat")
     }
 
-    private func composer(working: Bool, asking: Bool) -> some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(.chatMessage, text: $draft, axis: .vertical)
+    /// A pill on the raised surface, under glass, and a round accent button
+    /// beside it — the composer of a messenger, which is what the person
+    /// already knows how to use.
+    private func composer(working: Bool) -> some View {
+        GlassEffectContainer(spacing: 10) {
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField(text: $draft, prompt: Text(.chatMessage).foregroundStyle(Theme.muted), axis: .vertical) {
+                    Text(.chatMessage)
+                }
                 .lineLimit(1...6)
                 .focused($composing)
                 .font(.system(size: 17))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                }
+                .foregroundStyle(Theme.text)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
+                .frame(minHeight: 46)
+                .glassEffect(.regular.tint(Theme.raised.opacity(0.85)).interactive(), in: RoundedRectangle(cornerRadius: 23, style: .continuous))
                 .accessibilityIdentifier("chat-input")
-            if working {
-                Button { model.chatInterrupt() } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(Palette.destructive, in: Circle())
+                if working {
+                    Button { model.chatInterrupt() } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Theme.background)
+                            .frame(width: 46, height: 46)
+                    }
+                    .glassEffect(.regular.tint(Theme.error).interactive(), in: Circle())
+                    .accessibilityLabel(Text(.stop))
+                    .accessibilityIdentifier("chat-stop")
                 }
-                .accessibilityLabel(Text(.stop))
-                .accessibilityIdentifier("chat-stop")
+                Button(action: send) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(sendable ? Theme.background : Theme.muted)
+                        .frame(width: 46, height: 46)
+                }
+                .glassEffect(sendable ? .regular.tint(Theme.accent).interactive() : .regular.tint(Theme.raised.opacity(0.85)), in: Circle())
+                .disabled(!sendable)
+                .accessibilityLabel(Text(.send))
+                .accessibilityIdentifier("chat-send")
             }
-            Button(action: send) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(sendable ? Palette.action : Color.gray.opacity(0.4), in: Circle())
-            }
-            .disabled(!sendable)
-            .accessibilityLabel(Text(.send))
-            .accessibilityIdentifier("chat-send")
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
-        .background(.bar)
     }
 
     private var sendable: Bool {
@@ -166,11 +176,11 @@ struct ChatRowView: View {
                     Image(systemName: "brain")
                 }
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(Theme.muted)
             } content: {
                 Text(verbatim: text)
                     .font(.system(size: 14))
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(Theme.secondary)
                     .textSelection(.enabled)
             }
         case .tool(let number, _, let name, let summary, let detail, let output, let failed):
@@ -188,6 +198,8 @@ struct ChatRowView: View {
     }
 }
 
+/// The person's own message: the accent as a tint on the dark, not a fill —
+/// a bright bubble per message would outshout the agents' states.
 struct UserBubble: View {
     let text: String
     var faded = false
@@ -197,10 +209,15 @@ struct UserBubble: View {
             Spacer(minLength: 48)
             Text(verbatim: text)
                 .font(.system(size: 16))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.text)
                 .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(Palette.action.opacity(faded ? 0.55 : 1), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.vertical, 10)
+                .background(Theme.accent.opacity(0.2), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(Theme.accent.opacity(0.3), lineWidth: 1)
+                }
+                .opacity(faded ? 0.6 : 1)
                 .textSelection(.enabled)
         }
     }
@@ -222,25 +239,27 @@ struct PendingBubble: View {
                     } icon: {
                         Image(systemName: "clock")
                     }
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(Theme.muted)
                 case .delivered:
                     Label {
                         Text(.chatDelivered)
                     } icon: {
                         Image(systemName: "checkmark")
                     }
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(Theme.muted)
                 case .refused:
                     Label {
                         Text(.chatRefused)
                     } icon: {
                         Image(systemName: "exclamationmark.circle.fill")
                     }
-                    .foregroundStyle(Palette.danger)
+                    .foregroundStyle(Theme.error)
                     Button(.retry, action: retry)
                         .buttonStyle(.borderless)
+                        .tint(Theme.accent)
                     Button(.chatDelete, role: .destructive, action: forget)
                         .buttonStyle(.borderless)
+                        .tint(Theme.error)
                 }
             }
             .font(.system(size: 12))
@@ -265,8 +284,8 @@ struct Folded<Header: View, Content: View>: View {
                     header()
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Palette.secondary)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }
                 .contentShape(Rectangle())
@@ -279,6 +298,10 @@ struct Folded<Header: View, Content: View>: View {
     }
 }
 
+/// A tool call as a compact card: its name and what it was given on one
+/// line, and how it went. A running tool turns the working ring; a finished
+/// one is a muted check — only a failure is coloured, so a long turn of
+/// tool calls does not light the chat up.
 struct ToolRow: View {
     let name: String
     let summary: String
@@ -291,29 +314,35 @@ struct ToolRow: View {
         Folded(open: $open) {
             HStack(spacing: 8) {
                 Image(systemName: toolSymbol(name))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Palette.secondary)
-                    .frame(width: 18)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 16)
                 Text(verbatim: name)
                     .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.secondary)
                 if !summary.isEmpty {
                     Text(verbatim: summary)
                         .font(.system(size: 13, design: .monospaced))
-                        .foregroundStyle(Palette.secondary)
+                        .foregroundStyle(Theme.muted)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
-                if output == nil {
-                    ProgressView().controlSize(.mini)
-                } else if failed {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(Palette.danger)
-                        .accessibilityLabel(Text(.chatToolFailed))
-                } else {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                Group {
+                    if output == nil {
+                        WorkingRing(size: 14)
+                    } else if failed {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Theme.error)
+                            .accessibilityLabel(Text(.chatToolFailed))
+                    } else {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Theme.muted)
+                    }
                 }
+                .frame(width: 16, height: 16)
             }
         } content: {
             VStack(alignment: .leading, spacing: 8) {
@@ -324,17 +353,21 @@ struct ToolRow: View {
                     ScrollView(.horizontal) {
                         Text(verbatim: firstLines(output))
                             .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(failed ? Palette.danger : Color.primary)
+                            .foregroundStyle(failed ? Theme.error : Theme.secondary)
                             .textSelection(.enabled)
                             .padding(10)
                     }
-                    .background(Palette.code, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Theme.sunken, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(Palette.tool, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Theme.edge, lineWidth: 0.5)
+        }
     }
 }
 
@@ -375,7 +408,7 @@ struct DiffLines: View {
             }
             .padding(8)
         }
-        .background(Palette.code, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Theme.sunken, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .textSelection(.enabled)
     }
 
@@ -389,16 +422,16 @@ struct DiffLines: View {
 
     private func ink(_ mark: ChatMark) -> Color {
         switch mark {
-        case .added: Color(uiColor: UIColor(light: 0x1A7F37, dark: 0x7EE787))
-        case .removed: Color(uiColor: UIColor(light: 0xCF222E, dark: 0xFFA198))
-        case .context: Palette.secondary
+        case .added: Theme.done
+        case .removed: Theme.error
+        case .context: Theme.muted
         }
     }
 
     private func fill(_ mark: ChatMark) -> Color {
         switch mark {
-        case .added: Color.green.opacity(0.12)
-        case .removed: Color.red.opacity(0.12)
+        case .added: Theme.done.opacity(0.1)
+        case .removed: Theme.error.opacity(0.1)
         case .context: Color.clear
         }
     }
@@ -414,10 +447,11 @@ struct NoteRow: View {
             ScrollView(.horizontal) {
                 Text(verbatim: firstLines(text))
                     .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Theme.secondary)
                     .textSelection(.enabled)
                     .padding(10)
             }
-            .background(Palette.code, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(Theme.sunken, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         case .error:
             Label {
                 Text(verbatim: text)
@@ -425,7 +459,7 @@ struct NoteRow: View {
                 Image(systemName: "exclamationmark.triangle.fill")
             }
             .font(.system(size: 14))
-            .foregroundStyle(Palette.danger)
+            .foregroundStyle(Theme.error)
         case .interrupted:
             caption(Text(.chatInterrupted))
         case .compacted:
@@ -436,30 +470,38 @@ struct NoteRow: View {
     private func caption(_ text: Text) -> some View {
         text
             .font(.system(size: 12))
-            .foregroundStyle(Palette.secondary)
+            .foregroundStyle(Theme.muted)
             .frame(maxWidth: .infinity)
     }
 }
 
 /// A permission question (D293): Allow and Deny when the chat can answer
-/// it, else the way to the terminal, where the dialog is.
+/// it, else the way to the terminal, where the dialog is. Its left edge is
+/// the needs-you colour — the one card on the screen that waits for the
+/// person.
 struct QuestionCard: View {
     let question: ChatQuestion
     let answer: (Bool) -> Void
     let terminal: () -> Void
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 24, style: .continuous)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label {
                 Text(.chatAllowTool(tool: question.tool))
                     .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.text)
             } icon: {
                 Image(systemName: "hand.raised.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Theme.needsYou)
             }
             if !question.summary.isEmpty {
                 Text(verbatim: question.summary)
                     .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(Theme.secondary)
                     .lineLimit(6)
                     .textSelection(.enabled)
             }
@@ -475,39 +517,49 @@ struct QuestionCard: View {
                     Button { answer(false) } label: {
                         Text(.chatDeny)
                             .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
                     .accessibilityIdentifier("deny")
                     Button { answer(true) } label: {
                         Text(.chatAllow)
                             .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Theme.background)
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                     .buttonBorderShape(.capsule)
-                    .tint(Palette.action)
+                    .tint(Theme.accent)
                     .accessibilityIdentifier("allow")
                 }
+                .padding(.top, 2)
             } else {
                 Text(.chatAnswerInTerminal)
                     .font(.system(size: 14))
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(Theme.secondary)
                 Button(action: terminal) {
                     Label(.showTerminal, systemImage: "apple.terminal")
                         .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Theme.text)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
             }
         }
-        .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+        .padding(EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 16))
+        .background {
+            shape.fill(Theme.raised)
+                .overlay(alignment: .leading) {
+                    Theme.needsYou.frame(width: 4)
+                }
+                .clipShape(shape)
         }
+        .overlay {
+            shape.strokeBorder(Theme.needsYou.opacity(0.3), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
     }
 }

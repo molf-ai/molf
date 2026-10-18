@@ -7,6 +7,15 @@ struct FlofApp: App {
     @State private var grace = BackgroundGrace()
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        // A bar's title is UIKit's to draw, in the system's white unless
+        // told: the theme's text instead (D336). The bar itself stays the
+        // system's glass.
+        let titles: [NSAttributedString.Key: Any] = [.foregroundColor: Theme.UI.text]
+        UINavigationBar.appearance().titleTextAttributes = titles
+        UINavigationBar.appearance().largeTitleTextAttributes = titles
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView(model: model)

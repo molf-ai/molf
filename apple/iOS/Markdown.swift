@@ -126,7 +126,13 @@ func inlineMarkdown(_ text: String) -> AttributedString {
         interpretedSyntax: .inlineOnlyPreservingWhitespace,
         failurePolicy: .returnPartiallyParsedIfPossible
     )
-    return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    var parsed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    // `code` on the raised surface, as a code span reads in the window.
+    for run in parsed.runs where run.inlinePresentationIntent?.contains(.code) == true {
+        parsed[run.range].backgroundColor = Theme.raised
+        parsed[run.range].foregroundColor = Theme.secondary
+    }
+    return parsed
 }
 
 struct MarkdownText: View {
@@ -139,6 +145,7 @@ struct MarkdownText: View {
             }
         }
         .font(.system(size: 16))
+        .foregroundStyle(Theme.text)
         .textSelection(.enabled)
     }
 
@@ -153,16 +160,11 @@ struct MarkdownText: View {
                 .font(.system(size: level == 1 ? 22 : level == 2 ? 19 : 17, weight: .bold))
                 .padding(.top, 4)
         case .code(let code):
-            ScrollView(.horizontal) {
-                Text(verbatim: code)
-                    .font(.system(size: 13, design: .monospaced))
-                    .padding(10)
-            }
-            .background(Palette.code, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            CodeBlock(text: code, size: 13)
         case .item(let marker, let text, let depth):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(verbatim: marker)
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(Theme.muted)
                     .monospacedDigit()
                 Text(inlineMarkdown(text))
                     .fixedSize(horizontal: false, vertical: true)
@@ -171,21 +173,39 @@ struct MarkdownText: View {
         case .quote(let text):
             HStack(spacing: 10) {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Palette.secondary)
+                    .fill(Theme.muted)
                     .frame(width: 3)
                 Text(inlineMarkdown(text))
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .rule:
-            Divider()
+            Rectangle()
+                .fill(Theme.edge)
+                .frame(height: 1)
         case .table(let lines):
-            ScrollView(.horizontal) {
-                Text(verbatim: lines.joined(separator: "\n"))
-                    .font(.system(size: 12, design: .monospaced))
-                    .padding(10)
-            }
-            .background(Palette.code, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            CodeBlock(text: lines.joined(separator: "\n"), size: 12)
+        }
+    }
+}
+
+/// Code as the window's terminal shows it: monospaced on the darkest
+/// surface (#16161e), scrolled sideways rather than wrapped.
+struct CodeBlock: View {
+    let text: String
+    let size: CGFloat
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            Text(verbatim: text)
+                .font(.system(size: size, design: .monospaced))
+                .foregroundStyle(Theme.text)
+                .padding(12)
+        }
+        .background(Theme.sunken, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Theme.edge, lineWidth: 0.5)
         }
     }
 }

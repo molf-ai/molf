@@ -35,7 +35,7 @@ struct SessionScreen: View {
                             Label(.showChat, systemImage: "bubble.left.and.text.bubble.right")
                         }
                     }
-                    .tint(.primary)
+                    .tint(Theme.text)
                     .accessibilityIdentifier("mode")
                     .environment(\.colorScheme, look)
                 }
@@ -46,7 +46,7 @@ struct SessionScreen: View {
                 } label: {
                     Label(.sessionActions, systemImage: "ellipsis")
                 }
-                .tint(.primary)
+                .tint(Theme.text)
                 .environment(\.colorScheme, look)
             }
         }
@@ -71,7 +71,7 @@ struct TerminalScreen: View {
                 .padding(.horizontal, 8)
                 .padding(.bottom, keyboard ? 8 : -8)
         }
-        .background(Color(uiColor: model.terminalBackground.map { UIColor(rgb: $0) } ?? Palette.terminal).ignoresSafeArea())
+        .background(Color(uiColor: model.terminalBackground.map { UIColor(rgb: $0) } ?? Theme.UI.background).ignoresSafeArea())
         .environment(\.colorScheme, terminalScheme)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboard = true
@@ -89,10 +89,12 @@ struct SessionTitle: View {
         VStack(spacing: 0) {
             Text(verbatim: row?.name ?? "")
                 .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.text)
             if let row {
+                // In the colour of its state, as the row's glyph is.
                 StatusText(status: status(of: row))
                     .font(.system(size: 13))
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(AgentLook(row).ink)
             }
         }
         .lineLimit(1)
@@ -138,10 +140,10 @@ struct KeyPanel: View {
             }
         }
         .padding(8)
-        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
+                .strokeBorder(Theme.edge, lineWidth: 0.5)
         }
     }
 
@@ -159,15 +161,15 @@ struct KeyPanel: View {
         return Button { model.toggleDictation() } label: {
             Group {
                 if recording {
-                    RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 14, height: 14)
+                    RoundedRectangle(cornerRadius: 3).fill(Theme.background).frame(width: 14, height: 14)
                 } else {
                     Image(systemName: "mic").font(.system(size: 18))
                 }
             }
-            .foregroundStyle(recording ? .white : .primary)
+            .foregroundStyle(recording ? Theme.background : Theme.text)
             .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
-            .background(recording ? Palette.destructive : Palette.key, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .shadow(color: Palette.keyShadow, radius: 0, y: 1)
+            .background(recording ? Theme.error : Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .shadow(color: Color.black.opacity(0.3), radius: 0, y: 1)
         }
         .accessibilityLabel(Text(recording ? .dictateStop : .dictate))
         .accessibilityIdentifier("mic")
@@ -177,10 +179,10 @@ struct KeyPanel: View {
         Button { model.textLine.toggle() } label: {
             Image(systemName: "keyboard")
                 .font(.system(size: 17))
-                .foregroundStyle(model.textLine ? .white : .primary)
+                .foregroundStyle(model.textLine ? Theme.background : Theme.text)
                 .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
-                .background(model.textLine ? Palette.action : Palette.key, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .shadow(color: Palette.keyShadow, radius: 0, y: 1)
+                .background(model.textLine ? Theme.accent : Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: Color.black.opacity(0.3), radius: 0, y: 1)
         }
         .accessibilityLabel(Text(.typeALine))
         .accessibilityIdentifier("text-line-key")
@@ -195,14 +197,14 @@ struct KeyPanel: View {
                 .font(.system(size: 17))
                 .padding(.horizontal, 16)
                 .frame(height: 40)
-                .background(Palette.raised, in: Capsule())
+                .background(Theme.raised, in: Capsule())
                 .accessibilityIdentifier("text-line")
             Button(action: send) {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.background)
                     .frame(width: 40, height: 40)
-                    .background(Palette.action, in: Circle())
+                    .background(Theme.accent, in: Circle())
             }
             .accessibilityLabel(Text(.send))
         }
@@ -224,15 +226,15 @@ struct KeyCap: View {
     var body: some View {
         label
             .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(active ? .white : .primary)
+            .foregroundStyle(active ? Theme.background : Theme.text)
             .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
-            .background(active ? Palette.action : Palette.key, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .shadow(color: Palette.keyShadow, radius: 0, y: 1)
+            .background(active ? Theme.accent : Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .shadow(color: Color.black.opacity(0.3), radius: 0, y: 1)
             .overlay(alignment: .topTrailing) {
                 if let popup = key.popup {
                     Text(verbatim: popup)
                         .font(.system(size: 9))
-                        .foregroundStyle(Palette.secondary)
+                        .foregroundStyle(Theme.muted)
                         .padding(EdgeInsets(top: 3, leading: 0, bottom: 0, trailing: 5))
                 }
             }
@@ -304,9 +306,9 @@ struct DictationRow: View {
             Button(action: discard) {
                 Image(systemName: "xmark")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Theme.text)
                     .frame(width: 40, height: 40)
-                    .background(Palette.raised, in: Circle())
+                    .background(Theme.raised, in: Circle())
             }
             .accessibilityLabel(Text(.discardRecording))
             .accessibilityIdentifier("discard")
@@ -314,14 +316,14 @@ struct DictationRow: View {
                 if dictation.transcribing {
                     ProgressView().controlSize(.small)
                     Text(.transcribing)
-                        .foregroundStyle(Palette.secondary)
+                        .foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    Circle().fill(Color(rgb: 0xFF453A)).frame(width: 8, height: 8)
+                    Circle().fill(Theme.error).frame(width: 8, height: 8)
                     HStack(spacing: 3) {
                         ForEach(Array(dictation.levels.enumerated()), id: \.offset) { _, level in
                             RoundedRectangle(cornerRadius: 2)
-                                .fill(Palette.danger)
+                                .fill(Theme.error)
                                 .frame(width: 3, height: 3 + 19 * CGFloat(min(max(level, 0), 1)))
                         }
                     }
@@ -333,7 +335,7 @@ struct DictationRow: View {
             .font(.system(size: 15))
             .padding(.horizontal, 16)
             .frame(height: 40)
-            .background(Palette.raised, in: Capsule())
+            .background(Theme.raised, in: Capsule())
         }
     }
 }

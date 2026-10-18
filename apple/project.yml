@@ -79,7 +79,11 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSSupportsLiveActivities: true
-        UILaunchScreen: {}
+        # Tokyo Night, dark (D336): the launch screen in the app's own
+        # background, and every system sheet, alert and keyboard dark.
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIUserInterfaceStyle: Dark
         NSLocalNetworkUsageDescription: flof connects to your own computer on the local network.
         NSMicrophoneUsageDescription: flof dictates into the terminal of your computer.
         NSCameraUsageDescription: flof scans the pairing code your computer shows.
@@ -100,6 +104,7 @@ targets:
       - path: Widget
       - path: iOS/LiveActivity.swift
       - path: Shared/Ago.swift
+      - path: Shared/Theme.swift
       - path: Shared/Localizable.xcstrings
       - path: iOS/Assets.xcassets
     settings:

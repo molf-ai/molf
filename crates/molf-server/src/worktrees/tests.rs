@@ -345,3 +345,128 @@ fn every_worktree_of_a_project_is_listed_from_any_folder_of_it() {
     }
     assert_eq!(lists[0].folder, folders[0], "each answer names the folder asked");
 }
+
+/// A commit made at `at` (seconds since the epoch), as if long ago.
+fn commit_at(dir: &Path, file: &str, at: u64) {
+    std::fs::write(dir.join(file), file).unwrap();
+    sh_git(dir, &["add", file]);
+    let date = format!("@{at} +0000");
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", file])
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+/// D351: every worktree of the repository with what the host knows of it —
+/// merged into `origin/main` or not, its upstream ahead or gone, what is
+/// not pushed and not committed, a detached one's last commit — from any
+/// folder of it, all of them or those asked for.
+#[test]
+fn the_facts_of_every_worktree_say_what_is_merged_pushed_and_committed() {
+    let repos = repos();
+    let main = &repos.main;
+    let long_ago = 1_700_000_000;
+    let path = |name: &str| repos.top.join(format!("shop-{name}"));
+
+    // Merged: its commit is on origin/main.
+    create(&new(main, "done")).unwrap();
+    commit_at(&path("done"), "done-file", long_ago);
+    sh_git(main, &["merge", "-q", "--ff-only", "done"]);
+    sh_git(main, &["push", "-q", "origin", "main"]);
+    // Not pushed, and a file not committed.
+    create(&new(main, "wip")).unwrap();
+    commit_at(&path("wip"), "wip-file", long_ago + 10);
+    std::fs::write(path("wip").join("loose"), "x").unwrap();
+    // Pushed and tracked, then one ahead.
+    create(&new(main, "ahead")).unwrap();
+    commit_at(&path("ahead"), "ahead-1", long_ago);
+    sh_git(&path("ahead"), &["push", "-q", "-u", "origin", "ahead"]);
+    commit_at(&path("ahead"), "ahead-2", long_ago + 20);
+    // Tracked, and its branch deleted on the remote.
+    create(&new(main, "gone")).unwrap();
+    commit_at(&path("gone"), "gone-file", long_ago);
+    sh_git(&path("gone"), &["push", "-q", "-u", "origin", "gone"]);
+    sh_git(&path("gone"), &["push", "-q", "origin", "--delete", "gone"]);
+    // On no branch.
+    sh_git(main, &["worktree", "add", "-q", "--detach", path("loose").to_str().unwrap()]);
+
+    let wip = path("wip");
+    let sessions_of = |at: &Path| u32::from(at == wip.as_path());
+    let facts = facts::facts(&path("ahead"), &[], sessions_of, None).unwrap();
+    assert_eq!((facts.repo.as_path(), facts.default.as_str(), facts.remotes), (main.as_path(), "origin/main", true));
+    let of = |name: &str| {
+        let at = if name == "main" { main.clone() } else { path(name) };
+        facts.worktrees.iter().find(|w| w.path.as_path() == at).unwrap_or_else(|| panic!("{name}")).clone()
+    };
+    assert_eq!(facts.worktrees.len(), 6, "{:?}", facts.worktrees);
+
+    let main_facts = of("main");
+    assert!(main_facts.main && !main_facts.merged, "the main checkout is merged into nothing");
+    let done = of("done");
+    assert!(done.merged && !done.main);
+    assert_eq!((done.committed, done.subject.as_deref()), (Some(long_ago), Some("done-file")));
+    assert_eq!((done.changes, done.unpushed), (Some(0), Some(0)));
+    assert!(done.used.is_some(), "its HEAD moved when it was made");
+
+    let wip_facts = of("wip");
+    assert!(!wip_facts.merged);
+    assert_eq!((wip_facts.changes, wip_facts.unpushed, wip_facts.sessions), (Some(1), Some(1), 1));
+    assert_eq!(wip_facts.upstream, None, "a new branch tracks nothing (D315)");
+
+    let ahead = of("ahead").upstream.expect("tracked");
+    assert_eq!((ahead.name.as_str(), ahead.ahead, ahead.behind, ahead.gone), ("origin/ahead", 1, 0, false));
+    assert_eq!(of("ahead").unpushed, Some(1));
+    assert!(of("gone").upstream.is_some_and(|upstream| upstream.gone), "merged by squash, say");
+
+    let loose = of("loose");
+    assert_eq!(loose.branch, None);
+    assert!(loose.committed.is_some() && loose.subject.is_some(), "a detached HEAD's commit from its log");
+    assert!(!loose.merged);
+
+    let one = facts::facts(main, &[WirePath::new(path("wip"))], |_| 0, None).unwrap();
+    let paths: Vec<_> = one.worktrees.iter().map(|w| w.path.as_path().to_path_buf()).collect();
+    assert_eq!(paths, [path("wip")], "only what was asked for");
+
+    let plain = repos.top.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let refused = facts::facts(&plain, &[], |_| 0, None).expect_err("not a repository");
+    assert!(matches!(refused, WorktreeFailure::NotARepository { .. }));
+}
+
+#[test]
+fn branches_and_their_upstreams_are_read_as_for_each_ref_writes_them() {
+    let text = "main\x001760000000\x00origin/main\x00\x00Start\n\
+                feat\x001760000100\x00origin/feat\x00ahead 2, behind 3\x00Add: a, b\n\
+                old\x001750000000\x00origin/old\x00gone\x00Old\n\
+                local\x001760000200\x00\x00\x00\n";
+    let branches = facts::parse_refs(text);
+    assert_eq!(branches.len(), 4);
+    assert_eq!(branches[0].upstream.as_ref().map(|u| (u.ahead, u.behind, u.gone)), Some((0, 0, false)));
+    let feat = &branches[1];
+    assert_eq!((feat.committed, feat.subject.as_str()), (Some(1_760_000_100), "Add: a, b"));
+    assert_eq!(feat.upstream.as_ref().map(|u| (u.name.as_str(), u.ahead, u.behind)), Some(("origin/feat", 2, 3)));
+    assert!(branches[2].upstream.as_ref().is_some_and(|u| u.gone));
+    assert_eq!((branches[3].upstream.as_ref(), branches[3].subject.as_str()), (None, ""));
+    assert_eq!(facts::parse_track("o/x".into(), "behind 4").behind, 4);
+    assert_eq!(facts::parse_track("o/x".into(), "ahead 1").ahead, 1);
+}
+
+#[test]
+fn git_that_does_not_answer_is_given_up_on() {
+    let temp = tempfile::tempdir().unwrap();
+    let env = git::quiet_env();
+    let started = std::time::Instant::now();
+    let said = git::output_for(temp.path(), &["-c", "alias.nap=!sleep 30", "nap"], &env, Duration::from_millis(300));
+    assert_eq!(said, None);
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    assert!(git::output_for(temp.path(), &["--version"], &env, Duration::from_secs(5)).is_some());
+}

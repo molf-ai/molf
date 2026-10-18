@@ -35,16 +35,26 @@ pub(crate) struct Shim<'a> {
     /// matched as `flag` and `flag=…`. The user's wish wins: the shim adds
     /// nothing and the session falls back to presence.
     pub(crate) stand_aside: &'a [&'a str],
-    /// The file naming the Claude Code account a run starts on (D295):
-    /// Claude's shim reads it on every launch, so a run started after the
-    /// window chose another account gets that one, whichever terminal it
-    /// is typed in. Not on Windows yet: the Windows shim reads no such file.
+    /// The account a run starts on (D295, D370): the shim reads the file on
+    /// every launch, so a run started after the window chose another
+    /// account gets that one, whichever terminal it is typed in. Not on
+    /// Windows yet: the Windows shim reads no such file.
     #[cfg_attr(windows, allow(dead_code))]
-    pub(crate) account_file: Option<&'a str>,
+    pub(crate) account: Option<ShimAccount<'a>>,
     /// flof's MCP server (D404), added while its file is there. Not on
     /// Windows yet: the Windows shim reads no such file.
     #[cfg_attr(windows, allow(dead_code))]
     pub(crate) mcp: Option<Mcp<'a>>,
+}
+
+/// Where the chosen account is read, and the variables it goes into.
+pub(crate) struct ShimAccount<'a> {
+    /// `molf_agents::account_file`: the daemon's copy of the choice.
+    pub(crate) file: &'a str,
+    /// What the CLI reads: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`.
+    pub(crate) variable: &'static str,
+    /// What the choice is handed on in: `MOLF_CLAUDE_ACCOUNT`.
+    pub(crate) carrier: &'static str,
 }
 
 /// What the shim adds for flof's MCP server, and when (`crate::mcp`).
@@ -75,7 +85,17 @@ pub(crate) fn script(shim: &Shim) -> String {
         // Everything after `--` is the user's text, not flags.
         format!("for arg do\n  case $arg in\n    --) break ;;\n    {patterns}) attach=0 ;;\n  esac\ndone\n")
     };
-    let account = shim.account_file.map(|file| fill(ACCOUNT, &[("FILE", &sh(file))])).unwrap_or_default();
+    let account = shim
+        .account
+        .as_ref()
+        .map(|account| {
+            // The variables are molf's own names, plain words: no quoting.
+            fill(
+                ACCOUNT,
+                &[("FILE", &sh(account.file)), ("VAR", account.variable), ("CARRY", account.carrier), ("NAME", &name)],
+            )
+        })
+        .unwrap_or_default();
     let mcp = shim.mcp.as_ref().map(mcp).unwrap_or_default();
     fill(
         TEMPLATE,
@@ -116,32 +136,35 @@ const MCP: &str = r#"if [ -n "${MOLF_SOCKET-}" ] && [ -n "${MOLF_SESSION-}" ] &&
 fi
 "#;
 
-// The account, in order of who decided it (D295): `MOLF_CLAUDE_ACCOUNT`
-// already set — by the shim of the agent this run is started from, or typed
-// by the daemon moving a session, empty for the default — wins; then a
-// `CLAUDE_CONFIG_DIR` the person set themselves; then the file the daemon
-// writes when the window chooses. A directory that is gone is the default.
-// The choice is passed on as `MOLF_CLAUDE_ACCOUNT`, so an agent's own
-// `claude` stays where its parent is. `read` is a builtin: no `cat` needed.
+// The account, in order of who decided it (D295, D370), with
+// `MOLF_CLAUDE_ACCOUNT` and `CLAUDE_CONFIG_DIR` for Claude Code,
+// `MOLF_CODEX_ACCOUNT` and `CODEX_HOME` for Codex: the carrier already set —
+// by the shim of the agent this run is started from, or typed by the daemon
+// moving a session, empty for the default — wins; then the CLI's own
+// variable the person set themselves; then the file the daemon writes when
+// the window chooses. A directory that is gone is the default, which for
+// both CLIs is no variable at all. The choice is passed on in the carrier,
+// so an agent's own `claude` or `codex` stays where its parent is. `read` is
+// a builtin: no `cat` needed.
 #[cfg(unix)]
 const ACCOUNT: &str = r#"if [ -n "${MOLF_SOCKET-}" ] && [ -n "${MOLF_SESSION-}" ]; then
-  # The Claude Code account chosen in molf, as CLAUDE_CONFIG_DIR.
-  if [ -z "${MOLF_CLAUDE_ACCOUNT+set}" ]; then
-    if [ -n "${CLAUDE_CONFIG_DIR-}" ]; then
-      MOLF_CLAUDE_ACCOUNT=$CLAUDE_CONFIG_DIR
+  # The account chosen in molf for @{NAME}, as @{VAR}.
+  if [ -z "${@{CARRY}+set}" ]; then
+    if [ -n "${@{VAR}-}" ]; then
+      @{CARRY}=$@{VAR}
     else
-      MOLF_CLAUDE_ACCOUNT=
-      [ -r @{FILE} ] && IFS= read -r MOLF_CLAUDE_ACCOUNT < @{FILE}
-      [ -d "$MOLF_CLAUDE_ACCOUNT" ] || MOLF_CLAUDE_ACCOUNT=
+      @{CARRY}=
+      [ -r @{FILE} ] && IFS= read -r @{CARRY} < @{FILE}
+      [ -d "$@{CARRY}" ] || @{CARRY}=
     fi
   fi
-  if [ -n "$MOLF_CLAUDE_ACCOUNT" ]; then
-    CLAUDE_CONFIG_DIR=$MOLF_CLAUDE_ACCOUNT
-    export CLAUDE_CONFIG_DIR
+  if [ -n "$@{CARRY}" ]; then
+    @{VAR}=$@{CARRY}
+    export @{VAR}
   else
-    unset CLAUDE_CONFIG_DIR
+    unset @{VAR}
   fi
-  export MOLF_CLAUDE_ACCOUNT
+  export @{CARRY}
 fi
 "#;
 
@@ -332,7 +355,7 @@ mod tests {
             inject: &inject,
             needs_file: Some(r"C:\Users\my name\molf\claude-hooks.json"),
             stand_aside: &["--settings"],
-            account_file: None,
+            account: None,
             mcp: None,
         });
         assert_eq!(
@@ -351,7 +374,7 @@ mod tests {
             inject: &inject,
             needs_file: Some("/run/my dir/it's.json"),
             stand_aside: &["--settings"],
-            account_file: None,
+            account: None,
             mcp: None,
         });
         assert!(text.contains("exec \"$real\" --settings '/run/my dir/it'\\''s.json' \"$@\""), "{text}");

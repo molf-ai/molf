@@ -19,8 +19,9 @@
 //!   `settings`, `tray`, `machine`);
 //! - `net` — the glue between the phone's network and the list of clients
 //!   (`net`);
-//! - `accounts` — the Claude Code accounts and the sessions that follow a
-//!   change of account (`accounts`);
+//! - `accounts` — the agents' accounts and the Claude Code sessions that
+//!   follow a change of account; `login` — a new account's login (D372)
+//!   (`accounts`);
 //! - `integrations` — the services this host is connected to, and the
 //!   agents' MCP file that follows them (`integrations`, D400);
 //! - `kept` — the sessions written down for the next daemon, and brought
@@ -41,6 +42,7 @@ mod clients;
 mod events;
 mod integrations;
 mod kept;
+mod login;
 mod net;
 mod ports;
 mod sessions;
@@ -133,8 +135,8 @@ pub struct Hub {
     net: Arc<Net>,
 
     // accounts
-    /// The Claude Code accounts, their usage and the sessions moving
-    /// between them (D295).
+    /// The agents' accounts, their usage and the Claude Code sessions
+    /// moving between them (D295, D370).
     accounts: crate::accounts::Accounts,
 
     // integrations

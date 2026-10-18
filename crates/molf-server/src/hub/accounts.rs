@@ -1,5 +1,6 @@
-//! The Claude Code accounts as clients hold them, and the sessions that
-//! follow a change of account (D295).
+//! The agents' accounts as clients hold them — Claude Code's (D295) and
+//! Codex's (D370) — and the sessions that follow a change of Claude Code
+//! account.
 //!
 //! The choice is the host's: a window or a paired phone (D340) sends
 //! `SetAccount` and shows what comes back. Every Claude Code session of
@@ -8,6 +9,12 @@
 //! started again with `--resume` in the same terminal by a line typed at its
 //! shell. One in the middle of a turn moves when the turn ends: a turn is
 //! never cut short.
+//!
+//! A Codex session does not move (D371): the choice is written where the
+//! shim reads it, and the next `codex` started anywhere on the host takes
+//! it. The moves here read Claude Code's side only, and only Claude Code's
+//! runs: should Codex's hooks ever say which conversation a run is in, it
+//! must not reach them.
 
 use std::{
     path::{Path, PathBuf},
@@ -16,11 +23,13 @@ use std::{
 };
 
 use molf_agents::Agent;
-use molf_proto::{CallError, ClaudeAccount, ErrorCode, Move, MoveFailure, MoveState, SessionId, StateChange, WirePath};
+use molf_proto::{
+    Account, CallError, ErrorCode, Move, MoveFailure, MoveState, Provider, SessionId, StateChange, WirePath,
+};
 
 use super::Hub;
 use crate::{
-    accounts::{self, Accounts, account_of, moves, same_dir},
+    accounts::{self, Accounts, account_of, moves, poll::UsageUrls, same_dir},
     entry::Entry,
 };
 
@@ -73,38 +82,41 @@ impl Hub {
         self.accounts.refresh();
     }
 
-    /// Starts the thread that keeps the accounts current, and puts the
+    /// Starts the thread that keeps the accounts current, and puts each
     /// choice where the shim reads it: the runtime directory may be new.
-    /// The usage is asked of the service, or of the stand-in
-    /// `MOLF_USAGE_URL` names on this machine.
+    /// The usage is asked of the services, or of the stand-ins
+    /// `MOLF_USAGE_URL` and `MOLF_CODEX_USAGE_URL` name on this machine.
     pub fn start_accounts(self: &Arc<Self>) {
-        self.start_accounts_asking(accounts::usage::chosen());
+        self.start_accounts_asking(UsageUrls::chosen());
     }
 
-    /// `start_accounts` with the usage asked at `url`: a test's listener.
-    pub(crate) fn start_accounts_asking(self: &Arc<Self>, url: String) {
+    /// `start_accounts` with the usage asked at `urls`: a test's listeners.
+    pub(crate) fn start_accounts_asking(self: &Arc<Self>, urls: UsageUrls) {
         if let Some(home) = &self.accounts.home {
-            let found = accounts::discover(home, 0);
-            let chosen = self.accounts.choice.read();
-            if let Some(active) = accounts::active(&found, chosen.as_deref())
-                && let Err(error) = self.accounts.choice.mirror(&active.dir, active.default)
-            {
-                tracing::warn!("the Claude Code account is not where the shim reads it: {error}");
+            for provider in Provider::ALL {
+                let side = self.accounts.side(provider);
+                let found = accounts::discover(provider, home, 0);
+                let chosen = side.choice.read();
+                if let Some(active) = accounts::active(&found, chosen.as_deref())
+                    && let Err(error) = side.choice.mirror(&active.dir, active.default)
+                {
+                    tracing::warn!(?provider, "the account is not where the shim reads it: {error}");
+                }
             }
         }
         let (hub, wake) = (Arc::downgrade(self), self.accounts.wake.clone());
         std::thread::Builder::new()
             .name("accounts".into())
-            .spawn(move || accounts::poll::run(hub, wake, url))
+            .spawn(move || accounts::poll::run(hub, wake, urls))
             .expect("accounts thread");
     }
 
-    /// What the poller found: told to every subscriber that holds
-    /// something else. `active` is the active account's directory and
-    /// whether it is the default.
-    pub fn publish_accounts(&self, list: Vec<ClaudeAccount>, active: Option<(PathBuf, bool)>) {
+    /// What the poller found of `provider`'s accounts: told to every
+    /// subscriber that holds something else. `active` is the active
+    /// account's directory and whether it is the default.
+    pub fn publish_accounts(&self, provider: Provider, list: Vec<Account>, active: Option<(PathBuf, bool)>) {
         let registry = self.registry.lock().unwrap();
-        let mut shown = self.accounts.shown.lock().unwrap();
+        let mut shown = self.accounts.side(provider).shown.lock().unwrap();
         let mut next = molf_proto::Accounts {
             list,
             active: active.map(|(dir, _)| WirePath::new(dir)).unwrap_or_default(),
@@ -113,31 +125,35 @@ impl Hub {
         next.moves.retain(|m| registry.contains(m.session));
         if *shown != next {
             *shown = next.clone();
-            registry.tell_changed(&StateChange { accounts: Some(next), ..Default::default() });
+            registry.tell_changed(&StateChange::of_accounts(provider, next));
         }
     }
 
-    /// `SetAccount`: new runs start on `dir` from now on, and the sessions
-    /// already running follow.
-    pub fn set_account(self: &Arc<Self>, dir: &Path) -> Result<(), CallError> {
+    /// `SetAccount`: new runs of `provider` start on `dir` from now on.
+    /// Claude Code's sessions already running follow; Codex's keep theirs
+    /// (D371).
+    pub fn set_account(self: &Arc<Self>, provider: Provider, dir: &Path) -> Result<(), CallError> {
+        let side = self.accounts.side(provider);
         {
             let registry = self.registry.lock().unwrap();
-            let mut shown = self.accounts.shown.lock().unwrap();
+            let mut shown = side.shown.lock().unwrap();
             let Some(account) = shown.list.iter().find(|a| same_dir(a.dir.as_path(), dir)) else {
-                return Err(CallError::new(ErrorCode::Missing).with_message("no such Claude Code account here"));
+                return Err(CallError::new(ErrorCode::Missing).with_message("no such account here"));
             };
             let (dir, default) = (account.dir.clone(), account.default);
-            self.accounts.choice.write(dir.as_path(), default).map_err(|error| CallError::failed(error.to_string()))?;
-            tracing::info!(account = %dir.display(), "Claude Code account chosen");
+            side.choice.write(dir.as_path(), default).map_err(|error| CallError::failed(error.to_string()))?;
+            tracing::info!(?provider, account = %dir.display(), "account chosen");
             shown.active = dir;
             // A new choice starts the moves over: what failed to reach the
             // last account may reach this one. Not a move under way: its
             // thread finishes it, and then looks where the choice is now.
             shown.moves.retain(|m| m.state == MoveState::Moving);
-            registry.tell_changed(&StateChange { accounts: Some(shown.clone()), ..Default::default() });
+            registry.tell_changed(&StateChange::of_accounts(provider, shown.clone()));
         }
-        for entry in self.entries() {
-            self.revisit_move(&entry, true);
+        if provider == Provider::Claude {
+            for entry in self.entries() {
+                self.revisit_move(&entry, true);
+            }
         }
         self.accounts.wake.raise();
         Ok(())
@@ -149,7 +165,7 @@ impl Hub {
     /// to end. Called on every hook, so it decides from what is held.
     pub(super) fn revisit_move(self: &Arc<Self>, entry: &Arc<Entry>, switched: bool) {
         let (active, pending) = {
-            let shown = self.accounts.shown.lock().unwrap();
+            let shown = self.accounts.claude.shown.lock().unwrap();
             let pending = shown.moves.iter().find(|m| m.session == entry.id).map(|m| m.state.clone());
             (shown.active.clone(), pending)
         };
@@ -192,7 +208,7 @@ impl Hub {
     /// What clients hold of one session's move; `None` takes it out.
     fn set_move(&self, session: SessionId, state: Option<MoveState>) {
         let registry = self.registry.lock().unwrap();
-        let mut shown = self.accounts.shown.lock().unwrap();
+        let mut shown = self.accounts.claude.shown.lock().unwrap();
         let before = shown.moves.clone();
         shown.moves.retain(|m| m.session != session);
         if let Some(state) = state {
@@ -208,15 +224,22 @@ impl Hub {
         self.set_move(session, Some(MoveState::Moving));
         let hub = self.clone();
         let spawned = std::thread::Builder::new().name("move".into()).spawn(move || {
-            let default =
-                hub.accounts.shown.lock().unwrap().list.iter().any(|a| a.default && same_dir(a.dir.as_path(), &to));
+            let default = hub
+                .accounts
+                .claude
+                .shown
+                .lock()
+                .unwrap()
+                .list
+                .iter()
+                .any(|a| a.default && same_dir(a.dir.as_path(), &to));
             let outcome = hub.carry_move(&entry, &to, default);
             match outcome {
                 Moved::Done => {
                     tracing::info!(session = %entry.id, account = %to.display(), "Claude Code moved");
                     // Chosen again while it moved: it moves on once the run
                     // just started there says which conversation it is.
-                    let chosen = hub.accounts.shown.lock().unwrap().active.clone();
+                    let chosen = hub.accounts.claude.shown.lock().unwrap().active.clone();
                     let again = !same_dir(chosen.as_path(), &to);
                     hub.set_move(entry.id, again.then_some(MoveState::AfterTurn));
                 }
@@ -303,6 +326,7 @@ impl Hub {
                 let from = account_of(&conversation.transcript).map(Path::to_path_buf).unwrap_or_default();
                 let was_default = self
                     .accounts
+                    .claude
                     .shown
                     .lock()
                     .unwrap()
@@ -327,7 +351,7 @@ impl Hub {
             return Moved::Gone;
         }
         std::thread::sleep(PROMPT_SETTLE);
-        let line = moves::command_line(&shell, &to, default, &args);
+        let line = moves::claude_line(&shell, &to, default, &args);
         if session.write(format!("{line}\r").as_bytes()).is_err() {
             return Moved::Gone;
         }

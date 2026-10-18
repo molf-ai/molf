@@ -57,6 +57,8 @@ pub(super) struct StandIn {
     pub(super) asking: std::cell::Cell<bool>,
     /// The host's Claude Code accounts (D295); `SetAccount` moves `active`.
     pub(super) accounts: RefCell<Option<molf_proto::Accounts>>,
+    /// Its Codex accounts (D370), likewise.
+    pub(super) codex_accounts: RefCell<Option<molf_proto::Accounts>>,
     /// The agents' past conversations `Conversations` answers with, all of
     /// them whatever folders are asked about (S13).
     pub(super) conversations: RefCell<Vec<molf_proto::Conversation>>,
@@ -69,6 +71,11 @@ pub(super) struct StandIn {
     pub(super) worktree_state: RefCell<Option<molf_proto::WorktreeState>>,
     /// What `Worktrees` answers (D332): each listing whose folder is asked.
     pub(super) worktrees: RefCell<Vec<molf_proto::RepoWorktrees>>,
+    /// What `WorktreeFacts` answers (D351), those asked for of it; `None`
+    /// is a folder in no repository. A worktree `RemoveWorktree` removes
+    /// goes from it, and from `worktrees`, unless `worktree_state` says
+    /// what to remove.
+    pub(super) worktree_facts: RefCell<Option<molf_proto::RepoFacts>>,
     /// The forwards asked of this host's `ssh` (D331): here, there, and
     /// whether it was a cancel; a thread's, so behind a lock.
     pub(super) forwards: std::sync::Arc<std::sync::Mutex<Vec<(u16, u16, bool)>>>,
@@ -172,6 +179,7 @@ impl StandIn {
                     name: self.machine().name,
                     accounts: self.accounts.borrow().clone(),
                     integrations: Some(self.integrations()),
+                    codex_accounts: self.codex_accounts.borrow().clone(),
                     ..Default::default()
                 };
                 (CallResult::State(state), std::mem::take(&mut *self.before_list.borrow_mut()))
@@ -247,15 +255,41 @@ impl StandIn {
                 (CallResult::Ok, vec![Update::DaemonSettings(self.daemon_settings())])
             }
             Call::Agents { .. } => (CallResult::Agents { agents: Vec::new() }, Vec::new()),
-            Call::SetAccount { dir } => {
-                let mut accounts = self.accounts.borrow_mut();
+            Call::SetAccount { dir, provider } => {
+                let mut accounts = match provider {
+                    molf_proto::Provider::Claude => self.accounts.borrow_mut(),
+                    molf_proto::Provider::Codex => self.codex_accounts.borrow_mut(),
+                };
                 let Some(accounts) = accounts.as_mut().filter(|a| a.list.iter().any(|account| account.dir == dir))
                 else {
                     return (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::Missing)), Vec::new());
                 };
                 accounts.active = dir;
-                let change = molf_proto::StateChange { accounts: Some(accounts.clone()), ..Default::default() };
+                let change = molf_proto::StateChange::of_accounts(provider, accounts.clone());
                 (CallResult::Ok, vec![Update::StateChanged(change)])
+            }
+            // A new account's terminal (D372): a shell in home, as `Spawn`
+            // answers; the login itself is the daemon's.
+            Call::AddAccount { .. } => {
+                let mut next = self.next.borrow_mut();
+                *next += 1;
+                let info = SessionInfo {
+                    id: molf_proto::SessionId(*next),
+                    incarnation: 1,
+                    name: format!("session {next}"),
+                    user_name: None,
+                    cwd: molf_proto::WirePath::from("/home/u"),
+                    title: String::new(),
+                    cols: 80,
+                    rows: 24,
+                    lifecycle: molf_proto::Lifecycle::Running,
+                    agent: None,
+                    pinned: false,
+                    repo: None,
+                    ports: None,
+                };
+                sessions.push(info.clone());
+                (CallResult::Spawned { session: info.clone() }, vec![Update::SessionAdded { session: info }])
             }
             Call::Conversations { .. } => {
                 (CallResult::Conversations { conversations: self.conversations.borrow().clone() }, Vec::new())
@@ -271,7 +305,8 @@ impl StandIn {
             | Call::CreateWorktree(_)
             | Call::WorktreeState { .. }
             | Call::RemoveWorktree(_)
-            | Call::Worktrees { .. }) => self.worktree(call, &mut sessions),
+            | Call::Worktrees { .. }
+            | Call::WorktreeFacts { .. }) => self.worktree(call, &mut sessions),
             Call::NetStatus => (
                 CallResult::NetStatus(molf_proto::NetStatus {
                     listening: Vec::new(),
@@ -324,6 +359,42 @@ impl StandIn {
                 let repos =
                     self.worktrees.borrow().iter().filter(|repo| folders.contains(&repo.folder)).cloned().collect();
                 (CallResult::Worktrees { repos }, Vec::new())
+            }
+            Call::WorktreeFacts { folder, paths } => match self.worktree_facts.borrow().clone() {
+                Some(mut facts) => {
+                    facts.worktrees.retain(|w| paths.is_empty() || paths.contains(&w.path));
+                    (CallResult::WorktreeFacts(facts), Vec::new())
+                }
+                None => {
+                    let failure = molf_proto::WorktreeFailure::NotARepository { path: folder };
+                    (CallResult::WorktreeRefused(failure), Vec::new())
+                }
+            },
+            Call::RemoveWorktree(remove) if self.worktree_state.borrow().is_none() => {
+                let mut facts = self.worktree_facts.borrow_mut();
+                let Some(repo) = facts.as_mut() else { return (CallResult::Ok, Vec::new()) };
+                let Some(at) = repo.worktrees.iter().position(|w| w.path == remove.path) else {
+                    let failure = molf_proto::WorktreeFailure::NotARepository { path: remove.path };
+                    return (CallResult::WorktreeRefused(failure), Vec::new());
+                };
+                let gone = repo.worktrees.remove(at);
+                if gone.changes.unwrap_or(0) > 0 && !remove.discard {
+                    let changes = gone.changes.unwrap_or(0);
+                    repo.worktrees.insert(at, gone);
+                    return (CallResult::WorktreeRefused(molf_proto::WorktreeFailure::Dirty { changes }), Vec::new());
+                }
+                for listed in self.worktrees.borrow_mut().iter_mut() {
+                    listed.worktrees.retain(|w| w.path != remove.path);
+                }
+                let removed = molf_proto::RemovedWorktree {
+                    path: remove.path,
+                    repo: repo.repo.clone(),
+                    head: format!("head-of-{}", gone.branch.clone().unwrap_or_default()),
+                    branch: gone.branch,
+                    branch_deleted: gone.merged,
+                    stopped: Vec::new(),
+                };
+                (CallResult::WorktreeRemoved(removed), Vec::new())
             }
             Call::RemoveWorktree(remove) => {
                 let state = self.worktree_state.borrow().clone().expect("a worktree to remove");

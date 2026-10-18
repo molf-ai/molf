@@ -135,6 +135,40 @@ impl JsonSchema for Opacity {
     }
 }
 
+/// How loud flof plays its own sounds (`agent.volume`, D380): 0 is
+/// silent, 1 the system's output as it is set.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(try_from = "f32")]
+pub struct Volume(f32);
+
+impl Volume {
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl TryFrom<f32> for Volume {
+    type Error = String;
+
+    fn try_from(value: f32) -> Result<Self, String> {
+        if (0.0..=1.0).contains(&value) { Ok(Volume(value)) } else { Err(format!("{value} is not between 0 and 1")) }
+    }
+}
+
+impl JsonSchema for Volume {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "Volume".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "number", "minimum": 0, "maximum": 1 })
+    }
+}
+
 /// A program to run: a name or a path, never empty. An empty string would
 /// otherwise be a third way of saying "the login shell" next to `null`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -207,6 +241,17 @@ mod tests {
         assert_eq!(opacity(json!(0.5)).unwrap(), 0.5);
         for bad in [json!(0.49), json!(1.01), json!(0), json!(-1)] {
             assert!(opacity(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_volume_is_between_silence_and_full() {
+        let volume = |value: serde_json::Value| Volume::deserialize(value).map(Volume::get);
+        assert_eq!(volume(json!(0.6)).unwrap(), 0.6);
+        assert_eq!(volume(json!(0)).unwrap(), 0.0);
+        assert_eq!(volume(json!(1)).unwrap(), 1.0);
+        for bad in [json!(-0.1), json!(1.01), json!("loud")] {
+            assert!(volume(bad.clone()).is_err(), "{bad}");
         }
     }
 

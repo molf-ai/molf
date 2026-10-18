@@ -59,13 +59,19 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 dispatch2 = "0.3"
+# The open panel's answer comes to a block (`gui/sound.rs`); the version
+# GPUI already builds.
+block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
-    "std", "NSString", "NSData", "NSObject", "NSGeometry", "NSThread",
+    "std", "NSString", "NSData", "NSObject", "NSGeometry", "NSThread", "NSArray", "NSURL",
 ] }
+# A note's sound played in this process (`NSSound`, `NSBeep`) and the
+# panel that picks a sound file (D380), beside the tray's.
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std", "NSApplication", "NSResponder", "NSStatusBar", "NSStatusItem", "NSStatusBarButton",
     "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSImage", "NSColor",
-    "NSRunningApplication", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
+    "NSRunningApplication", "NSSound", "NSGraphics", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSWindow",
+    "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",

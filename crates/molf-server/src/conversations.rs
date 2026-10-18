@@ -170,6 +170,23 @@ pub(crate) fn read(path: &Path) -> Option<(PathBuf, String)> {
     Some((cwd, shortened(&title)))
 }
 
+/// When a conversation of Claude Code last wrote in `folder` itself, in
+/// seconds since the Unix epoch, across every account: a worktree's last
+/// sign of life when nothing was committed there (D351). The folder's own
+/// spelling only — its siblings' (`app-fix` beside `app`) are theirs.
+pub fn last_used(home: &Path, folder: &Path) -> Option<u64> {
+    let configs = configs(home, std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from));
+    let spelled = spelled(folder);
+    configs
+        .iter()
+        .flat_map(|(dir, _)| fs::read_dir(dir.join("projects").join(&spelled)).into_iter().flatten().flatten())
+        .filter(|entry| entry.path().extension().is_some_and(|e| e == "jsonl"))
+        .filter_map(|entry| entry.metadata().and_then(|m| m.modified()).ok())
+        .filter_map(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|since| since.as_secs())
+        .max()
+}
+
 /// The conversations that ran in each of `folders` or inside it, newest
 /// first, at most `limit` per folder, none twice.
 pub fn list(home: &Path, folders: &[PathBuf], limit: usize) -> Vec<Conversation> {
@@ -295,5 +312,23 @@ mod tests {
         assert_eq!(both.len(), 2, "one per folder: {both:?}");
         assert!(both.iter().any(|c| c.id == "sibling"));
         assert!(list(home, &[PathBuf::from("relative")], 5).is_empty());
+    }
+
+    /// D351: a worktree's last conversation is its own folder's, from any
+    /// account — not its siblings'.
+    #[test]
+    fn a_folder_was_last_used_when_its_newest_transcript_was_written() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        assert_eq!(last_used(home, Path::new("/w/app")), None);
+        let old = write(home, ".claude", "/w/app", "one", &transcript("/w/app", "first", &[]));
+        let new = write(home, ".claude-b", "/w/app", "two", &transcript("/w/app", "later", &[]));
+        write(home, ".claude", "/w/app-fix", "beside", &transcript("/w/app-fix", "beside", &[]));
+        let at = |secs: u64| UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        File::options().write(true).open(&old).unwrap().set_modified(at(1_000)).unwrap();
+        File::options().write(true).open(&new).unwrap().set_modified(at(2_000)).unwrap();
+        let beside = home.join(".claude/projects").join(spelled(Path::new("/w/app-fix"))).join("beside.jsonl");
+        File::options().write(true).open(&beside).unwrap().set_modified(at(9_000)).unwrap();
+        assert_eq!(last_used(home, Path::new("/w/app")), Some(2_000));
     }
 }

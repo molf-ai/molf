@@ -1,31 +1,43 @@
-//! The Claude Code accounts of a host (D295): found in a home of the
-//! test's own, chosen by a call, and a running session moved to the chosen
-//! one in its own terminal — against a stand-in `claude` that only writes
-//! down how it was started. No real Claude Code runs, and the usage service
-//! is never asked: these homes have no credentials.
+//! The agents' accounts of a host (D295, D370): found in a home of the
+//! test's own, chosen by a call, a running Claude Code session moved to the
+//! chosen one in its own terminal, and a new account logged in from a
+//! terminal the daemon opens (D372) — against stand-in `claude` and `codex`
+//! that only write down how they were started. No real Claude Code or Codex
+//! runs, and no usage service is asked: these homes have no tokens.
 
 #![cfg(unix)]
 
 mod common;
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use common::{claude::*, *};
 use molf_agents::{HookEvent, Signal};
 use molf_proto::*;
 
 fn accounts(peer: &Peer) -> Accounts {
+    accounts_of(peer, Provider::Claude)
+}
+
+fn accounts_of(peer: &Peer, provider: Provider) -> Accounts {
     match peer.call(Call::Subscribe) {
-        CallResult::State(state) => state.accounts.expect("a window is told the accounts"),
+        CallResult::State(state) => state.accounts_of(provider).cloned().expect("a window is told the accounts"),
         other => panic!("{other:?}"),
     }
 }
 
 /// The accounts as the subscription last said, once `pick` likes them.
-fn accounts_until(peer: &Peer, mut pick: impl FnMut(&Accounts) -> bool) -> Accounts {
+fn accounts_until(peer: &Peer, pick: impl FnMut(&Accounts) -> bool) -> Accounts {
+    accounts_of_until(peer, Provider::Claude, pick)
+}
+
+fn accounts_of_until(peer: &Peer, provider: Provider, mut pick: impl FnMut(&Accounts) -> bool) -> Accounts {
     let mut last = None;
     let found = until(|| {
-        let now = accounts(peer);
+        let now = accounts_of(peer, provider);
         let good = pick(&now);
         last = Some(now);
         good
@@ -48,21 +60,26 @@ fn the_homes_accounts_are_told_and_the_choice_is_kept_where_the_shim_reads_it() 
     assert!(state.list.iter().all(|a| a.usage.problem == Some(UsageProblem::NoCredentials)), "{state:?}");
 
     let secondary = home.join(".claude-secondary");
-    peer.ok(Call::SetAccount { dir: WirePath::new(&secondary) });
+    peer.ok(Call::SetAccount { dir: WirePath::new(&secondary), provider: Provider::Claude });
     let changed = peer.wait_for(|u| match u {
         Update::StateChanged(StateChange { accounts: Some(accounts), .. }) => Some(accounts.active.clone()),
         _ => None,
     });
     assert_eq!(changed.map(|dir| dir.0), Some(secondary.clone()));
-    let shim_reads = std::fs::read_to_string(molf_agents::account_file(&daemon.dirs.runtime)).unwrap();
+    let shim_reads =
+        std::fs::read_to_string(molf_agents::account_file(&daemon.dirs.runtime, molf_agents::Agent::Claude)).unwrap();
     assert_eq!(shim_reads, format!("{}\n", secondary.display()));
     assert_eq!(std::fs::read_to_string(daemon.dirs.state.join("claude-account")).unwrap(), shim_reads);
 
     // Back to the default: the shim gets no directory at all.
-    peer.ok(Call::SetAccount { dir: WirePath::new(home.join(".claude")) });
-    assert_eq!(std::fs::read_to_string(molf_agents::account_file(&daemon.dirs.runtime)).unwrap(), "");
+    peer.ok(Call::SetAccount { dir: WirePath::new(home.join(".claude")), provider: Provider::Claude });
+    assert_eq!(
+        std::fs::read_to_string(molf_agents::account_file(&daemon.dirs.runtime, molf_agents::Agent::Claude)).unwrap(),
+        ""
+    );
 
-    let error = peer.error(Call::SetAccount { dir: WirePath::new(home.join(".claude-secondary.bak")) });
+    let error = peer
+        .error(Call::SetAccount { dir: WirePath::new(home.join(".claude-secondary.bak")), provider: Provider::Claude });
     assert_eq!(error.code, ErrorCode::Missing);
     peer.ok(Call::RefreshUsage);
 }
@@ -154,7 +171,7 @@ impl Stage {
 fn an_idle_claude_moves_to_the_chosen_account_in_its_own_terminal() {
     let mut stage = stage();
     stage.hook(Signal::Done);
-    stage.peer.ok(Call::SetAccount { dir: WirePath::new(stage.secondary()) });
+    stage.peer.ok(Call::SetAccount { dir: WirePath::new(stage.secondary()), provider: Provider::Claude });
     stage.assert_moved();
 
     // And back: the run started there says where it is, as its own
@@ -165,7 +182,7 @@ fn an_idle_claude_moves_to_the_chosen_account_in_its_own_terminal() {
     stage.run = format!("{pid}-2");
     stage.hook(Signal::Started);
     stage.hook(Signal::Conversation { id: ID.into(), transcript: copied });
-    stage.peer.ok(Call::SetAccount { dir: WirePath::new(stage.home.join(".claude")) });
+    stage.peer.ok(Call::SetAccount { dir: WirePath::new(stage.home.join(".claude")), provider: Provider::Claude });
     assert!(until(|| launches(&stage.reports).len() == 3), "never started a third time");
     let (_, report) = launches(&stage.reports).into_iter().find(|(p, _)| *p != stage.pid && *p != pid).unwrap();
     assert_eq!(report[0], "config=unset", "the default is no variable at all");
@@ -180,7 +197,7 @@ fn a_claude_in_the_middle_of_a_turn_moves_when_the_turn_ends() {
     let stage = stage();
     stage.hook(Signal::Prompt { text: "fix it".into() });
     stage.hook(Signal::Working);
-    stage.peer.ok(Call::SetAccount { dir: WirePath::new(stage.secondary()) });
+    stage.peer.ok(Call::SetAccount { dir: WirePath::new(stage.secondary()), provider: Provider::Claude });
     let waiting = accounts_until(&stage.peer, |a| !a.moves.is_empty());
     assert_eq!(waiting.moves, [Move { session: stage.session.id, state: MoveState::AfterTurn }]);
     // A permission asked is still the turn.
@@ -191,4 +208,112 @@ fn a_claude_in_the_middle_of_a_turn_moves_when_the_turn_ends() {
 
     stage.hook(Signal::Done);
     stage.assert_moved();
+}
+
+/// D371: choosing a Codex account touches no session — not Claude Code's
+/// either: an idle Claude Code on the default stays where it is.
+#[test]
+fn a_codex_choice_moves_no_session() {
+    let stage = stage();
+    stage.hook(Signal::Done);
+    std::fs::create_dir_all(stage.home.join(".codex")).unwrap();
+    std::fs::create_dir_all(stage.home.join(".codex-work")).unwrap();
+    std::fs::write(stage.home.join(".codex-work/auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
+    stage.peer.ok(Call::RefreshUsage);
+    let codex = accounts_of_until(&stage.peer, Provider::Codex, |a| a.list.len() == 2);
+    assert_eq!(codex.active.0, stage.home.join(".codex"));
+    let work = stage.home.join(".codex-work");
+    stage.peer.ok(Call::SetAccount { dir: WirePath::new(&work), provider: Provider::Codex });
+    let codex = accounts_of_until(&stage.peer, Provider::Codex, |a| a.active.0 == work);
+    assert!(codex.moves.is_empty());
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(launches(&stage.reports).len(), 1, "nothing was started again");
+    assert!(molf_platform::process::alive(stage.pid));
+    let claude = accounts(&stage.peer);
+    assert_eq!((claude.active.0, claude.moves.len()), (stage.home.join(".claude"), 0));
+}
+
+/// A daemon whose terminals start with the shims and `bin` first on their
+/// `PATH`, `bin` holding stand-ins for both CLIs: what a new account's
+/// login runs in. The stand-ins log in by writing what the real ones would
+/// write into the account's folder — Codex's with an API key, Claude Code's
+/// without a token, so no usage is ever asked — and say how they were
+/// started.
+fn login_stage() -> (Daemon, Peer, PathBuf, PathBuf) {
+    let temp = temp_dir("molf-a");
+    let root = temp.path().to_path_buf();
+    let (bin, reports) = (root.join("bin"), root.join("reports"));
+    stand_in(&bin, &reports);
+    let codex = "#!/bin/sh\n\
+         if [ \"$1\" = --version ]; then echo 'codex-cli 0.163.0'; exit 0; fi\n\
+         for a do [ \"$a\" = login ] && login=1; done\n\
+         echo \"home=${CODEX_HOME-unset}\" > \"$REPORTS/codex\"\n\
+         [ -n \"$login\" ] && printf '{\"auth_mode\":\"apikey\",\"OPENAI_API_KEY\":\"sk-test\"}' > \"$CODEX_HOME/auth.json\"\n";
+    let claude = "#!/bin/sh\n\
+         if [ \"$1\" = --version ]; then echo '2.1.278 (Claude Code)'; exit 0; fi\n\
+         echo \"config=${CLAUDE_CONFIG_DIR-unset}\" > \"$REPORTS/claude\"\n\
+         printf '{\"oauthAccount\":{\"emailAddress\":\"new@example.com\"}}' > \"$CLAUDE_CONFIG_DIR/.claude.json\"\n";
+    for (name, script) in [("codex", codex), ("claude", claude)] {
+        let path = bin.join(name);
+        std::fs::write(&path, script.replace("$REPORTS", &reports.display().to_string())).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let dirs = molf_platform::Dirs::new(root.join("config"), root.join("state"), root.join("run"));
+    let shell = shell_in_front(&bin, &dirs.shim_dir());
+    std::fs::create_dir_all(root.join("config")).unwrap();
+    let json = format!(r#"{{ "terminal": {{ "shell": "{}" }} }}"#, shell.display());
+    std::fs::write(root.join("config/daemon.json"), json).unwrap();
+    let (daemon, home) = start_at_home_in(temp);
+    shims_for(&daemon, &bin);
+    assert!(daemon.dirs.shim_dir().join("codex").exists());
+    let peer = connect(&daemon);
+    accounts_until(&peer, |a| a.list.len() == 2);
+    (daemon, peer, home, reports)
+}
+
+fn add(peer: &Peer, provider: Provider, name: &str) -> CallResult {
+    peer.call(Call::AddAccount { provider, name: name.into(), cols: 100, rows: 30 })
+}
+
+/// D372: "Add account…" for Codex — the folder made for its owner alone, a
+/// terminal in home with `CODEX_HOME=… codex login` typed at its shell, and
+/// the account listed once the login has written it.
+#[test]
+fn a_new_codex_account_is_logged_in_from_a_terminal_and_then_listed() {
+    let (daemon, peer, home, reports) = login_stage();
+    let CallResult::Spawned { session } = add(&peer, Provider::Codex, "work") else { panic!("no terminal") };
+    let work = home.join(".codex-work");
+    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&work).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o700);
+    assert_eq!(session.cwd.0, home, "the terminal is in home");
+    let codex = accounts_of_until(&peer, Provider::Codex, |a| a.list.iter().any(|a| a.dir.0 == work));
+    assert_eq!(codex.list.len(), 1, "no default: there is no ~/.codex here");
+    assert_eq!(codex.list[0].usage.problem, Some(UsageProblem::ApiKey), "an API key: nothing to ask");
+    let report = std::fs::read_to_string(reports.join("codex")).unwrap();
+    assert_eq!(report.trim_end(), format!("home={}", work.display()));
+    // Logged in now: the same name again is refused; a bad name always.
+    let CallResult::Error(error) = add(&peer, Provider::Codex, "work") else { panic!("added twice") };
+    assert_eq!(error.message.as_deref(), Some("already an account"));
+    for bad in ["", "x.bak", "../evil", "a b"] {
+        assert!(matches!(add(&peer, Provider::Codex, bad), CallResult::Error(_)), "{bad:?}");
+    }
+    assert!(!home.join(".codex-x.bak").exists());
+    drop(daemon);
+}
+
+/// D372, for Claude Code: `CLAUDE_CONFIG_DIR=… claude`, where the person
+/// types `/login`; its account file is enough to list it.
+#[test]
+fn a_new_claude_account_is_started_in_its_folder_and_then_listed() {
+    let (_daemon, peer, home, reports) = login_stage();
+    assert!(matches!(add(&peer, Provider::Claude, "b"), CallResult::Spawned { .. }));
+    let b = home.join(".claude-b");
+    // Its file may be seen half written once; the next look reads it whole.
+    let claude = accounts_until(&peer, |a| a.list.iter().any(|a| a.dir.0 == b && a.email.is_some()));
+    let added = claude.list.iter().find(|a| a.dir.0 == b).unwrap();
+    assert_eq!(added.email.as_deref(), Some("new@example.com"));
+    assert_eq!(claude.active.0, home.join(".claude"), "listed, not chosen");
+    let report = std::fs::read_to_string(reports.join("claude")).unwrap();
+    assert_eq!(report.trim_end(), format!("config={}", b.display()));
+    assert!(Path::new(&b).is_dir());
 }

@@ -20,6 +20,7 @@ pub(crate) mod scale;
 mod sessions;
 pub(crate) mod settings;
 mod shell;
+mod sound;
 mod switcher;
 mod table;
 mod terminal;

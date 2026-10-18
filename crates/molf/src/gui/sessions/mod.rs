@@ -376,6 +376,8 @@ impl SessionList {
             let fold = Fold::of(folder);
             let folded = self.folded.contains(&fold);
             let all = self.all_worktrees.contains(&fold);
+            // Old enough to clean up (D352), judged once per folder.
+            let stale = if folded { Default::default() } else { shell.stale_paths(folder, all) };
             rows.push(self.folder_head(folder, group, target, fold, folded, shell, cx));
             if folded {
                 continue;
@@ -404,7 +406,8 @@ impl SessionList {
                         (repo.worktree.as_path() == line.path.as_path()).then(|| repo.branch.clone()).flatten()
                     })
                 });
-                rows.push(self.worktree_line(folder, &line, branch, shell, cx));
+                let old = stale.contains(&line.path);
+                rows.push(self.worktree_line(folder, &line, branch, old, shell, cx));
                 let in_line = |filed: &&molf_core::projects::Filed<Key>| filed.worktree.as_ref() == Some(&line.path);
                 for (n, filed) in folder.rows.iter().enumerate().filter(|(_, filed)| in_line(filed)) {
                     rows.push(row(n, filed));

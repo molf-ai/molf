@@ -251,11 +251,12 @@ pub fn install_with_path(
 /// between the look and the removal.
 static GENERATIONS: LazyLock<Mutex<HashMap<PathBuf, u64>>> = LazyLock::new(Default::default);
 
-/// The file Claude Code's shim reads the account of a new run from (D295):
-/// one line, the account's directory; empty or absent for the default. The
-/// daemon writes it; the shim only reads it.
-pub fn account_file(runtime_dir: &Path) -> PathBuf {
-    runtime_dir.join("claude-account")
+/// The file an agent's shim reads the account of a new run from (D295,
+/// D370): `claude-account` or `codex-account`, one line, the account's
+/// directory; empty or absent for the default. The daemon writes it; the
+/// shim only reads it.
+pub fn account_file(runtime_dir: &Path, agent: Agent) -> PathBuf {
+    runtime_dir.join(format!("{}-account", agent.name()))
 }
 
 /// The shim's file in `shim_dir`: the CLI's own name, with `.exe` on Windows.
@@ -271,7 +272,7 @@ fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path, hook_b
     let written = (|| {
         let injection = agent.prepare(runtime_dir, hook)?;
         let needs_file = agent.file(runtime_dir);
-        let account_file = (agent == Agent::Claude).then(|| account_file(runtime_dir));
+        let account_file = account_file(runtime_dir, agent);
         // A runtime directory no word can spell leaves the server out, not
         // the hooks.
         let server = agent.mcp(runtime_dir).ok();
@@ -281,7 +282,11 @@ fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path, hook_b
             inject: &injection.words,
             needs_file: needs_file.as_deref().map(adapter::utf8).transpose()?,
             stand_aside: injection.stand_aside,
-            account_file: account_file.as_deref().map(adapter::utf8).transpose()?,
+            account: Some(shim::ShimAccount {
+                file: adapter::utf8(&account_file)?,
+                variable: agent.account_variable(),
+                carrier: agent.account_carrier(),
+            }),
             mcp: server.as_ref().zip(adapter::utf8(&mcp_file).ok()).map(|(server, file)| shim::Mcp {
                 file,
                 words: &server.words,

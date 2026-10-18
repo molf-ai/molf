@@ -4,6 +4,7 @@
 //! matches — is `molf_proto::screen`'s, shared with every other client.
 
 mod element;
+mod glyphs;
 pub(crate) mod keys;
 mod view;
 

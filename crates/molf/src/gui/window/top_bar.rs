@@ -1,14 +1,17 @@
-//! The bars of the window: its own strip above the layout, the line under
-//! it about this machine's daemon, and the panel for a daemon of another
-//! build.
+//! What the window says of itself, with no strip of its own (D287): the
+//! sidebar toggle and the window's number at the start of the strip in the
+//! top left corner, the rest at the end of the strip in the top right one;
+//! the line about this machine's daemon, and the panel for a daemon of
+//! another build.
 
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _, h_flex};
-use gpui_kit::{AnyElement, App, SharedString, div, prelude::*};
+use gpui_kit::{AnyElement, App, SharedString, div, prelude::*, px};
 use molf_keymap::actions::{settings as settings_actions, workspace as ws_actions};
 use molf_layout::WindowId;
 use molf_settings::gui::Side as SidebarSide;
 
 use super::WindowView;
+use crate::gui::look::{self, Surfaces};
 use crate::gui::scale::{rems_from_px, scaled_px};
 use crate::gui::{
     host::status::Action,
@@ -19,10 +22,35 @@ use crate::gui::{
 use crate::t;
 
 impl WindowView {
-    /// The window's own strip above the layout: what is wrong with the
-    /// configuration and with the daemon's files, and the way into the
-    /// settings window (C3, C12, C13).
-    pub(super) fn top_bar(&self, shell: &Shell, cx: &App) -> AnyElement {
+    /// The sidebar toggle, when the list's edge is the left one, and with two
+    /// windows or more which one this is: the start of the top-left strip.
+    pub(super) fn lead(&self, shell: &Shell, cx: &App) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let toggle = (shell.settings().sidebar.side == SidebarSide::Left).then(|| sidebar_toggle(SidebarSide::Left));
+        // With two windows or more each says which it is, as the list does.
+        let model = shell.model();
+        let badge_number = (model.windows().len() > 1).then(|| model.window(self.id).map(|w| w.number)).flatten();
+        let window_badge = badge_number.map(|n| {
+            div()
+                .flex_none()
+                .px(rems_from_px(8.))
+                .py(rems_from_px(2.))
+                .rounded(rems_from_px(look::CONTROL_RADIUS))
+                .border_1()
+                .border_color(Surfaces::hairline(theme))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(SharedString::from(t!("window-badge", n = n)))
+                .into_any_element()
+        });
+        toggle.into_iter().chain(window_badge).collect()
+    }
+
+    /// The end of the top-right strip: the way back for a moved-out
+    /// terminal, the microphone, what is wrong with the configuration and
+    /// with the daemon's files, the way into the settings window (C3, C12,
+    /// C13), and the sidebar toggle when the list's edge is the right one.
+    pub(super) fn trail(&self, shell: &Shell, cx: &App) -> Vec<AnyElement> {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
         let theme = cx.theme();
         let problems: Vec<(SharedString, SharedString)> = shell
@@ -79,6 +107,7 @@ impl WindowView {
                         )
                     });
                 })
+                .into_any_element()
         });
         // The theme menu that used to sit here went once the settings window
         // had an Appearance page: two places for one choice, and the palette
@@ -86,50 +115,20 @@ impl WindowView {
         let settings = Button::new("open-settings")
             .icon(IconName::Settings)
             .ghost()
-            .xsmall()
+            .small()
             .accessibility_label(t!("cmd-settings-open"))
             .tooltip_with_action(t!("cmd-settings-open"), &settings_actions::Open, None)
             .on_click(|_, window, cx| window.dispatch_action(Box::new(settings_actions::Open), cx));
-        let settings = div().flex_none().debug_selector(|| "open-settings".into()).child(settings);
-        // The list has no key of its own to show it (W11), so without this
-        // button a window whose list is folded — every moved-out window (W8)
-        // — gives no hint that there is one.
-        let side = shell.settings().sidebar.side;
-        let toggle = Button::new("toggle-sidebar")
-            .icon(match side {
-                SidebarSide::Left => IconName::PanelLeft,
-                SidebarSide::Right => IconName::PanelRight,
-            })
-            .ghost()
-            .xsmall()
-            .accessibility_label(t!("cmd-workspace-toggle-sidebar"))
-            .tooltip_with_action(t!("cmd-workspace-toggle-sidebar"), &ws_actions::ToggleSidebar, None)
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::ToggleSidebar), cx));
-        let (first, last) = match side {
-            SidebarSide::Left => (Some(toggle), None),
-            SidebarSide::Right => (None, Some(toggle)),
-        };
-        // With two windows or more each says which it is, as the list does.
-        let model = shell.model();
-        let badge_number = (model.windows().len() > 1).then(|| model.window(self.id).map(|w| w.number)).flatten();
-        let window_badge = badge_number.map(|n| {
-            div()
-                .flex_none()
-                .px(rems_from_px(6.))
-                .rounded(rems_from_px(4.))
-                .border_1()
-                .border_color(theme.border)
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(SharedString::from(t!("window-badge", n = n)))
-        });
+        let settings = div().flex_none().debug_selector(|| "open-settings".into()).child(settings).into_any_element();
+        let toggle = (shell.settings().sidebar.side == SidebarSide::Right).then(|| sidebar_toggle(SidebarSide::Right));
         // The microphone is open, and every window says so (V5). Where the
         // target terminal is on screen, the pill in it says it; elsewhere a
         // small copy of the pill goes here.
+        let model = shell.model();
         let dictation = shell
             .dictation()
             .filter(|dictation| !shows(model, self.id, dictation.target.session))
-            .map(|dictation| voice::badge(dictation, cx));
+            .map(|dictation| voice::badge(dictation, cx).into_any_element());
         // A window with one terminal puts it back where it came from (W22).
         // Not `DetachTab`: that acts on the selected tab, and with the list
         // selected it would take the list out rather than the terminal back.
@@ -138,32 +137,15 @@ impl WindowView {
             Button::new("reattach")
                 .icon(IconName::ArrowLeft)
                 .ghost()
-                .xsmall()
+                .small()
                 .accessibility_label(t!("window-reattach"))
                 .tooltip(t!("window-reattach"))
                 .on_click(move |_, _, cx| {
                     shell::later(cx, move |shell, cx| shell.apply(cx, |ws| drop(ws.reattach(id))))
                 })
+                .into_any_element()
         });
-        h_flex()
-            .w_full()
-            .h(rems_from_px(28.))
-            .flex_none()
-            .px_2()
-            .gap_2()
-            .items_center()
-            .bg(theme.title_bar)
-            .border_b_1()
-            .border_color(theme.title_bar_border)
-            .children(first)
-            .children(window_badge)
-            .child(div().flex_1())
-            .children(reattach)
-            .children(dictation)
-            .children(badge)
-            .child(settings)
-            .children(last)
-            .into_any_element()
+        reattach.into_iter().chain(dictation).chain(badge).chain([settings]).chain(toggle).collect()
     }
 
     /// A daemon of another build here, with sessions, and this window has
@@ -184,6 +166,7 @@ impl WindowView {
             return None;
         }
         let theme = cx.theme();
+        let surfaces = Surfaces::new(&shell.settings().window);
         let panel = div()
             .debug_selector(|| "other-build".into())
             .flex_1()
@@ -192,7 +175,10 @@ impl WindowView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme.background)
+            .rounded(rems_from_px(look::CARD_RADIUS))
+            .border_1()
+            .border_color(Surfaces::hairline(theme))
+            .bg(surfaces.card(theme.background, theme))
             .child(
                 v_flex()
                     .w(rems_from_px(360.))
@@ -226,26 +212,55 @@ impl WindowView {
     /// What the window says when it has nothing to show, or no daemon:
     /// only this machine's line is the window's to speak of, and of it
     /// only what leaves the window nothing to show; anything else is a line
-    /// at the foot of the list, as for any host (D211).
-    pub(super) fn status(&self, shell: &Shell, cx: &App) -> Option<AnyElement> {
+    /// at the foot of the list, as for any host (D211). A card above the
+    /// others, so on macOS the window's buttons sit on it when `lights`.
+    pub(super) fn status(&self, shell: &Shell, lights: bool, cx: &App) -> Option<AnyElement> {
         let status = shell.status(LOCAL);
         if !status.bar {
             return None;
         }
         let theme = cx.theme();
+        let surfaces = Surfaces::new(&shell.settings().window);
         Some(
             h_flex()
                 .w_full()
+                .flex_none()
+                .min_h(rems_from_px(look::STRIP_HEIGHT + 2. * look::STRIP_INSET))
                 .px_3()
                 .py_1()
                 .gap_3()
+                .items_center()
                 .text_sm()
-                .bg(theme.secondary)
+                .rounded(rems_from_px(look::CARD_RADIUS))
+                .border_1()
+                .border_color(Surfaces::hairline(theme))
+                .bg(surfaces.card(theme.secondary, theme))
                 .text_color(theme.muted_foreground)
+                .when(lights, |line| {
+                    line.child(self.grip("grip-status", div().flex_none().w(px(look::TRAFFIC_LIGHTS_SPACE)).h_full()))
+                })
                 .child(div().flex_1().child(status.title))
                 .into_any_element(),
         )
     }
+}
+
+/// The list has no key of its own to show it (W11), so without this button
+/// a window whose list is folded — every moved-out window (W8) — gives no
+/// hint that there is one.
+fn sidebar_toggle(side: SidebarSide) -> AnyElement {
+    use gpui_kit::component::button::{Button, ButtonVariants as _};
+    Button::new("toggle-sidebar")
+        .icon(match side {
+            SidebarSide::Left => IconName::PanelLeft,
+            SidebarSide::Right => IconName::PanelRight,
+        })
+        .ghost()
+        .small()
+        .accessibility_label(t!("cmd-workspace-toggle-sidebar"))
+        .tooltip_with_action(t!("cmd-workspace-toggle-sidebar"), &ws_actions::ToggleSidebar, None)
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::ToggleSidebar), cx))
+        .into_any_element()
 }
 
 /// Whether `window` has `session` on screen: the selected tab of one of its

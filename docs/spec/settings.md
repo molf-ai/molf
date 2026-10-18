@@ -51,7 +51,8 @@
 ```jsonc
 {
   "$schema": "./schemas/settings.json",
-  "appearance": { "mode": "system", "light": "…", "dark": "…", "language": "system", "zoom": 1 },
+  "appearance": { "mode": "dark", "light": "Default Light", "dark": "Tokyo Night", "language": "system", "zoom": 1 },
+  "window": { "opacity": 0.82, "blur": true },
   "terminal": {
     "font_family": "Lilex", "font_size": 13, "palette": null, "cursor": "block",
     "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true,
@@ -84,7 +85,9 @@
 }
 ```
 
-`appearance.zoom` — масштаб всего окна (C18); `confirm_close: false` закрывает вкладку с работающей программой без
+`appearance.zoom` — масштаб всего окна (C18); `window.opacity` (0.5–1) и
+`window.blur` — насколько окно пропускает рабочий стол и размыт ли он (C19);
+`confirm_close: false` закрывает вкладку с работающей программой без
 вопроса (D115); `copy_on_select` кладёт законченное выделение в буфер, как
 `Copy`; `clipboard_write: false` не даёт программам писать в буфер (OSC 52,
 [terminal.md](terminal.md) T5); `agent.sound: "none"` — уведомление без звука рабочего стола
@@ -187,6 +190,15 @@ GPUI Kit. Строка — имя команды и её клавиша; неч�
 линии, границы окна, отрисовка QR и проверка попадания. Доли раскладки —
 ширина списка сессий, сплиты — от масштаба не зависят: это доли окна, а
 не пиксели. Отдельного масштаба у окна или панели нет.
+
+**C19. Прозрачность окна** (решено D287). `window.opacity` — непрозрачность
+карточек окна и фона терминала по умолчанию, 0.5–1, у flof 0.82;
+`window.blur` — размывать ли то, что видно сквозь окно (macOS: системный
+`NSVisualEffectView`, радиус задаёт система). 1 — окно непрозрачно и не
+платит за прозрачность. Текст и цвета, заданные программой, всегда
+непрозрачны. Меняется на странице Appearance (шаг 5 %) и правкой файла,
+применяется сразу ко всем окнам, окну настроек тоже. Тема по умолчанию —
+Tokyo Night в тёмном режиме.
 
 ## Окно настроек
 

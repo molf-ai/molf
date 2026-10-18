@@ -125,7 +125,8 @@ mod tests {
         let schema = document_schema::<GuiSettings>(Platform::Linux);
         assert_eq!(schema["$defs"]["TerminalLook"]["properties"]["font_size"]["default"], 13);
         assert_eq!(schema["$defs"]["Sidebar"]["properties"]["side"]["default"], "left");
-        assert_eq!(schema["$defs"]["Appearance"]["properties"]["dark"]["default"], "Default Dark");
+        assert_eq!(schema["$defs"]["Appearance"]["properties"]["dark"]["default"], "Tokyo Night");
+        assert_eq!(schema["$defs"]["WindowLook"]["properties"]["opacity"]["default"], 0.82);
         assert!(schema["properties"]["$schema"].is_object());
         assert!(schema.get("required").is_none(), "a user file may omit everything");
 
@@ -150,6 +151,8 @@ mod tests {
         let schema = document_schema::<GuiSettings>(Platform::Linux);
         let size = &schema["$defs"]["TerminalLook"]["properties"]["font_size"];
         assert_eq!(size["exclusiveMinimum"], 0, "{size}");
+        let opacity = &schema["$defs"]["WindowLook"]["properties"]["opacity"];
+        assert_eq!((opacity["minimum"].as_f64(), opacity["maximum"].as_f64()), (Some(0.5), Some(1.0)), "{opacity}");
         let daemon = document_schema::<DaemonSettings>(Platform::Linux);
         let shell = daemon["$defs"]["TerminalService"]["properties"]["shell"].to_string();
         assert!(shell.contains("\"minLength\":1"), "{shell}");

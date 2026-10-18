@@ -172,10 +172,20 @@ fn open_now(section: Option<Section>, host: Option<u16>, cx: &mut App) {
         let _ = handle.update(cx, |_, window, _| window.activate_window());
         return;
     }
+    let surfaces = crate::gui::look::Surfaces::new(&shell.read(cx).settings().window);
+    // See-through as the terminal windows are (D287). On macOS the system's
+    // titlebar is transparent over the window's own strip, which then holds
+    // its buttons; AppKit still moves the window by it.
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx))),
         app_id: Some("molf".to_string()),
         window_min_size: Some(size(px(760.), px(480.))),
+        titlebar: Some(gpui_kit::TitlebarOptions {
+            title: None,
+            appears_transparent: cfg!(target_os = "macos"),
+            traffic_light_position: None,
+        }),
+        window_background: surfaces.backdrop(),
         ..Default::default()
     };
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
@@ -241,6 +251,8 @@ fn close(window: &mut Window, cx: &mut App) {
 
 pub struct SettingsView {
     section: Section,
+    /// What the window last asked the desktop for (D287).
+    backdrop: Option<crate::gui::look::Surfaces>,
     focus: FocusHandle,
     scroll: ScrollHandle,
     app: app::State,
@@ -262,10 +274,17 @@ impl SettingsView {
 
     fn new(section: Section, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let shell = shell::shell(cx);
-        let observe = cx.observe(&shell, |_, _, cx| cx.notify());
+        let observe = cx.observe_in(&shell, window, |this: &mut Self, _, window, cx| {
+            this.follow_backdrop(window, cx);
+            cx.notify();
+        });
+        // The library's root, which the backdrop touches, exists only once
+        // this view does.
+        cx.defer_in(window, |this, window, cx| this.follow_backdrop(window, cx));
         let mut subscriptions = vec![observe];
         let mut view = Self {
             section,
+            backdrop: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             app: app::State::default(),
@@ -281,6 +300,15 @@ impl SettingsView {
         view.entered(cx);
         view.focus.focus(window, cx);
         view
+    }
+
+    /// `window.opacity` and `window.blur`, live (D287).
+    fn follow_backdrop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let surfaces = crate::gui::look::Surfaces::new(&shell::shell(cx).read(cx).settings().window);
+        if self.backdrop != Some(surfaces) {
+            self.backdrop = Some(surfaces);
+            crate::gui::window::apply_backdrop(surfaces, window, cx);
+        }
     }
 
     /// To another page. What a page asks the daemon for is asked when it is
@@ -312,7 +340,7 @@ impl SettingsView {
         self.keyboard.cancel_recording(cx);
     }
 
-    fn sidebar(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sidebar(&self, colors: Colors, fill: gpui_kit::Hsla, cx: &mut Context<Self>) -> impl IntoElement {
         let item = |section: Section, label: SharedString, icon: Option<Glyph>, cx: &mut Context<Self>| {
             let on = self.section == section;
             let sub = icon.is_none();
@@ -354,7 +382,7 @@ impl SettingsView {
             .px_2()
             .py_3()
             .gap(rems_from_px(2.))
-            .bg(colors.card)
+            .bg(fill)
             .border_r_1()
             .border_color(colors.border)
             .child(group(t!("settings-group-app").into()))
@@ -561,15 +589,20 @@ impl Focusable for SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = widgets::colors(cx);
+        let surfaces = crate::gui::look::Surfaces::new(&shell::shell(cx).read(cx).settings().window);
         let theme = cx.theme();
-        let (title_bar, title_bar_border) = (theme.title_bar, theme.title_bar_border);
+        // The frame of a terminal window, and the page and the list of
+        // sections cards on it (D287).
+        let (frame, page_fill) = (surfaces.frame(theme), surfaces.card(colors.background, theme));
+        let nav_fill = surfaces.card(colors.card, theme);
+        let title_bar_border = theme.title_bar_border;
         let page = self.page(colors, window, cx);
         v_flex()
             .id("settings")
             .track_focus(&self.focus)
             .key_context("Settings")
             .size_full()
-            .bg(colors.background)
+            .bg(frame)
             .text_color(colors.text)
             .font_family(cx.theme().font_family.clone())
             .child(
@@ -578,7 +611,6 @@ impl Render for SettingsView {
                     .flex_none()
                     .px_2()
                     .items_center()
-                    .bg(title_bar)
                     .border_b_1()
                     .border_color(title_bar_border)
                     .child(div().w(rems_from_px(20.)))
@@ -601,12 +633,13 @@ impl Render for SettingsView {
                     ),
             )
             .child(
-                h_flex().flex_1().min_h_0().items_start().child(self.sidebar(colors, cx)).child(
+                h_flex().flex_1().min_h_0().items_start().child(self.sidebar(colors, nav_fill, cx)).child(
                     div()
                         .id("settings-page")
                         .flex_1()
                         .min_w_0()
                         .h_full()
+                        .bg(page_fill)
                         .overflow_y_scroll()
                         .track_scroll(&self.scroll)
                         .child(

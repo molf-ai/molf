@@ -23,7 +23,7 @@ use std::{
 use molf_proto::{ClaudeAccount, Usage, UsageProblem, UsageReport, WirePath};
 
 use super::{Credentials, Found};
-use crate::hub::Hub;
+use crate::{contain::contain, hub::Hub};
 
 /// How often an account's usage is asked while somebody shows it.
 pub const INTERVAL: Duration = Duration::from_secs(180);
@@ -140,18 +140,27 @@ pub fn run(hub: Weak<Hub>, wake: Arc<crate::signal::Signal>, url: String) {
             let Some(hub) = hub.upgrade() else { return };
             let accounts = hub.accounts();
             let forced = accounts.take_forced();
-            let found = accounts
-                .home
-                .as_deref()
-                .map(|home| super::discover(home, now_secs().saturating_mul(1000)))
-                .unwrap_or_default();
-            let (list, due) = poller.look(&found, hub.has_viewers(), forced, Instant::now(), |token| {
-                super::usage::fetch(&url, token, now_secs())
-            });
-            let active = super::active(&found, accounts.choice.read().as_deref()).map(|f| (f.dir.clone(), f.default));
-            hub.publish_accounts(list, active);
-            due
-        };
+            // The accounts' files and the service's answers are other
+            // programs' writing: a shape not foreseen ends that read, not
+            // the daemon (D343). Files that could not be read leave the
+            // accounts as last said, until the next look.
+            let found = match accounts.home.as_deref() {
+                Some(home) => contain("accounts", || super::discover(home, now_secs().saturating_mul(1000))),
+                None => Some(Vec::new()),
+            };
+            found.map(|found| {
+                let (list, due) = poller.look(&found, hub.has_viewers(), forced, Instant::now(), |token| {
+                    contain("usage", || super::usage::fetch(&url, token, now_secs())).unwrap_or_else(|| {
+                        Err(UsageProblem::Unreachable { detail: "the answer could not be read".into() })
+                    })
+                });
+                let active =
+                    super::active(&found, accounts.choice.read().as_deref()).map(|f| (f.dir.clone(), f.default));
+                hub.publish_accounts(list, active);
+                due
+            })
+        }
+        .flatten();
         wake.wait(Some(due.unwrap_or_else(|| Instant::now() + IDLE_LOOK).min(Instant::now() + IDLE_LOOK)));
     }
 }

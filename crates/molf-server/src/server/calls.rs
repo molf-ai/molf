@@ -112,8 +112,14 @@ impl Connection {
                 let home = hub.dirs.home.clone();
                 std::thread::spawn(move || {
                     let folders: Vec<std::path::PathBuf> = folders.into_iter().map(|folder| folder.0).collect();
+                    // Other programs' files: a shape not foreseen ends the
+                    // list, not the daemon (D343).
                     let conversations = home
-                        .map(|home| crate::conversations::list(&home, &folders, usize::from(limit)))
+                        .and_then(|home| {
+                            crate::contain::contain("conversations", || {
+                                crate::conversations::list(&home, &folders, usize::from(limit))
+                            })
+                        })
                         .unwrap_or_default();
                     outbox.reply(id, CallResult::Conversations { conversations });
                 });

@@ -21,6 +21,7 @@ use crate::{
         tail::{self, Read},
         transcript,
     },
+    contain::contain,
     entry::Entry,
 };
 
@@ -149,35 +150,51 @@ impl Hub {
     pub fn chat_tail_once(&self) -> bool {
         let mut watching = false;
         for entry in self.entries() {
-            let Some(mut from) = entry.chat.lock().unwrap().read_from() else { continue };
-            watching = true;
-            let mut changed = false;
-            // Until caught up: a first read of a long transcript is a few
-            // chunks, and goes out as one update.
-            loop {
-                match tail::read(&from) {
-                    Read::Bytes { at, bytes } => {
-                        let whole = bytes.len() < tail::CHUNK;
-                        let mut chat = entry.chat.lock().unwrap();
-                        changed |= chat.take(&from.transcript, at, &bytes);
-                        match chat.read_from() {
-                            Some(next) if !whole && next.transcript == from.transcript => from = next,
-                            _ => break,
-                        }
-                    }
-                    Read::Shrunk => {
-                        entry.chat.lock().unwrap().restart();
-                        changed = true;
-                        break;
-                    }
-                    Read::Missing | Read::Nothing => break,
+            // A transcript is the agent's writing: a line this reader did
+            // not foresee ends the reading of it, not the daemon (D343). Its
+            // chat keeps what it had and is read no further — the bytes up
+            // to the line are counted read — until the agent names its
+            // conversation again.
+            match contain("chat", || self.tail(&entry)) {
+                Some(looked) => watching |= looked,
+                None => {
+                    entry.chat.clear_poison();
+                    entry.chat.lock().unwrap().set_conversation(None);
                 }
-            }
-            if changed {
-                let updates = entry.chat.lock().unwrap().updates(entry.id);
-                self.chat_send(updates);
             }
         }
         watching
+    }
+
+    /// One look at `entry`'s transcript, if somebody watches it.
+    fn tail(&self, entry: &Entry) -> bool {
+        let Some(mut from) = entry.chat.lock().unwrap().read_from() else { return false };
+        let mut changed = false;
+        // Until caught up: a first read of a long transcript is a few
+        // chunks, and goes out as one update.
+        loop {
+            match tail::read(&from) {
+                Read::Bytes { at, bytes } => {
+                    let whole = bytes.len() < tail::CHUNK;
+                    let mut chat = entry.chat.lock().unwrap();
+                    changed |= chat.take(&from.transcript, at, &bytes);
+                    match chat.read_from() {
+                        Some(next) if !whole && next.transcript == from.transcript => from = next,
+                        _ => break,
+                    }
+                }
+                Read::Shrunk => {
+                    entry.chat.lock().unwrap().restart();
+                    changed = true;
+                    break;
+                }
+                Read::Missing | Read::Nothing => break,
+            }
+        }
+        if changed {
+            let updates = entry.chat.lock().unwrap().updates(entry.id);
+            self.chat_send(updates);
+        }
+        true
     }
 }

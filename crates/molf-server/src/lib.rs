@@ -17,6 +17,7 @@ mod agent;
 mod chat;
 mod clock;
 mod compress;
+mod contain;
 mod conversations;
 mod convert;
 mod cwd;
@@ -275,6 +276,9 @@ impl Daemon {
 /// and serves none of them. Dying is the recovery that is designed: the next
 /// window starts a new daemon — empty (DM13), but one that works.
 ///
+/// Anywhere but in work run through `contain` (D343): a look or an answer
+/// off to the side, which holds none of those locks, ends alone.
+///
 /// A hook rather than `panic = "abort"` in the profile: a profile is the
 /// whole workspace's, and the window, built from it too, need not go down
 /// for a panic in one view.
@@ -283,6 +287,8 @@ fn abort_on_panic() {
     std::panic::set_hook(Box::new(move |info| {
         // The message and the place go to the daemon's log first.
         report(info);
-        std::process::abort();
+        if !contain::inside() {
+            std::process::abort();
+        }
     }));
 }

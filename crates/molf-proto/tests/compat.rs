@@ -161,6 +161,7 @@ fn the_daemon_state_and_its_changes_round_trip_and_a_problem_nobody_knows_is_an_
         name: "studio".into(),
         extra_keys: Some(vec![vec![ExtraKey { key: "ESC".into(), popup: None }]]),
         accounts: Some(accounts()),
+        codex_accounts: Some(Accounts::default()),
     };
     let message = ServerMessage::Reply(Reply { id: 3, result: CallResult::State(state.clone()) });
     for back in round_trip(&message) {
@@ -339,9 +340,10 @@ fn accounts() -> Accounts {
     let limit = |percent, resets_at| Limit { percent, resets_at };
     Accounts {
         list: vec![
-            ClaudeAccount {
+            Account {
                 dir: WirePath::from("/home/user/.claude"),
                 email: Some("me@example.com".into()),
+                plan: None,
                 default: true,
                 usage: Usage {
                     report: Some(UsageReport {
@@ -353,9 +355,10 @@ fn accounts() -> Accounts {
                     problem: Some(UsageProblem::Refused { status: 429 }),
                 },
             },
-            ClaudeAccount {
+            Account {
                 dir: WirePath::from("/home/user/.claude-secondary"),
                 email: None,
+                plan: Some("max".into()),
                 default: false,
                 usage: Usage { report: None, problem: Some(UsageProblem::NoCredentials) },
             },
@@ -397,7 +400,12 @@ fn the_accounts_and_their_moves_round_trip() {
 
 #[test]
 fn choosing_an_account_and_asking_its_usage_are_calls() {
-    let calls = [Call::SetAccount { dir: WirePath::from("/home/user/.claude-secondary") }, Call::RefreshUsage];
+    let calls = [
+        Call::SetAccount { dir: WirePath::from("/home/user/.claude-secondary"), provider: Provider::Claude },
+        Call::SetAccount { dir: WirePath::from("/home/user/.codex-work"), provider: Provider::Codex },
+        Call::RefreshUsage,
+        Call::AddAccount { provider: Provider::Codex, name: "work".into(), cols: 100, rows: 30 },
+    ];
     for call in calls {
         let message = ClientMessage::Request(Request { id: 5, call: call.clone() });
         for back in round_trip(&message) {
@@ -406,7 +414,41 @@ fn choosing_an_account_and_asking_its_usage_are_calls() {
         }
     }
     assert_eq!(
-        serde_json::to_value(Call::SetAccount { dir: WirePath::from("/h/.claude") }).unwrap(),
-        json!({"call": "set_account", "dir": "/h/.claude"})
+        serde_json::to_value(Call::SetAccount { dir: WirePath::from("/h/.codex"), provider: Provider::Codex }).unwrap(),
+        json!({"call": "set_account", "dir": "/h/.codex", "provider": "codex"})
     );
+    // Whose account is never guessed (PR1): a choice without it is an
+    // error, not Claude Code's by default.
+    assert!(serde_json::from_value::<Call>(json!({"call": "set_account", "dir": "/h/.claude"})).is_err());
+}
+
+/// Codex's accounts beside Claude Code's (D370): a part of the state and of
+/// a change of their own, absent when there is nothing to say.
+#[test]
+fn the_codex_accounts_are_a_part_of_their_own() {
+    let mut codex = accounts();
+    codex.moves.clear();
+    codex.list[0].usage.problem = Some(UsageProblem::ApiKey);
+    let change = StateChange::of_accounts(Provider::Codex, codex.clone());
+    assert_eq!((change.accounts.as_ref(), change.accounts_of(Provider::Codex)), (None, Some(&codex)));
+    for back in round_trip(&ServerMessage::Update(Update::StateChanged(change.clone()))) {
+        let ServerMessage::Update(Update::StateChanged(back)) = back else { panic!("shape changed") };
+        assert_eq!(back, change);
+    }
+    let bare = serde_json::to_value(StateChange { voice: Some(true), ..Default::default() }).unwrap();
+    assert_eq!(bare, json!({"voice": true}), "no codex part when there is none");
+    let state = DaemonState { codex_accounts: Some(codex.clone()), ..Default::default() };
+    assert_eq!((state.accounts_of(Provider::Claude), state.accounts_of(Provider::Codex)), (None, Some(&codex)));
+}
+
+#[test]
+fn an_account_name_is_a_plain_word_and_never_a_backup() {
+    for good in ["work", "b", "my_work-2", "W0rk"] {
+        assert!(account_name_ok(good) && new_account_name_ok(good), "{good}");
+    }
+    for bad in ["", "x.bak", "bak", "old-backup", "Backup", "a b", "a/b", "..", "ü"] {
+        assert!(!account_name_ok(bad) && !new_account_name_ok(bad), "{bad}");
+    }
+    let long = "a".repeat(NEW_ACCOUNT_NAME_MAX + 1);
+    assert!(account_name_ok(&long) && !new_account_name_ok(&long), "found on disk, yes; made anew, no");
 }

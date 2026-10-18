@@ -57,6 +57,8 @@ pub(super) struct StandIn {
     pub(super) asking: std::cell::Cell<bool>,
     /// The host's Claude Code accounts (D295); `SetAccount` moves `active`.
     pub(super) accounts: RefCell<Option<molf_proto::Accounts>>,
+    /// Its Codex accounts (D370), likewise.
+    pub(super) codex_accounts: RefCell<Option<molf_proto::Accounts>>,
     /// The agents' past conversations `Conversations` answers with, all of
     /// them whatever folders are asked about (S13).
     pub(super) conversations: RefCell<Vec<molf_proto::Conversation>>,
@@ -122,6 +124,7 @@ impl StandIn {
                     voice: !self.voice_off.get(),
                     name: self.machine().name,
                     accounts: self.accounts.borrow().clone(),
+                    codex_accounts: self.codex_accounts.borrow().clone(),
                     ..Default::default()
                 };
                 (CallResult::State(state), std::mem::take(&mut *self.before_list.borrow_mut()))
@@ -197,15 +200,41 @@ impl StandIn {
                 (CallResult::Ok, vec![Update::DaemonSettings(self.daemon_settings())])
             }
             Call::Agents { .. } => (CallResult::Agents { agents: Vec::new() }, Vec::new()),
-            Call::SetAccount { dir } => {
-                let mut accounts = self.accounts.borrow_mut();
+            Call::SetAccount { dir, provider } => {
+                let mut accounts = match provider {
+                    molf_proto::Provider::Claude => self.accounts.borrow_mut(),
+                    molf_proto::Provider::Codex => self.codex_accounts.borrow_mut(),
+                };
                 let Some(accounts) = accounts.as_mut().filter(|a| a.list.iter().any(|account| account.dir == dir))
                 else {
                     return (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::Missing)), Vec::new());
                 };
                 accounts.active = dir;
-                let change = molf_proto::StateChange { accounts: Some(accounts.clone()), ..Default::default() };
+                let change = molf_proto::StateChange::of_accounts(provider, accounts.clone());
                 (CallResult::Ok, vec![Update::StateChanged(change)])
+            }
+            // A new account's terminal (D372): a shell in home, as `Spawn`
+            // answers; the login itself is the daemon's.
+            Call::AddAccount { .. } => {
+                let mut next = self.next.borrow_mut();
+                *next += 1;
+                let info = SessionInfo {
+                    id: molf_proto::SessionId(*next),
+                    incarnation: 1,
+                    name: format!("session {next}"),
+                    user_name: None,
+                    cwd: molf_proto::WirePath::from("/home/u"),
+                    title: String::new(),
+                    cols: 80,
+                    rows: 24,
+                    lifecycle: molf_proto::Lifecycle::Running,
+                    agent: None,
+                    pinned: false,
+                    repo: None,
+                    ports: None,
+                };
+                sessions.push(info.clone());
+                (CallResult::Spawned { session: info.clone() }, vec![Update::SessionAdded { session: info }])
             }
             Call::Conversations { .. } => {
                 (CallResult::Conversations { conversations: self.conversations.borrow().clone() }, Vec::new())

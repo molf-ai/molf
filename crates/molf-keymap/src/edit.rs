@@ -172,10 +172,13 @@ fn set(section: &CstObject, key: &str, value: Value) {
     }
 }
 
+/// The text `keymap.json` starts from when molf creates it.
+pub const NEW_FILE: &str = "{\n  \"$schema\": \"./schemas/keymap.json\",\n  \"bindings\": []\n}\n";
+
 /// Runs `change` on the `bindings` object of the person's last section for
 /// `context`, made if there is none, and gives the text back.
 fn edit(text: Option<&str>, context: Option<&str>, change: impl FnOnce(&CstObject)) -> Result<String, EditError> {
-    let source = text.unwrap_or("{\n  \"$schema\": \"./schemas/keymap.json\",\n  \"bindings\": []\n}\n");
+    let source = text.unwrap_or(NEW_FILE);
     let root = CstRootNode::parse(source, &Default::default()).map_err(|error| EditError::Syntax(error.to_string()))?;
     let object = match root.value() {
         None => root.object_value_or_set(),

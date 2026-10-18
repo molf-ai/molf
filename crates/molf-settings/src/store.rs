@@ -215,10 +215,11 @@ impl<T: Document> EditJob<T> {
     }
 }
 
-/// The text a settings file starts from when the interface creates it: the
-/// `$schema` line is what makes the person's editor complete and check the
-/// file from then on (S6).
-fn new_file<T: Document>() -> String {
+/// The text a settings file starts from when molf creates it — for an edit
+/// in the interface, or to hand to the desktop's handler: the `$schema` line
+/// is what makes the person's editor complete and check the file from then
+/// on (S6).
+pub fn new_file<T: Document>() -> String {
     let schema = format!("./schemas/{}", T::FILE_NAME);
     format!("{{\n  \"$schema\": {}\n}}\n", json!(schema))
 }

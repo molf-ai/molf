@@ -1121,3 +1121,8 @@ Remote стали Devices и хостами; `server-builds` — идентиф�
 ветка `workspace-core`), а проверки на ноутбуке, которые можно сделать по
 `ssh laptop`, помечены так. Попутно: nix-darwin кладёт `molf.app` в
 «/Applications/Nix Apps», а поиск сервера смотрит `/Applications/molf.app`.
+
+Кнопка с именем файла настроек (C5) теперь отдаёт файл этой машины
+системному обработчику на всех системах, а `daemon.json` другого хоста
+открывает редактором той машины (D285) — это закрыло и `/bin/sh` на
+Windows, и `remote-config-editor`.

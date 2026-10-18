@@ -1,21 +1,25 @@
 //! `settings.json` and `keymap.json` (C1–C4): watched, applied, and edited
 //! off the GPUI thread one write at a time; the theme, the zoom, and a
-//! configuration file opened in the person's editor.
+//! configuration file opened by the desktop or, on another machine, in its
+//! editor.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use futures::StreamExt as _;
 use gpui_kit::{App, Context};
 use molf_layout::{Place, WindowId};
 use molf_proto::Call;
-use molf_settings::{ApplyError, Edit, GuiSettings, Problem, Store, gui::Mode};
+use molf_settings::{ApplyError, DaemonSettings, Edit, GuiSettings, Problem, Store, gui::Mode};
 
 use crate::{
     gui::{
         look::{self, TerminalLook},
         scale,
         shell::Shell,
-        table::HostId,
+        table::{HostId, LOCAL},
     },
     t,
 };
@@ -295,39 +299,79 @@ impl Shell {
         .detach();
     }
 
-    /// `settings::OpenFile` and the two others (C5): the file in a new tab,
-    /// in the person's editor; without one, in the desktop's handler. The
-    /// file is `host`'s: the window's own two are this machine's, the
-    /// daemon's is its machine's, and only an editor in a session there can
-    /// open it — the desktop's handler cannot reach another machine.
-    pub fn open_config_file(&mut self, host: HostId, path: PathBuf, window: WindowId, cx: &mut Context<Self>) {
-        // An empty variable is as good as none: `VISUAL=` must not hide `EDITOR`.
-        let set = |name: &str| std::env::var(name).ok().filter(|e| !e.trim().is_empty());
-        let editor = set("VISUAL").or_else(|| set("EDITOR"));
-        // The file is on this machine: the desktop can open it, and its
-        // folder can be made from here.
-        let local = self.link(host).reach.is_local();
-        let editor = match editor {
-            Some(editor) => editor,
-            None if local => return cx.open_with_system(&path),
-            // What a terminal there opens a file in when nobody said.
-            None => "${VISUAL:-${EDITOR:-vi}}".to_string(),
+    /// `settings::OpenFile` and the two others (C5). A file on this machine
+    /// goes to the desktop's handler — `xdg-open`, `open`, `ShellExecute` —
+    /// on every system alike, so which program edits JSON is the person's
+    /// choice made once, for every app. A file on another machine is out of
+    /// that handler's reach; only a session there can open it, in that
+    /// machine's own editor: the window's `$EDITOR` names a program here,
+    /// which may not exist there.
+    pub fn open_config_file(&mut self, file: FileToOpen, window: WindowId, cx: &mut Context<Self>) {
+        let (host, path, new) = match file {
+            FileToOpen::Settings => (LOCAL, self.dirs().settings_file(), molf_settings::new_file::<GuiSettings>()),
+            FileToOpen::Keymap => (LOCAL, self.dirs().keymap_file(), molf_keymap::edit::NEW_FILE.to_string()),
+            FileToOpen::Daemon(host) => (
+                host,
+                self.machine_of(host).daemon_file.as_path().to_path_buf(),
+                molf_settings::new_file::<DaemonSettings>(),
+            ),
         };
+        if self.link(host).reach.is_local() {
+            if let Err(error) = make_if_absent(&path, &new) {
+                tracing::warn!(path = %path.display(), "config file not created: {error}");
+            }
+            return cx.open_with_system(&path);
+        }
         if self.layout.model().window(window).is_none() {
             return;
         }
         let folder = path.parent().map(PathBuf::from).unwrap_or_else(|| self.home_or_root(host));
-        if local {
-            let _ = std::fs::create_dir_all(&folder);
-        }
-        // The editor may be a command with arguments of its own; the shell
-        // takes it apart the way the person wrote it.
-        let command = format!("{editor} {}", shell_quote(&path.display().to_string()));
+        // Another host is Unix: Windows is not one yet (spec/windows.md).
+        let command = format!("${{VISUAL:-${{EDITOR:-vi}}}} {}", shell_quote(&path.display().to_string()));
         let program = (Some("/bin/sh".into()), vec!["-c".into(), command]);
         self.spawn(host, folder, program, Place::Window(window), cx);
     }
 }
 
+/// A configuration file the person may open (C5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileToOpen {
+    Settings,
+    Keymap,
+    /// `daemon.json` of this host's daemon, on that host's machine.
+    Daemon(HostId),
+}
+
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// A handler opens only what exists: an absent file is made the way an edit
+/// in the interface would make it. One that is there — even empty — is the
+/// person's and is never written over.
+fn make_if_absent(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => std::io::Write::write_all(&mut file, text.as_bytes()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_absent_file_is_made_and_a_present_one_is_left() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("molf/settings.json");
+        make_if_absent(&path, "{}\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}\n");
+        std::fs::write(&path, "").unwrap();
+        make_if_absent(&path, "{}\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+    }
 }

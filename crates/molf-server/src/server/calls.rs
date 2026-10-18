@@ -95,6 +95,20 @@ impl Connection {
                 return None;
             }
             Call::NetStatus => CallResult::NetStatus(hub.net_status()),
+            // Transcripts on a disk, tens of megabytes some of them: read
+            // on a thread of their own, as the agents' rescan is.
+            Call::Conversations { folders, limit } => {
+                let outbox = self.outbox.clone();
+                let home = hub.dirs.home.clone();
+                std::thread::spawn(move || {
+                    let folders: Vec<std::path::PathBuf> = folders.into_iter().map(|folder| folder.0).collect();
+                    let conversations = home
+                        .map(|home| crate::conversations::list(&home, &folders, usize::from(limit)))
+                        .unwrap_or_default();
+                    outbox.reply(id, CallResult::Conversations { conversations });
+                });
+                return None;
+            }
 
             // The phones (MB4).
             Call::OpenPairing => match hub.net().open_pairing(self.client) {
@@ -114,6 +128,13 @@ impl Connection {
 
             // Speech: `voice`.
             Call::Transcribe { audio } => return self.transcribe(id, audio),
+
+            // Claude Code accounts (D295).
+            Call::RefreshUsage => {
+                hub.refresh_usage();
+                CallResult::Ok
+            }
+            Call::SetAccount { dir } => ok(hub.set_account(dir.as_path())),
         })
     }
 

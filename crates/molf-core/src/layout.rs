@@ -314,6 +314,7 @@ mod tests {
             lifecycle: Lifecycle::Running,
             agent: None,
             pinned: false,
+            repo: None,
         }
     }
 

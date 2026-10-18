@@ -9,6 +9,8 @@
 //!   molf --pair     show a code for pairing a phone (MB4); starts the
 //!                   daemon when none answers, as the window does
 //!   molf --devices  the paired phones; with --revoke FINGERPRINT, forget one
+//!   molf --import-orca  Orca's repositories as projects of settings.json
+//!                   (spec/sessions.md S12); run again, it adds what is new
 //!
 //! Every role takes `--config-dir`, `--state-dir` and `--runtime-dir`, so a
 //! test never touches the person's own files. The window also takes `--json`:
@@ -30,6 +32,7 @@ mod askpass;
 mod errors;
 mod gui;
 mod i18n;
+mod import_orca;
 mod tray;
 
 use molf_platform::{Dirs, logging};
@@ -60,6 +63,7 @@ enum Role {
     Stop,
     Pair,
     Devices,
+    ImportOrca,
 }
 
 const ROLE_FLAGS: &[(&str, Role)] = &[
@@ -68,6 +72,7 @@ const ROLE_FLAGS: &[(&str, Role)] = &[
     ("--stop", Role::Stop),
     ("--pair", Role::Pair),
     ("--devices", Role::Devices),
+    ("--import-orca", Role::ImportOrca),
 ];
 
 #[derive(Debug, PartialEq)]
@@ -165,7 +170,9 @@ fn main() {
     // the daemon's log.
     logging::init(match cli.role {
         Role::Tray => logging::Role::Daemon,
-        Role::Window | Role::Status | Role::Stop | Role::Pair | Role::Devices => logging::Role::Window,
+        Role::Window | Role::Status | Role::Stop | Role::Pair | Role::Devices | Role::ImportOrca => {
+            logging::Role::Window
+        }
     });
     let dirs = Dirs::resolve(&cli.dir_flags);
 
@@ -178,6 +185,12 @@ fn main() {
         Role::Stop => hand_over("stop", &dirs, None),
         Role::Pair => hand_over("pair", &dirs, None),
         Role::Devices => hand_over("devices", &dirs, cli.revoke.as_deref()),
+        // The window's file, written by the window's binary: no daemon.
+        Role::ImportOrca => {
+            attach_console();
+            i18n::follow_system_language();
+            std::process::exit(import_orca::run(&dirs));
+        }
         Role::Window => {}
     }
 
@@ -335,6 +348,8 @@ mod tests {
         assert_eq!(parse(args("--stop --tray")), Err(CliError::Conflict("--stop".into(), "--tray".into())));
         assert_eq!(parse(args("--status src")), Err(CliError::NoFolderWith("--status".into())));
         assert_eq!(parse(args("--status")).unwrap().role, Role::Status);
+        assert_eq!(parse(args("--import-orca")).unwrap().role, Role::ImportOrca);
+        assert_eq!(parse(args("--import-orca src")), Err(CliError::NoFolderWith("--import-orca".into())));
         assert_eq!(parse(args("--revoke abc")), Err(CliError::RevokeAlone));
         assert_eq!(parse(args("--devices --revoke")), Err(CliError::MissingValue("--revoke".into())));
         let cli = parse(args("--devices --revoke=abc")).unwrap();

@@ -35,7 +35,7 @@ pub use ghostty_vt::{
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
-pub use process::Foreground;
+pub use process::{Foreground, arguments};
 use pty::{Terminal, spawn_threads};
 pub use pwd::{Location, decode_pwd};
 

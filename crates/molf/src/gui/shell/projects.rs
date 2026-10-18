@@ -1,0 +1,526 @@
+//! The projects of `settings.json` against the window's hosts (S12, D290):
+//! which of them the list shows, the list in its groups, and the edits that
+//! add a project, a folder of one, or take one out. An edit writes the
+//! whole list back, as `hosts` is written; the entries go back as they
+//! were read, so a field this build does not know survives a click.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+use gpui_kit::Context;
+use molf_core::projects::{self, Filed, Folders, Group, Kind, Row};
+use molf_layout::Place;
+use molf_proto::{Call, CallResult, Conversation, InputEvent, Spawn, WirePath};
+use molf_settings::Edit;
+use serde_json::{Map, Value, json};
+
+use crate::gui::{
+    shell::Shell,
+    table::{HostId, Key, LOCAL},
+};
+
+/// How many conversations a daemon is asked for per folder (S13); the
+/// list shows `sidebar.conversations` of them per project.
+const ASKED: u16 = 8;
+
+/// The colours a project's mark is chosen from (S12): Tokyo Night's
+/// accents, and Orca's pink.
+pub const COLORS: [u32; 10] =
+    [0x7aa2f7, 0x7dcfff, 0xbb9af7, 0x9ece6a, 0xe0af68, 0xf7768e, 0xff9e64, 0x73daca, 0xc0caf5, 0xec4899];
+
+/// The mark of a project that has none of its own.
+pub const DEFAULT_ICON: &str = "folder-git-2";
+
+/// The mark of "Other".
+pub const OTHER_ICON: &str = "folder";
+
+/// A colour of [`COLORS`] for a project without one, the same for the same
+/// name every time: projects told apart at a glance before anyone chose.
+pub fn default_color(name: &str) -> u32 {
+    // FNV-1a: stable across builds and machines, unlike the std hasher.
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    COLORS[(hash % COLORS.len() as u64) as usize]
+}
+
+/// A folder of the list as it is drawn (S12, D290).
+#[derive(Debug, Clone)]
+pub struct ListFolder {
+    pub kind: Kind<HostId>,
+    pub host: HostId,
+    /// The project's name, or the repository's folder's; empty for "Other".
+    pub name: String,
+    /// Where its "+" opens a terminal; none for "Other".
+    pub root: Option<PathBuf>,
+    /// The folders that hold its sessions and conversations, the root first.
+    pub folders: Vec<String>,
+    /// A Lucide icon by its name, and its colour.
+    pub icon: String,
+    pub color: u32,
+    /// Its entry in `projects`, for a project of the person's.
+    pub project: Option<Shown>,
+    pub rows: Vec<Filed<Key>>,
+}
+
+/// The past conversations of each host under its projects' folders, as its
+/// daemon last said (S13).
+#[derive(Default)]
+pub(in crate::gui) struct Conversations {
+    by_host: HashMap<HostId, Vec<Conversation>>,
+    /// The folders last asked about, per host: a change of the settings
+    /// that leaves them as they were — the zoom, the theme — asks nothing.
+    asked: HashMap<HostId, Vec<String>>,
+}
+
+/// A project of the settings as the list shows it: on a host the window
+/// has, its folders with `~` taken for that host's home.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    /// Its place in `projects`: what an edit names.
+    pub index: usize,
+    pub host: HostId,
+    pub name: String,
+    /// Its folder as the file says it: what names it for a removal.
+    pub path: String,
+    /// The folder a new terminal of the project opens in.
+    pub root: PathBuf,
+    /// The root first, then its worktrees.
+    pub folders: Vec<String>,
+    pub color: Option<u32>,
+    /// A Lucide icon by its name; drawn only when it is shipped.
+    pub icon: Option<String>,
+}
+
+/// Why a folder was not added.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Refused {
+    /// Neither `/…` nor `~…`: a folder of another machine has no "here" to
+    /// be relative to.
+    NotAbsolute,
+    /// The folder is that project's already.
+    Known(String),
+}
+
+/// `~` and `~/…` from `home`; anything else as it is. Without a home yet —
+/// a host not connected — the folder stays as written and holds nothing.
+fn expand(folder: &str, home: Option<&Path>) -> String {
+    let rest = match folder.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => rest,
+        _ => return folder.to_string(),
+    };
+    match home {
+        Some(home) => format!("{}{rest}", home.display()),
+        None => folder.to_string(),
+    }
+}
+
+/// A folder as it is written into the file: trimmed, without a slash at
+/// its end; `None` when it is not one a project can name.
+fn written_folder(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let folder = if typed.len() > 1 { typed.trim_end_matches('/') } else { typed };
+    (folder.starts_with('/') || folder == "~" || folder.starts_with("~/")).then(|| folder.to_string())
+}
+
+/// What is typed to resume `conversation`, Enter and all; `None` for an id
+/// that is not one Claude Code makes — it is a file name on the host, and
+/// goes into a shell.
+fn resume_line(conversation: &Conversation) -> Option<String> {
+    let id = &conversation.id;
+    let plain = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    if !plain || conversation.agent != "claude" {
+        return None;
+    }
+    let config = match &conversation.config_dir {
+        Some(dir) => format!("CLAUDE_CONFIG_DIR='{}' ", dir.display().replace('\'', r"'\''")),
+        None => String::new(),
+    };
+    Some(format!("{config}claude --resume {id}\r"))
+}
+
+/// A folder's folders and the worktrees its rows are in: what its
+/// conversations are asked for and filed by (S13).
+fn with_worktrees(mut folders: Vec<String>, rows: &[Filed<Key>]) -> Vec<String> {
+    for worktree in rows.iter().filter_map(|row| row.worktree.as_ref()) {
+        let worktree = worktree.display().to_string();
+        if !folders.contains(&worktree) {
+            folders.push(worktree);
+        }
+    }
+    folders
+}
+
+/// What a project is called when the person names nothing: its folder's
+/// last part.
+fn folder_name(folder: &str) -> String {
+    folder.trim_end_matches(['/', '*']).rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(folder).to_string()
+}
+
+impl Shell {
+    /// The host a project names: none, or this machine's hostname, is this
+    /// machine; any other name one of `hosts`. A name the window has no
+    /// host for leaves the project out of the list.
+    fn project_host(&self, named: Option<&str>) -> Option<HostId> {
+        match named {
+            None => Some(LOCAL),
+            Some(name) => self.hosts().into_iter().find(|host| self.host_key(*host) == name),
+        }
+    }
+
+    /// The projects the list shows: those on a host the window has, in the
+    /// order of `projects`.
+    pub fn projects(&self) -> Vec<Shown> {
+        self.settings()
+            .projects
+            .iter()
+            .enumerate()
+            .filter_map(|(index, project)| {
+                let host = self.project_host(project.host.as_deref())?;
+                let home = self.home_of(host);
+                let folders: Vec<String> = std::iter::once(&project.path)
+                    .chain(&project.worktrees)
+                    .map(|folder| expand(folder.trim(), home))
+                    .collect();
+                Some(Shown {
+                    index,
+                    host,
+                    name: project.name.clone(),
+                    path: project.path.clone(),
+                    root: PathBuf::from(&folders[0]),
+                    folders,
+                    color: project.color.map(|color| color.rgb()),
+                    icon: project.icon.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// The list as folders (S12, D290): the person's projects, the
+    /// repositories none of them holds, "Other" of each host — each with
+    /// its rows, its name and its mark.
+    pub fn list_folders(&self) -> Vec<ListFolder> {
+        let shown = self.projects();
+        let folders: Vec<Folders<HostId>> =
+            shown.iter().map(|project| Folders { host: project.host, folders: project.folders.clone() }).collect();
+        let sessions = self.sessions();
+        let rows = sessions.iter().map(|(key, info)| Row {
+            key: *key,
+            host: key.host,
+            cwd: info.cwd.as_path(),
+            repo: info.repo.as_ref().map(|repo| (repo.root.as_path(), repo.worktree.as_path())),
+        });
+        projects::groups(rows, &folders)
+            .into_iter()
+            .map(|Group { kind, rows }| match &kind {
+                Kind::Project(i) => {
+                    let project = shown[*i].clone();
+                    let name = project.name.clone();
+                    ListFolder {
+                        host: project.host,
+                        root: Some(project.root.clone()),
+                        folders: with_worktrees(project.folders.clone(), &rows),
+                        icon: project.icon.clone().unwrap_or_else(|| DEFAULT_ICON.into()),
+                        color: project.color.unwrap_or_else(|| default_color(&name)),
+                        name,
+                        project: Some(project),
+                        kind,
+                        rows,
+                    }
+                }
+                Kind::Repo(host, root) => {
+                    let name =
+                        root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into());
+                    ListFolder {
+                        host: *host,
+                        root: Some(root.clone()),
+                        folders: with_worktrees(vec![root.display().to_string()], &rows),
+                        icon: DEFAULT_ICON.into(),
+                        color: default_color(&name),
+                        name,
+                        project: None,
+                        kind,
+                        rows,
+                    }
+                }
+                Kind::Other(host) => ListFolder {
+                    host: *host,
+                    root: None,
+                    folders: Vec::new(),
+                    icon: OTHER_ICON.into(),
+                    color: 0,
+                    name: String::new(),
+                    project: None,
+                    kind,
+                    rows,
+                },
+            })
+            .collect()
+    }
+
+    /// Every row in the order the list shows them, folded folders too: the
+    /// rows `ctrl-1..5` count (D109).
+    pub fn listed(&self) -> Vec<Key> {
+        self.list_folders().into_iter().flat_map(|folder| folder.rows).map(|row| row.key).collect()
+    }
+
+    /// A project's mark changed (S12): `icon` and `color` into its entry —
+    /// for a repository no project holds yet, into a new entry that keeps
+    /// it as a project.
+    pub fn set_look(&mut self, folder: &ListFolder, icon: &str, color: u32, cx: &mut Context<Self>) {
+        let color = format!("#{color:06x}");
+        let mut list = self.written_projects();
+        match &folder.project {
+            Some(project) => {
+                let Some(Value::Object(entry)) = list.get_mut(project.index) else { return };
+                if entry.get("path").and_then(Value::as_str) != Some(project.path.as_str()) {
+                    return;
+                }
+                entry.insert("icon".into(), json!(icon));
+                entry.insert("color".into(), json!(color));
+            }
+            None => {
+                let Some(mut entry) = self.repo_entry(folder) else { return };
+                entry.insert("icon".into(), json!(icon));
+                entry.insert("color".into(), json!(color));
+                list.push(Value::Object(entry));
+            }
+        }
+        self.edit_settings(vec![Edit::set(&["projects"], list)], cx);
+    }
+
+    /// "Keep as project": a repository the list found by itself becomes an
+    /// entry of `projects`, named and marked as it is shown.
+    pub fn keep_repo(&mut self, folder: &ListFolder, cx: &mut Context<Self>) {
+        let Some(entry) = self.repo_entry(folder) else { return };
+        let mut list = self.written_projects();
+        list.push(Value::Object(entry));
+        self.edit_settings(vec![Edit::set(&["projects"], list)], cx);
+    }
+
+    /// The entry a repository folder would be in `projects`.
+    fn repo_entry(&self, folder: &ListFolder) -> Option<Map<String, Value>> {
+        let (Kind::Repo(host, root), None) = (&folder.kind, &folder.project) else { return None };
+        let mut entry = Map::new();
+        entry.insert("name".into(), json!(folder.name));
+        if *host != LOCAL {
+            entry.insert("host".into(), json!(self.host_key(*host)));
+        }
+        entry.insert("path".into(), json!(root.display().to_string()));
+        Some(entry)
+    }
+
+    /// The entries of `projects` as the file has them now, unknown fields
+    /// and all.
+    fn written_projects(&self) -> Vec<Value> {
+        let values = &self.config.settings.snapshot().values;
+        values.get("projects").and_then(Value::as_array).cloned().unwrap_or_default()
+    }
+
+    /// Whether `folder` — as written — is already a project's on `host`,
+    /// and whose.
+    fn project_at(&self, host: HostId, folder: &str) -> Option<String> {
+        let expanded = expand(folder, self.home_of(host));
+        self.projects()
+            .into_iter()
+            .find(|project| project.host == host && project.folders.contains(&expanded))
+            .map(|project| project.name)
+    }
+
+    /// Whether `typed` can be a new folder of a project on `host`: as it
+    /// would be written, or why not. Asked by the dialog before it closes.
+    pub fn check_folder(&self, host: HostId, typed: &str) -> Result<String, Refused> {
+        let folder = written_folder(typed).ok_or(Refused::NotAbsolute)?;
+        match self.project_at(host, &folder) {
+            Some(name) => Err(Refused::Known(name)),
+            None => Ok(folder),
+        }
+    }
+
+    /// "Add project…" (S12): `folder` on `host` under `name` — the folder's
+    /// own name when it is empty — at the end of `projects`.
+    pub fn add_project(
+        &mut self,
+        host: HostId,
+        folder: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Refused> {
+        let folder = self.check_folder(host, folder)?;
+        let name = match name.trim() {
+            "" => folder_name(&folder),
+            name => name.to_string(),
+        };
+        let mut entry = Map::new();
+        entry.insert("name".into(), json!(name));
+        if host != LOCAL {
+            entry.insert("host".into(), json!(self.host_key(host)));
+        }
+        entry.insert("path".into(), json!(folder));
+        let mut list = self.written_projects();
+        list.push(Value::Object(entry));
+        self.edit_settings(vec![Edit::set(&["projects"], list)], cx);
+        Ok(())
+    }
+
+    /// "Add folder to project…": another folder of the project at `index` of
+    /// `projects`, at the end of its `worktrees`.
+    pub fn add_project_folder(&mut self, index: usize, folder: &str, cx: &mut Context<Self>) -> Result<(), Refused> {
+        let Some(host) = self.projects().into_iter().find(|p| p.index == index).map(|p| p.host) else {
+            return Ok(());
+        };
+        let folder = self.check_folder(host, folder)?;
+        let mut list = self.written_projects();
+        let Some(Value::Object(entry)) = list.get_mut(index) else { return Ok(()) };
+        let worktrees = entry.entry("worktrees").or_insert_with(|| json!([]));
+        match worktrees.as_array_mut() {
+            Some(worktrees) => worktrees.push(json!(folder)),
+            None => *worktrees = json!([folder]),
+        }
+        self.edit_settings(vec![Edit::set(&["projects"], list)], cx);
+        Ok(())
+    }
+
+    /// The conversations the list offers under the folder at `index` of
+    /// `all` (S13): of its host, filed by the rule the sessions are filed
+    /// by — the deepest folder holding it — newest first.
+    pub fn conversations_of<'a>(&'a self, all: &[ListFolder], index: usize) -> Vec<&'a Conversation> {
+        let folder = &all[index];
+        let Some(conversations) = self.conversations.by_host.get(&folder.host) else { return Vec::new() };
+        let folders: Vec<Folders<HostId>> =
+            all.iter().map(|f| Folders { host: f.host, folders: f.folders.clone() }).collect();
+        conversations
+            .iter()
+            .filter(|c| projects::project_of(&folders, &folder.host, c.cwd.as_path()).map(|(i, _)| i) == Some(index))
+            .collect()
+    }
+
+    /// Ask the daemons of `only`, or of every host, which conversations
+    /// ran under the folders of the list (S13) — again with `again`, else
+    /// only when the folders changed. A host with no folder is asked
+    /// nothing and keeps nothing.
+    pub(in crate::gui) fn ask_conversations(&mut self, only: Option<HostId>, again: bool, _: &mut Context<Self>) {
+        let shown = self.list_folders();
+        let hosts: Vec<HostId> = match only {
+            Some(host) => vec![host],
+            None => self.hosts(),
+        };
+        for host in hosts {
+            // A pattern names folders that may not exist yet; the folder it
+            // starts in is enough to ask about.
+            let mut folders: Vec<String> = shown
+                .iter()
+                .filter(|p| p.host == host)
+                .flat_map(|p| p.folders.iter())
+                .map(|f| f.strip_suffix('*').map_or(f.as_str(), |p| p.rsplit_once('/').map_or(p, |(dir, _)| dir)))
+                .filter(|f| f.starts_with('/'))
+                .map(str::to_string)
+                .collect();
+            folders.sort();
+            folders.dedup();
+            if folders.is_empty() || !self.connected_to(host) {
+                self.conversations.by_host.remove(&host);
+                self.conversations.asked.remove(&host);
+                continue;
+            }
+            if !again && self.conversations.asked.get(&host) == Some(&folders) {
+                continue;
+            }
+            self.conversations.asked.insert(host, folders.clone());
+            let call = Call::Conversations { folders: folders.into_iter().map(WirePath::new).collect(), limit: ASKED };
+            self.request(host, call, move |shell, result, cx| {
+                // A daemon of another build may not know the call: the list
+                // goes on without them.
+                if let CallResult::Conversations { conversations } = result {
+                    shell.conversations.by_host.insert(host, conversations);
+                    cx.notify();
+                }
+            });
+        }
+    }
+
+    /// A conversation resumed (S13): a new terminal on `host` in its folder,
+    /// with `claude --resume` typed into its shell — the shell the person's
+    /// own terminals have, so `PATH`, the agent's hooks and the shell after
+    /// the agent ends are as ever.
+    pub fn resume(&mut self, host: HostId, conversation: &Conversation, place: Place, _: &mut Context<Self>) {
+        let Some(line) = resume_line(conversation) else { return };
+        if !self.connected_to(host) {
+            return;
+        }
+        let cwd = conversation.cwd.clone();
+        let request = Spawn { cwd, program: None, args: Vec::new(), cols: 80, rows: 24, name: None };
+        self.request(host, Call::Spawn(request), move |shell, result, cx| match result {
+            CallResult::Spawned { session } => {
+                let (id, incarnation) = (session.id, session.incarnation);
+                // Typed before the shell has drawn its prompt: the terminal
+                // holds it, as it holds what a person types that early.
+                if let Some(client) = shell.link(host).driver.client().get() {
+                    client.input(id, incarnation, InputEvent::Text { text: line.clone() });
+                }
+                shell.show_spawned(host, session, place, cx);
+            }
+            CallResult::Error(error) => shell.fail(host, &error, cx),
+            _ => {}
+        });
+    }
+
+    /// "Remove project": the entry at `index` of `projects` out of the file
+    /// — if it is still the one with `path`: the file may have changed
+    /// since the menu named it. Its sessions run on, under "Other".
+    pub fn remove_project(&mut self, index: usize, path: &str, cx: &mut Context<Self>) {
+        let mut list = self.written_projects();
+        if list.get(index).and_then(|entry| entry.get("path")).and_then(Value::as_str) != Some(path) {
+            return;
+        }
+        list.remove(index);
+        self.edit_settings(vec![Edit::set(&["projects"], list)], cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_is_taken_from_the_home_of_its_own_host() {
+        let home = Path::new("/home/fleffy");
+        assert_eq!(expand("~/Git/app", Some(home)), "/home/fleffy/Git/app");
+        assert_eq!(expand("~", Some(home)), "/home/fleffy");
+        assert_eq!(expand("~other/app", Some(home)), "~other/app", "another person's home is not ours to guess");
+        assert_eq!(expand("~/Git/app", None), "~/Git/app", "a host not heard from yet");
+        assert_eq!(expand("/srv/app", Some(home)), "/srv/app");
+    }
+
+    #[test]
+    fn a_typed_folder_is_absolute_and_loses_its_last_slash() {
+        assert_eq!(written_folder(" /srv/app/ ").as_deref(), Some("/srv/app"));
+        assert_eq!(written_folder("~/Git/app").as_deref(), Some("~/Git/app"));
+        assert_eq!(written_folder("/").as_deref(), Some("/"));
+        assert_eq!(written_folder("Git/app"), None);
+        assert_eq!(written_folder(""), None);
+        assert_eq!(folder_name("/home/me/Git/golove-frontend"), "golove-frontend");
+        assert_eq!(folder_name("~/src/app-*"), "app-");
+    }
+
+    #[test]
+    fn a_conversation_is_resumed_by_a_line_typed_into_the_shell() {
+        let mut conversation = Conversation {
+            agent: "claude".into(),
+            id: "5cbc7d5f-9fe5-46b1-97dc-bffe22cce137".into(),
+            cwd: WirePath::from("/home/me/app"),
+            title: "Fix the tests".into(),
+            modified: 0,
+            config_dir: None,
+        };
+        assert_eq!(resume_line(&conversation).unwrap(), "claude --resume 5cbc7d5f-9fe5-46b1-97dc-bffe22cce137\r");
+        conversation.config_dir = Some(WirePath::from("/home/me/.claude-secondary"));
+        assert_eq!(
+            resume_line(&conversation).unwrap(),
+            "CLAUDE_CONFIG_DIR='/home/me/.claude-secondary' claude --resume 5cbc7d5f-9fe5-46b1-97dc-bffe22cce137\r",
+            "another account's conversation, with its configuration"
+        );
+        conversation.id = "x; rm -rf ~".into();
+        assert_eq!(resume_line(&conversation), None, "a file name is not a command");
+    }
+}

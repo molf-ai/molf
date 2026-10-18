@@ -305,8 +305,18 @@ commands! {
         Stop () in "SessionList", hidden => "cmd-sessions-stop";
         /// The row under the list's cursor, or else the active tab's session
         /// (D115). No key by default: the menu and the palette.
-        TogglePin () needs [Terminal] => "cmd-sessions-toggle-pin";
+        TogglePin () needs [Terminal], hidden => "cmd-sessions-toggle-pin";
         LeaveList () in "SessionList", hidden => "cmd-sessions-leave-list";
+    }
+
+    projects {
+        /// A folder on one of the window's hosts as a project: the list
+        /// groups the sessions in it under its name (S12, D290).
+        Add () => "cmd-projects-add";
+        /// Another folder of a project — a git worktree beside it.
+        AddFolder () => "cmd-projects-add-folder";
+        /// A project out of `projects`; its sessions run on, under "Other".
+        Remove () => "cmd-projects-remove";
     }
 
     switcher {

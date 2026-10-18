@@ -19,7 +19,12 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         match Own::get(path) {
             Some(file) => Ok(Some(file.data)),
-            None => gpui_kit::assets::Assets.load(path),
+            // A project's mark may be any Lucide icon (S12): the library's
+            // default bundle is a subset, the whole catalogue is behind it.
+            None => match gpui_kit::assets::AllAssets::get(path) {
+                Some(file) if path.starts_with("icons/") => Ok(Some(file.data)),
+                _ => gpui_kit::assets::Assets.load(path),
+            },
         }
     }
 
@@ -28,6 +33,14 @@ impl AssetSource for Assets {
         all.extend(Own::iter().filter(|p| p.starts_with(path)).map(|p| SharedString::from(p.to_string())));
         Ok(all)
     }
+}
+
+/// A Lucide icon by its name on lucide.dev — `sparkles` — as a path GPUI
+/// loads, when the catalogue has it. A project's mark (S12).
+pub fn lucide(name: &str) -> Option<SharedString> {
+    let plain = !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let path = format!("icons/{name}.svg");
+    (plain && gpui_kit::assets::AllAssets::get(&path).is_some()).then(|| path.into())
 }
 
 /// Our icons, by name; `icons/molf/<name>.svg`.
@@ -115,5 +128,16 @@ mod tests {
             assert!(Assets.load(&glyph.path()).unwrap().is_some(), "{glyph:?}");
         }
         assert!(Assets.load(&gpui_kit::component::IconName::Bell.path()).unwrap().is_some(), "the library's own");
+    }
+
+    #[test]
+    fn a_project_mark_is_any_lucide_icon_by_name() {
+        let path = lucide("wand-sparkles").expect("in the catalogue, not in the default bundle");
+        assert!(Assets.load(&path).unwrap().is_some());
+        assert_eq!(lucide("no-such-icon-anywhere"), None);
+        assert_eq!(lucide("../fonts/x"), None, "a name, not a path");
+        assert_eq!(lucide("Sparkles"), None, "lucide.dev's spelling");
+        let resume = crate::gui::sessions::project::RESUME;
+        assert!(Assets.load(resume).unwrap().is_some(), "{resume}");
     }
 }

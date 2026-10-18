@@ -72,10 +72,6 @@ impl WindowView {
         // one on a host out of reach (D115) — says so: a dash, not a
         // cross.
         let hides = shell.closing_hides(tab_id);
-        let pinned = key.zip(session).map(|(k, s)| (k, s.pinned));
-        // A pin is the daemon's: without the link there is nobody to tell,
-        // and the menu does not offer it (W28).
-        let pinned = pinned.filter(|(k, _)| shell.connected_to(k.host));
         let (close_icon, close_label) =
             if hides { (IconName::Minus, t!("tab-hide")) } else { (IconName::Close, t!("tab-close")) };
         let ghost = label.clone();
@@ -171,15 +167,9 @@ impl WindowView {
             }))
             .context_menu(move |menu, _, _| {
                 use gpui_kit::component::menu::PopupMenuItem;
+                // No Pin here: the list is folders, not a pinned part and
+                // the rest (D290).
                 let mut menu = menu;
-                if let Some((session, pinned)) = pinned {
-                    let label = if pinned { t!("session-unpin") } else { t!("session-pin") };
-                    menu =
-                        menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                            shell::later(cx, move |shell, cx| shell.toggle_pin(session, cx))
-                        }))
-                        .separator();
-                }
                 for (number, target) in targets.iter().copied() {
                     menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(move |_, _, cx| {
                         shell::later(cx, move |shell, cx| {

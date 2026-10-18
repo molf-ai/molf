@@ -55,6 +55,11 @@ pub(super) struct StandIn {
     pub(super) installs: std::cell::Cell<u32>,
     /// What the window last said of its questions (`Backend::asking`).
     pub(super) asking: std::cell::Cell<bool>,
+    /// The host's Claude Code accounts (D295); `SetAccount` moves `active`.
+    pub(super) accounts: RefCell<Option<molf_proto::Accounts>>,
+    /// The agents' past conversations `Conversations` answers with, all of
+    /// them whatever folders are asked about (S13).
+    pub(super) conversations: RefCell<Vec<molf_proto::Conversation>>,
 }
 
 impl StandIn {
@@ -102,6 +107,7 @@ impl StandIn {
                     sessions: sessions.clone(),
                     voice: !self.voice_off.get(),
                     name: self.machine().name,
+                    accounts: self.accounts.borrow().clone(),
                     ..Default::default()
                 };
                 (CallResult::State(state), std::mem::take(&mut *self.before_list.borrow_mut()))
@@ -121,6 +127,7 @@ impl StandIn {
                     lifecycle: molf_proto::Lifecycle::Running,
                     agent: None,
                     pinned: false,
+                    repo: None,
                 };
                 if self.exit_at_once.get() {
                     return (CallResult::Spawned { session: info }, Vec::new());
@@ -175,6 +182,19 @@ impl StandIn {
                 (CallResult::Ok, vec![Update::DaemonSettings(self.daemon_settings())])
             }
             Call::Agents { .. } => (CallResult::Agents { agents: Vec::new() }, Vec::new()),
+            Call::SetAccount { dir } => {
+                let mut accounts = self.accounts.borrow_mut();
+                let Some(accounts) = accounts.as_mut().filter(|a| a.list.iter().any(|account| account.dir == dir))
+                else {
+                    return (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::Missing)), Vec::new());
+                };
+                accounts.active = dir;
+                let change = molf_proto::StateChange { accounts: Some(accounts.clone()), ..Default::default() };
+                (CallResult::Ok, vec![Update::StateChanged(change)])
+            }
+            Call::Conversations { .. } => {
+                (CallResult::Conversations { conversations: self.conversations.borrow().clone() }, Vec::new())
+            }
             Call::NetStatus => (
                 CallResult::NetStatus(molf_proto::NetStatus {
                     listening: Vec::new(),

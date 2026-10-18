@@ -126,6 +126,7 @@ mod tests {
             lifecycle: Lifecycle::Running,
             agent: agent.map(|state| AgentInfo { name: "claude".into(), state, what: None, seen: true }),
             pinned: false,
+            repo: None,
         }
     }
 

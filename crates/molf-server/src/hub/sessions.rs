@@ -16,6 +16,20 @@ use crate::{
     registry::{Registry, Removed},
 };
 
+/// What a session is born with: a new one from `Spawn`, or one a restart
+/// brings back (D296) under its own `id`, name and pin.
+pub(super) struct Born {
+    pub id: Option<SessionId>,
+    pub name: Option<String>,
+    pub pinned: bool,
+    pub cwd: PathBuf,
+    pub program: Option<String>,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cols: u16,
+    pub rows: u16,
+}
+
 /// Names of shells, for "a shell is in the foreground" (T14, D115): only
 /// then does the kernel's idea of the folder mean the person's `cd` and not a
 /// build tool's, and only then is closing the tab losing nothing.
@@ -42,19 +56,42 @@ impl Hub {
     /// answer the program's questions about colours (T11).
     pub fn spawn(self: &Arc<Self>, request: Spawn, theme: Option<(u64, Theme)>) -> Result<SessionInfo, CallError> {
         let cwd = existing_dir(request.cwd.as_path())?;
+        let born = Born {
+            id: None,
+            name: request.name,
+            pinned: false,
+            cwd,
+            program: request.program,
+            args: request.args,
+            env: Vec::new(),
+            cols: request.cols,
+            rows: request.rows,
+        };
+        let entry = self.bear(born, theme)?;
+        self.keep();
+        Ok(entry.info())
+    }
+
+    /// A session into the registry and its process started: a new one, or
+    /// one a restart brings back under its own id (D296).
+    pub(super) fn bear(self: &Arc<Self>, born: Born, theme: Option<(u64, Theme)>) -> Result<Arc<Entry>, CallError> {
+        let Born { id, name, pinned, cwd, program, args, env, cols, rows } = born;
         let entry = {
             let mut registry = self.registry.lock().unwrap();
             if registry.shutting_down {
                 return Err(CallError::refused(RefusedReason::ShuttingDown));
             }
+            let id = id.filter(|id| id.0 != 0 && !registry.contains(*id)).unwrap_or_else(|| new_session_id(&registry));
             let entry = Entry::new(
-                new_session_id(&registry),
+                id,
                 Meta {
-                    user_name: request.name.filter(|n| !n.trim().is_empty()),
+                    user_name: name.filter(|n| !n.trim().is_empty()),
                     cwd: crate::cwd::CwdTrack::new(cwd.clone()),
-                    cols: request.cols,
-                    rows: request.rows,
+                    cols,
+                    rows,
                     theme: theme.map(|(_, theme)| theme),
+                    // Not yet listed: nobody else can see it to disagree.
+                    pinned,
                     ..Default::default()
                 },
             );
@@ -68,17 +105,16 @@ impl Hub {
             entry
         };
 
-        match self.start_process(&entry, cwd, request.program, request.args) {
+        match self.start_process(&entry, cwd, program, args, env) {
             Ok(()) => {
                 let mut registry = self.registry.lock().unwrap();
-                let info = entry.info();
                 // The reader can finish before spawn lists the entry: an exit
                 // already took the record out, and the row is not resurrected
                 // (DM10).
                 if registry.list(entry.id) {
-                    registry.broadcast(Update::SessionAdded { session: info.clone() });
+                    registry.broadcast(Update::SessionAdded { session: entry.info() });
                 }
-                Ok(info)
+                Ok(entry)
             }
             Err(error) => {
                 self.registry.lock().unwrap().remove(entry.id);
@@ -94,6 +130,7 @@ impl Hub {
         cwd: PathBuf,
         program: Option<String>,
         args: Vec<String>,
+        env: Vec<(String, String)>,
     ) -> Result<(), CallError> {
         // Checked again right at the start, and never replaced by home or `/`
         // (DM9): a shell in another folder than the one asked for is worse
@@ -111,10 +148,12 @@ impl Hub {
             meta.cwd.restart(cwd.clone());
             meta.agent.reset();
             meta.title.clear();
+            meta.program = program.clone();
+            meta.args = args.clone();
             (incarnation, meta.cols, meta.rows, meta.theme)
         };
 
-        let start = Start { session: entry.id, incarnation, cwd, program, args, cols, rows, theme };
+        let start = Start { session: entry.id, incarnation, cwd, program, args, cols, rows, theme, env };
         let launch = self.launcher.launch(&config, start);
         let (hub, weak_entry) = (Arc::downgrade(self), Arc::downgrade(entry));
         // Holds neither the hub nor the entry: a session that is gone must
@@ -179,6 +218,8 @@ impl Hub {
         }
         drop(registry);
         entry.wake_watchers();
+        // Closed by the person: it does not come back (D296).
+        self.keep();
         self.consider_idle_exit();
         Ok(())
     }
@@ -187,6 +228,7 @@ impl Hub {
         let entry = self.find(id)?;
         entry.meta.lock().unwrap().user_name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
         self.changed(&entry);
+        self.keep();
         Ok(())
     }
 
@@ -211,6 +253,8 @@ impl Hub {
         if let Some(entry) = flipped.then(|| registry.get(id)).flatten() {
             registry.broadcast(Update::SessionChanged { session: entry.info() });
         }
+        drop(registry);
+        self.keep();
         Ok(())
     }
 

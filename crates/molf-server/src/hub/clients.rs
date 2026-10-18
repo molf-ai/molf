@@ -58,8 +58,12 @@ impl Hub {
             voice: config.voice.enabled,
             name: self.name(),
             extra_keys: Some(extra_keys(&config)),
+            accounts: Some(self.accounts.shown.lock().unwrap().clone()),
         };
         registry.subscribe(client, reply_id, state);
+        drop(registry);
+        // A window may be the first to watch: the usage is asked now.
+        self.accounts.wake.raise();
     }
 
     pub fn snapshot(&self) -> Vec<SessionInfo> {

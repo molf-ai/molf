@@ -1,15 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824"><defs>
- <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2f4a"/><stop offset="1" stop-color="#15161e"/></linearGradient>
- <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="300" y1="260" x2="740" y2="780"><stop offset="0" stop-color="#7dcfff"/><stop offset=".5" stop-color="#7aa2f7"/><stop offset="1" stop-color="#bb9af7"/></linearGradient>
- <radialGradient id="glow" cx=".5" cy=".38" r=".6"><stop offset="0" stop-color="#7aa2f7" stop-opacity=".28"/><stop offset="1" stop-color="#7aa2f7" stop-opacity="0"/></radialGradient>
- <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c0caf5" stop-opacity=".35"/><stop offset=".3" stop-color="#c0caf5" stop-opacity=".06"/><stop offset="1" stop-color="#c0caf5" stop-opacity=".02"/></linearGradient>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824">
+<defs>
+ <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2f4a"/><stop offset="1" stop-color="#16161e"/></linearGradient>
+ <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="320" y1="260" x2="700" y2="780"><stop offset="0" stop-color="#7dcfff"/><stop offset="1" stop-color="#bb9af7"/></linearGradient>
+ <radialGradient id="glow" cx=".5" cy=".38" r=".6"><stop offset="0" stop-color="#7aa2f7" stop-opacity=".22"/><stop offset="1" stop-color="#7aa2f7" stop-opacity="0"/></radialGradient>
 </defs>
 <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
 <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#glow)"/>
-<rect x="102" y="102" width="820" height="820" rx="184" fill="none" stroke="url(#rim)" stroke-width="4"/>
-<g fill="none" stroke="url(#ink)" stroke-width="104" stroke-linecap="round" stroke-linejoin="round">
- <path d="M452 760 V420 C452 318 506 266 604 270"/>
- <path d="M356 488 H574"/>
+<g transform="translate(-30 4)">
+ <g fill="none" stroke="url(#ink)" stroke-width="118" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M452 768 V418 C452 312 512 258 616 262"/>
+  <path d="M350 486 H582"/>
+ </g>
+ <rect x="618" y="632" width="104" height="140" rx="22" fill="#c0caf5"/>
 </g>
-<rect x="628" y="636" width="96" height="124" rx="18" fill="#c0caf5" opacity=".92"/>
 </svg>

@@ -37,8 +37,12 @@ molf-voice = { workspace = true, features = ["service"] }
 # The phone's channel (MB5): TLS on the named interfaces, and the addresses
 # of those interfaces from the kernel.
 molf-tls.workspace = true
+# The usage of a Claude Code account (D295): one GET with its token, from
+# the host the token is on. The same client the speech request uses.
+ureq = "3"
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
+serde_json.workspace = true
 tungstenite.workspace = true
 tracing.workspace = true
 # The commands without a window (`cli.rs`) are clients of the daemon.

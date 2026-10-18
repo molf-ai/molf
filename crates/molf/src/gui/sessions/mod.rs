@@ -94,6 +94,8 @@ pub struct SessionList {
     drop_index: Option<Slot>,
     /// The host whose foot line has its popover open.
     open_line: Option<HostId>,
+    /// The Claude Code account, under everything else (D295).
+    accounts: Entity<crate::gui::accounts::AccountSwitcher>,
     _subscription: Subscription,
 }
 
@@ -119,6 +121,7 @@ impl SessionList {
             editing: None,
             drop_index: None,
             open_line: None,
+            accounts: cx.new(|cx| crate::gui::accounts::AccountSwitcher::new(window, cx)),
             _subscription: cx.observe(&shell, |_, _, cx| cx.notify()),
         }
     }
@@ -542,6 +545,7 @@ impl Render for SessionList {
             }))
             .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().p_1().gap(rems_from_px(2.)).children(rows))
             .children(foot)
+            .child(self.accounts.clone())
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {
                 if !event.bounds.contains(&event.event.position) && this.drop_index.take().is_some() {
                     cx.notify();

@@ -272,6 +272,44 @@ sessions-section-pinned = Pinned
 sessions-section-others = Sessions
 sessions-pinned-empty = Drag a session here to pin it
 
+## Claude Code accounts at the foot of the list (D295)
+
+accounts-button = Claude Code account: { $account }
+accounts-title = Claude Code on { $host }
+accounts-active = In use
+accounts-five-hour = 5 hours
+accounts-week = Week
+# A model's own weekly limit; the model's name is the service's.
+accounts-scoped-week = { $model } week
+accounts-five-hour-short = 5h { $percent }%
+accounts-week-short = Week { $percent }%
+accounts-used = { $percent }% used
+accounts-resets-minutes = resets in { $minutes } min
+accounts-resets-hours = resets in { $hours } h { $minutes } min
+accounts-resets-days = resets in { $days } d { $hours } h
+accounts-checking = Asking for the usage…
+accounts-stale = As of { $minutes } min ago
+accounts-no-credentials = Usage unknown: no login token on this host
+accounts-expired = Usage unknown until Claude Code runs on this account again
+accounts-refused = The usage service said no ({ $status })
+accounts-unreachable = The usage service did not answer
+# Offered when the account in use is all but used up; never done alone.
+accounts-switch-to = Switch to { $account } ({ $percent }% used)
+accounts-switch-hint = Choosing an account moves every Claude Code session on this host: idle ones at once, busy ones when their turn ends.
+accounts-moves-after-turn = { $count ->
+    [one] One session moves when its turn ends
+   *[other] { $count } sessions move when their turn ends
+}
+accounts-moves-moving = { $count ->
+    [one] Moving one session…
+   *[other] Moving { $count } sessions…
+}
+accounts-failed-no-shell = { $session } stays: Claude Code was not started from a shell
+accounts-failed-print = { $session } stays: it runs with -p
+accounts-failed-no-transcript = { $session } stays: its conversation file is missing
+accounts-failed-did-not-stop = { $session } stays: Claude Code did not stop
+accounts-failed-copy = { $session } stays: its conversation could not be copied
+
 ## Other hosts in the list (spec/remote.md RM11)
 
 host-line = { $host }: { $state }

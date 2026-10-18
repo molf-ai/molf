@@ -2,7 +2,8 @@
 //! edge of the window, drawn straight on the window's material — no card,
 //! no edge. At its top the macOS buttons, the list's own handle (it still
 //! moves like a tab, W10) and the window's leading items; under them the
-//! way into the palette; at its foot a place for what goes there.
+//! way into the palette, then the list, which ends with the account
+//! switcher (D295).
 
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
 use gpui_kit::{AnyElement, Context, FontWeight, Role, SharedString, div, prelude::*, px};
@@ -89,7 +90,6 @@ impl WindowView {
             .child(top)
             .child(search)
             .child(list)
-            .children(self.sidebar_foot(shell, cx))
             .into_any_element()
     }
 
@@ -118,11 +118,5 @@ impl WindowView {
                 cx.new(|_| DragGhost(ghost))
             })
             .into_any_element()
-    }
-
-    /// Where the account switcher is mounted, at the foot of the sidebar
-    /// under the list: built separately; nothing until it is there.
-    fn sidebar_foot(&self, _shell: &Shell, _cx: &Context<Self>) -> Option<AnyElement> {
-        None
     }
 }

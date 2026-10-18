@@ -502,3 +502,80 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     assert_eq!(fs::read_dir(&world.runtime).unwrap().count(), 0);
     uninstall(&world.shims, &world.runtime).unwrap();
 }
+
+/// A stand-in that reports the account it was started on, and nothing else.
+fn account_stand_in(world: &World) {
+    let script = "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.278 (Claude Code)'; exit 0; fi\n\
+         { echo \"config=${CLAUDE_CONFIG_DIR-unset}\"; echo \"chosen=${MOLF_CLAUDE_ACCOUNT-unset}\"; } > \"$REPORT/claude\"\n";
+    executable(&world.real.join("claude"), script);
+}
+
+impl World {
+    /// `claude` from a molf terminal (or not), with `env` on top.
+    fn account(&self, in_molf: bool, env: &[(&str, &str)]) -> Vec<String> {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "exec claude"]).env_clear();
+        command.env("PATH", self.path(&[&self.shims, &self.real])).env("REPORT", &self.report);
+        if in_molf {
+            command.env("MOLF_SOCKET", "/nowhere.sock").env("MOLF_SESSION", "7").env("MOLF_INCARNATION", "2");
+        }
+        command.envs(env.iter().copied());
+        let out = output_once_the_file_is_free(&mut command);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "the shim says nothing");
+        self.reported("claude")
+    }
+}
+
+/// D295: a new run starts on the account the daemon wrote down, read at
+/// launch — so a shell started before the choice still gets it.
+#[test]
+fn a_new_claude_run_starts_on_the_chosen_account() {
+    let world = world();
+    account_stand_in(&world);
+    world.install();
+    let file = crate::account_file(&world.runtime);
+    // Nothing chosen: the default, which is no variable at all.
+    assert_eq!(world.account(true, &[]), ["config=unset", "chosen="]);
+
+    let secondary = world.real.parent().unwrap().join("it's .claude-secondary");
+    fs::create_dir_all(&secondary).unwrap();
+    let dir = secondary.to_str().unwrap();
+    fs::write(&file, format!("{dir}\n")).unwrap();
+    assert_eq!(world.account(true, &[]), [format!("config={dir}"), format!("chosen={dir}")]);
+    // Without the line's end it is read all the same.
+    fs::write(&file, dir).unwrap();
+    assert_eq!(world.account(true, &[]), [format!("config={dir}"), format!("chosen={dir}")]);
+
+    // A directory that is gone is the default, not a broken start.
+    fs::write(&file, "/nowhere/.claude-gone\n").unwrap();
+    assert_eq!(world.account(true, &[]), ["config=unset", "chosen="]);
+}
+
+#[test]
+fn whoever_chose_last_on_the_way_wins_the_account() {
+    let world = world();
+    account_stand_in(&world);
+    world.install();
+    let chosen = world.real.parent().unwrap().join("chosen");
+    fs::create_dir_all(&chosen).unwrap();
+    fs::write(crate::account_file(&world.runtime), format!("{}\n", chosen.display())).unwrap();
+    let chosen = chosen.to_str().unwrap();
+
+    // The person's own variable beats the file.
+    assert_eq!(world.account(true, &[("CLAUDE_CONFIG_DIR", "/mine")]), ["config=/mine", "chosen=/mine"]);
+    // A choice made up the chain — an agent's own `claude`, or the daemon
+    // moving a session — beats both; empty is the default.
+    assert_eq!(
+        world.account(true, &[("CLAUDE_CONFIG_DIR", "/mine"), ("MOLF_CLAUDE_ACCOUNT", "")]),
+        ["config=unset", "chosen="]
+    );
+    assert_eq!(
+        world.account(true, &[("MOLF_CLAUDE_ACCOUNT", "/elsewhere")]),
+        ["config=/elsewhere", "chosen=/elsewhere"]
+    );
+    assert_eq!(world.account(true, &[]), [format!("config={chosen}"), format!("chosen={chosen}")]);
+    // Outside molf nothing is read and nothing is set.
+    assert_eq!(world.account(false, &[]), ["config=unset", "chosen=unset"]);
+    assert_eq!(world.account(false, &[("CLAUDE_CONFIG_DIR", "/mine")]), ["config=/mine", "chosen=unset"]);
+}

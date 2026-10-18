@@ -602,6 +602,7 @@ impl Worker {
                     voice: Some(state.voice),
                     name: Some(state.name.clone()),
                     extra_keys: state.extra_keys.clone(),
+                    accounts: None,
                 });
                 self.inner.synced(&self.host, state);
                 Ok(())

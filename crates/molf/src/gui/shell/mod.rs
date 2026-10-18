@@ -160,6 +160,14 @@ pub struct Shell {
     pub(super) rtt: HashMap<HostId, rtt::Rtt>,
     /// First prompts of new worktrees' agents, waiting for them (D315).
     pub(super) prompts: crate::gui::worktrees::Prompts,
+    /// The ports of other hosts forwarded here (D331).
+    pub(in crate::gui) forwards: crate::gui::ports::Forwards,
+    /// Whether a port here is free for a forward: `ports::free_here`, a
+    /// stand-in in the tests, whose ports are the machine's.
+    pub(in crate::gui) ports_free: std::rc::Rc<dyn Fn(u16) -> bool>,
+    /// Every worktree of the projects' repositories, as each host last
+    /// said (D332).
+    pub(in crate::gui) worktrees: projects::Worktrees,
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -281,6 +289,9 @@ impl Shell {
                 conversations: projects::Conversations::default(),
                 rtt: HashMap::new(),
                 prompts: Default::default(),
+                forwards: Default::default(),
+                ports_free: std::rc::Rc::new(crate::gui::ports::free_here),
+                worktrees: Default::default(),
             }
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));

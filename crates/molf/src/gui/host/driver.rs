@@ -119,7 +119,18 @@ pub trait Backend: 'static {
         let _ = path;
         events.send(DriverEvent::Installed(Err(Failure::Unexpected)));
     }
+    /// What forwards `local` here to `remote` on the host, or ends that
+    /// forward (`cancel`), over the link's own connection (D331) — a job
+    /// for a thread of its own, since `ssh` is waited for. `None`: the
+    /// host is this machine, and its ports are here already.
+    fn forward(&self, local: u16, remote: u16, cancel: bool) -> Option<PortJob> {
+        let _ = (local, remote, cancel);
+        None
+    }
 }
+
+/// A forward made or ended (`Backend::forward`).
+pub type PortJob = Box<dyn FnOnce() -> Result<(), Failure> + Send>;
 
 /// The client of a link's present connection, where everyone who needs
 /// it reads it: the link, which sets it as `Connected` comes in and clears
@@ -193,6 +204,11 @@ impl Driver {
     /// This build's server over there, at `path` (D212).
     pub fn install(&self, path: String) {
         self.backend.install(path, self.untied());
+    }
+
+    /// A port of the host forwarded here, or no longer (D331).
+    pub fn forward(&self, local: u16, remote: u16, cancel: bool) -> Option<PortJob> {
+        self.backend.forward(local, remote, cancel)
     }
 
     /// A call whose answer arrives through the same channel as the updates.
@@ -433,6 +449,14 @@ impl Backend for Remote {
                 events.send(DriverEvent::Installed(outcome));
             })
             .expect("install thread");
+    }
+
+    fn forward(&self, local: u16, remote: u16, cancel: bool) -> Option<PortJob> {
+        let ssh = self.ssh.clone();
+        Some(Box::new(move || {
+            let done = if cancel { ssh.cancel_forward(local, remote) } else { ssh.forward(local, remote) };
+            done.map_err(failure)
+        }))
     }
 }
 

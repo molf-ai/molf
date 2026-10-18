@@ -61,10 +61,11 @@ pub const TEXT_BODY: f32 = 13.0;
 pub const TEXT_LABEL: f32 = 12.0;
 pub const TEXT_SMALL: f32 = 11.0;
 
-/// How much of a name a tab or a row keeps whatever stands beside it — a
-/// badge of changed lines, a host: about eight characters (the Changes
-/// panel's badge squeezed "golove-frontend" down to "g…").
-const NAME_FLOOR_CHARS: usize = 8;
+/// How much of a name a tab, a row or a folder's head keeps whatever
+/// stands beside it — a badge of changed lines, a host, a count: about ten
+/// characters (the Changes panel's badge squeezed "golove-frontend" down
+/// to "g…"; a narrow list cut projects to "n…", D333).
+const NAME_FLOOR_CHARS: usize = 10;
 /// A character of the body text, on the narrow side: the floor must not
 /// widen a short name past its own width.
 const NAME_FLOOR_CHAR_PX: f32 = 6.5;

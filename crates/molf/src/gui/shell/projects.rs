@@ -12,7 +12,7 @@ use std::{
 use gpui_kit::Context;
 use molf_core::projects::{self, Filed, Folders, Group, Kind, Row};
 use molf_layout::Place;
-use molf_proto::{Call, CallResult, Conversation, InputEvent, Spawn, WirePath};
+use molf_proto::{Call, CallResult, Conversation, InputEvent, RepoWorktrees, Spawn, WirePath, Worktree};
 use molf_settings::Edit;
 use serde_json::{Map, Value, json};
 
@@ -71,6 +71,94 @@ pub(in crate::gui) struct Conversations {
     /// The folders last asked about, per host: a change of the settings
     /// that leaves them as they were — the zoom, the theme — asks nothing.
     asked: HashMap<HostId, Vec<String>>,
+}
+
+/// Every worktree of the repositories the list's folders are, per host, as
+/// its daemon last said (D332). Asked again when a host comes back, when
+/// the folders or the sessions' worktrees change, when a worktree is made
+/// or removed here, and when a window comes back to the person — never on
+/// a timer.
+#[derive(Default)]
+pub(in crate::gui) struct Worktrees {
+    by_host: HashMap<HostId, Vec<RepoWorktrees>>,
+    /// What each host was last asked about: its folders, then the
+    /// worktrees its sessions were in.
+    asked: HashMap<HostId, Vec<String>>,
+    /// When a window coming back to the person last asked.
+    returned: Option<std::time::Instant>,
+}
+
+/// How often a window coming back asks again, at most: switching between
+/// two windows asks once, not at every switch.
+const RETURN_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl Worktrees {
+    /// A host out of the window.
+    pub(in crate::gui) fn forget(&mut self, host: HostId) {
+        self.by_host.remove(&host);
+        self.asked.remove(&host);
+    }
+}
+
+/// A worktree's line under its project (D290, D332): one sessions work in,
+/// or one the host's git lists.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorktreeLine {
+    pub path: PathBuf,
+    /// Its branch, as git or the session's repository says it.
+    pub branch: Option<String>,
+    /// How many of the folder's rows are in it.
+    pub sessions: usize,
+}
+
+/// Whether a worktree is a tool's own rather than the person's (D332):
+/// Claude Code's under `.claude/worktrees`, those tools keep under
+/// `~/worktrees`, and those git keeps locked or would prune. The list
+/// leaves them out while nobody works in them.
+pub fn tools_own(worktree: &Worktree, home: Option<&Path>) -> bool {
+    let path = worktree.path.as_path();
+    let parts: Vec<_> = path.components().collect();
+    let claude = parts.windows(2).any(|pair| pair[0].as_os_str() == ".claude" && pair[1].as_os_str() == "worktrees");
+    let kept = home.is_some_and(|home| path.starts_with(home.join("worktrees")));
+    claude || kept || worktree.locked || worktree.prunable
+}
+
+/// The worktree lines of a folder (D332): those its rows are in, in their
+/// order, then every other worktree `listed` for it, by folder — a tool's
+/// own only with `all`. The project's own folder and the main checkout
+/// have no line: their rows are the project's.
+pub fn worktree_lines(
+    folder: &ListFolder,
+    listed: Option<&RepoWorktrees>,
+    home: Option<&Path>,
+    all: bool,
+) -> Vec<WorktreeLine> {
+    let mut lines: Vec<WorktreeLine> = Vec::new();
+    for row in &folder.rows {
+        let Some(path) = &row.worktree else { continue };
+        match lines.iter_mut().find(|line| &line.path == path) {
+            Some(line) => line.sessions += 1,
+            None => lines.push(WorktreeLine { path: path.clone(), branch: None, sessions: 1 }),
+        }
+    }
+    let Some(listed) = listed else { return lines };
+    let mut idle: Vec<WorktreeLine> = Vec::new();
+    for worktree in &listed.worktrees {
+        let path = worktree.path.as_path();
+        if folder.root.as_deref() == Some(path) || listed.repo.as_path() == path {
+            continue;
+        }
+        match lines.iter_mut().find(|line| line.path == path) {
+            Some(line) => line.branch = worktree.branch.clone(),
+            None if all || !tools_own(worktree, home) => {
+                idle.push(WorktreeLine { path: path.to_path_buf(), branch: worktree.branch.clone(), sessions: 0 })
+            }
+            None => {}
+        }
+    }
+    idle.sort_by(|a, b| a.path.cmp(&b.path));
+    lines.extend(idle);
+    lines
 }
 
 /// A project of the settings as the list shows it: on a host the window
@@ -442,6 +530,74 @@ impl Shell {
         }
     }
 
+    /// What the host of `folder` listed of its repository's worktrees.
+    pub fn listed_worktrees(&self, folder: &ListFolder) -> Option<&RepoWorktrees> {
+        let root = folder.root.as_deref()?;
+        self.worktrees.by_host.get(&folder.host)?.iter().find(|repo| repo.folder.as_path() == root)
+    }
+
+    /// The lines of `folder`'s worktrees, a tool's own too with `all`
+    /// (D332).
+    pub fn worktree_lines_of(&self, folder: &ListFolder, all: bool) -> Vec<WorktreeLine> {
+        worktree_lines(folder, self.listed_worktrees(folder), self.home_of(folder.host), all)
+    }
+
+    /// A window came back to the person: a worktree made or removed
+    /// meanwhile by hand or by a tool shows (D332).
+    pub(in crate::gui) fn worktrees_on_return(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if self.worktrees.returned.is_some_and(|at| now - at < RETURN_EVERY) {
+            return;
+        }
+        self.worktrees.returned = Some(now);
+        self.ask_worktrees(None, true, cx);
+    }
+
+    /// Ask the daemons of `only`, or of every host, for the worktrees of
+    /// the list's folders (D332) — again with `again`, else only when the
+    /// folders or the worktrees its sessions are in changed.
+    pub(in crate::gui) fn ask_worktrees(&mut self, only: Option<HostId>, again: bool, _: &mut Context<Self>) {
+        let shown = self.list_folders();
+        let hosts: Vec<HostId> = match only {
+            Some(host) => vec![host],
+            None => self.hosts(),
+        };
+        for host in hosts {
+            let mut folders: Vec<String> = shown
+                .iter()
+                .filter(|folder| folder.host == host)
+                .filter_map(|folder| folder.root.as_ref())
+                .map(|root| root.display().to_string())
+                .collect();
+            folders.sort();
+            folders.dedup();
+            if folders.is_empty() || !self.connected_to(host) {
+                self.worktrees.forget(host);
+                continue;
+            }
+            let mut working: Vec<String> = self
+                .sessions_of(host)
+                .iter()
+                .filter_map(|info| info.repo.as_ref())
+                .map(|repo| repo.worktree.display())
+                .collect();
+            working.sort();
+            working.dedup();
+            let key: Vec<String> = folders.iter().cloned().chain(working).collect();
+            if !again && self.worktrees.asked.get(&host) == Some(&key) {
+                continue;
+            }
+            self.worktrees.asked.insert(host, key);
+            let call = Call::Worktrees { folders: folders.into_iter().map(WirePath::new).collect() };
+            self.request(host, call, move |shell, result, cx| {
+                if let CallResult::Worktrees { repos } = result {
+                    shell.worktrees.by_host.insert(host, repos);
+                    cx.notify();
+                }
+            });
+        }
+    }
+
     /// A conversation resumed (S13): a new terminal on `host` in its folder,
     /// with `claude --resume` typed into its shell — the shell the person's
     /// own terminals have, so `PATH`, the agent's hooks and the shell after
@@ -484,6 +640,83 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn worktree(path: &str, branch: &str) -> Worktree {
+        Worktree { path: WirePath::from(path), branch: Some(branch.into()), locked: false, prunable: false }
+    }
+
+    /// The folder of `/g/app` with a row in each of `rows`' worktrees.
+    fn app(rows: &[Option<&str>]) -> ListFolder {
+        ListFolder {
+            kind: Kind::Repo(LOCAL, PathBuf::from("/g/app")),
+            host: LOCAL,
+            name: "app".into(),
+            root: Some(PathBuf::from("/g/app")),
+            folders: vec!["/g/app".into()],
+            icon: DEFAULT_ICON.into(),
+            color: 0,
+            project: None,
+            rows: rows
+                .iter()
+                .enumerate()
+                .map(|(i, w)| Filed { index: i, key: Key::new(LOCAL, i as u64 + 1), worktree: w.map(PathBuf::from) })
+                .collect(),
+        }
+    }
+
+    /// D332: the worktrees sessions work in first, as the rows are, then
+    /// every other one git lists — not the main checkout, not a tool's own
+    /// unless asked for, nor one whose folder is gone.
+    #[test]
+    fn every_worktree_has_a_line_and_a_tool_s_own_only_when_asked() {
+        let listed = RepoWorktrees {
+            folder: WirePath::from("/g/app"),
+            repo: WirePath::from("/g/app"),
+            worktrees: vec![
+                worktree("/g/app", "main"),
+                worktree("/g/app-zed", "zed"),
+                worktree("/g/app-fix", "fix"),
+                worktree("/g/app/.claude/worktrees/wf_1", "wf_1"),
+                worktree("/home/u/worktrees/app/839e", "neuro"),
+                Worktree { locked: true, ..worktree("/g/app-locked", "locked") },
+                Worktree { prunable: true, ..worktree("/tmp/gone", "gone") },
+                worktree("/g/app-buildcheck", "buildcheck"),
+            ],
+        };
+        let home = Path::new("/home/u");
+        let folder = app(&[None, Some("/g/app-fix"), Some("/g/app-fix"), Some("/g/app/.claude/worktrees/wf_1")]);
+        let lines = worktree_lines(&folder, Some(&listed), Some(home), false);
+        let shape: Vec<(&str, Option<&str>, usize)> =
+            lines.iter().map(|l| (l.path.to_str().unwrap(), l.branch.as_deref(), l.sessions)).collect();
+        assert_eq!(
+            shape,
+            [
+                ("/g/app-fix", Some("fix"), 2),
+                ("/g/app/.claude/worktrees/wf_1", Some("wf_1"), 1),
+                ("/g/app-buildcheck", Some("buildcheck"), 0),
+                ("/g/app-zed", Some("zed"), 0),
+            ],
+            "Claude Code's shows while a session works in it"
+        );
+        let all = worktree_lines(&folder, Some(&listed), Some(home), true);
+        let paths: Vec<&str> = all.iter().map(|l| l.path.to_str().unwrap()).collect();
+        assert_eq!(
+            paths,
+            [
+                "/g/app-fix",
+                "/g/app/.claude/worktrees/wf_1",
+                "/g/app-buildcheck",
+                "/g/app-locked",
+                "/g/app-zed",
+                "/home/u/worktrees/app/839e",
+                "/tmp/gone"
+            ],
+            "with all, the tools' too"
+        );
+        let unlisted = worktree_lines(&folder, None, Some(home), false);
+        assert_eq!(unlisted.len(), 2, "before the host answers, the lines sessions are in");
+        assert_eq!(unlisted[0].branch, None, "named by the session's repository then");
+    }
 
     #[test]
     fn a_folder_is_taken_from_the_home_of_its_own_host() {

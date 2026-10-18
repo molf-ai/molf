@@ -20,8 +20,8 @@ use std::{
 };
 
 use molf_proto::{
-    MadeWorktree, NewWorktree, RemovedWorktree, SessionId, SessionInfo, WirePath, WorktreeBases, WorktreeFailure,
-    WorktreeState, worktree::folder_for,
+    MadeWorktree, NewWorktree, RemovedWorktree, RepoWorktrees, SessionId, SessionInfo, WirePath, Worktree,
+    WorktreeBases, WorktreeFailure, WorktreeState, worktree::folder_for,
 };
 
 use git::{git, line, run, run_for, succeeds};
@@ -55,6 +55,54 @@ pub fn main_checkout(folder: &Path) -> Result<PathBuf, WorktreeFailure> {
         .find_map(|line| line.strip_prefix("worktree "))
         .map(|path| canonical(Path::new(path)))
         .ok_or_else(not_one)
+}
+
+/// `git worktree list --porcelain` read (D332): every worktree but a bare
+/// repository's own entry, which is no checkout to work in. A record ends
+/// at a blank line; `locked` and `prunable` may carry a reason after them.
+pub(crate) fn parse_list(porcelain: &str) -> Vec<Worktree> {
+    let mut worktrees = Vec::new();
+    for record in porcelain.split("\n\n") {
+        let mut path = None;
+        let (mut branch, mut bare, mut locked, mut prunable) = (None, false, false, false);
+        for line in record.lines() {
+            let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+            match key {
+                "worktree" => path = Some(value.to_string()),
+                "branch" => branch = Some(value.strip_prefix("refs/heads/").unwrap_or(value).to_string()),
+                "bare" => bare = true,
+                "locked" => locked = true,
+                "prunable" => prunable = true,
+                _ => {}
+            }
+        }
+        if let (Some(path), false) = (path, bare) {
+            worktrees.push(Worktree { path: WirePath::new(path), branch, locked, prunable });
+        }
+    }
+    worktrees
+}
+
+/// The worktrees of the repository `folder` is in, their folders canonical
+/// as sessions' are; `None` outside a repository.
+fn list(folder: &Path) -> Option<RepoWorktrees> {
+    let listed = run(git(folder).args(["worktree", "list", "--porcelain"])).ok()?;
+    let repo = listed.lines().find_map(|line| line.strip_prefix("worktree "))?;
+    let mut worktrees = parse_list(&listed);
+    for worktree in &mut worktrees {
+        // A prunable one's folder is gone, and stays as git wrote it.
+        if !worktree.prunable {
+            worktree.path = WirePath::new(canonical(worktree.path.as_path()));
+        }
+    }
+    Some(RepoWorktrees { folder: WirePath::new(folder), repo: WirePath::new(canonical(Path::new(repo))), worktrees })
+}
+
+/// `Worktrees`: the worktrees of the repository each folder is in. A
+/// folder in none is left out; two folders of one repository each get
+/// their answer.
+pub fn lists(folders: &[WirePath]) -> Vec<RepoWorktrees> {
+    folders.iter().filter_map(|folder| list(folder.as_path())).collect()
 }
 
 /// The branch the main checkout is on; `None` when detached.

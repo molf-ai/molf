@@ -120,6 +120,7 @@
    - Как: демон хоста делает `git worktree list --porcelain` по папке проекта и следит за `.git/worktrees`. У строки показывается ветка. `.claude/worktrees/*`, `/tmp/*` и detached по умолчанию скрыты (как «Claude Code worktrees» в Orca), переключатель показывает их.
    - Зачем: 19 worktree у golove, NeuroSima кладёт свои в `~/worktrees`, руками это не вести. Пересмотреть допущение D290.
    - Размер и где: M · `molf-server` (git из `ctl/git.rs`), `molf-proto` (`Worktrees`), `molf-core/list.rs`.
+   - **Сделано 2026-10-19** (D332, S12): вызов `Worktrees` — `git worktree list --porcelain` на хосте, ответ кэширует окно; пустые worktree приглушены, клик — агент; скрыты `.claude/worktrees/*`, `~/worktrees/*`, `locked`, `prunable`, «Show all worktrees» в меню шапки. Не сделано: слежка за `.git/worktrees` (окно спрашивает при возвращении к нему); detached не прячется.
 2. **Новый worktree из окна.**
    - Как: ⌘N на проекте → поле «задача». Ветка `feat/<slug>` (или своя), база — default branch после фонового `fetch`. Путь по твоему соглашению `~/Git/<repo>-<slug>`. Строка прогресса в списке. Потом вкладка с агентом. Копия `.env*` и `.worktreeinclude`, симлинк `node_modules`. `setup` из `orca.yaml scripts.setup` (совместимость с Orca) или `flof.toml`. Агент ждёт конца setup.
    - Зачем: главный поток работы, 20–49 раз.
@@ -147,6 +148,7 @@
    - Как: демон находит слушающие порты дерева процессов сессии (`/proc/net/tcp` + inode из `/proc/<pid>/fd`). Чип `:5173` на строке worktree. Клик → `ssh -S <control> -O forward -L` через уже живой ControlMaster → открыть браузер. Если порт слушает `0.0.0.0` — сразу `http://<tailscale-ip>:port`. Проброс держится через реконнект.
    - Зачем: 20–49 раз в Orca, dev-сервер golove.
    - Размер и где: S–M · `molf-server` (скан), `molf-client/reach.rs`, gui.
+   - **Сделано 2026-10-19** (D330, D331, S20): `SessionInfo.ports` от демона (Linux `/proc`, macOS `ps`+`lsof`), чип на второй строке сессии, проброс `ssh -O forward` через master окна (тот же номер или следующий), браузер, «Stop forwarding», повтор после реконнекта, `ports.auto`. Не сделано: `http://<tailscale-ip>:port` для `0.0.0.0` — всегда проброс; подписи портов из файла.
 8. **NeuroSima на flof CLI.**
    - Как: в `ctl` добавить `projects`/`worktrees --json`, `close`, `new --worktree --command`, `send --submit` (D290), `wait --until idle`. В NeuroSima — адаптер рядом с `src/orca/client.ts` (для тестов там уже есть `fake.ts`).
    - Зачем: без этого бот не работает без Orca.

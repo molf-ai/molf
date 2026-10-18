@@ -45,8 +45,7 @@ impl Terminal {
         Ok((Self { master, child }, Ends { writer, reader, exit_heard, child }))
     }
 
-    /// The program's pid.
-    #[cfg(test)]
+    /// The program's pid: the leader of its session and its group.
     pub(crate) fn child_id(&self) -> u32 {
         self.child as u32
     }

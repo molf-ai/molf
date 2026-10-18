@@ -34,6 +34,7 @@ impl Hub {
                 self.request_pump();
                 self.touch_history(entry);
                 self.arm_proc_poll();
+                self.arm_ports();
             }
             Event::Title(title) => {
                 let names_from_agent = self.config.read().unwrap().agents.names_from_agent;

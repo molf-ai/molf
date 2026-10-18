@@ -40,6 +40,8 @@ pub struct Meta {
     /// The repository of the folder last asked about, and that folder:
     /// found again only when the folder changes (S12).
     pub repo: Option<(std::path::PathBuf, Option<molf_proto::Repo>)>,
+    /// The TCP ports its processes listen on, as last looked at (D330).
+    pub ports: Vec<u16>,
 }
 
 impl Meta {
@@ -294,6 +296,7 @@ impl Entry {
             agent: meta.agent.info().cloned(),
             pinned: meta.pinned,
             repo: repo.map(Box::new),
+            ports: (!meta.ports.is_empty()).then(|| Box::new(meta.ports.clone())),
         }
     }
 }

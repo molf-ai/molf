@@ -28,6 +28,7 @@ mod launch;
 mod lifecycle;
 mod names;
 mod net;
+mod ports;
 mod pump;
 mod registry;
 mod repo;

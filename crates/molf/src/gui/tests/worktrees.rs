@@ -332,3 +332,51 @@ fn the_undo_goes_after_ten_seconds(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!has(cx, window, "worktree-undo"), "gone");
 }
+
+/// D332: every worktree the host lists shows under its project with its
+/// branch — those sessions work in first, the idle ones after them,
+/// muted — and a click on an idle one starts the agent there. Claude
+/// Code's own stays out while nobody works in it; asked again when the
+/// window comes back, a worktree made meanwhile shows.
+#[gpui_kit::test]
+fn every_worktree_of_a_project_is_listed_and_an_idle_one_starts_an_agent(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let worktree = |path: &str, branch: &str| molf_proto::Worktree {
+        path: WirePath::from(path),
+        branch: Some(branch.into()),
+        locked: false,
+        prunable: false,
+    };
+    *daemon.0.worktrees.borrow_mut() = vec![molf_proto::RepoWorktrees {
+        folder: WirePath::from("/g/app"),
+        repo: WirePath::from("/g/app"),
+        worktrees: vec![
+            worktree("/g/app", "main"),
+            worktree("/g/app-feed", "feed"),
+            worktree("/g/app-fix", "fix"),
+            worktree("/g/app/.claude/worktrees/wf_1", "wf_1"),
+        ],
+    }];
+    let window = start_in_project(cx, daemon.clone(), SETTINGS);
+    change(cx, 1, |info| {
+        info.cwd = WirePath::from("/g/app-fix/src");
+        info.repo = repo("/g/app-fix", "fix");
+    });
+    assert!(has(cx, window, "worktree-fix") && has(cx, window, "worktree-feed"));
+    assert!(!has(cx, window, "worktree-wf_1"), "Claude Code's own, idle");
+    assert!(!has(cx, window, "worktree-main"), "the main checkout is the project's own");
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let (fix, feed) = (center(&mut vcx, "worktree-fix"), center(&mut vcx, "worktree-feed"));
+    assert!(fix.y < feed.y, "the one sessions work in first");
+
+    press(cx, window, "worktree-feed");
+    assert_eq!(spawned_in(&daemon).last().map(String::as_str), Some("/g/app-feed"));
+    assert_eq!(submitted(&daemon).last().map(|(_, text)| text.as_str()), Some("claude --dangerously-skip-permissions"));
+
+    daemon.0.worktrees.borrow_mut()[0].worktrees.push(worktree("/g/app-late", "late"));
+    // What a window coming back asks (`worktrees_on_return`, which the
+    // test's activation may have just used up).
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.ask_worktrees(None, true, cx)));
+    cx.run_until_parked();
+    assert!(has(cx, window, "worktree-late"), "made by hand meanwhile, found on the way back");
+}

@@ -156,11 +156,12 @@ impl Connection {
             }
             Call::SetAccount { dir } => ok(hub.set_account(dir.as_path())),
 
-            // Worktrees (D315, D317): `worktrees`.
+            // Worktrees (D315, D317, D332): `worktrees`.
             worktree @ (Call::WorktreeBases { .. }
             | Call::CreateWorktree(_)
             | Call::WorktreeState { .. }
-            | Call::RemoveWorktree(_)) => return self.worktree(id, worktree),
+            | Call::RemoveWorktree(_)
+            | Call::Worktrees { .. }) => return self.worktree(id, worktree),
         })
     }
 

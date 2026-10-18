@@ -67,6 +67,13 @@ pub(super) struct StandIn {
     pub(super) refuse_worktree: RefCell<Option<molf_proto::WorktreeFailure>>,
     /// What `WorktreeState` answers (D317), whatever the path.
     pub(super) worktree_state: RefCell<Option<molf_proto::WorktreeState>>,
+    /// What `Worktrees` answers (D332): each listing whose folder is asked.
+    pub(super) worktrees: RefCell<Vec<molf_proto::RepoWorktrees>>,
+    /// The forwards asked of this host's `ssh` (D331): here, there, and
+    /// whether it was a cancel; a thread's, so behind a lock.
+    pub(super) forwards: std::sync::Arc<std::sync::Mutex<Vec<(u16, u16, bool)>>>,
+    /// What `ssh -O forward` says when it refuses; `None` makes it.
+    pub(super) refuse_forward: RefCell<Option<String>>,
 }
 
 impl StandIn {
@@ -135,6 +142,7 @@ impl StandIn {
                     agent: None,
                     pinned: false,
                     repo: None,
+                    ports: None,
                 };
                 if self.exit_at_once.get() {
                     return (CallResult::Spawned { session: info }, Vec::new());
@@ -205,7 +213,8 @@ impl StandIn {
             call @ (Call::WorktreeBases { .. }
             | Call::CreateWorktree(_)
             | Call::WorktreeState { .. }
-            | Call::RemoveWorktree(_)) => self.worktree(call, &mut sessions),
+            | Call::RemoveWorktree(_)
+            | Call::Worktrees { .. }) => self.worktree(call, &mut sessions),
             Call::NetStatus => (
                 CallResult::NetStatus(molf_proto::NetStatus {
                     listening: Vec::new(),
@@ -254,6 +263,11 @@ impl StandIn {
                 Some(state) => (CallResult::WorktreeState(state), Vec::new()),
                 None => (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::Missing)), Vec::new()),
             },
+            Call::Worktrees { folders } => {
+                let repos =
+                    self.worktrees.borrow().iter().filter(|repo| folders.contains(&repo.folder)).cloned().collect();
+                (CallResult::Worktrees { repos }, Vec::new())
+            }
             Call::RemoveWorktree(remove) => {
                 let state = self.worktree_state.borrow().clone().expect("a worktree to remove");
                 let stopped: Vec<molf_proto::SessionId> = sessions
@@ -339,6 +353,17 @@ impl Backend for Daemon {
         self.0.installs.set(self.0.installs.get() + 1);
         let failure = crate::gui::host::driver::Failure::Copy("No space left on device".into());
         events.send(DriverEvent::Installed(Err(failure)));
+    }
+
+    fn forward(&self, local: u16, remote: u16, cancel: bool) -> Option<crate::gui::host::driver::PortJob> {
+        let (asked, refused) = (self.0.forwards.clone(), self.0.refuse_forward.borrow().clone());
+        Some(Box::new(move || {
+            asked.lock().unwrap().push((local, remote, cancel));
+            match refused {
+                Some(said) if !cancel => Err(crate::gui::host::driver::Failure::Said(said)),
+                _ => Ok(()),
+            }
+        }))
     }
 
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {

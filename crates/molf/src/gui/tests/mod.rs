@@ -8,6 +8,7 @@ mod attention;
 mod changes;
 mod chat;
 mod fake_daemon;
+mod gone;
 mod hosts;
 mod layout;
 mod link;

@@ -61,15 +61,20 @@ impl Shell {
         self.hosts().into_iter().filter(|host| *host != crate::gui::table::LOCAL).count()
     }
 
-    /// A host's machine, as its daemon's hello said.
+    /// A host's machine, as its daemon's hello said. A host taken out of
+    /// the window has none: what still names it — a dialog or a sheet
+    /// opened about it, a click on its way — is drawn and carried out
+    /// with nothing known of it, never with a panic in a frame, which on
+    /// macOS takes the window down.
     pub fn machine_of(&self, host: HostId) -> &Machine {
-        &self.link(host).machine
+        static GONE: std::sync::LazyLock<Machine> = std::sync::LazyLock::new(Machine::default);
+        self.links.get(&host).map_or(&GONE, |link| &link.machine)
     }
 
     /// A daemon's home — what `~` means in its sessions' folders. Not the
     /// window's own: the two differ for a daemon on another machine.
     pub fn home_of(&self, host: HostId) -> Option<&Path> {
-        self.link(host).machine.home.as_ref().map(|home| home.as_path())
+        self.machine_of(host).home.as_ref().map(|home| home.as_path())
     }
 
     /// Where a terminal opens when nothing better is known
@@ -122,7 +127,7 @@ impl Shell {
     /// `voice.host`, `windows.json`: the name `ssh` knows it under, this
     /// machine's hostname. A rename does not change it.
     pub fn host_key(&self, host: HostId) -> String {
-        match self.link(host).reach.destination() {
+        match self.links.get(&host).and_then(|link| link.reach.destination()) {
             Some(destination) => destination.to_string(),
             None => self.machine_of(host).hostname.clone(),
         }

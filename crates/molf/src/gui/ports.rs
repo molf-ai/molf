@@ -91,7 +91,10 @@ impl Shell {
     /// A click on a port (D331): the browser at it — another host's
     /// forwarded first, or at the forward it has.
     pub fn open_port(&mut self, host: HostId, port: u16, cx: &mut Context<Self>) {
-        if self.link(host).reach.is_local() {
+        // The click reaches here a moment after it was made: its host may
+        // have been taken out meanwhile.
+        let Some(link) = self.links.get(&host) else { return };
+        if link.reach.is_local() {
             cx.open_url(&url(port));
             return;
         }
@@ -118,7 +121,7 @@ impl Shell {
 
     /// `ssh` asked for the forward, on a thread: it is waited for.
     fn ask_forward(&mut self, host: HostId, port: u16, local: u16, cx: &mut Context<Self>) {
-        let Some(job) = self.link(host).driver.forward(local, port, false) else {
+        let Some(job) = self.links.get(&host).and_then(|link| link.driver.forward(local, port, false)) else {
             self.forwards.by.remove(&(host, port));
             return;
         };
@@ -155,7 +158,9 @@ impl Shell {
     pub fn stop_forward(&mut self, host: HostId, port: u16, cx: &mut Context<Self>) {
         let Some(forward) = self.forwards.by.remove(&(host, port)) else { return };
         cx.notify();
-        let Some(job) = self.link(host).driver.forward(forward.local, port, true) else { return };
+        let Some(job) = self.links.get(&host).and_then(|link| link.driver.forward(forward.local, port, true)) else {
+            return;
+        };
         cx.background_executor()
             .spawn(async move {
                 // A master already gone took the forward with it.
@@ -202,7 +207,7 @@ impl Shell {
             })
             .detach();
         }
-        let remote = !self.link(host).reach.is_local();
+        let remote = self.links.get(&host).is_some_and(|link| !link.reach.is_local());
         if remote && self.settings().ports.auto && self.connected_to(host) {
             let mut fresh: Vec<u16> =
                 listed.into_iter().filter(|port| !self.forwards.by.contains_key(&(host, *port))).collect();

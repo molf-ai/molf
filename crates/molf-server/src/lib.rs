@@ -20,6 +20,7 @@ mod convert;
 mod cwd;
 mod entry;
 mod hub;
+mod keep;
 mod launch;
 mod lifecycle;
 mod names;
@@ -228,6 +229,13 @@ impl Daemon {
             .name("compress".into())
             .spawn(move || compress::run(compressing))
             .expect("compress thread");
+        // What the last daemon left, before anyone is served: a window that
+        // connects finds its sessions where its tabs expect them (D296).
+        let (kept, writer) = keep::open(&hub.dirs.state);
+        if let Some(writer) = writer {
+            hub.start_keeping(writer);
+        }
+        hub.restore(kept);
         // A daemon started by a command that then never connects must not stay
         // for ever; one started by a window is kept alive by its connection.
         hub.consider_idle_exit();
@@ -244,6 +252,8 @@ impl Daemon {
             hooks.shutdown();
         }
         self.hub.drain_outboxes();
+        // The sessions as the last change before the stop left them.
+        self.hub.flush_kept();
         tracing::info!("leaving");
     }
 }

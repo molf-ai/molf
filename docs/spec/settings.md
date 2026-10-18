@@ -34,7 +34,8 @@
 следующие события. После события — 100 мс тишины (не дольше секунды подряд)
 и перечитка; без событий поток спит, ничего не тикает (D112). Тема, шрифт,
 клавиши, `tray` — сразу; `shell`, `shell_integration` и `option_as_alt` —
-для новых сессий; `scrollback` — без сброса живых терминалов.
+для новых сессий; `scrollback` — без сброса живых терминалов; `restore` —
+со следующей записи списка, а восстановление — у следующего демона.
 
 **C5. Открыть файл** (D285). `settings::OpenFile`, `keymap::OpenFile`,
 `daemon::OpenFile` — и кнопка с именем файла в шапке каждой страницы окна
@@ -75,7 +76,8 @@
   "idle_exit_seconds": 1,
   "tray": true,
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true,
-                "option_as_alt": false },   // macOS only: true, "left", "right" — Option как Alt (D133)
+                "option_as_alt": false,     // macOS only: true, "left", "right" — Option как Alt (D133)
+                "restore": true },          // сессии переживают перезапуск демона (D296)
   "agents": { "track": true, "names_from_prompt": true, "names_from_agent": true },
   "voice": { "enabled": false, "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
              "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } },
@@ -346,7 +348,8 @@ Codex к хукам (плашка «has not trusted molf's hooks yet») не с�
     снова `ctrl-shift-t`. Занятая `ctrl-shift-d` — вопрос, «Save anyway»
     забирает её у Split right.
 16. Sessions → Restart… → Restart — новый демон, окно на месте, сессии
-    закрылись, в окне одна новая оболочка (DM13).
+    вернулись новыми процессами в свои вкладки (DM13, D296); с
+    `terminal.restore: false` — закрылись, в окне одна новая оболочка.
 17. Devices: включить, отметить сеть — запись в `net.listen` и
     «Listening» у строки; Pair a phone — диалог с шагами и кодом.
 18. `ctrl-=` дважды — терминал и интерфейс крупнее, в `settings.json`

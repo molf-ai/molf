@@ -33,6 +33,10 @@ pub struct Meta {
     /// theme of `Entry::theme_of`. Kept so that a restart of the process
     /// starts in it; not written down.
     pub theme: Option<molf_proto::Theme>,
+    /// The session's own program and its arguments, as it was started:
+    /// `None` is the shell. What a restored session starts again (D296).
+    pub program: Option<String>,
+    pub args: Vec<String>,
 }
 
 impl Meta {

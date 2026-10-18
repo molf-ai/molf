@@ -8,39 +8,11 @@
 
 mod common;
 
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 
-use common::*;
+use common::{claude::*, *};
 use molf_agents::{HookEvent, Signal};
-use molf_platform::Dirs;
 use molf_proto::*;
-
-/// A home like the owner's server: the default account and a second one,
-/// each with its address, neither with a token.
-fn home(root: &Path) -> PathBuf {
-    let home = root.join("home");
-    let write = |path: PathBuf, text: &str| {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    };
-    write(home.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"main@example.com"}}"#);
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    write(home.join(".claude-secondary/.claude.json"), r#"{"oauthAccount":{"emailAddress":"second@example.com"}}"#);
-    write(home.join(".claude-secondary.bak/.claude.json"), "{}");
-    molf_platform::system::canonical(home).unwrap()
-}
-
-fn start_at_home() -> (Daemon, PathBuf) {
-    let temp = temp_dir("molf-a");
-    let home = home(temp.path());
-    let mut dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    dirs.home = Some(home.clone());
-    let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
-    (Daemon { hub, dirs, _temp: temp }, home)
-}
 
 fn accounts(peer: &Peer) -> Accounts {
     match peer.call(Call::Subscribe) {
@@ -95,42 +67,6 @@ fn the_homes_accounts_are_told_and_the_choice_is_kept_where_the_shim_reads_it() 
     peer.ok(Call::RefreshUsage);
 }
 
-/// A stand-in `claude`: writes how it was started into `reports`, one file
-/// per launch named by its pid, and waits to be stopped.
-fn stand_in(bin: &Path, reports: &Path) {
-    std::fs::create_dir_all(bin).unwrap();
-    std::fs::create_dir_all(reports).unwrap();
-    let script = format!(
-        "#!/bin/sh\n\
-         if [ \"$1\" = --version ]; then echo '2.1.278 (Claude Code)'; exit 0; fi\n\
-         {{ echo \"config=${{CLAUDE_CONFIG_DIR-unset}}\"; for a do echo \"[$a]\"; done; }} > '{reports}'/.run-$$\n\
-         mv '{reports}'/.run-$$ '{reports}'/run-$$\n\
-         trap 'kill $! 2>/dev/null; exit 0' TERM\n\
-         sleep 600 & wait $!\n",
-        reports = reports.display()
-    );
-    let path = bin.join("claude");
-    std::fs::write(&path, script).unwrap();
-    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-    std::fs::set_permissions(&path, permissions).unwrap();
-}
-
-/// Every launch so far: its pid and what it wrote.
-fn launches(reports: &Path) -> Vec<(u32, Vec<String>)> {
-    let mut found: Vec<(u32, Vec<String>)> = std::fs::read_dir(reports)
-        .unwrap()
-        .flatten()
-        .filter_map(|entry| {
-            let pid = entry.file_name().to_str()?.strip_prefix("run-")?.parse().ok()?;
-            let text = std::fs::read_to_string(entry.path()).ok()?;
-            Some((pid, text.lines().map(str::to_string).collect()))
-        })
-        .collect();
-    found.sort();
-    found
-}
-
 struct Stage {
     daemon: Daemon,
     peer: Peer,
@@ -143,8 +79,6 @@ struct Stage {
     transcript: PathBuf,
 }
 
-const ID: &str = "0b9e6a52-6a30-4f3e-9a33-3c1f0e4d2a11";
-
 /// A shell in a project folder, and `claude --model opus "fix it"` typed at
 /// it: the stand-in runs behind molf's shim, on the default account, and
 /// its run says which conversation it is in, as `SessionStart` would.
@@ -155,22 +89,10 @@ fn stage() -> Stage {
     let root = daemon._temp.path().to_path_buf();
     let (bin, reports) = (root.join("fake bin"), root.join("reports"));
     stand_in(&bin, &reports);
-    // The shims as the daemon writes them, judged by the stand-in's version
-    // rather than by whatever `claude` this machine has: one too old would
-    // have its shim taken away. The later install is the one that counts.
-    let (sender, installed) = std::sync::mpsc::channel();
-    let hook = Path::new(env!("CARGO_BIN_EXE_molf-server"));
-    molf_agents::install_with_path(&daemon.dirs.shim_dir(), &daemon.dirs.runtime, hook, bin.clone().into(), move |r| {
-        let _ = sender.send(r.len());
-    })
-    .unwrap();
-    installed.recv_timeout(WAIT).unwrap();
-    assert!(daemon.dirs.shim_dir().join("claude").exists());
+    shims_for(&daemon, &bin);
     let project = folder(&root, "project");
-    let session = peer.spawn_program(&project, Some(sh()), &[]);
-    // The stand-in right behind the shims, ahead of any real `claude`.
-    let path = format!("PATH='{}':'{}':\"$PATH\"; export PATH", daemon.dirs.shim_dir().display(), bin.display());
-    peer.type_line(&session, &path);
+    let shell = shell_in_front(&bin, &daemon.dirs.shim_dir());
+    let session = peer.spawn_program(&project, Some(shell.to_str().unwrap()), &[]);
     peer.type_line(&session, "claude --model opus 'fix it'");
     if !until(|| launches(&reports).len() == 1) {
         let mut replica = peer.attach(session.id);
@@ -179,12 +101,7 @@ fn stage() -> Stage {
     }
     let (pid, report) = launches(&reports).remove(0);
     assert_eq!(report[0], "config=unset", "the default account: no variable");
-    assert!(
-        report.contains(&"[--settings]".to_string()),
-        "behind the shim: {report:?}; shim there: {}; agents: {:?}",
-        daemon.dirs.shim_dir().join("claude").exists(),
-        peer.call(Call::Agents { rescan: false })
-    );
+    assert!(report.contains(&"[--settings]".to_string()), "behind the shim: {report:?}");
 
     let transcript = home.join(".claude/projects/-project").join(format!("{ID}.jsonl"));
     std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();

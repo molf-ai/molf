@@ -39,6 +39,10 @@ pub struct AgentTrack {
 pub struct Conversation {
     pub id: String,
     pub transcript: std::path::PathBuf,
+    /// The arguments that resume it with the person's flags, read off the
+    /// run's command line while it ran (D296); `None` before that, or for a
+    /// run that cannot be resumed (`-p`).
+    pub resume: Option<Vec<String>>,
 }
 
 /// What an event changed.
@@ -75,6 +79,14 @@ impl AgentTrack {
     /// The current run's conversation, while there is a current run.
     pub fn conversation(&self) -> Option<&Conversation> {
         self.run.as_ref().and(self.conversation.as_ref())
+    }
+
+    /// How conversation `id` is resumed, once read off the run's command
+    /// line; ignored when the conversation is another one by now.
+    pub fn note_resume(&mut self, id: &str, resume: Option<Vec<String>>) {
+        if let Some(conversation) = self.conversation.as_mut().filter(|c| c.id == id) {
+            conversation.resume = resume;
+        }
     }
 
     /// The current run and its pid: the process a move stops (D295).
@@ -173,7 +185,7 @@ impl AgentTrack {
             // Nothing the list shows: what a move needs (D295).
             Signal::Conversation { id, transcript } => {
                 self.run.get_or_insert_with(|| event.run.clone());
-                self.conversation = Some(Conversation { id: id.clone(), transcript: transcript.clone() });
+                self.conversation = Some(Conversation { id: id.clone(), transcript: transcript.clone(), resume: None });
             }
         }
         let mut watch = None;

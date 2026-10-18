@@ -179,6 +179,7 @@ OSC 7 (cwd) и OSC 133 (границы приглашения). `terminal.shell_
 | `scrollback` | daemon.json | `10000` |
 | `shell_integration` | daemon.json | `true` |
 | `option_as_alt` | daemon.json | `false` (только macOS, T4) |
+| `restore` | daemon.json | `true` — сессии переживают перезапуск демона (DM13, D296) |
 
 ## Приёмка
 

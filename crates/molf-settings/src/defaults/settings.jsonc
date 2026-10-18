@@ -4,15 +4,22 @@
 {
   "appearance": {
     // "system" follows the desktop; "light" and "dark" pin the mode.
-    "mode": "system",
+    "mode": "dark",
     // The theme shown in each mode, by name.
     "light": "Default Light",
-    "dark": "Default Dark",
+    "dark": "Tokyo Night",
     // "system" follows the locale of the session, otherwise a language tag.
     "language": "system",
     // The whole window at once, interface and terminals: 1 is 100%, 1.25 is
     // 125%. The zoom keys change it; kept between 0.5 and 3.
     "zoom": 1
+  },
+  "window": {
+    // 1 is opaque; down to 0.5 the desktop shows through the window and a
+    // terminal's default background. Text and program colours stay opaque.
+    "opacity": 0.82,
+    // Blur what shows through, where the desktop can.
+    "blur": true
   },
   "terminal": {
     // Lilex travels inside the binary; any other name falls back to it.

@@ -11,6 +11,7 @@ use molf_settings::{
     Edit,
     daemon::{OptionAsAlt, OptionSide},
     gui::{Bell, Cursor, Mode, Notify, Sound},
+    values::Opacity,
 };
 
 use super::{
@@ -109,6 +110,30 @@ impl SettingsView {
             |_, _, cx| with_shell(cx, |shell, cx| shell.zoom(Zoom::In, cx)),
             mono(cx),
         );
+        // In steps of 5%, onto the grid from a value written by hand (D287).
+        let window = shell.read(cx).settings().window.clone();
+        let opacity = window.opacity.get();
+        let set_opacity = |up: bool| {
+            let twentieths = opacity * 20.0;
+            let next = if up { (twentieths + 1e-3).floor() + 1.0 } else { (twentieths - 1e-3).ceil() - 1.0 };
+            let value = ((next / 20.0).clamp(Opacity::MIN, 1.0) * 100.0).round() / 100.0;
+            move |_: &gpui_kit::ClickEvent, _: &mut gpui_kit::Window, cx: &mut App| {
+                with_shell(cx, move |shell, cx| shell.edit_settings(vec![Edit::set(&["window", "opacity"], value)], cx))
+            }
+        };
+        let opacity_percent = (opacity * 100.0).round() as i64;
+        let opacity_stepper = stepper(
+            colors,
+            "window-opacity",
+            t!("settings-window-opacity-value", percent = opacity_percent),
+            56.,
+            set_opacity(false),
+            set_opacity(true),
+            mono(cx),
+        );
+        let blur = switch("window-blur", t!("settings-window-blur"), window.blur, |on, _, cx| {
+            with_shell(cx, move |shell, cx| shell.edit_settings(vec![Edit::set(&["window", "blur"], on)], cx))
+        });
         v_flex()
             .gap_6()
             .child(card(
@@ -128,6 +153,18 @@ impl SettingsView {
                         theme_select("theme-light", false, appearance.light.clone(), cx),
                     ),
                     row(colors, t!("settings-zoom"), Some(t!("settings-zoom-about").into()), zoom),
+                ],
+            ))
+            .child(card(
+                colors,
+                [
+                    row(
+                        colors,
+                        t!("settings-window-opacity"),
+                        Some(t!("settings-window-opacity-about").into()),
+                        opacity_stepper,
+                    ),
+                    row(colors, t!("settings-window-blur"), Some(t!("settings-window-blur-about").into()), blur),
                 ],
             ))
             .child(card(
@@ -291,7 +328,7 @@ impl SettingsView {
         };
         let prompt = |command: &'static str| {
             h_flex()
-                .child(div().text_color(green).child("~/projects/molf"))
+                .child(div().text_color(green).child("~/projects/flof"))
                 .child(" ")
                 .child(div().text_color(blue).child("main"))
                 .child(" ")
@@ -310,7 +347,7 @@ impl SettingsView {
             .text_size(rems_from_px(terminal.font_size.get()))
             .line_height(rems_from_px(terminal.font_size.get() * 1.3))
             .text_color(fg)
-            .child(prompt("cargo test -p molf-settings"))
+            .child(prompt("cargo test layers"))
             .child(h_flex().child("test layers_merge_objects ... ").child(div().text_color(green).child("ok")))
             .child(prompt("git st").child(cursor))
     }

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">molf</string>
+    <string name="app_name">flof</string>
 
     <!-- Home: the current host in the bar (D149) -->
     <string name="pair_a_host">Pair a host</string>
@@ -20,7 +20,7 @@
     <string name="runs_on_automatic">Automatic</string>
     <string name="runs_on_automatic_now">Automatic: the host of the session, or the first one that can hear</string>
     <string name="runs_on_there">%1$s</string>
-    <string name="runs_on_away">Dictation runs on %1$s, and molf can\'t reach it now.</string>
+    <string name="runs_on_away">Dictation runs on %1$s, and flof can\'t reach it now.</string>
     <string name="runs_on_off">Dictation runs on %1$s, and it is off there.</string>
     <string name="runs_on_choice_away">%1$s (cannot hear now)</string>
     <string name="runs_on_none">Which host turns dictation into text is chosen here once dictation is on in two hosts or more.</string>
@@ -34,7 +34,7 @@
     <string name="host_action_needed">Action needed</string>
     <!-- Why, where the phone says more: one sentence, and one action -->
     <string name="host_connecting_to">Connecting to %1$s…</string>
-    <string name="host_cant_reach_title">molf can\'t reach %1$s.</string>
+    <string name="host_cant_reach_title">flof can\'t reach %1$s.</string>
     <string name="host_try_again">Try again</string>
     <!-- The daemon would not let this phone in: revoked there (D250) -->
     <string name="host_not_paired_body">%1$s no longer lets this phone in.</string>
@@ -121,13 +121,13 @@
     <string name="notice_stale">The text moved before it was copied. Select it again.</string>
 
     <!-- Pair -->
-    <string name="scan_hint">Scan the code molf shows on your host</string>
+    <string name="scan_hint">Scan the code flof shows on your host</string>
     <string name="scan_how" tools:ignore="TypographyDashes">Command palette → Pair a phone, or molf --pair in a terminal</string>
     <string name="paste_link">Paste a pairing link</string>
     <string name="camera_off">The camera is off. Paste the link instead, or allow the camera.</string>
     <string name="camera_allow">Allow the camera</string>
     <string name="pairing">Pairing…</string>
-    <string name="pair_not_a_link">That is not a molf pairing link.</string>
+    <string name="pair_not_a_link">That is not a flof pairing link.</string>
     <string name="pair_unreachable">No address of the host answered. Same network, or the VPN on?</string>
     <string name="pair_refused">The host refused: the code was used, expired, or wrong. Ask for a new one.</string>
     <string name="pair_failed">Pairing did not work.</string>

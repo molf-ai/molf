@@ -10,12 +10,13 @@ use molf_platform::Platform;
 
 use crate::{
     Document,
-    values::{HexColor, PositiveF32},
+    values::{HexColor, Opacity, PositiveF32},
 };
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct GuiSettings {
     pub appearance: Appearance,
+    pub window: WindowLook,
     pub terminal: TerminalLook,
     pub sidebar: Sidebar,
     pub agent: Agent,
@@ -42,6 +43,19 @@ pub struct Appearance {
     /// One factor over the whole window: the interface and every terminal's
     /// `font_size` (D159). The zoom keys write it, so it outlives a restart.
     pub zoom: PositiveF32,
+}
+
+/// How much of the desktop shows through the window (D287). Not part of a
+/// theme: the same see-through window suits every palette, and a theme
+/// file is the widget library's, which knows nothing of it.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct WindowLook {
+    /// 1 is an opaque window; below it the window's surfaces let the desktop
+    /// through, a terminal's own default background included. Text and the
+    /// colours a program paints stay opaque.
+    pub opacity: Opacity,
+    /// What shows through is blurred, where the desktop can blur it.
+    pub blur: bool,
 }
 
 /// The enums are also `Serialize`: the settings window writes them.
@@ -115,7 +129,7 @@ pub struct Agent {
     pub sound: Sound,
 }
 
-/// What a notification sounds like. The desktop owns the sounds; molf only
+/// What a notification sounds like. The desktop owns the sounds; flof only
 /// says whether to play its default one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -154,7 +168,7 @@ pub enum Notify {
 impl Document for GuiSettings {
     const FILE_NAME: &'static str = "settings.json";
     const DEFAULTS: &'static str = include_str!("defaults/settings.jsonc");
-    const TITLE: &'static str = "molf settings";
+    const TITLE: &'static str = "flof settings";
 
     fn absent_on(platform: Platform) -> &'static [&'static str] {
         match platform {

@@ -148,12 +148,12 @@ fn rows_around_the_viewport_come_with_it() {
     control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 
-/// A client that has not acknowledged its last screen gets no other, however
-/// much the program prints; its ack brings the newest at once, not the ones
-/// in between (D144). What paces a phone on a slow link: nothing piles up
-/// behind it.
+/// A client that has not acknowledged its screens gets a few and then no
+/// other, however much the program prints; an ack brings the newest at once,
+/// not the ones in between (D144, D288). What paces a phone on a slow link:
+/// a few frames keep a far link busy, and nothing piles up behind them.
 #[test]
-fn the_next_screen_waits_for_the_ack_of_the_last_and_is_the_newest() {
+fn a_few_screens_fly_unacknowledged_and_the_next_after_an_ack_is_the_newest() {
     let daemon = start();
     let control = connect(&daemon);
     // Paced by counting rather than by `sleep`: a `sleep` is a process, and
@@ -175,7 +175,7 @@ fn the_next_screen_waits_for_the_ack_of_the_last_and_is_the_newest() {
             screens.push(delta);
         }
     }
-    assert_eq!(screens.len(), 1, "one screen in flight until it is acknowledged");
+    assert_eq!(screens.len(), 4, "four screens in flight until one is acknowledged");
 
     let first = screens.pop().unwrap();
     framed.send(&ClientMessage::Ack { session: first.session, generation: first.generation }).unwrap();

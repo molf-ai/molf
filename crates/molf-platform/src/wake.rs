@@ -189,6 +189,25 @@ impl WakeReader {
     }
 }
 
+/// Blocks until `fd` takes more bytes. For a writer whose descriptor is
+/// non-blocking because the open file is shared with somebody who wants it
+/// so — a full pty answers `WouldBlock`, which means "wait", never "gone".
+/// `Ok` on an error condition too: the write that follows reports it.
+#[cfg(unix)]
+pub fn until_writable(fd: RawFd) -> std::io::Result<()> {
+    let mut wanted = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+    loop {
+        // SAFETY: one pollfd on the stack, for as long as the call.
+        if unsafe { libc::poll(&mut wanted, 1, -1) } >= 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

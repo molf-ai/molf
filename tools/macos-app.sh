@@ -33,6 +33,19 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/molf.icns"
 
+# With Xcode, the layered icon (assets/icon/flof.icon, made for Icon
+# Composer) becomes Assets.car: macOS 26 draws it as Liquid Glass and can
+# tint it, clear it or darken it like the system's own icons, which a flat
+# .icns cannot do. The .icns above stays for an older system and for
+# Command Line Tools alone.
+if xcrun --find actool >/dev/null 2>&1; then
+  xcrun actool "$root/assets/icon/flof.icon" --compile "$app/Contents/Resources" \
+    --app-icon flof --platform macosx --minimum-deployment-target 13.0 \
+    --output-partial-info-plist "$work/icon.plist" >/dev/null
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile flof" "$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string flof" "$app/Contents/Info.plist"
+fi
+
 cp "$release/molf" "$release/molf-server" "$app/Contents/MacOS/"
 codesign --force --deep --sign - "$app"
 

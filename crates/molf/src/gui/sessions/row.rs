@@ -1,5 +1,6 @@
-//! One row of the list (S1): a session's name and folder, its agent's dot,
-//! where it is open, and what a click, a drag and a right click do to it.
+//! One row of the list (S1): a session's name and folder, its agent's
+//! state, where it is open, and what a click, a drag and a right click do to
+//! it. Two lines, the state's glyph before them (D289).
 
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, Theme,
@@ -14,7 +15,8 @@ use molf_keymap::actions::sessions::*;
 use molf_layout::Whereabouts;
 use molf_proto::SessionInfo;
 
-use super::{SessionList, Slot, agent_dot};
+use super::{SessionList, Slot};
+use crate::gui::look::{self, AgentLook};
 use crate::gui::scale::rems_from_px;
 use crate::gui::{
     control::control_with_id,
@@ -28,27 +30,30 @@ struct RowGhost(SharedString);
 
 impl Render for RowGhost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+        let chrome = look::Chrome::of(cx.theme());
         div()
-            .px_2()
-            .py_1()
-            .rounded(rems_from_px(4.))
-            .bg(theme.secondary)
-            .border_1()
-            .border_color(theme.border)
-            .text_sm()
+            .px(rems_from_px(10.))
+            .py(rems_from_px(5.))
+            .rounded(rems_from_px(look::ROW_RADIUS))
+            .bg(chrome.raised)
+            .text_color(chrome.text)
+            .text_size(rems_from_px(look::TEXT_BODY))
             .child(self.0.clone())
     }
 }
 
-/// A session as its section lays it out.
+/// A session as its folder lays it out.
 pub(super) struct Row<'a> {
     pub key: Key,
     /// Its place in the person's order.
     pub index: usize,
-    /// One past the last index of its section: a drop after the section's
-    /// last row draws its line under it.
-    pub section_end: usize,
+    /// The folder of the list it is shown in, by its place there (S12).
+    pub group: usize,
+    /// The place in the order of the row shown under it in the same group.
+    /// When that is not the very next place — the last row of a group, or
+    /// a row of another project in between — a drop just after this row
+    /// draws its line under it: no row below would draw it.
+    pub next: Option<usize>,
     pub info: &'a SessionInfo,
     /// Shown here, in another window, or nowhere — the layout's knowledge.
     pub place: Whereabouts,
@@ -78,7 +83,7 @@ fn tag(id: Key) -> String {
 
 impl SessionList {
     pub(super) fn row(&self, row: Row, focused: bool, shell: &Shell, cx: &Context<Self>) -> AnyElement {
-        let Row { key: id, index, section_end, info, place } = row;
+        let Row { key: id, index, group, next, info, place } = row;
         let theme: &Theme = cx.theme();
         let tag = tag(id);
         // Open in no window: dimmed; in another: its number; the active tab
@@ -100,7 +105,9 @@ impl SessionList {
         // often its folder again.
         let tooltip: Option<SharedString> =
             (!info.title.is_empty() && info.title != cwd).then(|| info.title.clone().into());
-        let dot = agent_dot(info, theme);
+        let chrome = look::Chrome::of(theme);
+        let state = AgentLook::of(info);
+        let glyph = state.glyph(&chrome, 14., format!("row-glyph-{tag}"));
         // Where dictated text will go (V5), as on its tab: in the agent's
         // place for the few seconds it lasts.
         let dictating = shell
@@ -108,46 +115,47 @@ impl SessionList {
             .filter(|dictation| dictation.target.session == id)
             .map(|dictation| crate::gui::voice::target_dot(dictation, cx));
 
-        let hover = theme.list_hover;
+        let hover = chrome.hover();
         let selector = format!("session-{tag}");
         let row = control_with_id(SharedString::from(selector.clone()), Role::ListItem, label.clone())
             .debug_selector(move || selector.clone())
             .group("row")
-            .h(rems_from_px(42.))
-            .pl_2()
-            .pr_1()
-            .gap_2()
+            .h(rems_from_px(look::ROW_HEIGHT))
+            .pl(rems_from_px(8.))
+            .pr(rems_from_px(4.))
+            .gap(rems_from_px(10.))
             .flex()
             .items_center()
-            .rounded(theme.radius)
-            .text_sm()
+            .rounded(rems_from_px(look::ROW_RADIUS))
+            // Kept even unmarked, so the keyboard's ring moves nothing.
+            .border_1()
+            .border_color(gpui_kit::transparent_black())
+            .text_size(rems_from_px(look::TEXT_BODY))
+            .text_color(chrome.text)
             .hover(move |s| s.bg(hover))
-            .when(active, |s| s.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
+            // The session in front here: the raised fill, no edge (D289).
+            .when(active, |s| s.bg(chrome.raised))
             // Open elsewhere or nowhere: dimmed, not gone (S1, W3, P15 in
             // the archive). Every window has the same list; its own
             // sessions stand out in it.
             .when(foreign && !away, |s| s.opacity(0.6))
             .when(away, |s| s.opacity(0.45))
-            // The keyboard's row, the way the library's lists mark it.
-            .when(at_cursor && !active, |s| s.bg(theme.list_active))
-            .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
-            // Where a dragged row would land; after the last row of a section
-            // the line is under it, since the next row is in the other one.
-            .when(self.drop_index == Some(Slot { index, pinned: info.pinned }), |s| {
-                s.border_t_2().border_color(theme.drop_target)
+            // The keyboard's row: a ring of the focus colour (D289).
+            .when(at_cursor, |s| s.border_color(chrome.focus_ring()))
+            // Where a dragged row would land; after the last row of a group
+            // the line is under it, since the next row is in another one.
+            .when(self.drop_index == Some(Slot { index, group }), |s| s.border_t_2().border_color(theme.drop_target))
+            .when(next != Some(index + 1) && self.drop_index == Some(Slot { index: index + 1, group }), |s| {
+                s.border_b_2().border_color(theme.drop_target)
             })
-            .when(
-                index + 1 == section_end && self.drop_index == Some(Slot { index: section_end, pinned: info.pinned }),
-                |s| s.border_b_2().border_color(theme.drop_target),
-            )
             .when_some(tooltip, |row, tooltip| {
                 row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             })
-            .child(div().w(rems_from_px(10.)).flex_none().flex().justify_center().map(|slot| match dictating {
+            .child(div().w(rems_from_px(16.)).flex_none().flex().justify_center().map(|slot| match dictating {
                 Some(dictating) => slot.child(dictating),
-                None => slot.children(dot),
+                None => slot.child(glyph),
             }))
-            .child(self.row_text(id, info, &cwd, away, shell, cx))
+            .child(self.row_text(id, info, &cwd, away, state, shell, cx))
             .children(self.row_ends(id, &tag, away_from_here, cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.cursor = Some(id);
@@ -168,22 +176,16 @@ impl SessionList {
                     cx.new(|_| RowGhost(ghost))
                 }
             })
-            // A row dropped on a row joins that row's section (D115).
-            .on_drag_move({
-                let pinned = info.pinned;
-                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
-                    let (b, p) = (event.bounds, event.event.position);
-                    let at = if p.y < b.center().y { index } else { index + 1 };
-                    this.track_drop(event, Slot { index: at, pinned }, cx);
-                })
-            })
-            .on_drop({
-                let pinned = info.pinned;
-                cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, Slot { index, pinned }, cx))
-            })
+            // A row dropped on a row goes beside it in the order.
+            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
+                let (b, p) = (event.bounds, event.event.position);
+                let at = if p.y < b.center().y { index } else { index + 1 };
+                this.track_drop(event, Slot { index: at, group }, cx);
+            }))
+            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, Slot { index, group }, cx)))
             .context_menu({
-                let (here, pinned) = (self.window, info.pinned);
-                move |menu, _, cx| row_menu(menu, id, here, pinned, foreign, cx)
+                let here = self.window;
+                move |menu, _, cx| row_menu(menu, id, here, foreign, cx)
             });
         // The menu's commands act on the cursor: a right click puts it here.
         div()
@@ -198,41 +200,70 @@ impl SessionList {
             .into_any_element()
     }
 
-    /// Two lines: the name — or the field renaming it — and under it the
-    /// folder (S1), after the host's name when it is another one (D211).
+    /// Two lines (D289): the name — or the field renaming it — with how long
+    /// its agent has been as it is, and under it the folder's tail and the
+    /// host when it is another one (D211); an agent waiting for the person
+    /// says that instead of the folder, in the colour of it.
+    #[allow(clippy::too_many_arguments, reason = "a row's parts, each read once")]
     fn row_text(
         &self,
         id: Key,
         info: &SessionInfo,
         cwd: &str,
         away: bool,
+        state: AgentLook,
         shell: &Shell,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.theme();
+        let chrome = look::Chrome::of(cx.theme());
         let name: AnyElement = match self.editing.as_ref().filter(|e| e.session == id) {
             Some(editing) => Input::new(&editing.input).xsmall().appearance(false).into_any_element(),
             None => div()
+                .flex_1()
+                .min_w_0()
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
                 .child(SharedString::from(info.name.clone()))
                 .into_any_element(),
         };
+        let small = rems_from_px(look::TEXT_SMALL);
+        let since = shell.since(id).map(|at| {
+            div()
+                .flex_none()
+                .text_size(small)
+                .text_color(chrome.muted)
+                .child(SharedString::from(look::ago(at.elapsed())))
+        });
         let place = shell.far_name(id.host);
-        let under: SharedString = if away { t!("session-offline").into() } else { cwd.to_string().into() };
-        v_flex().flex_1().min_w_0().gap(px(1.)).child(name).child(
-            gpui_kit::component::h_flex()
-                .gap_2()
-                .text_xs()
-                .text_color(theme.muted_foreground)
+        let under: AnyElement = match (away, state) {
+            (true, _) => div().child(SharedString::from(t!("session-offline"))).into_any_element(),
+            (false, AgentLook::NeedsYou) => div()
+                .text_color(chrome.needs_you)
+                .child(SharedString::from(t!("agent-state-needs-you")))
+                .into_any_element(),
+            (false, _) => div()
+                .min_w_0()
                 .overflow_hidden()
-                .whitespace_nowrap()
-                .children(
-                    place.map(|place| div().flex_none().text_color(theme.foreground).child(SharedString::from(place))),
-                )
-                .child(div().min_w_0().overflow_hidden().text_ellipsis().child(under)),
-        )
+                .text_ellipsis()
+                .child(SharedString::from(look::folder_tail(cwd)))
+                .into_any_element(),
+        };
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(2.))
+            .child(gpui_kit::component::h_flex().gap(rems_from_px(8.)).items_center().child(name).children(since))
+            .child(
+                gpui_kit::component::h_flex()
+                    .gap(rems_from_px(8.))
+                    .text_size(small)
+                    .text_color(chrome.muted)
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(under)
+                    .children(place.map(|place| div().flex_none().child(SharedString::from(place)))),
+            )
     }
 
     /// The row's end: where the session is when not here, the arrow that
@@ -280,7 +311,14 @@ impl SessionList {
                 this.stop(id, window, cx);
             }));
         where_label
-            .map(|label| div().flex_none().text_xs().text_color(theme.muted_foreground).child(label).into_any_element())
+            .map(|label| {
+                div()
+                    .flex_none()
+                    .text_size(rems_from_px(look::TEXT_SMALL))
+                    .text_color(theme.muted_foreground)
+                    .child(label)
+                    .into_any_element()
+            })
             .into_iter()
             .chain(bring.map(IntoElement::into_any_element))
             .chain(std::iter::once(stop.into_any_element()))
@@ -290,11 +328,9 @@ impl SessionList {
 
 /// The row's menu. Its commands act on the cursor, which the right click
 /// put on this row; moving and bringing name the session itself.
-fn row_menu(menu: PopupMenu, id: Key, here: molf_layout::WindowId, pinned: bool, foreign: bool, cx: &App) -> PopupMenu {
-    let pin_label = if pinned { t!("session-unpin") } else { t!("session-pin") };
+/// No Pin: the list is folders, not a pinned part and the rest (D290).
+fn row_menu(menu: PopupMenu, id: Key, here: molf_layout::WindowId, foreign: bool, cx: &App) -> PopupMenu {
     let mut menu = menu
-        .item(PopupMenuItem::new(pin_label).action(Box::new(TogglePin)))
-        .separator()
         .item(PopupMenuItem::new(t!("session-rename")).action(Box::new(Rename)))
         .item(PopupMenuItem::new(t!("session-reset-name")).action(Box::new(ResetName)))
         .separator();

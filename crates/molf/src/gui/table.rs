@@ -2,7 +2,8 @@
 //! person's order over it and the pin, and what agents ask of the person —
 //! both held together by `molf_core::lists`, as the phone holds them — and
 //! what is the window's alone beside them: when a session was last looked
-//! at (S6) and the bell dot of its tab (T10).
+//! at (S6), the bell dot of its tab (T10), and since when its agent has been
+//! in the state it is in (D289).
 //!
 //! No GPUI here: what the core automata answer comes back as [`Change`]s,
 //! which the shell carries out.
@@ -11,7 +12,10 @@
 //! daemon's id. Two daemons number their sessions independently, so the id
 //! alone names nothing in a window that shows several (spec/remote.md RM9).
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
 
 use molf_core::{
     attention::{self, Wanted},
@@ -49,6 +53,11 @@ pub struct SessionTable {
     recent: Vec<Key>,
     /// A bell rang while the session's tab was not looked at.
     bells: HashSet<Key>,
+    /// When the window saw a session's agent come into its state, or the
+    /// session begin: what the list's "4m" is counted from. A session it
+    /// found already there has none — the daemon keeps no times, and "now"
+    /// for all of them would be a lie.
+    since: HashMap<Key, Instant>,
 }
 
 /// `agent.notify` as the core reads it.
@@ -89,11 +98,6 @@ impl SessionTable {
         self.sessions().of(&host)
     }
 
-    /// How many rows are pinned: they are the list's first.
-    pub fn pinned_count(&self) -> usize {
-        self.sessions().pinned_count()
-    }
-
     /// The person's order, for `windows.json`.
     pub fn order(&self) -> &Order<Key> {
         self.sessions().order()
@@ -126,6 +130,7 @@ impl SessionTable {
         let sessions = self.lists.sessions();
         self.recent.retain(|k| sessions.contains(k));
         self.bells.retain(|k| sessions.contains(k));
+        self.since.retain(|k, _| sessions.contains(k));
     }
 
     /// A new picture from a daemon (a snapshot after connecting).
@@ -148,13 +153,40 @@ impl SessionTable {
     /// its title.
     #[must_use]
     pub fn update(&mut self, host: HostId, update: &Update) -> Vec<Change> {
+        // The agent's state before the update: a change of it starts the
+        // clock; anything else that changed does not.
+        let before = match update {
+            Update::SessionChanged { session } => {
+                Some(self.get(key(host, session.id)).and_then(|info| info.agent.as_ref().map(|agent| agent.state)))
+            }
+            _ => None,
+        };
         let changes = self.lists.apply(lists::Event::Update(host, update.clone()));
-        if let Update::SessionRemoved { session } = update {
-            let gone = key(host, *session);
-            self.recent.retain(|s| *s != gone);
-            self.bells.remove(&gone);
+        match update {
+            Update::SessionRemoved { session } => {
+                let gone = key(host, *session);
+                self.recent.retain(|s| *s != gone);
+                self.bells.remove(&gone);
+                self.since.remove(&gone);
+            }
+            Update::SessionAdded { session } => {
+                self.since.insert(key(host, session.id), Instant::now());
+            }
+            Update::SessionChanged { session } => {
+                let state = session.agent.as_ref().map(|agent| agent.state);
+                if before.is_some_and(|before| before != state) {
+                    self.since.insert(key(host, session.id), Instant::now());
+                }
+            }
+            _ => {}
         }
         changes
+    }
+
+    /// Since when the session's agent has been in its state, as far as this
+    /// window saw it.
+    pub fn since(&self, key: Key) -> Option<Instant> {
+        self.since.get(&key).copied()
     }
 
     /// The row put by the person at `index` of the list — counted once it
@@ -235,6 +267,7 @@ mod tests {
             lifecycle: molf_proto::Lifecycle::Running,
             agent: None,
             pinned: false,
+            repo: None,
         }
     }
 
@@ -275,5 +308,31 @@ mod tests {
         table.ring(k(1));
         let _ = table.drop_host(LOCAL);
         assert!(!table.bell(k(1)));
+    }
+
+    /// D289: the clock of a row starts when the window sees the session
+    /// begin or its agent change state; a session it found already there,
+    /// and a change of anything else, start none.
+    #[test]
+    fn a_state_is_timed_from_when_it_was_seen_to_change() {
+        let mut table = table(&[1]);
+        assert!(table.since(k(1)).is_none(), "found there: no time");
+        let mut renamed = info(1);
+        renamed.name = "renamed".into();
+        let _ = table.update(LOCAL, &Update::SessionChanged { session: renamed.clone() });
+        assert!(table.since(k(1)).is_none(), "a new name is no new state");
+        let mut working = renamed;
+        working.agent = Some(molf_proto::AgentInfo {
+            name: "claude".into(),
+            state: molf_proto::AgentState::Working,
+            what: None,
+            seen: true,
+        });
+        let _ = table.update(LOCAL, &Update::SessionChanged { session: working });
+        assert!(table.since(k(1)).is_some(), "the agent started working");
+        let _ = table.update(LOCAL, &Update::SessionAdded { session: info(2) });
+        assert!(table.since(k(2)).is_some(), "begun while the window watched");
+        let _ = table.update(LOCAL, &Update::SessionRemoved { session: SessionId(2) });
+        assert!(table.since(k(2)).is_none());
     }
 }

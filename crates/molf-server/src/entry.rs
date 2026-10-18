@@ -33,6 +33,13 @@ pub struct Meta {
     /// theme of `Entry::theme_of`. Kept so that a restart of the process
     /// starts in it; not written down.
     pub theme: Option<molf_proto::Theme>,
+    /// The session's own program and its arguments, as it was started:
+    /// `None` is the shell. What a restored session starts again (D296).
+    pub program: Option<String>,
+    pub args: Vec<String>,
+    /// The repository of the folder last asked about, and that folder:
+    /// found again only when the folder changes (S12).
+    pub repo: Option<(std::path::PathBuf, Option<molf_proto::Repo>)>,
 }
 
 impl Meta {
@@ -264,7 +271,16 @@ impl Entry {
     }
 
     pub fn info(&self) -> SessionInfo {
-        let meta = self.meta.lock().unwrap();
+        let mut meta = self.meta.lock().unwrap();
+        let cwd = meta.cwd.cwd().to_path_buf();
+        let repo = match &meta.repo {
+            Some((folder, repo)) if *folder == cwd => repo.clone(),
+            _ => {
+                let repo = crate::repo::resolve(&cwd);
+                meta.repo = Some((cwd, repo.clone()));
+                repo
+            }
+        };
         SessionInfo {
             id: self.id,
             incarnation: self.incarnation(),
@@ -277,6 +293,7 @@ impl Entry {
             lifecycle: meta.lifecycle.clone(),
             agent: meta.agent.info().cloned(),
             pinned: meta.pinned,
+            repo: repo.map(Box::new),
         }
     }
 }

@@ -95,9 +95,8 @@ pub(crate) fn prepare(runtime_dir: &Path, hook: &Path) -> std::io::Result<Inject
 pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
     match event {
         // Compaction restarts the "session" in the middle of a turn; the
-        // agent did not go anywhere and is not idle. Its transcript is the
-        // same file, said again.
-        "SessionStart" if text(payload, "source") == "compact" => conversation(payload).into_iter().collect(),
+        // agent did not go anywhere and is not idle.
+        "SessionStart" if text(payload, "source") == "compact" => vec![],
         "SessionStart" => std::iter::once(Signal::Started).chain(conversation(payload)).collect(),
         "UserPromptSubmit" => prompt(payload).into_iter().chain([Signal::Working]).collect(),
         "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "ElicitationResult" => vec![Signal::Working],
@@ -132,13 +131,110 @@ pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
     }
 }
 
-/// The run's conversation, from the fields every hook payload carries:
-/// `session_id` and `transcript_path` — absolute, inside whichever
-/// `CLAUDE_CONFIG_DIR` the run uses (D292). Nothing without both.
+/// The conversation a `SessionStart` names: its id and its file, both or
+/// nothing. The id goes into a command line typed at a shell when the
+/// session moves to another account (D295), so only what a UUID is made of
+/// is taken: anything else is a payload nobody should type.
 fn conversation(payload: &Value) -> Option<Signal> {
-    let (id, transcript) = (text(payload, "session_id"), text(payload, "transcript_path"));
-    (!id.is_empty() && !transcript.is_empty())
-        .then(|| Signal::Conversation { id: id.to_string(), transcript: PathBuf::from(transcript) })
+    let id = text(payload, "session_id");
+    let transcript = text(payload, "transcript_path");
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if id.is_empty() || id.len() > 128 || !id.chars().all(plain) || transcript.is_empty() {
+        return None;
+    }
+    Some(Signal::Conversation { id: id.to_string(), transcript: PathBuf::from(transcript) })
+}
+
+/// Why a run cannot be started again on another account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unresumable {
+    /// `-p`: it answers once and ends; there is no conversation to go back
+    /// to at a prompt.
+    NotInteractive,
+}
+
+/// How many words follow a flag. `Many` is commander's variadic option,
+/// which takes every word up to the next flag — so a prompt after it was
+/// never a prompt, and is carried as the flag's.
+#[derive(Clone, Copy)]
+enum Arity {
+    None,
+    One,
+    Many,
+}
+
+/// The flags of the person's own that a resumed run keeps: the model, the
+/// permissions, the tools, the prompts and directories it was given. Read
+/// out of `claude --help` of 2.1.281. Everything else is left behind — the
+/// prompt it was started with (it would be sent again), `--resume`,
+/// `--continue`, `--session-id`, `--fork-session`, and whatever this list
+/// does not know, which is safer dropped than misread.
+const CARRIED: &[(&str, Arity)] = &[
+    ("--model", Arity::One),
+    ("--permission-mode", Arity::One),
+    ("--dangerously-skip-permissions", Arity::None),
+    ("--allow-dangerously-skip-permissions", Arity::None),
+    ("--allowedTools", Arity::Many),
+    ("--allowed-tools", Arity::Many),
+    ("--disallowedTools", Arity::Many),
+    ("--disallowed-tools", Arity::Many),
+    ("--tools", Arity::Many),
+    ("--add-dir", Arity::Many),
+    ("--mcp-config", Arity::Many),
+    ("--strict-mcp-config", Arity::None),
+    ("--append-system-prompt", Arity::One),
+    ("--system-prompt", Arity::One),
+    ("--agent", Arity::One),
+    ("--agents", Arity::One),
+    ("--setting-sources", Arity::One),
+    ("--plugin-dir", Arity::One),
+    ("--betas", Arity::Many),
+    ("--ide", Arity::None),
+    ("--chrome", Arity::None),
+    ("--no-chrome", Arity::None),
+    ("--verbose", Arity::None),
+];
+
+/// The arguments that start the conversation `id` again, with the person's
+/// flags from `argv` — the command line of the run, as the system has it —
+/// carried over. What the person typed is what follows the hooks' words
+/// (`--settings <settings>`), which the shim puts first; without them in
+/// `argv` nothing is carried, rather than a guess at where the person's
+/// words begin.
+pub(crate) fn resume_args(argv: &[String], settings: &Path, id: &str) -> Result<Vec<String>, Unresumable> {
+    let ours = argv.windows(2).position(|pair| pair[0] == "--settings" && Path::new(&pair[1]) == settings);
+    let print = |word: &String| word == "-p" || word == "--print";
+    let theirs = match ours {
+        Some(at) => &argv[at + 2..],
+        None if argv.iter().any(print) => return Err(Unresumable::NotInteractive),
+        None => &[][..],
+    };
+    let mut carried = vec!["--resume".to_string(), id.to_string()];
+    let mut words = theirs.iter().peekable();
+    while let Some(word) = words.next() {
+        if word == "--" {
+            break;
+        }
+        if print(word) {
+            return Err(Unresumable::NotInteractive);
+        }
+        let (flag, inline) = match word.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
+            _ => (word.as_str(), None),
+        };
+        let Some(&(_, arity)) = CARRIED.iter().find(|(name, _)| *name == flag) else { continue };
+        carried.push(word.clone());
+        match (arity, inline) {
+            (Arity::None, _) | (_, Some(_)) => {}
+            (Arity::One, None) => carried.extend(words.next().cloned()),
+            (Arity::Many, None) => {
+                while let Some(value) = words.next_if(|value| !value.starts_with('-')) {
+                    carried.push(value.clone());
+                }
+            }
+        }
+    }
+    Ok(carried)
 }
 
 /// The glyphs Claude Code leads its title with. A title without one is not
@@ -217,7 +313,7 @@ mod tests {
     }
 
     /// D292: the transcript is where the hook says, in any configuration
-    /// directory; a compaction says the same file again and starts nothing.
+    /// directory; a compaction keeps the file and starts nothing.
     #[test]
     fn a_session_start_says_where_the_conversation_is() {
         let payload = json!({
@@ -232,7 +328,7 @@ mod tests {
         assert_eq!(translate("SessionStart", &payload), vec![Signal::Started, conversation.clone()]);
         let mut compact = payload.clone();
         compact["source"] = json!("compact");
-        assert_eq!(translate("SessionStart", &compact), vec![conversation]);
+        assert_eq!(translate("SessionStart", &compact), vec![]);
         assert_eq!(translate("SessionStart", &json!({ "source": "startup" })), vec![Signal::Started]);
     }
 
@@ -248,6 +344,70 @@ mod tests {
             ]
         );
         assert_eq!(translate("SessionEnd", &json!({ "reason": "clear" })), vec![]);
+    }
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn a_session_start_names_its_conversation() {
+        let payload = json!({
+            "session_id": "bde77d13-17d4-4614-a0a9-91babfc1b3d6",
+            "transcript_path": "/home/u/.claude/projects/-tmp-x/bde77d13-17d4-4614-a0a9-91babfc1b3d6.jsonl",
+            "source": "resume",
+        });
+        assert_eq!(
+            translate("SessionStart", &payload),
+            vec![
+                Signal::Started,
+                Signal::Conversation {
+                    id: "bde77d13-17d4-4614-a0a9-91babfc1b3d6".into(),
+                    transcript: "/home/u/.claude/projects/-tmp-x/bde77d13-17d4-4614-a0a9-91babfc1b3d6.jsonl".into(),
+                }
+            ]
+        );
+        // Half an address is none; an id a shell would read as more than
+        // an id is none either.
+        for payload in [
+            json!({ "session_id": "abc" }),
+            json!({ "transcript_path": "/t.jsonl" }),
+            json!({ "session_id": "abc; echo hi", "transcript_path": "/t.jsonl" }),
+        ] {
+            assert_eq!(translate("SessionStart", &payload), vec![Signal::Started], "{payload}");
+        }
+    }
+
+    #[test]
+    fn a_resumed_run_keeps_the_persons_flags_and_not_their_prompt() {
+        let settings = Path::new("/run/molf/claude-hooks.json");
+        let argv = words(
+            "node /usr/lib/claude/cli.js --settings /run/molf/claude-hooks.json --model opus
+             --permission-mode=acceptEdits --resume old-id --add-dir /a /b --verbose fix the bug",
+        );
+        assert_eq!(
+            resume_args(&argv, settings, "new-id").unwrap(),
+            words("--resume new-id --model opus --permission-mode=acceptEdits --add-dir /a /b --verbose")
+        );
+        // A word after `--` is a prompt, and stays behind.
+        let argv = words("claude --settings /run/molf/claude-hooks.json --dangerously-skip-permissions -- --model x");
+        assert_eq!(resume_args(&argv, settings, "i").unwrap(), words("--resume i --dangerously-skip-permissions"));
+        // A prompt with spaces stays one word, and stays behind.
+        let mut argv = words("claude --settings /run/molf/claude-hooks.json --append-system-prompt");
+        argv.extend(["be brief".to_string(), "what now".to_string()]);
+        let mut expected = words("--resume i --append-system-prompt");
+        expected.push("be brief".into());
+        assert_eq!(resume_args(&argv, settings, "i").unwrap(), expected);
+    }
+
+    #[test]
+    fn without_the_hooks_words_nothing_is_carried_and_print_is_not_resumed() {
+        let settings = Path::new("/run/molf/claude-hooks.json");
+        assert_eq!(resume_args(&words("claude --model opus"), settings, "i").unwrap(), words("--resume i"));
+        assert_eq!(resume_args(&[], settings, "i").unwrap(), words("--resume i"));
+        let print = words("claude --settings /run/molf/claude-hooks.json -p hello");
+        assert_eq!(resume_args(&print, settings, "i"), Err(Unresumable::NotInteractive));
+        assert_eq!(resume_args(&words("claude --print hello"), settings, "i"), Err(Unresumable::NotInteractive));
     }
 
     #[test]

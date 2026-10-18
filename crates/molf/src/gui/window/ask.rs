@@ -60,8 +60,8 @@ impl WindowView {
             .id("ask-sheet")
             .debug_selector(|| "ask-sheet".into())
             .absolute()
-            // Under the top strips, floating as the cards do (D287).
-            .top(rems_from_px(look::GAP + 2. * look::STRIP_INSET + look::STRIP_HEIGHT))
+            // Under the tab bars, floating as the island does (D289).
+            .top(rems_from_px(look::ISLAND_INSET + look::TAB_BAR_HEIGHT + 4.))
             .left_0()
             .right_0()
             .flex()

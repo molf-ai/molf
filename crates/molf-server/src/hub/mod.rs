@@ -18,6 +18,10 @@
 //!   `settings`, `tray`, `machine`);
 //! - `net` — the glue between the phone's network and the list of clients
 //!   (`net`);
+//! - `accounts` — the Claude Code accounts and the sessions that follow a
+//!   change of account (`accounts`);
+//! - `kept` — the sessions written down for the next daemon, and brought
+//!   back by it (`keeper`);
 //! - this file — the struct, the screens' and the history's wake-ups
 //!   (`pump`, `compress`), and the daemon's end.
 //!
@@ -27,10 +31,12 @@
 //! the other way round; and `registry` then `config`, which is written under
 //! it so that a subscriber's snapshot and every change after it agree (D259).
 
+mod accounts;
 mod agents;
 pub(crate) mod chat;
 mod clients;
 mod events;
+mod kept;
 mod net;
 mod sessions;
 mod settings;
@@ -113,6 +119,16 @@ pub struct Hub {
     // net
     /// The phone's network (MB5): listeners, devices, pairing.
     net: Arc<Net>,
+
+    // accounts
+    /// The Claude Code accounts, their usage and the sessions moving
+    /// between them (D295).
+    accounts: crate::accounts::Accounts,
+
+    // kept
+    /// Writes `sessions.json` for the next daemon (D296); `None` until the
+    /// daemon starts keeping, and when the file could not be cleared.
+    keeper: Mutex<Option<molf_platform::persist::Writer>>,
 }
 
 /// Everything the daemon's parts are, handed to [`Hub::new`] once, by
@@ -137,6 +153,8 @@ impl Hub {
             let net = Arc::new(Net::new(hub.clone(), &dirs, addresses));
             Self {
                 net,
+                accounts: crate::accounts::Accounts::new(&dirs),
+                keeper: Mutex::new(None),
                 run: new_run_id(),
                 started: Instant::now(),
                 timing,

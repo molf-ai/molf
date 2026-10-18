@@ -27,6 +27,37 @@ pub struct GuiSettings {
     /// `~/.ssh/config` (D201). The window reaches each through the system's
     /// `ssh` and starts `molf-server` there.
     pub hosts: Vec<String>,
+    /// Folders the session list groups sessions under (S12), in the order
+    /// the list shows them.
+    pub projects: Vec<Project>,
+}
+
+/// A named folder on one host (S12, D290). A session is filed under the
+/// project whose folder holds its working directory — the deepest one when
+/// several do. Unknown fields are left alone rather than refused: a newer
+/// flof may write more, and refusing would drop the whole list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Project {
+    pub name: String,
+    /// A host by its name in the window — one of `hosts`, or this
+    /// machine's hostname; absent or `null` is this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The folder, absolute on that host; `~` is that host's home.
+    pub path: String,
+    /// More folders of the same project: its git worktrees beside it. One
+    /// ending in `*` takes every folder whose path starts with the rest —
+    /// `~/src/app-*` for worktrees made later.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktrees: Vec<String>,
+    /// The colour of its mark in the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<HexColor>,
+    /// Its mark: a Lucide icon by its name on lucide.dev, `sparkles`,
+    /// `wand-sparkles`; absent, or a name not shipped, is the name's first
+    /// letter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -114,6 +145,9 @@ pub enum Cursor {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Sidebar {
     pub side: Side,
+    /// How many past conversations of an agent each project offers to
+    /// resume under its sessions (S13); 0 shows none.
+    pub conversations: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]

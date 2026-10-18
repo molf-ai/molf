@@ -50,6 +50,7 @@ pub use listen::{ListenerHandle, listen};
 use molf_platform::install;
 
 pub use adapter::Agent;
+pub use claude::Unresumable;
 use version::Version;
 
 /// What an agent's hook said, in molf's terms.
@@ -78,11 +79,11 @@ pub enum Signal {
     Idle,
     /// The agent is exiting. Not the shell's exit: the pty lives on (DM15).
     Ended,
-    /// Where the run keeps its conversation (D292): the CLI's own id for
-    /// it and the file it writes it to. Claude Code says so at every
-    /// `SessionStart` — a new one after `/clear` or `/resume`, the same one
-    /// after a compaction — under whichever configuration directory the run
-    /// uses, so nobody has to guess where to look.
+    /// Which conversation the run is in, right after `Started`: the CLI's
+    /// own id for it and the file it is written to — under whichever
+    /// configuration directory the run uses. What a session is resumed by
+    /// elsewhere (D295), and where its chat is read from (D292); a state it
+    /// is not.
     Conversation { id: String, transcript: PathBuf },
     /// The agent asks the person for permission to run `tool` with `input`
     /// (D293): what the chat shows of the question it waits on. It follows
@@ -245,6 +246,13 @@ pub fn install_with_path(
 /// between the look and the removal.
 static GENERATIONS: LazyLock<Mutex<HashMap<PathBuf, u64>>> = LazyLock::new(Default::default);
 
+/// The file Claude Code's shim reads the account of a new run from (D295):
+/// one line, the account's directory; empty or absent for the default. The
+/// daemon writes it; the shim only reads it.
+pub fn account_file(runtime_dir: &Path) -> PathBuf {
+    runtime_dir.join("claude-account")
+}
+
 /// The shim's file in `shim_dir`: the CLI's own name, with `.exe` on Windows.
 fn shim_path(agent: Agent, shim_dir: &Path) -> PathBuf {
     shim_dir.join(format!("{}{}", agent.name(), std::env::consts::EXE_SUFFIX))
@@ -258,11 +266,13 @@ fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path, hook_b
     let written = (|| {
         let injection = agent.prepare(runtime_dir, hook)?;
         let needs_file = agent.file(runtime_dir);
+        let account_file = (agent == Agent::Claude).then(|| account_file(runtime_dir));
         let shim = shim::Shim {
             name: agent.name(),
             inject: &injection.words,
             needs_file: needs_file.as_deref().map(adapter::utf8).transpose()?,
             stand_aside: injection.stand_aside,
+            account_file: account_file.as_deref().map(adapter::utf8).transpose()?,
         };
         shim::write(&shim_path, &shim, hook_bin)
     })();

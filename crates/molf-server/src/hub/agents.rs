@@ -71,6 +71,23 @@ impl Hub {
         if shown {
             self.changed(&entry);
         }
+        match &event.signal {
+            // How to resume it, read now while the run's command line can
+            // be (D296): a restart has only what was written down.
+            molf_agents::Signal::Conversation { id, .. } => {
+                let argv = molf_agents::run_pid(&event.run)
+                    .and_then(|pid| molf_session::arguments(pid as i32))
+                    .unwrap_or_default();
+                let resume = event.agent.resume_args(&argv, &self.dirs.runtime, id).and_then(Result::ok);
+                entry.meta.lock().unwrap().agent.note_resume(id, resume);
+                self.keep();
+            }
+            molf_agents::Signal::Ended => self.keep(),
+            _ => {}
+        }
+        // A session waiting for its turn to end to move to the chosen
+        // account moves now that it has (D295).
+        self.revisit_move(&entry, false);
         self.chat_follow_agent(&entry, asked);
     }
 

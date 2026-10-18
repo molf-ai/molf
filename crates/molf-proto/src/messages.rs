@@ -16,6 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    accounts::Accounts,
     chat::{ChatItem, ChatLive},
     error::CallError,
     input::Input,
@@ -315,6 +316,15 @@ pub enum Call {
     },
     /// What the network side listens on now, and who is connected.
     NetStatus,
+    /// The agents' past conversations that ran in these folders or inside
+    /// them, newest first, at most `limit` per folder: what the list offers
+    /// to resume under a project (spec/sessions.md S13). Claude Code's
+    /// transcripts, from every configuration directory of the daemon's
+    /// home. The answer is `Conversations`.
+    Conversations {
+        folders: Vec<WirePath>,
+        limit: u16,
+    },
     // ---- the phone (spec/mobile.md, MB4)
     /// Opens the pairing window for five minutes: the answer is the link
     /// the QR shows. A second one replaces the first, whose secret is then
@@ -343,6 +353,17 @@ pub enum Call {
     Transcribe {
         #[serde(with = "serde_bytes")]
         audio: Vec<u8>,
+    },
+    // ---- Claude Code accounts (D295); windows only
+    /// Asks every account's usage now rather than at the next look: a
+    /// window opening the accounts' menu. Answered at once; what comes of it
+    /// arrives as `StateChanged::accounts`.
+    RefreshUsage,
+    /// The account new Claude Code runs on this host start on, by its
+    /// `dir`. Running sessions follow: idle ones at once, working ones when
+    /// their turn ends (`Accounts::moves`).
+    SetAccount {
+        dir: WirePath,
     },
 }
 
@@ -510,7 +531,31 @@ pub enum CallResult {
         agents: Vec<InstalledAgent>,
     },
     NetStatus(NetStatus),
+    /// Newest first.
+    Conversations {
+        conversations: Vec<Conversation>,
+    },
     Error(CallError),
+}
+
+/// An agent's conversation that can be resumed (S13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conversation {
+    /// `claude`.
+    pub agent: String,
+    /// What the agent resumes it by: `claude --resume <id>`.
+    pub id: String,
+    /// Where it ran; it is resumed there.
+    pub cwd: WirePath,
+    /// The name the agent or the person gave it, else its first prompt —
+    /// shortened. Data, not a label.
+    pub title: String,
+    /// Its last write, in seconds since the Unix epoch.
+    pub modified: u64,
+    /// The agent's configuration directory, when it is not the default
+    /// one: the resume runs with `CLAUDE_CONFIG_DIR` set to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_dir: Option<WirePath>,
 }
 
 /// Where the match sits in the viewport the daemon has just scrolled to.
@@ -630,6 +675,10 @@ pub struct DaemonState {
     /// anybody else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+    /// The host's Claude Code accounts (D295): to windows, `None` to a
+    /// phone, which shows none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<Accounts>,
 }
 
 /// The parts of `DaemonState` that are different now, each whole; `None` is
@@ -646,6 +695,9 @@ pub struct StateChange {
     /// To a paired phone only, as in `DaemonState`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+    /// To windows only, as in `DaemonState`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<Accounts>,
 }
 
 impl StateChange {

@@ -13,7 +13,7 @@ use molf_proto::{AgentInfo, AgentState};
 
 use molf_platform::process::Watch;
 
-use crate::{chat::Conversation, names};
+use crate::names;
 
 #[derive(Debug, Default)]
 pub struct AgentTrack {
@@ -29,8 +29,20 @@ pub struct AgentTrack {
     /// The first prompt of a run names the session once (S4), unless the
     /// agent's own name for the conversation got there first (D106).
     named_this_run: bool,
-    /// Where the current run keeps its conversation, as it said (D292).
+    /// The conversation the current run is in, as its `SessionStart` said:
+    /// what the session is resumed by on another account (D295).
     conversation: Option<Conversation>,
+}
+
+/// A conversation of the current run: the CLI's id and its file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversation {
+    pub id: String,
+    pub transcript: std::path::PathBuf,
+    /// The arguments that resume it with the person's flags, read off the
+    /// run's command line while it ran (D296); `None` before that, or for a
+    /// run that cannot be resumed (`-p`).
+    pub resume: Option<Vec<String>>,
 }
 
 /// What an event changed.
@@ -64,14 +76,30 @@ impl AgentTrack {
         self.conversation = None;
     }
 
-    /// The current run's conversation, once it said where it keeps it.
+    /// The current run's conversation, while there is a current run.
     pub fn conversation(&self) -> Option<&Conversation> {
-        self.conversation.as_ref()
+        self.run.as_ref().and(self.conversation.as_ref())
     }
 
-    /// The run whose hooks are listened to.
+    /// How conversation `id` is resumed, once read off the run's command
+    /// line; ignored when the conversation is another one by now.
+    pub fn note_resume(&mut self, id: &str, resume: Option<Vec<String>>) {
+        if let Some(conversation) = self.conversation.as_mut().filter(|c| c.id == id) {
+            conversation.resume = resume;
+        }
+    }
+
+    /// The current run and its pid: the process a move stops (D295).
     pub fn run(&self) -> Option<&str> {
         self.run.as_deref()
+    }
+
+    /// Whether no turn is running: the agent sits at its prompt, a turn
+    /// done or none begun. Waiting for a permission is inside a turn: a
+    /// move there would cut it (D295).
+    pub fn idle(&self) -> bool {
+        self.run.is_some()
+            && self.agent.as_ref().is_some_and(|a| matches!(a.state, AgentState::Present | AgentState::Done))
     }
 
     /// One hook of an agent adapter, already translated into our terms.
@@ -101,6 +129,7 @@ impl AgentTrack {
                     self.conversation = None;
                 }
                 self.named_this_run = false;
+                self.conversation = None;
                 agent.state = AgentState::Present;
                 agent.what = None;
                 agent.seen = true;
@@ -156,11 +185,14 @@ impl AgentTrack {
                 self.exited();
                 return Changed { shown: before.is_some(), ..Default::default() };
             }
-            // What the chat reads (D292, D293); nothing the list shows.
+            // Nothing the list shows: what a move needs (D295), and where
+            // the chat reads (D292).
             Signal::Conversation { id, transcript } => {
                 self.run.get_or_insert_with(|| event.run.clone());
-                self.conversation = Some(Conversation { id: id.clone(), transcript: transcript.clone() });
+                self.conversation = Some(Conversation { id: id.clone(), transcript: transcript.clone(), resume: None });
             }
+            // What the chat shows of a question (D293); the state is the
+            // `Waiting` before it.
             Signal::Asked { .. } => {
                 self.run.get_or_insert_with(|| event.run.clone());
             }
@@ -367,27 +399,34 @@ mod tests {
         assert!(!track.presence(None));
     }
 
-    /// D292: a run's conversation is where it last said; a new run's is
-    /// not the old one's, and an ended run has none.
+    /// D295: the conversation is the current run's, kept quietly, and gone
+    /// with the run; idle is a prompt waiting for the person, not a turn.
     #[test]
-    fn a_conversation_belongs_to_its_run() {
-        let mut track = AgentTrack::default();
+    fn the_conversation_belongs_to_the_run_and_idle_is_between_turns() {
         let conversation =
             |id: &str| Signal::Conversation { id: id.into(), transcript: format!("/c/{id}.jsonl").into() };
+        let mut track = AgentTrack::default();
         track.apply(&event("7-a", Signal::Started), true);
         assert!(!track.apply(&event("7-a", conversation("one")), true).shown, "nothing the list shows");
         assert_eq!(track.conversation().map(|c| c.id.as_str()), Some("one"));
-        // `/clear`: the same run, another conversation.
+        assert!(track.idle());
+        track.apply(&event("7-a", Signal::Working), true);
+        assert!(!track.idle());
+        track.apply(&event("7-a", Signal::Waiting { what: "Bash".into() }), true);
+        assert!(!track.idle(), "a permission asked is inside the turn");
+        track.apply(&event("7-a", Signal::Done), true);
+        assert!(track.idle());
+        // `/clear`: the same run starts a new conversation.
         track.apply(&event("7-a", Signal::Started), true);
+        assert_eq!(track.conversation(), None);
         track.apply(&event("7-a", conversation("two")), true);
         assert_eq!(track.conversation().map(|c| c.id.as_str()), Some("two"));
-        track.apply(&event("8-b", Signal::Started), true);
-        assert_eq!(track.conversation(), None, "a new run has said nothing yet");
-        track.apply(&event("7-a", conversation("late")), true);
-        assert_eq!(track.conversation(), None, "a closed run's news is no news");
-        track.apply(&event("8-b", conversation("three")), true);
-        track.apply(&event("8-b", Signal::Ended), true);
+        // A late hook of another run names nothing.
+        track.apply(&event("6-z", conversation("old")), true);
+        assert_eq!(track.conversation().map(|c| c.id.as_str()), Some("two"));
+        track.apply(&event("7-a", Signal::Ended), true);
         assert_eq!(track.conversation(), None);
+        assert!(!track.idle());
     }
 
     #[test]

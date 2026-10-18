@@ -16,7 +16,7 @@ use molf_settings::{
     ApplyError, Content, DaemonSettings, Edit, GuiSettings, Place, Problem, ProblemKind, Revision, Source, Store,
     daemon::{OptionAsAlt, OptionSide},
     document,
-    gui::{Cursor, Mode, Side},
+    gui::{self, Cursor, Mode, Side},
 };
 use serde_json::json;
 
@@ -375,6 +375,50 @@ fn edits_keep_comments_and_keys_nobody_here_knows() {
     }
     assert!(!store.settings().terminal.confirm_multiline_paste);
     assert_eq!(store.settings().terminal.font_size.get(), 16.0);
+}
+
+/// D290: projects are read with what is optional left out, written back
+/// whole through the same edit, and come back equal — the comments around
+/// them kept.
+#[test]
+fn projects_go_into_the_file_and_come_back_the_same() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    let text = r##"{
+  // mine
+  "hosts": ["devbox"],
+  "projects": [
+    { "name": "app", "host": "devbox", "path": "/srv/app", "worktrees": ["/srv/app-fix", "/srv/app-*"] },
+    { "name": "site", "path": "~/site", "color": "#EC4899", "icon": "sparkles" }
+  ]
+}
+"##;
+    fs::write(&file, text).unwrap();
+    let mut store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert!(store.snapshot().problems.is_empty(), "{:?}", store.snapshot().problems);
+    let projects = store.settings().projects.clone();
+    assert_eq!(projects.len(), 2);
+    assert_eq!((projects[0].host.as_deref(), projects[0].worktrees.len()), (Some("devbox"), 2));
+    assert_eq!((projects[1].host.as_deref(), projects[1].color.map(|c| c.rgb())), (None, Some(0xec4899)));
+    assert_eq!(projects[1].icon.as_deref(), Some("sparkles"));
+
+    let revision = store.snapshot().revision;
+    let mut more = projects.clone();
+    more.push(gui::Project {
+        name: "notes".into(),
+        host: None,
+        path: "/notes".into(),
+        worktrees: Vec::new(),
+        color: None,
+        icon: None,
+    });
+    store.apply(revision, &[Edit::set(&["projects"], &more)]).unwrap();
+    let written = fs::read_to_string(&file).unwrap();
+    assert!(written.contains("// mine"), "{written}");
+    assert!(!written.contains("\"worktrees\": []"), "nothing optional is written empty:\n{written}");
+    assert_eq!(store.settings().projects, more);
+    let reread = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert_eq!(reread.settings().projects, more, "the file says what was written");
 }
 
 #[test]

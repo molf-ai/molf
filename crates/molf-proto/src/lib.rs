@@ -38,6 +38,7 @@
 //! absent. Screen updates are the hot path, so they are positional tuples: no
 //! field names on the wire.
 
+pub mod accounts;
 pub mod chat;
 pub mod error;
 pub mod input;
@@ -50,6 +51,7 @@ pub mod session;
 pub mod settings;
 pub mod wire;
 
+pub use accounts::*;
 pub use chat::*;
 pub use error::*;
 pub use input::*;

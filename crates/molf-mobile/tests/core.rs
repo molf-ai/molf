@@ -30,28 +30,31 @@ struct Daemon {
     _temp: tempfile::TempDir,
 }
 
-fn daemon_json(config: &Path, port: u16) {
-    daemon_json_with(config, port, "");
-}
-
 /// The network on, and `extra` — more members of the object — as written.
 /// On Windows the shell is Git Bash's `sh`: the tests type POSIX into it,
 /// and the default there is PowerShell.
 fn daemon_json_with(config: &Path, port: u16, extra: &str) {
+    daemon_json_terminal(config, port, &[], extra);
+}
+
+/// As [`daemon_json_with`], with members of `terminal` besides the shell.
+fn daemon_json_terminal(config: &Path, port: u16, terminal: &[String], extra: &str) {
     std::fs::create_dir_all(config).unwrap();
-    #[cfg(unix)]
-    let shell = String::new();
+    #[allow(unused_mut)]
+    let mut terminal = terminal.to_vec();
     #[cfg(windows)]
-    let shell = {
+    {
         let root =
             std::env::var_os("ProgramFiles").map_or_else(|| "C:\\Program Files".into(), std::path::PathBuf::from);
         let sh = root.join("Git").join("bin").join("sh.exe");
         assert!(sh.is_file(), "{} is missing: the tests need Git for Windows", sh.display());
-        format!(r#", "terminal": {{ "shell": {} }}"#, serde_json::to_string(&sh.to_string_lossy()).unwrap())
-    };
+        terminal.push(format!(r#""shell": {}"#, serde_json::to_string(&sh.to_string_lossy()).unwrap()));
+    }
+    let terminal =
+        if terminal.is_empty() { String::new() } else { format!(r#", "terminal": {{ {} }}"#, terminal.join(", ")) };
     std::fs::write(
         config.join("daemon.json"),
-        format!(r#"{{ "net": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{shell}{extra} }}"#),
+        format!(r#"{{ "net": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{terminal}{extra} }}"#),
     )
     .unwrap();
 }
@@ -73,10 +76,15 @@ fn start(port: u16) -> Daemon {
 }
 
 fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
+    start_in_with(temp, port, &[])
+}
+
+/// As [`start_in`], with members of `terminal` in daemon.json.
+fn start_in_with(temp: tempfile::TempDir, port: u16, terminal: &[String]) -> Daemon {
     #[cfg(windows)]
     tell_msys_on_failure();
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    daemon_json(&dirs.config, port);
+    daemon_json_terminal(&dirs.config, port, terminal, "");
     let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
     assert!(until(|| !hub.net_addrs().is_empty()), "no listener");
     Daemon { hub, dirs, _temp: temp }
@@ -594,7 +602,8 @@ fn a_new_daemon_takes_the_shown_session_away() {
     let temp = daemon._temp;
     drop(daemon.hub);
     std::thread::sleep(Duration::from_millis(500));
-    let daemon = start_in(temp, port);
+    // Without the sessions kept (D296): with them, it would come back.
+    let daemon = start_in_with(temp, port, &[r#""restore": false"#.to_string()]);
     assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
     assert!(until(|| core.sessions(host.clone()).iter().all(|s| s.id != session.id.0)));
     assert!(!daemon.hub.has_session(session.id));

@@ -40,6 +40,10 @@ impl Hub {
     /// change after it.
     pub fn chat_attach(&self, client: u64, session: SessionId) -> Result<(), CallError> {
         let entry = self.find(session)?;
+        // What the agent said may have come before the chat was ever asked
+        // for — a session a restarted daemon brought back with its run
+        // (D296): the conversation is taken from the agent now.
+        self.chat_follow_agent(&entry, None);
         let updates = {
             let mut chat = entry.chat.lock().unwrap();
             chat.add_viewer(client);
@@ -78,7 +82,11 @@ impl Hub {
         let (conversation, waiting) = {
             let meta = entry.meta.lock().unwrap();
             let waiting = meta.agent.info().is_some_and(|agent| agent.state == AgentState::Waiting);
-            (meta.agent.conversation().cloned(), waiting)
+            let conversation = meta
+                .agent
+                .conversation()
+                .map(|c| crate::chat::Conversation { id: c.id.clone(), transcript: c.transcript.clone() });
+            (conversation, waiting)
         };
         let (updates, read) = {
             let mut chat = entry.chat.lock().unwrap();

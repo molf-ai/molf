@@ -497,6 +497,7 @@ fn row(id: u64, pinned: bool) -> SessionInfo {
         lifecycle: Lifecycle::Running,
         agent: None,
         pinned,
+        repo: None,
     }
 }
 

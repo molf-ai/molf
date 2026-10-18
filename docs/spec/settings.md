@@ -34,7 +34,8 @@
 следующие события. После события — 100 мс тишины (не дольше секунды подряд)
 и перечитка; без событий поток спит, ничего не тикает (D112). Тема, шрифт,
 клавиши, `tray` — сразу; `shell`, `shell_integration` и `option_as_alt` —
-для новых сессий; `scrollback` — без сброса живых терминалов.
+для новых сессий; `scrollback` — без сброса живых терминалов; `restore` —
+со следующей записи списка, а восстановление — у следующего демона.
 
 **C5. Открыть файл** (D285). `settings::OpenFile`, `keymap::OpenFile`,
 `daemon::OpenFile` — и кнопка с именем файла в шапке каждой страницы окна
@@ -52,17 +53,18 @@
 {
   "$schema": "./schemas/settings.json",
   "appearance": { "mode": "dark", "light": "Default Light", "dark": "Tokyo Night", "language": "system", "zoom": 1 },
-  "window": { "opacity": 0.82, "blur": true },
+  "window": { "opacity": 0.92, "blur": true },
   "terminal": {
     "font_family": "Lilex", "font_size": 13, "palette": null, "cursor": "block",
     "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true,
     "copy_on_select": false, "clipboard_write": true, "primary_selection": true
   },
-  "sidebar": { "side": "left" },
+  "sidebar": { "side": "left", "conversations": 3 },
   "agent": { "notify": "done", "sound": "system" },
   "microphone": { "device": null },
   "voice": { "host": null },
-  "hosts": []
+  "hosts": [],
+  "projects": []
 }
 ```
 
@@ -75,7 +77,8 @@
   "idle_exit_seconds": 1,
   "tray": true,
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true,
-                "option_as_alt": false },   // macOS only: true, "left", "right" — Option как Alt (D133)
+                "option_as_alt": false,     // macOS only: true, "left", "right" — Option как Alt (D133)
+                "restore": true },          // сессии переживают перезапуск демона (D296)
   "agents": { "track": true, "names_from_prompt": true, "names_from_agent": true },
   "voice": { "enabled": false, "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
              "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } },
@@ -95,7 +98,14 @@
 даёт звуковой стек, `null` — системный по умолчанию ([voice.md](voice.md)
 V3); `voice.host` — на каком хосте распознаётся диктовка, по имени
 хоста в окне, `null` — само ([voice.md](voice.md), [remote.md](remote.md)
-RM14, D203, D214); `hosts` — другие хосты окна, по имени для
+RM14, D203, D214); `projects` — проекты списка сессий:
+`{ "name", "host"?, "path", "worktrees"?, "color"?, "icon"? }`
+([sessions.md](sessions.md) S12, D290; `worktrees` — лишь дополнение:
+worktree репозитория проекта попадают под него сами, по `repo` сессии;
+`icon` — имя иконки Lucide, без него — `folder-git-2` и цвет по имени);
+`sidebar.conversations` — сколько
+прошлых разговоров Claude Code показывать под проектом, 0 — ни одного
+(S13); `hosts` — другие хосты окна, по имени для
 `ssh` ([remote.md](remote.md) RM4, D201); `name` в `daemon.json` — как
 этот хост называется во всех окнах и на телефонах, `null` — имя
 машины в ОС ([remote.md](remote.md) RM7a, D218); `agents.track: false` — новые сессии без шимов агентов, агент
@@ -146,6 +156,7 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 |---|---|
 | `workspace` | из [windowing.md](windowing.md#клавиатура), плюс `CommandPalette`, `SwitchSession`, `NewWindow` |
 | `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `ShowNth(n)`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `TogglePin`, `LeaveList` |
+| `projects` | `Add`, `AddFolder`, `Remove` — палитра, без клавиш ([sessions.md](sessions.md) S12) |
 | `switcher` | `ShowHere` (S6) |
 | `terminal` | `SendKeystroke`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom` |
 | `voice` | `Dictate`, `Cancel` ([voice.md](voice.md)) |
@@ -191,14 +202,17 @@ GPUI Kit. Строка — имя команды и её клавиша; неч�
 ширина списка сессий, сплиты — от масштаба не зависят: это доли окна, а
 не пиксели. Отдельного масштаба у окна или панели нет.
 
-**C19. Прозрачность окна** (решено D287). `window.opacity` — непрозрачность
-карточек окна и фона терминала по умолчанию, 0.5–1, у flof 0.82;
+**C19. Прозрачность окна** (решено D287, D289). `window.opacity` —
+непрозрачность острова и фона терминала по умолчанию, 0.5–1, у flof 0.92;
+материал под сайдбаром и вокруг острова прозрачнее (0.55), ниже ~0.68
+остров не прозрачнее материала с тенью;
 `window.blur` — размывать ли то, что видно сквозь окно (macOS: системный
 `NSVisualEffectView`, радиус задаёт система). 1 — окно непрозрачно и не
 платит за прозрачность. Текст и цвета, заданные программой, всегда
 непрозрачны. Меняется на странице Appearance (шаг 5 %) и правкой файла,
-применяется сразу ко всем окнам, окну настроек тоже. Тема по умолчанию —
-Tokyo Night в тёмном режиме.
+применяется сразу ко всем окнам, окну настроек тоже: там список разделов
+на материале, страница — остров. Тема по умолчанию — Tokyo Night в тёмном
+режиме; шрифт интерфейса на macOS — системный (SF Pro), 13/12/11.
 
 ## Окно настроек
 
@@ -346,7 +360,8 @@ Codex к хукам (плашка «has not trusted molf's hooks yet») не с�
     снова `ctrl-shift-t`. Занятая `ctrl-shift-d` — вопрос, «Save anyway»
     забирает её у Split right.
 16. Sessions → Restart… → Restart — новый демон, окно на месте, сессии
-    закрылись, в окне одна новая оболочка (DM13).
+    вернулись новыми процессами в свои вкладки (DM13, D296); с
+    `terminal.restore: false` — закрылись, в окне одна новая оболочка.
 17. Devices: включить, отметить сеть — запись в `net.listen` и
     «Listening» у строки; Pair a phone — диалог с шагами и кодом.
 18. `ctrl-=` дважды — терминал и интерфейс крупнее, в `settings.json`

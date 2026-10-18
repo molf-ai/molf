@@ -109,10 +109,11 @@ fn another_hosts_daemon_stopping_closes_no_window(cx: &mut TestAppContext) {
     });
 }
 
-/// Several hosts, one list (D211): another host's rows among this
-/// one's, in the person's order (D210) — a row of one goes between two of
-/// the other's and stays there, a drop onto the Pinned head pins it at its
-/// own host. While all is well, nothing else of the hosts shows.
+/// Several hosts, one list (D211): each host's rows in its own folders
+/// (S12) — here "Other" of each, nothing being in a repository — in the
+/// person's one order (D210): a row dragged onto another host's moves in
+/// that order and stays in its own folder; a drop on a head pins nothing
+/// (D290). While all is well, nothing else of the hosts shows.
 #[gpui_kit::test]
 fn the_list_is_one_for_every_host(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"] }"#));
@@ -126,7 +127,7 @@ fn the_list_is_one_for_every_host(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let mut vcx = VisualTestContext::from_window(window, cx);
-    for selector in ["head-pinned", "head-others", "session-1", "session-1-1", "session-1-2"] {
+    for selector in ["other-0", "other-1", "session-1", "session-1-1", "session-1-2"] {
         center(&mut vcx, selector);
     }
     assert!(vcx.debug_bounds("list-foot").is_none(), "all is well: no foot");
@@ -145,14 +146,14 @@ fn the_list_is_one_for_every_host(cx: &mut TestAppContext) {
     let text = std::fs::read_to_string(&saved).unwrap();
     assert!(text.contains("\"order\""), "{text}");
 
-    // Onto the Pinned head: pinned at devbox, first in the list.
+    // Onto a folder's head: before its first row, and no pin.
     let row = center(&mut vcx, "session-1-1");
-    let head = center(&mut vcx, "head-pinned");
+    let head = center(&mut vcx, "other-0");
     drag(&mut vcx, row, head);
     assert_eq!(order(cx), vec![(1, 1), (0, 1), (1, 2)]);
-    assert!(cx.update(|cx| shell::shell(cx).read(cx).session(SessionId::new(1, 1)).unwrap().pinned));
+    assert!(!cx.update(|cx| shell::shell(cx).read(cx).session(SessionId::new(1, 1)).unwrap().pinned));
     let devbox = Others::get(cx, "devbox");
-    assert!(devbox.0.calls.borrow().iter().any(|call| matches!(call, Call::SetPinned { pinned: true, .. })));
+    assert!(!devbox.0.calls.borrow().iter().any(|call| matches!(call, Call::SetPinned { .. })));
 }
 
 /// D211: what keeps a host from being served is a line at the foot of
@@ -782,4 +783,29 @@ fn a_failed_install_says_why_and_tries_again(cx: &mut TestAppContext) {
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_host(1, false, cx)));
     cx.run_until_parked();
     assert_eq!(bare.0.installs.get(), 2, "Try again copies it again");
+}
+
+/// D289: another host's round trip is measured by a call and its answer;
+/// this machine's is not, and the line at the island's foot says it for
+/// a terminal of that host.
+#[gpui_kit::test]
+fn another_hosts_round_trip_is_measured(cx: &mut TestAppContext) {
+    let (devbox, window) = with_devbox(cx);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let id = shell.model().windows()[0].id;
+            shell.spawn_at(devbox, PathBuf::from("/srv"), Place::Window(id), cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.ping_hosts(false, cx)));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        assert!(shell.rtt(devbox).is_some(), "measured");
+        assert!(shell.rtt(crate::gui::table::LOCAL).is_none(), "this machine is not asked");
+    });
+    assert!(has(cx, window, "foot-rtt"), "said under the terminal of that host");
+    let devbox = Others::get(cx, "devbox");
+    assert!(devbox.0.calls.borrow().iter().any(|call| matches!(call, Call::ConnectionStats)));
 }

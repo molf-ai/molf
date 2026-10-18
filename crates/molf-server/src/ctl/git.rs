@@ -1,58 +1,11 @@
-//! Git, as far as `ctl` needs it: which checkout a session's folder is in and
-//! on which branch — read from the files under `.git`, so that listing ten
-//! sessions starts no process — and `git worktree add` beside a repository.
+//! `git worktree add` beside a repository, for `ctl worktree new`. Which
+//! checkout a session is in is the daemon's to say (`SessionInfo::repo`,
+//! S12); this only makes new ones.
 
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-
-/// The checkout a folder is in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Checkout {
-    /// The checkout's top folder: the repository's own, or a linked
-    /// worktree's.
-    pub root: PathBuf,
-    /// `None` on a detached head.
-    pub branch: Option<String>,
-    /// The main checkout, which every linked worktree of the repository
-    /// shares: what tells two worktrees of one project apart from two
-    /// projects.
-    pub repo: PathBuf,
-}
-
-/// The checkout `folder` is in, if any. Only what the files say: a
-/// repository git would refuse for another reason still reads as one.
-pub fn checkout(folder: &Path) -> Option<Checkout> {
-    for dir in folder.ancestors() {
-        let dot = dir.join(".git");
-        let git_dir = if dot.is_dir() {
-            dot
-        } else if dot.is_file() {
-            // A linked worktree, or a submodule: `gitdir: <path>`.
-            let text = std::fs::read_to_string(&dot).ok()?;
-            let target = text.lines().find_map(|line| line.strip_prefix("gitdir:"))?.trim();
-            dir.join(target)
-        } else {
-            continue;
-        };
-        let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
-        let branch = head.trim().strip_prefix("ref: refs/heads/").map(str::to_string);
-        let common = match std::fs::read_to_string(git_dir.join("commondir")) {
-            Ok(text) => git_dir.join(text.trim()),
-            Err(_) => git_dir.clone(),
-        };
-        let common = std::fs::canonicalize(&common).unwrap_or(common);
-        // A repository's `.git` lies in its main checkout; a bare one is
-        // its own.
-        let repo = match common.file_name() {
-            Some(name) if name == ".git" => common.parent().map_or(common.clone(), Path::to_path_buf),
-            _ => common,
-        };
-        return Some(Checkout { root: dir.to_path_buf(), branch, repo });
-    }
-    None
-}
 
 /// A worktree made by [`add`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,37 +92,6 @@ fn run(command: &mut Command) -> Result<String, NoWorktree> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A repository, its linked worktree and a folder in each, as git
-    /// lays them out — written by hand, so the test needs no git.
-    #[test]
-    fn a_checkout_is_read_from_its_files() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(temp.path()).unwrap();
-        let repo = root.join("shop");
-        let git = repo.join(".git");
-        std::fs::create_dir_all(git.join("worktrees/shop-feat")).unwrap();
-        std::fs::create_dir_all(repo.join("src/deep")).unwrap();
-        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
-        let linked = root.join("shop-feat");
-        std::fs::create_dir_all(linked.join("lib")).unwrap();
-        std::fs::write(linked.join(".git"), format!("gitdir: {}\n", git.join("worktrees/shop-feat").display()))
-            .unwrap();
-        std::fs::write(git.join("worktrees/shop-feat/HEAD"), "ref: refs/heads/feat/sound\n").unwrap();
-        std::fs::write(git.join("worktrees/shop-feat/commondir"), "../..\n").unwrap();
-
-        assert_eq!(
-            checkout(&repo.join("src/deep")),
-            Some(Checkout { root: repo.clone(), branch: Some("main".into()), repo: repo.clone() })
-        );
-        assert_eq!(
-            checkout(&linked.join("lib")),
-            Some(Checkout { root: linked.clone(), branch: Some("feat/sound".into()), repo: repo.clone() })
-        );
-        std::fs::write(git.join("HEAD"), "3f2a9c0d1e\n").unwrap();
-        assert_eq!(checkout(&repo).unwrap().branch, None, "detached");
-        assert_eq!(checkout(&root), None);
-    }
 
     #[test]
     fn a_worktree_lies_beside_its_repository() {

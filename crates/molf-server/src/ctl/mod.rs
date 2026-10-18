@@ -15,11 +15,12 @@
 //! for a mistake on the command line or no daemon to ask; 3 for a session
 //! that is not there or has ended.
 //!
-//! Everything here reads what the daemon already tells every client. Two
-//! things it does not tell are read beside it: the git checkout of a
-//! session's folder (`git.rs`, from the files) and, on Linux, when the
-//! session's process started and its terminal last printed
-//! (`molf_platform::running::session_processes`).
+//! Everything here reads what the daemon already tells every client — the
+//! git checkout of a session too (`SessionInfo::repo`, S12). Two things it
+//! does not tell are read beside it: on Linux, when the session's process
+//! started and its terminal last printed
+//! (`molf_platform::running::session_processes`), and the agent's
+//! transcript (`claude.rs`).
 
 mod args;
 mod claude;
@@ -148,9 +149,13 @@ fn agent_json(agent: &AgentInfo) -> Value {
 }
 
 fn session_json(info: &SessionInfo, processes: &[SessionProcess]) -> Value {
-    let checkout = git::checkout(info.cwd.as_path());
     let process = process_of(processes, info);
-    let path = |path: &Path| path.to_string_lossy().into_owned();
+    // `root` is the checkout the session is in, `repo` the repository's own
+    // folder that every worktree of it shares (S12).
+    let checkout = info
+        .repo
+        .as_ref()
+        .map(|r| json!({ "root": r.worktree.display(), "branch": r.branch, "repo": r.root.display() }));
     json!({
         "id": info.id.to_string(),
         "incarnation": info.incarnation,
@@ -158,7 +163,7 @@ fn session_json(info: &SessionInfo, processes: &[SessionProcess]) -> Value {
         "user_name": info.user_name,
         "title": info.title,
         "cwd": info.cwd.display(),
-        "git": checkout.map(|c| json!({ "root": path(&c.root), "branch": c.branch, "repo": path(&c.repo) })),
+        "git": checkout,
         "agent": info.agent.as_ref().map(agent_json),
         "running": info.lifecycle.is_running(),
         "failed": match &info.lifecycle {

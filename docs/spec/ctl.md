@@ -56,8 +56,9 @@ DIR`; остальные без демона отвечают `no_daemon`.
 причине; `seen`), `running`, `failed`, `pinned`, `cols`, `rows`,
 `started_at` и `last_output_at` (мс эпохи).
 
-`git` читается из файлов `.git` (HEAD, `gitdir:`, `commondir`), без
-запуска `git` — десять сессий не стоят десяти процессов. `started_at` и
+`git` — то, что демон сам знает о репозитории папки сессии
+(`SessionInfo.repo`, S12, D290): `root` — его `worktree`, `repo` — его
+`root`; `null` вне репозитория. `started_at` и
 `last_output_at` демон не хранит: их говорит ядро — старт ведущего
 процесса сессии и mtime её терминала, который Linux двигает при записи не
 чаще раза в 8 секунд (`molf_platform::running::session_processes`).
@@ -182,13 +183,15 @@ worktree владельца. Ветка есть — она и checkout'ится
 говорит хуком `SessionStart`/`UserPromptSubmit`/`Stop` и пишет транскрипт
 (настоящий `claude` не запускается: `PATH` демона — из `.profile` дома
 теста); модульные — разбор команды, id и его начало, текст экрана и
-история над ним, решение `wait`, чтение `.git`, папка worktree, транскрипт
+история над ним, решение `wait`, папка worktree, транскрипт
 и его поиск по конфигам и времени, файлы `/proc` (`molf-platform`).
 Прогнано на opolelink (Linux) 2026-10-19; на macOS собирается, CT6 без
 `started_at`/`last_output_at`.
 
-Вживую: `ctl sessions --json` против живого демона opolelink (того же
-протокола, D286) — сессия владельца с `started_at` и `last_output_at`.
+Вживую: `ctl sessions --json` сборки до слияния с D290/D295/D296
+(отпечаток `0095113439b58b21`) против живого демона opolelink того же
+протокола (D286) — сессия владельца с `started_at` и `last_output_at`;
+бэкенд NeuroSima тем же бинарником — проекты, worktree и эта сессия.
 NeuroSima на этом CLI — её тест `flof-e2e` против временного демона (её
 диспетчер и наблюдатель); с настоящим Claude Code — не проверено.
 

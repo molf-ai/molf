@@ -383,3 +383,191 @@ fn every_worktree_of_a_project_is_listed_and_an_idle_one_starts_an_agent(cx: &mu
     press(cx, window, "worktrees-idle-0");
     assert!(has(cx, window, "worktree-late"), "made by hand meanwhile, found on the way back");
 }
+
+const DAY: u64 = 86_400;
+
+/// The worktree of `branch` at `/g/app-<branch>`, clean and pushed, last
+/// touched `days` ago.
+fn facts_of(branch: &str, days: u64) -> molf_proto::WorktreeFacts {
+    let at = shell::facts::unix_now() - days * DAY;
+    molf_proto::WorktreeFacts {
+        path: WirePath::from(format!("/g/app-{branch}").as_str()),
+        branch: Some(branch.into()),
+        main: false,
+        committed: Some(at),
+        subject: Some(format!("Work on {branch}")),
+        merged: false,
+        upstream: None,
+        unpushed: Some(0),
+        changes: Some(0),
+        sessions: 0,
+        used: Some(at),
+        locked: false,
+        prunable: false,
+    }
+}
+
+/// A project whose host lists `/g/app` and a worktree per branch of
+/// `facts`, and says those facts of them.
+fn with_worktrees(daemon: &Daemon, facts: Vec<molf_proto::WorktreeFacts>) {
+    let mut listed = vec![molf_proto::Worktree {
+        path: WirePath::from("/g/app"),
+        branch: Some("main".into()),
+        locked: false,
+        prunable: false,
+    }];
+    listed.extend(facts.iter().map(|f| molf_proto::Worktree {
+        path: f.path.clone(),
+        branch: f.branch.clone(),
+        locked: false,
+        prunable: false,
+    }));
+    *daemon.0.worktrees.borrow_mut() = vec![molf_proto::RepoWorktrees {
+        folder: WirePath::from("/g/app"),
+        repo: WirePath::from("/g/app"),
+        worktrees: listed,
+    }];
+    *daemon.0.worktree_facts.borrow_mut() = Some(molf_proto::RepoFacts {
+        repo: WirePath::from("/g/app"),
+        default: "origin/main".into(),
+        remotes: true,
+        worktrees: facts,
+    });
+}
+
+fn facts_asked(daemon: &Daemon) -> Vec<Vec<String>> {
+    calls(daemon)
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::WorktreeFacts { paths, .. } => Some(paths.iter().map(|p| p.display()).collect()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// D351, D353: the list asks the host what it knows of the worktrees once
+/// with their listing, not again while that is fresh; a line under the
+/// pointer shows it in a card, and asks for that worktree alone once what
+/// is kept has aged.
+#[gpui_kit::test]
+fn a_worktree_s_card_says_what_its_host_knows(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let old = molf_proto::WorktreeFacts { unpushed: Some(2), ..facts_of("old", 30) };
+    with_worktrees(&daemon, vec![old]);
+    let window = start_in_project(cx, daemon.clone(), SETTINGS);
+    assert_eq!(facts_asked(&daemon), [Vec::<String>::new()], "the whole repository, once, with its listing");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.ask_worktrees(None, true, cx)));
+    cx.run_until_parked();
+    assert_eq!(facts_asked(&daemon).len(), 1, "not again while fresh");
+
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let line = center(&mut vcx, "worktree-old");
+    vcx.simulate_mouse_move(line, None, Modifiers::default());
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("worktree-card").is_some(), "the card under the pointer");
+    assert!(vcx.debug_bounds("worktree-card-subject").is_some(), "with its last commit");
+    assert_eq!(facts_asked(&daemon).len(), 1, "what is kept is fresh");
+    let text = cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        let facts = &shell.worktree_facts(crate::gui::table::LOCAL, std::path::Path::new("/g/app-old")).unwrap().facts;
+        crate::gui::worktrees::card::fact_lines(facts, "origin/main", true, shell::facts::unix_now())
+    });
+    assert!(text.contains(&crate::t!("worktree-card-unpushed", count = 2)), "{text:?}");
+
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+    vcx.executor().advance_clock(Duration::from_secs(120));
+    vcx.run_until_parked();
+    vcx.simulate_mouse_move(line, None, Modifiers::default());
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    assert_eq!(facts_asked(&daemon).last(), Some(&vec!["/g/app-old".to_string()]), "that one, after a while");
+}
+
+/// D352, D354: the head counts the worktrees old enough to clean up and
+/// marks their lines; its sheet ticks the merged and the long idle ones,
+/// shows the dirty one untickable and the unpushed one unticked; "Remove"
+/// removes the ticked ones one after another without discarding anything,
+/// skips one a session started in meanwhile, and the undo makes them again
+/// with no terminal.
+#[gpui_kit::test]
+fn old_worktrees_are_counted_and_cleaned_up_together(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    with_worktrees(
+        &daemon,
+        vec![
+            molf_proto::WorktreeFacts { merged: true, ..facts_of("done", 3) },
+            facts_of("idle", 30),
+            facts_of("late", 20),
+            molf_proto::WorktreeFacts { changes: Some(2), ..facts_of("dirty", 30) },
+            molf_proto::WorktreeFacts { unpushed: Some(1), ..facts_of("wip", 30) },
+            facts_of("new", 1),
+        ],
+    );
+    let window = start_in_project(cx, daemon.clone(), SETTINGS);
+    assert!(has(cx, window, "project-stale-0"), "the head says some are old");
+    let stale = cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        let folder = shell.list_folders()[0].clone();
+        shell.stale_paths(&folder, false).len()
+    });
+    assert_eq!(stale, 3, "merged, and the two idle ones");
+    // Nobody works in any: one line until it is opened (D391).
+    assert!(has(cx, window, "worktrees-idle-0") && !has(cx, window, "worktree-done"));
+    press(cx, window, "worktrees-idle-0");
+    assert!(has(cx, window, "worktree-stale-done") && !has(cx, window, "worktree-stale-new"));
+
+    press(cx, window, "project-stale-0");
+    assert!(dialog_open(cx, window) && has(cx, window, "worktree-cleanup"));
+    for row in ["cleanup-done", "cleanup-idle", "cleanup-late", "cleanup-dirty", "cleanup-wip"] {
+        assert!(has(cx, window, row), "{row}");
+    }
+    assert!(!has(cx, window, "cleanup-new"), "used yesterday");
+    // Unticked: the idle one with every commit pushed can wait.
+    press(cx, window, "cleanup-late");
+    // A session starts in a ticked one while the sheet is open.
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let id = shell.model().windows()[0].id;
+            shell.spawn_at(crate::gui::table::LOCAL, PathBuf::from("/g/app-idle"), Place::Window(id), cx)
+        })
+    });
+    cx.run_until_parked();
+    let spawned_before = spawned_in(&daemon).len();
+
+    press(cx, window, "worktree-cleanup-confirm");
+    let removed: Vec<(String, bool)> = calls(&daemon)
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::RemoveWorktree(remove) => Some((remove.path.display(), remove.discard)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(removed, [("/g/app-done".to_string(), false)], "the late one unticked, the idle one at work now");
+    assert!(dialog_open(cx, window) && has(cx, window, "worktree-cleanup-refused"), "why one stayed");
+    assert!(!has(cx, window, "worktree-done"), "its line went");
+    assert!(has(cx, window, "worktree-cleanup-undo"));
+    press(cx, window, "worktree-cleanup-close");
+    assert!(!dialog_open(cx, window));
+
+    press(cx, window, "worktree-cleanup-undo");
+    let made: Vec<(String, Option<String>)> =
+        created(&daemon).into_iter().map(|new| (new.branch, new.path.map(|p| p.display()))).collect();
+    assert_eq!(made, [("done".to_string(), Some("/g/app-done".to_string()))]);
+    assert_eq!(spawned_in(&daemon).len(), spawned_before, "no terminal for the undo");
+}
+
+/// D352: `sidebar.stale_days` 0 asks nothing ahead and counts nothing.
+#[gpui_kit::test]
+fn no_days_no_count_and_nothing_asked_ahead(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    with_worktrees(&daemon, vec![molf_proto::WorktreeFacts { merged: true, ..facts_of("done", 3) }]);
+    let settings = r#"{
+      "sidebar": { "stale_days": 0 },
+      "projects": [ { "name": "app", "path": "/g/app" } ]
+    }"#;
+    let window = start_in_project(cx, daemon.clone(), settings);
+    assert!(facts_asked(&daemon).is_empty());
+    assert!(!has(cx, window, "project-stale-0"));
+}

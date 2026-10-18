@@ -260,6 +260,24 @@ fn press(cx: &mut TestAppContext, window: AnyWindowHandle, button: &'static str)
     cx.run_until_parked();
 }
 
+/// A folder of system sounds for the test, Glass and Ping in it, heard
+/// only by the recorder; the folder and the two files.
+fn sound_folder(cx: &mut TestAppContext) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let (glass, ping) = (temp.path().join("Glass.aiff"), temp.path().join("Ping.aiff"));
+    for file in [&glass, &ping] {
+        std::fs::write(file, b"FORM").unwrap();
+    }
+    let library = super::sound::Library::new(vec![temp.path().to_path_buf()], None);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.sound_library_for_tests(library)));
+    (temp, glass, ping)
+}
+
+/// What the shell played so far, in order.
+fn played(cx: &mut TestAppContext) -> Vec<super::sound::Played> {
+    cx.update(|cx| shell::shell(cx).read(cx).played.0.borrow().clone())
+}
+
 /// The settings window, once something opened it.
 fn settings_window(cx: &mut TestAppContext) -> AnyWindowHandle {
     cx.update(|cx| shell::shell(cx).read(cx).settings_window()).map(|(handle, _)| handle).expect("no settings window")

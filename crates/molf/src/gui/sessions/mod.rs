@@ -403,6 +403,8 @@ impl SessionList {
             let all = self.all_worktrees.contains(&fold);
             let resumable: Vec<molf_proto::Conversation> =
                 shell.conversations_of(&folders, group).into_iter().cloned().collect();
+            // Old enough to clean up (D352), judged once per folder.
+            let stale = if folded { Default::default() } else { shell.stale_paths(folder, all) };
             rows.push(self.folder_head(folder, group, target, fold.clone(), folded, resumable, shell, cx));
             if folded {
                 continue;
@@ -433,7 +435,8 @@ impl SessionList {
                         (repo.worktree.as_path() == line.path.as_path()).then(|| repo.branch.clone()).flatten()
                     })
                 });
-                rows.push(self.worktree_line(folder, &line, branch, shell, cx));
+                let old = stale.contains(&line.path);
+                rows.push(self.worktree_line(folder, &line, branch, old, shell, cx));
                 let in_line = |filed: &&molf_core::projects::Filed<Key>| filed.worktree.as_ref() == Some(&line.path);
                 for (n, filed) in folder.rows.iter().enumerate().filter(|(_, filed)| in_line(filed)) {
                     rows.push(row(n, filed));
@@ -443,11 +446,12 @@ impl SessionList {
             // the person opened it here (D391).
             let open = idle.len() < 2 || self.idle_open.contains(&fold);
             if idle.len() >= 2 {
-                rows.push(self.idle_worktrees(folder, group, fold.clone(), &idle, open, cx));
+                rows.push(self.idle_worktrees(folder, group, fold.clone(), &idle, open, all, shell, cx));
             }
             if open {
                 for line in &idle {
-                    rows.push(self.worktree_line(folder, line, line.branch.clone(), shell, cx));
+                    let old = stale.contains(&line.path);
+                    rows.push(self.worktree_line(folder, line, line.branch.clone(), old, shell, cx));
                 }
             }
             // While an agent works here, the newest conversation is most

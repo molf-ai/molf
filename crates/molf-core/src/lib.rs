@@ -30,7 +30,9 @@
 //! - [`projects`] — not an automaton: which project's folder holds a
 //!   session, the list in its groups, and what a project's mark is;
 //! - [`accounts`] — not an automaton: what a host's Claude Code accounts
-//!   are called, how their limits stand, and which one to offer.
+//!   are called, how their limits stand, and which one to offer;
+//! - [`worktrees`] — not an automaton: which worktrees of a repository
+//!   are old enough to clean up, and why the others are not.
 //!
 //! No GPUI, UniFFI, threads, sockets or clock here: time comes in as
 //! events, and a try's number makes news of an older one stale by type.
@@ -50,3 +52,4 @@ pub mod retry;
 pub mod sessions;
 pub mod status;
 pub mod window;
+pub mod worktrees;

@@ -7,6 +7,7 @@
 //! conversations it offers to resume (S13, D392).
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -20,7 +21,10 @@ use gpui_kit::component::{
 use gpui_kit::{
     AnyElement, ClickEvent, Context, DragMoveEvent, Hsla, Role, SharedString, StyledImage as _, div, img, prelude::*,
 };
-use molf_core::projects::{Kind, Mark, worktree_name};
+use molf_core::{
+    projects::{Kind, Mark, worktree_name},
+    worktrees::{Verdict, Why},
+};
 use molf_layout::Place;
 use molf_proto::Conversation;
 
@@ -34,6 +38,7 @@ use crate::gui::{
         projects::{ListFolder, WorktreeLine},
     },
     table::HostId,
+    worktrees::card::WorktreeCard,
 };
 use crate::t;
 
@@ -46,6 +51,9 @@ pub(crate) const BRANCH: &str = "icons/git-branch.svg";
 
 /// The mark of a new agent: Lucide's `bot`.
 pub(crate) const AGENT: &str = "icons/bot.svg";
+
+/// The mark of a worktree old enough to clean up: Lucide's `broom`.
+pub(crate) const BROOM: &str = "icons/broom.svg";
 
 /// A colour of the settings as GPUI draws it.
 pub(crate) fn color(rgb: u32) -> Hsla {
@@ -255,7 +263,158 @@ impl SessionList {
             Some(_) => 1 + usize::from(shell.agent_command().is_some()),
             None => 0,
         };
-        let acting = hovered && shell.connected_to(host);
+        let (agent, plus) = self.head_buttons(folder, group, hovered && shell.connected_to(host), shell, cx);
+        // A repository's head shows what is known of its worktrees (D353);
+        // a folder outside git, where it is.
+        let repo = shell.listed_worktrees(folder).is_some();
+        let tooltip: Option<SharedString> =
+            folder.root.as_ref().filter(|_| !repo).map(|root| root.display().to_string().into());
+        let card = folder.root.clone().filter(|_| repo).map(|root| (root, folder.name.clone()));
+        let menu_folder = folder.clone();
+        let tint = if other { theme.muted_foreground } else { color(folder.color) };
+        let icon = if hovered {
+            chevron(folded, if folded { tint } else { theme.muted_foreground })
+        } else if folded {
+            chevron(true, tint)
+        } else if other {
+            Icon::new(IconName::Folder)
+                .text_color(theme.muted_foreground)
+                .size(rems_from_px(14.))
+                .flex_none()
+                .into_any_element()
+        } else {
+            mark(
+                &folder.icon,
+                folder.color,
+                &folder.name,
+                shell.image_of(&folder.icon),
+                &format!("project-mark-{group}"),
+            )
+        };
+        // What its agents are doing, folded or not (D390); a host away has
+        // nothing current to say.
+        let doing = if shell.connected_to(host) {
+            Activity::of(folder.rows.iter().filter_map(|row| shell.session(row.key)).map(AgentLook::of))
+        } else {
+            Activity::default()
+        };
+        let doing = activity(doing, &chrome, &format!("{selector}-activity"));
+        // Beside the glyphs the name gives way sooner, so the count at the
+        // end is not cut in a narrow list.
+        let floor = if doing.is_some() { look::name_floor_beside(&name) } else { look::name_floor(&name) };
+        let name_selector = format!("project-name-{group}");
+        let end = head_end(group, folder.rows.len(), buttons, agent, plus, theme);
+        let listed = self.all_worktrees.contains(&fold);
+        let hint = if other { None } else { self.stale_hint(folder, group, listed, shell, cx) };
+        let list = cx.entity().downgrade();
+        let hover_fold = fold.clone();
+        let menu_fold = fold.clone();
+        let head = control_with_id(SharedString::from(selector.clone()), Role::ListItem, name.clone())
+            .debug_selector(move || selector.clone())
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(rems_from_px(28.))
+            .flex_none()
+            .pl_2()
+            .pr_1()
+            .mt_1()
+            .overflow_hidden()
+            .rounded(rems_from_px(look::LIST_RADIUS))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
+            .when_some(tooltip, |head, tooltip| {
+                head.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            })
+            .when_some(card, |head, (root, name)| {
+                head.tooltip(move |_, cx| {
+                    let (root, name) = (root.clone(), name.clone());
+                    cx.new(|cx| WorktreeCard::head(host, root, name, listed, cx)).into()
+                })
+            })
+            .child(icon)
+            .child(
+                div()
+                    .debug_selector(move || name_selector.clone())
+                    .flex_shrink(1.)
+                    .min_w(floor)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_size(rems_from_px(look::TEXT_LABEL))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(theme.foreground)
+                    .child(name),
+            )
+            .children(doing)
+            // Another host's folders say whose they are, as its rows do
+            // (D211).
+            // With a single other host there is nothing to tell apart, and
+            // its name on every folder is noise (flof).
+            .children(shell.far_name(host).filter(|_| shell.remote_hosts() > 1).map(|far| {
+                div()
+                    .min_w_0()
+                    // The host goes before the name does.
+                    .flex_shrink(8.)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_size(rems_from_px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(SharedString::from(far))
+            }))
+            .child(div().flex_1())
+            .children(hint)
+            .child(end)
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                this.hover(Hovered::Head(hover_fold.clone()), *hovered, cx)
+            }))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_fold(fold.clone(), cx)))
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
+            )
+            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, target, cx)));
+        if other {
+            return head.into_any_element();
+        }
+        let resumable = Rc::new(resumable);
+        head.context_menu(move |menu, window, cx| {
+            let menu = folder_menu(menu, &menu_folder, &resumable, here, window, cx);
+            // A repository's worktrees, a tool's own too (D332): only
+            // where the host listed any.
+            if menu_folder.root.is_none() {
+                return menu;
+            }
+            let (list, fold) = (list.clone(), menu_fold.clone());
+            let menu = menu.separator().item(
+                PopupMenuItem::new(t!("project-show-all-worktrees")).checked(listed).on_click(move |_, _, cx| {
+                    let fold = fold.clone();
+                    let _ = list.update(cx, |this, cx| this.toggle_all_worktrees(fold, cx));
+                }),
+            );
+            // The old ones together (D354), as the list shows them.
+            match menu_folder.root.clone().filter(|_| repo) {
+                Some(root) => menu.item(PopupMenuItem::new(t!("project-clean-up")).on_click(move |_, window, cx| {
+                    crate::gui::worktrees::cleanup::open(host, root.clone(), listed, window, cx)
+                })),
+                None => menu,
+            }
+        })
+        .into_any_element()
+    }
+
+    /// A head's agent and "+", while the pointer is over it (`acting`):
+    /// a terminal in its folder, with the agent typed or without (D318).
+    fn head_buttons(
+        &self,
+        folder: &ListFolder,
+        group: usize,
+        acting: bool,
+        shell: &Shell,
+        cx: &Context<Self>,
+    ) -> (Option<gpui_kit::Div>, Option<gpui_kit::Div>) {
+        let (host, here) = (folder.host, self.window);
         let plus = folder.root.clone().filter(|_| acting).map(|root| {
             let selector = format!("project-new-{group}");
             let button = Button::new(SharedString::from(selector.clone()))
@@ -291,163 +450,49 @@ impl SessionList {
                 }));
             div().flex_none().debug_selector(move || selector.clone()).child(button)
         });
-        let tooltip: Option<SharedString> = folder.root.as_ref().map(|root| root.display().to_string().into());
-        let menu_folder = folder.clone();
-        let tint = if other { theme.muted_foreground } else { color(folder.color) };
-        let icon = if hovered {
-            chevron(folded, if folded { tint } else { theme.muted_foreground })
-        } else if folded {
-            chevron(true, tint)
-        } else if other {
-            Icon::new(IconName::Folder)
+        (agent, plus)
+    }
+
+    /// The worktrees of `folder` the clean-up would offer (D352), said
+    /// quietly on its head and cut before the name is; a click opens the
+    /// sheet.
+    fn stale_hint(
+        &self,
+        folder: &ListFolder,
+        group: usize,
+        listed: bool,
+        shell: &Shell,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme: &Theme = cx.theme();
+        let chrome = look::Chrome::of(theme);
+        let (host, hover) = (folder.host, chrome.hover());
+        let stale = shell.stale_paths(folder, listed).len();
+        folder.root.clone().filter(|_| stale > 0).map(|root| {
+            let selector = format!("project-stale-{group}");
+            control_with_id(SharedString::from(selector.clone()), Role::Button, t!("project-stale", count = stale))
+                .debug_selector(move || selector.clone())
+                .flex()
+                .items_center()
+                .gap(rems_from_px(2.))
+                .min_w_0()
+                .flex_shrink(4.)
+                .overflow_hidden()
+                .px(rems_from_px(3.))
+                .rounded(rems_from_px(look::HOVER_RADIUS))
+                .text_size(rems_from_px(look::TEXT_SMALL))
                 .text_color(theme.muted_foreground)
-                .size(rems_from_px(14.))
-                .flex_none()
+                .hover(move |s| s.bg(hover).text_color(chrome.secondary))
+                .child(Icon::default().path(BROOM).size(rems_from_px(11.)).flex_none())
+                .child(SharedString::from(stale.to_string()))
+                // No tooltip of its own: the head's card is showing there,
+                // and says it whole.
+                .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    crate::gui::worktrees::cleanup::open(host, root.clone(), listed, window, cx);
+                }))
                 .into_any_element()
-        } else {
-            mark(
-                &folder.icon,
-                folder.color,
-                &folder.name,
-                shell.image_of(&folder.icon),
-                &format!("project-mark-{group}"),
-            )
-        };
-        // What its agents are doing, folded or not (D390); a host away has
-        // nothing current to say.
-        let doing = if shell.connected_to(host) {
-            Activity::of(folder.rows.iter().filter_map(|row| shell.session(row.key)).map(AgentLook::of))
-        } else {
-            Activity::default()
-        };
-        let doing = activity(doing, &chrome, &format!("{selector}-activity"));
-        // Beside the glyphs the name gives way sooner, so the count at the
-        // end is not cut in a narrow list.
-        let floor = if doing.is_some() { look::name_floor_beside(&name) } else { look::name_floor(&name) };
-        let count = folder.rows.len();
-        let name_selector = format!("project-name-{group}");
-        let shown = agent.is_some() || plus.is_some();
-        // The end: the count where the buttons go, each over the same room
-        // (D350). The count stays laid out under them, unseen, so that a
-        // count wider than the buttons keeps its width too.
-        let end = div()
-            .relative()
-            .flex_none()
-            .h_full()
-            .min_w(look::action_slot(buttons))
-            .flex()
-            .items_center()
-            .justify_end()
-            // Nothing to count says nothing (D333).
-            .when(count > 0, |end| {
-                let selector = format!("project-count-{group}");
-                end.child(
-                    div()
-                        .debug_selector(move || selector.clone())
-                        .flex_none()
-                        .text_size(rems_from_px(look::TEXT_SMALL))
-                        .text_color(theme.muted_foreground)
-                        .when(shown, |count| count.invisible())
-                        .child(SharedString::from(count.to_string())),
-                )
-            })
-            .when(shown, |end| {
-                end.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .gap(rems_from_px(look::ACTION_GAP))
-                        .children(agent)
-                        .children(plus),
-                )
-            });
-        let listed = self.all_worktrees.contains(&fold);
-        let list = cx.entity().downgrade();
-        let hover_fold = fold.clone();
-        let menu_fold = fold.clone();
-        let head = control_with_id(SharedString::from(selector.clone()), Role::ListItem, name.clone())
-            .debug_selector(move || selector.clone())
-            .flex()
-            .items_center()
-            .gap_2()
-            .h(rems_from_px(28.))
-            .flex_none()
-            .pl_2()
-            .pr_1()
-            .mt_1()
-            .overflow_hidden()
-            .rounded(rems_from_px(look::LIST_RADIUS))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
-            .when_some(tooltip, |head, tooltip| {
-                head.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            })
-            .child(icon)
-            .child(
-                div()
-                    .debug_selector(move || name_selector.clone())
-                    .flex_shrink(1.)
-                    .min_w(floor)
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_size(rems_from_px(look::TEXT_LABEL))
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(theme.foreground)
-                    .child(name),
-            )
-            .children(doing)
-            // Another host's folders say whose they are, as its rows do
-            // (D211).
-            // With a single other host there is nothing to tell apart, and
-            // its name on every folder is noise (flof).
-            .children(shell.far_name(host).filter(|_| shell.remote_hosts() > 1).map(|far| {
-                div()
-                    .min_w_0()
-                    // The host goes before the name does.
-                    .flex_shrink(8.)
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_size(rems_from_px(11.))
-                    .text_color(theme.muted_foreground)
-                    .child(SharedString::from(far))
-            }))
-            .child(div().flex_1())
-            .child(end)
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                this.hover(Hovered::Head(hover_fold.clone()), *hovered, cx)
-            }))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_fold(fold.clone(), cx)))
-            .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
-            )
-            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, target, cx)));
-        if other {
-            return head.into_any_element();
-        }
-        let resumable = Rc::new(resumable);
-        head.context_menu(move |menu, window, cx| {
-            let menu = folder_menu(menu, &menu_folder, &resumable, here, window, cx);
-            // A repository's worktrees, a tool's own too (D332): only
-            // where the host listed any.
-            if menu_folder.root.is_none() {
-                return menu;
-            }
-            let (list, fold) = (list.clone(), menu_fold.clone());
-            menu.separator().item(PopupMenuItem::new(t!("project-show-all-worktrees")).checked(listed).on_click(
-                move |_, _, cx| {
-                    let fold = fold.clone();
-                    let _ = list.update(cx, |this, cx| this.toggle_all_worktrees(fold, cx));
-                },
-            ))
         })
-        .into_any_element()
     }
 
     /// The line over a worktree's rows (D290), or of a worktree nobody
@@ -456,11 +501,13 @@ impl SessionList {
     /// click on it — or on its agent button, shown on hover in a room kept
     /// for it (D350) — starts a new agent there (`agent.command`; a plain
     /// terminal when that is empty).
+    #[allow(clippy::too_many_arguments, reason = "one line, drawn from what the list already worked out")]
     pub(super) fn worktree_line(
         &self,
         folder: &ListFolder,
         line: &WorktreeLine,
         branch: Option<String>,
+        stale: bool,
         shell: &Shell,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -469,7 +516,6 @@ impl SessionList {
         let own = folder.root.clone().unwrap_or_default();
         let worktree = line.path.as_path();
         let name = branch.unwrap_or_else(|| worktree_name(worktree, &own));
-        let tooltip: SharedString = worktree.display().to_string().into();
         let selector = format!("worktree-{name}");
         let (host, here, path) = (folder.host, self.window, worktree.to_path_buf());
         let idle = line.sessions == 0;
@@ -506,9 +552,24 @@ impl SessionList {
         let name_selector = format!("worktree-name-{name}");
         // The agent's button over a room that is always there (D350): the
         // name is cut where it is cut without the pointer too.
-        let end = div().relative().flex_none().h_full().w(look::action_slot(1)).children(
+        let shown = agent.is_some();
+        // Old enough to clean up (D352): a broom where the agent's button
+        // goes, the same room.
+        let mark = stale.then(|| {
+            let selector = format!("worktree-stale-{name}");
+            div()
+                .debug_selector(move || selector.clone())
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(shown, |mark| mark.invisible())
+                .child(Icon::default().path(BROOM).size(rems_from_px(11.)))
+        });
+        let end = div().relative().flex_none().h_full().w(look::action_slot(1)).children(mark).children(
             agent.map(|agent| div().absolute().top_0().right_0().h_full().flex().items_center().child(agent)),
         );
+        let (card_root, card_path, card_name) = (own.clone(), path.clone(), name.clone());
         div()
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
@@ -527,7 +588,12 @@ impl SessionList {
             // (D350); the hand only where a click does something.
             .hover(move |s| s.bg(hover))
             .when(idle && connected, |line| line.cursor_pointer())
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            // What the host knows of it (D353), for whoever wonders whether
+            // it can go.
+            .tooltip(move |_, cx| {
+                let (root, path, name) = (card_root.clone(), card_path.clone(), card_name.clone());
+                cx.new(|cx| WorktreeCard::line(host, root, path, name, cx)).into()
+            })
             .child(Icon::default().path(BRANCH).size(rems_from_px(11.)).flex_none())
             .child(
                 div()
@@ -554,9 +620,12 @@ impl SessionList {
     }
 
     /// The worktrees nobody works in, folded into one line (D391): how many,
-    /// and on hover which; a click shows them under it, here, until another
-    /// click. A worktree sessions work in keeps a line of its own, and a lone
-    /// idle one is shown as it is: one line folded into one says less.
+    /// and on hover which, and how many of them are merged or old enough to
+    /// clean up as far as the host has said (D351, D352); a click shows them
+    /// under it, here, until another click. A worktree sessions work in
+    /// keeps a line of its own, and a lone idle one is shown as it is: one
+    /// line folded into one says less.
+    #[allow(clippy::too_many_arguments, reason = "one line, drawn from what the list already worked out")]
     pub(super) fn idle_worktrees(
         &self,
         folder: &ListFolder,
@@ -564,6 +633,8 @@ impl SessionList {
         fold: Fold,
         idle: &[WorktreeLine],
         open: bool,
+        all: bool,
+        shell: &Shell,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme: &Theme = cx.theme();
@@ -580,11 +651,17 @@ impl SessionList {
             .map(|line| line.branch.clone().unwrap_or_else(|| worktree_name(&line.path, &own)))
             .collect();
         let more = idle.len().saturating_sub(NAMED);
-        let about: SharedString = match more {
-            0 => t!("worktrees-idle-about", names = names.join(", ")),
-            more => t!("worktrees-idle-about-more", names = names.join(", "), more = more),
+        // What the host said of them (D351, D352).
+        let paths: HashSet<&Path> = idle.iter().map(|line| line.path.as_path()).collect();
+        let (mut merged, mut old) = (0, 0);
+        for judged in shell.judged(folder, all).into_iter().filter(|j| paths.contains(j.line.path.as_path())) {
+            match judged.verdict {
+                Verdict::Stale(Why::Merged) => merged += 1,
+                Verdict::Stale(Why::Idle { .. }) => old += 1,
+                _ => {}
+            }
         }
-        .into();
+        let about: SharedString = idle_about(&names, more, merged, old).into();
         let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
         control_with_id(SharedString::from(selector.clone()), Role::Button, label.clone())
             .debug_selector(move || selector.clone())
@@ -669,6 +746,55 @@ impl SessionList {
             })
             .collect()
     }
+}
+
+/// The end of a head (D350): the count where the buttons go, each over the
+/// same room of `buttons` buttons. The count stays laid out under them,
+/// unseen, so that a count wider than the buttons keeps its width too.
+fn head_end(
+    group: usize,
+    count: usize,
+    buttons: usize,
+    agent: Option<gpui_kit::Div>,
+    plus: Option<gpui_kit::Div>,
+    theme: &Theme,
+) -> gpui_kit::Div {
+    let shown = agent.is_some() || plus.is_some();
+    div()
+        .relative()
+        .flex_none()
+        .h_full()
+        .min_w(look::action_slot(buttons))
+        .flex()
+        .items_center()
+        .justify_end()
+        // Nothing to count says nothing (D333).
+        .when(count > 0, |end| {
+            let selector = format!("project-count-{group}");
+            end.child(
+                div()
+                    .debug_selector(move || selector.clone())
+                    .flex_none()
+                    .text_size(rems_from_px(look::TEXT_SMALL))
+                    .text_color(theme.muted_foreground)
+                    .when(shown, |count| count.invisible())
+                    .child(SharedString::from(count.to_string())),
+            )
+        })
+        .when(shown, |end| {
+            end.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(rems_from_px(look::ACTION_GAP))
+                    .children(agent)
+                    .children(plus),
+            )
+        })
 }
 
 /// A worktree line's menu (D317, D318): an agent in it, and — unless it is
@@ -774,6 +900,23 @@ fn folder_menu(
     }
 }
 
+/// What the line of idle worktrees says on hover (D391): which, by `names`
+/// and how many `more`, then a sentence for those `merged` and those `old`
+/// enough to clean up, each only when there are any.
+fn idle_about(names: &[String], more: usize, merged: usize, old: usize) -> String {
+    let mut about = match more {
+        0 => t!("worktrees-idle-about", names = names.join(", ")),
+        more => t!("worktrees-idle-about-more", names = names.join(", "), more = more),
+    };
+    if merged > 0 {
+        about = format!("{about} {}", t!("worktrees-idle-merged", count = merged));
+    }
+    if old > 0 {
+        about = format!("{about} {}", t!("worktrees-idle-old", count = old));
+    }
+    about
+}
+
 /// A conversation's title as a menu item holds it: its first line, cut
 /// short. A title is often the whole first prompt.
 fn menu_title(title: &str) -> String {
@@ -788,6 +931,17 @@ fn menu_title(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D391: the idle line says which, then what the host knows of them.
+    #[test]
+    fn the_idle_line_says_which_and_what_is_known() {
+        let names: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        assert_eq!(idle_about(&names[..2], 0, 0, 0), t!("worktrees-idle-about", names = "a, b"));
+        let all = idle_about(&names, 3, 2, 1);
+        assert!(all.starts_with(&t!("worktrees-idle-about-more", names = "a, b, c, d", more = 3)), "{all}");
+        assert!(all.contains(&t!("worktrees-idle-merged", count = 2)), "{all}");
+        assert!(all.ends_with(&t!("worktrees-idle-old", count = 1)), "{all}");
+    }
 
     #[test]
     fn a_long_title_is_cut_for_the_menu() {

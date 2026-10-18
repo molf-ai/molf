@@ -2,14 +2,16 @@
 //! Daemon pages are about, that daemon's `daemon.json`, its restart.
 
 use gpui_kit::{AnyWindowHandle, Context, Entity};
+use molf_core::attention::Ask;
 use molf_proto::{Call, CallResult, DaemonProblem, DaemonSettingsState, SettingEdit};
-use molf_settings::{DaemonSettings, gui::Sound};
+use molf_settings::{DaemonSettings, Edit, Source, gui::Sound};
 
 use crate::{
     gui::{
         notify,
         settings::SettingsView,
         shell::Shell,
+        sound,
         table::{HostId, Key, LOCAL, key},
     },
     t,
@@ -117,14 +119,18 @@ impl Shell {
         });
     }
 
-    /// "Send test notification": one note now, the way an agent's would
-    /// come, with the sound the settings say.
+    /// "Send test notification": one note now, the way an agent's finished
+    /// turn would come, with its sound — at once, whatever played a moment
+    /// ago.
     pub fn test_notification(&mut self, cx: &mut Context<Self>) {
+        let agent = &self.settings().agent;
+        let (sound, volume) = (agent.sounds.done.clone(), agent.volume.get());
+        let sounds = self.sounds.play(&sound, volume);
         let note = notify::Note {
             title: t!("notify-test-title"),
             status: t!("notify-test-body"),
             folder: self.home_of(LOCAL).map(|_| "~".to_string()).unwrap_or_default(),
-            quiet: self.settings().agent.sound == Sound::None,
+            quiet: !sounds,
         };
         if let Some(desktop) = &self.desktop {
             desktop.show(TEST_NOTE, note, cx);
@@ -138,6 +144,68 @@ impl Shell {
                 .in_app_and_system();
             window.push_notification(note, cx);
         });
+    }
+
+    /// The system's sounds by name, read now (D380).
+    pub fn sound_names(&self) -> Vec<String> {
+        self.sounds.names()
+    }
+
+    /// The ▶ beside a sound: `ask`'s sound as chosen, at the volume chosen.
+    pub fn preview_sound(&mut self, ask: Ask) {
+        let agent = &self.settings().agent;
+        let (sound, volume) = (sound::chosen(&agent.sounds, ask).clone(), agent.volume.get());
+        self.sounds.play(&sound, volume);
+    }
+
+    /// `ask`'s sound into `settings.json`; `None` takes the key out, and
+    /// the default plays again. The one sound of before (D381) leaves the
+    /// file with this write, and the other note keeps what it read as.
+    pub fn set_sound(&mut self, ask: Ask, sound: Option<Sound>, cx: &mut Context<Self>) {
+        let (key, other, other_key) = match ask {
+            Ask::Done => ("done", Ask::Waiting, "waiting"),
+            Ask::Waiting => ("waiting", Ask::Done, "done"),
+        };
+        let mut edits = vec![Edit::remove(&["agent", "sound"])];
+        edits.push(match sound {
+            Some(sound) => Edit::set(&["agent", "sounds", key], sound),
+            None => Edit::remove(&["agent", "sounds", key]),
+        });
+        let snapshot = self.config.settings.snapshot();
+        if snapshot.source_of(&format!("agent.sounds.{other_key}")) == Source::User {
+            let kept = sound::chosen(&self.settings().agent.sounds, other).clone();
+            edits.push(Edit::set(&["agent", "sounds", other_key], kept));
+        }
+        self.edit_settings(edits, cx);
+    }
+
+    /// The slider let go: the volume, in hundredths, into `settings.json`
+    /// — as an `f64`, which is written `0.2`, where the `f32` would be
+    /// written `0.20000000298023224`.
+    pub fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
+        let volume = (f64::from(volume.clamp(0.0, 1.0)) * 100.0).round() / 100.0;
+        self.edit_settings(vec![Edit::set(&["agent", "volume"], volume)], cx);
+    }
+
+    /// "Choose file…": the system's open panel, and the file it gives back
+    /// as `ask`'s sound. A file that is no audio file — GPUI's panel off a
+    /// Mac shows every file — is said, not written.
+    pub fn choose_sound(&mut self, ask: Ask, cx: &mut Context<Self>) {
+        let picked = sound::choose_file(t!("settings-sound-choose-message"), cx);
+        cx.spawn(async move |this, cx| {
+            let Some(path) = picked.await else { return };
+            let _ = this.update(cx, |shell, cx| {
+                let text = path.display().to_string();
+                match Sound::try_from(text) {
+                    Ok(sound @ Sound::File(_)) => shell.set_sound(ask, Some(sound), cx),
+                    _ => {
+                        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                        shell.notice(t!("settings-sound-not-audio", file = name), cx);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// "Restart the daemon": it stops with every session, and this window

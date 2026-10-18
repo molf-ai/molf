@@ -2,10 +2,14 @@
 //! agent where the work is (`workspace::NewAgent`), a new worktree for a
 //! task with its agent in it (`workspace::NewWorktree`, `sheet`), and a
 //! worktree removed without losing what the person did not agree to lose,
-//! with an undo (`remove`). The git and the files are the host's
+//! with an undo (`remove`); what the host knows of a worktree under the
+//! pointer (`card`, D353) and the old ones cleaned up together (`cleanup`,
+//! D354). The git and the files are the host's
 //! daemon's (`CreateWorktree`, `RemoveWorktree`); here is what is typed
 //! into the terminals, and when.
 
+pub(crate) mod card;
+pub(crate) mod cleanup;
 pub(crate) mod remove;
 pub(crate) mod sheet;
 

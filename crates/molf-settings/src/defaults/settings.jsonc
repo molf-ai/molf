@@ -54,7 +54,12 @@
     // How many past Claude Code conversations each project offers to resume
     // under its sessions while no agent works in it (its menu has them all);
     // 0 shows none.
-    "conversations": 3
+    "conversations": 3,
+    // After how many days of nothing committed or touched a worktree whose
+    // branch is not merged counts as old: offered by "Clean up worktrees…"
+    // and counted on its project's head. 0 offers merged ones only and
+    // counts none.
+    "stale_days": 14
   },
   "ports": {
     // Forward a port of another host here as soon as a session there listens
@@ -65,8 +70,19 @@
     // When to notify: an agent is "waiting" for an answer, has "done" its
     // turn (which includes waiting), or "never".
     "notify": "done",
-    // "system" plays the desktop's notification sound, "none" none.
-    "sound": "system",
+    // What plays with a notification: for an agent that has "done" its turn,
+    // and for one "waiting" for an answer. "none"; "system", the desktop's
+    // own notification sound; a sound of the system by its name — on a Mac
+    // the files in /System/Library/Sounds and ~/Library/Sounds: "Basso",
+    // "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse", "Ping",
+    // "Pop", "Purr", "Sosumi", "Submarine", "Tink"; on Linux the freedesktop
+    // sound theme: "complete", "message"; or the path of an audio file:
+    // "~/Sounds/done.wav" (.aiff, .wav, .mp3, .m4a, .caf and more). A sound
+    // that is not there plays as "system".
+    "sounds": { "done": "Glass", "waiting": "Ping" },
+    // How loud the named sounds and files play: 0 is silent, 1 is as loud as
+    // the system's output is set.
+    "volume": 0.6,
     // What a new agent runs, typed into a new terminal on its host: the new
     // agent key, a new worktree, a conversation resumed (with --resume <id>
     // added). Flags go here too: "claude --dangerously-skip-permissions".

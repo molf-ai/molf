@@ -559,9 +559,15 @@ text)`: строка текста целиком, Enter нажимает дем�
   аккаунту или по предложению — вопрос «Switch to X?» («Moves every Claude
   Code session on <host> to <account>; busy ones after their turn»), и
   только «Switch» шлёт `SetAccount`. Открытый лист просит `RefreshUsage`.
-  Ядро: `accounts(host)` — снимок с правилами окна (`molf_core::accounts`),
-  `set_account`, `refresh_usage`, `Listener::accounts_changed`, отказ —
-  `Notice::AccountRefused`.
+  Аккаунты Codex (D374): есть у хоста оба — сверху листа сегмент «Claude
+  Code / Codex», выбранный помнится; у Codex свой заголовок «Codex on
+  <хост>», план серым рядом с именем, подсказка и вопрос — новые запуски,
+  работающие сессии остаются (D371); хост только с Codex — пилюля Codex.
+  Ядро: `accounts(host, provider)` — снимок с правилами окна
+  (`molf_core::accounts`), с `provider` и `moves_sessions`;
+  `set_account(host, provider, dir)`, `refresh_usage`,
+  `Listener::accounts_changed`, отказ — `Notice::AccountRefused`. На
+  Android аккаунтов нет.
 - Не перенесено с ветки: загрузка картинок, прогресс OSC 9;4, `resume`,
   ссылки по долгому нажатию, тесты Swift (D320).
 
@@ -614,6 +620,13 @@ personal@example.com (38% used)», лист с 5 часами, неделей и
 (`a_paired_phone_sees_the_hosts_accounts_and_chooses_one`); вопрос
 «Switch to…?» в симуляторе не нажимался — сценарию нечем. Ни настоящего
 сервиса расхода, ни телефона владельца.
+
+Аккаунты Codex (2026-10-19, агентом, D374): ядро — тестом против демона в
+процессе (`the_phone_sees_the_hosts_codex_accounts_and_switches_them`:
+два дома Codex, вход ключом, выбор, копия для шима, Claude Code не
+тронут); приложение с сегментом собрано Xcode под симулятор iPhone 17,
+ворота строк зелёные. Сегмент и лист Codex глазами в симуляторе не
+смотрелись — проверка владельца вместе с настоящим расходом.
 
 ## Стек
 

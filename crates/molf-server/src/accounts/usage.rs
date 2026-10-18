@@ -34,11 +34,18 @@ pub fn chosen() -> String {
 }
 
 /// Where the usage is asked: `URL`, or what `MOLF_USAGE_URL` names when
-/// it is plain HTTP to this machine. Anywhere else, the variable is
-/// ignored: whoever can set the daemon's environment can read the tokens
-/// anyway, but a stray variable must not be what sends one off the host.
+/// it is plain HTTP to this machine.
 pub fn url(variable: Option<&str>) -> String {
-    let Some(asked) = variable.filter(|v| !v.is_empty()) else { return URL.to_string() };
+    local_url(URL_VARIABLE, URL, variable)
+}
+
+/// `default`, or `value` — what the variable `name` says — when it is plain
+/// HTTP to this machine. Anywhere else, the variable is ignored: whoever can
+/// set the daemon's environment can read the tokens anyway, but a stray
+/// variable must not be what sends one off the host. Codex's stand-in
+/// (`MOLF_CODEX_USAGE_URL`, D370) is held to the same.
+pub fn local_url(name: &str, default: &str, value: Option<&str>) -> String {
+    let Some(asked) = value.filter(|v| !v.is_empty()) else { return default.to_string() };
     let host = asked
         .strip_prefix("http://")
         .map(|rest| rest.split(['/', '?', '#']).next().unwrap_or_default())
@@ -50,12 +57,12 @@ pub fn url(variable: Option<&str>) -> String {
         });
     match host {
         Some("127.0.0.1" | "localhost" | "::1") => {
-            tracing::info!(url = asked, "usage asked of a stand-in service");
+            tracing::info!(url = asked, variable = name, "usage asked of a stand-in service");
             asked.to_string()
         }
         _ => {
-            tracing::warn!(url = asked, "{URL_VARIABLE} is not plain HTTP to this machine: ignored");
-            URL.to_string()
+            tracing::warn!(url = asked, "{name} is not plain HTTP to this machine: ignored");
+            default.to_string()
         }
     }
 }
@@ -64,31 +71,39 @@ pub fn url(variable: Option<&str>) -> String {
 /// answers in a second or two; past this something is wrong.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Asks `url` with `token`, blocking: for the poller's own thread. The
-/// token goes into the header and nowhere else — an error says what the
-/// transport said, which never quotes a request header.
-pub fn fetch(url: &str, token: &str, now: u64) -> Result<UsageReport, UsageProblem> {
-    let agent = ureq::Agent::config_builder()
+/// The client both usage requests are made with.
+pub(super) fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
         // A refusal is an answer with a status, not an error to lose it in.
         .http_status_as_error(false)
         .timeout_global(Some(TIMEOUT))
         .build()
-        .new_agent();
-    let mut reply = agent
+        .new_agent()
+}
+
+/// What came back: the body of a 2xx, else the status as a refusal. An
+/// error says what the transport said, which never quotes a request
+/// header — the token's place.
+pub(super) fn answer(reply: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<String, UsageProblem> {
+    let mut reply = reply.map_err(|error| UsageProblem::Unreachable { detail: error.to_string() })?;
+    let status = reply.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(UsageProblem::Refused { status });
+    }
+    reply.body_mut().read_to_string().map_err(|error| UsageProblem::Unreachable { detail: error.to_string() })
+}
+
+/// Asks `url` with `token`, blocking: for the poller's own thread. The
+/// token goes into the header and nowhere else.
+pub fn fetch(url: &str, token: &str, now: u64) -> Result<UsageReport, UsageProblem> {
+    let reply = agent()
         .get(url)
         .header("Authorization", &format!("Bearer {token}"))
         .header("anthropic-beta", "oauth-2025-04-20")
         .header("User-Agent", "claude-code/2.1.0")
         .header("Accept", "application/json")
-        .call()
-        .map_err(|error| UsageProblem::Unreachable { detail: error.to_string() })?;
-    let status = reply.status().as_u16();
-    if !(200..300).contains(&status) {
-        return Err(UsageProblem::Refused { status });
-    }
-    let body =
-        reply.body_mut().read_to_string().map_err(|error| UsageProblem::Unreachable { detail: error.to_string() })?;
-    parse(&body, now)
+        .call();
+    parse(&answer(reply)?, now)
 }
 
 /// The answer's body; `now` is when it came.
@@ -131,7 +146,7 @@ fn window(value: &Value) -> Option<Limit> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{
         io::{BufRead, BufReader, Write},
         net::TcpListener,
@@ -175,7 +190,7 @@ mod tests {
     }
 
     /// One answer from a listener on this machine, and the request it got.
-    fn serve_once(status: &str, body: &'static str) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    pub(crate) fn serve_once(status: &str, body: &'static str) -> (String, std::thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/api/oauth/usage", listener.local_addr().unwrap());
         let status = status.to_string();

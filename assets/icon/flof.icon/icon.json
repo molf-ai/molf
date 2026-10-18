@@ -1,0 +1,67 @@
+{
+  "color-space-for-untagged-svg-colors" : "display-p3",
+  "fill" : {
+    "linear-gradient" : [
+      "srgb:0.16471,0.18431,0.29020,1.00000",
+      "srgb:0.08627,0.08627,0.11765,1.00000"
+    ]
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "blend-mode" : "normal",
+          "fill" : {
+            "solid" : "srgb:0.75294,0.79216,0.96078,1.00000"
+          },
+          "glass" : true,
+          "hidden" : false,
+          "image-name" : "cursor.png",
+          "name" : "cursor"
+        }
+      ],
+      "lighting" : "individual",
+      "name" : "Cursor",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.35
+      }
+    },
+    {
+      "layers" : [
+        {
+          "blend-mode" : "normal",
+          "fill" : {
+            "linear-gradient" : [
+              "srgb:0.49020,0.81176,1.00000,1.00000",
+              "srgb:0.73333,0.60392,0.96863,1.00000"
+            ]
+          },
+          "glass" : true,
+          "hidden" : false,
+          "image-name" : "f.png",
+          "name" : "f"
+        }
+      ],
+      "lighting" : "individual",
+      "name" : "Letter",
+      "shadow" : {
+        "kind" : "layer-color",
+        "opacity" : 0.5
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.25
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}

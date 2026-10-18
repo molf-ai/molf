@@ -102,6 +102,8 @@ impl WindowView {
                 None => tab.children(glyph),
             })
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
+            // Lines changed in its repository, while a Changes panel is open (D300).
+            .children(key.and_then(|k| crate::gui::changes::badge(k, cx)))
             // With more than one host in the window each tab says whose it
             // is, after its name: two sessions of one name on two machines
             // are told apart (D211). Quietly: muted text, nothing round it.

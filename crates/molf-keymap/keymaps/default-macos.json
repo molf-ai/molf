@@ -48,6 +48,8 @@
         // ⌘P finds a session, as it finds a file elsewhere.
         "cmd-p": "workspace::SwitchSession",
         "cmd-b": "workspace::FocusSidebar",
+        // The Changes panel (D300): G for git, as in VS Code's source control.
+        "cmd-shift-g": "workspace::ToggleChanges",
         // A field under the terminal for a whole message (D291).
         "cmd-l": "terminal::ToggleCompose",
         // The agent as a chat, or its terminal back (D292).

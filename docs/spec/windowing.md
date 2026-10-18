@@ -172,6 +172,7 @@ macOS тогда на ней.
 | `workspace::MoveTabToPane { dir }` | `ctrl-shift-alt-<стрелка>` | `cmd-alt-shift-<стрелка>` |
 | `workspace::MoveTabToWindow { window }` | палитра | палитра |
 | `workspace::ToggleSidebar` / `FocusSidebar` | — / `ctrl-shift-b` | — / `cmd-b` |
+| `workspace::ToggleChanges` — панель изменений ([changes.md](changes.md), D304) | `ctrl-shift-g` | `cmd-shift-g` |
 | `workspace::CancelDrag` | `escape` во время жеста | то же |
 | `workspace::Quit` / `QuitAndStopSessions` | `ctrl-shift-q` / палитра | `cmd-q` / палитра |
 

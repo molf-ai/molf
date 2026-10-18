@@ -778,7 +778,9 @@ impl TerminalView {
                             this.show_chat(true, window, cx);
                             this.come_forward(cx);
                         })),
-                ),
+                )
+                // The Changes panel beside it (D300).
+                .child(crate::gui::changes::mode_button(key(self.host, self.session), cx)),
         )
     }
 

@@ -21,6 +21,7 @@ mod conversations;
 mod convert;
 mod cwd;
 mod entry;
+mod git;
 mod hub;
 mod keep;
 mod launch;

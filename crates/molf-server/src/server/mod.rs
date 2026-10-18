@@ -26,6 +26,7 @@ use crate::{entry::Entry, hub::Hub, net::Peer, registry::Outbox, tracker::Screen
 
 mod calls;
 mod gate;
+mod git;
 mod input;
 mod screen;
 mod socket;
@@ -99,6 +100,9 @@ struct Connection {
     /// This client's theme (T11), once it has said: what a program in a
     /// session it types into is told its colours are.
     theme: Option<Theme>,
+    /// The repositories this client watches (`GitWatch`, D300): their
+    /// thread ends with the connection.
+    git_watch: crate::git::watch::Watch,
 }
 
 /// How a connection ended, and as whom: a guest that paired ends as a
@@ -155,6 +159,7 @@ fn serve_opened<S: Transport>(
         peer,
         guest_deadline: matches!(peer, Some(Peer::Guest(_))).then(|| Instant::now() + hub.timing.guest_wait),
         theme: None,
+        git_watch: Default::default(),
     };
     let ended = handshake(stream).and_then(|framed| {
         shaken();

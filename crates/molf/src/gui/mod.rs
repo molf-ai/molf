@@ -3,6 +3,7 @@
 
 mod accounts;
 pub(crate) mod assets;
+mod changes;
 mod chat;
 mod control;
 mod fonts;

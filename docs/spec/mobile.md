@@ -430,7 +430,7 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 **Что можно удалённому клиенту** — белый список: `ListSessions`,
 `Subscribe`, `Spawn`, `Attach`/`Detach`/`Resize`,
 `Input`, `Scroll`, `ReadSelection`, `Kill`, `Rename`, `SetPinned`,
-`MarkSeen`, `SetTheme`, `Transcribe`, `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
+`MarkSeen`, `Submit` (D291), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
 `Pair` от окна — `refused` `pairing_closed`. `Pair` от спаренного телефона
 при открытом окне — обычное спаривание (D130): телефон забыл хост, а
 хост его помнит, и код — достаточное доказательство; секрет тратится,
@@ -482,6 +482,21 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 **MB11. Демон живёт без окна при `net.enabled`**: автовыход по
 `idle_exit_seconds` (DM3) не срабатывает. Своего юнита systemd нет; после
 перезагрузки машины демон снова поднимает первое окно.
+
+**MB15. Чат агента — в ядре, интерфейса пока нет** (D291–D293). Ядро
+готово для Android и SwiftUI: `chat_attach`/`chat_detach`, `chat()` — снимок
+(`ChatSnapshot`: строки разговора, где результат инструмента уже на строке
+инструмента; свои ожидающие сообщения; вопрос о разрешении; модель и
+режим), `chat_send` — сообщение целиком (`Submit`), видно в снимке сразу
+и уходит из ожидающих, когда разговор его принёс, `chat_forget`,
+`chat_interrupt` (Esc), `chat_answer`; `Listener::chat_changed`. Чат
+переподключается сам после новой связи и возврата из фона, отпускается
+при уходе в фон, как показы (MB7). Копия чата и правила ожидающих —
+`molf_core::chat`, те же, что у окна. Отдельно — `submit(host, session,
+text)`: строка текста целиком, Enter нажимает демон; приложение Android
+пока шлёт `Paste` и Enter (MB6), перевести его на `submit` — один вызов в
+`CoreBridge`. Kotlin: в `CoreBridge` и тестах — пустые реализации новых
+методов; сборка Android не проверялась.
 
 ## Стек
 

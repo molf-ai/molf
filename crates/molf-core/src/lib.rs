@@ -24,6 +24,7 @@
 //!   dropped in a strip;
 //! - [`hosts`] — the window's other hosts against `hosts` in
 //!   its settings, and its own changes to that list;
+//! - [`chat`] — a client's copy of one chat and the messages it sent (D292);
 //! - [`provider`] — not an automaton: which host carries out a service
 //!   that may run anywhere (voice), and whether there is a choice to show;
 //! - [`projects`] — not an automaton: which project's folder holds a
@@ -33,6 +34,7 @@
 //! events, and a try's number makes news of an older one stale by type.
 
 pub mod attention;
+pub mod chat;
 pub mod hosts;
 pub mod layout;
 pub mod link;

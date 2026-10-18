@@ -270,6 +270,14 @@ fn a_claude_code_turn_arrives_as_signals_in_order() {
         Signal::Working,
         Signal::Working,
         Signal::Waiting { what: "Bash".into() },
+        // What the chat shows of the question (D293).
+        Signal::Asked {
+            tool: "Bash".into(),
+            input: serde_json::json!({
+                "command": "touch molf-probe.txt",
+                "description": "Create an empty file named molf-probe.txt",
+            }),
+        },
         Signal::Done,
         Signal::Ended,
     ];

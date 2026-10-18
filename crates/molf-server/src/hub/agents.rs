@@ -27,6 +27,8 @@ impl Hub {
     pub fn typed_into(&self, entry: &Entry) {
         if entry.meta.lock().unwrap().agent.typed() {
             self.changed(entry);
+            // Answered in the terminal: the chat's question is over too.
+            self.chat_follow_agent(entry, None);
         }
     }
 
@@ -34,6 +36,7 @@ impl Hub {
     pub fn agent_event(self: &Arc<Self>, event: molf_agents::HookEvent) {
         let Ok(entry) = self.find(SessionId(event.session)) else { return };
         let config = self.config();
+        let mut asked = None;
         let changed = {
             let mut meta = entry.meta.lock().unwrap();
             // A hook of the process that was here before a restart must not
@@ -42,6 +45,14 @@ impl Hub {
                 return;
             }
             let changed = meta.agent.apply(&event, config.agents.names_from_prompt);
+            // A question of the run listened to, and only while it waits:
+            // a late one of a run that is over asks nothing (D293).
+            if let molf_agents::Signal::Asked { tool, input } = &event.signal
+                && meta.agent.run() == Some(event.run.as_str())
+                && meta.agent.info().is_some_and(|agent| agent.state == molf_proto::AgentState::Waiting)
+            {
+                asked = Some(Self::chat_ask(tool, input));
+            }
             let mut renamed = changed.name.is_some() && changed.name != meta.agent_name;
             if renamed {
                 meta.agent_name = changed.name.clone();
@@ -77,6 +88,7 @@ impl Hub {
         // A session waiting for its turn to end to move to the chosen
         // account moves now that it has (D295).
         self.revisit_move(&entry, false);
+        self.chat_follow_agent(&entry, asked);
     }
 
     /// Notices an agent that dies without saying so: its process's end is

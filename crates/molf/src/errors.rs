@@ -67,6 +67,7 @@ pub fn describe_on(error: &CallError, host: Option<&str>) -> String {
             Some(RefusedReason::NoSuchDevice) => t!("error-refused-no-such-device"),
             Some(RefusedReason::NoAddress) => t!("error-refused-no-address"),
             Some(RefusedReason::Ended) => t!("error-refused-ended"),
+            Some(RefusedReason::AgentAsking) => t!("error-refused-agent-asking"),
             _ => t!("error-refused"),
         },
         // Whether it happened is not known. Said as such: not as a success,

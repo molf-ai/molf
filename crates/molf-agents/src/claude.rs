@@ -104,7 +104,11 @@ pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
         // user (`AskUserQuestion`) and plan approval go through the same
         // path — their permission check answers "ask" — so this one event
         // covers "waits for a human" in all its forms.
-        "PermissionRequest" => vec![Signal::Waiting { what: text(payload, "tool_name").to_string() }],
+        "PermissionRequest" => {
+            let tool = text(payload, "tool_name").to_string();
+            let input = payload.get("tool_input").cloned().unwrap_or(Value::Null);
+            vec![Signal::Waiting { what: tool.clone() }, Signal::Asked { tool, input }]
+        }
         "Elicitation" => vec![Signal::Waiting { what: "elicitation".into() }],
         "Notification" => match text(payload, "notification_type") {
             // The same dialog as `PermissionRequest`, announced a few
@@ -306,6 +310,39 @@ mod tests {
             assert_eq!(translate("Notification", &json!({ "notification_type": kind })), vec![], "{kind}");
         }
         assert_eq!(translate("SessionStart", &json!({ "source": "compact" })), vec![]);
+    }
+
+    /// D292: the transcript is where the hook says, in any configuration
+    /// directory; a compaction keeps the file and starts nothing.
+    #[test]
+    fn a_session_start_says_where_the_conversation_is() {
+        let payload = json!({
+            "session_id": "5c1f",
+            "transcript_path": "/home/u/.claude-secondary/projects/-srv-app/5c1f.jsonl",
+            "source": "startup",
+        });
+        let conversation = Signal::Conversation {
+            id: "5c1f".into(),
+            transcript: PathBuf::from("/home/u/.claude-secondary/projects/-srv-app/5c1f.jsonl"),
+        };
+        assert_eq!(translate("SessionStart", &payload), vec![Signal::Started, conversation.clone()]);
+        let mut compact = payload.clone();
+        compact["source"] = json!("compact");
+        assert_eq!(translate("SessionStart", &compact), vec![]);
+        assert_eq!(translate("SessionStart", &json!({ "source": "startup" })), vec![Signal::Started]);
+    }
+
+    /// D293: the question comes with what it is about.
+    #[test]
+    fn a_permission_request_says_what_is_asked() {
+        let payload = json!({ "tool_name": "Bash", "tool_input": { "command": "rm -rf target" } });
+        assert_eq!(
+            translate("PermissionRequest", &payload),
+            vec![
+                Signal::Waiting { what: "Bash".into() },
+                Signal::Asked { tool: "Bash".into(), input: json!({ "command": "rm -rf target" }) }
+            ]
+        );
         assert_eq!(translate("SessionEnd", &json!({ "reason": "clear" })), vec![]);
     }
 

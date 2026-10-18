@@ -17,7 +17,7 @@ use std::{
 };
 
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
+    ActiveTheme as _, IconName, Selectable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::DialogButtonProps,
     h_flex,
@@ -54,6 +54,10 @@ use find::{Matches, Search};
 
 use crate::{
     gui::{
+        chat::{
+            compose::{Compose, ComposeEvent},
+            view::{ChatEvent, ChatView},
+        },
         control::control,
         host::{
             driver::ClientSlot,
@@ -144,13 +148,28 @@ pub struct TerminalView {
     /// until committed (T2).
     marked: Option<String>,
     connected: bool,
+    /// The field under the terminal for a whole message (D291), made the
+    /// first time it is asked for and kept with what was written in it.
+    compose: Option<(gpui_kit::Entity<Compose>, Subscription)>,
+    compose_open: bool,
+    /// The agent's conversation as a chat (D292), made the first time it is
+    /// shown, and whether it is shown in place of the screen.
+    chat: Option<(gpui_kit::Entity<ChatView>, Subscription)>,
+    chat_shown: bool,
 }
 
 impl gpui_kit::EventEmitter<TerminalEvent> for TerminalView {}
 
+/// The keyboard goes where the person writes: into the message field while
+/// it is open — the window gives it to whatever this answers when the tab
+/// comes to the front — and into the terminal otherwise.
 impl Focusable for TerminalView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match (&self.chat, &self.compose) {
+            (Some((chat, _)), _) if self.chat_shown => chat.read(cx).field_focus(cx),
+            (_, Some((compose, _))) if self.compose_open => compose.focus_handle(cx),
+            _ => self.focus.clone(),
+        }
     }
 }
 
@@ -211,6 +230,10 @@ impl TerminalView {
             focus_events: None,
             marked: None,
             connected: true,
+            compose: None,
+            compose_open: false,
+            chat: None,
+            chat_shown: false,
         }
     }
 
@@ -233,6 +256,10 @@ impl TerminalView {
     pub fn set_info(&mut self, info: SessionInfo, cx: &mut Context<Self>) {
         let restarted = info.incarnation != self.info.incarnation;
         self.info = info;
+        if let Some((chat, _)) = &self.chat {
+            let working = self.info.agent.as_ref().is_some_and(|agent| agent.state == molf_proto::AgentState::Working);
+            chat.update(cx, |chat, cx| chat.set_working(working, cx));
+        }
         if restarted {
             // Another process: what was selected and searched belonged to the
             // old one's rows.
@@ -319,10 +346,36 @@ impl TerminalView {
         self.connected = connected;
         self.attached = false;
         self.attaching = false;
-        if connected {
+        // The screen is not drawn while the chat shows: it attaches when it
+        // is drawn again.
+        if connected && !self.chat_shown {
             self.attach(cx);
         }
+        if let Some((chat, _)) = &self.chat {
+            chat.update(cx, |chat, cx| chat.connection_changed(connected, cx));
+        }
         cx.notify();
+    }
+
+    /// One `Update::Chat`, for the chat of this session if it has one.
+    pub fn apply_chat(
+        &mut self,
+        reset: bool,
+        first: u64,
+        items: Vec<molf_proto::ChatItem>,
+        live: molf_proto::ChatLive,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((chat, _)) = &self.chat {
+            chat.update(cx, |chat, cx| chat.apply(reset, first, items, live, cx));
+        }
+    }
+
+    /// The agent can be shown as a chat: Claude Code, heard through its
+    /// hooks, says where its transcript is (D292). Whether it did is the
+    /// daemon's to know; a run that did not shows an empty chat.
+    fn chat_possible(&self) -> bool {
+        self.info.agent.as_ref().is_some_and(|agent| agent.name == "claude")
     }
 
     /// A session nobody prints into sends nothing at all, so the screen that
@@ -404,8 +457,18 @@ impl TerminalView {
     }
 
     /// Stop taking screens: the tab is hidden (DM8). Its first frame after
-    /// being shown again attaches anew.
-    pub fn detach(&mut self, cx: &App) {
+    /// being shown again attaches anew. The chat lets go too, and is
+    /// attached again as the tab is shown.
+    pub fn detach(&mut self, cx: &mut Context<Self>) {
+        if self.chat_shown
+            && let Some((chat, _)) = &self.chat
+        {
+            chat.update(cx, |chat, cx| chat.detach(cx));
+        }
+        self.detach_screen(cx);
+    }
+
+    fn detach_screen(&mut self, cx: &App) {
         if !self.attached {
             return;
         }
@@ -583,6 +646,170 @@ impl TerminalView {
         });
     }
 
+    /// `terminal::ToggleCompose` (D291): the field under the terminal, and
+    /// the keyboard with it; pressed again, both go back.
+    fn on_toggle_compose(&mut self, _: &ToggleCompose, window: &mut Window, cx: &mut Context<Self>) {
+        let compose = match &self.compose {
+            Some((compose, _)) => compose.clone(),
+            None => {
+                let compose = cx.new(|cx| Compose::new(t!("compose-placeholder").into(), window, cx).closable(true));
+                let subscription = cx.subscribe_in(&compose, window, Self::on_compose);
+                self.compose = Some((compose.clone(), subscription));
+                compose
+            }
+        };
+        self.show_compose(!self.compose_open, &compose, window, cx);
+    }
+
+    /// `terminal::ToggleChat` (D292): the agent's conversation in place of
+    /// the screen, and the keyboard in its field; pressed again, the screen.
+    fn on_toggle_chat(&mut self, _: &ToggleChat, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_chat(!self.chat_shown, window, cx);
+    }
+
+    fn show_chat(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if shown == self.chat_shown || (shown && !self.chat_possible()) {
+            return;
+        }
+        if shown {
+            let chat = match &self.chat {
+                Some((chat, _)) => chat.clone(),
+                None => {
+                    let (host, session, client) = (self.host, self.session, self.client.clone());
+                    let chat = cx.new(|cx| ChatView::new(host, session, client, window, cx));
+                    let working =
+                        self.info.agent.as_ref().is_some_and(|agent| agent.state == molf_proto::AgentState::Working);
+                    chat.update(cx, |chat, cx| chat.set_working(working, cx));
+                    let subscription =
+                        cx.subscribe_in(&chat, window, |this, _, event: &ChatEvent, window, cx| match event {
+                            ChatEvent::ShowTerminal => this.show_chat(false, window, cx),
+                        });
+                    self.chat = Some((chat.clone(), subscription));
+                    chat
+                }
+            };
+            chat.update(cx, |chat, cx| chat.attach(cx));
+            self.chat_shown = true;
+            // Screens nobody sees are not worth a link's time.
+            self.detach_screen(cx);
+            let field = chat.read(cx).field_focus(cx);
+            window.focus(&field, cx);
+        } else {
+            if let Some((chat, _)) = &self.chat {
+                chat.update(cx, |chat, cx| chat.detach(cx));
+            }
+            self.chat_shown = false;
+            let handle = Focusable::focus_handle(self, cx);
+            window.focus(&handle, cx);
+        }
+        cx.notify();
+    }
+
+    /// Terminal | Chat while the agent can be shown as a chat: over the
+    /// screen's top right corner, or — `floating` off — in the chat's own
+    /// header, where it covers no message.
+    fn mode_switch(&self, floating: bool, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if !(self.chat_possible() || self.chat_shown) {
+            return None;
+        }
+        let theme = cx.theme();
+        let chat = self.chat_shown;
+        Some(
+            div()
+                .debug_selector(|| "mode-switch".to_string())
+                .when(floating, |el| el.absolute().top(rems_from_px(6.)).right(rems_from_px(14.)))
+                .flex()
+                .gap(rems_from_px(2.))
+                .p(rems_from_px(2.))
+                .rounded(rems_from_px(8.))
+                .bg(theme.popover)
+                .border_1()
+                .border_color(theme.border)
+                .opacity(if chat { 1.0 } else { 0.85 })
+                .child(
+                    Button::new("mode-terminal")
+                        .debug_selector(|| "mode-terminal".to_string())
+                        .label(t!("chat-switch-terminal"))
+                        .icon(IconName::SquareTerminal)
+                        .ghost()
+                        .xsmall()
+                        .selected(!chat)
+                        .on_click(cx.listener(|this, _, window, cx| this.show_chat(false, window, cx))),
+                )
+                .child(
+                    Button::new("mode-chat")
+                        .debug_selector(|| "mode-chat".to_string())
+                        .label(t!("chat-switch-chat"))
+                        .icon(IconName::Bot)
+                        .ghost()
+                        .xsmall()
+                        .selected(chat)
+                        .tooltip_with_action(t!("chat-switch-chat"), &ToggleChat, None)
+                        .on_click(cx.listener(|this, _, window, cx| this.show_chat(true, window, cx))),
+                ),
+        )
+    }
+
+    /// The field shown or put away, and the keyboard with it.
+    fn show_compose(
+        &mut self,
+        open: bool,
+        compose: &gpui_kit::Entity<Compose>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.compose_open = open;
+        if self.compose_open {
+            let field = compose.read(cx).field_focus(cx);
+            window.focus(&field, cx);
+        } else {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn on_compose(
+        &mut self,
+        compose: &gpui_kit::Entity<Compose>,
+        event: &ComposeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ComposeEvent::Close => self.show_compose(false, compose, window, cx),
+            ComposeEvent::Submit(text) => self.submit(text.clone(), compose.downgrade(), cx),
+            // What Esc in the terminal is: the agent stops its turn.
+            ComposeEvent::Escape => {
+                if let Some(escape) = keys::parse("escape") {
+                    self.send(InputEvent::Key(escape), cx);
+                    cx.emit(TerminalEvent::Typed);
+                }
+            }
+        }
+    }
+
+    /// One message, paste and Enter, by the daemon (D291), through the
+    /// shell: its answer comes in order with the daemon's news. A refusal is
+    /// said, and the text goes back into the field it came from.
+    fn submit(&mut self, text: String, compose: gpui_kit::WeakEntity<Compose>, cx: &mut Context<Self>) {
+        if !self.running() {
+            cx.emit(TerminalEvent::Problem(t!("session-not-connected")));
+            return;
+        }
+        let (host, session, incarnation) = (self.host, self.session, self.info.incarnation);
+        cx.emit(TerminalEvent::Typed);
+        shell::later(cx, move |shell, _| {
+            let call = Call::Submit { session, incarnation, text: text.clone() };
+            shell.request(host, call, move |shell, result, cx| {
+                let CallResult::Error(error) = result else { return };
+                shell.fail(host, &error, cx);
+                if let Some(compose) = compose.upgrade() {
+                    compose.update(cx, |compose, cx| compose.give_back(text, cx));
+                }
+            });
+        });
+    }
+
     fn on_cancel_dictation(&mut self, _: &voice_actions::Cancel, _: &mut Window, cx: &mut Context<Self>) {
         shell::later(cx, |shell, cx| shell.cancel_dictation(cx));
     }
@@ -662,6 +889,35 @@ impl Render for TerminalView {
         // frame, and so before the subscriptions above exist: the state is
         // read here as well, not only heard about.
         self.note_focus(self.focus.is_focused(window), cx);
+        // The chat in place of the screen (D292): the same pane, the same
+        // keys to switch back.
+        if let Some((chat, _)) = self.chat.as_ref().filter(|_| self.chat_shown) {
+            let chat = chat.clone();
+            // A tab hidden and shown again let its chat go meanwhile: it
+            // attaches on its first frame, as the screen does (DM8).
+            if self.running() {
+                chat.update(cx, |chat, cx| chat.attach(cx));
+            }
+            return div()
+                .size_full()
+                .relative()
+                .flex()
+                .flex_col()
+                .on_action(cx.listener(Self::on_toggle_chat))
+                .child(
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .flex()
+                        .justify_end()
+                        .px(rems_from_px(12.))
+                        .pt(rems_from_px(6.))
+                        .children(self.mode_switch(false, cx)),
+                )
+                .child(div().flex_1().min_h_0().child(chat))
+                .children(self.status_line(cx))
+                .into_any_element();
+        }
         let theme = cx.theme();
         let (border, bar_color, warning, popover, popover_text) =
             (theme.border, theme.scrollbar_thumb, theme.warning, theme.popover, theme.popover_foreground);
@@ -685,6 +941,18 @@ impl Render for TerminalView {
         // an OSC 8 link is the program's to choose and may say anything.
         let target = self.hovered_link.as_ref().map(|(_, link)| SharedString::from(link.url.clone()));
 
+        let compose = self.compose.as_ref().filter(|_| self.compose_open).map(|(compose, _)| {
+            div()
+                .flex_none()
+                .w_full()
+                .px(rems_from_px(8.))
+                .pt(rems_from_px(6.))
+                .pb(rems_from_px(4.))
+                .border_t_1()
+                .border_color(border)
+                .child(compose.clone())
+        });
+
         div()
             .size_full()
             .flex()
@@ -692,6 +960,11 @@ impl Render for TerminalView {
             .border_1()
             .rounded(rems_from_px(crate::gui::look::HOVER_RADIUS))
             .border_color(if self.flash { warning } else { gpui_kit::transparent_black() })
+            // Here and not on the screen: the field under it has the keyboard
+            // when it is open, and the same key puts it away.
+            .on_action(cx.listener(Self::on_toggle_compose))
+            .on_action(cx.listener(Self::on_toggle_chat))
+            .relative()
             .children(self.search_bar(cx))
             .child(
                 control(gpui_kit::Role::Terminal, t!("terminal-screen"))
@@ -747,7 +1020,10 @@ impl Render for TerminalView {
                     .children(target.map(|url| link_target(url, popover, popover_text, border)))
                     .children(thumb.map(|(start, length)| self.scrollbar(start, length, bar_color, cx))),
             )
+            .children(compose)
             .children(self.status_line(cx))
+            .children(self.mode_switch(true, cx))
+            .into_any_element()
     }
 }
 

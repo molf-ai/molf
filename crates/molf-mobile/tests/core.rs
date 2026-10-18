@@ -169,6 +169,7 @@ struct Noted {
     hosts: Mutex<u32>,
     sessions: Mutex<Vec<String>>,
     screens: Mutex<Vec<u64>>,
+    chats: Mutex<Vec<u64>>,
     settings: Mutex<Vec<String>>,
     notices: Mutex<Vec<Notice>>,
     attention: Mutex<Vec<(u64, String, Option<molf_mobile::AgentDot>)>>,
@@ -184,6 +185,9 @@ impl Listener for Noted {
     }
     fn screen_changed(&self, _host: String, session: u64) {
         self.screens.lock().unwrap().push(session);
+    }
+    fn chat_changed(&self, _host: String, session: u64) {
+        self.chats.lock().unwrap().push(session);
     }
     fn settings_changed(&self, host: String) {
         self.settings.lock().unwrap().push(host);
@@ -858,6 +862,7 @@ impl Listener for Echo {
     }
     fn sessions_changed(&self, _host: String) {}
     fn screen_changed(&self, _host: String, _session: u64) {}
+    fn chat_changed(&self, _host: String, _session: u64) {}
     fn settings_changed(&self, _host: String) {}
     fn notice(&self, _host: String, _notice: Notice) {}
     fn attention(&self, _host: String, _session: u64, _name: String, _state: molf_mobile::AgentDot) {}
@@ -1336,4 +1341,97 @@ fn the_phone_paints_a_screen_in_its_own_theme() {
     };
     assert!(until(|| red().is_some()), "{}", screen_text(&core, &host, session.id.0));
     assert_eq!(red(), Some((Some(0xef7177), 0xd5d2c8, 0x0b0e14)));
+}
+
+/// D292, D293 from the phone: the conversation as rows, a message shown at
+/// once and sent whole, a permission answered — against a daemon whose
+/// agent's hooks are handed in and whose "agent" is `cat -v`.
+#[cfg(unix)]
+#[test]
+fn the_phone_shows_an_agent_as_a_chat_and_writes_to_it() {
+    use molf_mobile::{ChatRow, ChatSendState};
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = match desk.call_blocking(
+        Call::Spawn(Spawn {
+            cwd: WirePath::new(&folder),
+            program: Some("/bin/sh".into()),
+            args: vec!["-c".into(), "stty raw -echo; printf '\\033[?2004hready>'; exec cat -v".into()],
+            cols: 80,
+            rows: 24,
+            name: Some("agent".into()),
+        }),
+        WAIT,
+    ) {
+        CallResult::Spawned { session } => session,
+        other => panic!("spawn: {other:?}"),
+    };
+    assert!(until(|| !names(&core, &host).is_empty()));
+    let said = |text: &str| {
+        serde_json::json!({ "type": "user", "uuid": text, "message": { "role": "user", "content": text } }).to_string()
+            + "\n"
+    };
+    let transcript = folder.join("conversation.jsonl");
+    std::fs::write(&transcript, said("an earlier message")).unwrap();
+    let event = |signal| molf_agents::HookEvent {
+        session: session.id.0,
+        incarnation: session.incarnation,
+        run: "r1".into(),
+        agent: molf_agents::Agent::Claude,
+        signal,
+    };
+    daemon.hub.agent_event(event(molf_agents::Signal::Started));
+    daemon
+        .hub
+        .agent_event(event(molf_agents::Signal::Conversation { id: "c1".into(), transcript: transcript.clone() }));
+
+    let (h, s) = (host.clone(), session.id.0);
+    let chat = || core.chat(h.clone(), s);
+    assert!(chat().is_none(), "nothing before it is attached");
+    core.chat_attach(host.clone(), session.id.0);
+    assert!(until(|| chat().is_some_and(|c| c.loaded && !c.rows.is_empty())), "{:?}", chat());
+    assert_eq!(chat().unwrap().rows, vec![ChatRow::User { number: 0, text: "an earlier message".into() }]);
+    assert!(noted.chats.lock().unwrap().contains(&session.id.0));
+
+    // Sent from the phone: pending at once, delivered as one paste and its
+    // Enter, gone when the transcript has it.
+    let id = core.chat_send(host.clone(), session.id.0, "fix the build".into()).expect("attached");
+    assert_eq!(chat().unwrap().pending[0].id, id);
+    assert!(until(|| chat().unwrap().pending.first().is_some_and(|p| p.state == ChatSendState::Delivered)));
+    assert!(
+        until(|| daemon_text(&desk, session.id).contains("^[[200~fix the build^[[201~^M")),
+        "{}",
+        daemon_text(&desk, session.id)
+    );
+    let mut file = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
+    std::io::Write::write_all(&mut file, said("fix the build").as_bytes()).unwrap();
+    assert!(until(|| chat().unwrap().pending.is_empty() && chat().unwrap().rows.len() == 2), "{:?}", chat());
+
+    // A permission question, answered from the phone: Enter into the pty.
+    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "Bash".into() }));
+    daemon.hub.agent_event(event(molf_agents::Signal::Asked {
+        tool: "Bash".into(),
+        input: serde_json::json!({ "command": "cargo test" }),
+    }));
+    assert!(until(|| chat().unwrap().question.is_some()));
+    let question = chat().unwrap().question.unwrap();
+    assert_eq!((question.tool.as_str(), question.summary.as_str(), question.answerable), ("Bash", "cargo test", true));
+    let refused = core.chat_send(host.clone(), session.id.0, "while it asks".into()).unwrap();
+    assert!(until(|| chat().unwrap().pending.iter().any(|p| p.id == refused && p.state == ChatSendState::Refused)));
+    core.chat_forget(host.clone(), session.id.0, refused);
+    core.chat_answer(host.clone(), session.id.0, question.id, true);
+    assert!(until(|| chat().unwrap().question.is_none()));
+    assert!(until(|| daemon_text(&desk, session.id).contains("^M^M")), "{}", daemon_text(&desk, session.id));
+    assert!(chat().unwrap().pending.is_empty());
+
+    // The terminal's text line, sent whole as well.
+    core.submit(host.clone(), session.id.0, "from the line".into());
+    assert!(until(|| daemon_text(&desk, session.id).contains("from the line^[[201~^M")));
+
+    core.chat_detach(host.clone(), session.id.0);
+    assert!(chat().is_none());
 }

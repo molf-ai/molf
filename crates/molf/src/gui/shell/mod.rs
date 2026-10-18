@@ -366,6 +366,12 @@ impl Shell {
                     view.update(cx, |view, cx| view.apply_delta(&delta, cx));
                 }
             }
+            // The chat of a session shown as one (D292).
+            Update::Chat { session, reset, first, items, live } => {
+                if let Some((view, _)) = self.views.get(&at(session)) {
+                    view.update(cx, |view, cx| view.apply_chat(reset, first, items, live, cx));
+                }
+            }
             Update::Meta(meta) => {
                 let session = at(meta.session);
                 if meta.title.is_some() {

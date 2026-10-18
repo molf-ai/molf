@@ -124,6 +124,9 @@ impl AgentTrack {
                     && previous != event.run
                 {
                     self.closed_runs.insert(previous);
+                    // Its conversation went with it; the new run says its
+                    // own right after.
+                    self.conversation = None;
                 }
                 self.named_this_run = false;
                 self.conversation = None;
@@ -182,10 +185,16 @@ impl AgentTrack {
                 self.exited();
                 return Changed { shown: before.is_some(), ..Default::default() };
             }
-            // Nothing the list shows: what a move needs (D295).
+            // Nothing the list shows: what a move needs (D295), and where
+            // the chat reads (D292).
             Signal::Conversation { id, transcript } => {
                 self.run.get_or_insert_with(|| event.run.clone());
                 self.conversation = Some(Conversation { id: id.clone(), transcript: transcript.clone(), resume: None });
+            }
+            // What the chat shows of a question (D293); the state is the
+            // `Waiting` before it.
+            Signal::Asked { .. } => {
+                self.run.get_or_insert_with(|| event.run.clone());
             }
         }
         let mut watch = None;
@@ -228,6 +237,7 @@ impl AgentTrack {
             return false;
         }
         self.watch = None;
+        self.conversation = None;
         if let Some(run) = self.run.take() {
             self.closed_runs.insert(run);
         }

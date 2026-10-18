@@ -25,6 +25,7 @@ impl Hub {
             registry.remove_client(client);
             registry.all().cloned().collect()
         };
+        self.chat_forget(client, &entries);
         for entry in entries {
             entry.remove_watcher(client);
         }

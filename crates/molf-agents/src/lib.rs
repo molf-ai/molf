@@ -44,6 +44,8 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
+use serde_json::Value;
+
 pub use listen::{ListenerHandle, listen};
 use molf_platform::install;
 
@@ -78,9 +80,16 @@ pub enum Signal {
     /// The agent is exiting. Not the shell's exit: the pty lives on (DM15).
     Ended,
     /// Which conversation the run is in, right after `Started`: the CLI's
-    /// own id for it and the file it is written to. What a session is
-    /// resumed by elsewhere (D295); a state it is not.
+    /// own id for it and the file it is written to — under whichever
+    /// configuration directory the run uses. What a session is resumed by
+    /// elsewhere (D295), and where its chat is read from (D292); a state it
+    /// is not.
     Conversation { id: String, transcript: PathBuf },
+    /// The agent asks the person for permission to run `tool` with `input`
+    /// (D293): what the chat shows of the question it waits on. It follows
+    /// the `Waiting` of the same hook. `input` is what the agent wants to
+    /// run — a command, a file's contents: never log it.
+    Asked { tool: String, input: Value },
 }
 
 #[derive(Debug, Clone, PartialEq)]

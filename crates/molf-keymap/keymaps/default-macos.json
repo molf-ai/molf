@@ -48,6 +48,10 @@
         // ⌘P finds a session, as it finds a file elsewhere.
         "cmd-p": "workspace::SwitchSession",
         "cmd-b": "workspace::FocusSidebar",
+        // A field under the terminal for a whole message (D291).
+        "cmd-l": "terminal::ToggleCompose",
+        // The agent as a chat, or its terminal back (D292).
+        "cmd-shift-j": "terminal::ToggleChat",
         // Closes the windows; the sessions live on in the daemon.
         "cmd-q": "workspace::Quit",
         // The zoom (D159), where every Mac application keeps it.

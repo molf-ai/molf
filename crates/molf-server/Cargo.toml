@@ -42,8 +42,8 @@ molf-tls.workspace = true
 ureq = "3"
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
-# The lines of Claude Code's transcripts, for the conversations a project
-# offers to resume (S13).
+# The lines of Claude Code's transcripts: for the conversations a project
+# offers to resume, and for the chat (D292); the questions its hooks bring.
 serde_json.workspace = true
 tungstenite.workspace = true
 tracing.workspace = true

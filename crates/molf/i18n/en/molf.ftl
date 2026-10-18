@@ -82,6 +82,7 @@ error-refused-session-running = The session still has a running process.
 error-refused-program-running = A program is running in the session.
 error-refused-shutting-down = The daemon is shutting down.
 error-refused-shutting-down-on = The daemon on { $host } is shutting down.
+error-refused-agent-asking = The agent is waiting for your answer. Answer it first; the message was not sent.
 error-stale = The history moved in the meantime. Nothing was copied; select again.
 error-stale-incarnation = That process has already been replaced. Nothing was sent.
 error-too-large = Too large to send at once.
@@ -167,6 +168,8 @@ cmd-terminal-scroll-page-up = Scroll page up
 cmd-terminal-scroll-page-down = Scroll page down
 cmd-terminal-scroll-to-top = Scroll to top
 cmd-terminal-scroll-to-bottom = Scroll to bottom
+cmd-terminal-toggle-compose = Write a message under the terminal
+cmd-terminal-toggle-chat = Show the agent as a chat
 
 cmd-voice-dictate = Start or stop dictation
 cmd-voice-cancel = Cancel dictation
@@ -879,3 +882,36 @@ settings-tray-about = Open a window, stop the daemon, see which agents wait. On 
 settings-idle = Stop when idle
 settings-idle-about = Seconds after the last window closes with no terminal left.
 settings-idle-net = Not used while devices are let in: the daemon stays up for them.
+
+## Writing to an agent outside its terminal (D291)
+
+compose-placeholder = Write a message…
+compose-send = Send
+compose-hint = Enter sends · Shift+Enter starts a new line · Esc in an empty field stops the agent
+compose-close = Close the message field
+
+## The agent as a chat (D292, D293)
+
+chat-switch-terminal = Terminal
+chat-switch-chat = Chat
+chat-placeholder = Message Claude…
+chat-loading = Loading the conversation…
+chat-empty = Nothing here yet. Write below to start.
+chat-thinking = Thinking
+chat-tool-failed = failed
+chat-interrupted = Interrupted
+chat-compacted = The conversation was compacted
+chat-sending = Sending…
+chat-delivered = Waiting for Claude to take it
+chat-not-sent = Not sent.
+chat-retry = Send again
+chat-dismiss = Dismiss
+chat-ask-title = Allow?
+chat-allow = Allow
+chat-deny = Deny
+chat-ask-in-terminal = This question is answered in the terminal.
+chat-open-terminal = Open the terminal
+chat-working = Claude is working…
+chat-waiting = Claude is waiting for your answer
+chat-stop = Stop
+chat-jump-to-latest = Jump to latest

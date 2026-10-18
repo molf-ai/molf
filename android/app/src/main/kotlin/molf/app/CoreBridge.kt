@@ -208,6 +208,9 @@ class CoreBridge(
             _frame.update { f -> if (f != null && f.host == host && f.session == session) f.copy(screen = snapshot) else f }
         }
 
+        // The phone draws no chat yet; the core holds it ready (D292).
+        override fun chatChanged(host: String, session: ULong) {}
+
         override fun settingsChanged(host: String) {
             val rows = core.extraKeys(host)
             // Voice on or off here may change who hears a dictation

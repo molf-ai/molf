@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     accounts::Accounts,
+    chat::{ChatItem, ChatLive},
     error::CallError,
     input::Input,
     net::{DeviceInfo, ExtraKey, PairingClosedReason},
@@ -216,6 +217,39 @@ pub enum Call {
     /// only the window knows what is under focus.
     MarkSeen {
         session: SessionId,
+    },
+    /// A message typed somewhere else than the terminal — a field under it,
+    /// the chat, a phone — into the program as one whole (D291): the daemon
+    /// pastes `text` (bracketed when the program asked) and then presses
+    /// Enter itself, once the paste has reached the pty and settled. Two
+    /// keystroke messages from a window a network away could arrive split
+    /// by the latency and land the Enter inside the paste; one call cannot.
+    /// The answer comes after the Enter is queued. Refused with
+    /// `agent_asking` while the session's agent waits for an answer: the
+    /// Enter would answer it.
+    Submit {
+        session: SessionId,
+        incarnation: u32,
+        text: String,
+    },
+    // ---- the chat (D292)
+    /// Shows the session's agent as a chat: the reply is `Ok`, and
+    /// `Update::Chat` follows with the conversation so far, then with each
+    /// change, until `ChatDetach`. Refused with `missing` when the session's
+    /// agent has said nothing of a transcript.
+    ChatAttach {
+        session: SessionId,
+    },
+    ChatDetach {
+        session: SessionId,
+    },
+    /// The person's answer to the question `ask` (`ChatAsk::id`), as the
+    /// keys that answer it in the terminal (D293). Refused with `stale` when
+    /// that question is not the one asked now.
+    ChatAnswer {
+        session: SessionId,
+        ask: String,
+        allow: bool,
     },
     /// This client's theme (T11): what a program in a session it types
     /// into is told when it asks for its colours. Nothing is drawn with it —
@@ -537,6 +571,18 @@ pub struct SearchMatch {
 pub enum Update {
     Screen {
         delta: ScreenDelta,
+    },
+    /// The chat of a session this client attached to (D292): the items
+    /// from number `first` on, and the live part whole. `reset` starts over —
+    /// the first answer to `ChatAttach`, another conversation in the
+    /// session, a client fallen behind what is kept.
+    Chat {
+        session: SessionId,
+        #[serde(default, skip_serializing_if = "is_false")]
+        reset: bool,
+        first: u64,
+        items: Vec<ChatItem>,
+        live: ChatLive,
     },
     /// Title and bell: what the engine noticed (T19). The mouse mode rides
     /// in the screen delta instead (D107), so a client that attaches later

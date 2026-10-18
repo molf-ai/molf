@@ -111,6 +111,107 @@ fn an_agent_is_shown_as_a_chat_and_written_to_from_it(cx: &mut TestAppContext) {
     assert!(terminal_focused(window, 1, cx));
 }
 
+/// A program that asked for the mouse (Claude Code does), as its daemon
+/// says it: a whole screen of session 1 with the mouse mode on.
+fn mouse_mode(cx: &mut TestAppContext) {
+    let delta = molf_proto::ScreenDelta {
+        session: molf_proto::SessionId(1),
+        incarnation: 0,
+        generation: 1,
+        cols: Some(80),
+        rows_total: Some(24),
+        full: true,
+        scroll: 0,
+        rows: Vec::new(),
+        around: Vec::new(),
+        cursor: None,
+        colours: None,
+        scrollback: None,
+        history_revision: None,
+        mouse: Some(true),
+    };
+    let update = Update::Screen { delta };
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(crate::gui::table::LOCAL, update, cx)));
+    cx.run_until_parked();
+}
+
+/// Mouse events session 1's program was sent.
+fn mouse_reports(cx: &mut TestAppContext) -> usize {
+    cx.update(|cx| {
+        let view = shell::shell(cx).read(cx).view(SessionId::new(0, 1)).cloned().expect("a view");
+        view.read(cx).mouse_reports()
+    })
+}
+
+/// D310: Terminal | Chat over a screen whose program has the mouse is the
+/// switch's to click, not the program's; the screen beside it is still
+/// the program's, and a click elsewhere in the window is nothing to it.
+#[gpui_kit::test]
+fn the_switch_over_a_screen_with_the_mouse_takes_the_click(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    claude(cx, molf_proto::AgentState::Present);
+    mouse_mode(cx);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let switch = center(&mut vcx, "mode-chat");
+    vcx.simulate_mouse_move(switch, None, Modifiers::default());
+    assert_eq!(mouse_reports(cx), 0, "the pointer over the switch is not over the program");
+
+    press(cx, window, "mode-chat");
+    assert!(has(cx, window, "chat"), "the click shows the chat");
+    assert_eq!(mouse_reports(cx), 0, "and never reaches the program");
+    press(cx, window, "mode-terminal");
+    assert!(!has(cx, window, "chat"), "and back");
+    assert!(terminal_focused(window, 1, cx));
+    assert_eq!(mouse_reports(cx), 0);
+
+    // The find bar pushes the switch down rather than lying under it.
+    cx.simulate_keystrokes(window, "ctrl-shift-f");
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    let bar = vcx.debug_bounds("search-bar").expect("the find bar");
+    let switch = vcx.debug_bounds("mode-switch").expect("the switch");
+    assert!(switch.top() >= bar.bottom(), "the switch is under the find bar: {switch:?} {bar:?}");
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+
+    // A click on the screen itself is the program's: a press and a release.
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let corner = vcx.debug_bounds("mode-switch").expect("the switch").bottom_left();
+    let below = point(corner.x - px(40.), corner.y + px(60.));
+    vcx.simulate_click(below, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(mouse_reports(cx), 2);
+
+    // A click outside the terminal is a release it hears and no button of
+    // the program's.
+    press(cx, window, "island-foot");
+    assert_eq!(mouse_reports(cx), 2, "no release without its press");
+
+}
+
+/// D310: the switch takes the click from the pane, and with it what the
+/// click would have done there: its group comes forward, so the keyboard
+/// stays in the chat it was given.
+#[gpui_kit::test]
+fn the_switch_of_a_group_behind_brings_it_forward(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    claude(cx, molf_proto::AgentState::Present);
+    let left = model(cx).windows()[0].active_group();
+    cx.simulate_keystrokes(window, "ctrl-shift-d");
+    cx.run_until_parked();
+    assert_ne!(model(cx).windows()[0].active_group(), left, "the new group on the right is in front");
+    press(cx, window, "mode-chat");
+    assert!(has(cx, window, "chat"));
+    assert_eq!(model(cx).windows()[0].active_group(), left);
+    // The next change of the layout leaves the keyboard where it is.
+    change(cx, 1, |info| info.title = "busy".into());
+    let in_chat = VisualTestContext::from_window(window, cx).update(|window, cx| {
+        let view = shell::shell(cx).read(cx).view(SessionId::new(0, 1)).unwrap().clone();
+        gpui_kit::Focusable::focus_handle(view.read(cx), cx).is_focused(window)
+    });
+    assert!(in_chat, "the chat's field keeps the keyboard");
+}
+
 /// D293: a permission question is a card; Allow answers it by name.
 #[gpui_kit::test]
 fn a_permission_is_answered_from_the_chat(cx: &mut TestAppContext) {

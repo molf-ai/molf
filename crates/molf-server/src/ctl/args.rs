@@ -22,6 +22,7 @@ const VALUED: &[&str] = &[
     "--timeout",
     "--quiet-ms",
     "--transcript",
+    "--wait",
     "--repo",
     "--branch",
     "--base",
@@ -42,6 +43,11 @@ pub const DELAY: Duration = Duration::from_millis(500);
 /// as idle.
 pub const QUIET: Duration = Duration::from_millis(1000);
 
+/// How long `last-message` waits for the answer to the last prompt to
+/// reach the transcript once the agent is out of its turn (D313): it was
+/// seen a second behind the agent's word, at 330 ms to the host.
+pub const ANSWER_WAIT: Duration = Duration::from_secs(5);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ctl {
     pub command: Command,
@@ -58,7 +64,7 @@ pub enum Command {
     Send { id: String, text: Option<Text>, enter: bool, typed: bool, delay: Duration },
     New(NewSession),
     Wait { id: String, until: Until, timeout: Option<Duration>, quiet: Duration },
-    LastMessage { id: String, transcript: Option<PathBuf> },
+    LastMessage { id: String, transcript: Option<PathBuf>, wait: Duration },
     Kill { id: String },
     WorktreeNew { repo: PathBuf, branch: String, base: Option<String>, session: NewSession },
 }
@@ -225,8 +231,12 @@ pub fn parse(args: Vec<String>) -> Result<Ctl, Usage> {
             Command::Wait { id: id(words.next())?, until, timeout: parsed.seconds("--timeout")?, quiet }
         }
         Some("last-message") => {
-            parsed.only(&["--transcript"])?;
-            Command::LastMessage { id: id(words.next())?, transcript: parsed.value("--transcript").map(PathBuf::from) }
+            parsed.only(&["--transcript", "--wait"])?;
+            Command::LastMessage {
+                id: id(words.next())?,
+                transcript: parsed.value("--transcript").map(PathBuf::from),
+                wait: parsed.seconds("--wait")?.unwrap_or(ANSWER_WAIT),
+            }
         }
         Some("kill") => {
             parsed.only(&[])?;
@@ -317,7 +327,14 @@ mod tests {
             command("wait 3fa"),
             Command::Wait { id: "3fa".into(), until: Until::Idle, timeout: None, quiet: QUIET }
         );
-        assert_eq!(command("last-message 3fa"), Command::LastMessage { id: "3fa".into(), transcript: None });
+        assert_eq!(
+            command("last-message 3fa"),
+            Command::LastMessage { id: "3fa".into(), transcript: None, wait: ANSWER_WAIT }
+        );
+        assert_eq!(
+            command("last-message 3fa --wait 0 --transcript /t.jsonl"),
+            Command::LastMessage { id: "3fa".into(), transcript: Some("/t.jsonl".into()), wait: Duration::ZERO }
+        );
         assert_eq!(command("kill 3fa"), Command::Kill { id: "3fa".into() });
         assert_eq!(command(""), Command::Help);
         assert_eq!(command("screen --help"), Command::Help);

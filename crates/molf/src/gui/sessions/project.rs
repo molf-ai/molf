@@ -63,6 +63,41 @@ pub(crate) fn mark(icon: &str, rgb: u32, name: &str) -> AnyElement {
         .into_any_element()
 }
 
+/// Whose an "Other" folder is, as far as its name has to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mine {
+    /// The window has no other host: "Other" is unambiguous.
+    Alone,
+    /// This machine's, beside another host's.
+    Here,
+    /// Another host's.
+    Far,
+}
+
+impl Mine {
+    fn of(local: bool, remote_hosts: usize) -> Mine {
+        match (local, remote_hosts) {
+            (true, 0) => Mine::Alone,
+            (true, _) => Mine::Here,
+            (false, _) => Mine::Far,
+        }
+    }
+}
+
+/// The name of an "Other" folder (D311). With another host in the window
+/// two of them stand in the list, and another host's name is not said on
+/// its folders while it is the only one (flof): this machine's is named
+/// for it, and another host's keeps "Other" — with several, its host's
+/// name beside it tells them apart, as on its rows. `mac`: which word this
+/// machine goes by.
+fn other_name(mine: Mine, mac: bool) -> String {
+    match mine {
+        Mine::Here if mac => t!("sessions-section-this-mac"),
+        Mine::Here => t!("sessions-section-this-computer"),
+        Mine::Alone | Mine::Far => t!("sessions-section-other"),
+    }
+}
+
 /// Folded or open, as a head shows it on hover.
 fn chevron(folded: bool, theme: &Theme) -> Icon {
     Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown })
@@ -90,7 +125,11 @@ impl SessionList {
         let here = self.window;
         let other = matches!(folder.kind, Kind::Other(_));
         let selector = if other { format!("other-{host}") } else { format!("project-{group}") };
-        let name: SharedString = if other { t!("sessions-section-other").into() } else { folder.name.clone().into() };
+        let name: SharedString = if other {
+            other_name(Mine::of(shell.far_name(host).is_none(), shell.remote_hosts()), cfg!(target_os = "macos")).into()
+        } else {
+            folder.name.clone().into()
+        };
         let hover = theme.foreground.opacity(look::HOVER_ALPHA);
         let plus = folder.root.clone().filter(|_| shell.connected_to(host)).map(|root| {
             let selector = format!("project-new-{group}");
@@ -319,5 +358,22 @@ fn folder_menu(menu: PopupMenu, folder: &ListFolder, here: molf_layout::WindowId
                 shell::later(cx, move |shell, cx| shell.keep_repo(&kept, cx))
             }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// D311: with another host in the window the two "Other" folders are
+    /// not twins — this machine's is named for it; alone, it stays
+    /// "Other".
+    #[test]
+    fn other_says_whose_it_is_once_there_are_two() {
+        assert_eq!(other_name(Mine::of(true, 0), true), t!("sessions-section-other"));
+        assert_eq!(other_name(Mine::of(true, 1), true), t!("sessions-section-this-mac"));
+        assert_eq!(other_name(Mine::of(true, 2), false), t!("sessions-section-this-computer"));
+        assert_eq!(other_name(Mine::of(false, 1), true), t!("sessions-section-other"));
+        assert_ne!(other_name(Mine::of(true, 1), true), other_name(Mine::of(false, 1), true));
     }
 }

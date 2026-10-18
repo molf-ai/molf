@@ -89,6 +89,8 @@ impl TerminalView {
         position: gpui_kit::Point<Pixels>,
         cx: &App,
     ) {
+        #[cfg(test)]
+        self.mouse_reports.set(self.mouse_reports.get() + 1);
         let geometry = self.geometry.get();
         let (x, y) = geometry.local(position);
         self.send(
@@ -109,6 +111,9 @@ impl TerminalView {
         window.focus(&self.focus, cx);
         let Some(button) = wire_button(event.button) else { return };
         if self.for_program(event.modifiers.shift) {
+            if !self.held.contains(&button) {
+                self.held.push(button);
+            }
             return self.report_mouse(MouseKind::Press, button, &event.modifiers, event.position, cx);
         }
         match event.button {
@@ -154,7 +159,10 @@ impl TerminalView {
 
     pub(super) fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.for_program(event.modifiers.shift) {
-            let button = event.pressed_button.and_then(wire_button).unwrap_or(WireButton::None);
+            // A button pressed elsewhere — on the scrollbar, over the
+            // switch — moves as a pointer with nothing held, for the program.
+            let button =
+                event.pressed_button.and_then(wire_button).filter(|b| self.held.contains(b)).unwrap_or(WireButton::None);
             return self.report_mouse(MouseKind::Motion, button, &event.modifiers, event.position, cx);
         }
         if self.selecting && event.pressed_button == Some(MouseButton::Left) {
@@ -189,9 +197,16 @@ impl TerminalView {
     }
 
     pub(super) fn on_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.for_program(event.modifiers.shift) {
-            let Some(button) = wire_button(event.button) else { return };
-            return self.report_mouse(MouseKind::Release, button, &event.modifiers, event.position, cx);
+        // The release of a press the program had is the program's, wherever
+        // it happens and whatever shift says now; any other release is not.
+        if let Some(button) = wire_button(event.button)
+            && let Some(at) = self.held.iter().position(|held| *held == button)
+        {
+            self.held.swap_remove(at);
+            if self.running() {
+                self.report_mouse(MouseKind::Release, button, &event.modifiers, event.position, cx);
+            }
+            return;
         }
         if self.selecting {
             self.selecting = false;
@@ -321,6 +336,10 @@ impl TerminalView {
             .right_0()
             .bottom_0()
             .w(rems_from_px(10.))
+            // The screen under the bar hears neither its clicks nor the
+            // moves over it — a program with the mouse would take a drag of
+            // the thumb for one of its own — but the wheel still scrolls.
+            .block_mouse_except_scroll()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {

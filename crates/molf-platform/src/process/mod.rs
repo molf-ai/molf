@@ -106,6 +106,14 @@ impl Group {
         imp::Group::prepare(command)
     }
 
+    /// Before the start, on Unix: the child leads a session of its own as
+    /// well as a group — no terminal to take, for an interactive shell
+    /// started without one.
+    #[cfg(unix)]
+    pub fn prepare_session(command: &mut Command) {
+        imp::Group::prepare_session(command)
+    }
+
     /// Right after the start. `None` when the system would not give one;
     /// then `kill` ends the child alone.
     pub fn of(child: &Child) -> Self {

@@ -22,15 +22,18 @@ use std::{collections::BTreeMap, ffi::OsString, path::Path, time::Duration};
 #[cfg(unix)]
 use std::{
     io,
-    os::unix::{fs::OpenOptionsExt, process::CommandExt},
+    os::unix::fs::OpenOptionsExt,
     process::{Command, Stdio},
     time::Instant,
 };
 
+#[cfg(unix)]
+use molf_platform::process::Group;
+
 /// The person's environment as the registry has it now (D266).
 #[cfg(windows)]
 pub fn environment(_runtime: &Path, _wait: Duration) -> Option<BTreeMap<String, String>> {
-    let env: BTreeMap<String, String> = molf_session::base_environment()
+    let env: BTreeMap<String, String> = molf_platform::system::logon_environment()
         .into_iter()
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .collect();
@@ -120,15 +123,9 @@ fn ask_shell(shell: &str, flags: &str, answer: &Path, wait: Duration) -> io::Res
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // SAFETY: only async-signal-safe calls between fork and exec. A session
-    // of its own, so an interactive shell does not try to take a terminal,
-    // and so the whole group can be killed on a timeout.
-    unsafe {
-        child.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
+    // A session of its own, so an interactive shell does not try to take a
+    // terminal, and so the whole group can be killed on a timeout.
+    Group::prepare_session(&mut child);
     let mut process = child.spawn()?;
     let deadline = Instant::now() + wait;
     let finished = loop {
@@ -142,7 +139,7 @@ fn ask_shell(shell: &str, flags: &str, answer: &Path, wait: Duration) -> io::Res
     };
     // Whatever the profile left running in the background goes with it: a
     // session's leader leads its group too.
-    molf_platform::process::Group::of(&process).kill();
+    Group::of(&process).kill();
     let _ = process.wait();
     if !finished? {
         return Err(io::Error::new(io::ErrorKind::TimedOut, "no answer in ten seconds"));

@@ -35,10 +35,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::File,
     io::{self, Read},
-    os::windows::{
-        ffi::{OsStrExt, OsStringExt},
-        io::FromRawHandle,
-    },
+    os::windows::{ffi::OsStrExt, io::FromRawHandle},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
@@ -52,18 +49,15 @@ use molf_platform::windows::{Handle, inspect, quote, wide};
 use windows_sys::{
     Win32::{
         Foundation::{CloseHandle, HANDLE, S_OK},
-        Security::{TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY},
         System::{
             Console::{COORD, HPCON},
-            Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
             LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW},
             Pipes::CreatePipe,
             Threading::{
                 CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-                EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
-                InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
-                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
-                STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+                EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
+                LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread,
+                STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
             },
         },
     },
@@ -573,43 +567,11 @@ fn environment(id: PtyId, launch: &Launch) -> Vec<(OsString, OsString)> {
     env
 }
 
-/// The person's environment as a new logon would have it, read from the
-/// registry now (D266). The process's own when Windows will not make one.
+/// What a session starts from on Windows: the person's environment as a new
+/// logon would have it, read again for every session (D266), so a program
+/// installed while the daemon runs is found by the next tab.
 pub(crate) fn base_environment() -> Vec<(OsString, OsString)> {
-    let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: our own process's token, opened to query and closed below.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, &mut token) }
-        == 0
-    {
-        return std::env::vars_os().collect();
-    }
-    let token = Handle(token);
-    let mut block: *mut std::ffi::c_void = std::ptr::null_mut();
-    // SAFETY: an out pointer for a block userenv allocates and we destroy.
-    if unsafe { CreateEnvironmentBlock(&mut block, token.raw(), 0) } == 0 || block.is_null() {
-        return std::env::vars_os().collect();
-    }
-    let mut env = Vec::new();
-    let mut at = block as *const u16;
-    // SAFETY: a block of NUL-terminated strings ending with an empty one.
-    unsafe {
-        loop {
-            let len = (0..).take_while(|&i| *at.add(i) != 0).count();
-            if len == 0 {
-                break;
-            }
-            let entry = OsString::from_wide(std::slice::from_raw_parts(at, len));
-            // A name may begin with `=` (`=C:`); the first `=` after the
-            // first character ends it.
-            let text = entry.to_string_lossy().into_owned();
-            if let Some(split) = text[1..].find('=').map(|i| i + 1) {
-                env.push((OsString::from(&text[..split]), OsString::from(&text[split + 1..])));
-            }
-            at = at.add(len + 1);
-        }
-        DestroyEnvironmentBlock(block);
-    }
-    env
+    molf_platform::system::logon_environment()
 }
 
 /// The program's full path. A bare name is looked for on the session's

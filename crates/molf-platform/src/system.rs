@@ -212,6 +212,56 @@ pub fn program_in(dir: &Path, name: &str) -> Option<PathBuf> {
     }
 }
 
+/// The person's environment as a new logon would have it, read from the
+/// registry now, not inherited (D266): what a person installs while the
+/// daemon runs is there. The process's own when Windows will not make one.
+#[cfg(windows)]
+pub fn logon_environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows_sys::Win32::{
+        Foundation::HANDLE,
+        Security::{TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY},
+        System::{
+            Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
+            Threading::{GetCurrentProcess, OpenProcessToken},
+        },
+    };
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: our own process's token, opened to query and closed below.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, &mut token) }
+        == 0
+    {
+        return std::env::vars_os().collect();
+    }
+    let token = crate::windows::Handle(token);
+    let mut block: *mut std::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: an out pointer for a block userenv allocates and we destroy.
+    if unsafe { CreateEnvironmentBlock(&mut block, token.raw(), 0) } == 0 || block.is_null() {
+        return std::env::vars_os().collect();
+    }
+    let mut env = Vec::new();
+    let mut at = block as *const u16;
+    // SAFETY: a block of NUL-terminated strings ending with an empty one.
+    unsafe {
+        loop {
+            let len = (0..).take_while(|&i| *at.add(i) != 0).count();
+            if len == 0 {
+                break;
+            }
+            let entry = OsString::from_wide(std::slice::from_raw_parts(at, len));
+            // A name may begin with `=` (`=C:`); the first `=` after the
+            // first character ends it.
+            let text = entry.to_string_lossy().into_owned();
+            if let Some(split) = text[1..].find('=').map(|i| i + 1) {
+                env.push((OsString::from(&text[..split]), OsString::from(&text[split + 1..])));
+            }
+            at = at.add(len + 1);
+        }
+        DestroyEnvironmentBlock(block);
+    }
+    env
+}
+
 /// Whether `host`, as written in an address, is this machine.
 pub fn is_this_machine(host: &str) -> bool {
     names(host, hostname())

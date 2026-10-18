@@ -40,8 +40,6 @@ molf-tls.workspace = true
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
 tungstenite.workspace = true
-# setsid(2) for the login shell, asked for the environment.
-libc.workspace = true
 tracing.workspace = true
 # The commands without a window (`cli.rs`) are clients of the daemon.
 molf-client.workspace = true
@@ -70,6 +68,8 @@ windows-sys = { workspace = true, features = [
 # it. The end-to-end path — shim, generated hooks, this binary, the socket —
 # can only be driven from where the binary is.
 [dev-dependencies]
+# Signals the tests send a daemon of their own.
+libc.workspace = true
 # `tests/net.rs` plays the phone, over TLS; the tracker's tests build their
 # screens with the replica's helpers.
 molf-client = { workspace = true, features = ["tls", "testing"] }

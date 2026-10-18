@@ -130,6 +130,16 @@ impl Group {
         command.process_group(0);
     }
 
+    pub fn prepare_session(command: &mut Command) {
+        // SAFETY: only an async-signal-safe call between fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+    }
+
     pub fn of(child: &Child) -> Self {
         Self(child.id())
     }

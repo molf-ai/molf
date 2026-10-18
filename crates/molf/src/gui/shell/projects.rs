@@ -10,7 +10,7 @@ use std::{
 };
 
 use gpui_kit::Context;
-use molf_core::projects::{self, Folders, Group, Row};
+use molf_core::projects::{self, Filed, Folders, Group, Kind, Row};
 use molf_layout::Place;
 use molf_proto::{Call, CallResult, Conversation, InputEvent, Spawn, WirePath};
 use molf_settings::Edit;
@@ -24,6 +24,44 @@ use crate::gui::{
 /// How many conversations a daemon is asked for per folder (S13); the
 /// list shows `sidebar.conversations` of them per project.
 const ASKED: u16 = 8;
+
+/// The colours a project's mark is chosen from (S12): Tokyo Night's
+/// accents, and Orca's pink.
+pub const COLORS: [u32; 10] =
+    [0x7aa2f7, 0x7dcfff, 0xbb9af7, 0x9ece6a, 0xe0af68, 0xf7768e, 0xff9e64, 0x73daca, 0xc0caf5, 0xec4899];
+
+/// The mark of a project that has none of its own.
+pub const DEFAULT_ICON: &str = "folder-git-2";
+
+/// The mark of "Other".
+pub const OTHER_ICON: &str = "folder";
+
+/// A colour of [`COLORS`] for a project without one, the same for the same
+/// name every time: projects told apart at a glance before anyone chose.
+pub fn default_color(name: &str) -> u32 {
+    // FNV-1a: stable across builds and machines, unlike the std hasher.
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    COLORS[(hash % COLORS.len() as u64) as usize]
+}
+
+/// A folder of the list as it is drawn (S12, D290).
+#[derive(Debug, Clone)]
+pub struct ListFolder {
+    pub kind: Kind<HostId>,
+    pub host: HostId,
+    /// The project's name, or the repository's folder's; empty for "Other".
+    pub name: String,
+    /// Where its "+" opens a terminal; none for "Other".
+    pub root: Option<PathBuf>,
+    /// The folders that hold its sessions and conversations, the root first.
+    pub folders: Vec<String>,
+    /// A Lucide icon by its name, and its colour.
+    pub icon: String,
+    pub color: u32,
+    /// Its entry in `projects`, for a project of the person's.
+    pub project: Option<Shown>,
+    pub rows: Vec<Filed<Key>>,
+}
 
 /// The past conversations of each host under its projects' folders, as its
 /// daemon last said (S13).
@@ -101,6 +139,18 @@ fn resume_line(conversation: &Conversation) -> Option<String> {
     Some(format!("{config}claude --resume {id}\r"))
 }
 
+/// A folder's folders and the worktrees its rows are in: what its
+/// conversations are asked for and filed by (S13).
+fn with_worktrees(mut folders: Vec<String>, rows: &[Filed<Key>]) -> Vec<String> {
+    for worktree in rows.iter().filter_map(|row| row.worktree.as_ref()) {
+        let worktree = worktree.display().to_string();
+        if !folders.contains(&worktree) {
+            folders.push(worktree);
+        }
+    }
+    folders
+}
+
 /// What a project is called when the person names nothing: its folder's
 /// last part.
 fn folder_name(folder: &str) -> String {
@@ -146,24 +196,118 @@ impl Shell {
             .collect()
     }
 
-    /// The list in its groups (S12): the pinned rows, a group per project
-    /// of `shown`, then the rest — each in the person's order.
-    pub fn list_groups(&self, shown: &[Shown]) -> Vec<Group<Key>> {
+    /// The list as folders (S12, D290): the person's projects, the
+    /// repositories none of them holds, "Other" of each host — each with
+    /// its rows, its name and its mark.
+    pub fn list_folders(&self) -> Vec<ListFolder> {
+        let shown = self.projects();
         let folders: Vec<Folders<HostId>> =
             shown.iter().map(|project| Folders { host: project.host, folders: project.folders.clone() }).collect();
-        let rows = self.sessions().into_iter().map(|(key, info)| Row {
-            key,
+        let sessions = self.sessions();
+        let rows = sessions.iter().map(|(key, info)| Row {
+            key: *key,
             host: key.host,
             cwd: info.cwd.as_path(),
-            pinned: info.pinned,
+            repo: info.repo.as_ref().map(|repo| (repo.root.as_path(), repo.worktree.as_path())),
         });
         projects::groups(rows, &folders)
+            .into_iter()
+            .map(|Group { kind, rows }| match &kind {
+                Kind::Project(i) => {
+                    let project = shown[*i].clone();
+                    let name = project.name.clone();
+                    ListFolder {
+                        host: project.host,
+                        root: Some(project.root.clone()),
+                        folders: with_worktrees(project.folders.clone(), &rows),
+                        icon: project.icon.clone().unwrap_or_else(|| DEFAULT_ICON.into()),
+                        color: project.color.unwrap_or_else(|| default_color(&name)),
+                        name,
+                        project: Some(project),
+                        kind,
+                        rows,
+                    }
+                }
+                Kind::Repo(host, root) => {
+                    let name =
+                        root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into());
+                    ListFolder {
+                        host: *host,
+                        root: Some(root.clone()),
+                        folders: with_worktrees(vec![root.display().to_string()], &rows),
+                        icon: DEFAULT_ICON.into(),
+                        color: default_color(&name),
+                        name,
+                        project: None,
+                        kind,
+                        rows,
+                    }
+                }
+                Kind::Other(host) => ListFolder {
+                    host: *host,
+                    root: None,
+                    folders: Vec::new(),
+                    icon: OTHER_ICON.into(),
+                    color: 0,
+                    name: String::new(),
+                    project: None,
+                    kind,
+                    rows,
+                },
+            })
+            .collect()
     }
 
-    /// Every row in the order the list shows them, folded groups too: the
+    /// Every row in the order the list shows them, folded folders too: the
     /// rows `ctrl-1..5` count (D109).
     pub fn listed(&self) -> Vec<Key> {
-        self.list_groups(&self.projects()).into_iter().flat_map(|group| group.rows).map(|(_, key)| key).collect()
+        self.list_folders().into_iter().flat_map(|folder| folder.rows).map(|row| row.key).collect()
+    }
+
+    /// A project's mark changed (S12): `icon` and `color` into its entry —
+    /// for a repository no project holds yet, into a new entry that keeps
+    /// it as a project.
+    pub fn set_look(&mut self, folder: &ListFolder, icon: &str, color: u32, cx: &mut Context<Self>) {
+        let color = format!("#{color:06x}");
+        let mut list = self.written_projects();
+        match &folder.project {
+            Some(project) => {
+                let Some(Value::Object(entry)) = list.get_mut(project.index) else { return };
+                if entry.get("path").and_then(Value::as_str) != Some(project.path.as_str()) {
+                    return;
+                }
+                entry.insert("icon".into(), json!(icon));
+                entry.insert("color".into(), json!(color));
+            }
+            None => {
+                let Some(mut entry) = self.repo_entry(folder) else { return };
+                entry.insert("icon".into(), json!(icon));
+                entry.insert("color".into(), json!(color));
+                list.push(Value::Object(entry));
+            }
+        }
+        self.edit_settings(vec![Edit::set(&["projects"], list)], cx);
+    }
+
+    /// "Keep as project": a repository the list found by itself becomes an
+    /// entry of `projects`, named and marked as it is shown.
+    pub fn keep_repo(&mut self, folder: &ListFolder, cx: &mut Context<Self>) {
+        let Some(entry) = self.repo_entry(folder) else { return };
+        let mut list = self.written_projects();
+        list.push(Value::Object(entry));
+        self.edit_settings(vec![Edit::set(&["projects"], list)], cx);
+    }
+
+    /// The entry a repository folder would be in `projects`.
+    fn repo_entry(&self, folder: &ListFolder) -> Option<Map<String, Value>> {
+        let (Kind::Repo(host, root), None) = (&folder.kind, &folder.project) else { return None };
+        let mut entry = Map::new();
+        entry.insert("name".into(), json!(folder.name));
+        if *host != LOCAL {
+            entry.insert("host".into(), json!(self.host_key(*host)));
+        }
+        entry.insert("path".into(), json!(root.display().to_string()));
+        Some(entry)
     }
 
     /// The entries of `projects` as the file has them now, unknown fields
@@ -237,22 +381,26 @@ impl Shell {
         Ok(())
     }
 
-    /// The conversations the list offers under `project` (S13): of its host,
-    /// filed under it by the rule the sessions are filed by, newest first.
-    pub fn conversations_of(&self, project: &Shown, shown: &[Shown]) -> Vec<&Conversation> {
-        let Some(all) = self.conversations.by_host.get(&project.host) else { return Vec::new() };
-        let Some(own) = shown.iter().position(|p| p.index == project.index) else { return Vec::new() };
+    /// The conversations the list offers under the folder at `index` of
+    /// `all` (S13): of its host, filed by the rule the sessions are filed
+    /// by — the deepest folder holding it — newest first.
+    pub fn conversations_of<'a>(&'a self, all: &[ListFolder], index: usize) -> Vec<&'a Conversation> {
+        let folder = &all[index];
+        let Some(conversations) = self.conversations.by_host.get(&folder.host) else { return Vec::new() };
         let folders: Vec<Folders<HostId>> =
-            shown.iter().map(|p| Folders { host: p.host, folders: p.folders.clone() }).collect();
-        all.iter().filter(|c| projects::project_of(&folders, &project.host, c.cwd.as_path()) == Some(own)).collect()
+            all.iter().map(|f| Folders { host: f.host, folders: f.folders.clone() }).collect();
+        conversations
+            .iter()
+            .filter(|c| projects::project_of(&folders, &folder.host, c.cwd.as_path()).map(|(i, _)| i) == Some(index))
+            .collect()
     }
 
     /// Ask the daemons of `only`, or of every host, which conversations
-    /// ran under their projects' folders (S13) — again with `again`, else
-    /// only when the folders changed. A host without projects is asked
+    /// ran under the folders of the list (S13) — again with `again`, else
+    /// only when the folders changed. A host with no folder is asked
     /// nothing and keeps nothing.
     pub(in crate::gui) fn ask_conversations(&mut self, only: Option<HostId>, again: bool, _: &mut Context<Self>) {
-        let shown = self.projects();
+        let shown = self.list_folders();
         let hosts: Vec<HostId> = match only {
             Some(host) => vec![host],
             None => self.hosts(),

@@ -124,6 +124,7 @@ impl StandIn {
                     lifecycle: molf_proto::Lifecycle::Running,
                     agent: None,
                     pinned: false,
+                    repo: None,
                 };
                 if self.exit_at_once.get() {
                     return (CallResult::Spawned { session: info }, Vec::new());

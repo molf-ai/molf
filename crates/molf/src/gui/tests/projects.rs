@@ -40,7 +40,8 @@ fn sessions_are_filed_under_the_project_that_holds_their_folder(cx: &mut TestApp
     let window = start_in(cx, Daemon::default(), SETTINGS, &["/app/src", "/app-fix", "/elsewhere"]);
     assert!(has(cx, window, "project-0"));
     assert!(has(cx, window, "project-1"), "an empty project shows its head");
-    assert!(has(cx, window, "head-others"), "what no project holds is under Other");
+    assert!(has(cx, window, "other-0"), "what no project holds is under Other");
+    assert!(has(cx, window, "worktree-fix"), "a worktree's rows under its own line");
     assert_eq!(listed(cx), vec![2, 3, 1, 4], "the project's rows, then the others, each in the person's order");
 
     press(cx, window, "project-0");
@@ -57,14 +58,49 @@ fn sessions_are_filed_under_the_project_that_holds_their_folder(cx: &mut TestApp
     assert_eq!(front.map(|s| s.id), Some(2), "the first row shown, not the first created");
 }
 
-/// S12: without projects the list is as it was — Pinned and Sessions.
+/// S12, D290: without projects and repositories the list is one folder,
+/// "Other"; there is no pinned part, and a pinned session stays where its
+/// folder is.
 #[gpui_kit::test]
-fn without_projects_the_list_has_its_two_sections(cx: &mut TestAppContext) {
+fn without_projects_the_list_is_other(cx: &mut TestAppContext) {
     let window = start_in(cx, Daemon::default(), "{}", &["/app"]);
-    assert!(has(cx, window, "head-pinned"));
-    assert!(has(cx, window, "head-others"));
+    assert!(has(cx, window, "other-0"));
+    assert!(!has(cx, window, "head-pinned") && !has(cx, window, "pinned-empty"));
     assert!(!has(cx, window, "project-0"));
-    assert_eq!(listed(cx), vec![1, 2]);
+    pin(cx, 2);
+    assert_eq!(listed(cx).len(), 2);
+    assert!(has(cx, window, "session-2"), "pinned, it is still under its folder");
+}
+
+/// S12, D290: a session in a repository no project holds is filed under
+/// the repository as a project of its own — a linked worktree under the
+/// main repository's, on a line of its own; "Keep as project" writes it
+/// down, and its mark can be chosen.
+#[gpui_kit::test]
+fn a_repository_is_a_project_of_its_own_until_it_is_kept(cx: &mut TestAppContext) {
+    let window = start_in(cx, Daemon::default(), "{}", &["/g/api-fix/src", "/g/api"]);
+    let repo = |root: &str, worktree: &str| molf_proto::Repo {
+        root: molf_proto::WirePath::from(root),
+        worktree: molf_proto::WirePath::from(worktree),
+        branch: (root != worktree).then(|| "feature/fix".to_string()),
+    };
+    change(cx, 2, |info| info.repo = Some(Box::new(repo("/g/api", "/g/api-fix"))));
+    change(cx, 3, |info| info.repo = Some(Box::new(repo("/g/api", "/g/api"))));
+    assert!(has(cx, window, "project-0"));
+    assert!(has(cx, window, "worktree-feature/fix"), "the worktree under the main repository, by its branch");
+    assert_eq!(listed(cx), vec![3, 2, 1], "the repository's own rows, its worktree's, then Other");
+    let folder = cx.update(|cx| shell::shell(cx).read(cx).list_folders()[0].clone());
+    assert_eq!((folder.name.as_str(), folder.icon.as_str()), ("api", "folder-git-2"));
+    assert!(shell::projects::COLORS.contains(&folder.color), "a colour of its own");
+
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_look(&folder, "rocket", 0x9ece6a, cx)));
+    cx.run_until_parked();
+    let file = cx.update(|cx| std::fs::read_to_string(shell::shell(cx).read(cx).dirs().settings_file())).unwrap();
+    assert!(file.contains(r#""path": "/g/api""#) && file.contains(r#""icon": "rocket""#), "{file}");
+    assert!(file.contains(r##""color": "#9ece6a""##), "{file}");
+    let kept = cx.update(|cx| shell::shell(cx).read(cx).list_folders()[0].clone());
+    assert!(kept.project.is_some(), "kept as a project with its mark");
+    assert_eq!(listed(cx), vec![3, 2, 1], "and its sessions with it");
 }
 
 /// S12: "+" on a project's head opens a terminal in its folder, on its host,

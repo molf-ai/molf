@@ -10,7 +10,6 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{AnyElement, App, ClickEvent, Context, DragMoveEvent, Role, SharedString, Window, div, prelude::*, px};
-use molf_core::projects::Section;
 use molf_keymap::actions::sessions::*;
 use molf_layout::Whereabouts;
 use molf_proto::SessionInfo;
@@ -42,13 +41,13 @@ impl Render for RowGhost {
     }
 }
 
-/// A session as its section lays it out.
+/// A session as its folder lays it out.
 pub(super) struct Row<'a> {
     pub key: Key,
     /// Its place in the person's order.
     pub index: usize,
-    /// The part of the list it is shown in (D115, S12).
-    pub section: Section,
+    /// The folder of the list it is shown in, by its place there (S12).
+    pub group: usize,
     /// The place in the order of the row shown under it in the same group.
     /// When that is not the very next place — the last row of a group, or
     /// a row of another project in between — a drop just after this row
@@ -83,7 +82,7 @@ fn tag(id: Key) -> String {
 
 impl SessionList {
     pub(super) fn row(&self, row: Row, focused: bool, shell: &Shell, cx: &Context<Self>) -> AnyElement {
-        let Row { key: id, index, section, next, info, place } = row;
+        let Row { key: id, index, group, next, info, place } = row;
         let theme: &Theme = cx.theme();
         let tag = tag(id);
         // Open in no window: dimmed; in another: its number; the active tab
@@ -138,8 +137,8 @@ impl SessionList {
             .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
             // Where a dragged row would land; after the last row of a group
             // the line is under it, since the next row is in another one.
-            .when(self.drop_index == Some(Slot { index, section }), |s| s.border_t_2().border_color(theme.drop_target))
-            .when(next != Some(index + 1) && self.drop_index == Some(Slot { index: index + 1, section }), |s| {
+            .when(self.drop_index == Some(Slot { index, group }), |s| s.border_t_2().border_color(theme.drop_target))
+            .when(next != Some(index + 1) && self.drop_index == Some(Slot { index: index + 1, group }), |s| {
                 s.border_b_2().border_color(theme.drop_target)
             })
             .when_some(tooltip, |row, tooltip| {
@@ -170,16 +169,16 @@ impl SessionList {
                     cx.new(|_| RowGhost(ghost))
                 }
             })
-            // A row dropped on a row joins that row's section (D115).
+            // A row dropped on a row goes beside it in the order.
             .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
                 let (b, p) = (event.bounds, event.event.position);
                 let at = if p.y < b.center().y { index } else { index + 1 };
-                this.track_drop(event, Slot { index: at, section }, cx);
+                this.track_drop(event, Slot { index: at, group }, cx);
             }))
-            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, Slot { index, section }, cx)))
+            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, Slot { index, group }, cx)))
             .context_menu({
-                let (here, pinned) = (self.window, info.pinned);
-                move |menu, _, cx| row_menu(menu, id, here, pinned, foreign, cx)
+                let here = self.window;
+                move |menu, _, cx| row_menu(menu, id, here, foreign, cx)
             });
         // The menu's commands act on the cursor: a right click puts it here.
         div()
@@ -286,11 +285,9 @@ impl SessionList {
 
 /// The row's menu. Its commands act on the cursor, which the right click
 /// put on this row; moving and bringing name the session itself.
-fn row_menu(menu: PopupMenu, id: Key, here: molf_layout::WindowId, pinned: bool, foreign: bool, cx: &App) -> PopupMenu {
-    let pin_label = if pinned { t!("session-unpin") } else { t!("session-pin") };
+/// No Pin: the list is folders, not a pinned part and the rest (D290).
+fn row_menu(menu: PopupMenu, id: Key, here: molf_layout::WindowId, foreign: bool, cx: &App) -> PopupMenu {
     let mut menu = menu
-        .item(PopupMenuItem::new(pin_label).action(Box::new(TogglePin)))
-        .separator()
         .item(PopupMenuItem::new(t!("session-rename")).action(Box::new(Rename)))
         .item(PopupMenuItem::new(t!("session-reset-name")).action(Box::new(ResetName)))
         .separator();

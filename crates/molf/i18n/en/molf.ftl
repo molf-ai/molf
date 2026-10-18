@@ -273,11 +273,6 @@ session-rename = Rename
 session-reset-name = Reset name
 session-open-in-new-window = Open in new window
 session-stop = Stop
-session-pin = Pin
-session-unpin = Unpin
-sessions-section-pinned = Pinned
-sessions-section-others = Sessions
-sessions-pinned-empty = Drag a session here to pin it
 
 ## Projects in the list (spec/sessions.md S12)
 
@@ -285,6 +280,12 @@ sessions-section-other = Other
 project-new-terminal = New terminal here
 project-add-folder = Add folder…
 project-remove = Remove project
+project-keep = Keep as project
+project-change-icon = Change icon…
+look-picker-title = Icon of { $project }
+look-picker-search = Search icons
+look-picker-about = Pick a colour, then an icon. A project without one shows a folder in a colour of its own.
+look-picker-done = Done
 project-pick-placeholder = Which project?
 project-pick-none = There is no project yet.
 project-pick-detail-on = { $path } on { $host }

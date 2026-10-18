@@ -26,6 +26,7 @@ mod names;
 mod net;
 mod pump;
 mod registry;
+mod repo;
 mod seat;
 mod server;
 mod settings;

@@ -23,6 +23,7 @@ fn session() -> SessionInfo {
             seen: false,
         }),
         pinned: false,
+        repo: None,
     }
 }
 

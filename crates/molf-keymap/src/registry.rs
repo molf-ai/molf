@@ -305,7 +305,7 @@ commands! {
         Stop () in "SessionList", hidden => "cmd-sessions-stop";
         /// The row under the list's cursor, or else the active tab's session
         /// (D115). No key by default: the menu and the palette.
-        TogglePin () needs [Terminal] => "cmd-sessions-toggle-pin";
+        TogglePin () needs [Terminal], hidden => "cmd-sessions-toggle-pin";
         LeaveList () in "SessionList", hidden => "cmd-sessions-leave-list";
     }
 

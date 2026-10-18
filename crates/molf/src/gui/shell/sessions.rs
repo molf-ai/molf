@@ -57,11 +57,6 @@ impl Shell {
         self.views.get(&session).map(|(view, _)| view)
     }
 
-    /// The list's pinned rows are its first this many (D115).
-    pub fn pinned_count(&self) -> usize {
-        self.table.pinned_count()
-    }
-
     /// What Stop does to this session: asks first when an agent ends with
     /// it (S2); `None` when it is gone.
     pub fn stop_of(&self, session: Key) -> Option<sessions::Stop> {
@@ -152,10 +147,13 @@ impl Shell {
         self.mark_seen_if_looked_at(cx);
         let changes = self.table.update(host, &update);
         // A session that comes or goes may have started or ended a
-        // conversation of an agent: the projects' list of them is asked
-        // again (S13).
-        if matches!(update, Update::SessionAdded { .. } | Update::SessionRemoved { .. }) {
-            self.ask_conversations(Some(host), true, cx);
+        // conversation of an agent: the folders' list of them is asked
+        // again (S13). One that moved may have opened a repository folder
+        // the list had not had: asked when the folders changed.
+        match update {
+            Update::SessionAdded { .. } | Update::SessionRemoved { .. } => self.ask_conversations(Some(host), true, cx),
+            Update::SessionChanged { .. } => self.ask_conversations(Some(host), false, cx),
+            _ => {}
         }
         match update {
             Update::SessionAdded { session } | Update::SessionChanged { session } => {

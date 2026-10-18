@@ -1,6 +1,10 @@
-//! A project in the list (S12): its head — mark, name, how many sessions,
-//! a "+" for a terminal in its folder, a menu — and under its sessions the
-//! agents' past conversations it offers to resume (S13).
+//! A folder of the list (S12, D290): its head — the project's mark in its
+//! colour, its name, how many sessions, and on hover the chevron that folds
+//! it and a "+" for a terminal in its folder — a line per worktree over that
+//! worktree's rows, and under the rows the agents' past conversations it
+//! offers to resume (S13).
+
+use std::path::{Path, PathBuf};
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
@@ -9,37 +13,41 @@ use gpui_kit::component::{
     tooltip::Tooltip,
 };
 use gpui_kit::{AnyElement, ClickEvent, Context, DragMoveEvent, Hsla, Role, SharedString, div, prelude::*};
+use molf_core::projects::{Kind, worktree_name};
 use molf_layout::Place;
 use molf_proto::Conversation;
 
 use super::{Fold, SessionList, Slot};
 use crate::gui::{
     control::control_with_id,
+    look,
     scale::rems_from_px,
-    shell::{self, Dragged, Shell, projects::Shown},
+    shell::{self, Dragged, Shell, projects::ListFolder},
     table::HostId,
 };
 use crate::t;
 
-/// The mark of a conversation to resume: Lucide's `message-square-text`, from the
-/// catalogue behind the library's icons (`assets`).
+/// The mark of a conversation to resume: Lucide's `message-square-text`,
+/// from the catalogue behind the library's icons (`assets`).
 pub(crate) const RESUME: &str = "icons/message-square-text.svg";
 
-/// Folded or open, as the head of a group shows it.
-pub(super) fn chevron(folded: bool, theme: &Theme) -> impl IntoElement {
-    Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown })
-        .xsmall()
-        .text_color(theme.muted_foreground)
+/// The mark of a worktree's line: Lucide's `git-branch`.
+pub(crate) const BRANCH: &str = "icons/git-branch.svg";
+
+/// A colour of the settings as GPUI draws it.
+pub(crate) fn color(rgb: u32) -> Hsla {
+    gpui_kit::rgb(rgb).into()
 }
 
-/// A project's mark: its Lucide icon in its colour; else the first letter
-/// of its name on that colour, as Orca draws a repository without an icon.
-fn mark(project: &Shown, theme: &Theme) -> AnyElement {
-    let color: Hsla = project.color.map_or(theme.muted_foreground, |rgb| gpui_kit::rgb(rgb).into());
-    if let Some(path) = project.icon.as_deref().and_then(crate::gui::assets::lucide) {
-        return Icon::default().path(path).xsmall().text_color(color).flex_none().into_any_element();
+/// A project's mark: its Lucide icon in its colour, 14 px; a name the
+/// catalogue does not have is the name's first letter on that colour, as
+/// Orca draws a repository without an icon.
+pub(crate) fn mark(icon: &str, rgb: u32, name: &str) -> AnyElement {
+    let tint = color(rgb);
+    if let Some(path) = crate::gui::assets::lucide(icon) {
+        return Icon::default().path(path).text_color(tint).size(rems_from_px(14.)).flex_none().into_any_element();
     }
-    let initial: String = project.name.chars().next().map(String::from).unwrap_or_default();
+    let initial: String = name.chars().next().map(String::from).unwrap_or_default();
     div()
         .size(rems_from_px(14.))
         .flex_none()
@@ -47,7 +55,7 @@ fn mark(project: &Shown, theme: &Theme) -> AnyElement {
         .items_center()
         .justify_center()
         .rounded(rems_from_px(3.))
-        .bg(color)
+        .bg(tint)
         .text_color(gpui_kit::white())
         .text_size(rems_from_px(9.))
         .font_weight(gpui_kit::FontWeight::BOLD)
@@ -55,73 +63,100 @@ fn mark(project: &Shown, theme: &Theme) -> AnyElement {
         .into_any_element()
 }
 
+/// Folded or open, as a head shows it on hover.
+fn chevron(folded: bool, theme: &Theme) -> Icon {
+    Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown })
+        .xsmall()
+        .text_color(theme.muted_foreground)
+}
+
 impl SessionList {
-    /// The head of a project's group (S12). A click folds it here; "+" opens
-    /// a terminal in its folder on its host; a row dropped on it joins the
-    /// rows that are not pinned, before the group's first.
-    pub(super) fn project_head(
+    /// The head of a folder (S12). A click folds it here; "+" opens a
+    /// terminal in its folder on its host; a row dropped on it goes before
+    /// its first. "Other" has no mark of its own and no "+".
+    #[allow(clippy::too_many_arguments, reason = "one head, drawn from what the list already worked out")]
+    pub(super) fn folder_head(
         &self,
-        project: &Shown,
-        count: usize,
+        folder: &ListFolder,
+        group: usize,
         target: Slot,
+        fold: Fold,
         folded: bool,
         shell: &Shell,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme: &Theme = cx.theme();
-        let index = project.index;
-        let selector = format!("project-{index}");
-        let fold = Fold::Project(project.host, project.root.clone());
-        let (host, root, path) = (project.host, project.root.clone(), project.path.clone());
+        let host = folder.host;
         let here = self.window;
-        let connected = shell.connected_to(host);
-        let plus_selector = format!("project-new-{index}");
-        let plus = Button::new(SharedString::from(plus_selector.clone()))
-            .icon(IconName::Plus)
-            .ghost()
-            .xsmall()
-            .accessibility_label(t!("project-new-terminal"))
-            .invisible()
-            .when(connected, |b| b.group_hover("project-head", |s| s.visible()))
-            .on_click(cx.listener({
-                let root = root.clone();
-                move |this, _: &ClickEvent, _, cx| {
+        let other = matches!(folder.kind, Kind::Other(_));
+        let selector = if other { format!("other-{host}") } else { format!("project-{group}") };
+        let name: SharedString = if other { t!("sessions-section-other").into() } else { folder.name.clone().into() };
+        let hover = theme.foreground.opacity(look::HOVER_ALPHA);
+        let plus = folder.root.clone().filter(|_| shell.connected_to(host)).map(|root| {
+            let selector = format!("project-new-{group}");
+            let button = Button::new(SharedString::from(selector.clone()))
+                .icon(IconName::Plus)
+                .ghost()
+                .xsmall()
+                .accessibility_label(t!("project-new-terminal"))
+                .invisible()
+                .group_hover("folder-head", |s| s.visible())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     let root = root.clone();
                     shell::later(cx, move |shell, cx| shell.spawn_at(host, root, Place::Window(here), cx));
                     this.keyboard_to_terminal(cx);
-                }
-            }));
-        let tooltip: SharedString = root.display().to_string().into();
-        control_with_id(SharedString::from(selector.clone()), Role::ListItem, project.name.clone())
+                }));
+            div().flex_none().debug_selector(move || selector.clone()).child(button)
+        });
+        let tooltip: Option<SharedString> = folder.root.as_ref().map(|root| root.display().to_string().into());
+        let menu_folder = folder.clone();
+        let icon = if other {
+            Icon::new(IconName::Folder)
+                .text_color(theme.muted_foreground)
+                .size(rems_from_px(14.))
+                .flex_none()
+                .into_any_element()
+        } else {
+            mark(&folder.icon, folder.color, &folder.name)
+        };
+        let head = control_with_id(SharedString::from(selector.clone()), Role::ListItem, name.clone())
             .debug_selector(move || selector.clone())
-            .group("project-head")
+            .group("folder-head")
             .flex()
             .items_center()
             .gap_2()
-            .h(rems_from_px(26.))
+            .h(rems_from_px(28.))
             .pl_2()
             .pr_1()
             .mt_1()
-            .rounded(theme.radius)
-            .text_xs()
-            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            .text_color(theme.foreground)
+            .rounded(rems_from_px(look::HOVER_RADIUS))
             .cursor_pointer()
-            .hover(|s| s.bg(theme.list_hover))
+            .hover(move |s| s.bg(hover))
             .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .child(chevron(folded, theme))
-            .child(mark(project, theme))
-            .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(project.name.clone()))
+            .when_some(tooltip, |head, tooltip| {
+                head.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            })
+            .child(icon)
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_size(rems_from_px(12.))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(theme.foreground)
+                    .child(name),
+            )
             .child(
                 div()
                     .flex_none()
-                    .font_weight(gpui_kit::FontWeight::NORMAL)
+                    .text_size(rems_from_px(11.))
                     .text_color(theme.muted_foreground)
-                    .child(SharedString::from(count.to_string())),
+                    .child(SharedString::from(folder.rows.len().to_string())),
             )
-            // Another host's projects say whose they are, as its rows do
+            // Another host's folders say whose they are, as its rows do
             // (D211).
             .children(shell.far_name(host).map(|far| {
                 div()
@@ -129,35 +164,82 @@ impl SessionList {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .font_weight(gpui_kit::FontWeight::NORMAL)
+                    .text_size(rems_from_px(11.))
                     .text_color(theme.muted_foreground)
                     .child(SharedString::from(far))
             }))
             .child(div().flex_1())
-            .child(div().flex_none().debug_selector(move || plus_selector.clone()).child(plus))
+            // Folded, the chevron says so all the time; open, on hover.
+            .child(
+                div()
+                    .flex_none()
+                    .child(chevron(folded, theme))
+                    .when(!folded, |c| c.invisible().group_hover("folder-head", |s| s.visible())),
+            )
+            .children(plus)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_fold(fold.clone(), cx)))
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
             )
-            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, target, cx)))
-            .context_menu(move |menu, _, _| project_menu(menu, host, index, root.clone(), path.clone(), here))
+            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, target, cx)));
+        if other {
+            return head.into_any_element();
+        }
+        head.context_menu(move |menu, _, _| folder_menu(menu, &menu_folder, here)).into_any_element()
+    }
+
+    /// The line over a worktree's rows: its branch, else what its folder
+    /// adds to the project's name.
+    pub(super) fn worktree_line(
+        &self,
+        folder: &ListFolder,
+        worktree: &Path,
+        branch: Option<String>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme: &Theme = cx.theme();
+        let own = folder.root.clone().unwrap_or_default();
+        let name = branch.unwrap_or_else(|| worktree_name(worktree, &own));
+        let tooltip: SharedString = worktree.display().to_string().into();
+        let selector = format!("worktree-{name}");
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(rems_from_px(20.))
+            .pl(rems_from_px(26.))
+            .text_size(rems_from_px(11.))
+            .text_color(theme.muted_foreground)
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .child(Icon::default().path(BRANCH).size(rems_from_px(11.)).flex_none())
+            .child(
+                div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(SharedString::from(name)),
+            )
             .into_any_element()
     }
 
-    /// The conversations `project` offers to resume (S13), at most
-    /// `sidebar.conversations` of them, newest first: a line each, its
+    /// The conversations the folder at `group` offers to resume (S13), at
+    /// most `sidebar.conversations` of them, newest first: a line each, its
     /// title; a click resumes it in a new terminal of this window.
-    pub(super) fn conversations(&self, project: &Shown, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn conversations(
+        &self,
+        folders: &[ListFolder],
+        group: usize,
+        shell: &Shell,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
         let limit = usize::from(shell.settings().sidebar.conversations);
-        let shown = shell.projects();
         let here = self.window;
         let theme: &Theme = cx.theme();
+        let host: HostId = folders[group].host;
+        let hover = theme.foreground.opacity(look::HOVER_ALPHA);
         shell
-            .conversations_of(project, &shown)
+            .conversations_of(folders, group)
             .into_iter()
             .take(limit)
             .map(|conversation| {
-                let host: HostId = project.host;
                 let selector = format!("conversation-{}", conversation.id);
                 let tooltip: SharedString = conversation.cwd.display_from(shell.home_of(host)).into();
                 let resumed: Conversation = conversation.clone();
@@ -169,13 +251,13 @@ impl SessionList {
                     .h(rems_from_px(24.))
                     .pl(rems_from_px(26.))
                     .pr_1()
-                    .rounded(theme.radius)
-                    .text_xs()
+                    .rounded(rems_from_px(look::HOVER_RADIUS))
+                    .text_size(rems_from_px(11.))
                     .text_color(theme.muted_foreground)
                     .cursor_pointer()
-                    .hover(|s| s.bg(theme.list_hover).text_color(theme.foreground))
+                    .hover(move |s| s.bg(hover))
                     .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-                    .child(Icon::default().path(RESUME).xsmall().flex_none())
+                    .child(Icon::default().path(RESUME).size(rems_from_px(12.)).flex_none())
                     .child(
                         div()
                             .min_w_0()
@@ -195,27 +277,42 @@ impl SessionList {
     }
 }
 
-/// A project head's menu: a terminal there, another folder of it, out of
-/// the list.
-fn project_menu(
-    menu: PopupMenu,
-    host: HostId,
-    index: usize,
-    root: std::path::PathBuf,
-    path: String,
-    here: molf_layout::WindowId,
-) -> PopupMenu {
-    menu.item(PopupMenuItem::new(t!("project-new-terminal")).on_click(move |_, _, cx| {
-        let root = root.clone();
-        shell::later(cx, move |shell, cx| shell.spawn_at(host, root, Place::Window(here), cx))
-    }))
-    .item(
-        PopupMenuItem::new(t!("project-add-folder"))
-            .on_click(move |_, window, cx| super::add_project::open_folder(index, window, cx)),
-    )
-    .separator()
-    .item(PopupMenuItem::new(t!("project-remove")).on_click(move |_, _, cx| {
-        let path = path.clone();
-        shell::later(cx, move |shell, cx| shell.remove_project(index, &path, cx))
-    }))
+/// A folder head's menu: a terminal there, its mark, another folder of it,
+/// out of the list — or, for a repository found by itself, kept as a
+/// project.
+fn folder_menu(menu: PopupMenu, folder: &ListFolder, here: molf_layout::WindowId) -> PopupMenu {
+    let host = folder.host;
+    let mut menu = menu;
+    if let Some(root) = folder.root.clone() {
+        menu = menu.item(PopupMenuItem::new(t!("project-new-terminal")).on_click(move |_, _, cx| {
+            let root: PathBuf = root.clone();
+            shell::later(cx, move |shell, cx| shell.spawn_at(host, root, Place::Window(here), cx))
+        }));
+    }
+    let picked = folder.clone();
+    menu = menu.item(
+        PopupMenuItem::new(t!("project-change-icon"))
+            .on_click(move |_, window, cx| super::look_picker::open(picked.clone(), window, cx)),
+    );
+    match &folder.project {
+        Some(project) => {
+            let (index, path) = (project.index, project.path.clone());
+            menu.item(
+                PopupMenuItem::new(t!("project-add-folder"))
+                    .on_click(move |_, window, cx| super::add_project::open_folder(index, window, cx)),
+            )
+            .separator()
+            .item(PopupMenuItem::new(t!("project-remove")).on_click(move |_, _, cx| {
+                let path = path.clone();
+                shell::later(cx, move |shell, cx| shell.remove_project(index, &path, cx))
+            }))
+        }
+        None => {
+            let kept = folder.clone();
+            menu.separator().item(PopupMenuItem::new(t!("project-keep")).on_click(move |_, _, cx| {
+                let kept = kept.clone();
+                shell::later(cx, move |shell, cx| shell.keep_repo(&kept, cx))
+            }))
+        }
+    }
 }

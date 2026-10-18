@@ -355,7 +355,10 @@ impl SessionList {
                 .items_center()
                 .gap(rems_from_px(2.))
                 .min_w_0()
-                .flex_shrink(4.)
+                // Gives way all but whole before the name gives way at all
+                // (D333): a shrink is weighed by width, and the hint is
+                // narrow.
+                .flex_shrink(1000.)
                 .overflow_hidden()
                 .px(rems_from_px(3.))
                 .rounded(rems_from_px(look::HOVER_RADIUS))

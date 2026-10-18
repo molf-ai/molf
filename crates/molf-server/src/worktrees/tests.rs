@@ -416,6 +416,8 @@ fn the_facts_of_every_worktree_say_what_is_merged_pushed_and_committed() {
     assert_eq!((done.committed, done.subject.as_deref()), (Some(long_ago), Some("done-file")));
     assert_eq!((done.changes, done.unpushed), (Some(0), Some(0)));
     assert!(done.used.is_some(), "its HEAD moved when it was made");
+    let loose_used = facts.worktrees.iter().all(|w| w.used >= w.committed);
+    assert!(loose_used, "a commit is a sign of life: never used before committed");
 
     let wip_facts = of("wip");
     assert!(!wip_facts.merged);

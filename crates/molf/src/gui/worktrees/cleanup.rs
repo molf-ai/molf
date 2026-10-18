@@ -320,13 +320,16 @@ impl CleanupDialog {
 }
 
 impl Render for CleanupDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let shell = shell::shell(cx).read(cx);
         let host_name = shell.host_name(self.host);
         let default = shell.repo_facts(self.host, &self.root).map(|repo| repo.default.clone()).unwrap_or_default();
         let text = |text: String| div().text_sm().child(SharedString::from(text));
+        // The rows scroll within what the window leaves: in a short window
+        // a fixed height pushed "Remove" out of it.
+        let rows_room = (window.viewport_size().height - scaled_px(300., window)).max(scaled_px(160., window));
         let mut body = v_flex().debug_selector(|| "worktree-cleanup".into()).gap_3();
         match &self.phase {
             Phase::Asking => {
@@ -348,12 +351,7 @@ impl Render for CleanupDialog {
                 let rows: Vec<AnyElement> =
                     self.rows.iter().map(|row| self.row(row, &default, &host_name, cx)).collect();
                 body = body.child(text(t!("worktree-cleanup-about")).text_color(muted)).child(
-                    v_flex()
-                        .id("worktree-cleanup-rows")
-                        .max_h(rems_from_px(360.))
-                        .overflow_y_scroll()
-                        .gap_3()
-                        .children(rows),
+                    v_flex().id("worktree-cleanup-rows").max_h(rows_room).overflow_y_scroll().gap_3().children(rows),
                 );
             }
         }

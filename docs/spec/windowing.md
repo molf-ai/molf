@@ -266,7 +266,10 @@ gpui-component (теперь GPUI Kit) со своей полосой сверх
 окно без фокуса на скрытом терминале, вкладки с одинаковым именем (найдено
 вживую); `a_tab_dropped_on_another_tab_reorders`,
 `a_tab_crossing_the_line_changes_section`,
-`the_keyboard_walks_moves_and_hides_tabs`. Вживую под Xvfb: `top` на правый
+`the_keyboard_walks_moves_and_hides_tabs`; строка острова при активном
+списке — о вкладке впереди, другого хоста, а не о вкладке этой машины
+позади (`the_foot_line_follows_the_tab_in_front_with_the_list_active`, D312;
+прежним путём тест падает). Вживую под Xvfb: `top` на правый
 край — PID и часы идут; 2×1+1 и `ctrl-shift-right`; `alt-2`; вкладка с
 `top` за окно — второе окно в точке отпускания, `molf — 2`, `top` идёт;
 возврат в группу первого окна — второе закрылось; `kill -9` окна — оба окна

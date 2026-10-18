@@ -285,7 +285,8 @@ mod tests {
             prompt(r#""<local-command-stdout>Set model</local-command-stdout>""#),
             prompt(r#"[{"type":"text","text":"[Request interrupted by user]"}]"#),
             r#"{"type":"user","isMeta":true,"message":{"role":"user","content":"Caveat: …"}}"#.to_string(),
-            r#"{"type":"user","isSidechain":true,"message":{"role":"user","content":"a sub-agent's task"}}"#.to_string(),
+            r#"{"type":"user","isSidechain":true,"message":{"role":"user","content":"a sub-agent's task"}}"#
+                .to_string(),
         ] {
             assert!(read(&[answered.clone(), not_asked.clone()].join("\n")).answered, "{not_asked}");
         }

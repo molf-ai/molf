@@ -161,8 +161,11 @@ impl TerminalView {
         if self.for_program(event.modifiers.shift) {
             // A button pressed elsewhere — on the scrollbar, over the
             // switch — moves as a pointer with nothing held, for the program.
-            let button =
-                event.pressed_button.and_then(wire_button).filter(|b| self.held.contains(b)).unwrap_or(WireButton::None);
+            let button = event
+                .pressed_button
+                .and_then(wire_button)
+                .filter(|b| self.held.contains(b))
+                .unwrap_or(WireButton::None);
             return self.report_mouse(MouseKind::Motion, button, &event.modifiers, event.position, cx);
         }
         if self.selecting && event.pressed_button == Some(MouseButton::Left) {

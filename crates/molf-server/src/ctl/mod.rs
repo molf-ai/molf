@@ -345,8 +345,8 @@ fn last_message(dirs: &Dirs, id: &str, transcript: Option<PathBuf>, wait: Durati
         None => molf_platform::running::session_processes(dirs).unwrap_or_default(),
     };
     let locate = || transcript.clone().or_else(|| transcript_of(&info, process_of(&processes, &info)));
-    let (path, reading) = claude::read_answered(locate, if working { Duration::ZERO } else { wait }).map_err(
-        |unread| match unread {
+    let (path, reading) =
+        claude::read_answered(locate, if working { Duration::ZERO } else { wait }).map_err(|unread| match unread {
             claude::Unread::Missing => {
                 Failure::new("no_transcript", 1, t!("ctl-no-transcript", id = info.id.to_string()))
             }
@@ -355,8 +355,7 @@ fn last_message(dirs: &Dirs, id: &str, transcript: Option<PathBuf>, wait: Durati
                 1,
                 t!("ctl-transcript-unreadable", path = path.display().to_string(), error = error.to_string()),
             ),
-        },
-    )?;
+        })?;
     let shown = path.display().to_string();
     let message = match (reading.last, reading.answered || working) {
         (Some(message), true) => message,

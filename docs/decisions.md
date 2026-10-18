@@ -8069,7 +8069,8 @@ Mac».
 клик в неё делает её активной (`group_body`, `focus_group`).
 
 **Что тянет за собой.** W8a в [windowing.md](spec/windowing.md);
-`shell/layout.rs`, `window/top_bar.rs`.
+`shell/layout.rs`, `window/top_bar.rs`. Панель изменений (D300) говорит о
+той же вкладке — `front_of` у неё общий со строкой.
 
 ## D313 — `last-message` ждёт ответа на последний запрос
 

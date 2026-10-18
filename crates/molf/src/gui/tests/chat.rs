@@ -186,7 +186,6 @@ fn the_switch_over_a_screen_with_the_mouse_takes_the_click(cx: &mut TestAppConte
     // the program's.
     press(cx, window, "island-foot");
     assert_eq!(mouse_reports(cx), 2, "no release without its press");
-
 }
 
 /// D310: the switch takes the click from the pane, and with it what the

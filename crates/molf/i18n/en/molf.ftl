@@ -905,6 +905,12 @@ changes-files = { $count ->
 changes-truncated = Only the first { $count } files are listed.
 changes-lines-added = +{ $count }
 changes-lines-removed = −{ $count }
+# The same on a tab or a row, where the room is the name's: thousands and
+# millions of lines, rounded down.
+changes-lines-added-thousands = +{ $count }k
+changes-lines-removed-thousands = −{ $count }k
+changes-lines-added-millions = +{ $count }M
+changes-lines-removed-millions = −{ $count }M
 changes-binary = binary
 # A changed file's kind: the letter git shows in a list, and what it means
 # when the pointer rests on it.

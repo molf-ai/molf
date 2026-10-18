@@ -77,6 +77,60 @@ fn nothing_is_watched_until_the_panel_opens_and_nothing_after_it_closes(cx: &mut
     assert_eq!(state(cx, 2), None, "and what it said is forgotten");
 }
 
+/// A tab's name keeps its first eight characters whatever stands beside it
+/// (live check: "+35649 −362" and the host's name left "golove-frontend"
+/// as "g…"): the badge is short, and cut before the name is.
+#[gpui_kit::test]
+fn a_badge_never_takes_a_tab_s_name(cx: &mut TestAppContext) {
+    let (devbox, window) = with_devbox(cx);
+    let id = cx.update(|cx| shell::shell(cx).read(cx).model().windows()[0].id);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| shell.spawn_at(devbox, PathBuf::from("/srv"), Place::Window(id), cx))
+    });
+    cx.run_until_parked();
+    change(cx, 1, |info| info.name = "golove-frontend".into());
+    let tab = model(cx).tab_of(SessionId::new(LOCAL, 1)).expect("a tab");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| drop(shell.apply(cx, |ws| ws.select(tab)))));
+    cx.simulate_keystrokes(window, "ctrl-shift-g");
+    cx.run_until_parked();
+    let huge = GitState::Repository(GitStatus {
+        files: vec![GitFile {
+            path: "package-lock.json".into(),
+            unstaged: Some(GitChange::Modified),
+            lines: Some((35649, 362)),
+            ..GitFile::default()
+        }],
+        ..GitStatus::default()
+    });
+    told(cx, 1, huge);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    let bounds = |vcx: &mut VisualTestContext, selector: String| {
+        vcx.debug_bounds(leak(selector.clone())).unwrap_or_else(|| panic!("no {selector}"))
+    };
+    let name = bounds(&mut vcx, format!("tab-name-{}", tab.0));
+    let badge = bounds(&mut vcx, "changes-badge-0-1".to_string());
+    let close = bounds(&mut vcx, format!("close-{}", tab.0));
+    let whole = bounds(&mut vcx, format!("tab-{}", tab.0));
+    let floor = vcx.update(|window, _| crate::gui::look::name_floor("golove-frontend").to_pixels(window.rem_size()));
+    assert!(name.size.width >= floor, "the name keeps its floor: {name:?} {floor:?}");
+    assert!(
+        badge.right() <= close.left() && close.right() <= whole.right(),
+        "nothing pushed out: name {name:?} badge {badge:?} close {close:?} tab {whole:?}"
+    );
+}
+
+#[test]
+fn a_badge_says_large_counts_short_and_never_more() {
+    assert_eq!(changes::added_short(999), "+999");
+    assert_eq!(changes::added_short(1_999), "+1.9k");
+    assert_eq!(changes::added_short(2_000), "+2k");
+    assert_eq!(changes::added_short(35_649), "+35k");
+    assert_eq!(changes::removed_short(362), "−362");
+    assert_eq!(changes::removed_short(1_250_000), "−1.2M");
+    assert_eq!(changes::removed_short(48_000_000), "−48M");
+}
+
 #[gpui_kit::test]
 fn a_new_session_joins_the_watch(cx: &mut TestAppContext) {
     let daemon = Daemon::default();

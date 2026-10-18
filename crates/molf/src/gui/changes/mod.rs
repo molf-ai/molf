@@ -194,7 +194,8 @@ pub(in crate::gui) fn removed_color(theme: &Theme) -> Hsla {
     if theme.is_dark() { rgb(0xf7768e).into() } else { theme.red }
 }
 
-/// `+12 −3`, each in its colour; either left out when nothing.
+/// `+12 −3`, each in its colour; either left out when nothing. The panel
+/// says the numbers whole.
 fn line_counts(added: u32, removed: u32, theme: &Theme) -> impl IntoElement + use<> {
     h_flex()
         .flex_none()
@@ -207,9 +208,70 @@ fn line_counts(added: u32, removed: u32, theme: &Theme) -> impl IntoElement + us
         })
 }
 
+/// `+35k −362` as one line of text, each count in its colour: cut where
+/// there is no room, it ends in an ellipsis rather than in a number that
+/// looks whole ("−3" of "−362").
+fn short_counts(added: u32, removed: u32, theme: &Theme) -> gpui_kit::StyledText {
+    let mut text = String::new();
+    let mut runs = Vec::new();
+    for (count, words, color) in
+        [(added, added_short(added), added_color(theme)), (removed, removed_short(removed), removed_color(theme))]
+    {
+        if count == 0 {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        let start = text.len();
+        text.push_str(&words);
+        runs.push((start..text.len(), gpui_kit::HighlightStyle { color: Some(color), ..Default::default() }));
+    }
+    gpui_kit::StyledText::new(text).with_highlights(runs)
+}
+
+/// A count as a badge has room for: whole up to 999, then thousands — to a
+/// tenth under ten thousand — then millions, rounded down, so the badge
+/// never says more than there is. `+35649` on a tab took the room of the
+/// tab's name; the panel's header says the number whole.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Short {
+    Whole(u32),
+    Thousands(f64),
+    Millions(f64),
+}
+
+fn short(count: u32) -> Short {
+    match count {
+        0..=999 => Short::Whole(count),
+        1_000..=9_999 => Short::Thousands(f64::from(count / 100) / 10.0),
+        10_000..=999_999 => Short::Thousands(f64::from(count / 1_000)),
+        1_000_000..=9_999_999 => Short::Millions(f64::from(count / 100_000) / 10.0),
+        _ => Short::Millions(f64::from(count / 1_000_000)),
+    }
+}
+
+pub(in crate::gui) fn added_short(count: u32) -> String {
+    match short(count) {
+        Short::Whole(count) => t!("changes-lines-added", count = count),
+        Short::Thousands(count) => t!("changes-lines-added-thousands", count = count),
+        Short::Millions(count) => t!("changes-lines-added-millions", count = count),
+    }
+}
+
+pub(in crate::gui) fn removed_short(count: u32) -> String {
+    match short(count) {
+        Short::Whole(count) => t!("changes-lines-removed", count = count),
+        Short::Thousands(count) => t!("changes-lines-removed-thousands", count = count),
+        Short::Millions(count) => t!("changes-lines-removed-millions", count = count),
+    }
+}
+
 /// What a row of the list and a tab show of a session's repository while
-/// it is watched: its lines added and removed, or a dot when the changes
-/// have none to count (a binary file, a rename). Nothing when clean.
+/// it is watched: its lines added and removed, in short, or a dot when the
+/// changes have none to count (a binary file, a rename). Nothing when clean.
+/// The name beside it comes first: where both do not fit, the badge is cut,
+/// not the name (`look::name_floor`).
 pub(in crate::gui) fn badge(key: Key, cx: &App) -> Option<AnyElement> {
     let status: &GitStatus = state(key, cx)?.status()?;
     if status.is_clean() {
@@ -218,14 +280,19 @@ pub(in crate::gui) fn badge(key: Key, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     let (added, removed) = status.totals();
     let counts = (added, removed) != (0, 0);
-    Some(
-        h_flex()
-            .flex_none()
+    let badge = div().debug_selector(move || format!("changes-badge-{}-{}", key.host, key.id));
+    Some(if counts {
+        badge
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
             .text_size(rems_from_px(crate::gui::look::TEXT_SMALL))
-            .when(counts, |el| el.child(line_counts(added, removed, theme)))
-            .when(!counts, |el| el.child(div().size(rems_from_px(6.)).rounded_full().bg(theme.muted_foreground)))
-            .into_any_element(),
-    )
+            .child(short_counts(added, removed, theme))
+            .into_any_element()
+    } else {
+        badge.flex_none().size(rems_from_px(6.)).rounded_full().bg(theme.muted_foreground).into_any_element()
+    })
 }
 
 /// The button in the window's top strip that opens and closes the panel.

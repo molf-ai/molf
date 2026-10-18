@@ -124,16 +124,13 @@ pub fn run(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
         tracing::warn!("tray: list thread not started: {error}");
         return 1;
     }
-    // The daemon's SIGTERM on Windows (`want(false)`, `molf_server::tray`).
-    match molf_platform::windows::LeaveEvent::create("tray") {
-        Ok(event) => {
-            let _ = std::thread::Builder::new().name("tray-leave".into()).spawn(move || {
-                event.wait();
-                // SAFETY: a message to a window of this process.
-                unsafe { PostMessageW(window as HWND, CLOSE, 0, 0) };
-            });
-        }
-        Err(error) => tracing::warn!("tray: no leave event: {error}"),
+    // Asked to leave by the daemon (`want(false)`, `molf_server::tray`).
+    let asked = molf_platform::process::on_leave("tray", move || {
+        // SAFETY: a message to a window of this process.
+        unsafe { PostMessageW(window as HWND, CLOSE, 0, 0) };
+    });
+    if let Err(error) = asked {
+        tracing::warn!("tray: no leave event: {error}");
     }
 
     // SAFETY: the thread's message loop, until `CLOSE` quits it.

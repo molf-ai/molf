@@ -11,6 +11,18 @@ pub use std::os::unix::net::{UnixListener, UnixStream};
 #[cfg(windows)]
 pub use uds_windows::{UnixListener, UnixStream};
 
+/// A listener at `path` that only this user may connect to. On Unix the
+/// file says so (`0600`) — though not before `bind` returns: the directory
+/// it is in must be private already, and that is what keeps others out in
+/// the moment between. On Windows the runtime directory is in the profile,
+/// and its ACL is the whole story.
+pub fn bind_private(path: &std::path::Path) -> std::io::Result<UnixListener> {
+    let listener = UnixListener::bind(path)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    Ok(listener)
+}
+
 /// What `poll` waits on: a descriptor on Unix, a `SOCKET` on Windows.
 #[cfg(unix)]
 pub type RawSocket = std::os::fd::RawFd;
@@ -58,6 +70,56 @@ pub fn pair() -> std::io::Result<(UnixStream, UnixStream)> {
     Ok((near, far))
 }
 
+/// Starts `command` with `socket` as its standard input and output; its
+/// error output and the rest stay the command's to set. The command is
+/// consumed: kept, its copies of `socket` would hide the child going away.
+///
+/// On Windows, where a socket cannot be a child's standard handle, the child
+/// gets pipes and two threads copy between them and `socket`, each end
+/// passed on as an end — the child sees its input close, the socket its
+/// peer's half-close — so neither side notices the threads between. If they
+/// cannot be started, the child is ended and waited for.
+pub fn spawn_joined(mut command: std::process::Command, socket: UnixStream) -> std::io::Result<std::process::Child> {
+    #[cfg(unix)]
+    {
+        use std::{os::fd::OwnedFd, process::Stdio};
+        let input = socket.try_clone()?;
+        command.stdin(Stdio::from(OwnedFd::from(input))).stdout(Stdio::from(OwnedFd::from(socket)));
+        command.spawn()
+    }
+    #[cfg(windows)]
+    {
+        use std::process::Stdio;
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = command.spawn()?;
+        drop(command);
+        if let Err(error) = pour(&mut child, socket) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+        Ok(child)
+    }
+}
+
+#[cfg(windows)]
+fn pour(child: &mut std::process::Child, socket: UnixStream) -> std::io::Result<()> {
+    use std::io;
+    let (Some(mut input), Some(mut output)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(io::Error::other("a child without pipes"));
+    };
+    let mut reading = socket.try_clone()?;
+    let mut writing = socket;
+    std::thread::Builder::new().name("joined-in".into()).spawn(move || {
+        let _ = io::copy(&mut reading, &mut input);
+    })?;
+    std::thread::Builder::new().name("joined-out".into()).spawn(move || {
+        let _ = io::copy(&mut output, &mut writing);
+        let _ = writing.shutdown(std::net::Shutdown::Write);
+    })?;
+    Ok(())
+}
+
 /// Waits until any of `sockets` is readable — data, a connection to accept,
 /// or the peer's end — or `timeout` passes; `None` waits for ever. Says which
 /// are. An interrupted wait is an empty answer, not an error.
@@ -102,6 +164,26 @@ pub fn poll(sockets: &[RawSocket], timeout: Option<std::time::Duration>) -> std:
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
+
+    /// A child joined to a socket reads from it and writes to it, and the
+    /// end of either side reaches the other: `cat` echoes, sees the input
+    /// close, and its own end reads as the end of the stream.
+    #[test]
+    fn a_joined_child_talks_over_the_socket_and_its_end_is_heard() {
+        let (mut ours, theirs) = super::pair().unwrap();
+        #[cfg(unix)]
+        let cat = std::process::Command::new("cat");
+        // Git for Windows' `cat`; the stand has it (TS11).
+        #[cfg(windows)]
+        let cat = std::process::Command::new(r"C:\Program Files\Git\usr\bin\cat.exe");
+        let mut child = super::spawn_joined(cat, theirs).unwrap();
+        ours.write_all(b"echo").unwrap();
+        ours.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut got = Vec::new();
+        ours.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"echo");
+        assert!(child.wait().unwrap().success());
+    }
 
     /// Both ends carry bytes, and a half-close is seen by the other end as
     /// the end of the stream — what the order of hooks rests on.

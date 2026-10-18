@@ -1,4 +1,6 @@
-//! Agent notifications on the desktop (S11), one per session.
+//! Agent notifications on the desktop (S11), one per session: the
+//! freedesktop server on Linux, the shell's toasts on Windows, the Kit's own
+//! elsewhere.
 //!
 //! On Linux they go to `org.freedesktop.Notifications` from here rather than
 //! through GPUI's system notifications: those carry a title and a body and
@@ -28,22 +30,85 @@ impl Note {
 
 #[cfg(target_os = "linux")]
 pub use linux::Desktop;
+#[cfg(windows)]
+pub use windows::Desktop;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 use super::table::Key;
 
-#[cfg(not(target_os = "linux"))]
+/// Elsewhere — macOS — none: `Shell` falls back to the Kit's notifications
+/// when this is `None`.
+#[cfg(not(any(target_os = "linux", windows)))]
 pub struct Desktop;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 impl Desktop {
-    /// Elsewhere GPUI's own system notifications serve (`Shell` falls back
-    /// to them when this is `None`).
-    pub fn connect(_clicked: impl Fn(Key) + Send + 'static) -> Option<Self> {
+    pub fn connect(_clicked: impl Fn(Key) + Send + 'static, _cx: &gpui_kit::App) -> Option<Self> {
         None
     }
-    pub fn show(&self, _session: Key, _note: Note) {}
-    pub fn retract(&self, _session: Key) {}
+    pub fn show(&self, _session: Key, _note: Note, _cx: &gpui_kit::App) {}
+    pub fn retract(&self, _session: Key, _cx: &gpui_kit::App) {}
+}
+
+/// The shell's own toast through GPUI, which on Windows can take one back
+/// (`Hide`) — tagged with the session, so a newer note replaces its older
+/// one and a seen or ended session takes it away, as on Linux. A note the
+/// Kit pushes stays until it times out, and a toast left on screen is what
+/// the shell gives the front to when a window goes (seen on the stand).
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod windows {
+    use super::{super::table::Key, Note};
+
+    pub struct Desktop;
+
+    impl Desktop {
+        pub fn connect(clicked: impl Fn(Key) + Send + 'static, cx: &gpui_kit::App) -> Option<Self> {
+            cx.on_system_notification_response(move |response, _| {
+                if let Some(session) = session_of_tag(&response.tag) {
+                    clicked(session);
+                }
+            });
+            Some(Desktop)
+        }
+
+        pub fn show(&self, session: Key, note: Note, cx: &gpui_kit::App) {
+            cx.show_system_notification(gpui_kit::SystemNotification {
+                tag: note_tag(session).into(),
+                title: note.title.clone().into(),
+                body: note.body().into(),
+                actions: Vec::new(),
+            });
+        }
+
+        pub fn retract(&self, session: Key, cx: &gpui_kit::App) {
+            cx.dismiss_system_notification(&note_tag(session));
+        }
+    }
+
+    /// A session's note: its tag, and the session back from it when the
+    /// note is clicked.
+    fn note_tag(session: Key) -> String {
+        format!("session-{}-{}", session.host, session.id)
+    }
+
+    fn session_of_tag(tag: &str) -> Option<Key> {
+        let (host, id) = tag.strip_prefix("session-")?.split_once('-')?;
+        Some(Key::new(host.parse().ok()?, id.parse().ok()?))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_note_s_tag_names_its_session_back() {
+            let session = Key::new(3, 4_503_599_627_370_495);
+            assert_eq!(session_of_tag(&note_tag(session)), Some(session));
+            assert_eq!(session_of_tag("session-x-1"), None);
+            assert_eq!(session_of_tag("other"), None);
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -98,7 +163,7 @@ mod linux {
     impl Desktop {
         /// `None` without a session bus: the dot in the list and on the tab
         /// is still there (S11).
-        pub fn connect(clicked: impl Fn(Key) + Send + 'static) -> Option<Self> {
+        pub fn connect(clicked: impl Fn(Key) + Send + 'static, _cx: &gpui_kit::App) -> Option<Self> {
             let connection = Connection::session()
                 .inspect_err(|error| tracing::warn!("notifications: no session bus: {error}"))
                 .ok()?;
@@ -120,11 +185,11 @@ mod linux {
             Some(Desktop { commands })
         }
 
-        pub fn show(&self, session: Key, note: Note) {
+        pub fn show(&self, session: Key, note: Note, _cx: &gpui_kit::App) {
             let _ = self.commands.send(Command::Show(session, note));
         }
 
-        pub fn retract(&self, session: Key) {
+        pub fn retract(&self, session: Key, _cx: &gpui_kit::App) {
             let _ = self.commands.send(Command::Retract(session));
         }
     }

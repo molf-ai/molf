@@ -105,7 +105,7 @@ pub(crate) fn prepare(hook: &Path) -> std::io::Result<Injection> {
     // A profile with a space in its name is common on Windows; its 8.3 name
     // has none (plan/windows.md).
     #[cfg(windows)]
-    let short = short_path(hook);
+    let short = molf_platform::windows::short_path(hook);
     #[cfg(windows)]
     let hook = match &short {
         Some(short) if !plain_path(utf8(hook)?) => short.as_path(),
@@ -119,23 +119,6 @@ pub(crate) fn prepare(hook: &Path) -> std::io::Result<Injection> {
         ));
     }
     Ok(Injection { words: overrides(hook), stand_aside: &[] })
-}
-
-/// The 8.3 form of `path`, when the volume keeps one.
-#[cfg(windows)]
-fn short_path(path: &Path) -> Option<std::path::PathBuf> {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let mut buffer = vec![0u16; 1024];
-    // SAFETY: a NUL-terminated input and a buffer of the length given.
-    let len = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(
-            wide.as_ptr(),
-            buffer.as_mut_ptr(),
-            buffer.len() as u32,
-        )
-    } as usize;
-    (len > 0 && len < buffer.len()).then(|| std::ffi::OsString::from_wide(&buffer[..len]).into())
 }
 
 pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {

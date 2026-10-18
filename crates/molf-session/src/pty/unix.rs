@@ -360,3 +360,22 @@ fn reap(shared: &Shared, child: libc::pid_t) -> Exit {
         std::thread::sleep(REAP_RETRY);
     }
 }
+
+/// No pseudoconsole's handles to keep from a child: the pty's descriptors
+/// are close-on-exec from birth.
+pub(crate) fn start_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
+    None
+}
+
+/// Nothing to choose: there is one pty.
+pub(crate) fn choose() {}
+
+/// The daemon's environment, which is the login shell's (D208).
+pub(crate) fn base_environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    std::env::vars_os().collect()
+}
+
+/// A pty takes the engine's bytes as they are.
+pub(crate) fn key_bytes(_key: &str, _held: u8, _action: crate::KeyAction, encoded: Vec<u8>) -> Vec<u8> {
+    encoded
+}

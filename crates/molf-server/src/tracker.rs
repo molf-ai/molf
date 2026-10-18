@@ -102,8 +102,7 @@ impl ScreenTracker {
             rows,
             around,
             cursor: (cursor_moved || full).then_some(screen.cursor),
-            fg: (colours_moved || full).then_some(screen.fg),
-            bg: (colours_moved || full).then_some(screen.bg),
+            colours: (colours_moved || full).then_some((screen.fg, screen.bg)),
             scrollback: (scrollback_moved || full).then_some(screen.scrollback),
             history_revision: (history_moved || full).then_some(screen.history_revision),
             mouse: (mouse_moved || full).then_some(screen.mouse),
@@ -312,7 +311,13 @@ mod tests {
         use molf_client::screen::testing::line;
         let rows = 40;
         let wide = |n: usize| -> Line {
-            (0..12).map(|w| Span { text: format!("w{n:05}x{w:03} "), fg: Some(w as u32), ..Span::default() }).collect()
+            (0..12)
+                .map(|w| Span {
+                    text: format!("w{n:05}x{w:03} "),
+                    fg: Some(molf_proto::Colour::Ansi(w as u8)),
+                    ..Span::default()
+                })
+                .collect()
         };
         let mut picture = screen(&[""; 40]);
         picture.rows = (0..rows).map(wide).collect();
@@ -573,7 +578,11 @@ mod round_trip {
         picture.rows = (0..40)
             .map(|n| {
                 (0..12)
-                    .map(|w| Span { text: format!("w{n:05}x{w:03} "), fg: Some(w as u32), ..Span::default() })
+                    .map(|w| Span {
+                        text: format!("w{n:05}x{w:03} "),
+                        fg: Some(molf_proto::Colour::Ansi(w as u8)),
+                        ..Span::default()
+                    })
                     .collect()
             })
             .collect();

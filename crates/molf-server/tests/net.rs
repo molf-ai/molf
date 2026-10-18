@@ -643,7 +643,7 @@ fn the_phone_gets_the_extra_keys_with_its_state_and_on_every_reread_and_the_wind
 }
 
 #[test]
-fn a_phone_may_not_stop_the_daemon_take_the_seat_or_paint_the_palette() {
+fn a_phone_may_not_stop_the_daemon_or_take_the_seat() {
     let daemon = start_remote();
     listening(&daemon);
     let desk = connect(&daemon);
@@ -652,7 +652,6 @@ fn a_phone_may_not_stop_the_daemon_take_the_seat_or_paint_the_palette() {
     for call in [
         Call::Shutdown,
         Call::RegisterGui,
-        Call::SetColors { session: SessionId(1), fg: 0, bg: 0, palette: None },
         Call::OpenPairing,
         Call::ListDevices,
         Call::RevokeDevice { fingerprint: "0".repeat(64) },
@@ -665,7 +664,8 @@ fn a_phone_may_not_stop_the_daemon_take_the_seat_or_paint_the_palette() {
         );
     }
     assert!(!daemon.hub.has_left());
-    // And what it may do, it does.
+    // And what it may do, it does: its theme is no other screen's (T11).
+    live.ok(Call::SetTheme(Theme { fg: 0, bg: 0, ansi: [0; 16] }));
     let session = live.spawn(daemon.dirs.state.parent().unwrap());
     assert!(daemon.hub.has_session(session.id));
     live.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
@@ -755,8 +755,6 @@ fn a_tilde_is_the_daemons_home_which_a_phone_cannot_know() {
         cols: 40,
         rows: 12,
         name: None,
-        colors: None,
-        palette: None,
     }));
     let CallResult::Spawned { session } = spawned else { panic!("{spawned:?}") };
     let home = molf_platform::system::home().unwrap();

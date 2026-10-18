@@ -40,9 +40,6 @@ molf-tls.workspace = true
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
 tungstenite.workspace = true
-# kill(2), flock(2), pipe(2) and setsid(2) for `proxy`, and the daemon's own
-# process work.
-libc.workspace = true
 tracing.workspace = true
 # The commands without a window (`cli.rs`) are clients of the daemon.
 molf-client.workspace = true
@@ -56,20 +53,12 @@ i18n-embed-fl = "0.10"
 rust-embed = "8"
 once_cell = "1"
 
-# The interfaces' addresses from the kernel (MB5), on Unix.
-[target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["net"] }
-
-# Windows: the log as standard error, the leave event, the interfaces'
-# addresses (plan/windows.md).
-[target.'cfg(windows)'.dependencies]
+# Windows: what the tests ask of a socket and a pipe.
+[target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
-    "Win32_NetworkManagement_IpHelper",
-    "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
     "Win32_Storage_FileSystem",
-    "Win32_System_Console",
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
@@ -79,6 +68,8 @@ windows-sys = { workspace = true, features = [
 # it. The end-to-end path — shim, generated hooks, this binary, the socket —
 # can only be driven from where the binary is.
 [dev-dependencies]
+# Signals the tests send a daemon of their own.
+libc.workspace = true
 # `tests/net.rs` plays the phone, over TLS; the tracker's tests build their
 # screens with the replica's helpers.
 molf-client = { workspace = true, features = ["tls", "testing"] }

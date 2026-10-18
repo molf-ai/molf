@@ -4,8 +4,8 @@
 //!
 //! Those tests exec a script microseconds after it was written while their
 //! neighbours fork, which is the one way to meet `ETXTBSY` (see
-//! `files::write_if_changed`). It says nothing about the shim, so it is waited
-//! out.
+//! `molf_platform::install::write_if_changed`). It says nothing about the
+//! shim, so it is waited out.
 
 use std::process::{Command, Output};
 

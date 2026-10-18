@@ -108,32 +108,7 @@ fn on_path(agent: Agent, shims: &Path) -> Option<PathBuf> {
     let hook = format!("molf-hook{}", std::env::consts::EXE_SUFFIX);
     std::env::split_paths(&path)
         .filter(|dir| dir != shims && !dir.parent().is_some_and(|runtime| runtime.join(&hook).exists()))
-        .flat_map(|dir| candidates(&dir, agent.name()))
-        .find(|candidate| is_executable(candidate))
-}
-
-/// The names a CLI may have in a directory: itself on Unix; on Windows
-/// each extension `PATHEXT` allows, as `cmd.exe` would look.
-fn candidates(dir: &Path, name: &str) -> Vec<PathBuf> {
-    #[cfg(unix)]
-    return vec![dir.join(name)];
-    #[cfg(windows)]
-    std::env::var("PATHEXT")
-        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
-        .split(';')
-        .filter(|ext| !ext.is_empty())
-        .map(|ext| dir.join(format!("{name}{}", ext.to_ascii_lowercase())))
-        .collect()
-}
-
-fn is_executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    return {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-    };
-    #[cfg(windows)]
-    path.is_file()
+        .find_map(|dir| molf_platform::system::program_in(&dir, agent.name()))
 }
 
 /// Listens for hooks until the returned listener is shut down, which also

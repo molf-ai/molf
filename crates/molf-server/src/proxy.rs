@@ -48,7 +48,8 @@ pub fn run(dirs: &Dirs, replace: bool, build: &str, start: Duration) -> i32 {
     // no terminal, so no SIGHUP comes. Its standard input closing is that
     // word, and the wait ends with it.
     let gone = Arc::new(AtomicBool::new(false));
-    watch_input(gone.clone());
+    let flag = gone.clone();
+    molf_platform::process::on_input_closed(move || flag.store(true, Ordering::Release));
     let wait = Wait { cancel: Some(gone), give_up: Some(start) };
     let mut start = || daemon::spawn(&std::env::current_exe()?, dirs);
     let socket = match daemon::ensure(dirs, build, Some(&mut start), replace, &wait) {
@@ -74,62 +75,6 @@ pub fn run(dirs: &Dirs, replace: bool, build: &str, start: Duration) -> i32 {
     say(&ProxyStatus::Ready);
     pipe(socket);
     0
-}
-
-/// Sets `gone` once standard input hangs up. Polled for the hang-up alone,
-/// never read: the window sends nothing before the status line, and
-/// whatever it sends after belongs to the daemon.
-///
-/// On Windows sshd's pipe is peeked: a broken pipe is the hang-up.
-#[cfg(windows)]
-fn watch_input(gone: Arc<AtomicBool>) {
-    use windows_sys::Win32::{
-        Storage::FileSystem::GetFileType,
-        System::{
-            Console::{GetStdHandle, STD_INPUT_HANDLE},
-            Pipes::PeekNamedPipe,
-        },
-    };
-    let _ = std::thread::Builder::new().name("proxy-input".into()).spawn(move || {
-        // SAFETY: the process's own standard input, never closed here.
-        let input = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
-        // A pipe only: peeking anything else says nothing about a hang-up.
-        if unsafe { GetFileType(input) } != windows_sys::Win32::Storage::FileSystem::FILE_TYPE_PIPE {
-            return;
-        }
-        loop {
-            let mut waiting = 0u32;
-            // SAFETY: no buffer, only the count of what waits.
-            let ok = unsafe {
-                PeekNamedPipe(input, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut waiting, std::ptr::null_mut())
-            };
-            if ok == 0 {
-                gone.store(true, Ordering::Release);
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-    });
-}
-
-#[cfg(unix)]
-fn watch_input(gone: Arc<AtomicBool>) {
-    let _ = std::thread::Builder::new().name("proxy-input".into()).spawn(move || {
-        loop {
-            // No events asked for: `poll` reports a hang-up and an error
-            // whatever is asked, and data waiting is not one of them.
-            let mut fd = libc::pollfd { fd: libc::STDIN_FILENO, events: 0, revents: 0 };
-            // SAFETY: one pollfd that lives across the call.
-            let ready = unsafe { libc::poll(&mut fd, 1, -1) };
-            if ready > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
-                gone.store(true, Ordering::Release);
-                return;
-            }
-            if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                return;
-            }
-        }
-    });
 }
 
 /// Sessions take `SSH_AUTH_SOCK` from a link that follows the newest

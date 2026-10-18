@@ -1,16 +1,17 @@
-//! Exit observation independent of PTY traffic. A pidfd stays attached to the
+//! Exit observation independent of PTY traffic: the daemon hears an agent
+//! that dies without saying so. A pidfd stays attached to the
 //! opened process even if its numeric PID is later reused (Linux 5.3+); a
 //! kqueue `EVFILT_PROC` filter is the same thing on macOS; a process handle
 //! is the same thing on Windows.
 #[cfg(unix)]
-use molf_platform::wake::{self, Waker};
+use crate::wake::Waker;
 use std::sync::Arc;
 
 pub struct Watch {
     #[cfg(unix)]
     cancel: Arc<Waker>,
     #[cfg(windows)]
-    cancel: molf_platform::windows::Handle,
+    cancel: crate::windows::Handle,
 }
 
 impl std::fmt::Debug for Watch {
@@ -33,7 +34,7 @@ impl Drop for Watch {
 
 #[cfg(windows)]
 pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Result<Arc<Watch>> {
-    use molf_platform::windows::Handle;
+    use crate::windows::Handle;
     use windows_sys::Win32::{
         Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, WAIT_OBJECT_0},
         System::Threading::{
@@ -73,7 +74,7 @@ pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Resul
 
 #[cfg(target_os = "linux")]
 pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Result<Arc<Watch>> {
-    use molf_platform::wake::Ready;
+    use crate::wake::Ready;
     use std::{
         fs::File,
         os::fd::{AsRawFd, FromRawFd},
@@ -94,7 +95,7 @@ pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Resul
         }
         None
     };
-    let (cancel, mut reader) = wake::pair()?;
+    let (cancel, mut reader) = crate::wake::pair()?;
     let cancel = Arc::new(cancel);
     let worker_cancel = cancel.clone();
     std::thread::Builder::new().name("molf-agent-exit".into()).stack_size(128 * 1024).spawn(move || {
@@ -130,7 +131,7 @@ pub fn watch(pid: u32, exited: impl FnOnce() + Send + 'static) -> std::io::Resul
         return Err(std::io::Error::last_os_error());
     }
     let queue = unsafe { File::from_raw_fd(queue) };
-    let (cancel, reader) = wake::pair()?;
+    let (cancel, reader) = crate::wake::pair()?;
     let event = |ident: libc::uintptr_t, filter: i16, flags: u16, fflags: u32| libc::kevent {
         ident,
         filter,
@@ -206,7 +207,7 @@ pub fn watch(_pid: u32, _exited: impl FnOnce() + Send + 'static) -> std::io::Res
 #[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
 mod tests {
     use super::*;
-    use std::{process::Command, sync::mpsc, time::Duration};
+    use std::{sync::mpsc, time::Duration};
 
     #[test]
     fn cancellation_releases_the_worker_without_reporting_exit() {
@@ -223,10 +224,7 @@ mod tests {
 
     #[test]
     fn exit_is_observed_before_the_parent_reaps_the_child() {
-        #[cfg(unix)]
-        let mut child = Command::new("sleep").arg("60").spawn().unwrap();
-        #[cfg(windows)]
-        let mut child = Command::new("ping").args(["-n", "60", "127.0.0.1"]).spawn().unwrap();
+        let mut child = crate::process::sleeper(60).spawn().unwrap();
         let (sent, received) = mpsc::channel();
         let _watch = watch(child.id(), move || {
             let _ = sent.send(());

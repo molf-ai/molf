@@ -333,9 +333,9 @@ impl Term {
         }
     }
 
-    /// The colours a program gets when it asks for none — the theme's, so a
-    /// light interface does not hold a black terminal. OSC 10/11 overrides
-    /// from the program still win, as they should.
+    /// The colours the program is told it has when it asks (OSC 10/11) —
+    /// one watcher's theme, while every watcher draws in its own (T11).
+    /// Its own OSC 10/11 overrides stay its own.
     pub fn set_default_colors(&mut self, fg: Rgb, bg: Rgb) {
         // A wrong option number or layout is caught here in tests; in a
         // running daemon a theme that did not apply is not worth a session.
@@ -345,7 +345,8 @@ impl Term {
         }
     }
 
-    /// The sixteen ANSI colours, from the theme (T12). The engine takes a
+    /// The sixteen ANSI colours the program is told of when it asks (OSC 4),
+    /// as `set_default_colors` (T12). The engine takes a
     /// whole 256-entry palette or nothing, so the other 240 — the colour cube
     /// and the grey ramp, which no theme restyles — are read back from its
     /// own default and sent along. Colours a program set with OSC 4 stay its
@@ -606,8 +607,6 @@ type RowCells = *mut c_void;
 
 // GhosttyRenderStateData
 const RS_DATA_ROW_ITERATOR: c_int = 4;
-const RS_DATA_COLOR_BACKGROUND: c_int = 5;
-const RS_DATA_COLOR_FOREGROUND: c_int = 6;
 const RS_DATA_CURSOR_VISUAL_STYLE: c_int = 10;
 const RS_DATA_CURSOR_VISIBLE: c_int = 11;
 const RS_DATA_CURSOR_BLINKING: c_int = 12;
@@ -625,8 +624,6 @@ const ROW_DATA_CELLS: c_int = 3;
 // GhosttyRenderStateRowCellsData
 const CELLS_DATA_RAW: c_int = 1;
 const CELLS_DATA_STYLE: c_int = 2;
-const CELLS_DATA_BG_COLOR: c_int = 5;
-const CELLS_DATA_FG_COLOR: c_int = 6;
 const CELLS_DATA_HAS_STYLING: c_int = 8;
 const CELLS_DATA_GRAPHEMES_UTF8: c_int = 9;
 
@@ -646,8 +643,9 @@ struct Buffer {
 }
 
 /// `GhosttyStyleColor`. The value is a union of a palette index, an RGB
-/// triple and eight bytes of padding. The render state hands the viewport's
-/// colours out resolved; rows beyond it are resolved from this (`grid`).
+/// triple and eight bytes of padding. The render state would hand the
+/// viewport's colours out resolved, which is what must not happen
+/// (`grid::Colours`).
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct StyleColor {
@@ -708,13 +706,31 @@ pub mod attrs {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
     pub text: String,
-    pub fg: Option<Rgb>,
-    pub bg: Option<Rgb>,
+    /// `None` is the default: the text colour or background of whoever
+    /// draws it.
+    pub fg: Option<Colour>,
+    pub bg: Option<Colour>,
     /// Bits of [`attrs`].
     pub attrs: u8,
     /// The address of the OSC 8 hyperlink the run belongs to (T9).
     pub link: Option<String>,
     pub cells: Cells,
+}
+
+/// A colour of a [`Span`], as the program asked for it rather than as some
+/// theme makes it look (T11): every client resolves it with its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Colour {
+    /// One of the sixteen ANSI colours, `0..16`, while the program has left
+    /// it the theme's.
+    Ansi(u8),
+    /// The default text colour or background, standing where the other one
+    /// is wanted: what inverse video and hidden text are made of.
+    Foreground,
+    Background,
+    /// Chosen by the program: true colour, the 256-colour cube and grey
+    /// ramp, and any of the sixteen it redefined with OSC 4.
+    Rgb(Rgb),
 }
 
 /// How the text of a [`Span`] lies on the grid, as the engine laid it out.
@@ -748,8 +764,10 @@ pub struct Frame {
     /// right edge are runs like any other, and a row of a wide terminal can
     /// still be shorter in characters than it is in columns.
     pub cols: u16,
-    pub fg: Rgb,
-    pub bg: Rgb,
+    /// The program's own default colours (OSC 10/11); `None` while they are
+    /// the theme's of whoever draws the frame.
+    pub fg: Option<Rgb>,
+    pub bg: Option<Rgb>,
     /// `None` when the program hid it or it is scrolled out of view.
     pub cursor: Option<(u16, u16)>,
     /// What the program chose with DECSCUSR, or the engine's default: a
@@ -773,6 +791,7 @@ pub struct Renderer {
     links: Vec<grid::LinkRun>,
     cols: u16,
     mouse: bool,
+    colours: grid::Colours,
 }
 
 impl Renderer {
@@ -786,7 +805,7 @@ impl Renderer {
         let mut cells: RowCells = std::ptr::null_mut();
         let rc = unsafe { ghostty_render_state_row_cells_new(std::ptr::null(), &mut cells) };
         assert_eq!(rc, SUCCESS, "row_cells_new");
-        Self { state, iterator, cells, links: Vec::new(), cols: 0, mouse: false }
+        Self { state, iterator, cells, links: Vec::new(), cols: 0, mouse: false, colours: grid::Colours::default() }
     }
 
     /// Consumes the terminal's dirty state. Everything after this call reads
@@ -799,23 +818,14 @@ impl Renderer {
         self.cols = term.size().0;
         // The render state carries no modes; the terminal is still borrowed.
         self.mouse = term.mouse_reporting();
-    }
-
-    /// The screen's own foreground and background, as the last `update`
-    /// left them: what [`Term::rows_at`] needs to resolve inverse the way
-    /// `frame` does.
-    pub fn colours(&self) -> (Rgb, Rgb) {
-        let (mut fg, mut bg) = (Rgb::default(), Rgb::default());
-        unsafe {
-            ghostty_render_state_get(self.state, RS_DATA_COLOR_FOREGROUND, &mut fg as *mut Rgb as *mut c_void);
-            ghostty_render_state_get(self.state, RS_DATA_COLOR_BACKGROUND, &mut bg as *mut Rgb as *mut c_void);
-        }
-        (fg, bg)
+        // Nor what of its palette is still the theme's.
+        self.colours = grid::Colours::of(term.raw);
     }
 
     pub fn frame(&mut self) -> Frame {
-        let (fg, bg) = self.colours();
-        let mut frame = Frame { cols: self.cols, mouse: self.mouse, fg, bg, ..Frame::default() };
+        let colours = &self.colours;
+        let mut frame =
+            Frame { cols: self.cols, mouse: self.mouse, fg: colours.fg, bg: colours.bg, ..Frame::default() };
         unsafe {
             let mut visible = false;
             let mut has_pos = false;
@@ -890,21 +900,6 @@ impl Renderer {
                         continue;
                     }
 
-                    let mut fg = Rgb::default();
-                    let mut fg = (ghostty_render_state_row_cells_get(
-                        self.cells,
-                        CELLS_DATA_FG_COLOR,
-                        &mut fg as *mut Rgb as *mut c_void,
-                    ) == SUCCESS)
-                        .then_some(fg);
-                    let mut bg = Rgb::default();
-                    let mut bg = (ghostty_render_state_row_cells_get(
-                        self.cells,
-                        CELLS_DATA_BG_COLOR,
-                        &mut bg as *mut Rgb as *mut c_void,
-                    ) == SUCCESS)
-                        .then_some(bg);
-
                     // Most cells of most screens have no style at all, and a
                     // flag is cheaper to ask for than seventy-two bytes.
                     let mut styled = false;
@@ -913,18 +908,21 @@ impl Renderer {
                         CELLS_DATA_HAS_STYLING,
                         &mut styled as *mut bool as *mut c_void,
                     );
-                    let mut attrs = 0u8;
-                    if styled {
-                        let mut style = Style { size: std::mem::size_of::<Style>(), ..Style::default() };
-                        let rc = ghostty_render_state_row_cells_get(
+                    let mut style = Style { size: std::mem::size_of::<Style>(), ..Style::default() };
+                    let styled = styled
+                        && ghostty_render_state_row_cells_get(
                             self.cells,
                             CELLS_DATA_STYLE,
                             &mut style as *mut Style as *mut c_void,
-                        );
-                        if rc == SUCCESS {
-                            (attrs, fg, bg) = apply_style(&style, fg, bg, frame.fg, frame.bg);
-                        }
-                    }
+                        ) == SUCCESS;
+                    let style = styled.then_some(&style);
+                    // The raw cell, not the render state's resolved colours:
+                    // those are RGB already (`grid::Colours`).
+                    let (fg, bg) = colours.cell(raw, grid::content_tag(raw), style);
+                    let (attrs, fg, bg) = match style {
+                        Some(style) => apply_style(style, fg, bg),
+                        None => (0, fg, bg),
+                    };
 
                     let mut buffer = Buffer { ptr: utf8.as_mut_ptr(), cap: utf8.len(), len: 0 };
                     let mut rc = ghostty_render_state_row_cells_get(
@@ -984,17 +982,11 @@ impl Renderer {
     }
 }
 
-/// Attribute bits and final colours of a styled cell. The engine resolves
-/// palette indices but leaves inverse to the renderer; it is resolved here so
-/// that no client has to know the rule: swapped, with the screen's own
-/// colours standing in for "default".
-fn apply_style(
-    style: &Style,
-    mut fg: Option<Rgb>,
-    mut bg: Option<Rgb>,
-    screen_fg: Rgb,
-    screen_bg: Rgb,
-) -> (u8, Option<Rgb>, Option<Rgb>) {
+/// Attribute bits and final colours of a styled cell. The engine leaves
+/// inverse to the renderer; it is resolved here so
+/// that no client has to know the rule: swapped, with the default colours
+/// named rather than resolved, since each client has its own (T11).
+fn apply_style(style: &Style, mut fg: Option<Colour>, mut bg: Option<Colour>) -> (u8, Option<Colour>, Option<Colour>) {
     let mut attrs = 0u8;
     for (on, bit) in [
         (style.bold, attrs::BOLD),
@@ -1008,10 +1000,10 @@ fn apply_style(
         }
     }
     if style.inverse {
-        (fg, bg) = (Some(bg.unwrap_or(screen_bg)), Some(fg.unwrap_or(screen_fg)));
+        (fg, bg) = (Some(bg.unwrap_or(Colour::Background)), Some(fg.unwrap_or(Colour::Foreground)));
     }
     if style.invisible {
-        fg = Some(bg.unwrap_or(screen_bg));
+        fg = Some(bg.unwrap_or(Colour::Background));
     }
     (attrs, fg, bg)
 }
@@ -1023,8 +1015,8 @@ fn apply_style(
 fn push_cell(
     spans: &mut Vec<Span>,
     text: &str,
-    fg: Option<Rgb>,
-    bg: Option<Rgb>,
+    fg: Option<Colour>,
+    bg: Option<Colour>,
     attrs: u8,
     link: Option<&str>,
     cells: Cells,

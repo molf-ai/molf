@@ -1,16 +1,22 @@
 //! The whole path with everything real except the CLI: the installed shim, the
 //! generated hook configuration, this package's `molf-server` called as
-//! `molf-hook`, the socket and the
-//! adapter's translation.
+//! `molf-hook`, the socket and the adapter's translation.
 //!
-//! The CLI is played in two halves. A stand-in executable is what the shim
-//! finds and `exec`s; it only writes down how it was started. The test then
-//! does what the real CLI does with that: reads the hook configuration *from
-//! the arguments the shim added* — the JSON file for Claude Code, the `-c` TOML
-//! values for Codex, parsed with the parser Codex uses — and runs each hook the
-//! way that CLI runs it, feeding it the payload on stdin. So a quoting mistake
-//! anywhere between `install` and the hook process fails here, not in front of
-//! a user.
+//! The CLI is played in two halves. A stand-in is what the shim finds and
+//! starts; it only writes down how it was started. The test then does what
+//! the real CLI does with that: reads the hook configuration *from the
+//! arguments the shim added* — the JSON file for Claude Code, the `-c` TOML
+//! values for Codex, parsed with the parser Codex uses — and runs each hook
+//! the way that CLI runs it, feeding it the payload on stdin. So a quoting
+//! mistake anywhere between `install` and the hook process fails here, not in
+//! front of a user.
+//!
+//! What differs between the systems is the shim and the stand-in, and how
+//! Codex hands a hook to a shell: a `/bin/sh` script and `sh -c` on Unix
+//! (`unix.rs`); on Windows a copy of `molf-shim.exe`, an npm-style `.cmd`
+//! stand-in reached through `PATHEXT`, and `%COMSPEC% /C` (`windows.rs`).
+//! Everything else — the hook, the socket, the order of signals — is the same
+//! test on both.
 //!
 //! **The payloads** in `fixtures/` are one event per line, in the order of one
 //! short turn. `"recorded": true` lines are from real runs (Claude Code
@@ -21,17 +27,9 @@
 //! real CLI does send one and the hook has to swallow it. `SubagentStop` and
 //! `PreCompact` stand for events molf does not subscribe to.
 
-// The `/bin/sh` shim and fake CLIs; Windows has its own pipeline test in
-// `end_to_end_windows.rs`.
-#![cfg(unix)]
-
 use std::{
     ffi::OsString,
     io::{Read, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::{Arc, Mutex},
@@ -39,28 +37,21 @@ use std::{
 };
 
 use molf_agents::{Agent, HookEvent, ListenerHandle, Signal};
+use molf_platform::socket::{UnixListener, UnixStream};
 use serde_json::Value;
 
-#[path = "../../molf-agents/src/busy.rs"]
-mod busy;
+#[cfg(unix)]
+#[path = "unix.rs"]
+mod system;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod system;
+
+use system::{base_env, hook};
 
 /// The hook is `molf-server` under the name `molf-hook` (D202): what the
 /// daemon installs is the server, and agents call the link.
 const SERVER: &str = env!("CARGO_BIN_EXE_molf-server");
-
-/// A link named `molf-hook` to the server, for the tests that call the hook
-/// by hand the way an agent does.
-fn hook() -> &'static Path {
-    static LINK: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("hook-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let link = dir.join("molf-hook");
-        let _ = std::fs::remove_file(&link);
-        std::os::unix::fs::symlink(SERVER, &link).unwrap();
-        link
-    });
-    &LINK
-}
 
 struct Bench {
     root: tempfile::TempDir,
@@ -77,20 +68,16 @@ struct Launch {
 }
 
 fn bench() -> Bench {
+    system::prepare();
     let root = tempfile::tempdir().unwrap();
-    // Spaces and a quote in the paths, as in the shim's own tests — except the
-    // runtime directory, which Codex's adapter needs plain (see `quote` in
-    // molf-agents), and which Claude Code's is tried with there.
+    // A space and a quote in the folders, as in the shim's own tests and a
+    // person's profile — except the runtime directory, which Codex's adapter
+    // needs plain (see `quote` in molf-agents).
     let base = root.path().join("it's a home");
     let (shims, runtime, real) = (base.join("molf shims"), root.path().join("runtime"), base.join("real bin"));
     std::fs::create_dir_all(&real).unwrap();
     for (name, version) in [("claude", "2.1.278 (Claude Code)"), ("codex", "codex-cli 0.155.0-alpha.9.2")] {
-        let script = format!(
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '{version}'; exit 0; fi\n\
-             printf '%s\\0' \"$@\" > \"$REPORT/argv\"\nprintf %s \"$MOLF_AGENT_RUN\" > \"$REPORT/run\"\n"
-        );
-        std::fs::write(real.join(name), script).unwrap();
-        std::fs::set_permissions(real.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        system::stand_in(&real, name, version);
     }
     let (sender, reports) = std::sync::mpsc::channel();
     molf_agents::install_with_path(&shims, &runtime, Path::new(SERVER), real.clone().into(), move |reports| {
@@ -98,9 +85,10 @@ fn bench() -> Bench {
     })
     .unwrap();
     let reports = reports.recv().unwrap();
+    system::warm(&runtime);
     assert!(
-        reports.iter().all(|report| matches!(report.outcome, molf_agents::Outcome::Attached { .. })),
-        "{reports:?}"
+        reports.iter().all(|report| matches!(report.outcome, molf_agents::Outcome::Attached { version: Some(_) })),
+        "the shim must find the stand-in and read its version: {reports:?}"
     );
 
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -110,25 +98,17 @@ fn bench() -> Bench {
         move |event| events.lock().unwrap().push(event)
     })
     .unwrap();
-    let path =
-        std::env::join_paths([shims.as_path(), real.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    let path = system::path(&shims, &real);
     Bench { root, path, socket, events, handle }
 }
 
 impl Bench {
+    /// `name` started in a session, as a person types it.
     fn launch(&self, name: &str, args: &[&str]) -> Launch {
-        let mut command = Command::new("/bin/sh");
-        command.arg("-c").arg(format!("exec {name} \"$@\"")).arg("sh").args(args);
-        command.env_clear().env("PATH", &self.path).env("REPORT", self.root.path()).envs(self.session_env());
-        assert_silent_success(&busy::output_once_the_file_is_free(&mut command));
-        let argv = std::fs::read_to_string(self.root.path().join("argv")).unwrap();
-        Launch {
-            argv: argv.split_terminator('\0').map(str::to_string).collect(),
-            run: std::fs::read_to_string(self.root.path().join("run")).unwrap(),
-        }
+        system::launch(self, name, args)
     }
 
-    /// What the daemon puts into a pty.
+    /// What the daemon puts into a terminal.
     fn session_env(&self) -> Vec<(&'static str, OsString)> {
         address(&self.socket, "")[..3].to_vec()
     }
@@ -156,8 +136,8 @@ impl Bench {
         }
     }
 
-    /// Codex: every `-c hooks.<Event>=…` value parsed as TOML, the command run
-    /// through a shell as one string.
+    /// Codex: every `-c hooks.<Event>=…` value parsed as TOML, the command
+    /// handed to a shell as one string (`system::codex_shell`).
     fn codex_fires(&self, launch: &Launch, event: &str, payload: &Value) {
         let values = launch.argv.windows(2).filter(|pair| pair[0] == "-c").map(|pair| pair[1].as_str());
         for value in values {
@@ -169,8 +149,7 @@ impl Bench {
             for group in parsed["v"].as_array().unwrap() {
                 for hook in group["hooks"].as_array().unwrap() {
                     assert_eq!(hook["type"].as_str(), Some("command"));
-                    let mut command = Command::new("/bin/sh");
-                    command.arg("-c").arg(hook["command"].as_str().unwrap());
+                    let command = system::codex_shell(hook["command"].as_str().unwrap());
                     run_hook(command, self.agent_env(launch), payload, hook["timeout"].as_integer().unwrap() as u64);
                 }
             }
@@ -197,6 +176,15 @@ impl Bench {
     }
 }
 
+/// Held by every test for its whole run. These tests time a hook against
+/// what its CLI allows, and fifteen of them side by side — each starting
+/// shells, shims and hooks — made one process start on a fresh Windows stand
+/// take seconds; one at a time they take a fraction of a second each.
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// The run of the hook [`Bench::signals`] fires last.
 const SENTINEL: &str = "0-sentinel";
 
@@ -219,6 +207,7 @@ fn run_hook(mut command: Command, env: Vec<(&'static str, OsString)>, payload: &
     let started = Instant::now();
     let mut child = command
         .env_clear()
+        .envs(base_env())
         .envs(env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -230,11 +219,12 @@ fn run_hook(mut command: Command, env: Vec<(&'static str, OsString)>, payload: &
     let _ = child.stdin.take().unwrap().write_all(payload.to_string().as_bytes());
     let output = child.wait_with_output().unwrap();
     assert_silent_success(&output);
-    assert!(started.elapsed() < Duration::from_secs(timeout), "slower than the CLI's patience");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(timeout), "slower than the CLI's patience: {took:?}");
 }
 
 fn assert_silent_success(output: &Output) {
-    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!((output.stdout.as_slice(), output.stderr.as_slice()), (&b""[..], &b""[..]));
 }
 
@@ -255,8 +245,14 @@ fn addressed(agent: Agent, run: &str, signal: Signal) -> HookEvent {
 
 #[test]
 fn a_claude_code_turn_arrives_as_signals_in_order() {
+    let _one = one_at_a_time();
     let bench = bench();
     let launch = bench.launch("claude", &["-p", "a prompt with  spaces"]);
+    assert!(
+        launch.argv.ends_with(&["-p".to_string(), "a prompt with  spaces".to_string()]),
+        "the person's words come last and whole: {:?}",
+        launch.argv
+    );
     for (event, payload) in fixture("claude-2.1.278.jsonl") {
         bench.claude_fires(&launch, &event, &payload);
     }
@@ -279,6 +275,7 @@ fn a_claude_code_turn_arrives_as_signals_in_order() {
 
 #[test]
 fn a_codex_turn_arrives_as_signals_in_order() {
+    let _one = one_at_a_time();
     let bench = bench();
     let launch = bench.launch("codex", &["exec", "a prompt with  spaces"]);
     for (event, payload) in fixture("codex-0.155.0.jsonl") {
@@ -298,8 +295,11 @@ fn a_codex_turn_arrives_as_signals_in_order() {
     assert_eq!(bench.signals(), expected);
 }
 
+/// The run id is the agent's pid and the time — on Windows the shim's pid,
+/// as the shim lives exactly as long as the agent it waits for (D270).
 #[test]
 fn a_late_hook_of_an_old_run_still_says_which_run_it_was() {
+    let _one = one_at_a_time();
     let bench = bench();
     let old = bench.launch("claude", &[]);
     // The pid would do on its own here; the seconds are for a recycled pid.
@@ -320,6 +320,7 @@ fn a_late_hook_of_an_old_run_still_says_which_run_it_was() {
 
 #[test]
 fn an_event_nobody_has_a_meaning_for_is_ignored_not_guessed() {
+    let _one = one_at_a_time();
     let bench = bench();
     let launch = bench.launch("claude", &[]);
     for (agent, event) in [("claude", "PreCompact"), ("claude", "stop"), ("aider", "Stop")] {
@@ -332,6 +333,7 @@ fn an_event_nobody_has_a_meaning_for_is_ignored_not_guessed() {
 
 #[test]
 fn an_incomplete_address_does_not_even_connect() {
+    let _one = one_at_a_time();
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("raw.sock");
     let listener = UnixListener::bind(&socket).unwrap();
@@ -358,12 +360,14 @@ fn an_incomplete_address_does_not_even_connect() {
 
 #[test]
 fn outside_molf_the_hook_is_silent_and_does_not_even_read_stdin() {
+    let _one = one_at_a_time();
     let (mut unread, mut agent) = std::io::pipe().unwrap();
     agent.write_all(b"{\"prompt\":\"secret\"}").unwrap();
     // The agent's end stays open while the hook runs, as a CLI's may.
     let output = Command::new(hook())
         .args(["claude", "UserPromptSubmit"])
         .env_clear()
+        .envs(base_env())
         .stdin(unread.try_clone().unwrap())
         .output()
         .unwrap();
@@ -373,11 +377,12 @@ fn outside_molf_the_hook_is_silent_and_does_not_even_read_stdin() {
     unread.read_to_string(&mut left).unwrap();
     assert_eq!(left, "{\"prompt\":\"secret\"}", "the hook read what was not its business");
 
-    assert_silent_success(&Command::new(hook()).env_clear().output().unwrap());
+    assert_silent_success(&Command::new(hook()).env_clear().envs(base_env()).output().unwrap());
 }
 
 #[test]
 fn a_dead_socket_costs_a_moment_and_no_noise() {
+    let _one = one_at_a_time();
     let dir = tempfile::tempdir().unwrap();
     let never_there = dir.path().join("never.sock");
     let left_behind = dir.path().join("dead.sock");
@@ -392,6 +397,7 @@ fn a_dead_socket_costs_a_moment_and_no_noise() {
 
 #[test]
 fn a_daemon_that_stopped_reading_holds_the_agent_for_a_second_at_most() {
+    let _one = one_at_a_time();
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("stuck.sock");
     // Bound and listening, never accepting: the connect succeeds out of the
@@ -399,21 +405,26 @@ fn a_daemon_that_stopped_reading_holds_the_agent_for_a_second_at_most() {
     let _listener = UnixListener::bind(&socket).unwrap();
     let huge = serde_json::json!({ "prompt": "x".repeat(8 * 1024 * 1024) });
 
-    let started = Instant::now();
+    // The hook's first start at its path is not the hook's time: on Windows
+    // it costs two seconds and more, and `hook()` pays it once.
     let mut command = Command::new(hook());
     command.args(["claude", "UserPromptSubmit"]);
+    let started = Instant::now();
     run_hook(command, address(&socket, "1-1"), &huge, 5);
     assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
 }
 
 #[test]
 fn an_agent_that_never_closes_stdin_still_gets_its_event_through() {
+    let _one = one_at_a_time();
     let bench = bench();
     let launch = bench.launch("codex", &[]);
+    let hook = hook();
     let started = Instant::now();
-    let mut child = Command::new(hook())
+    let mut child = Command::new(hook)
         .args(["codex", "Stop"])
         .env_clear()
+        .envs(base_env())
         .envs(bench.agent_env(&launch))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -438,8 +449,14 @@ fn raw_message(args: &[&str], stdin: &str) -> (Value, String) {
     let listener = UnixListener::bind(&socket).unwrap();
     let mut command = Command::new(hook());
     command.args(args);
-    let mut child =
-        command.env_clear().envs(address(&socket, "41-9")).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let mut child = command
+        .env_clear()
+        .envs(base_env())
+        .envs(address(&socket, "41-9"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
     child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
     let (mut client, _) = listener.accept().unwrap();
     let mut message = String::new();
@@ -451,6 +468,7 @@ fn raw_message(args: &[&str], stdin: &str) -> (Value, String) {
 
 #[test]
 fn a_payload_that_was_not_asked_for_never_leaves_the_agent() {
+    let _one = one_at_a_time();
     let secret = r#"{"tool_name":"Bash","tool_input":{"command":"export TOKEN=hunter2"}}"#;
     let (header, payload) = raw_message(&["claude", "PreToolUse", "-"], secret);
     assert_eq!(
@@ -462,6 +480,7 @@ fn a_payload_that_was_not_asked_for_never_leaves_the_agent() {
 
 #[test]
 fn the_payload_travels_as_it_came_and_apart_from_the_address() {
+    let _one = one_at_a_time();
     for sent in [
         "{\n  \"prompt\": \"two\\nlines\"\r\n}\n",
         "Traceback (most recent call last):",
@@ -479,6 +498,7 @@ fn the_payload_travels_as_it_came_and_apart_from_the_address() {
 
 #[test]
 fn json_given_as_an_argument_is_the_payload() {
+    let _one = one_at_a_time();
     // How Codex's legacy `notify` hands over its JSON. molf does not configure
     // it; the hook accepts the form so that trying it costs no new binary.
     let json = r#"{"type":"agent-turn-complete","turn-id":"12345"}"#;
@@ -488,6 +508,7 @@ fn json_given_as_an_argument_is_the_payload() {
 
 #[test]
 fn the_listener_outlives_its_clients_and_not_the_other_way_round() {
+    let _one = one_at_a_time();
     let bench = bench();
     let socket = bench.socket.clone();
     bench.handle.shutdown();

@@ -66,7 +66,7 @@ fn command_line(pid: i32) -> Option<String> {
 
 #[cfg(windows)]
 fn command_line(pid: i32) -> Option<String> {
-    molf_platform::windows::process::command_line(pid as u32)
+    molf_platform::windows::inspect::command_line(pid as u32)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]

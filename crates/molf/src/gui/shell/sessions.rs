@@ -85,22 +85,12 @@ impl Shell {
         cwd: PathBuf,
         (program, args): (Option<String>, Vec<String>),
         place: Place,
-        cx: &mut Context<Self>,
+        _: &mut Context<Self>,
     ) {
         if !self.connected_to(host) {
             return;
         }
-        let look = self.look(cx);
-        let request = Spawn {
-            cwd: WirePath::new(cwd),
-            program,
-            args,
-            cols: 80,
-            rows: 24,
-            name: None,
-            colors: Some((look.colors.foreground, look.colors.background)),
-            palette: Some(look.colors.palette),
-        };
+        let request = Spawn { cwd: WirePath::new(cwd), program, args, cols: 80, rows: 24, name: None };
         // Answered in its place among the updates: a session that ends at
         // once is removed after it was shown, never shown after it was
         // removed.
@@ -196,10 +186,8 @@ impl Shell {
                 Change::Attention(molf_core::attention::Effect::Note(session, ask)) => self.note(session, ask, cx),
                 Change::Attention(molf_core::attention::Effect::Retract(session)) => {
                     if let Some(desktop) = &self.desktop {
-                        desktop.retract(session);
+                        desktop.retract(session, cx);
                     }
-                    #[cfg(windows)]
-                    cx.dismiss_system_notification(&note_tag(session));
                 }
                 Change::Attention(molf_core::attention::Effect::MarkSeen(session)) => {
                     self.call(session.host, Call::MarkSeen { session: wire(session) }, cx)
@@ -344,36 +332,20 @@ impl Shell {
             quiet: self.settings().agent.sound == Sound::None,
         };
         if let Some(desktop) = &self.desktop {
-            desktop.show(session, note);
+            desktop.show(session, note, cx);
             return;
         }
-        // Windows: the shell's own toast through GPUI, which there can take
-        // one back (`Hide`) — tagged with the session, so a newer note
-        // replaces its older one and a seen or ended session takes it away,
-        // as on Linux. A note the Kit pushes stays until it times out, and a
-        // toast left on screen is what the shell gives the front to when a
-        // window goes (seen on the stand).
-        #[cfg(windows)]
-        cx.show_system_notification(gpui_kit::SystemNotification {
-            tag: note_tag(session).into(),
-            title: note.title.clone().into(),
-            body: note.body().into(),
-            actions: Vec::new(),
+        let Some(handle) = self.handle(self.layout.model().active_window()) else { return };
+        let _ = handle.update(cx, |_, window, cx| {
+            use gpui_kit::component::WindowExt as _;
+            let note = gpui_kit::component::notification::Notification::info(note.body())
+                .title(note.title)
+                .in_app_and_system()
+                .on_click(move |_, _, cx| {
+                    crate::gui::shell::later(cx, move |shell, cx| shell.open_from_note(session, cx))
+                });
+            window.push_notification(note, cx);
         });
-        #[cfg(not(windows))]
-        {
-            let Some(handle) = self.handle(self.layout.model().active_window()) else { return };
-            let _ = handle.update(cx, |_, window, cx| {
-                use gpui_kit::component::WindowExt as _;
-                let note = gpui_kit::component::notification::Notification::info(note.body())
-                    .title(note.title)
-                    .in_app_and_system()
-                    .on_click(move |_, _, cx| {
-                        crate::gui::shell::later(cx, move |shell, cx| shell.open_from_note(session, cx))
-                    });
-                window.push_notification(note, cx);
-            });
-        }
     }
 
     /// The notification's session shown, by its id: one that ended meanwhile
@@ -385,22 +357,16 @@ impl Shell {
         }
     }
 
-    /// The desktop's clicks come from its own thread; they enter GPUI here.
-    /// On Windows they come from GPUI's toasts, by tag.
+    /// The desktop's clicks come from wherever it hears them — a thread of
+    /// its own on Linux; they enter GPUI here.
     pub(in crate::gui) fn connect_desktop(&mut self, cx: &mut Context<Self>) {
-        #[cfg(windows)]
-        {
-            let shell = cx.entity().downgrade();
-            cx.on_system_notification_response(move |response, cx| {
-                if let Some(session) = session_of_tag(&response.tag) {
-                    let _ = shell.update(cx, |shell, cx| shell.open_from_note(session, cx));
-                }
-            });
-        }
         let (sender, mut clicks) = futures::channel::mpsc::unbounded();
-        self.desktop = Desktop::connect(move |session| {
-            let _ = sender.unbounded_send(session);
-        });
+        self.desktop = Desktop::connect(
+            move |session| {
+                let _ = sender.unbounded_send(session);
+            },
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             while let Some(session) = clicks.next().await {
                 if this.update(cx, |shell: &mut Shell, cx| shell.open_from_note(session, cx)).is_err() {
@@ -409,31 +375,5 @@ impl Shell {
             }
         })
         .detach();
-    }
-}
-
-/// A session's note on the Windows shell: its tag, and the session back from
-/// it when the note is clicked.
-#[cfg(any(windows, test))]
-fn note_tag(session: Key) -> String {
-    format!("session-{}-{}", session.host, session.id)
-}
-
-#[cfg(any(windows, test))]
-fn session_of_tag(tag: &str) -> Option<Key> {
-    let (host, id) = tag.strip_prefix("session-")?.split_once('-')?;
-    Some(Key::new(host.parse().ok()?, id.parse().ok()?))
-}
-
-#[cfg(test)]
-mod note_tags {
-    use super::*;
-
-    #[test]
-    fn a_note_s_tag_names_its_session_back() {
-        let session = Key::new(3, 4_503_599_627_370_495);
-        assert_eq!(session_of_tag(&note_tag(session)), Some(session));
-        assert_eq!(session_of_tag("session-x-1"), None);
-        assert_eq!(session_of_tag("other"), None);
     }
 }

@@ -29,7 +29,7 @@ mod pty;
 mod pwd;
 
 pub use ghostty_vt::{
-    Cells, Clipboard, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll, Scrollbar,
+    Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll, Scrollbar,
     SearchMatch, Span, attrs,
 };
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
@@ -105,9 +105,10 @@ pub struct Launch {
     pub cols: u16,
     pub rows: u16,
     pub scrollback: usize,
-    /// Default foreground and background, from the theme.
+    /// Default foreground and background the program is told of, from a
+    /// watcher's theme (T11).
     pub colors: Option<(Rgb, Rgb)>,
-    /// The sixteen ANSI colours, from the theme (T12).
+    /// The sixteen ANSI colours, likewise (T12).
     pub palette: Option<[Rgb; 16]>,
     /// Whether Option is Alt on macOS (T4); read by no other system.
     pub option_as_alt: OptionAsAlt,
@@ -141,10 +142,7 @@ pub use molf_platform::system::login_shell;
 /// is being made could inherit its pipes (`pty::spawn_guard`). Nothing to
 /// guard on Unix, where the pty's descriptors are close-on-exec from birth.
 pub fn spawn_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
-    #[cfg(windows)]
-    return Some(pty::spawn_guard());
-    #[cfg(unix)]
-    None
+    pty::start_guard()
 }
 
 /// Chooses the ConPTY now, from the environment this process was started
@@ -153,7 +151,6 @@ pub fn spawn_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
 /// knobs: chosen later, at the first session, it found none and took the
 /// system's (seen in the live layer on the stand). Nothing to choose on Unix.
 pub fn choose_conpty() {
-    #[cfg(windows)]
     pty::choose();
 }
 
@@ -162,10 +159,7 @@ pub fn choose_conpty() {
 /// person's as the registry has it at this moment (D266), so a program
 /// installed after the daemon started is found by the next session.
 pub fn base_environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    #[cfg(unix)]
-    return std::env::vars_os().collect();
-    #[cfg(windows)]
-    pty::fresh_environment()
+    pty::base_environment()
 }
 
 /// What the engine has told us about the program so far. Kept outside the
@@ -400,11 +394,7 @@ impl Session {
     pub fn input_key(&self, key: &Key) -> Result<(), InputError> {
         let event = KeyEvent { key: &key.key, mods: key.mods, text: key.text.as_deref(), action: key.action };
         let follow = key.action != KeyAction::Release;
-        #[cfg(windows)]
-        return self
-            .send(follow, |term| pty::keys::for_conpty(&key.key, key.mods, key.action, term.encode_key(&event)));
-        #[cfg(not(windows))]
-        self.send(follow, |term| term.encode_key(&event))
+        self.send(follow, |term| pty::key_bytes(&key.key, key.mods, key.action, term.encode_key(&event)))
     }
 
     /// Text that came from no single key — a committed IME composition — as
@@ -490,14 +480,13 @@ impl Session {
             let term = self.shared.term.lock().unwrap();
             renderer.update(&term);
             let scrollbar = term.scrollbar();
-            let (fg, bg) = renderer.colours();
             let n = u64::from(overscan);
             let first = scrollbar.offset.saturating_sub(n);
-            let above = term.rows_at(first, (scrollbar.offset - first) as usize, fg, bg);
+            let above = term.rows_at(first, (scrollbar.offset - first) as usize);
             let below = if overscan == 0 {
                 Vec::new()
             } else {
-                term.rows_at(scrollbar.offset + scrollbar.len, overscan as usize, fg, bg)
+                term.rows_at(scrollbar.offset + scrollbar.len, overscan as usize)
             };
             (scrollbar, term.history_revision(), above, below)
         };
@@ -613,12 +602,13 @@ impl Session {
         self.shared.term.lock().unwrap().scrollbar()
     }
 
-    /// The theme changed under a running program.
+    /// The colours the program is told it has when it asks (T11): one
+    /// watcher's, while each draws the screen in its own.
     pub fn set_colors(&self, fg: Rgb, bg: Rgb) {
         self.shared.term.lock().unwrap().set_default_colors(fg, bg);
     }
 
-    /// The sixteen ANSI colours of the theme (T12).
+    /// The sixteen ANSI colours the program is told of when it asks (T12).
     pub fn set_palette(&self, palette: [Rgb; 16]) {
         self.shared.term.lock().unwrap().set_palette(palette);
     }
@@ -695,7 +685,5 @@ impl Drop for Session {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;
-#[cfg(all(test, windows))]
-mod tests_windows;

@@ -8,11 +8,13 @@ use serde::{
     ser::SerializeTuple,
 };
 
+use super::Colour;
+
 /// A run of cells that look alike.
 ///
-/// Colours are `0xRRGGBB`, and `None` for "the screen default" — the default
-/// travels once per delta instead of once per run, which on a plain shell
-/// prompt is most of the row.
+/// Colours are [`Colour`]s, and `None` for "the default" — the text colour
+/// or background of whoever draws it, which on a plain shell prompt is most
+/// of the row.
 ///
 /// On the wire a span is a positional tuple, `[text, fg, bg, attrs, link]`,
 /// with a sixth element `cells` when it is not [`Cells::Narrow`]. A row of a
@@ -21,8 +23,8 @@ use serde::{
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Span {
     pub text: String,
-    pub fg: Option<u32>,
-    pub bg: Option<u32>,
+    pub fg: Option<Colour>,
+    pub bg: Option<Colour>,
     /// Bits of [`attrs`].
     pub attrs: u8,
     /// The OSC 8 address the run belongs to, which only a client that named
@@ -84,7 +86,8 @@ impl Cells {
 }
 
 /// Attribute bits of a [`Span`]. Inverse video is not here: the engine has
-/// already swapped the colours by the time a span exists.
+/// already swapped the colours by the time a span exists, naming the
+/// defaults it swapped ([`Colour::Foreground`]).
 pub mod attrs {
     pub const BOLD: u8 = 1;
     pub const ITALIC: u8 = 2;

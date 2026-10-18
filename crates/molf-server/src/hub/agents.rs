@@ -67,7 +67,7 @@ impl Hub {
     fn watch_agent(self: &Arc<Self>, entry: &Entry, event: &molf_agents::HookEvent, pid: u32) {
         let hub = Arc::downgrade(self);
         let ended = molf_agents::HookEvent { signal: molf_agents::Signal::Ended, ..event.clone() };
-        match crate::process_watch::watch(pid, move || {
+        match molf_platform::process::watch(pid, move || {
             if let Some(hub) = hub.upgrade() {
                 hub.agent_event(ended);
             }
@@ -76,22 +76,6 @@ impl Hub {
             Err(error) => tracing::warn!("agent exit observation unavailable: {error}"),
         }
     }
-}
-
-// Signal zero checks existence without signalling the process. Never let an
-// untrusted run token turn into kill(0) or a negative process-group target.
-#[cfg(windows)]
-pub(super) fn process_is_gone(pid: u32) -> bool {
-    pid != 0 && !molf_platform::windows::process_alive(pid)
-}
-
-#[cfg(unix)]
-pub(super) fn process_is_gone(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
-    if pid <= 0 {
-        return false;
-    }
-    (unsafe { libc::kill(pid, 0) }) == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 /// The name the session's current agent put into the terminal title, taken
@@ -110,31 +94,4 @@ pub(super) fn name_from_agent(meta: &mut Meta, enabled: bool) -> bool {
     }
     meta.agent_name = Some(name);
     true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::process_is_gone;
-
-    #[test]
-    fn only_a_missing_positive_pid_proves_exit() {
-        assert!(!process_is_gone(0));
-        // A negative process group on Unix; on Windows a pid like any other.
-        #[cfg(unix)]
-        assert!(!process_is_gone(u32::MAX));
-        assert!(!process_is_gone(std::process::id()));
-        #[cfg(unix)]
-        let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
-        #[cfg(windows)]
-        let mut child = std::process::Command::new("ping")
-            .args(["-n", "60", "127.0.0.1"])
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let pid = child.id();
-        assert!(!process_is_gone(pid));
-        child.kill().unwrap();
-        child.wait().unwrap();
-        assert!(process_is_gone(pid));
-    }
 }

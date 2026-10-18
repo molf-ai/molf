@@ -184,8 +184,6 @@ impl Peer {
             cols: 80,
             rows: 24,
             name: None,
-            colors: None,
-            palette: None,
         };
         match self.call(Call::Spawn(request)) {
             CallResult::Spawned { session } => session,

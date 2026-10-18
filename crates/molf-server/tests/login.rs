@@ -80,8 +80,6 @@ fn session_env(home: &Home) -> String {
         cols: 80,
         rows: 24,
         name: None,
-        colors: None,
-        palette: None,
     };
     assert!(matches!(client.call_blocking(Call::Spawn(spawn), Duration::from_secs(10)), CallResult::Spawned { .. }));
     let deadline = Instant::now() + Duration::from_secs(10);

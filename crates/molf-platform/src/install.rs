@@ -1,4 +1,6 @@
-//! Writing the installed files so that a second `install` is a no-op.
+//! Writing files that something may be running or reading at this moment —
+//! the agents' shims and hooks, which molf installs at every start — so that
+//! a second install is a no-op.
 //!
 //! A shim may be running at the very moment the daemon restarts and installs
 //! again: `/bin/sh` reads a script as it goes, so a file rewritten in place
@@ -12,15 +14,10 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
 };
 
-/// One hazard stays, and it is the caller's to avoid: while the file is open
-/// for writing, a `fork` on another thread copies that descriptor into the
-/// child, where it lives until the child's `exec`. An `exec` of the new script
-/// in that window fails with `ETXTBSY`. The window is milliseconds and a person
-/// typing `claude` is not that fast, but a daemon should install before it
-/// starts spawning, and the tests — which do launch a shim the instant it is
-/// written, next to other tests that fork — retry on exactly that error.
+/// `content` at `path`, unless it is there already. `mode` is the Unix
+/// permission bits; Windows has none to give.
 #[cfg(windows)]
-pub(crate) fn write_if_changed(path: &Path, content: &[u8], _mode: u32) -> io::Result<()> {
+pub fn write_if_changed(path: &Path, content: &[u8], _mode: u32) -> io::Result<()> {
     if fs::read(path).is_ok_and(|existing| existing == content) {
         return Ok(());
     }
@@ -30,8 +27,15 @@ pub(crate) fn write_if_changed(path: &Path, content: &[u8], _mode: u32) -> io::R
     replace(&temp, path)
 }
 
+/// On Unix one hazard stays, and it is the caller's to avoid: while the file
+/// is open for writing, a `fork` on another thread copies that descriptor
+/// into the child, where it lives until the child's `exec`. An `exec` of the new script
+/// in that window fails with `ETXTBSY`. The window is milliseconds and a person
+/// typing `claude` is not that fast, but a daemon should install before it
+/// starts spawning, and the tests — which do launch a shim the instant it is
+/// written, next to other tests that fork — retry on exactly that error.
 #[cfg(unix)]
-pub(crate) fn write_if_changed(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
+pub fn write_if_changed(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
     if fs::read(path).is_ok_and(|existing| existing == content) {
         let current = fs::metadata(path)?.permissions().mode() & 0o777;
         if current != mode {
@@ -52,7 +56,7 @@ pub(crate) fn write_if_changed(path: &Path, content: &[u8], mode: u32) -> io::Re
 
 /// A symlink at `path` pointing at `target`.
 #[cfg(unix)]
-pub(crate) fn link_if_changed(path: &Path, target: &Path) -> io::Result<()> {
+pub fn link_if_changed(path: &Path, target: &Path) -> io::Result<()> {
     if fs::read_link(path).is_ok_and(|existing| existing == target) {
         return Ok(());
     }
@@ -67,7 +71,7 @@ pub(crate) fn link_if_changed(path: &Path, target: &Path) -> io::Result<()> {
 /// the size and the time of change with its target, which is how one that is
 /// already right is told from one to make again.
 #[cfg(windows)]
-pub(crate) fn link_if_changed(path: &Path, target: &Path) -> io::Result<()> {
+pub fn link_if_changed(path: &Path, target: &Path) -> io::Result<()> {
     if same_content(path, target) {
         return Ok(());
     }
@@ -83,7 +87,7 @@ pub(crate) fn link_if_changed(path: &Path, target: &Path) -> io::Result<()> {
 /// name (D270). Unchanged code is the same file from build to build, and
 /// then nothing is written.
 #[cfg(windows)]
-pub(crate) fn copy_if_changed(path: &Path, source: &Path) -> io::Result<()> {
+pub fn copy_if_changed(path: &Path, source: &Path) -> io::Result<()> {
     if fs::read(path).ok() == Some(fs::read(source)?) {
         return Ok(());
     }
@@ -146,7 +150,7 @@ fn sweep(path: &Path) {
     }
 }
 
-pub(crate) fn remove_if_present(path: &Path) -> io::Result<()> {
+pub fn remove_if_present(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         #[cfg(windows)]
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => set_aside(path),

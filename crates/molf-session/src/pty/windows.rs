@@ -35,10 +35,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::File,
     io::{self, Read},
-    os::windows::{
-        ffi::{OsStrExt, OsStringExt},
-        io::FromRawHandle,
-    },
+    os::windows::{ffi::OsStrExt, io::FromRawHandle},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
@@ -48,22 +45,19 @@ use std::{
     time::Duration,
 };
 
-use molf_platform::windows::{Handle, process, quote, wide};
+use molf_platform::windows::{Handle, inspect, quote, wide};
 use windows_sys::{
     Win32::{
         Foundation::{CloseHandle, HANDLE, S_OK},
-        Security::{TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY},
         System::{
             Console::{COORD, HPCON},
-            Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
             LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW},
             Pipes::CreatePipe,
             Threading::{
                 CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-                EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
-                InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
-                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
-                STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+                EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
+                LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread,
+                STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
             },
         },
     },
@@ -298,18 +292,18 @@ impl Terminal {
     /// session's own program, its leader. Windows has no foreground group;
     /// the tree is what there is (plan/windows.md).
     pub(crate) fn foreground(&self) -> Option<Foreground> {
-        let all = process::snapshot();
+        let all = inspect::snapshot();
         let kids = |pid: u32| {
-            process::children(&all, pid)
+            inspect::children(&all, pid)
                 .into_iter()
-                .filter(|entry| !process::is_console_host(&entry.name))
+                .filter(|entry| !inspect::is_console_host(&entry.name))
                 .collect::<Vec<_>>()
         };
         // The shell itself: through a launcher of Git for Windows to the
         // `bash.exe` it starts, which is the session's program in all but
         // name.
         let mut shell = self.pid;
-        while process::image(shell).is_some_and(|image| process::is_launcher(&image)) {
+        while inspect::image(shell).is_some_and(|image| inspect::is_launcher(&image)) {
             match kids(shell).as_slice() {
                 [only] => shell = only.pid,
                 _ => break,
@@ -320,7 +314,7 @@ impl Terminal {
             None => (shell, all.iter().find(|entry| entry.pid == shell)?.name.clone(), true),
         };
         let comm = Path::new(&name).file_stem().map_or(name.clone(), |stem| stem.to_string_lossy().into_owned());
-        Some(Foreground { pid: pid as i32, comm, cwd: process::cwd(pid), leader })
+        Some(Foreground { pid: pid as i32, comm, cwd: inspect::cwd(pid), leader })
     }
 
     /// What an MSYS shell runs, which Windows does not count as its child:
@@ -332,22 +326,22 @@ impl Terminal {
     /// terminal's on Unix — the oldest one started after the shell is the
     /// command typed. Only for a shell of MSYS (its `msys-2.0.dll` beside
     /// it): other shells' programs are their children.
-    fn escaped(&self, all: &[process::Entry], shell: u32) -> Option<process::Entry> {
-        let image = process::image(shell)?;
+    fn escaped(&self, all: &[inspect::Entry], shell: u32) -> Option<inspect::Entry> {
+        let image = inspect::image(shell)?;
         if !image.parent().is_some_and(|dir| dir.join("msys-2.0.dll").is_file()) {
             return None;
         }
-        let born = process::created(shell)?;
+        let born = inspect::created(shell)?;
         let attached = {
             let _no_starts = spawn_guard();
-            process::console_processes(shell)?
+            inspect::console_processes(shell)?
         };
-        let mut found: Vec<(u64, process::Entry)> = attached
+        let mut found: Vec<(u64, inspect::Entry)> = attached
             .into_iter()
             .filter(|&pid| pid != shell && pid != self.pid)
             .filter_map(|pid| all.iter().find(|entry| entry.pid == pid))
-            .filter(|entry| !process::is_console_host(&entry.name))
-            .filter_map(|entry| Some((process::created(entry.pid)?, entry.clone())))
+            .filter(|entry| !inspect::is_console_host(&entry.name))
+            .filter_map(|entry| Some((inspect::created(entry.pid)?, entry.clone())))
             .filter(|(at, _)| *at > born)
             .collect();
         found.sort_by_key(|(at, _)| *at);
@@ -362,8 +356,8 @@ impl Terminal {
         let _ = std::thread::Builder::new().name("hang-up".into()).spawn(move || {
             std::thread::sleep(CLOSE_GRACE);
             for pid in job_processes(&job) {
-                if process::image(pid).is_some_and(|image| is_console_program(&image)) {
-                    let _ = molf_platform::windows::terminate(pid);
+                if inspect::image(pid).is_some_and(|image| is_console_program(&image)) {
+                    let _ = molf_platform::process::kill(pid);
                 }
             }
         });
@@ -445,10 +439,17 @@ fn is_console_program(image: &Path) -> bool {
 /// keeps the console's pipe open for as long as it lives, and a hang-up of
 /// that session then ends nothing (measured: `setx` beside a test's
 /// session kept its `ping` alive).
-pub(crate) fn spawn_guard() -> std::sync::MutexGuard<'static, ()> {
+fn spawn_guard() -> std::sync::MutexGuard<'static, ()> {
     static SPAWN: Mutex<()> = Mutex::new(());
     SPAWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
+
+pub(crate) fn start_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
+    Some(spawn_guard())
+}
+
+/// Two keys in the form ConPTY can read (`keys`).
+pub(crate) use super::keys::for_conpty as key_bytes;
 
 fn pipe() -> io::Result<(Handle, Handle)> {
     let (mut read, mut write): (HANDLE, HANDLE) = (std::ptr::null_mut(), std::ptr::null_mut());
@@ -566,43 +567,11 @@ fn environment(id: PtyId, launch: &Launch) -> Vec<(OsString, OsString)> {
     env
 }
 
-/// The person's environment as a new logon would have it, read from the
-/// registry now (D266). The process's own when Windows will not make one.
-pub(crate) fn fresh_environment() -> Vec<(OsString, OsString)> {
-    let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: our own process's token, opened to query and closed below.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, &mut token) }
-        == 0
-    {
-        return std::env::vars_os().collect();
-    }
-    let token = Handle(token);
-    let mut block: *mut std::ffi::c_void = std::ptr::null_mut();
-    // SAFETY: an out pointer for a block userenv allocates and we destroy.
-    if unsafe { CreateEnvironmentBlock(&mut block, token.raw(), 0) } == 0 || block.is_null() {
-        return std::env::vars_os().collect();
-    }
-    let mut env = Vec::new();
-    let mut at = block as *const u16;
-    // SAFETY: a block of NUL-terminated strings ending with an empty one.
-    unsafe {
-        loop {
-            let len = (0..).take_while(|&i| *at.add(i) != 0).count();
-            if len == 0 {
-                break;
-            }
-            let entry = OsString::from_wide(std::slice::from_raw_parts(at, len));
-            // A name may begin with `=` (`=C:`); the first `=` after the
-            // first character ends it.
-            let text = entry.to_string_lossy().into_owned();
-            if let Some(split) = text[1..].find('=').map(|i| i + 1) {
-                env.push((OsString::from(&text[..split]), OsString::from(&text[split + 1..])));
-            }
-            at = at.add(len + 1);
-        }
-        DestroyEnvironmentBlock(block);
-    }
-    env
+/// What a session starts from on Windows: the person's environment as a new
+/// logon would have it, read again for every session (D266), so a program
+/// installed while the daemon runs is found by the next tab.
+pub(crate) fn base_environment() -> Vec<(OsString, OsString)> {
+    molf_platform::system::logon_environment()
 }
 
 /// The program's full path. A bare name is looked for on the session's

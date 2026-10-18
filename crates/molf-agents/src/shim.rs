@@ -14,6 +14,10 @@
 //! tmux server that was first started from session 7 reports to session 7,
 //! whichever terminal the tmux client is attached from.
 
+use std::{io, path::Path};
+
+use molf_platform::install;
+
 #[cfg(unix)]
 use crate::quote::sh;
 
@@ -51,10 +55,46 @@ pub(crate) fn script(shim: &Shim) -> String {
     fill(TEMPLATE, &[("NAME", &name), ("NEEDS_FILE", &needs_file), ("STAND_ASIDE", &stand_aside), ("INJECT", &inject)])
 }
 
+/// The shim at `path`: the script on Unix. On Windows `molf-shim.exe` from
+/// beside `hook_bin` — `molf-server` itself — copied under the CLI's name
+/// (D270), and what it adds in a file beside the copy (`config`).
+pub(crate) fn write(path: &Path, shim: &Shim, hook_bin: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let _ = hook_bin;
+        install::write_if_changed(path, script(shim).as_bytes(), 0o755)
+    }
+    #[cfg(windows)]
+    {
+        let program = std::path::absolute(hook_bin)?.with_file_name(SHIM_BIN);
+        if !program.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{SHIM_BIN} is not beside {}", hook_bin.display()),
+            ));
+        }
+        install::write_if_changed(&config_path(path), config(shim).as_bytes(), 0o644)?;
+        install::copy_if_changed(path, &program)
+    }
+}
+
+/// Everything `write` put at `path`.
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
+    install::remove_if_present(path)?;
+    #[cfg(windows)]
+    install::remove_if_present(&config_path(path))?;
+    Ok(())
+}
+
+/// The Windows shim: a small program of its own beside `molf-server.exe`
+/// (D270), copied under each CLI's name.
+#[cfg(windows)]
+const SHIM_BIN: &str = "molf-shim.exe";
+
 /// Where the Windows shim beside `shim` reads what to add: `claude.exe` reads
 /// `claude.shim`.
 #[cfg(windows)]
-pub(crate) fn config_path(shim: &std::path::Path) -> std::path::PathBuf {
+fn config_path(shim: &Path) -> std::path::PathBuf {
     shim.with_extension("shim")
 }
 

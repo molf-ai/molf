@@ -11,7 +11,8 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # getuid(2) for the runtime directory; pipe2(2) and poll(2) for `wake`;
-# gethostname(2) for `host`.
+# gethostname(2) for `host`; signals, groups and `fork` for `process`;
+# getifaddrs(3) for `net`.
 libc.workspace = true
 tracing.workspace = true
 # The one subscriber of each molf process (D102): the window's and the
@@ -23,6 +24,8 @@ uds_windows.workspace = true
 windows-sys = { workspace = true, features = [
     "Wdk_System_Threading",
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Storage_FileSystem",
@@ -30,9 +33,11 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Console",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Environment",
     "Win32_System_Kernel",
     "Win32_System_IO",
     "Win32_System_JobObjects",
+    "Win32_System_Pipes",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Shell",

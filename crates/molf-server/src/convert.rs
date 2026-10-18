@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use molf_proto::{
-    Cell, Cells, Cursor, CursorShape, KeyAction, MouseButton, MouseInput, MouseKind, Screen, Scrollbar, Span,
+    Cell, Cells, Colour, Cursor, CursorShape, KeyAction, MouseButton, MouseInput, MouseKind, Screen, Scrollbar, Span,
 };
 
 pub fn to_rgb(value: u32) -> molf_session::Rgb {
@@ -93,8 +93,8 @@ pub fn to_screen(snapshot: molf_session::Snapshot) -> Screen {
         rows: frame.rows.into_iter().map(line).collect(),
         cols: frame.cols,
         cursor,
-        fg: rgb(frame.fg),
-        bg: rgb(frame.bg),
+        fg: frame.fg.map(rgb),
+        bg: frame.bg.map(rgb),
         scrollback: scrollbar(bar),
         history_revision,
         mouse: frame.mouse,
@@ -112,11 +112,20 @@ const _: () = {
     assert!(engine::STRIKETHROUGH == wire::STRIKETHROUGH && engine::FAINT == wire::FAINT);
 };
 
+fn colour(colour: molf_session::Colour) -> Colour {
+    match colour {
+        molf_session::Colour::Ansi(index) => Colour::Ansi(index),
+        molf_session::Colour::Foreground => Colour::Foreground,
+        molf_session::Colour::Background => Colour::Background,
+        molf_session::Colour::Rgb(value) => Colour::Rgb(rgb(value)),
+    }
+}
+
 fn span(span: molf_session::Span) -> Span {
     Span {
         text: span.text,
-        fg: span.fg.map(rgb),
-        bg: span.bg.map(rgb),
+        fg: span.fg.map(colour),
+        bg: span.bg.map(colour),
         attrs: span.attrs,
         link: span.link,
         cells: match span.cells {

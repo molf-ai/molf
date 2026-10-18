@@ -158,6 +158,13 @@ impl Connection {
         if !observer {
             self.hub.resize(&entry, cols, rows);
         }
+        // A session nobody has answered for yet — one a new daemon restored
+        // (DM13) — answers in the theme of whoever looks at it first.
+        if let Some(theme) = self.theme
+            && entry.theme_of.load(Ordering::Acquire) == 0
+        {
+            self.hub.set_theme(&entry, self.client, theme);
+        }
         entry.add_watcher(Watcher { client: self.client, waker: Arc::downgrade(&self.outbox.waker()), overscan });
         entry.dirty.store(true, Ordering::Release);
         entry.render();

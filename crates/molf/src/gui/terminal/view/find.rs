@@ -138,6 +138,7 @@ impl TerminalView {
         };
         Some(
             h_flex()
+                .debug_selector(|| "search-bar".to_string())
                 .key_context("SearchBar")
                 .on_action(cx.listener(Self::on_find_next))
                 .on_action(cx.listener(Self::on_find_previous))

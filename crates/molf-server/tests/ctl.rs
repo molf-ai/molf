@@ -101,8 +101,10 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 
 /// Claude Code as far as `ctl` sees it: `SessionStart` through the hook
 /// with its transcript, an input box between two rules, and for each line
-/// typed a turn — `UserPromptSubmit`, a second of work, an answer in the
-/// transcript and on the screen, `Stop`.
+/// typed a turn — `UserPromptSubmit` and the prompt in the transcript, a
+/// second of work, the answer on the screen, `Stop`, and only a second
+/// later the answer in the transcript, as Claude Code was seen to write it
+/// at 330 ms from its host (D313).
 fn fake_agent(dir: &Path) -> PathBuf {
     let script = dir.join("fake-claude");
     let text = r#"#!/bin/sh
@@ -118,10 +120,12 @@ while :; do
   IFS= read -r line || break
   n=$((n+1))
   printf '{"prompt":"%s","hook_event_name":"UserPromptSubmit"}' "$line" | hook UserPromptSubmit
+  printf '{"type":"user","sessionId":"fake-conversation","message":{"role":"user","content":"%s"}}\n' "$line" >> "$transcript"
   sleep 1
-  printf '{"type":"assistant","isSidechain":false,"sessionId":"fake-conversation","timestamp":"t%s","message":{"id":"m%s","role":"assistant","content":[{"type":"text","text":"echo: %s"}]}}\n' "$n" "$n" "$line" >> "$transcript"
   printf '● echo: %s\n' "$line"
   hook Stop - < /dev/null
+  sleep 1
+  printf '{"type":"assistant","isSidechain":false,"sessionId":"fake-conversation","timestamp":"t%s","message":{"id":"m%s","role":"assistant","content":[{"type":"text","text":"echo: %s"}]}}\n' "$n" "$n" "$line" >> "$transcript"
 done
 "#
     .replace("SERVER", SERVER);
@@ -223,6 +227,10 @@ fn a_script_drives_an_agent_session_end_to_end() {
     let (idle, code) = home.ctl(&["wait", &id, "--until", "working", "--timeout", "5"]);
     assert_eq!(code, 0, "{idle}");
     home.ok(&["wait", &id, "--timeout", "10"]);
+    // Idle, and the answer not in the file for a second yet: not waited
+    // for, it is not there — and the answer before is not passed off as it.
+    let (early, code) = home.ctl(&["last-message", &id, "--wait", "0"]);
+    assert_eq!((code, early["error"]["code"].as_str()), (1, Some("no_answer")), "{early}");
     assert_eq!(home.ok(&["last-message", &id])["text"], "echo: half");
 
     // A session nobody has.

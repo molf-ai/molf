@@ -809,3 +809,46 @@ fn another_hosts_round_trip_is_measured(cx: &mut TestAppContext) {
     let devbox = Others::get(cx, "devbox");
     assert!(devbox.0.calls.borrow().iter().any(|call| matches!(call, Call::ConnectionStats)));
 }
+
+/// D312: the foot line speaks of the tab in front of the island, not of the
+/// tab last looked at. With the list active, a tab that comes to the front
+/// unlooked at — its neighbour closed — is the one the line names, with
+/// its host and its folder.
+#[gpui_kit::test]
+fn the_foot_line_follows_the_tab_in_front_with_the_list_active(cx: &mut TestAppContext) {
+    let (devbox, _) = with_devbox(cx);
+    let id = cx.update(|cx| shell::shell(cx).read(cx).model().windows()[0].id);
+    for host in [devbox, crate::gui::table::LOCAL] {
+        cx.update(|cx| {
+            shell::shell(cx).update(cx, |shell, cx| shell.spawn_at(host, PathBuf::from("/srv"), Place::Window(id), cx))
+        });
+        cx.run_until_parked();
+    }
+    let (here, far, last) = (SessionId::new(0, 1), SessionId::new(devbox, 1), SessionId::new(0, 2));
+    let tab = |cx: &mut TestAppContext, session| model(cx).tab_of(session).expect("a tab");
+    // Looked at in this order: the one far away longest ago.
+    for session in [far, here, last] {
+        let tab = tab(cx, session);
+        cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| drop(shell.apply(cx, |ws| ws.select(tab)))));
+        cx.run_until_parked();
+    }
+    // Into the sidebar, then the last tab goes: its neighbour comes forward.
+    let list = {
+        let ws = model(cx);
+        ws.find_tab(ws.windows()[0].list_tab().expect("the sidebar")).unwrap().1
+    };
+    let gone = tab(cx, last);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            drop(shell.apply(cx, |ws| ws.focus_group(list)));
+            drop(shell.apply(cx, |ws| ws.close_tab(gone)));
+        })
+    });
+    cx.run_until_parked();
+    let ws = model(cx);
+    let island = ws.windows()[0].groups().find(|g| !g.only_list()).expect("the island's group");
+    let in_front = island.selected().and_then(|t| t.session());
+    assert_eq!(in_front, Some(far), "the neighbour in front is devbox's");
+    assert_eq!(ws.windows()[0].active_group(), list, "and the list is active");
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).front_of(id)), Some(far), "not this machine's tab behind it");
+}

@@ -295,6 +295,9 @@ session-stop = Stop
 ## Projects in the list (spec/sessions.md S12)
 
 sessions-section-other = Other
+# This machine's "Other" folder while another host's stands beside it (D311).
+sessions-section-this-mac = This Mac
+sessions-section-this-computer = This computer
 project-new-terminal = New terminal here
 project-add-folder = Add folder…
 project-remove = Remove project
@@ -423,9 +426,8 @@ ask-not-kept = Asked by ssh. flof does not keep it.
 ask-connect = Connect
 ask-trust = Trust
 close-confirm-title = Close “{ $name }”?
-close-confirm-body = “{ $program }” is running in this session. Closing the tab ends it. Pin the session to hide the tab and keep it running.
+close-confirm-body = “{ $program }” is running in this session. Closing the tab ends it.
 close-confirm-stop = Stop
-close-confirm-pin = Pin & hide
 stop-confirm-title = Stop the session?
 stop-confirm-body = An agent is running in “{ $name }”. Stopping the session ends it too.
 stop-confirm-ok = Stop
@@ -903,6 +905,12 @@ changes-files = { $count ->
 changes-truncated = Only the first { $count } files are listed.
 changes-lines-added = +{ $count }
 changes-lines-removed = −{ $count }
+# The same on a tab or a row, where the room is the name's: thousands and
+# millions of lines, rounded down.
+changes-lines-added-thousands = +{ $count }k
+changes-lines-removed-thousands = −{ $count }k
+changes-lines-added-millions = +{ $count }M
+changes-lines-removed-millions = −{ $count }M
 changes-binary = binary
 # A changed file's kind: the letter git shows in a list, and what it means
 # when the pointer rests on it.

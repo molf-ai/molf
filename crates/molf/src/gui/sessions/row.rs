@@ -251,7 +251,9 @@ impl SessionList {
         };
         v_flex()
             .flex_1()
-            .min_w_0()
+            // What stands at the row's end — a badge of changed lines — is
+            // cut before the name goes below its floor.
+            .min_w(look::name_floor(&info.name))
             .gap(px(2.))
             .child(gpui_kit::component::h_flex().gap(rems_from_px(8.)).items_center().child(name).children(since))
             .child(

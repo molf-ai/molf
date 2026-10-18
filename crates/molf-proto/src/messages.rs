@@ -216,6 +216,20 @@ pub enum Call {
     MarkSeen {
         session: SessionId,
     },
+    /// A message typed somewhere else than the terminal — a field under it,
+    /// the chat, a phone — into the program as one whole (D290): the daemon
+    /// pastes `text` (bracketed when the program asked) and then presses
+    /// Enter itself, once the paste has reached the pty and settled. Two
+    /// keystroke messages from a window a network away could arrive split
+    /// by the latency and land the Enter inside the paste; one call cannot.
+    /// The answer comes after the Enter is queued. Refused with
+    /// `agent_asking` while the session's agent waits for an answer: the
+    /// Enter would answer it.
+    Submit {
+        session: SessionId,
+        incarnation: u32,
+        text: String,
+    },
     /// This client's theme (T11): what a program in a session it types
     /// into is told when it asks for its colours. Nothing is drawn with it —
     /// every client draws with its own. Sent again when the theme changes;

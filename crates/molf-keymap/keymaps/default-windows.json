@@ -56,6 +56,8 @@
         "ctrl-shift-p": "workspace::CommandPalette",
         "ctrl-shift-space": "workspace::SwitchSession",
         "ctrl-shift-b": "workspace::FocusSidebar",
+        // A field under the terminal for a whole message (D290).
+        "ctrl-shift-l": "terminal::ToggleCompose",
         // Outside the zone, where Ghostty and VS Code keep it: ctrl-comma
         // is no control byte, so no program in a terminal loses it.
         "ctrl-,": "settings::Open",

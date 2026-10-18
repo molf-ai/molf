@@ -29,6 +29,7 @@ mod seat;
 mod server;
 mod settings;
 mod signal;
+mod submit;
 pub mod timing;
 mod tracker;
 mod tray;

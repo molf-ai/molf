@@ -330,6 +330,10 @@ commands! {
         ScrollPageDown () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-page-down";
         ScrollToTop () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-to-top";
         ScrollToBottom () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-to-bottom";
+        /// A field under the terminal to write a whole message in, sent at
+        /// once — paste and Enter by the daemon (D290) — or the field put
+        /// away again. Without a context: it works from the field as well.
+        ToggleCompose () needs [Terminal] => "cmd-terminal-toggle-compose";
     }
 
     voice {

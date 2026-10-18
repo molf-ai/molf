@@ -69,6 +69,9 @@ pub enum RefusedReason {
     /// Input into a session whose process has ended (D217): its own reason,
     /// so the window can say which session, rather than "it failed".
     Ended,
+    /// `Submit` while the session's agent waits for the person — a
+    /// permission, a question (D290): the message's Enter would answer it.
+    AgentAsking,
 }
 
 /// Why `Transcribe` gave no text (V6). Typed, so the window picks its own

@@ -113,6 +113,10 @@ pub struct Entry {
     render: Mutex<Option<Instant>>,
     published: Mutex<Published>,
     watchers: Mutex<Vec<Watcher>>,
+    /// Submitted messages waiting for their turn (D290): a second one
+    /// waits rather than pasting between the first one's text and its
+    /// Enter.
+    pub submits: Arc<Mutex<crate::submit::Submits>>,
 }
 
 impl Entry {
@@ -131,6 +135,7 @@ impl Entry {
             render: Mutex::new(None),
             published: Mutex::new(Published::default()),
             watchers: Mutex::new(Vec::new()),
+            submits: Arc::default(),
         })
     }
 

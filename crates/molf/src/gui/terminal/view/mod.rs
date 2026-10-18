@@ -54,6 +54,7 @@ use find::{Matches, Search};
 
 use crate::{
     gui::{
+        chat::compose::{Compose, ComposeEvent},
         control::control,
         host::{
             driver::ClientSlot,
@@ -144,13 +145,23 @@ pub struct TerminalView {
     /// until committed (T2).
     marked: Option<String>,
     connected: bool,
+    /// The field under the terminal for a whole message (D290), made the
+    /// first time it is asked for and kept with what was written in it.
+    compose: Option<(gpui_kit::Entity<Compose>, Subscription)>,
+    compose_open: bool,
 }
 
 impl gpui_kit::EventEmitter<TerminalEvent> for TerminalView {}
 
+/// The keyboard goes where the person writes: into the message field while
+/// it is open — the window gives it to whatever this answers when the tab
+/// comes to the front — and into the terminal otherwise.
 impl Focusable for TerminalView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match &self.compose {
+            Some((compose, _)) if self.compose_open => compose.focus_handle(cx),
+            _ => self.focus.clone(),
+        }
     }
 }
 
@@ -211,6 +222,8 @@ impl TerminalView {
             focus_events: None,
             marked: None,
             connected: true,
+            compose: None,
+            compose_open: false,
         }
     }
 
@@ -583,6 +596,81 @@ impl TerminalView {
         });
     }
 
+    /// `terminal::ToggleCompose` (D290): the field under the terminal, and
+    /// the keyboard with it; pressed again, both go back.
+    fn on_toggle_compose(&mut self, _: &ToggleCompose, window: &mut Window, cx: &mut Context<Self>) {
+        let compose = match &self.compose {
+            Some((compose, _)) => compose.clone(),
+            None => {
+                let compose = cx.new(|cx| Compose::new(t!("compose-placeholder").into(), window, cx).closable(true));
+                let subscription = cx.subscribe_in(&compose, window, Self::on_compose);
+                self.compose = Some((compose.clone(), subscription));
+                compose
+            }
+        };
+        self.show_compose(!self.compose_open, &compose, window, cx);
+    }
+
+    /// The field shown or put away, and the keyboard with it.
+    fn show_compose(
+        &mut self,
+        open: bool,
+        compose: &gpui_kit::Entity<Compose>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.compose_open = open;
+        if self.compose_open {
+            let field = compose.read(cx).field_focus(cx);
+            window.focus(&field, cx);
+        } else {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn on_compose(
+        &mut self,
+        compose: &gpui_kit::Entity<Compose>,
+        event: &ComposeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ComposeEvent::Close => self.show_compose(false, compose, window, cx),
+            ComposeEvent::Submit(text) => self.submit(text.clone(), compose.downgrade(), cx),
+            // What Esc in the terminal is: the agent stops its turn.
+            ComposeEvent::Escape => {
+                if let Some(escape) = keys::parse("escape") {
+                    self.send(InputEvent::Key(escape), cx);
+                    cx.emit(TerminalEvent::Typed);
+                }
+            }
+        }
+    }
+
+    /// One message, paste and Enter, by the daemon (D290), through the
+    /// shell: its answer comes in order with the daemon's news. A refusal is
+    /// said, and the text goes back into the field it came from.
+    fn submit(&mut self, text: String, compose: gpui_kit::WeakEntity<Compose>, cx: &mut Context<Self>) {
+        if !self.running() {
+            cx.emit(TerminalEvent::Problem(t!("session-not-connected")));
+            return;
+        }
+        let (host, session, incarnation) = (self.host, self.session, self.info.incarnation);
+        cx.emit(TerminalEvent::Typed);
+        shell::later(cx, move |shell, _| {
+            let call = Call::Submit { session, incarnation, text: text.clone() };
+            shell.request(host, call, move |shell, result, cx| {
+                let CallResult::Error(error) = result else { return };
+                shell.fail(host, &error, cx);
+                if let Some(compose) = compose.upgrade() {
+                    compose.update(cx, |compose, cx| compose.give_back(text, cx));
+                }
+            });
+        });
+    }
+
     fn on_cancel_dictation(&mut self, _: &voice_actions::Cancel, _: &mut Window, cx: &mut Context<Self>) {
         shell::later(cx, |shell, cx| shell.cancel_dictation(cx));
     }
@@ -683,12 +771,27 @@ impl Render for TerminalView {
         // an OSC 8 link is the program's to choose and may say anything.
         let target = self.hovered_link.as_ref().map(|(_, link)| SharedString::from(link.url.clone()));
 
+        let compose = self.compose.as_ref().filter(|_| self.compose_open).map(|(compose, _)| {
+            div()
+                .flex_none()
+                .w_full()
+                .px(rems_from_px(8.))
+                .pt(rems_from_px(6.))
+                .pb(rems_from_px(4.))
+                .border_t_1()
+                .border_color(border)
+                .child(compose.clone())
+        });
+
         div()
             .size_full()
             .flex()
             .flex_col()
             .border_1()
             .border_color(if self.flash { warning } else { gpui_kit::transparent_black() })
+            // Here and not on the screen: the field under it has the keyboard
+            // when it is open, and the same key puts it away.
+            .on_action(cx.listener(Self::on_toggle_compose))
             .children(self.search_bar(cx))
             .child(
                 control(gpui_kit::Role::Terminal, t!("terminal-screen"))
@@ -744,6 +847,7 @@ impl Render for TerminalView {
                     .children(target.map(|url| link_target(url, popover, popover_text, border)))
                     .children(thumb.map(|(start, length)| self.scrollbar(start, length, bar_color, cx))),
             )
+            .children(compose)
             .children(self.status_line(cx))
     }
 }

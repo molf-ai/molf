@@ -430,7 +430,7 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 **Что можно удалённому клиенту** — белый список: `ListSessions`,
 `Subscribe`, `Spawn`, `Attach`/`Detach`/`Resize`,
 `Input`, `Scroll`, `ReadSelection`, `Kill`, `Rename`, `SetPinned`,
-`MarkSeen`, `SetTheme`, `Transcribe`, `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
+`MarkSeen`, `Submit` (D290), `SetTheme`, `Transcribe`, `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
 `Pair` от окна — `refused` `pairing_closed`. `Pair` от спаренного телефона
 при открытом окне — обычное спаривание (D130): телефон забыл хост, а
 хост его помнит, и код — достаточное доказательство; секрет тратится,

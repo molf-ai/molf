@@ -41,6 +41,7 @@ impl Connection {
             Call::SetPinned { session, pinned } => ok(hub.set_pinned(session, pinned)),
             Call::Kill { session, incarnation, if_idle } => self.kill(session, incarnation, if_idle),
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
+            Call::Submit { session, incarnation, text } => return self.submit(id, session, incarnation, text),
             Call::SetTheme(theme) => {
                 self.set_theme(theme);
                 CallResult::Ok

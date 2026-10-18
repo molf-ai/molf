@@ -90,6 +90,12 @@ pub enum TerminalEvent {
 /// How long a panel's size must hold before the daemon hears of it.
 const RESIZE_SETTLES: std::time::Duration = std::time::Duration::from_millis(120);
 
+/// How long a tab may stay out of sight before it lets go of its screens
+/// (T2a). An agent printing behind another tab cost about 5% of a core in
+/// window and daemon together; flipping between two tabs must not attach
+/// anew on every flip, so a glance away keeps the screens coming.
+const HIDDEN_LETS_GO: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct TerminalView {
     /// Whose daemon the session is on: the link its calls go down.
     host: HostId,
@@ -104,6 +110,14 @@ pub struct TerminalView {
     screen: u64,
     attached: bool,
     attaching: bool,
+    /// Its tab is the selected one of its group (T2a). Out of sight it
+    /// attaches for nobody, and lets go after `HIDDEN_LETS_GO`.
+    on_view: bool,
+    letting_go: Option<gpui_kit::Task<()>>,
+    /// How many times it let go for being out of sight: the stand-in daemon
+    /// of the tests has no socket to hear the `Detach` on.
+    #[cfg(test)]
+    pub(crate) let_go: u32,
     /// What the panel asked for; the replica may lag a frame behind (T3).
     grid: (u16, u16),
     geometry: Rc<SharedCell<Geometry>>,
@@ -189,6 +203,10 @@ impl TerminalView {
             screen: 0,
             attached: false,
             attaching: false,
+            on_view: true,
+            letting_go: None,
+            #[cfg(test)]
+            let_go: 0,
             geometry: Rc::new(SharedCell::new(Geometry::default())),
             rows: Rc::default(),
             focus: cx.focus_handle(),
@@ -334,7 +352,7 @@ impl TerminalView {
     /// one frame, and a second throttle here would only add up to a frame of
     /// latency behind it.
     fn attach(&mut self, cx: &mut Context<Self>) {
-        if self.attaching || !self.connected || self.client(cx).is_none() {
+        if self.attaching || !self.on_view || !self.connected || self.client(cx).is_none() {
             return;
         }
         self.attaching = true;
@@ -403,8 +421,45 @@ impl TerminalView {
         client.send(Call::Resize { session: self.session, cols, rows, overscan: overscan(rows) });
     }
 
-    /// Stop taking screens: the tab is hidden (DM8). Its first frame after
-    /// being shown again attaches anew.
+    /// Whether its tab is on screen (T2a). Out of sight, the screens stop
+    /// after a while; back in sight before that, nothing happened at all.
+    /// Back after it, the last picture is drawn at once and its first frame
+    /// attaches: the answer replaces it a round trip later.
+    pub fn set_on_view(&mut self, on_view: bool, cx: &mut Context<Self>) {
+        if on_view == self.on_view {
+            return;
+        }
+        self.on_view = on_view;
+        if on_view {
+            self.letting_go = None;
+            // Its first frame may have asked already, while it was still
+            // out of sight, and been turned away.
+            if !self.attached {
+                self.attach(cx);
+            }
+            return;
+        }
+        self.letting_go = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HIDDEN_LETS_GO).await;
+            let _ = this.update(cx, |view, cx| {
+                if !view.on_view {
+                    view.detach(cx);
+                    #[cfg(test)]
+                    {
+                        view.let_go += 1;
+                    }
+                }
+            });
+        }));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn on_view(&self) -> bool {
+        self.on_view
+    }
+
+    /// Stop taking screens: the tab is gone or out of sight (T2a). Its first
+    /// frame after being shown again attaches anew.
     pub fn detach(&mut self, cx: &App) {
         if !self.attached {
             return;

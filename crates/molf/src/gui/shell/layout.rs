@@ -91,6 +91,8 @@ pub(in crate::gui) struct Layout {
     /// succeeds and another fails.
     pub(in crate::gui) write_failed: bool,
     pub(in crate::gui) windows: HashMap<WindowId, (AnyWindowHandle, Entity<WindowView>)>,
+    /// Windows the platform says nobody can see (T2a).
+    pub(in crate::gui) unseen: HashSet<WindowId>,
     pub(in crate::gui) drag: Option<Dragged>,
 }
 
@@ -228,6 +230,15 @@ impl Shell {
     pub(in crate::gui) fn in_front_focused(&self, session: Key, cx: &App) -> bool {
         self.in_front(session)
             && self.handle(self.layout.model().active_window()).is_some_and(|handle| cx.active_window() == Some(handle))
+    }
+
+    /// A window went out of sight or came back (T2a): its tabs let go of
+    /// their screens, or take them again.
+    pub(in crate::gui) fn set_window_visible(&mut self, window: WindowId, visible: bool, cx: &mut Context<Self>) {
+        let changed = if visible { self.layout.unseen.remove(&window) } else { self.layout.unseen.insert(window) };
+        if changed {
+            cx.defer(reconcile);
+        }
     }
 
     fn after_layout_change(&mut self, layout_changed: bool, cx: &mut Context<Self>) {
@@ -480,15 +491,30 @@ pub fn reconcile(cx: &mut App) {
     for handle in gone {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
-    // A hidden tab stops costing screens; shown again, its view attaches on
-    // its first frame (DM8).
-    let hidden: Vec<Entity<TerminalView>> = {
+    // A tab that is gone stops costing screens at once, one behind another
+    // tab after a while; shown again, its view attaches on its first frame
+    // (T2a).
+    let views: Vec<(Entity<TerminalView>, bool, bool)> = {
         let s = shell.read(cx);
-        let shown: HashSet<Key> = s.layout.model().sessions().into_iter().collect();
-        s.views.iter().filter(|(id, _)| !shown.contains(*id)).map(|(_, (view, _))| view.clone()).collect()
+        let placed: HashSet<Key> = s.layout.model().sessions().into_iter().collect();
+        let unseen: HashSet<Key> = s
+            .layout
+            .unseen
+            .iter()
+            .filter_map(|id| s.layout.model().window(*id))
+            .flat_map(|w| w.tabs().filter_map(molf_layout::Tab::session))
+            .collect();
+        let shown: HashSet<Key> =
+            s.layout.model().shown().into_iter().filter(|session| !unseen.contains(session)).collect();
+        s.views.iter().map(|(id, (view, _))| (view.clone(), placed.contains(id), shown.contains(id))).collect()
     };
-    for view in hidden {
-        view.update(cx, |view, cx| view.detach(cx));
+    for (view, placed, shown) in views {
+        view.update(cx, |view, cx| {
+            view.set_on_view(shown, cx);
+            if !placed {
+                view.detach(cx);
+            }
+        });
     }
     // A notice said before the first window opened is said now.
     show_notices(cx);

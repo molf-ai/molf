@@ -1005,3 +1005,21 @@ fn sessions_are_renumbered_by_host() {
     sessions.sort();
     assert_eq!(sessions, vec![s(1), s(2), SessionId::new(2, 1)]);
 }
+
+/// What the window keeps taking screens for (T2a): the selected tab of each
+/// group, in every window — not a tab behind another.
+#[test]
+fn shown_is_the_selected_tab_of_every_group() {
+    let (mut ws, tabs) = with_tabs(3);
+    assert_eq!(ws.shown(), vec![s(3)], "the last opened is selected");
+    let group = ws.windows()[0].active_group();
+    ws.move_tab(tabs[0], Place::Edge { group, side: Side::Right }).unwrap();
+    let mut shown = ws.shown();
+    shown.sort();
+    assert_eq!(shown, vec![s(1), s(3)]);
+    ws.select(tabs[1]).unwrap();
+    let mut shown = ws.shown();
+    shown.sort();
+    assert_eq!(shown, vec![s(1), s(2)]);
+    assert_eq!(ws.sessions().len(), 3, "the hidden one is still placed");
+}

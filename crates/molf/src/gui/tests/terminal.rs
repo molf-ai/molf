@@ -78,3 +78,62 @@ fn a_file_link_is_judged_by_the_sessions_host(cx: &mut TestAppContext) {
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_host(0, cx)));
     assert!(!opens(cx, SessionId::new(devbox, 1)), "nor with the settings here");
 }
+
+/// Whether a session's view takes screens, and how often it let go of them
+/// for being out of sight (T2a).
+fn on_view(cx: &mut TestAppContext, session: u64) -> (bool, u32) {
+    cx.update(|cx| {
+        let view = shell::shell(cx).read(cx).view(SessionId::new(0, session)).expect("a view").clone();
+        let view = view.read(cx);
+        (view.on_view(), view.let_go)
+    })
+}
+
+fn wait(cx: &mut TestAppContext, seconds: u64) {
+    cx.executor().advance_clock(std::time::Duration::from_secs(seconds));
+    cx.run_until_parked();
+}
+
+/// T2a: a tab behind another lets go of its screens after a while; a quick
+/// look away and back costs nothing, and shown again it takes them anew.
+#[gpui_kit::test]
+fn a_tab_out_of_sight_lets_go_of_its_screens(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    assert_eq!(on_view(cx, 2), (true, 0));
+    assert!(!on_view(cx, 1).0, "behind the selected tab");
+
+    // Back and forth within the grace: nothing is let go.
+    cx.simulate_keystrokes(window, "alt-1");
+    cx.run_until_parked();
+    wait(cx, 2);
+    cx.simulate_keystrokes(window, "alt-2");
+    cx.run_until_parked();
+    wait(cx, 2);
+    assert_eq!(on_view(cx, 1), (false, 0), "a glance away keeps the screens");
+    assert_eq!(on_view(cx, 2), (true, 0));
+
+    wait(cx, 4);
+    assert_eq!(on_view(cx, 1), (false, 1), "out of sight long enough, it lets go");
+    assert_eq!(on_view(cx, 2), (true, 0), "the tab on view keeps them");
+
+    cx.simulate_keystrokes(window, "alt-1");
+    cx.run_until_parked();
+    assert_eq!(on_view(cx, 1), (true, 1), "shown again, it takes them");
+}
+
+/// T2a: a window nobody can see — minimized, covered — lets go of the
+/// screens of the tab on view in it too, and takes them again once seen.
+#[gpui_kit::test]
+fn a_window_out_of_sight_lets_go_of_its_screens(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    assert_eq!(on_view(cx, 1), (true, 0));
+
+    cx.simulate_window_visibility_change(window, gpui_kit::WindowVisibility::Hidden);
+    cx.run_until_parked();
+    wait(cx, 6);
+    assert_eq!(on_view(cx, 1), (false, 1), "out of sight, the window lets go");
+
+    cx.simulate_window_visibility_change(window, gpui_kit::WindowVisibility::Visible);
+    cx.run_until_parked();
+    assert_eq!(on_view(cx, 1), (true, 1), "seen again, it takes them back");
+}

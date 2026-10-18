@@ -150,7 +150,7 @@ fn rows_around_the_viewport_come_with_it() {
 
 /// A client that has not acknowledged its screens gets a few and then no
 /// other, however much the program prints; an ack brings the newest at once,
-/// not the ones in between (D144, D287). What paces a phone on a slow link:
+/// not the ones in between (D144, D288). What paces a phone on a slow link:
 /// a few frames keep a far link busy, and nothing piles up behind them.
 #[test]
 fn a_few_screens_fly_unacknowledged_and_the_next_after_an_ack_is_the_newest() {

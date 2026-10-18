@@ -9,9 +9,7 @@ use std::{
     path::PathBuf,
 };
 
-use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, WindowBounds, WindowOptions, point, px, size,
-};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, point, px, size};
 use molf_core::{
     layout::{Effect, Saved},
     order::Order,
@@ -442,11 +440,13 @@ impl Shell {
 /// call — the order of W6, kept by construction.
 pub fn reconcile(cx: &mut App) {
     let shell = shell(cx);
-    let (wanted, open): (Vec<(WindowId, Option<molf_layout::Bounds>)>, HashSet<WindowId>) = {
+    let (wanted, open, surfaces, zoom): (Vec<(WindowId, Option<molf_layout::Bounds>)>, HashSet<WindowId>, _, _) = {
         let s = shell.read(cx);
         (
             s.layout.model().windows().iter().map(|w| (w.id, w.bounds)).collect(),
             s.layout.windows.keys().copied().collect(),
+            crate::gui::look::Surfaces::new(&s.settings().window),
+            s.settings().appearance.zoom.get(),
         )
     };
     for (id, bounds) in &wanted {
@@ -458,11 +458,7 @@ pub fn reconcile(cx: &mut App) {
             None => Bounds::centered(None, size(px(1100.), px(700.)), cx),
         };
         let id = *id;
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            app_id: Some("molf".to_string()),
-            ..Default::default()
-        };
+        let options = crate::gui::window::options(bounds, surfaces, zoom);
         // The Kit wraps the view in its `Root`, which hosts the widget
         // library's layers — dialogs, notifications, menus, tooltips.
         match gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| WindowView::new(id, window, cx))) {

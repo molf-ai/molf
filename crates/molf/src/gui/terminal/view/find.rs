@@ -148,7 +148,8 @@ impl TerminalView {
                 .border_b_1()
                 .border_color(theme.border)
                 .items_center()
-                .child(div().flex_1().child(Input::new(&search.field).small()))
+                // A small field is a pill (D287).
+                .child(div().flex_1().child(Input::new(&search.field).small().rounded_full()))
                 .when_some(status, |el, text| {
                     el.child(div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(text)))
                 })

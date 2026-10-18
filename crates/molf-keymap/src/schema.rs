@@ -56,7 +56,7 @@ pub fn keymap_schema() -> Value {
 
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "molf keymap",
+        "title": "flof keymap",
         "type": "object",
         "additionalProperties": false,
         "properties": {

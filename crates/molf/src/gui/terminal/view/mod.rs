@@ -717,6 +717,8 @@ impl TerminalView {
             shift: at.fraction,
             cursor,
             colours,
+            card: self.look.colors.background,
+            opacity: self.look.opacity,
             offset: at.top,
             cols: screen.cols,
             grid: self.grid,
@@ -788,6 +790,7 @@ impl Render for TerminalView {
             .flex()
             .flex_col()
             .border_1()
+            .rounded(rems_from_px(crate::gui::look::HOVER_RADIUS))
             .border_color(if self.flash { warning } else { gpui_kit::transparent_black() })
             // Here and not on the screen: the field under it has the keyboard
             // when it is open, and the same key puts it away.
@@ -856,8 +859,8 @@ impl TerminalView {
     /// The line under a terminal with nothing to show from its daemon:
     /// codes to sentences here, where the words are chosen (L5 in the
     /// archive); the daemon sends states, not text. Another host
-    /// without a line says what its state says everywhere (D236) — "molf
-    /// can't reach …", "molf was stopped on …" — with its action: the person
+    /// without a line says what its state says everywhere (D236) — "flof
+    /// can't reach …", "flof was stopped on …" — with its action: the person
     /// may not want to wait for the next try (D211).
     fn status_line(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (far, status) = {
@@ -952,7 +955,7 @@ mod tests {
     use super::*;
 
     /// D236: a terminal of another host out of reach says what the
-    /// host's state says — "molf can't reach …" — not words of its own.
+    /// host's state says — "flof can't reach …" — not words of its own.
     #[test]
     fn a_far_terminal_without_its_link_says_the_hosts_state() {
         use molf_core::link::{Event, window::Link};

@@ -37,7 +37,7 @@ use socket::handshake;
 pub use socket::listen;
 
 /// Screens an attachment may have sent and not yet had acknowledged (D144,
-/// D287). One was the first rule: across 200 ms of ping that is five
+/// D288). One was the first rule: across 200 ms of ping that is five
 /// pictures a second, and an agent's TUI redrawing as a person types lags a
 /// whole round trip behind every key. Four keep a link that far away busy
 /// and still let nothing pile up: the fifth waits, and is then the newest.
@@ -52,7 +52,7 @@ struct Attachment {
     interval: Duration,
     last_sent: Instant,
     /// The generations of the screens sent and not yet acknowledged, oldest
-    /// first (D144, D287): with [`SCREENS_IN_FLIGHT`] of them out, the next
+    /// first (D144, D288): with [`SCREENS_IN_FLIGHT`] of them out, the next
     /// one waits, and then it is the newest.
     unacked: VecDeque<u64>,
     seen_generation: Option<u64>,

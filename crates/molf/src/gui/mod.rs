@@ -65,12 +65,13 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
         // Who posts the notifications (S11): on Windows an unpackaged program
         // without a Start menu shortcut shows no toast at all without an
         // AppUserModelID, which GPUI registers from this (plan/windows.md).
-        // The phone's identifier, one name for the product everywhere (MC1).
+        // The phone's identifier (MC1), which Windows keys the toasts'
+        // permission and icon by; the name over each toast is the product's.
         // Elsewhere the desktop knows the program by its bundle or its
         // `.desktop` file, and Linux's notes do not go through GPUI.
         #[cfg(windows)]
         {
-            cx.set_app_identity("molf.app", "molf");
+            cx.set_app_identity("molf.app", "flof");
             toast_icon("molf.app");
         }
         // Before any window: a font that is always there costs nothing to

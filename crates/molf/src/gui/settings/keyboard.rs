@@ -428,7 +428,13 @@ impl SettingsView {
         }
         v_flex()
             .gap_3()
-            .child(Input::new(&self.keyboard.search).prefix(Icon::new(Glyph::Search).size_3p5()).cleanable(true))
+            .child(
+                // A search field is a pill (D287).
+                Input::new(&self.keyboard.search)
+                    .prefix(Icon::new(Glyph::Search).size_3p5())
+                    .cleanable(true)
+                    .rounded_full(),
+            )
             .child(
                 v_flex()
                     .border_1()

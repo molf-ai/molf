@@ -230,9 +230,8 @@ impl AddHost {
             return Vec::new();
         }
         let typed = self.destination.read(cx).value().trim().to_lowercase();
-        if typed.is_empty() {
-            return Vec::new();
-        }
+        // An empty field lists the config's hosts too: a host nobody has
+        // typed yet is the one people come here to find (flof).
         self.known_destinations
             .iter()
             .filter(|destination| destination.to_lowercase().contains(&typed) && destination.to_lowercase() != typed)

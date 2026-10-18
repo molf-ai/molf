@@ -352,7 +352,7 @@ impl Shell {
 // the input line of a shell and of every agent we run is at the bottom, and
 // the pill must not sit on the text being dictated to; not at the cursor,
 // because Claude Code hides the real one and draws its own. A window that
-// does not show the target has a small copy of the pill in its top bar —
+// does not show the target has a small copy of the pill in its top strip —
 // the microphone is open, and every window has to say so.
 
 impl Dictation {
@@ -545,7 +545,7 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
     }
 }
 
-/// The same in a window's top bar, for a window that does not show the
+/// The same in a window's top strip, for a window that does not show the
 /// target: the microphone is open here too.
 pub fn badge(dictation: &Dictation, cx: &App) -> AnyElement {
     let theme = cx.theme();

@@ -44,6 +44,14 @@ pub const SEARCH_HEIGHT: f32 = 30.0;
 /// A hover or selection mark, and the widget library's own `radius`, which
 /// rounds its inputs, buttons and menus alike.
 pub const HOVER_RADIUS: f32 = 6.0;
+/// Every item of the session list — a row, a folder's head, a worktree's
+/// line, a conversation's — is marked with this one radius (D350): two
+/// radii side by side read as two kinds of thing.
+pub const LIST_RADIUS: f32 = ROW_RADIUS;
+/// An icon button of the list's: the library's `xsmall`, square.
+pub const ACTION_SIZE: f32 = 20.0;
+/// Between two of them.
+pub const ACTION_GAP: f32 = 2.0;
 /// Dialogs, sheets, notifications: the library's `radius_lg`.
 pub const PANEL_RADIUS: f32 = 12.0;
 /// A terminal stands this far inside the island: room to breathe, and
@@ -74,6 +82,15 @@ const NAME_FLOOR_CHAR_PX: f32 = 6.5;
 /// or all of it when it is shorter.
 pub fn name_floor(name: &str) -> gpui_kit::Rems {
     rems_from_px(NAME_FLOOR_CHAR_PX * name.chars().count().min(NAME_FLOOR_CHARS) as f32)
+}
+
+/// The room `buttons` icon buttons take at the end of a head or a line,
+/// whether they are shown or not (D350): what is beside them is laid out
+/// the same with the pointer over it and without, so nothing moves when
+/// they come.
+pub fn action_slot(buttons: usize) -> gpui_kit::Rems {
+    let gaps = buttons.saturating_sub(1) as f32;
+    rems_from_px(ACTION_SIZE * buttons as f32 + ACTION_GAP * gaps)
 }
 
 // ── Fills ───────────────────────────────────────────────────────────────

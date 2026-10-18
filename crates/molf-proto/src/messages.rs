@@ -16,7 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    accounts::Accounts,
+    accounts::{Accounts, Provider},
     chat::{ChatItem, ChatLive},
     error::CallError,
     git::{GitDiff, GitState},
@@ -27,8 +27,8 @@ use crate::{
     session::{SessionId, SessionInfo, SessionMeta},
     settings::{DaemonSettingsState, InstalledAgent, NetStatus, SettingEdit},
     worktree::{
-        MadeWorktree, NewWorktree, RemoveWorktree, RemovedWorktree, RepoWorktrees, WorktreeBases, WorktreeFailure,
-        WorktreeState,
+        MadeWorktree, NewWorktree, RemoveWorktree, RemovedWorktree, RepoFacts, RepoWorktrees, WorktreeBases,
+        WorktreeFailure, WorktreeState,
     },
 };
 
@@ -415,16 +415,31 @@ pub enum Call {
     GitSuggest {
         session: SessionId,
     },
-    // ---- Claude Code accounts (D295); windows and paired phones (D340)
+    // ---- agents' accounts: Claude Code (D295), Codex (D370); windows and
+    // paired phones (D340)
     /// Asks every account's usage now rather than at the next look: a
     /// window opening the accounts' menu, a phone its sheet. Answered at
-    /// once; what comes of it arrives as `StateChanged::accounts`.
+    /// once; what comes of it arrives as `StateChanged::accounts` and
+    /// `codex_accounts`. Both providers: one ask, one menu.
     RefreshUsage,
-    /// The account new Claude Code runs on this host start on, by its
-    /// `dir`. Running sessions follow: idle ones at once, working ones when
-    /// their turn ends (`Accounts::moves`).
+    /// The account new runs of `provider` on this host start on, by its
+    /// `dir`. Claude Code's running sessions follow: idle ones at once,
+    /// working ones when their turn ends (`Accounts::moves`). Codex's keep
+    /// the account they started on (D371).
     SetAccount {
         dir: WirePath,
+        provider: Provider,
+    },
+    /// A new account of `provider` named `name` (`new_account_name_ok`):
+    /// the daemon makes its folder, `~/.claude-<name>` or
+    /// `~/.codex-<name>`, opens a terminal in home `cols`×`rows` and types
+    /// the CLI's login there (D372). Answered by `Spawned`; the account is
+    /// listed once its login is written. Windows only.
+    AddAccount {
+        provider: Provider,
+        name: String,
+        cols: u16,
+        rows: u16,
     },
     // ---- git worktrees (D315, D317); windows only
     /// What a new worktree of the repository `folder` is in can start
@@ -449,6 +464,15 @@ pub enum Call {
     /// back to the person — the daemon watches nothing for it.
     Worktrees {
         folders: Vec<WirePath>,
+    },
+    /// What the host knows of the worktrees of the repository `folder` is
+    /// in (D351) — of those at `paths`, or of every one when it is empty:
+    /// the answer is `WorktreeFacts`. Git runs in each of them, so a
+    /// window asks when the person looks, not with every `Worktrees`.
+    WorktreeFacts {
+        folder: WirePath,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        paths: Vec<WirePath>,
     },
 }
 
@@ -650,6 +674,7 @@ pub enum CallResult {
     Worktrees {
         repos: Vec<RepoWorktrees>,
     },
+    WorktreeFacts(RepoFacts),
     /// A worktree call that did nothing, and why.
     WorktreeRefused(WorktreeFailure),
     Error(CallError),
@@ -802,6 +827,19 @@ pub struct DaemonState {
     /// phones included since D340.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<Accounts>,
+    /// The host's Codex accounts (D370), to the same subscribers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_accounts: Option<Accounts>,
+}
+
+impl DaemonState {
+    /// One provider's accounts: `accounts` or `codex_accounts`.
+    pub fn accounts_of(&self, provider: Provider) -> Option<&Accounts> {
+        match provider {
+            Provider::Claude => self.accounts.as_ref(),
+            Provider::Codex => self.codex_accounts.as_ref(),
+        }
+    }
 }
 
 /// The parts of `DaemonState` that are different now, each whole; `None` is
@@ -821,11 +859,30 @@ pub struct StateChange {
     /// To every subscriber, as in `DaemonState`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<Accounts>,
+    /// To every subscriber, as in `DaemonState`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_accounts: Option<Accounts>,
 }
 
 impl StateChange {
     pub fn is_empty(&self) -> bool {
         *self == StateChange::default()
+    }
+
+    /// A change of one provider's accounts.
+    pub fn of_accounts(provider: Provider, accounts: Accounts) -> Self {
+        match provider {
+            Provider::Claude => StateChange { accounts: Some(accounts), ..Default::default() },
+            Provider::Codex => StateChange { codex_accounts: Some(accounts), ..Default::default() },
+        }
+    }
+
+    /// One provider's accounts, when this change has them.
+    pub fn accounts_of(&self, provider: Provider) -> Option<&Accounts> {
+        match provider {
+            Provider::Claude => self.accounts.as_ref(),
+            Provider::Codex => self.codex_accounts.as_ref(),
+        }
     }
 }
 

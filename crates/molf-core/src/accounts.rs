@@ -1,14 +1,27 @@
-//! What a client says of a host's Claude Code accounts (D295, D341): what
-//! an account is called, how worrying its numbers are, how old they are,
-//! and which other account to offer when the one in use is all but spent.
-//! The window's switcher and the phone's pill read the same daemon's
-//! `Accounts` and must not disagree about any of it, so the rules are here
-//! and each client only draws them.
+//! What a client says of a host's agents' accounts — Claude Code's (D295,
+//! D341) and Codex's (D370): what an account is called, how worrying its
+//! numbers are, how old they are, which other account to offer when the one
+//! in use is all but spent, and what a switch does. The window's switcher
+//! and the phone's pill read the same daemon's `Accounts` and must not
+//! disagree about any of it, so the rules are here and each client only
+//! draws them.
 //!
 //! Not an automaton: functions of what the daemon said and, where age
 //! matters, of a `now` the caller passes in — no clock here.
 
-use molf_proto::{Accounts, ClaudeAccount, UsageReport};
+use molf_proto::{Account, Accounts, Provider, UsageReport};
+pub use molf_proto::{NEW_ACCOUNT_NAME_MAX, account_name_ok, new_account_name_ok};
+
+/// Whether choosing an account of `provider` moves the sessions already
+/// running: Claude Code's do (D295), Codex's keep the account they started
+/// on and only new runs take the choice (D371). The window's and the
+/// phone's hints say it from here.
+pub fn switch_moves_sessions(provider: Provider) -> bool {
+    match provider {
+        Provider::Claude => true,
+        Provider::Codex => false,
+    }
+}
 
 /// From this much of a limit used on, the bar warns; from [`FULL`], it is
 /// all but gone — and another account is offered.
@@ -37,7 +50,7 @@ pub fn level(percent: f32) -> Level {
 }
 
 /// What an account is called: its address, else its directory's name.
-pub fn label(account: &ClaudeAccount) -> String {
+pub fn label(account: &Account) -> String {
     account.email.clone().unwrap_or_else(|| {
         account.dir.as_path().file_name().map_or_else(|| account.dir.display(), |n| n.to_string_lossy().into_owned())
     })
@@ -45,7 +58,7 @@ pub fn label(account: &ClaudeAccount) -> String {
 
 /// The most used of an account's limits, in percent; `None` without an
 /// answer.
-pub fn most_used(account: &ClaudeAccount) -> Option<f32> {
+pub fn most_used(account: &Account) -> Option<f32> {
     let report = account.usage.report.as_ref()?;
     report
         .five_hour
@@ -59,7 +72,7 @@ pub fn most_used(account: &ClaudeAccount) -> Option<f32> {
 /// Another account to offer when the active one is all but used up: the
 /// least used of those known to have room, with how much of it is used,
 /// rounded. Offered, never taken: the person chooses.
-pub fn suggestion(accounts: &Accounts) -> Option<(&ClaudeAccount, u64)> {
+pub fn suggestion(accounts: &Accounts) -> Option<(&Account, u64)> {
     let active = accounts.list.iter().find(|a| a.dir == accounts.active)?;
     if most_used(active)? < FULL {
         return None;
@@ -92,11 +105,12 @@ mod tests {
 
     use super::*;
 
-    fn account(dir: &str, five: Option<f32>, week: Option<f32>) -> ClaudeAccount {
+    fn account(dir: &str, five: Option<f32>, week: Option<f32>) -> Account {
         let limit = |percent| Limit { percent, resets_at: None };
-        ClaudeAccount {
+        Account {
             dir: WirePath::from(dir),
             email: None,
+            plan: None,
             default: dir.ends_with(".claude"),
             usage: Usage {
                 report: (five.is_some() || week.is_some()).then(|| UsageReport {
@@ -110,7 +124,7 @@ mod tests {
         }
     }
 
-    fn accounts(active: &str, list: Vec<ClaudeAccount>) -> Accounts {
+    fn accounts(active: &str, list: Vec<Account>) -> Accounts {
         Accounts { list, active: WirePath::from(active), moves: Vec::new() }
     }
 
@@ -152,5 +166,11 @@ mod tests {
         assert_eq!(stale_minutes(&report, 1000 + STALE_SECS), Some(10));
         assert_eq!(stale_minutes(&report, 1000 + 3600 + 59), Some(60));
         assert_eq!(stale_minutes(&report, 0), None, "an answer from a clock ahead of ours is fresh");
+    }
+
+    #[test]
+    fn only_a_claude_code_switch_moves_the_running_sessions() {
+        assert!(switch_moves_sessions(Provider::Claude));
+        assert!(!switch_moves_sessions(Provider::Codex));
     }
 }

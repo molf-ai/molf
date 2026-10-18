@@ -1564,8 +1564,9 @@ fn the_phone_files_sessions_under_their_repository() {
 }
 
 /// A daemon whose home has two Claude Code accounts, each with its
-/// address and neither with a token: the usage is never asked of the
-/// service, and says why.
+/// address and neither with a token, and two Codex homes — the default
+/// never logged in, `.codex-work` with an API key: the usage is never
+/// asked of a service, and says why.
 fn start_at_home(port: u16) -> (Daemon, std::path::PathBuf) {
     #[cfg(unix)]
     let temp = tempfile::Builder::new().prefix("molf-m").tempdir_in("/tmp").expect("temp dir");
@@ -1580,6 +1581,9 @@ fn start_at_home(port: u16) -> (Daemon, std::path::PathBuf) {
         r#"{"oauthAccount":{"emailAddress":"second@example.com"}}"#,
     )
     .unwrap();
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::create_dir_all(home.join(".codex-work")).unwrap();
+    std::fs::write(home.join(".codex-work/auth.json"), r#"{"auth_mode":"apikey","OPENAI_API_KEY":"sk-test"}"#).unwrap();
     let home = std::fs::canonicalize(home).unwrap();
     let mut dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     dirs.home = Some(home.clone());
@@ -1594,7 +1598,8 @@ fn the_phone_sees_the_hosts_accounts_and_switches_them() {
     let (desk, _) = desk(&daemon);
     let (core, noted) = phone(Arc::new(MemoryStorage::default()));
     let host = core.pair(link_of(&desk)).expect("paired");
-    let held = until_some(|| core.accounts(host.clone()).filter(|a| a.list.len() == 2));
+    let held =
+        until_some(|| core.accounts(host.clone(), molf_mobile::AccountProvider::Claude).filter(|a| a.list.len() == 2));
     let [main, second] = &held.list[..] else { panic!("{held:?}") };
     let secondary = home.join(".claude-secondary").to_string_lossy().into_owned();
     assert_eq!((main.label.as_str(), main.active, main.default), ("main@example.com", true, true));
@@ -1607,19 +1612,58 @@ fn the_phone_sees_the_hosts_accounts_and_switches_them() {
     assert!(noted.accounts.lock().unwrap().contains(&host), "the interface was not told");
 
     let told = noted.accounts.lock().unwrap().len();
-    core.set_account(host.clone(), secondary.clone());
+    core.set_account(host.clone(), molf_mobile::AccountProvider::Claude, secondary.clone());
     assert!(
-        until(|| core.accounts(host.clone()).is_some_and(|a| a.list.iter().any(|a| a.active && a.dir == secondary))),
+        until(|| core
+            .accounts(host.clone(), molf_mobile::AccountProvider::Claude)
+            .is_some_and(|a| a.list.iter().any(|a| a.active && a.dir == secondary))),
         "{:?}",
-        core.accounts(host.clone())
+        core.accounts(host.clone(), molf_mobile::AccountProvider::Claude)
     );
     assert!(noted.accounts.lock().unwrap().len() > told, "the choice was not told");
-    let shim_reads = std::fs::read_to_string(molf_agents::account_file(&daemon.dirs.runtime)).unwrap();
+    let shim_reads =
+        std::fs::read_to_string(molf_agents::account_file(&daemon.dirs.runtime, molf_agents::Agent::Claude)).unwrap();
     assert_eq!(shim_reads, format!("{secondary}\n"), "the host's shim does not start new runs there");
     core.refresh_usage(host.clone());
 
     // An account the host does not have: refused, and the person hears it.
-    core.set_account(host.clone(), home.join(".claude-gone").to_string_lossy().into_owned());
+    core.set_account(
+        host.clone(),
+        molf_mobile::AccountProvider::Claude,
+        home.join(".claude-gone").to_string_lossy().into_owned(),
+    );
     assert!(until(|| noted.notices.lock().unwrap().contains(&Notice::AccountRefused)));
-    assert!(core.accounts(host).is_some_and(|a| a.list.iter().any(|a| a.active && a.dir == secondary)));
+    assert!(
+        core.accounts(host, molf_mobile::AccountProvider::Claude)
+            .is_some_and(|a| a.list.iter().any(|a| a.active && a.dir == secondary))
+    );
+}
+
+/// D370, D374: the same host's Codex accounts, on their own — listed with
+/// what their logins say, chosen where Codex's shim reads it, and said to
+/// move no session.
+#[test]
+fn the_phone_sees_the_hosts_codex_accounts_and_switches_them() {
+    use molf_mobile::AccountProvider::{Claude, Codex};
+    let (daemon, home) = start_at_home(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    let held = until_some(|| core.accounts(host.clone(), Codex).filter(|a| a.list.len() == 2));
+    assert_eq!((held.provider, held.moves_sessions), (Codex, false));
+    let [default, work] = &held.list[..] else { panic!("{held:?}") };
+    let work_dir = home.join(".codex-work").to_string_lossy().into_owned();
+    assert_eq!((default.default, default.active, default.usage), (true, true, molf_mobile::UsageState::NoCredentials));
+    assert_eq!((work.dir.as_str(), work.usage), (work_dir.as_str(), molf_mobile::UsageState::ApiKey));
+
+    core.set_account(host.clone(), Codex, work_dir.clone());
+    assert!(until(|| core
+        .accounts(host.clone(), Codex)
+        .is_some_and(|a| a.list.iter().any(|a| a.active && a.dir == work_dir))));
+    let shim_reads =
+        std::fs::read_to_string(molf_agents::account_file(&daemon.dirs.runtime, molf_agents::Agent::Codex)).unwrap();
+    assert_eq!(shim_reads, format!("{work_dir}\n"));
+    // Claude Code's choice is untouched.
+    let claude = core.accounts(host, Claude).expect("Claude Code's accounts");
+    assert!(claude.moves_sessions && claude.list[0].active);
 }

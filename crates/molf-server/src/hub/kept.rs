@@ -2,7 +2,6 @@
 //! as they change, and how a new daemon starts them again.
 
 use std::{
-    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -17,8 +16,8 @@ use crate::{
     keep::{self, Kept, KeptClaude, KeptSession},
 };
 
-/// How long a restored shell has to come up before Claude Code is typed
-/// at it.
+/// How long a new shell has to come up before a line — Claude Code, a
+/// login — is typed at it.
 const SHELL_UP: Duration = Duration::from_secs(10);
 
 /// The shell's startup files have printed their last once its output holds
@@ -99,7 +98,9 @@ impl Hub {
                     tracing::info!(session = %entry.id, claude = session.claude.is_some(), "session restored");
                     if let Some((account, args)) = revival.typed {
                         let default = default_account.as_deref().is_some_and(|d| same_dir(d, &account));
-                        self.type_when_up(entry, account, default, args);
+                        self.type_at_prompt(entry, "Claude Code", move |shell| {
+                            moves::claude_line(shell, &account, default, &args)
+                        });
                     }
                 }
                 Err(error) => tracing::warn!(session = %SessionId(session.id), "not restored: {error}"),
@@ -108,11 +109,18 @@ impl Hub {
         self.keep();
     }
 
-    /// Claude Code typed at a restored shell once it is at its prompt, as
-    /// a move types it (`accounts::moves`), on a thread of its own.
-    fn type_when_up(self: &Arc<Self>, entry: Arc<Entry>, account: PathBuf, default: bool, args: Vec<String>) {
+    /// A line typed at a new session's shell once it is at its prompt, on
+    /// a thread of its own: Claude Code at a restored shell, as a move types
+    /// it (`accounts::moves`), or a new account's login (D372). `line`
+    /// makes it for the shell that came up; `what` names it in the log.
+    pub(super) fn type_at_prompt(
+        self: &Arc<Self>,
+        entry: Arc<Entry>,
+        what: &'static str,
+        line: impl FnOnce(&str) -> String + Send + 'static,
+    ) {
         let hub = Arc::downgrade(self);
-        let spawned = std::thread::Builder::new().name("restore".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("type-at-prompt".into()).spawn(move || {
             let Some(hub) = hub.upgrade() else { return };
             let Some(session) = entry.live() else { return };
             let configured = hub.config().terminal.shell;
@@ -137,16 +145,16 @@ impl Hub {
                 }
             }
             let Some(shell) = shell else {
-                tracing::warn!(session = %entry.id, "Claude Code not restored: no shell came up");
+                tracing::warn!(session = %entry.id, what, "not typed: no shell came up");
                 return;
             };
-            let line = moves::command_line(&shell, &account, default, &args);
+            let line = line(&shell);
             if session.write(format!("{line}\r").as_bytes()).is_err() {
-                tracing::warn!(session = %entry.id, "Claude Code not restored: the session ended");
+                tracing::warn!(session = %entry.id, what, "not typed: the session ended");
             }
         });
         if let Err(error) = spawned {
-            tracing::warn!("Claude Code not restored, no thread for it: {error}");
+            tracing::warn!(what, "not typed, no thread for it: {error}");
         }
     }
 }
@@ -158,6 +166,9 @@ fn kept(entry: &Entry) -> Option<KeptSession> {
     if !meta.lifecycle.is_running() {
         return None;
     }
+    // Claude Code's only, by name: a Codex conversation, should its hooks
+    // ever say one, is no `<dir>/projects/…` file to resume on an account
+    // (D371).
     let claude = (meta.agent.running() == Some(Agent::Claude)).then(|| meta.agent.conversation()).flatten().and_then(
         |conversation| {
             Some(KeptClaude {

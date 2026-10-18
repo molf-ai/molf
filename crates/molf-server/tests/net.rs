@@ -710,11 +710,12 @@ fn a_paired_phone_sees_the_hosts_accounts_and_chooses_one() {
     assert_eq!(held.list[1].email.as_deref(), Some("second@example.com"));
 
     let secondary = home.join(".claude-secondary");
-    live.ok(Call::SetAccount { dir: WirePath::new(&secondary) });
+    live.ok(Call::SetAccount { dir: WirePath::new(&secondary), provider: Provider::Claude });
     let active = |c: &StateChange| c.accounts.as_ref().map(|a| a.active.0.clone()).filter(|dir| *dir == secondary);
     assert_eq!(changed(&live, active), Some(secondary.clone()), "the phone was not told its own choice");
     assert_eq!(changed(&desk, active), Some(secondary.clone()), "the window was not told the phone's choice");
-    let shim_reads = std::fs::read_to_string(molf_agents::account_file(&daemon.dirs.runtime)).unwrap();
+    let shim_reads =
+        std::fs::read_to_string(molf_agents::account_file(&daemon.dirs.runtime, molf_agents::Agent::Claude)).unwrap();
     assert_eq!(shim_reads, format!("{}\n", secondary.display()));
     live.ok(Call::RefreshUsage);
 }

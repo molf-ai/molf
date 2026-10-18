@@ -88,12 +88,20 @@ fn env_files(main: &Path) -> Vec<String> {
     let mut files: Vec<String> = listed
         .split('\0')
         .filter(|path| !path.is_empty() && !path.ends_with('/'))
-        .filter(|path| Path::new(path).file_name().is_some_and(|name| name.to_string_lossy().starts_with(".env")))
+        .filter(|path| Path::new(path).file_name().is_some_and(|name| is_env_file(&name.to_string_lossy())))
         .filter(|path| main.join(path).is_file())
         .map(str::to_string)
         .collect();
     files.sort();
     files
+}
+
+/// A `.env*` file a new worktree wants: not a copy kept by hand
+/// (`.env.bak-2026-08-26`, `.env.pre-x.bak`, `.env~`, `.env.orig`) — those
+/// pile up in a main checkout and would only clutter every worktree (flof).
+fn is_env_file(name: &str) -> bool {
+    let kept = name.contains(".bak") || name.contains("backup") || name.ends_with('~') || name.ends_with(".orig");
+    name.starts_with(".env") && !kept
 }
 
 /// `WorktreeBases`: what the sheet offers for the repository `folder` is in.

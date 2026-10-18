@@ -285,3 +285,13 @@ fn a_session_is_in_a_worktree_by_its_folder() {
     ];
     assert_eq!(sessions_in(Path::new("/g/app-x"), &sessions), [(SessionId(1), 2), (SessionId(3), 2)]);
 }
+
+#[test]
+fn backups_of_env_files_are_not_copied() {
+    for name in [".env", ".env.local", ".env.development", ".env.production.local"] {
+        assert!(super::is_env_file(name), "{name}");
+    }
+    for name in [".env.bak-2026-08-26-acctfix", ".env.pre-ahrefs-20260912.bak", ".env.backup", ".env~", ".env.orig", "env"] {
+        assert!(!super::is_env_file(name), "{name}");
+    }
+}

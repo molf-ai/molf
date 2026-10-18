@@ -256,6 +256,10 @@ impl TerminalView {
     pub fn set_info(&mut self, info: SessionInfo, cx: &mut Context<Self>) {
         let restarted = info.incarnation != self.info.incarnation;
         self.info = info;
+        if let Some((chat, _)) = &self.chat {
+            let working = self.info.agent.as_ref().is_some_and(|agent| agent.state == molf_proto::AgentState::Working);
+            chat.update(cx, |chat, cx| chat.set_working(working, cx));
+        }
         if restarted {
             // Another process: what was selected and searched belonged to the
             // old one's rows.
@@ -673,6 +677,9 @@ impl TerminalView {
                 None => {
                     let (host, session, client) = (self.host, self.session, self.client.clone());
                     let chat = cx.new(|cx| ChatView::new(host, session, client, window, cx));
+                    let working =
+                        self.info.agent.as_ref().is_some_and(|agent| agent.state == molf_proto::AgentState::Working);
+                    chat.update(cx, |chat, cx| chat.set_working(working, cx));
                     let subscription =
                         cx.subscribe_in(&chat, window, |this, _, event: &ChatEvent, window, cx| match event {
                             ChatEvent::ShowTerminal => this.show_chat(false, window, cx),

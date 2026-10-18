@@ -43,6 +43,8 @@ use crate::{
 const SHOWN: usize = 400;
 /// Lines of a tool's output under its row once opened.
 const OUTPUT_LINES: usize = 30;
+/// The widest the conversation's column gets, in pixels at 100%.
+const COLUMN: f32 = 760.;
 
 /// What the chat asks of the tab it is in.
 pub enum ChatEvent {
@@ -77,6 +79,8 @@ enum Row {
         detail: Rc<[ChatLine]>,
         /// The output and whether it failed, once it came.
         result: Option<(SharedString, bool)>,
+        /// No result yet and the agent is at work: it is running.
+        running: bool,
         open: bool,
     },
     Note {
@@ -105,6 +109,9 @@ pub struct ChatView {
     scroller: Entity<MessageScrollerState>,
     compose: Entity<Compose>,
     attached: bool,
+    /// The agent is in a turn, as its session says: a tool without a
+    /// result is running, not abandoned.
+    working: bool,
     _subscription: Subscription,
 }
 
@@ -137,6 +144,7 @@ impl ChatView {
             scroller,
             compose,
             attached: false,
+            working: false,
             _subscription: subscription,
         }
     }
@@ -176,6 +184,14 @@ impl ChatView {
         self.attached = false;
         let (host, session) = (self.host, self.session);
         shell::later(cx, move |shell, cx| shell.call(host, Call::ChatDetach { session }, cx));
+    }
+
+    /// What the agent does now, from the session's list entry.
+    pub fn set_working(&mut self, working: bool, cx: &mut Context<Self>) {
+        if self.working != working {
+            self.working = working;
+            self.rebuild(cx);
+        }
     }
 
     /// The link went and came back: whatever was attached is attached anew.
@@ -317,10 +333,12 @@ impl ChatView {
                     },
                     ChatItem::Tool { id, name, summary, detail } => {
                         let id: SharedString = id.clone().into();
+                        let result = results.get(id.as_ref()).map(|(text, error)| ((*text).to_string().into(), *error));
                         Row::Tool {
                             number,
                             open: self.opened.contains(&id),
-                            result: results.get(id.as_ref()).map(|(text, error)| ((*text).to_string().into(), *error)),
+                            running: result.is_none() && self.working,
+                            result,
                             id,
                             name: name.clone().into(),
                             summary: summary.clone().into(),
@@ -416,10 +434,12 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
                 })
                 .into_any_element()
         }
-        Row::Tool { number, id, name, summary, detail, result, open } => {
+        Row::Tool { number, id, name, summary, detail, result, running, open } => {
             let number = *number;
             let state: AnyElement = match result {
-                None => Spinner::new().xsmall().color(theme.muted_foreground).into_any_element(),
+                None if *running => Spinner::new().xsmall().color(theme.muted_foreground).into_any_element(),
+                // Stopped before it answered: nothing to say beside it.
+                None => div().into_any_element(),
                 Some((_, true)) => {
                     div().text_color(theme.danger).child(SharedString::from(t!("chat-tool-failed"))).into_any_element()
                 }
@@ -757,11 +777,19 @@ impl Render for ChatView {
         let list_theme = theme.clone();
         let list =
             MessageScroller::new(("chat-list", self.session.0 as usize), self.scroller.clone(), move |ix, _, cx| {
-                match rows.get(ix) {
+                let content = match rows.get(ix) {
                     Some(found) => row(found, &view, &list_theme, cx),
                     None => div().into_any_element(),
-                }
+                };
+                // A reading column, as wide as text reads well and no wider.
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(div().w_full().max_w(rems_from_px(COLUMN)).min_w_0().child(content))
             })
+            // Calmer than the list's own gap between rows.
+            .with_row_style(gpui_kit::StyleRefinement::default().pb(rems_from_px(14.)))
             .with_jump_button_label(t!("chat-jump-to-latest"))
             .with_bottom_fade(theme.background);
         let status = match state {
@@ -807,10 +835,13 @@ impl Render for ChatView {
             .child(
                 div()
                     .flex_none()
+                    .w_full()
+                    .flex()
+                    .justify_center()
                     .px(rems_from_px(12.))
                     .pb(rems_from_px(8.))
                     .pt(rems_from_px(4.))
-                    .child(self.compose.clone()),
+                    .child(div().w_full().max_w(rems_from_px(COLUMN)).child(self.compose.clone())),
             )
     }
 }

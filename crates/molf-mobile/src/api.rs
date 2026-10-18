@@ -117,6 +117,15 @@ pub struct Core {
 impl Core {
     #[uniffi::constructor]
     pub fn new(storage: Arc<dyn Storage>, listener: Arc<dyn Listener>, device_name: String) -> Arc<Self> {
+        // A write to a socket the daemon closed raises SIGPIPE, whose default
+        // ends the process. Rust ignores it only in a binary's `main`; an iOS
+        // app is not one, and the JVM already ignores it on Android.
+        #[cfg(target_vendor = "apple")]
+        // SAFETY: setting a disposition to SIG_IGN touches no handler state
+        // of ours; it is process-wide and idempotent.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        }
         let stored = Stored::load(storage.as_ref());
         let mut lists = Lists::default();
         // Nothing is listed yet: restoring the order says nothing to do.
@@ -215,6 +224,40 @@ impl Core {
             .iter()
             .filter_map(|key| lists.sessions().get(key))
             .map(|s| SessionRow::new(s, home.as_deref()))
+            .collect()
+    }
+
+    /// A host's sessions as the window's list files them (S12, D290): a
+    /// group per repository, by its name, then the ones in none. The phone
+    /// has no projects of the person's — those live in the window's
+    /// settings — so a repository is the only project it knows. Within a
+    /// group the person's order, the checkout's own rows before each
+    /// worktree's.
+    pub fn groups(&self, host: String) -> Vec<SessionGroup> {
+        let home = self.with_link_value(&host, HostLink::home).flatten();
+        let lists = self.inner.lists.lock();
+        let infos: Vec<&molf_proto::SessionInfo> =
+            lists.sessions().arranged_of(&host).iter().filter_map(|key| lists.sessions().get(key)).collect();
+        let rows = infos.iter().enumerate().map(|(index, s)| molf_core::projects::Row {
+            key: index,
+            host: (),
+            cwd: s.cwd.as_path(),
+            repo: s.repo.as_ref().map(|repo| (repo.root.as_path(), repo.worktree.as_path())),
+        });
+        molf_core::projects::groups(rows, &[])
+            .into_iter()
+            .map(|group| {
+                let root = match &group.kind {
+                    molf_core::projects::Kind::Repo((), root) => Some(root.clone()),
+                    _ => None,
+                };
+                SessionGroup {
+                    project: root.as_ref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned()),
+                    folder: root.as_ref().map(|r| molf_proto::WirePath::new(r.clone()).display_from(home.as_deref())),
+                    root: root.map(|r| r.to_string_lossy().into_owned()),
+                    rows: group.rows.iter().map(|filed| SessionRow::new(infos[filed.key], home.as_deref())).collect(),
+                }
+            })
             .collect()
     }
 
@@ -415,8 +458,15 @@ impl Core {
     /// screen). Blocks for the answer; the session's id. A failure is told
     /// as a notice too: the interface has nothing to add to it.
     pub fn spawn(&self, host: String, cols: u16, rows: u16) -> Result<u64, CoreError> {
+        self.spawn_in(host, "~".into(), cols, rows)
+    }
+
+    /// A new shell in `folder` on the host — a group's repository (S12),
+    /// as `SessionGroup::root` names it, or `~` for the daemon's home.
+    /// Blocks for the answer, as `spawn`.
+    pub fn spawn_in(&self, host: String, folder: String, cols: u16, rows: u16) -> Result<u64, CoreError> {
         let spawn = molf_proto::Spawn {
-            cwd: molf_proto::WirePath::new(std::path::Path::new("~")),
+            cwd: molf_proto::WirePath::new(std::path::PathBuf::from(folder)),
             program: None,
             args: Vec::new(),
             cols,

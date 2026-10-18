@@ -7,18 +7,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::showing::Showing;
 
-/// The phone's one theme, Ayu Dark (spec/mobile.md): the text and
-/// background of the mockup, which Kotlin paints the rest with too, and the
-/// sixteen ANSI colours the window derives from the theme file
-/// (`molf/src/gui/look.rs`). Screens arrive with their colours by name, and
-/// this is what the phone makes of them (T11); a daemon is told of it so
-/// that a program started from the phone hears it has a dark background.
+/// The phone's one theme, Tokyo Night (spec/mobile.md, D335): the window's
+/// own default, so a session reads the same on the desk and in the hand —
+/// its text and background, and the sixteen ANSI colours the window ships
+/// with that theme (`THEME_PALETTES` in `molf/src/gui/look.rs`). Screens
+/// arrive with their colours by name, and this is what the phone makes of
+/// them (T11); a daemon is told of it so that a program started from the
+/// phone hears it has a dark background.
 pub(crate) const THEME: Theme = Theme {
-    fg: 0xd5d2c8,
-    bg: 0x0b0e14,
+    fg: 0xc0caf5,
+    bg: 0x1a1b26,
     ansi: [
-        0x0d1016, 0xef7177, 0xaad84c, 0xfeb454, 0x5ac1fe, 0xd2a6ff, 0x5a728b, 0xb3b1ad, 0x52514f, 0xc25e64, 0x8bb041,
-        0xce9348, 0x4b9ed0, 0xab88d0, 0x4b5e74, 0xffffff,
+        0x15161e, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xa9b1d6, //
+        0x414868, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0caf5,
     ],
 };
 
@@ -245,6 +246,11 @@ pub struct AgentRow {
     pub name: String,
     pub state: AgentDot,
     pub seen: bool,
+    /// What it waits for, as its adapter put it (`AgentInfo::what`): data
+    /// to show, not a label. Last, with a default, so that a record made
+    /// by name in Kotlin before it existed still compiles.
+    #[uniffi(default)]
+    pub what: Option<String>,
 }
 
 /// One row of the Sessions screen.
@@ -257,6 +263,37 @@ pub struct SessionRow {
     pub pinned: bool,
     pub running: bool,
     pub agent: Option<AgentRow>,
+    // The fields below came after the Android app was written: last, each
+    // with a default, so that its records made in tests still compile.
+    /// The terminal's title as the program set it (OSC 0/2); empty when it
+    /// set none.
+    #[uniffi(default)]
+    pub title: String,
+    /// The name of the repository its folder is in (S12): its main
+    /// checkout's folder name, the same for every worktree of it.
+    #[uniffi(default)]
+    pub project: Option<String>,
+    /// The branch of the checkout it is in; none when detached.
+    #[uniffi(default)]
+    pub branch: Option<String>,
+    /// The linked worktree it is in, by the name the window shows under
+    /// the project (`molf_core::projects::worktree_name`); `None` in the
+    /// main checkout or outside a repository.
+    #[uniffi(default)]
+    pub worktree: Option<String>,
+}
+
+/// A folder of the list as the phone shows it (S12): a repository and its
+/// rows, or the rows in none.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SessionGroup {
+    /// The repository's folder name; `None` for the rows in no repository.
+    pub project: Option<String>,
+    /// The repository's folder, from `~` as the rows' folders read.
+    pub folder: Option<String>,
+    /// The same folder whole, as `spawn_in` takes it.
+    pub root: Option<String>,
+    pub rows: Vec<SessionRow>,
 }
 
 /// A session as the phone names it (D210): its host's fingerprint and
@@ -481,7 +518,24 @@ impl SessionRow {
             cwd: s.cwd.display_from(home),
             pinned: s.pinned,
             running: s.lifecycle.is_running(),
-            agent: s.agent.as_ref().map(|a| AgentRow { name: a.name.clone(), state: a.state.into(), seen: a.seen }),
+            agent: s.agent.as_ref().map(|a| AgentRow {
+                name: a.name.clone(),
+                state: a.state.into(),
+                seen: a.seen,
+                what: a.what.clone(),
+            }),
+            title: s.title.clone(),
+            project: s
+                .repo
+                .as_ref()
+                .and_then(|repo| repo.root.as_path().file_name())
+                .map(|name| name.to_string_lossy().into_owned()),
+            branch: s.repo.as_ref().and_then(|repo| repo.branch.clone()),
+            worktree: s
+                .repo
+                .as_ref()
+                .filter(|repo| repo.worktree != repo.root)
+                .map(|repo| molf_core::projects::worktree_name(repo.worktree.as_path(), repo.root.as_path())),
         }
     }
 }

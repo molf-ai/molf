@@ -13,6 +13,11 @@ android/.kotlin/
 android/build/
 android/app/build/
 android/local.properties
+# Приложение для iPhone (apple/): проект делает xcodegen из project.yml,
+# ядро и его привязки Swift — core.sh при сборке.
+apple/build/
+apple/Shared/Bindings/
+apple/*.xcodeproj
 
 # ── Окружение ─────────────────────────────────────────────────────────────
 .direnv/

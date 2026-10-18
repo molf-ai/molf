@@ -4750,6 +4750,7 @@ dependencies = [
 name = "molf-mobile"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "molf-agents",
  "molf-client",
  "molf-core",

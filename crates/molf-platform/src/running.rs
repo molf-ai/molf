@@ -254,6 +254,13 @@ fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
     Some(children)
 }
 
+/// iOS: the phone's core is built with this crate though it never counts a
+/// daemon's sessions, and an app may not list other processes.
+#[cfg(not(any(windows, target_os = "linux", target_os = "android", target_os = "macos")))]
+fn children_with_terminal(_parent: u32) -> Option<Vec<u32>> {
+    None
+}
+
 /// One session of the daemon, as the kernel knows it: what `molf-server ctl`
 /// shows beside the list, which says neither when a session started nor
 /// when it last printed — the daemon does not keep either, and putting them

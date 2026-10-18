@@ -795,6 +795,42 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
     assert_eq!(core.hosts()[0].waiting, 0);
 }
 
+/// The phone's local notifications in the background (MB9, D338): for the
+/// grace the connection stays, and with it the list, so an agent that asks
+/// or finishes meanwhile is still news — the app is alive to post it.
+#[test]
+fn an_agent_that_asks_during_the_background_grace_is_still_news() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "agent");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    let event = |signal| molf_agents::HookEvent {
+        session: session.id.0,
+        incarnation: session.incarnation,
+        run: "r1".into(),
+        agent: molf_agents::Agent::Claude,
+        signal,
+    };
+    daemon.hub.agent_event(event(molf_agents::Signal::Started));
+    daemon.hub.agent_event(event(molf_agents::Signal::Working));
+
+    core.background();
+    let noted_as = |dot| {
+        let noted = noted.clone();
+        move || noted.attention.lock().unwrap().iter().any(|(s, _, k)| *s == session.id.0 && *k == Some(dot))
+    };
+    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "Bash".into() }));
+    assert!(until(noted_as(molf_mobile::AgentDot::Waiting)), "a question in the background was no news");
+    daemon.hub.agent_event(event(molf_agents::Signal::Working));
+    daemon.hub.agent_event(event(molf_agents::Signal::Done));
+    assert!(until(noted_as(molf_mobile::AgentDot::Done)), "a finished turn in the background was no news");
+    assert_eq!(core.hosts()[0].status.kind, HostKind::Connected, "closed before the grace");
+}
+
 #[test]
 fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     if std::env::var_os(molf_voice::API_KEY_VARIABLE).is_some() {
@@ -1316,9 +1352,9 @@ fn a_phone_pairs_with_a_daemon_on_another_machine() {
     );
 }
 
-/// The phone paints a screen in its own theme, Ayu Dark, whatever the desk
-/// told the daemon of its own (T11, D283): the red of the program is the
-/// phone's red, the background the phone's.
+/// The phone paints a screen in its own theme, Tokyo Night (D335), whatever
+/// the desk told the daemon of its own (T11, D283): the red of the program
+/// is the phone's red, the background the phone's.
 #[test]
 fn the_phone_paints_a_screen_in_its_own_theme() {
     let daemon = start(free_port());
@@ -1340,7 +1376,7 @@ fn the_phone_paints_a_screen_in_its_own_theme() {
         Some((span.fg, screen.fg, screen.bg))
     };
     assert!(until(|| red().is_some()), "{}", screen_text(&core, &host, session.id.0));
-    assert_eq!(red(), Some((Some(0xef7177), 0xd5d2c8, 0x0b0e14)));
+    assert_eq!(red(), Some((Some(0xf7768e), 0xc0caf5, 0x1a1b26)));
 }
 
 /// D292, D293 from the phone: the conversation as rows, a message shown at
@@ -1434,4 +1470,60 @@ fn the_phone_shows_an_agent_as_a_chat_and_writes_to_it() {
 
     core.chat_detach(host.clone(), session.id.0);
     assert!(chat().is_none());
+}
+
+/// S12 on the phone: a group per repository the daemon named, a worktree's
+/// rows under its repository with the worktree's name and branch, the rest
+/// in one group with no project; a new shell opens in a group's folder.
+#[test]
+fn the_phone_files_sessions_under_their_repository() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+
+    // A repository at `app` and a worktree of it at `app-fix`, as `git
+    // worktree add` lays them out (molf-server/src/repo.rs).
+    let top = daemon.dirs.state.parent().unwrap().join("code");
+    let (main, linked) = (top.join("app"), top.join("app-fix"));
+    let own = main.join(".git/worktrees/app-fix");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(own.join("HEAD"), "ref: refs/heads/fix\n").unwrap();
+    std::fs::write(own.join("commondir"), "../..\n").unwrap();
+    std::fs::create_dir_all(linked.join("src")).unwrap();
+    std::fs::write(linked.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+    std::fs::create_dir_all(main.join("src")).unwrap();
+
+    let plain = spawn(&desk, &top, "plain");
+    let fix = spawn(&desk, &linked.join("src"), "fix");
+    // From the phone, in the repository's folder.
+    let id = core.spawn_in(host.clone(), main.join("src").to_string_lossy().into_owned(), 40, 12).expect("spawned");
+    assert!(until(|| core.sessions(host.clone()).len() == 3));
+
+    let groups = core.groups(host.clone());
+    let projects: Vec<Option<&str>> = groups.iter().map(|g| g.project.as_deref()).collect();
+    assert_eq!(projects, vec![Some("app"), None], "{groups:#?}");
+    let app = &groups[0];
+    let root = app.root.as_deref().expect("a repository has its folder");
+    assert!(std::path::Path::new(root).ends_with("code/app"), "{root}");
+    // The main checkout's row first, then the worktree's.
+    let rows: Vec<u64> = app.rows.iter().map(|r| r.id).collect();
+    assert_eq!(rows, vec![id, fix.id.0], "{app:#?}");
+    let (here, there) = (&app.rows[0], &app.rows[1]);
+    assert_eq!(
+        (here.project.as_deref(), here.branch.as_deref(), here.worktree.as_deref()),
+        (Some("app"), Some("main"), None)
+    );
+    assert_eq!(
+        (there.project.as_deref(), there.branch.as_deref(), there.worktree.as_deref()),
+        (Some("app"), Some("fix"), Some("fix"))
+    );
+    assert_eq!(groups[1].rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![plain.id.0]);
+    assert_eq!((groups[1].root.as_deref(), groups[1].rows[0].project.as_deref()), (None, None));
+
+    // A shell opened in the group's folder lands in it.
+    let more = core.spawn_in(host.clone(), root.to_string(), 40, 12).expect("spawned");
+    assert!(until(|| core.groups(host.clone())[0].rows.iter().any(|r| r.id == more)));
 }

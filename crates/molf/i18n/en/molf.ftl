@@ -10,6 +10,23 @@ cli-missing-value = { $option } needs a value.
 cli-extra-argument = Only one folder can be given; “{ $argument }” is one too many.
 cli-conflicting-options = { $first } and { $second } cannot be used together.
 cli-no-folder-with = { $option } takes no folder.
+# `--import-orca` (spec/sessions.md S12): what it found in Orca and did.
+import-orca-not-found = No Orca data was found in { $path }.
+import-orca-unreadable = Orca’s data could not be read: { $detail }
+import-orca-added = Added { $name }: { $path } on { $host }.
+import-orca-added-here = Added { $name }: { $path } on this machine.
+import-orca-extended = { $name }: { $count ->
+    [one] one more folder added.
+   *[other] { $count } more folders added.
+}
+import-orca-kept = Already there: { $name }.
+import-orca-skipped-home = Left out { $path } on { $host }: a home folder would take every session there.
+import-orca-skipped-home-here = Left out { $path } on this machine: a home folder would take every session here.
+import-orca-skipped-host = Left out { $path }: Orca’s host { $host } has no name flof knows.
+import-orca-not-a-host = { $host } is not one of the hosts of settings.json yet: connect it with “Connect a host…” to see its sessions under these projects.
+import-orca-written = Projects written to { $path }.
+import-orca-nothing-new = Nothing new: every project from Orca is already in { $path }.
+import-orca-not-saved = settings.json was not written: { $reason }
 cli-revoke-alone = --revoke goes with --devices.
 cli-no-server = molf-server could not be run from beside molf: { $error }
 cli-server-missing = molf-server is missing: it should be at { $path }.
@@ -133,6 +150,10 @@ cmd-sessions-stop = Stop session
 cmd-sessions-toggle-pin = Pin or unpin session
 cmd-sessions-leave-list = Back to the terminal
 
+cmd-projects-add = Add project…
+cmd-projects-add-folder = Add folder to project…
+cmd-projects-remove = Remove project…
+
 cmd-switcher-show-here = Show the session in this window
 
 cmd-terminal-send-keystroke = Send key to the terminal
@@ -252,11 +273,33 @@ session-rename = Rename
 session-reset-name = Reset name
 session-open-in-new-window = Open in new window
 session-stop = Stop
-session-pin = Pin
-session-unpin = Unpin
-sessions-section-pinned = Pinned
-sessions-section-others = Sessions
-sessions-pinned-empty = Drag a session here to pin it
+
+## Projects in the list (spec/sessions.md S12)
+
+sessions-section-other = Other
+project-new-terminal = New terminal here
+project-add-folder = Add folder…
+project-remove = Remove project
+project-keep = Keep as project
+project-change-icon = Change icon…
+look-picker-title = Icon of { $project }
+look-picker-search = Search icons
+look-picker-about = Pick a colour, then an icon. A project without one shows a folder in a colour of its own.
+look-picker-done = Done
+project-pick-placeholder = Which project?
+project-pick-none = There is no project yet.
+project-pick-detail-on = { $path } on { $host }
+add-project-title = New project on { $host }
+add-folder-title = Another folder of { $project }
+add-project-folder = Folder
+add-project-folder-placeholder = ~/src/app
+add-project-folder-about = A folder on that host. Every session working inside it is listed under the project.
+add-folder-folder-about = A folder beside the project, such as one of its git worktrees. Ending it in * takes every folder whose path starts with the rest.
+add-project-name = Name
+add-project-name-placeholder = The folder’s name
+add-project-add = Add
+add-project-not-absolute = The folder starts with / or ~.
+add-project-known = That folder is already the project { $name }.
 
 ## Claude Code accounts at the foot of the list (D295)
 

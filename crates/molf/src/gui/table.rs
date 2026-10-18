@@ -89,11 +89,6 @@ impl SessionTable {
         self.sessions().of(&host)
     }
 
-    /// How many rows are pinned: they are the list's first.
-    pub fn pinned_count(&self) -> usize {
-        self.sessions().pinned_count()
-    }
-
     /// The person's order, for `windows.json`.
     pub fn order(&self) -> &Order<Key> {
         self.sessions().order()
@@ -235,6 +230,7 @@ mod tests {
             lifecycle: molf_proto::Lifecycle::Running,
             agent: None,
             pinned: false,
+            repo: None,
         }
     }
 

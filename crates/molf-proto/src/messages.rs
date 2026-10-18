@@ -282,6 +282,15 @@ pub enum Call {
     },
     /// What the network side listens on now, and who is connected.
     NetStatus,
+    /// The agents' past conversations that ran in these folders or inside
+    /// them, newest first, at most `limit` per folder: what the list offers
+    /// to resume under a project (spec/sessions.md S13). Claude Code's
+    /// transcripts, from every configuration directory of the daemon's
+    /// home. The answer is `Conversations`.
+    Conversations {
+        folders: Vec<WirePath>,
+        limit: u16,
+    },
     // ---- the phone (spec/mobile.md, MB4)
     /// Opens the pairing window for five minutes: the answer is the link
     /// the QR shows. A second one replaces the first, whose secret is then
@@ -488,7 +497,31 @@ pub enum CallResult {
         agents: Vec<InstalledAgent>,
     },
     NetStatus(NetStatus),
+    /// Newest first.
+    Conversations {
+        conversations: Vec<Conversation>,
+    },
     Error(CallError),
+}
+
+/// An agent's conversation that can be resumed (S13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conversation {
+    /// `claude`.
+    pub agent: String,
+    /// What the agent resumes it by: `claude --resume <id>`.
+    pub id: String,
+    /// Where it ran; it is resumed there.
+    pub cwd: WirePath,
+    /// The name the agent or the person gave it, else its first prompt —
+    /// shortened. Data, not a label.
+    pub title: String,
+    /// Its last write, in seconds since the Unix epoch.
+    pub modified: u64,
+    /// The agent's configuration directory, when it is not the default
+    /// one: the resume runs with `CLAUDE_CONFIG_DIR` set to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_dir: Option<WirePath>,
 }
 
 /// Where the match sits in the viewport the daemon has just scrolled to.

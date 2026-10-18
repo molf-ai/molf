@@ -59,11 +59,12 @@
     "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true,
     "copy_on_select": false, "clipboard_write": true, "primary_selection": true
   },
-  "sidebar": { "side": "left" },
+  "sidebar": { "side": "left", "conversations": 3 },
   "agent": { "notify": "done", "sound": "system" },
   "microphone": { "device": null },
   "voice": { "host": null },
-  "hosts": []
+  "hosts": [],
+  "projects": []
 }
 ```
 
@@ -97,7 +98,14 @@
 даёт звуковой стек, `null` — системный по умолчанию ([voice.md](voice.md)
 V3); `voice.host` — на каком хосте распознаётся диктовка, по имени
 хоста в окне, `null` — само ([voice.md](voice.md), [remote.md](remote.md)
-RM14, D203, D214); `hosts` — другие хосты окна, по имени для
+RM14, D203, D214); `projects` — проекты списка сессий:
+`{ "name", "host"?, "path", "worktrees"?, "color"?, "icon"? }`
+([sessions.md](sessions.md) S12, D290; `worktrees` — лишь дополнение:
+worktree репозитория проекта попадают под него сами, по `repo` сессии;
+`icon` — имя иконки Lucide, без него — `folder-git-2` и цвет по имени);
+`sidebar.conversations` — сколько
+прошлых разговоров Claude Code показывать под проектом, 0 — ни одного
+(S13); `hosts` — другие хосты окна, по имени для
 `ssh` ([remote.md](remote.md) RM4, D201); `name` в `daemon.json` — как
 этот хост называется во всех окнах и на телефонах, `null` — имя
 машины в ОС ([remote.md](remote.md) RM7a, D218); `agents.track: false` — новые сессии без шимов агентов, агент
@@ -148,6 +156,7 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 |---|---|
 | `workspace` | из [windowing.md](windowing.md#клавиатура), плюс `CommandPalette`, `SwitchSession`, `NewWindow` |
 | `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `ShowNth(n)`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `TogglePin`, `LeaveList` |
+| `projects` | `Add`, `AddFolder`, `Remove` — палитра, без клавиш ([sessions.md](sessions.md) S12) |
 | `switcher` | `ShowHere` (S6) |
 | `terminal` | `SendKeystroke`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom` |
 | `voice` | `Dictate`, `Cancel` ([voice.md](voice.md)) |

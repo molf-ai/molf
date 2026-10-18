@@ -3,11 +3,15 @@
 //! gestures as calls; the order and the names change only by a person or a
 //! reliable event of an agent.
 //!
-//! One list for every host (D211): Pinned, then Sessions, as with one.
-//! A session of another host carries its name under its own; this
-//! machine's carry none. What keeps a host from being served is one line
-//! at the foot of the list, only while it does: a word, and a click for what
-//! to do about it — infrastructure stays out of sight while all is well.
+//! One list for every host (D211), as folders (S12, D290): the person's
+//! projects, the repositories none of them holds, "Other" of each host;
+//! sessions inside, a worktree's under its own line. A session of another
+//! host carries its name under its own; this machine's carry none. What
+//! keeps a host from being served is one line at the foot of the list,
+//! only while it does: a word, and a click for what to do about it —
+//! infrastructure stays out of sight while all is well.
+
+use std::{collections::HashSet, path::PathBuf};
 
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _,
@@ -25,12 +29,15 @@ use molf_proto::{AgentState, SessionInfo};
 
 use super::{
     host::status::{Action, Status},
-    shell::{self, Dragged, Shell},
+    shell::{self, Dragged, Shell, projects::ListFolder},
     table::{HostId, Key},
 };
 use crate::gui::scale::rems_from_px;
 use crate::t;
 
+pub(crate) mod add_project;
+mod look_picker;
+pub(crate) mod project;
 mod row;
 
 use row::Row;
@@ -115,20 +122,42 @@ pub struct SessionList {
     /// The window this list is in: a tab dropped on the list goes to it.
     view: gpui_kit::WeakEntity<super::window::WindowView>,
     /// Where a row being moved would land: before this index of the list,
-    /// in the part that is pinned or not (D115).
+    /// in the folder at this place of the list.
     drop_index: Option<Slot>,
     /// The host whose foot line has its popover open.
     open_line: Option<HostId>,
     /// The Claude Code account, under everything else (D295).
     accounts: Entity<crate::gui::accounts::AccountSwitcher>,
+    /// Folders folded in this window's list (S12); the others' stay as
+    /// they are. Not kept past the window process.
+    folded: HashSet<Fold>,
     _subscription: Subscription,
 }
 
-/// A place in the list.
+/// A place in the list: before this index of the person's order, in the
+/// folder at `group` of the list as drawn, so that a line is drawn only in
+/// the folder the pointer is over.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Slot {
     index: usize,
-    pinned: bool,
+    group: usize,
+}
+
+/// A folder that is folded, by what outlives its place in the list: a
+/// project or a repository by its host and folder, "Other" by its host.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+enum Fold {
+    Folder(HostId, PathBuf),
+    Other(HostId),
+}
+
+impl Fold {
+    fn of(folder: &ListFolder) -> Fold {
+        match &folder.root {
+            Some(root) => Fold::Folder(folder.host, root.clone()),
+            None => Fold::Other(folder.host),
+        }
+    }
 }
 
 impl SessionList {
@@ -147,6 +176,7 @@ impl SessionList {
             drop_index: None,
             open_line: None,
             accounts: cx.new(|cx| crate::gui::accounts::AccountSwitcher::new(window, cx)),
+            folded: HashSet::new(),
             _subscription: cx.observe(&shell, |_, _, cx| cx.notify()),
         }
     }
@@ -159,7 +189,7 @@ impl SessionList {
         if self.cursor.is_none_or(|c| shell.session(c).is_none()) {
             let active = shell.model().selected_session(self.window);
             self.cursor =
-                active.filter(|s| shell.session(*s).is_some()).or_else(|| shell.sessions().first().map(|(k, _)| *k));
+                active.filter(|s| shell.session(*s).is_some()).or_else(|| self.visible(shell).first().copied());
         }
         window.focus(&self.focus, cx);
         cx.notify();
@@ -169,11 +199,23 @@ impl SessionList {
         self.focus.contains_focused(window, cx)
     }
 
+    /// The rows as they are shown, top to bottom: in their folders (S12), a
+    /// folded folder's left out.
+    fn visible(&self, shell: &Shell) -> Vec<Key> {
+        shell
+            .list_folders()
+            .into_iter()
+            .filter(|folder| !self.folded.contains(&Fold::of(folder)))
+            .flat_map(|folder| folder.rows)
+            .map(|row| row.key)
+            .collect()
+    }
+
     /// Through the rows as they are shown.
     fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
         let shell = shell::shell(cx);
         let shell = shell.read(cx);
-        let shown: Vec<Key> = shell.sessions().into_iter().map(|(k, _)| k).collect();
+        let shown = self.visible(shell);
         if shown.is_empty() {
             return;
         }
@@ -272,12 +314,17 @@ impl SessionList {
 
     /// A row let go over the list: to where the pointer last said, or to
     /// `fallback` when it said nothing. Anywhere: the order is this
-    /// window's, whichever host the rows are of (D210).
+    /// window's, whichever host the rows are of (D210). Which folder it is
+    /// in is its folder's to say, not the drop's (S12), and a pin stays as
+    /// it was: the list has no pinned part any more (D290).
     fn drop_row(&mut self, drag: &Dragged, fallback: Slot, cx: &mut Context<Self>) {
         let Dragged::Session(session) = *drag else { return };
-        let Slot { index: to, pinned } = self.drop_index.take().unwrap_or(fallback);
+        let Slot { index: to, .. } = self.drop_index.take().unwrap_or(fallback);
         shell::shell(cx).update(cx, |shell, _| shell.take_drag());
-        shell::later(cx, move |shell, cx| shell.move_row(session, to, pinned, cx));
+        shell::later(cx, move |shell, cx| {
+            let pinned = shell.session(session).is_some_and(|info| info.pinned);
+            shell.move_row(session, to, pinned, cx)
+        });
         cx.notify();
     }
 
@@ -294,59 +341,12 @@ impl SessionList {
         }
     }
 
-    /// The head of a section (D115): its name and how many rows it holds. A
-    /// row dropped on it joins the section at the boundary — the end of the
-    /// pinned rows, the start of the others.
-    fn section_head(&self, pinned: bool, count: usize, boundary: usize, cx: &Context<Self>) -> AnyElement {
-        let theme: &Theme = cx.theme();
-        let target = Slot { index: boundary, pinned };
-        let label = if pinned { t!("sessions-section-pinned") } else { t!("sessions-section-others") };
-        div()
-            .id(if pinned { "head-pinned" } else { "head-others" })
-            .debug_selector(move || if pinned { "head-pinned".into() } else { "head-others".into() })
-            .flex()
-            .items_baseline()
-            .gap_2()
-            .h(rems_from_px(26.))
-            .px_2()
-            .mt_1()
-            .rounded(theme.radius)
-            .text_xs()
-            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            .text_color(theme.muted_foreground)
-            .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
-            .child(SharedString::from(label))
-            .child(div().font_weight(gpui_kit::FontWeight::NORMAL).child(SharedString::from(count.to_string())))
-            .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
-            )
-            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, target, cx)))
-            .into_any_element()
-    }
-
-    /// Nothing pinned yet: where to drop a row to pin it.
-    fn pinned_placeholder(&self, cx: &Context<Self>) -> AnyElement {
-        let theme: &Theme = cx.theme();
-        let target = Slot { index: 0, pinned: true };
-        div()
-            .id("pinned-empty")
-            .debug_selector(|| "pinned-empty".into())
-            .mx_1()
-            .p_3()
-            .rounded(theme.radius)
-            .border_1()
-            .border_dashed()
-            .border_color(theme.border)
-            .text_xs()
-            .text_center()
-            .text_color(theme.muted_foreground)
-            .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
-            .child(SharedString::from(t!("sessions-pinned-empty")))
-            .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
-            )
-            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, target, cx)))
-            .into_any_element()
+    /// A folder folded or unfolded, here only.
+    fn toggle_fold(&mut self, fold: Fold, cx: &mut Context<Self>) {
+        if !self.folded.remove(&fold) {
+            self.folded.insert(fold);
+        }
+        cx.notify();
     }
 
     fn with_cursor(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Self, Key, &mut Context<Self>)) {
@@ -357,28 +357,50 @@ impl SessionList {
 
     // ── Drawing ─────────────────────────────────────────────────────────
 
-    /// Two sections (D115), the pinned rows first, then the others, each
-    /// under its head; the boundary is one index. Every host's rows in
-    /// them, in the person's order (D211).
+    /// The list as folders (S12, D290): each under its head, its own rows
+    /// first, then each worktree's under a line of its name, then the
+    /// conversations it offers to resume (S13). Every host's rows in them,
+    /// in the person's order (D211).
     fn sections(&self, focused: bool, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
         let sessions = shell.sessions();
-        let pinned = shell.pinned_count();
-        let mut rows = vec![self.section_head(true, pinned, pinned, cx)];
-        if pinned == 0 {
-            rows.push(self.pinned_placeholder(cx));
-        }
-        for (i, (key, info)) in sessions.iter().enumerate() {
-            if i == pinned {
-                rows.push(self.section_head(false, sessions.len() - pinned, pinned, cx));
+        let folders = shell.list_folders();
+        let mut rows = Vec::new();
+        for (group, folder) in folders.iter().enumerate() {
+            // A row dropped on the head lands before the folder's first
+            // row; on an empty folder's, at the end of the list.
+            let first = folder.rows.first().map_or(sessions.len(), |row| row.index);
+            let target = Slot { index: first, group };
+            let fold = Fold::of(folder);
+            let folded = self.folded.contains(&fold);
+            rows.push(self.folder_head(folder, group, target, fold, folded, shell, cx));
+            if folded {
+                continue;
             }
-            let section_end = if info.pinned { pinned } else { sessions.len() };
-            // Shown here, in another window, or nowhere: the layout's
-            // knowledge; everything else is the daemon's.
-            let place = shell.model().whereabouts(*key, self.window);
-            rows.push(self.row(Row { key: *key, index: i, section_end, info, place }, focused, shell, cx));
-        }
-        if sessions.len() == pinned {
-            rows.push(self.section_head(false, 0, pinned, cx));
+            let mut worktree: Option<&PathBuf> = None;
+            for (n, filed) in folder.rows.iter().enumerate() {
+                if filed.worktree.as_ref() != worktree {
+                    worktree = filed.worktree.as_ref();
+                    if let Some(worktree) = worktree {
+                        // Named by its branch, as the daemon read it from
+                        // the checkout; by its folder when it has none.
+                        let branch = sessions[filed.index]
+                            .1
+                            .repo
+                            .as_ref()
+                            .filter(|repo| repo.worktree.as_path() == worktree.as_path())
+                            .and_then(|repo| repo.branch.clone());
+                        rows.push(self.worktree_line(folder, worktree, branch, cx));
+                    }
+                }
+                let next = folder.rows.get(n + 1).map(|row| row.index);
+                let info = sessions[filed.index].1;
+                // Shown here, in another window, or nowhere: the layout's
+                // knowledge; everything else is the daemon's.
+                let place = shell.model().whereabouts(filed.key, self.window);
+                let row = Row { key: filed.key, index: filed.index, group, next, info, place };
+                rows.push(self.row(row, focused, shell, cx));
+            }
+            rows.extend(self.conversations(&folders, group, shell, cx));
         }
         rows
     }

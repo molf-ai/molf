@@ -73,10 +73,28 @@ pub struct SessionInfo {
     pub lifecycle: Lifecycle,
     #[serde(default)]
     pub agent: Option<AgentInfo>,
-    /// Pinned by the person (D115): at the top of the list, and closing its
-    /// tab hides it instead of ending it.
+    /// Pinned by the person (D115): closing its tab hides it instead of
+    /// ending it. The window's list no longer shows it apart (D290).
     #[serde(default)]
     pub pinned: bool,
+    /// The repository its folder is in, if any (spec/sessions.md S12): what
+    /// the list files it under when no project of the person's holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<Box<Repo>>,
+}
+
+/// A repository as the daemon found it from a folder, by its files alone
+/// (S12, D290).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Repo {
+    /// The repository's own folder — its main checkout's. Every worktree of
+    /// one repository names the same one.
+    pub root: WirePath,
+    /// The checkout the folder is in: `root`, or a linked worktree.
+    pub worktree: WirePath,
+    /// The branch that checkout is on; none when it is detached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// Total rows of scrollable area, where the viewport starts, and how tall it

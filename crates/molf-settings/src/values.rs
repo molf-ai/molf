@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, Serializer};
 
 /// `#rrggbb`, kept as `0xRRGGBB`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -18,6 +18,14 @@ pub struct HexColor(u32);
 impl HexColor {
     pub fn rgb(self) -> u32 {
         self.0
+    }
+}
+
+/// Written the way it is read, `#rrggbb`: a project's colour goes back into
+/// the file (D290).
+impl Serialize for HexColor {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&format!("#{:06x}", self.0))
     }
 }
 
@@ -178,6 +186,8 @@ mod tests {
         for bad in ["#+abcde", "#-12345", "00ff7f", "#00ff7", "#00ff7ff", "red", "#00ff7g"] {
             assert!(color(json!(bad)).is_err(), "{bad}");
         }
+        let written = serde_json::to_value(HexColor::deserialize(json!("#EC4899")).unwrap()).unwrap();
+        assert_eq!(written, json!("#ec4899"), "written back the way it is read");
     }
 
     #[test]

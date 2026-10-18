@@ -368,6 +368,7 @@ impl Shell {
         // answered while the link was down go; the session in front is seen.
         self.carry_out_table(changes, cx);
         self.mark_seen_if_looked_at(cx);
+        self.ask_conversations(Some(host), true, cx);
         cx.notify();
     }
 

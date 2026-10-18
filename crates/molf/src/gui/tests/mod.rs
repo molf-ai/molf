@@ -11,6 +11,7 @@ mod layout;
 mod link;
 mod list;
 mod pairing;
+mod projects;
 mod settings;
 mod terminal;
 mod voice;

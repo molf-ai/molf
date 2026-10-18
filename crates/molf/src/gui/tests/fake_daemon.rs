@@ -57,6 +57,9 @@ pub(super) struct StandIn {
     pub(super) asking: std::cell::Cell<bool>,
     /// The host's Claude Code accounts (D295); `SetAccount` moves `active`.
     pub(super) accounts: RefCell<Option<molf_proto::Accounts>>,
+    /// The agents' past conversations `Conversations` answers with, all of
+    /// them whatever folders are asked about (S13).
+    pub(super) conversations: RefCell<Vec<molf_proto::Conversation>>,
 }
 
 impl StandIn {
@@ -124,6 +127,7 @@ impl StandIn {
                     lifecycle: molf_proto::Lifecycle::Running,
                     agent: None,
                     pinned: false,
+                    repo: None,
                 };
                 if self.exit_at_once.get() {
                     return (CallResult::Spawned { session: info }, Vec::new());
@@ -187,6 +191,9 @@ impl StandIn {
                 accounts.active = dir;
                 let change = molf_proto::StateChange { accounts: Some(accounts.clone()), ..Default::default() };
                 (CallResult::Ok, vec![Update::StateChanged(change)])
+            }
+            Call::Conversations { .. } => {
+                (CallResult::Conversations { conversations: self.conversations.borrow().clone() }, Vec::new())
             }
             Call::NetStatus => (
                 CallResult::NetStatus(molf_proto::NetStatus {

@@ -98,7 +98,10 @@ V3); `voice.host` — на каком хосте распознаётся дик
 хоста в окне, `null` — само ([voice.md](voice.md), [remote.md](remote.md)
 RM14, D203, D214); `projects` — проекты списка сессий:
 `{ "name", "host"?, "path", "worktrees"?, "color"?, "icon"? }`
-([sessions.md](sessions.md) S12, D290); `sidebar.conversations` — сколько
+([sessions.md](sessions.md) S12, D290; `worktrees` — лишь дополнение:
+worktree репозитория проекта попадают под него сами, по `repo` сессии;
+`icon` — имя иконки Lucide, без него — `folder-git-2` и цвет по имени);
+`sidebar.conversations` — сколько
 прошлых разговоров Claude Code показывать под проектом, 0 — ни одного
 (S13); `hosts` — другие хосты окна, по имени для
 `ssh` ([remote.md](remote.md) RM4, D201); `name` в `daemon.json` — как

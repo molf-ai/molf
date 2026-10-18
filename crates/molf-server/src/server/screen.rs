@@ -186,7 +186,7 @@ impl Connection {
                 tracker,
                 interval: Duration::from_millis(interval_ms.unwrap_or(0) as u64),
                 last_sent: Instant::now(),
-                awaiting: None,
+                unacked: std::collections::VecDeque::new(),
                 seen_generation: Some(published.generation),
                 incarnation: published.incarnation,
                 observer,
@@ -203,9 +203,9 @@ impl Connection {
     /// screen ahead of replies would overtake the answer to `Attach`, which
     /// must arrive before the deltas that patch it.
     ///
-    /// It does not wait for the last screen's ack: the answer must not speak
-    /// of a picture the client does not have. One more screen in flight,
-    /// and only on a search.
+    /// It does not wait for the screens in flight to be acknowledged: the
+    /// answer must not speak of a picture the client does not have. One more
+    /// screen in flight, and only on a search.
     fn flush_screen(&mut self, session: SessionId) {
         if let Some(attachment) = self.attachments.get_mut(&session)
             && let Some(delta) = attachment.catch_up(session, Instant::now())

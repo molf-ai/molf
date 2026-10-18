@@ -328,7 +328,7 @@ impl SettingsView {
         };
         let prompt = |command: &'static str| {
             h_flex()
-                .child(div().text_color(green).child("~/projects/molf"))
+                .child(div().text_color(green).child("~/projects/flof"))
                 .child(" ")
                 .child(div().text_color(blue).child("main"))
                 .child(" ")
@@ -347,7 +347,7 @@ impl SettingsView {
             .text_size(rems_from_px(terminal.font_size.get()))
             .line_height(rems_from_px(terminal.font_size.get() * 1.3))
             .text_color(fg)
-            .child(prompt("cargo test -p molf-settings"))
+            .child(prompt("cargo test layers"))
             .child(h_flex().child("test layers_merge_objects ... ").child(div().text_color(green).child("ok")))
             .child(prompt("git st").child(cursor))
     }

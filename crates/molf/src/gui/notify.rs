@@ -133,6 +133,9 @@ mod linux {
     const PATH: &str = "/org/freedesktop/Notifications";
     /// The name the installed icon and `.desktop` file go by (`flake.nix`).
     const APP: &str = "molf";
+    /// The name a server shows over the note when it does not take it from
+    /// the `.desktop` file: the product's, while the files keep `molf`.
+    const NAME: &str = "flof";
     /// The action a click on the note itself invokes.
     const DEFAULT_ACTION: &str = "default";
 
@@ -217,7 +220,7 @@ mod linux {
                     let show = t!("notify-show");
                     let actions = [DEFAULT_ACTION, show.as_str()];
                     let args = (
-                        APP,
+                        NAME,
                         replaces.unwrap_or(0),
                         APP,
                         note.title.as_str(),

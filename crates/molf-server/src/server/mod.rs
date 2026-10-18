@@ -8,7 +8,7 @@
 //! against what was last *sent*, not against what was last produced (PR10).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
         Arc,
         mpsc::{Receiver, channel},
@@ -35,15 +35,25 @@ use gate::{Gate, gate};
 use socket::handshake;
 pub use socket::listen;
 
+/// Screens an attachment may have sent and not yet had acknowledged (D144,
+/// D288). One was the first rule: across 200 ms of ping that is five
+/// pictures a second, and an agent's TUI redrawing as a person types lags a
+/// whole round trip behind every key. Four keep a link that far away busy
+/// and still let nothing pile up: the fifth waits, and is then the newest.
+/// Each is a delta against the one before it, which the connection
+/// delivers in order, so the client applies them as they come.
+const SCREENS_IN_FLIGHT: usize = 4;
+
 /// One session watched by one client, at the pace that client asked for.
 struct Attachment {
     entry: Arc<Entry>,
     tracker: ScreenTracker,
     interval: Duration,
     last_sent: Instant,
-    /// The screen sent and not yet acknowledged (D144): until it is, the
-    /// next one waits, and then it is the newest.
-    awaiting: Option<u64>,
+    /// The generations of the screens sent and not yet acknowledged, oldest
+    /// first (D144, D288): with [`SCREENS_IN_FLIGHT`] of them out, the next
+    /// one waits, and then it is the newest.
+    unacked: VecDeque<u64>,
     seen_generation: Option<u64>,
     incarnation: u32,
     observer: bool,
@@ -70,7 +80,7 @@ impl Attachment {
         self.seen_generation = Some(published.generation);
         let delta = self.tracker.delta(session, published.incarnation, &published.screen)?;
         self.last_sent = now;
-        self.awaiting = Some(delta.generation);
+        self.unacked.push_back(delta.generation);
         Some(delta)
     }
 }
@@ -234,8 +244,8 @@ impl Connection {
             if attachment.seen_generation == Some(attachment.entry.generation()) {
                 continue;
             }
-            // The last screen has not arrived yet: the ack wakes this loop.
-            if attachment.awaiting.is_some() {
+            // Enough screens are on their way: an ack wakes this loop.
+            if attachment.unacked.len() >= SCREENS_IN_FLIGHT {
                 continue;
             }
             let since = now.duration_since(attachment.last_sent);
@@ -283,11 +293,13 @@ impl Connection {
                 }
             },
             ClientMessage::Input { input } => self.input(input),
+            // An ack covers every screen up to its generation: a client
+            // that acknowledges only the last of several frees them all.
             ClientMessage::Ack { session, generation } => {
-                if let Some(attachment) = self.attachments.get_mut(&session)
-                    && attachment.awaiting.is_some_and(|awaiting| awaiting <= generation)
-                {
-                    attachment.awaiting = None;
+                if let Some(attachment) = self.attachments.get_mut(&session) {
+                    while attachment.unacked.front().is_some_and(|sent| *sent <= generation) {
+                        attachment.unacked.pop_front();
+                    }
                 }
             }
             ClientMessage::Request(request) => {

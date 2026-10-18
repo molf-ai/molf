@@ -344,7 +344,7 @@ impl Render for WindowView {
         let (title, dragging, layout, status, other_build, surfaces) = {
             let shell = shell_entity.read(cx);
             let Some(model) = shell.model().window(self.id) else { return div().into_any_element() };
-            // "molf", and with two or more windows "molf — N" (W8).
+            // "flof", and with two or more windows "flof — N" (W8).
             let title = if shell.model().windows().len() > 1 {
                 t!("window-title-numbered", n = model.number)
             } else {

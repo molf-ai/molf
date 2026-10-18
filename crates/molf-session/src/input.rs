@@ -192,12 +192,75 @@ impl InputQueue {
 /// the pty alive with it, the same as it keeps the reader.
 pub(crate) fn write_queued(queue: &InputQueue, mut master: File) {
     while let Some(item) = queue.next() {
-        let result = master.write_all(&item);
+        let result = write_whole(&mut master, &item);
         queue.written(item.len());
         if result.is_err() {
             // EIO: nothing is on the other side any more.
             queue.close();
             break;
         }
+    }
+}
+
+/// All of `bytes`, however long the program takes to read them. A paste
+/// larger than the pty's buffer (a few kilobytes) is written in parts; when
+/// the open file is non-blocking — its flag is shared with whoever else holds
+/// it, and a session that outlives the daemon is held by another process —
+/// a full pty answers `WouldBlock`, which `write_all` took for a dead
+/// program: it dropped the rest of the paste and closed the session's input
+/// for good (found on `resilient`, 91a2294). `WouldBlock` is "wait".
+fn write_whole(master: &mut File, mut bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    while !bytes.is_empty() {
+        match master.write(bytes) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(written) => bytes = &bytes[written..],
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                #[cfg(unix)]
+                molf_platform::wake::until_writable(std::os::fd::AsRawFd::as_raw_fd(master))?;
+                #[cfg(not(unix))]
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::{
+        io::Read,
+        os::fd::{FromRawFd, OwnedFd},
+    };
+
+    use super::*;
+
+    /// A non-blocking descriptor that fills up is waited on, not given up:
+    /// what `write_all` did with a shared non-blocking pty (91a2294).
+    #[test]
+    fn a_full_non_blocking_writer_waits_and_writes_everything() {
+        let mut fds = [0; 2];
+        // SAFETY: a pipe into two fresh descriptors this test owns.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        // SAFETY: flags of a descriptor owned above.
+        unsafe {
+            let flags = libc::fcntl(fds[1], libc::F_GETFL);
+            assert_eq!(libc::fcntl(fds[1], libc::F_SETFL, flags | libc::O_NONBLOCK), 0);
+        }
+        let reader = std::thread::spawn(move || {
+            // Late, so that the pipe's buffer is full before anyone reads.
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let mut all = Vec::new();
+            File::from(read).read_to_end(&mut all).unwrap();
+            all
+        });
+        let paste: Vec<u8> = (0..1_000_000u32).map(|n| (n % 251) as u8).collect();
+        let mut writer = File::from(write);
+        write_whole(&mut writer, &paste).unwrap();
+        drop(writer);
+        assert_eq!(reader.join().unwrap(), paste);
     }
 }

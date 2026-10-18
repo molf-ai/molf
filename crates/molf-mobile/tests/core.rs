@@ -81,9 +81,13 @@ fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
 
 /// As [`start_in`], with members of `terminal` in daemon.json.
 fn start_in_with(temp: tempfile::TempDir, port: u16, terminal: &[String]) -> Daemon {
+    let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    start_with_dirs(temp, dirs, port, terminal)
+}
+
+fn start_with_dirs(temp: tempfile::TempDir, dirs: Dirs, port: u16, terminal: &[String]) -> Daemon {
     #[cfg(windows)]
     tell_msys_on_failure();
-    let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     daemon_json_terminal(&dirs.config, port, terminal, "");
     let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
     assert!(until(|| !hub.net_addrs().is_empty()), "no listener");
@@ -171,6 +175,7 @@ struct Noted {
     screens: Mutex<Vec<u64>>,
     chats: Mutex<Vec<u64>>,
     settings: Mutex<Vec<String>>,
+    accounts: Mutex<Vec<String>>,
     notices: Mutex<Vec<Notice>>,
     attention: Mutex<Vec<(u64, String, Option<molf_mobile::AgentDot>)>>,
     dictations: Mutex<Vec<Dictated>>,
@@ -191,6 +196,9 @@ impl Listener for Noted {
     }
     fn settings_changed(&self, host: String) {
         self.settings.lock().unwrap().push(host);
+    }
+    fn accounts_changed(&self, host: String) {
+        self.accounts.lock().unwrap().push(host);
     }
     fn notice(&self, _host: String, notice: Notice) {
         self.notices.lock().unwrap().push(notice);
@@ -900,6 +908,7 @@ impl Listener for Echo {
     fn screen_changed(&self, _host: String, _session: u64) {}
     fn chat_changed(&self, _host: String, _session: u64) {}
     fn settings_changed(&self, _host: String) {}
+    fn accounts_changed(&self, _host: String) {}
     fn notice(&self, _host: String, _notice: Notice) {}
     fn attention(&self, _host: String, _session: u64, _name: String, _state: molf_mobile::AgentDot) {}
     fn attention_gone(&self, _host: String, _session: u64) {}
@@ -1526,4 +1535,65 @@ fn the_phone_files_sessions_under_their_repository() {
     // A shell opened in the group's folder lands in it.
     let more = core.spawn_in(host.clone(), root.to_string(), 40, 12).expect("spawned");
     assert!(until(|| core.groups(host.clone())[0].rows.iter().any(|r| r.id == more)));
+}
+
+/// A daemon whose home has two Claude Code accounts, each with its
+/// address and neither with a token: the usage is never asked of the
+/// service, and says why.
+fn start_at_home(port: u16) -> (Daemon, std::path::PathBuf) {
+    #[cfg(unix)]
+    let temp = tempfile::Builder::new().prefix("molf-m").tempdir_in("/tmp").expect("temp dir");
+    #[cfg(windows)]
+    let temp = tempfile::Builder::new().prefix("molf-m").tempdir().expect("temp dir");
+    let home = temp.path().join("home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(home.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"main@example.com"}}"#).unwrap();
+    std::fs::create_dir_all(home.join(".claude-secondary")).unwrap();
+    std::fs::write(
+        home.join(".claude-secondary/.claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"second@example.com"}}"#,
+    )
+    .unwrap();
+    let home = std::fs::canonicalize(home).unwrap();
+    let mut dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    dirs.home = Some(home.clone());
+    (start_with_dirs(temp, dirs, port, &[]), home)
+}
+
+/// D340, D341: the owner away from the desk sees the host's accounts on
+/// the phone and moves the host to another one from there.
+#[test]
+fn the_phone_sees_the_hosts_accounts_and_switches_them() {
+    let (daemon, home) = start_at_home(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    let held = until_some(|| core.accounts(host.clone()).filter(|a| a.list.len() == 2));
+    let [main, second] = &held.list[..] else { panic!("{held:?}") };
+    let secondary = home.join(".claude-secondary").to_string_lossy().into_owned();
+    assert_eq!((main.label.as_str(), main.active, main.default), ("main@example.com", true, true));
+    assert_eq!((second.label.as_str(), second.active), ("second@example.com", false));
+    assert_eq!(second.dir, secondary);
+    // No token in this home: nothing to show but why.
+    assert!(held.list.iter().all(|a| a.usage == molf_mobile::UsageState::NoCredentials), "{held:?}");
+    assert!(held.list.iter().all(|a| a.five_hour.is_none() && a.week.is_none()));
+    assert_eq!(held.suggestion, None);
+    assert!(noted.accounts.lock().unwrap().contains(&host), "the interface was not told");
+
+    let told = noted.accounts.lock().unwrap().len();
+    core.set_account(host.clone(), secondary.clone());
+    assert!(
+        until(|| core.accounts(host.clone()).is_some_and(|a| a.list.iter().any(|a| a.active && a.dir == secondary))),
+        "{:?}",
+        core.accounts(host.clone())
+    );
+    assert!(noted.accounts.lock().unwrap().len() > told, "the choice was not told");
+    let shim_reads = std::fs::read_to_string(molf_agents::account_file(&daemon.dirs.runtime)).unwrap();
+    assert_eq!(shim_reads, format!("{secondary}\n"), "the host's shim does not start new runs there");
+    core.refresh_usage(host.clone());
+
+    // An account the host does not have: refused, and the person hears it.
+    core.set_account(host.clone(), home.join(".claude-gone").to_string_lossy().into_owned());
+    assert!(until(|| noted.notices.lock().unwrap().contains(&Notice::AccountRefused)));
+    assert!(core.accounts(host).is_some_and(|a| a.list.iter().any(|a| a.active && a.dir == secondary)));
 }

@@ -98,6 +98,7 @@ final class CoreBridge: Listener, @unchecked Sendable {
         }
     }
     func settingsChanged(host: String) { hop { $0.settingsChanged(host: host) } }
+    func accountsChanged(host: String) { hop { $0.accountsChanged(host: host) } }
     func notice(host: String, notice: Notice) { hop { $0.notice = .core(notice) } }
     func attention(host: String, session: UInt64, name: String, state: AgentDot) {
         hop { $0.attention(SessionRef(host: host, session: session), name: name, state: state) }
@@ -159,6 +160,9 @@ final class Model {
     @ObservationIgnored weak var terminal: TerminalView?
     var chat: ChatSnapshot?
     var extraKeys: [String: [ExtraKeyRow]] = [:]
+    /// Each host's Claude Code accounts as its daemon last said (D341).
+    var accounts: [String: HostAccounts] = [:]
+    var showAccounts = false
     /// Hosts whose sessions can be dictated into: someone hears (D255).
     var hears: [String: Bool] = [:]
     var sticky: UInt8 = 0
@@ -181,6 +185,7 @@ final class Model {
         currentID = Self.id(of: core.current(wanted: nil))
         if let host {
             groups[host.id] = core.groups(host: host.id)
+            accounts[host.id] = core.accounts(host: host.id)
         }
     }
 
@@ -279,6 +284,9 @@ final class Model {
         if groups.keys.contains(where: { !known.contains($0) }) {
             groups = groups.filter { known.contains($0.key) }
         }
+        if accounts.keys.contains(where: { !known.contains($0) }) {
+            accounts = accounts.filter { known.contains($0.key) }
+        }
         if let host, groups[host.id] == nil {
             store(core.groups(host: host.id), for: host.id)
         }
@@ -317,10 +325,41 @@ final class Model {
         extraKeys[host] = core.extraKeys(host: host)
     }
 
+    // MARK: - Claude Code accounts (D341)
+
+    func accountsChanged(host: String) {
+        let now = core.accounts(host: host)
+        if accounts[host] != now {
+            accounts[host] = now
+        }
+    }
+
+    /// The current host's accounts; `nil` while it has none to show.
+    var shownAccounts: HostAccounts? {
+        host.flatMap { accounts[$0.id] }
+    }
+
+    /// The accounts were opened: the usage now, not at the daemon's next
+    /// look — and, for the minutes ago, read again.
+    func openAccounts() {
+        guard let host = host?.id else { return }
+        showAccounts = true
+        core.refreshUsage(host: host)
+        accountsChanged(host: host)
+    }
+
+    /// New and running Claude Code sessions of the current host go to
+    /// `dir`; the daemon moves them and tells every window and phone.
+    func switchAccount(to dir: String) {
+        guard let host = host?.id else { return }
+        core.setAccount(host: host, dir: dir)
+    }
+
     func select(_ host: String) {
         currentID = host
         core.setCurrent(current: .host(id: host))
         store(core.groups(host: host), for: host)
+        accountsChanged(host: host)
     }
 
     func open(_ ref: SessionRef) {

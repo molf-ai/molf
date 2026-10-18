@@ -13,6 +13,53 @@ use serde_json::Value;
 
 pub const URL: &str = "https://api.anthropic.com/api/oauth/usage";
 
+/// Points the asks at a stand-in service: a test's, or a demo's that
+/// serves made-up numbers (D340). Not a setting of the person's.
+pub const URL_VARIABLE: &str = "MOLF_USAGE_URL";
+
+static CHOSEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Takes `MOLF_USAGE_URL` from the environment the daemon was started
+/// with, before the login shell's replaces it (D208) — which does not
+/// carry it.
+pub fn choose() {
+    chosen();
+}
+
+/// Where the usage is asked, as `choose` found it; in a daemon that never
+/// took the login shell's environment (a test's, in its own process), as
+/// the environment says now.
+pub fn chosen() -> String {
+    CHOSEN.get_or_init(|| url(std::env::var(URL_VARIABLE).ok().as_deref())).clone()
+}
+
+/// Where the usage is asked: `URL`, or what `MOLF_USAGE_URL` names when
+/// it is plain HTTP to this machine. Anywhere else, the variable is
+/// ignored: whoever can set the daemon's environment can read the tokens
+/// anyway, but a stray variable must not be what sends one off the host.
+pub fn url(variable: Option<&str>) -> String {
+    let Some(asked) = variable.filter(|v| !v.is_empty()) else { return URL.to_string() };
+    let host = asked
+        .strip_prefix("http://")
+        .map(|rest| rest.split(['/', '?', '#']).next().unwrap_or_default())
+        // A user before an `@` would make the host what follows it.
+        .filter(|authority| !authority.contains('@'))
+        .map(|authority| match authority.strip_prefix('[') {
+            Some(v6) => v6.split(']').next().unwrap_or_default(),
+            None => authority.split(':').next().unwrap_or_default(),
+        });
+    match host {
+        Some("127.0.0.1" | "localhost" | "::1") => {
+            tracing::info!(url = asked, "usage asked of a stand-in service");
+            asked.to_string()
+        }
+        _ => {
+            tracing::warn!(url = asked, "{URL_VARIABLE} is not plain HTTP to this machine: ignored");
+            URL.to_string()
+        }
+    }
+}
+
 /// The whole request, connection included. A host on a slow link still
 /// answers in a second or two; past this something is wrong.
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -165,6 +212,25 @@ mod tests {
             assert!(head.iter().any(|line| line == wanted), "{wanted} in {head:?}");
         }
         assert!(head.iter().any(|line| line.starts_with("user-agent: claude-code/")), "{head:?}");
+    }
+
+    #[test]
+    fn a_stand_in_service_is_taken_only_on_this_machine() {
+        assert_eq!(url(None), URL);
+        assert_eq!(url(Some("")), URL);
+        for here in ["http://127.0.0.1:4100/api/oauth/usage", "http://localhost:9/u", "http://[::1]:80/x"] {
+            assert_eq!(url(Some(here)), here);
+        }
+        for away in [
+            "https://127.0.0.1/usage",
+            "http://example.com/usage",
+            "http://127.0.0.1.example.com/usage",
+            "http://localhost@example.com/usage",
+            "http://localhost:80@example.com/usage",
+            "127.0.0.1:4100",
+        ] {
+            assert_eq!(url(Some(away)), URL, "{away}");
+        }
     }
 
     #[test]

@@ -19,6 +19,7 @@ use molf_tls::{Fingerprint, Identity, PairingLink};
 use parking_lot::Mutex;
 
 use crate::{
+    accounts::HostAccounts,
     host::{HostLink, connect_first},
     store::{Storage, Stored, StoredHost},
     types::*,
@@ -46,6 +47,9 @@ pub trait Listener: Send + Sync {
     fn chat_changed(&self, host: String, session: u64);
     /// The host's extra key rows arrived or changed (MB6).
     fn settings_changed(&self, host: String);
+    /// The host's Claude Code accounts changed (D341): `accounts()` has
+    /// them as they are now — another usage, another choice, a move.
+    fn accounts_changed(&self, host: String);
     /// Something did not happen (D91); the interface finds the words.
     fn notice(&self, host: String, notice: Notice);
     /// An agent waits for an answer or has finished, unseen (MB9): the
@@ -551,6 +555,37 @@ impl Core {
         let effects = self.inner.lists.lock().apply(lists::Event::Attention(looked));
         self.inner.lists_did(effects);
     }
+
+    // ---------------------------------------------------------------- accounts (D341)
+
+    /// The host's Claude Code accounts as its daemon last said (D295,
+    /// D340), with their usage now: how old an answer is depends on when
+    /// this is asked. `None` while there is none to show — not said yet, a
+    /// host without accounts, or a daemon that tells phones none.
+    pub fn accounts(&self, host: String) -> Option<HostAccounts> {
+        let accounts = self.with_link_value(&host, HostLink::accounts).flatten()?;
+        let now =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
+        let lists = self.inner.lists.lock();
+        HostAccounts::new(&accounts, now, |id| {
+            lists.sessions().get(&Key::new(host.clone(), id)).map(|s| s.name.clone())
+        })
+    }
+
+    /// New and running Claude Code sessions on `host` go to the account
+    /// `dir` (`AccountInfo::dir`): the daemon there writes the choice down
+    /// and moves them — idle ones at once, busy ones after their turn — and
+    /// tells every window and phone. A refusal is told as a notice.
+    pub fn set_account(&self, host: String, dir: String) {
+        let call = Call::SetAccount { dir: molf_proto::WirePath::new(std::path::PathBuf::from(dir)) };
+        self.inner.call(&host, call, Notice::AccountRefused);
+    }
+
+    /// The usage of every account now rather than at the daemon's next
+    /// look: the accounts were opened. The daemon asks at most every 30 s.
+    pub fn refresh_usage(&self, host: String) {
+        self.with_link(&host, |link| link.send(Call::RefreshUsage));
+    }
 }
 
 impl Core {
@@ -898,6 +933,7 @@ mod tests {
         fn screen_changed(&self, _: String, _: u64) {}
         fn chat_changed(&self, _: String, _: u64) {}
         fn settings_changed(&self, _: String) {}
+        fn accounts_changed(&self, _: String) {}
         fn notice(&self, _: String, _: Notice) {}
         fn attention(&self, _: String, _: u64, _: String, _: AgentDot) {}
         fn attention_gone(&self, _: String, _: u64) {}

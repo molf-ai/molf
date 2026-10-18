@@ -414,10 +414,10 @@ pub enum Call {
     GitSuggest {
         session: SessionId,
     },
-    // ---- Claude Code accounts (D295); windows only
+    // ---- Claude Code accounts (D295); windows and paired phones (D340)
     /// Asks every account's usage now rather than at the next look: a
-    /// window opening the accounts' menu. Answered at once; what comes of it
-    /// arrives as `StateChanged::accounts`.
+    /// window opening the accounts' menu, a phone its sheet. Answered at
+    /// once; what comes of it arrives as `StateChanged::accounts`.
     RefreshUsage,
     /// The account new Claude Code runs on this host start on, by its
     /// `dir`. Running sessions follow: idle ones at once, working ones when
@@ -786,8 +786,8 @@ pub struct DaemonState {
     /// anybody else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
-    /// The host's Claude Code accounts (D295): to windows, `None` to a
-    /// phone, which shows none.
+    /// The host's Claude Code accounts (D295): to every subscriber, paired
+    /// phones included since D340.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<Accounts>,
 }
@@ -806,7 +806,7 @@ pub struct StateChange {
     /// To a paired phone only, as in `DaemonState`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
-    /// To windows only, as in `DaemonState`.
+    /// To every subscriber, as in `DaemonState`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<Accounts>,
 }

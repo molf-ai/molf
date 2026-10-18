@@ -19,7 +19,10 @@ use crate::{launch::Launcher, net::Peer, registry::Outbox, tray::Tray};
 const REACH: Duration = Duration::from_millis(200);
 
 fn hub(temp: &tempfile::TempDir) -> Arc<Hub> {
-    let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    hub_with(molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run")))
+}
+
+fn hub_with(dirs: molf_platform::Dirs) -> Arc<Hub> {
     let file = crate::settings::open(&dirs);
     Hub::new(super::Parts {
         dirs: dirs.clone(),
@@ -134,4 +137,116 @@ fn a_change_reaches_a_subscriber_and_the_rows_only_a_phone() {
     let phone = changes(&to_phone);
     assert_eq!(phone.len(), 1);
     assert_eq!((phone[0].voice, phone[0].extra_keys.is_some()), (Some(true), true));
+}
+
+// ------------------------------------------------------------------ accounts (D340)
+
+#[test]
+fn a_window_or_a_paired_phone_is_a_viewer_and_the_tray_is_not() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub = hub(&temp);
+    let fingerprint = molf_tls::Fingerprint::parse(&"ef".repeat(32)).unwrap();
+    let (tray, _to_tray) = client(&hub, None);
+    let (phone, _to_phone) = client(&hub, Some(Peer::Device(fingerprint)));
+    hub.client_watches(tray);
+    hub.subscribe(tray, 1);
+    assert!(!hub.has_viewers(), "the tray shows no accounts, and the phone has not subscribed yet");
+    hub.subscribe(phone, 1);
+    assert!(hub.has_viewers(), "a paired phone that holds the state shows the accounts");
+    let (window, _to_window) = client(&hub, None);
+    hub.remove_client(phone);
+    assert!(!hub.has_viewers());
+    hub.subscribe(window, 1);
+    assert!(hub.has_viewers());
+}
+
+/// A made-up token, far from expiry, for the default account of a home in
+/// `root`: only the test's own listener ever sees it.
+fn home_with_a_token(root: &std::path::Path) -> std::path::PathBuf {
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(home.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"main@example.com"}}"#).unwrap();
+    std::fs::write(
+        home.join(".claude/.credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"sk-test-made-up","expiresAt":99999999999999}}"#,
+    )
+    .unwrap();
+    home
+}
+
+/// The first request to `listener` within `wait`, answered with `body`:
+/// its head, lower-cased, or `None` when none came.
+fn answer_one(listener: &std::net::TcpListener, wait: Duration, body: &str) -> Option<Vec<String>> {
+    use std::io::{BufRead as _, Write as _};
+    let deadline = std::time::Instant::now() + wait;
+    let stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if std::time::Instant::now() >= deadline {
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+    let mut head = Vec::new();
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        if line.trim_end().is_empty() {
+            break;
+        }
+        head.push(line.trim_end().to_ascii_lowercase());
+    }
+    let mut stream = stream;
+    write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    Some(head)
+}
+
+/// A daemon on a server, no window anywhere, the owner's phone in hand:
+/// its subscription is what makes the daemon ask the usage, and the
+/// answer reaches the phone.
+#[test]
+fn a_paired_phone_alone_has_the_usage_asked_and_told() {
+    const ANSWER: &str = r#"{"five_hour": {"utilization": 93, "resets_at": "2026-10-19T15:00:00Z"},
+        "seven_day": {"utilization": 41}}"#;
+    let temp = tempfile::tempdir().unwrap();
+    let mut dirs =
+        molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    dirs.home = Some(home_with_a_token(temp.path()));
+    let hub = hub_with(dirs);
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    service.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/api/oauth/usage", service.local_addr().unwrap());
+    let fingerprint = molf_tls::Fingerprint::parse(&"12".repeat(32)).unwrap();
+    let (phone, to_phone) = client(&hub, Some(Peer::Device(fingerprint)));
+    hub.start_accounts_asking(url);
+    assert_eq!(answer_one(&service, REACH * 3, ANSWER), None, "asked with nobody to show it to");
+
+    hub.subscribe(phone, 1);
+    let head = answer_one(&service, Duration::from_secs(10), ANSWER).expect("the phone's arrival did not ask");
+    assert!(head.iter().any(|line| line == "authorization: bearer sk-test-made-up"), "{head:?}");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let told = loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match to_phone.recv_timeout(left) {
+            Ok(ServerMessage::Update(Update::StateChanged(change))) => {
+                if let Some(accounts) = change.accounts
+                    && accounts.list.iter().any(|a| a.usage.report.is_some())
+                {
+                    break accounts;
+                }
+            }
+            Ok(_) => {}
+            Err(_) => panic!("the phone was never told the usage"),
+        }
+    };
+    let report = told.list[0].usage.report.as_ref().unwrap();
+    assert_eq!(report.five_hour.map(|l| l.percent), Some(93.0));
+    assert_eq!(report.seven_day.map(|l| l.percent), Some(41.0));
 }

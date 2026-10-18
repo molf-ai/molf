@@ -49,6 +49,9 @@ struct HomeView: View {
         .sheet(isPresented: $model.showComputers) {
             ComputersSheet(model: model)
         }
+        .sheet(isPresented: $model.showAccounts) {
+            AccountsSheet(model: model)
+        }
     }
 
     private var headerRow: some View {
@@ -85,6 +88,10 @@ struct HomeView: View {
                 }
                 .font(.system(size: 15))
                 .frame(height: 20)
+                if let accounts = model.shownAccounts {
+                    AccountHeader(model: model, accounts: accounts, host: host)
+                        .padding(.top, 12)
+                }
             }
         }
     }

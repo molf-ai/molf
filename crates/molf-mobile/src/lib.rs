@@ -10,6 +10,7 @@
 //! `dictation_stop` — says so and is called from a background dispatcher;
 //! everything else returns at once and is fit for the main thread.
 
+mod accounts;
 mod api;
 mod chat;
 mod dictation;
@@ -21,6 +22,7 @@ mod types;
 
 uniffi::setup_scaffolding!();
 
+pub use accounts::*;
 pub use api::*;
 pub use chat::*;
 pub use store::{MemoryStorage, Storage, StorageError, Stored};

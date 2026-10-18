@@ -671,6 +671,54 @@ fn a_phone_may_not_stop_the_daemon_or_take_the_seat() {
     live.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 
+/// `start_remote` in a home with two Claude Code accounts and no token
+/// (`common::claude::home`): the usage is never asked of the service.
+fn start_remote_at_home() -> (Daemon, std::path::PathBuf) {
+    let temp = common::temp_dir("molf-t");
+    daemon_json(temp.path(), &loopback_json(""));
+    let home = common::claude::home(temp.path());
+    let mut dirs =
+        molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    dirs.home = Some(home.clone());
+    let addresses = Box::new(molf_server::SystemAddresses);
+    let hub = molf_server::run_in_process_with(dirs.clone(), addresses, Default::default()).expect("daemon");
+    (Daemon { hub, dirs, _temp: temp }, home)
+}
+
+/// The owner away from the desk (D340): the paired phone holds the host's
+/// accounts like a window, and its choice moves the host — the window
+/// hears it too.
+#[test]
+fn a_paired_phone_sees_the_hosts_accounts_and_chooses_one() {
+    let (daemon, home) = start_remote_at_home();
+    listening(&daemon);
+    let desk = connect(&daemon);
+    let (live, result) = pair(&open_pairing(&desk), &phone(), "iPhone");
+    assert!(matches!(result, CallResult::Ok));
+    subscribe(&desk);
+    // The accounts thread's first look may come after the first snapshot.
+    let mut held = None;
+    assert!(
+        until(|| {
+            held = subscribe(&live).accounts;
+            held.as_ref().is_some_and(|a| a.list.len() == 2)
+        }),
+        "the phone's snapshot has no accounts: {held:?}"
+    );
+    let held = held.unwrap();
+    assert_eq!(held.active.0, home.join(".claude"));
+    assert_eq!(held.list[1].email.as_deref(), Some("second@example.com"));
+
+    let secondary = home.join(".claude-secondary");
+    live.ok(Call::SetAccount { dir: WirePath::new(&secondary) });
+    let active = |c: &StateChange| c.accounts.as_ref().map(|a| a.active.0.clone()).filter(|dir| *dir == secondary);
+    assert_eq!(changed(&live, active), Some(secondary.clone()), "the phone was not told its own choice");
+    assert_eq!(changed(&desk, active), Some(secondary.clone()), "the window was not told the phone's choice");
+    let shim_reads = std::fs::read_to_string(molf_agents::account_file(&daemon.dirs.runtime)).unwrap();
+    assert_eq!(shim_reads, format!("{}\n", secondary.display()));
+    live.ok(Call::RefreshUsage);
+}
+
 #[test]
 fn transcribe_from_the_phone_reaches_the_daemons_service() {
     if std::env::var_os(molf_voice::API_KEY_VARIABLE).is_some() {

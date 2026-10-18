@@ -1,11 +1,17 @@
 //! The thread that keeps the accounts current (D295): it looks at the
 //! directories, asks each account's usage every few minutes while a window
-//! is there to show it, backs off from an account whose answer fails, and
-//! hands the hub what it found.
+//! or a paired phone is there to show it (D340), backs off from an account
+//! whose answer fails, and hands the hub what it found.
 //!
 //! Nobody watching, nothing is asked: the usage endpoint is a service of
 //! someone else's, and a daemon on a server runs for weeks with no window.
-//! A window's arrival wakes the thread, so the first picture comes at once.
+//! A phone watches only while the app is in front and for the grace after
+//! (MB7), so it adds a few looks, not a standing poll. The arrival of
+//! either wakes the thread, so the first picture comes at once.
+//!
+//! `MOLF_USAGE_URL` points the asks at another endpoint — a stand-in
+//! service of a test or a demo — and is taken only when it is on this
+//! machine (`usage::url`): the token goes nowhere a stray variable says.
 
 use std::{
     collections::HashMap,
@@ -19,7 +25,7 @@ use molf_proto::{ClaudeAccount, Usage, UsageProblem, UsageReport, WirePath};
 use super::{Credentials, Found};
 use crate::hub::Hub;
 
-/// How often an account's usage is asked while a window shows it.
+/// How often an account's usage is asked while somebody shows it.
 pub const INTERVAL: Duration = Duration::from_secs(180);
 
 /// The longest an account that keeps failing waits between two asks.
@@ -64,7 +70,8 @@ pub struct Poller {
 impl Poller {
     /// One look: asks what is due through `fetch` (a token in, an answer
     /// out) and says what the accounts are now and when the next ask is.
-    /// `watched`: a window is there to show it. `forced`: one asked for it.
+    /// `watched`: a window or a phone is there to show it. `forced`: one
+    /// asked for it.
     pub fn look(
         &mut self,
         found: &[Found],
@@ -126,7 +133,7 @@ fn now_secs() -> u64 {
 
 /// The thread: looks, publishes, sleeps until the next ask or a wake-up.
 /// Holds the hub only while it looks.
-pub fn run(hub: Weak<Hub>, wake: Arc<crate::signal::Signal>) {
+pub fn run(hub: Weak<Hub>, wake: Arc<crate::signal::Signal>, url: String) {
     let mut poller = Poller::default();
     loop {
         let due = {
@@ -138,8 +145,8 @@ pub fn run(hub: Weak<Hub>, wake: Arc<crate::signal::Signal>) {
                 .as_deref()
                 .map(|home| super::discover(home, now_secs().saturating_mul(1000)))
                 .unwrap_or_default();
-            let (list, due) = poller.look(&found, hub.has_windows(), forced, Instant::now(), |token| {
-                super::usage::fetch(super::usage::URL, token, now_secs())
+            let (list, due) = poller.look(&found, hub.has_viewers(), forced, Instant::now(), |token| {
+                super::usage::fetch(&url, token, now_secs())
             });
             let active = super::active(&found, accounts.choice.read().as_deref()).map(|f| (f.dir.clone(), f.default));
             hub.publish_accounts(list, active);

@@ -63,7 +63,8 @@ impl Hub {
         };
         registry.subscribe(client, reply_id, state);
         drop(registry);
-        // A window may be the first to watch: the usage is asked now.
+        // A window or a phone may be the first to watch: the usage is asked
+        // now.
         self.accounts.wake.raise();
     }
 

@@ -96,6 +96,9 @@ impl Hub {
                 }
                 drop(registry);
                 entry.wake_watchers();
+                // Ended by its own program — `exit` typed — is closed: it
+                // does not come back (D296).
+                self.keep();
                 self.consider_idle_exit();
             }
         }
@@ -122,6 +125,8 @@ impl Hub {
         // (S4), so the list hears of every settled move.
         if entry.meta.lock().unwrap().cwd.set(cwd) {
             self.changed(entry);
+            // A restart brings it back where it is now (D296).
+            self.keep();
         }
     }
 

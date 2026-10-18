@@ -96,6 +96,10 @@ pub struct TerminalService {
     /// `false`. New sessions only, like `shell`.
     #[serde(default)]
     pub option_as_alt: OptionAsAlt,
+    /// Sessions outlive the daemon (D296): a restart brings each one back
+    /// in its folder, and Claude Code with its conversation. Off: the next
+    /// daemon starts with none, and none are written down.
+    pub restore: bool,
 }
 
 /// What the Option key is in a terminal on a Mac: Alt — an escape before

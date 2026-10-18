@@ -3,6 +3,9 @@
 
 #![allow(dead_code)]
 
+#[cfg(unix)]
+pub mod claude;
+
 use std::{
     path::{Path, PathBuf},
     sync::{

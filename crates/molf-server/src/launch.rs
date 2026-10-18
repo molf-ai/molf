@@ -35,6 +35,9 @@ pub struct Start {
     pub rows: u16,
     /// The colours the program is told of (T11).
     pub theme: Option<molf_proto::Theme>,
+    /// Variables of the daemon's own on top of the session's: the account
+    /// a restored Claude Code starts on (D296). Never a client's.
+    pub env: Vec<(String, String)>,
 }
 
 const ZSHENV: &str = include_str!("../shell/zshenv");
@@ -85,7 +88,7 @@ impl Launcher {
     }
 
     pub fn launch(&self, config: &DaemonSettings, start: Start) -> Launch {
-        let Start { session, incarnation, cwd, program, args, cols, rows, theme } = start;
+        let Start { session, incarnation, cwd, program, args, cols, rows, theme, env: extra } = start;
         let mut launch = Launch::shell(cwd);
         let is_shell = program.is_none();
         launch.program = program
@@ -146,6 +149,7 @@ impl Launcher {
         if is_shell && config.terminal.shell_integration && self.installed {
             self.integrate(&mut launch, &mut env);
         }
+        env.extend(extra);
         launch.env = env;
         launch
     }

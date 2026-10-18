@@ -3,6 +3,7 @@
 //! the helpers every subsystem's tests share; the tests themselves are in
 //! the files beside it, one per subsystem.
 
+mod accounts;
 mod attention;
 mod fake_daemon;
 mod hosts;

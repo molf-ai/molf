@@ -35,6 +35,7 @@ impl Hub {
                 voice: (current.voice.enabled != config.voice.enabled).then_some(config.voice.enabled),
                 name: (was != now).then_some(now),
                 extra_keys: (current.mobile.extra_keys != config.mobile.extra_keys).then(|| extra_keys(&config)),
+                accounts: None,
             };
             *current = config;
             change

@@ -25,18 +25,26 @@ impl Foreground {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn command_line(pid: i32) -> Option<String> {
+    arguments(pid).map(|words| words.join(" "))
+}
+
+/// The words a process of ours was started with, its program first: what
+/// an agent is started again with elsewhere (D295). `None` where the system
+/// does not say.
+#[cfg(target_os = "linux")]
+pub fn arguments(pid: i32) -> Option<Vec<String>> {
     let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let words: Vec<String> =
         raw.split(|b| *b == 0).filter(|w| !w.is_empty()).map(|w| String::from_utf8_lossy(w).into_owned()).collect();
-    Some(words.join(" "))
+    Some(words)
 }
 
 /// `KERN_PROCARGS2`: the kernel's copy of what the process was started
 /// with. Own processes only, which every program in a pty of ours is.
 #[cfg(target_os = "macos")]
-fn command_line(pid: i32) -> Option<String> {
+pub fn arguments(pid: i32) -> Option<Vec<String>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     let mut size: libc::size_t = 0;
     // SAFETY: a three-int name, a size the kernel fills, no old value asked.
@@ -61,7 +69,12 @@ fn command_line(pid: i32) -> Option<String> {
         .filter(|w| !w.is_empty())
         .map(|w| String::from_utf8_lossy(w).into_owned())
         .collect();
-    Some(words.join(" "))
+    Some(words)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn arguments(_: i32) -> Option<Vec<String>> {
+    None
 }
 
 #[cfg(windows)]

@@ -49,6 +49,9 @@ pub(in crate::gui) struct Link {
     /// What is wrong with the daemon's own files, as it last said: the
     /// whole set each time.
     pub(in crate::gui) problems: Vec<DaemonProblem>,
+    /// Its Claude Code accounts as its daemon last said (D295); `None`
+    /// while not connected.
+    pub(in crate::gui) accounts: Option<molf_proto::Accounts>,
     /// `daemon.json` as the daemon last said it (C13). Asked for when the
     /// settings window first opens on this connection, and kept up to date
     /// by the daemon from then on.
@@ -103,6 +106,7 @@ impl Link {
             replies: HashMap::new(),
             next_token: 1,
             problems: Vec::new(),
+            accounts: None,
             daemon_settings: None,
             daemon_settings_revision: 0,
             settings_asked: false,
@@ -341,6 +345,7 @@ impl Shell {
         // The extra keys are a phone's; a window is never given them.
         let link = self.link_mut(host);
         link.problems = state.problems.clone();
+        link.accounts = state.accounts.clone();
         link.voice = state.voice;
         link.machine.name = state.name.clone();
         // Online before the list goes in: what the list says to tell its
@@ -379,6 +384,7 @@ impl Shell {
         link.driver.set_client(None);
         // Said by a daemon that is gone; the next one says its own.
         link.problems.clear();
+        link.accounts = None;
         link.settings_asked = false;
         for (_, (view, _)) in self.views.iter().filter(|(k, _)| k.host == host) {
             view.update(cx, |view, cx| view.connection_changed(false, cx));

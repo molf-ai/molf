@@ -80,6 +80,17 @@ pub(crate) struct HostModel {
     /// (D218).
     name: Option<String>,
     showings: HashMap<SessionId, Showing>,
+    /// The chats shown (D291), each with whether it was let go for the
+    /// background.
+    chats: HashMap<SessionId, Chat>,
+}
+
+/// A chat the phone shows: its copy, and whether the daemon was told to
+/// stop sending it for the background (MB7).
+#[derive(Default)]
+pub(crate) struct Chat {
+    store: molf_core::chat::ChatStore,
+    detached: bool,
 }
 
 impl HostModel {
@@ -99,6 +110,10 @@ pub(crate) enum Msg {
     /// The answer to `Subscribe` on the connection of try `.0`.
     Synced(Attempt, CallResult),
     Attached(Attempt, SessionId, CallResult),
+    /// The answer to the `Submit` of a chat's message `.1`.
+    ChatSent(SessionId, u64, CallResult),
+    /// The answer to a text line's `Submit`, or a question's answer.
+    Answered(CallResult),
     Stop,
 }
 
@@ -125,6 +140,7 @@ impl HostLink {
             home: None,
             name: None,
             showings: HashMap::new(),
+            chats: HashMap::new(),
         }));
         let (to_worker, inbox) = channel();
         let _ = to_worker.send(Msg::Link(common::Event::Start.into()));
@@ -228,6 +244,81 @@ impl HostLink {
     pub fn showing<T>(&self, session: SessionId, read: impl FnOnce(&mut Showing) -> T) -> Option<T> {
         let mut model = self.model.lock();
         model.showings.get_mut(&session).filter(|s| s.replica.generation > 0).map(read)
+    }
+
+    /// Shows a session's chat: the daemon sends the conversation and every
+    /// change (D291).
+    pub fn chat_attach(&self, session: SessionId) {
+        let client = {
+            let mut model = self.model.lock();
+            let chat = model.chats.entry(session).or_default();
+            chat.detached = false;
+            chat.store.reattached();
+            model.serving()
+        };
+        // Without a connection, attached with the rest once the link serves.
+        if let Some(client) = client {
+            client.send(Call::ChatAttach { session });
+        }
+    }
+
+    pub fn chat_detach(&self, session: SessionId) {
+        self.model.lock().chats.remove(&session);
+        self.send(Call::ChatDetach { session });
+    }
+
+    pub fn chat<T>(&self, session: SessionId, read: impl FnOnce(&molf_core::chat::ChatStore) -> T) -> Option<T> {
+        self.model.lock().chats.get(&session).map(|chat| read(&chat.store))
+    }
+
+    /// A message of the chat's, pending at once and sent whole (D290); its
+    /// answer comes to the host's thread, which says what became of it.
+    pub fn chat_send(&self, session: SessionId, incarnation: Option<u32>, text: String) -> Option<u64> {
+        let (id, client) = {
+            let mut model = self.model.lock();
+            let id = model.chats.get_mut(&session)?.store.send(text.clone());
+            (id, model.serving())
+        };
+        let to_worker = self.to_worker.clone();
+        match (client, incarnation) {
+            (Some(client), Some(incarnation)) => {
+                client.request_with(Call::Submit { session, incarnation, text }, move |result| {
+                    let _ = to_worker.send(Msg::ChatSent(session, id, result));
+                })
+            }
+            _ => {
+                let refused = CallResult::Error(molf_proto::CallError::failed("not connected"));
+                let _ = to_worker.send(Msg::ChatSent(session, id, refused));
+            }
+        }
+        Some(id)
+    }
+
+    pub fn chat_forget(&self, session: SessionId, id: u64) {
+        if let Some(chat) = self.model.lock().chats.get_mut(&session) {
+            chat.store.forget(id);
+        }
+    }
+
+    /// The answer to a permission question (D292).
+    pub fn chat_answer(&self, session: SessionId, ask: String, allow: bool) {
+        self.answered(Call::ChatAnswer { session, ask, allow });
+    }
+
+    /// The text line, sent whole (D290).
+    pub fn submit(&self, session: SessionId, incarnation: Option<u32>, text: String) {
+        if let Some(incarnation) = incarnation {
+            self.answered(Call::Submit { session, incarnation, text });
+        }
+    }
+
+    /// A call whose refusal is told to the person.
+    fn answered(&self, call: Call) {
+        let Some(client) = self.client() else { return };
+        let to_worker = self.to_worker.clone();
+        client.request_with(call, move |result| {
+            let _ = to_worker.send(Msg::Answered(result));
+        });
     }
 
     /// Stops showing a session.
@@ -465,6 +556,25 @@ impl Worker {
             }
             Msg::Synced(attempt, result) if current(&self.model, attempt) => self.synced(attempt, result),
             Msg::Attached(attempt, session, result) if current(&self.model, attempt) => self.attached(session, result),
+            Msg::ChatSent(session, id, result) => {
+                {
+                    let mut model = self.model.lock();
+                    let Some(chat) = model.chats.get_mut(&session) else { return };
+                    match result {
+                        CallResult::Error(error) => {
+                            tracing::info!(session = session.0, "chat message refused: {error}");
+                            chat.store.refused(id);
+                        }
+                        _ => chat.store.delivered(id),
+                    }
+                }
+                self.inner.listener.chat_changed(self.host.clone(), session.0);
+            }
+            Msg::Answered(CallResult::Error(error)) => {
+                tracing::info!("refused: {error}");
+                self.inner.listener.notice(self.host.clone(), Notice::refused(&error, Notice::InputRejected));
+            }
+            Msg::Answered(_) => {}
             // News of a try that is over says nothing about the one now.
             Msg::Reached(..) | Msg::Client(..) | Msg::Synced(..) | Msg::Attached(..) | Msg::Stop => {}
         }
@@ -596,7 +706,11 @@ impl Worker {
             CallResult::State(state) => {
                 let sessions = &state.sessions;
                 tracing::info!(host = %self.fingerprint.short(), sessions = sessions.len(), "state received");
-                self.model.lock().showings.retain(|id, _| sessions.iter().any(|s| s.id == *id));
+                {
+                    let mut model = self.model.lock();
+                    model.showings.retain(|id, _| sessions.iter().any(|s| s.id == *id));
+                    model.chats.retain(|id, _| sessions.iter().any(|s| s.id == *id));
+                }
                 self.take_state(StateChange {
                     problems: None,
                     voice: Some(state.voice),
@@ -648,6 +762,23 @@ impl Worker {
         for session in sessions {
             attach(&self.model, &self.to_self, &client, attempt, session);
         }
+        // The chats too: each starts over from the daemon's copy.
+        let chats: Vec<SessionId> = {
+            let mut model = self.model.lock();
+            model
+                .chats
+                .iter_mut()
+                .filter(|(_, chat)| whole || chat.detached)
+                .map(|(id, chat)| {
+                    chat.detached = false;
+                    chat.store.reattached();
+                    *id
+                })
+                .collect()
+        };
+        for session in chats {
+            client.send(Call::ChatAttach { session });
+        }
     }
 
     /// The showings let go for the background (MB7): the daemon stops
@@ -669,6 +800,24 @@ impl Worker {
         if let Some(client) = client {
             for session in sessions {
                 client.send(Call::Detach { session });
+            }
+        }
+        let (client, chats) = {
+            let mut model = self.model.lock();
+            let chats: Vec<SessionId> = model
+                .chats
+                .iter_mut()
+                .filter(|(_, chat)| !chat.detached)
+                .map(|(id, chat)| {
+                    chat.detached = true;
+                    *id
+                })
+                .collect();
+            (model.serving(), chats)
+        };
+        if let Some(client) = client {
+            for session in chats {
+                client.send(Call::ChatDetach { session });
             }
         }
     }
@@ -708,6 +857,30 @@ impl Worker {
                 }
             }
             Update::StateChanged(change) => self.take_state(change),
+            Update::Chat { session, reset, first, items, live } => {
+                let applied = {
+                    let mut model = self.model.lock();
+                    let Some(chat) = model.chats.get_mut(&session) else { return };
+                    let applied = chat.store.apply(reset, first, items, live);
+                    if applied == molf_core::chat::Applied::Gap {
+                        chat.store.reattached();
+                    }
+                    applied
+                };
+                match applied {
+                    molf_core::chat::Applied::Taken { changed: true } => {
+                        self.inner.listener.chat_changed(self.host.clone(), session.0)
+                    }
+                    molf_core::chat::Applied::Taken { changed: false } => {}
+                    // Items this copy never had: the conversation again, whole.
+                    molf_core::chat::Applied::Gap => {
+                        if let Some(client) = self.model.lock().serving() {
+                            client.send(Call::ChatDetach { session });
+                            client.send(Call::ChatAttach { session });
+                        }
+                    }
+                }
+            }
             Update::InputRejected { session, error, .. } => {
                 tracing::warn!(session = session.0, "input rejected: {error}");
                 self.inner.listener.notice(self.host.clone(), Notice::refused(&error, Notice::InputRejected));
@@ -726,8 +899,6 @@ impl Worker {
             | Update::OpenWindow { .. }
             | Update::Clipboard { .. }
             | Update::DaemonSettings(_)
-            // The phone shows no chat yet (D291).
-            | Update::Chat { .. }
             // The daemon stopping on purpose is the window's switch (D105);
             // to the phone its close says it, and the link tries for the
             // next one.

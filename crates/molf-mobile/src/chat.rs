@@ -1,0 +1,263 @@
+//! A session's agent as a chat, as Kotlin and Swift see it (D291): attach
+//! and let go, the conversation as rows, a message sent whole (D290) and
+//! shown at once, the agent stopped, a permission answered (D292). The rows
+//! are made here, not in the interface: a tool's result drawn on its own
+//! tool's row, the messages still on their way after the conversation — the
+//! rules of the copy are `molf_core::chat`'s, the same as the window's.
+
+use std::collections::HashMap;
+
+use molf_core::chat::{ChatStore, Sending};
+use molf_proto::{ChatItem, ChatLine, InputEvent, KeyAction, KeyInput, LineMark, NoteKind, SessionId};
+
+use crate::api::Core;
+
+/// The chat as held now.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChatSnapshot {
+    /// The daemon has answered since the chat was attached: before, an
+    /// empty chat is loading, not empty.
+    pub loaded: bool,
+    pub rows: Vec<ChatRow>,
+    /// This phone's messages the conversation does not show yet, oldest
+    /// first: drawn after the rows.
+    pub pending: Vec<ChatPending>,
+    /// The question the agent waits on, if the chat can show one.
+    pub question: Option<ChatQuestion>,
+    /// The model of the last answer, as the agent names it.
+    pub model: Option<String>,
+    /// The permission mode, as Claude Code names it.
+    pub mode: Option<String>,
+}
+
+/// One row. Every text is data — the person's words, the agent's, a
+/// tool's — shown as it is. `number` is the item's place in the
+/// conversation: a stable key for a list.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum ChatRow {
+    User {
+        number: u64,
+        text: String,
+    },
+    /// Markdown.
+    Assistant {
+        number: u64,
+        text: String,
+    },
+    /// Shown folded.
+    Thinking {
+        number: u64,
+        text: String,
+    },
+    /// `output` once the tool answered; `failed` when it answered with an
+    /// error.
+    Tool {
+        number: u64,
+        id: String,
+        name: String,
+        summary: String,
+        detail: Vec<ChatDetailLine>,
+        output: Option<String>,
+        failed: bool,
+    },
+    Note {
+        number: u64,
+        kind: ChatNote,
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatNote {
+    /// A command's output (`/cost`, `!ls`): `text` is it.
+    Output,
+    /// The agent's request failed: `text` is the service's message.
+    Error,
+    /// The person stopped the turn; the interface finds the words.
+    Interrupted,
+    /// The conversation was compacted; the interface finds the words.
+    Compacted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatDetailLine {
+    pub mark: ChatMark,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatMark {
+    Context,
+    Added,
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatPending {
+    pub id: u64,
+    pub text: String,
+    pub state: ChatSendState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatSendState {
+    /// On its way to the daemon.
+    Sending,
+    /// In the agent's input, not yet in its conversation.
+    Delivered,
+    /// Refused; `chat_send` it again or `chat_forget` it.
+    Refused,
+}
+
+/// A permission question (D292). `answerable`: Allow and Deny answer it
+/// with `chat_answer`; otherwise it is answered in the terminal.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatQuestion {
+    pub id: String,
+    pub tool: String,
+    pub summary: String,
+    pub detail: Vec<ChatDetailLine>,
+    pub answerable: bool,
+}
+
+fn lines(lines: &[ChatLine]) -> Vec<ChatDetailLine> {
+    lines
+        .iter()
+        .map(|line| ChatDetailLine {
+            mark: match line.mark {
+                LineMark::Context => ChatMark::Context,
+                LineMark::Added => ChatMark::Added,
+                LineMark::Removed => ChatMark::Removed,
+            },
+            text: line.text.clone(),
+        })
+        .collect()
+}
+
+impl ChatSnapshot {
+    pub(crate) fn of(store: &ChatStore) -> Self {
+        let items = store.items();
+        let results: HashMap<&str, (&str, bool)> = items
+            .iter()
+            .filter_map(|item| match item {
+                ChatItem::Result { id, text, error } => Some((id.as_str(), (text.as_str(), *error))),
+                _ => None,
+            })
+            .collect();
+        let rows = items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| {
+                let number = store.first() + i as u64;
+                Some(match item {
+                    ChatItem::User { text } => ChatRow::User { number, text: text.clone() },
+                    ChatItem::Assistant { text } => ChatRow::Assistant { number, text: text.clone() },
+                    ChatItem::Thinking { text } => ChatRow::Thinking { number, text: text.clone() },
+                    ChatItem::Tool { id, name, summary, detail } => {
+                        let result = results.get(id.as_str());
+                        ChatRow::Tool {
+                            number,
+                            id: id.clone(),
+                            name: name.clone(),
+                            summary: summary.clone(),
+                            detail: lines(detail),
+                            output: result.map(|(text, _)| text.to_string()),
+                            failed: result.is_some_and(|(_, error)| *error),
+                        }
+                    }
+                    // On its tool's row.
+                    ChatItem::Result { .. } => return None,
+                    ChatItem::Note { note, text } => ChatRow::Note {
+                        number,
+                        kind: match note {
+                            NoteKind::Output => ChatNote::Output,
+                            NoteKind::Error => ChatNote::Error,
+                            NoteKind::Interrupted => ChatNote::Interrupted,
+                            NoteKind::Compacted => ChatNote::Compacted,
+                        },
+                        text: text.clone(),
+                    },
+                })
+            })
+            .collect();
+        let live = store.live();
+        Self {
+            loaded: store.received(),
+            rows,
+            pending: store
+                .pending()
+                .iter()
+                .map(|pending| ChatPending {
+                    id: pending.id,
+                    text: pending.text.clone(),
+                    state: match pending.state {
+                        Sending::Out => ChatSendState::Sending,
+                        Sending::Delivered => ChatSendState::Delivered,
+                        Sending::Refused => ChatSendState::Refused,
+                    },
+                })
+                .collect(),
+            question: live.ask.as_ref().map(|ask| ChatQuestion {
+                id: ask.id.clone(),
+                tool: ask.tool.clone(),
+                summary: ask.summary.clone(),
+                detail: lines(&ask.detail),
+                answerable: ask.answerable,
+            }),
+            model: live.model.clone(),
+            mode: live.mode.clone(),
+        }
+    }
+}
+
+#[uniffi::export]
+impl Core {
+    /// Starts showing a session's agent as a chat: the conversation and
+    /// every change after it come as `chat_changed`. Attached again by
+    /// itself after a new connection and a return from the background.
+    pub fn chat_attach(&self, host: String, session: u64) {
+        self.with_link(&host, |link| link.chat_attach(SessionId(session)));
+    }
+
+    pub fn chat_detach(&self, host: String, session: u64) {
+        self.with_link(&host, |link| link.chat_detach(SessionId(session)));
+    }
+
+    /// The chat as held now; `None` while it is not attached.
+    pub fn chat(&self, host: String, session: u64) -> Option<ChatSnapshot> {
+        self.with_link_value(&host, |link| link.chat(SessionId(session), ChatSnapshot::of))?
+    }
+
+    /// A message into the agent, whole (D290): pending in the chat at once,
+    /// gone from it when the conversation brings it back. Its id names it
+    /// in the snapshot; `None` when the chat is not attached.
+    pub fn chat_send(&self, host: String, session: u64, text: String) -> Option<u64> {
+        let incarnation = self.incarnation(&host, session);
+        self.with_link_value(&host, |link| link.chat_send(SessionId(session), incarnation, text))?
+    }
+
+    /// A refused message put away.
+    pub fn chat_forget(&self, host: String, session: u64, pending: u64) {
+        self.with_link(&host, |link| link.chat_forget(SessionId(session), pending));
+    }
+
+    /// Stops the agent's turn: Esc into it, as in its terminal.
+    pub fn chat_interrupt(&self, host: String, session: u64) {
+        let escape = KeyInput { key: "escape".into(), mods: 0, text: None, action: KeyAction::Press };
+        self.input(&host, session, InputEvent::Key(escape));
+    }
+
+    /// The answer to the question `question` (`ChatQuestion::id`), D292.
+    /// A question already gone is no question: nothing happens.
+    pub fn chat_answer(&self, host: String, session: u64, question: String, allow: bool) {
+        self.with_link(&host, |link| link.chat_answer(SessionId(session), question, allow));
+    }
+
+    /// The text line sent whole (D290): the daemon pastes it and presses
+    /// Enter itself, so the network cannot split the two. A refusal comes
+    /// as the notice `InputRejected`.
+    pub fn submit(&self, host: String, session: u64, text: String) {
+        let incarnation = self.incarnation(&host, session);
+        self.with_link(&host, |link| link.submit(SessionId(session), incarnation, text));
+    }
+}

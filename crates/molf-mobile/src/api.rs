@@ -41,6 +41,9 @@ pub trait Listener: Send + Sync {
     fn sessions_changed(&self, host: String);
     /// The screen of a showing changed: `screen()` has a new picture.
     fn screen_changed(&self, host: String, session: u64);
+    /// A chat changed (D291): `chat()` has new rows, a message moved on, a
+    /// question came or went.
+    fn chat_changed(&self, host: String, session: u64);
     /// The host's extra key rows arrived or changed (MB6).
     fn settings_changed(&self, host: String);
     /// Something did not happen (D91); the interface finds the words.
@@ -843,6 +846,7 @@ mod tests {
         fn hosts_changed(&self) {}
         fn sessions_changed(&self, _: String) {}
         fn screen_changed(&self, _: String, _: u64) {}
+        fn chat_changed(&self, _: String, _: u64) {}
         fn settings_changed(&self, _: String) {}
         fn notice(&self, _: String, _: Notice) {}
         fn attention(&self, _: String, _: u64, _: String, _: AgentDot) {}

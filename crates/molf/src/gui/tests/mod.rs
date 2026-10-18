@@ -10,6 +10,7 @@ mod chat;
 mod fake_daemon;
 mod gone;
 mod hosts;
+mod integrations;
 mod layout;
 mod link;
 mod list;

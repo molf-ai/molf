@@ -24,6 +24,17 @@ pub struct DaemonSettings {
     pub voice: Voice,
     pub net: Net,
     pub mobile: Mobile,
+    pub integrations: Integrations,
+}
+
+/// The services this host is connected to (D400). Their tokens are not
+/// here: `daemon.json` is shown to the settings window whole, and a token
+/// never leaves the daemon (D401).
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Integrations {
+    /// Agents started in this host's terminals get flof's MCP server, with
+    /// a tool per connected integration (D404). New runs only.
+    pub agents: bool,
 }
 
 /// The network listener for the phone (MB5, D126). Off by default: there
@@ -200,6 +211,14 @@ impl Document for DaemonSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D404: the agents get the integrations unless told otherwise.
+    #[test]
+    fn the_agents_get_the_integrations_by_default() {
+        let tree = crate::document::defaults::<DaemonSettings>(Platform::current());
+        let settings: DaemonSettings = serde_json::from_value(tree).unwrap();
+        assert!(settings.integrations.agents);
+    }
 
     /// MB6: the phone's rows before a daemon's are the file's defaults.
     #[test]

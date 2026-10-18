@@ -41,6 +41,23 @@ pub(crate) struct Shim<'a> {
     /// is typed in. Not on Windows yet: the Windows shim reads no such file.
     #[cfg_attr(windows, allow(dead_code))]
     pub(crate) account_file: Option<&'a str>,
+    /// flof's MCP server (D404), added while its file is there. Not on
+    /// Windows yet: the Windows shim reads no such file.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) mcp: Option<Mcp<'a>>,
+}
+
+/// What the shim adds for flof's MCP server, and when (`crate::mcp`).
+pub(crate) struct Mcp<'a> {
+    /// The server is added only while this file is readable.
+    pub(crate) file: &'a str,
+    /// Put in front of the person's arguments — whether the hooks are
+    /// attached or not: the server is no hook, and a person's `--settings`
+    /// is no reason to go without it.
+    pub(crate) words: &'a [String],
+    /// The person's flags that say "only my servers", matched as
+    /// `flag` and `flag=…`.
+    pub(crate) stand_aside: &'a [&'a str],
 }
 
 #[cfg(unix)]
@@ -59,6 +76,7 @@ pub(crate) fn script(shim: &Shim) -> String {
         format!("for arg do\n  case $arg in\n    --) break ;;\n    {patterns}) attach=0 ;;\n  esac\ndone\n")
     };
     let account = shim.account_file.map(|file| fill(ACCOUNT, &[("FILE", &sh(file))])).unwrap_or_default();
+    let mcp = shim.mcp.as_ref().map(mcp).unwrap_or_default();
     fill(
         TEMPLATE,
         &[
@@ -66,10 +84,37 @@ pub(crate) fn script(shim: &Shim) -> String {
             ("NEEDS_FILE", &needs_file),
             ("STAND_ASIDE", &stand_aside),
             ("ACCOUNT", &account),
+            ("MCP", &mcp),
             ("INJECT", &inject),
         ],
     )
 }
+
+/// The block that adds flof's MCP server (D404). `set --` puts its words in
+/// front of the person's, so both `exec` lines below carry them.
+#[cfg(unix)]
+fn mcp(mcp: &Mcp) -> String {
+    let words = mcp.words.iter().map(|word| sh(word)).collect::<Vec<_>>().join(" ");
+    let aside = if mcp.stand_aside.is_empty() {
+        String::new()
+    } else {
+        let patterns = mcp.stand_aside.iter().map(|flag| format!("{0}|{0}=*", sh(flag))).collect::<Vec<_>>().join("|");
+        format!("  for arg do\n    case $arg in\n      --) break ;;\n      {patterns}) mcp=0 ;;\n    esac\n  done\n")
+    };
+    fill(MCP, &[("FILE", &sh(mcp.file)), ("ASIDE", &aside), ("WORDS", &words)])
+}
+
+// Inside a molf terminal, while the daemon keeps the file: the integrations
+// of this host as one MCP server, the person's own servers left as they are.
+#[cfg(unix)]
+const MCP: &str = r#"if [ -n "${MOLF_SOCKET-}" ] && [ -n "${MOLF_SESSION-}" ] && [ -r @{FILE} ]; then
+  # flof's MCP server: the integrations connected in flof, as tools.
+  mcp=1
+@{ASIDE}  if [ "$mcp" = 1 ]; then
+    set -- @{WORDS} "$@"
+  fi
+fi
+"#;
 
 // The account, in order of who decided it (D295): `MOLF_CLAUDE_ACCOUNT`
 // already set — by the shim of the agent this run is started from, or typed
@@ -264,7 +309,7 @@ attach=1
 [ -n "${MOLF_SOCKET-}" ] && [ -n "${MOLF_SESSION-}" ] && [ -n "${MOLF_INCARNATION-}" ] || attach=0
 here="${MOLF_SOCKET-} ${MOLF_SESSION-} ${MOLF_INCARNATION-}"
 [ "${MOLF_AGENT_OF-}" != "$here" ] || attach=0
-@{NEEDS_FILE}@{STAND_ASIDE}@{ACCOUNT}
+@{NEEDS_FILE}@{STAND_ASIDE}@{ACCOUNT}@{MCP}
 if [ "$attach" = 1 ]; then
   stamp=${EPOCHSECONDS-}
   [ -n "$stamp" ] || stamp=$(date +%s 2>/dev/null)
@@ -288,6 +333,7 @@ mod tests {
             needs_file: Some(r"C:\Users\my name\molf\claude-hooks.json"),
             stand_aside: &["--settings"],
             account_file: None,
+            mcp: None,
         });
         assert_eq!(
             text,
@@ -306,6 +352,7 @@ mod tests {
             needs_file: Some("/run/my dir/it's.json"),
             stand_aside: &["--settings"],
             account_file: None,
+            mcp: None,
         });
         assert!(text.contains("exec \"$real\" --settings '/run/my dir/it'\\''s.json' \"$@\""), "{text}");
         assert!(text.contains("[ -r '/run/my dir/it'\\''s.json' ] || attach=0"), "{text}");

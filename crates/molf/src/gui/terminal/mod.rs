@@ -7,4 +7,6 @@ mod element;
 pub(crate) mod keys;
 mod view;
 
+#[cfg(test)]
+pub(in crate::gui) use view::MenuItem;
 pub use view::{TerminalEvent, TerminalView};

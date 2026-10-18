@@ -21,6 +21,7 @@ use crate::{
     error::CallError,
     git::{GitDiff, GitState},
     input::Input,
+    integrations::{IntegrationInfo, PasteKind, PasteSource, Secret},
     net::{DeviceInfo, ExtraKey, PairingClosedReason},
     path::WirePath,
     screen::ScreenDelta,
@@ -450,6 +451,35 @@ pub enum Call {
     Worktrees {
         folders: Vec<WirePath>,
     },
+    // ---- integrations (D400): what the host is connected to; the token is
+    // the host's, and nothing sends it back
+    /// Every integration the daemon knows, connected or not: the answer is
+    /// `Integrations`. What `DaemonState::integrations` says too.
+    ListIntegrations,
+    /// Connects `id` with `token`: the daemon asks the service whom the
+    /// token is for, keeps it, and answers `Integrations`. A token the
+    /// service refuses is not kept. Not from a phone (MB5).
+    ConnectIntegration {
+        id: String,
+        token: Secret,
+        /// Where the service is; `None` is its usual address.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_url: Option<String>,
+    },
+    /// Forgets `id`'s token: `Integrations`. Not from a phone (MB5).
+    DisconnectIntegration {
+        id: String,
+    },
+    /// `source` published on the paste service this host is connected to:
+    /// `Published`. `kind` unsaid is what `name`'s extension says, else
+    /// code.
+    PublishPaste {
+        source: PasteSource,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<PasteKind>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -652,6 +682,15 @@ pub enum CallResult {
     },
     /// A worktree call that did nothing, and why.
     WorktreeRefused(WorktreeFailure),
+    /// The answer to `ListIntegrations`, `ConnectIntegration` and
+    /// `DisconnectIntegration` (D400).
+    Integrations {
+        list: Vec<IntegrationInfo>,
+    },
+    /// What `PublishPaste` made: the page's address.
+    Published {
+        url: String,
+    },
     Error(CallError),
 }
 
@@ -802,6 +841,10 @@ pub struct DaemonState {
     /// phones included since D340.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<Accounts>,
+    /// The host's integrations (D400): to every subscriber, phones
+    /// included — what a client offers to publish to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integrations: Option<Vec<IntegrationInfo>>,
 }
 
 /// The parts of `DaemonState` that are different now, each whole; `None` is
@@ -821,6 +864,9 @@ pub struct StateChange {
     /// To every subscriber, as in `DaemonState`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<Accounts>,
+    /// To every subscriber, as in `DaemonState`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integrations: Option<Vec<IntegrationInfo>>,
 }
 
 impl StateChange {

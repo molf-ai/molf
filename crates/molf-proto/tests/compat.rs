@@ -161,6 +161,7 @@ fn the_daemon_state_and_its_changes_round_trip_and_a_problem_nobody_knows_is_an_
         name: "studio".into(),
         extra_keys: Some(vec![vec![ExtraKey { key: "ESC".into(), popup: None }]]),
         accounts: Some(accounts()),
+        integrations: None,
     };
     let message = ServerMessage::Reply(Reply { id: 3, result: CallResult::State(state.clone()) });
     for back in round_trip(&message) {

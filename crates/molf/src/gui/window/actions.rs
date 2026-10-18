@@ -3,8 +3,8 @@
 
 use gpui_kit::{Context, Window, prelude::*};
 use molf_keymap::actions::{
-    appearance, daemon as daemon_actions, keymap as keymap_actions, projects as projects_actions,
-    sessions as sessions_actions, settings as settings_actions, workspace as ws_actions,
+    appearance, daemon as daemon_actions, integrations as integration_actions, keymap as keymap_actions,
+    projects as projects_actions, sessions as sessions_actions, settings as settings_actions, workspace as ws_actions,
 };
 use molf_layout::{Place, Side};
 use molf_settings::gui::Mode;
@@ -278,6 +278,18 @@ impl WindowView {
         .on_action(cx.listener(|_, _: &daemon_actions::PairPhone, _, cx| crate::gui::pairing::pair_phone(cx)))
         .on_action(cx.listener(|_, _: &daemon_actions::PairedDevices, _, cx| {
             crate::gui::settings::open(Some(crate::gui::settings::Section::Devices), cx)
+        }))
+        // The clipboard through the host of the tab in front (D405).
+        .on_action(cx.listener(|this, _: &integration_actions::PublishClipboard, _, cx| {
+            let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
+            this.act(cx, move |shell, id, cx| {
+                let host = shell.host_for(id);
+                if text.trim().is_empty() {
+                    shell.notice(crate::t!("publish-clipboard-empty"), cx);
+                } else if shell.paste_ready(host) {
+                    shell.publish(host, molf_proto::PasteSource::Text { content: text }, None, None);
+                }
+            })
         }))
         .on_action(cx.listener(|this, _: &ws_actions::Quit, _, cx| this.act(cx, |shell, _, cx| shell.quit(cx))))
         .on_action(cx.listener(|this, _: &ws_actions::QuitAndStopSessions, _, cx| {

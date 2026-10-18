@@ -464,6 +464,9 @@ impl Shell {
                 if let Some(accounts) = change.accounts {
                     link.accounts = Some(accounts);
                 }
+                if let Some(integrations) = change.integrations {
+                    link.integrations = integrations;
+                }
                 cx.notify();
             }
             // A phone came in through the pairing dialog or `molf --pair`

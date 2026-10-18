@@ -13,8 +13,16 @@ use crate::gui::{
 /// by itself.
 pub(in crate::gui) enum Notice {
     Problem(String),
-    Titled { title: String, text: String },
+    Titled {
+        title: String,
+        text: String,
+    },
     Info(String),
+    /// News with an address to open: what was published (D405).
+    Link {
+        text: String,
+        url: String,
+    },
 }
 
 impl Shell {
@@ -50,6 +58,15 @@ impl Shell {
         self.notice(crate::errors::describe_on(error, named.as_deref()), cx);
     }
 
+    /// News with the address it is about and a button that opens it, gone
+    /// by itself: the address is on the clipboard already (D405).
+    pub fn notice_link(&mut self, text: String, url: String, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        self.said.push(format!("{text} {url}"));
+        self.notices.push(Notice::Link { text, url });
+        cx.defer(show_notices);
+    }
+
     /// News that needs no answer, said in the active window and gone by
     /// itself.
     pub fn inform(&mut self, text: String, cx: &mut Context<Self>) {
@@ -72,11 +89,15 @@ pub(in crate::gui) fn show_notices(cx: &mut App) {
             notification::{Notification, NotificationType},
         };
         for notice in &notices {
+            if let Notice::Link { text, url } = notice {
+                window.push_notification(link(text, url), cx);
+                continue;
+            }
             // A problem stays until it is read and dismissed.
             let (kind, stays, title, text) = match notice {
                 Notice::Problem(text) => (NotificationType::Error, true, None, text),
                 Notice::Titled { title, text } => (NotificationType::Error, true, Some(title), text),
-                Notice::Info(text) => (NotificationType::Info, false, None, text),
+                Notice::Info(text) | Notice::Link { text, .. } => (NotificationType::Info, false, None, text),
             };
             // The toast draws its own title and message as bare text, which
             // no screen reader sees — nor a live test (TS7): the words go in
@@ -103,6 +124,43 @@ pub(in crate::gui) fn show_notices(cx: &mut App) {
             shell.notices.extend(later);
         });
     }
+}
+
+/// What was published: the words, the address under them, and Open. Gone
+/// by itself like other news — the address is on the clipboard.
+fn link(text: &str, url: &str) -> gpui_kit::component::notification::Notification {
+    use gpui_kit::component::{
+        button::{Button, ButtonVariants as _},
+        notification::{Notification, NotificationType},
+    };
+    let (text, url) = (SharedString::from(text.to_string()), SharedString::from(url.to_string()));
+    let shown = url.clone();
+    Notification::new()
+        .with_type(NotificationType::Success)
+        .content(move |_, _, _| {
+            div()
+                .flex()
+                .flex_col()
+                .child(words("notice-text", text.clone()))
+                .child(words("notice-link", shown.clone()).text_xs().debug_selector(|| "notice-link".into()))
+                .into_any_element()
+        })
+        .action(move |_, _, _| {
+            let url = url.clone();
+            Button::new("paste-open")
+                .debug_selector(|| "paste-open".into())
+                .label(crate::t!("publish-open"))
+                .primary()
+                .on_click(move |_, _, cx| {
+                    // Only a page: the service's answer was checked for it,
+                    // and is checked again where it is opened.
+                    if url.starts_with("https://") || url.starts_with("http://") {
+                        cx.open_url(&url);
+                    }
+                })
+        })
+        // `action` keeps a toast up; this one is news.
+        .autohide(true)
 }
 
 /// A line of a notice, named for whoever reads the window from outside. A

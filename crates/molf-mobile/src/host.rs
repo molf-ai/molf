@@ -725,6 +725,7 @@ impl Worker {
                     name: Some(state.name.clone()),
                     extra_keys: state.extra_keys.clone(),
                     accounts: None,
+                    integrations: None,
                 });
                 // Whole, unlike a change: a daemon from before D340 tells
                 // phones none, and what an earlier connection held goes.

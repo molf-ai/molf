@@ -191,6 +191,7 @@ cmd-keymap-open-file = Open keymap.json
 cmd-daemon-open-file = Open daemon.json
 cmd-daemon-pair-phone = Pair a phone
 cmd-daemon-paired-devices = Paired devices
+cmd-integrations-publish-clipboard = Publish clipboard to paste.dev.su
 
 ## Pairing a phone (MB4)
 
@@ -1088,3 +1089,58 @@ chat-working = Claude is working…
 chat-waiting = Claude is waiting for your answer
 chat-stop = Stop
 chat-jump-to-latest = Jump to latest
+
+## Integrations: Settings → Integrations, and publishing (D400, D405)
+
+settings-integrations = Integrations
+settings-integrations-about = Services this host is connected to, for you and for the agents in its terminals.
+settings-integrations-services = Services
+settings-integration-pastedev-about = Publish text, diffs and agent answers as a page with a link.
+settings-integration-connect = Connect
+settings-integration-disconnect = Disconnect
+settings-integration-connected = Connected
+settings-integration-connected-as = Connected as { $account }
+settings-integration-connected-unverified = Connected; the service could not confirm the token yet
+settings-integration-not-connected = Not connected
+settings-integrations-agents = Give agents these services
+settings-integrations-agents-about = Claude Code and Codex started on { $host } get a tool for each connected service, and ask you before they use it. Your own MCP servers stay as they are. New agent runs only.
+settings-integrations-note = Tokens are kept by the daemon on { $host } and never come back to this window. Pages on paste.dev.su are public: publish nothing secret.
+settings-integration-connect-title = Connect paste.dev.su on { $host }
+settings-integration-token = Token
+settings-integration-token-placeholder = pds_live_…
+settings-integration-token-about = Make one on paste.dev.su under API keys. It is checked with the service and kept on { $host } only.
+settings-integration-token-missing = Paste the token first.
+settings-integration-base = Address
+settings-integration-base-about = Where the service is: empty is paste.dev.su. Change it only for a server of your own.
+settings-integration-checking = Checking the token with paste.dev.su…
+settings-integration-disconnect-title = Disconnect paste.dev.su on { $host }?
+settings-integration-disconnect-body = Its token is forgotten on { $host }. Pages already published stay where they are, and agents lose the tool from their next start.
+
+terminal-menu-copy = Copy
+terminal-menu-paste = Paste
+terminal-menu-publish = Publish to paste.dev.su
+chat-menu = More
+chat-menu-copy = Copy
+chat-menu-publish = Publish to paste.dev.su
+changes-share = Share diff
+changes-share-file = This file
+changes-share-all = All changes
+palette-no-paste = paste.dev.su is not connected on this host.
+publish-done = Published. The link is on the clipboard.
+publish-open = Open
+publish-clipboard-empty = The clipboard has no text to publish.
+
+integration-unknown = This host does not know that integration: its daemon is of another build.
+integration-not-connected = paste.dev.su is not connected here. Connect it in Settings, Integrations.
+integration-not-connected-on = paste.dev.su is not connected on { $host }. Connect it in Settings, Integrations.
+integration-bad-token = That is not a token: it is empty, or has spaces or line breaks in it.
+integration-bad-base-url = The address must start with https:// — plain http:// only to the host itself.
+integration-empty = There is nothing to publish.
+integration-too-large = That is more than paste.dev.su takes: { $limit } bytes at most. Nothing was sent.
+integration-unauthorized = paste.dev.su did not accept the token. Connect again with a new one.
+integration-forbidden = paste.dev.su refused: the account is not approved yet, or the token may not publish.
+integration-rate-limited = paste.dev.su says too many requests. Try again in a minute.
+integration-refused = paste.dev.su refused ({ $status }): { $detail }
+integration-refused-bare = paste.dev.su refused with status { $status }.
+integration-unreachable = paste.dev.su could not be reached: { $detail }
+integration-unreadable = The answer could not be read: { $detail }

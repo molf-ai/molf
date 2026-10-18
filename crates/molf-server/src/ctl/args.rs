@@ -26,6 +26,9 @@ const VALUED: &[&str] = &[
     "--repo",
     "--branch",
     "--base",
+    "--token-file",
+    "--base-url",
+    "--kind",
 ];
 const SWITCHES: &[&str] = &["--json", "--no-enter", "--type", "--help"];
 
@@ -60,13 +63,57 @@ pub struct Ctl {
 pub enum Command {
     Help,
     Sessions,
-    Screen { id: String, lines: Option<u16> },
-    Send { id: String, text: Option<Text>, enter: bool, typed: bool, delay: Duration },
+    Screen {
+        id: String,
+        lines: Option<u16>,
+    },
+    Send {
+        id: String,
+        text: Option<Text>,
+        enter: bool,
+        typed: bool,
+        delay: Duration,
+    },
     New(NewSession),
-    Wait { id: String, until: Until, timeout: Option<Duration>, quiet: Duration },
-    LastMessage { id: String, transcript: Option<PathBuf>, wait: Duration },
-    Kill { id: String },
-    WorktreeNew { repo: PathBuf, branch: String, base: Option<String>, session: NewSession },
+    Wait {
+        id: String,
+        until: Until,
+        timeout: Option<Duration>,
+        quiet: Duration,
+    },
+    LastMessage {
+        id: String,
+        transcript: Option<PathBuf>,
+        wait: Duration,
+    },
+    Kill {
+        id: String,
+    },
+    WorktreeNew {
+        repo: PathBuf,
+        branch: String,
+        base: Option<String>,
+        session: NewSession,
+    },
+    /// The host's integrations (D400).
+    Integrations,
+    /// The token read from `token_file` — `-` is standard input — so it is
+    /// never a word of the command line, which `ps` and a history show.
+    IntegrationConnect {
+        id: String,
+        token_file: String,
+        base_url: Option<String>,
+    },
+    IntegrationDisconnect {
+        id: String,
+    },
+    /// `file` — `-` is standard input — published on the host's paste
+    /// service.
+    IntegrationPublish {
+        file: String,
+        name: Option<String>,
+        kind: Option<molf_proto::PasteKind>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +152,8 @@ pub enum Usage {
     BadNumber { option: String, value: String },
     BadUntil(String),
     Extra(String),
+    MissingIntegration,
+    BadKind(String),
 }
 
 #[derive(Default)]
@@ -258,6 +307,39 @@ pub fn parse(args: Vec<String>) -> Result<Ctl, Usage> {
             Some(other) => return Err(Usage::UnknownCommand(format!("worktree {other}"))),
             None => return Err(Usage::UnknownCommand("worktree".into())),
         },
+        Some("integrations") => match words.next() {
+            None | Some("list") => {
+                parsed.only(&[])?;
+                Command::Integrations
+            }
+            Some("connect") => {
+                parsed.only(&["--token-file", "--base-url"])?;
+                Command::IntegrationConnect {
+                    id: words.next().map(str::to_string).ok_or(Usage::MissingIntegration)?,
+                    token_file: parsed.required("--token-file")?,
+                    base_url: parsed.value("--base-url").map(str::to_string),
+                }
+            }
+            Some("disconnect") => {
+                parsed.only(&[])?;
+                Command::IntegrationDisconnect {
+                    id: words.next().map(str::to_string).ok_or(Usage::MissingIntegration)?,
+                }
+            }
+            Some("publish") => {
+                parsed.only(&["--name", "--kind"])?;
+                let kind = parsed
+                    .value("--kind")
+                    .map(|kind| molf_proto::PasteKind::from_name(kind).ok_or_else(|| Usage::BadKind(kind.into())))
+                    .transpose()?;
+                Command::IntegrationPublish {
+                    file: words.next().unwrap_or("-").to_string(),
+                    name: parsed.value("--name").map(str::to_string),
+                    kind,
+                }
+            }
+            Some(other) => return Err(Usage::UnknownCommand(format!("integrations {other}"))),
+        },
         Some(other) => return Err(Usage::UnknownCommand(other.to_string())),
     };
     if let Some(extra) = words.next() {
@@ -376,6 +458,40 @@ mod tests {
         let ctl = parse_line("--runtime-dir /r sessions --state-dir=/s").unwrap();
         assert_eq!(ctl.dirs, ["--runtime-dir", "/r", "--state-dir", "/s"]);
         assert_eq!(ctl.command, Command::Sessions);
+    }
+
+    #[test]
+    fn integrations_take_the_token_from_a_file_never_from_a_word() {
+        assert_eq!(command("integrations"), Command::Integrations);
+        assert_eq!(command("integrations list --json"), Command::Integrations);
+        assert_eq!(
+            command("integrations connect pastedev --token-file - --base-url http://127.0.0.1:9"),
+            Command::IntegrationConnect {
+                id: "pastedev".into(),
+                token_file: "-".into(),
+                base_url: Some("http://127.0.0.1:9".into())
+            }
+        );
+        assert_eq!(
+            command("integrations disconnect pastedev"),
+            Command::IntegrationDisconnect { id: "pastedev".into() }
+        );
+        assert_eq!(
+            command("integrations publish report.md --name r"),
+            Command::IntegrationPublish { file: "report.md".into(), name: Some("r".into()), kind: None }
+        );
+        assert_eq!(
+            command("integrations publish --kind html"),
+            Command::IntegrationPublish { file: "-".into(), name: None, kind: Some(molf_proto::PasteKind::Html) }
+        );
+        assert_eq!(parse_line("integrations connect pastedev"), Err(Usage::Missing("--token-file")));
+        assert_eq!(parse_line("integrations connect --token-file -"), Err(Usage::MissingIntegration));
+        assert_eq!(
+            parse_line("integrations connect pastedev --token pds_x"),
+            Err(Usage::UnknownOption("--token".into()))
+        );
+        assert_eq!(parse_line("integrations publish --kind text"), Err(Usage::BadKind("text".into())));
+        assert_eq!(parse_line("integrations forget"), Err(Usage::UnknownCommand("integrations forget".into())));
     }
 
     #[test]

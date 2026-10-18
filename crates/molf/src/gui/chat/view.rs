@@ -23,7 +23,8 @@ use gpui_kit::{
 };
 use molf_core::chat::{Applied, ChatStore, Sending};
 use molf_proto::{
-    AgentState, Call, CallResult, ChatAsk, ChatItem, ChatLine, ChatLive, InputEvent, LineMark, NoteKind, SessionId,
+    AgentState, Call, CallResult, ChatAsk, ChatItem, ChatLine, ChatLive, InputEvent, LineMark, NoteKind, PasteKind,
+    SessionId,
 };
 
 use super::compose::{Compose, ComposeEvent};
@@ -392,6 +393,9 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
                 .w_full()
                 .flex()
                 .justify_end()
+                .items_start()
+                .gap(rems_from_px(4.))
+                .child(message_menu(view, number, text.clone(), None, cx))
                 .child(
                     div()
                         .debug_selector(move || format!("chat-user-{number}"))
@@ -408,9 +412,18 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
         Row::Assistant { number, text } => {
             let number = *number;
             div()
-                .debug_selector(move || format!("chat-assistant-{number}"))
                 .w_full()
-                .child(TextView::markdown(("chat-text", number as usize), text.clone()).selectable(true))
+                .flex()
+                .items_start()
+                .gap(rems_from_px(4.))
+                .child(
+                    div()
+                        .debug_selector(move || format!("chat-assistant-{number}"))
+                        .flex_1()
+                        .min_w_0()
+                        .child(TextView::markdown(("chat-text", number as usize), text.clone()).selectable(true)),
+                )
+                .child(message_menu(view, number, text.clone(), Some(PasteKind::Markdown), cx))
                 .into_any_element()
         }
         Row::Thinking { number, text, open } => {
@@ -464,6 +477,47 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
         Row::Pending { id, text, state, why } => pending_row(*id, text, *state, why, view, theme),
         Row::Ask(ask) => ask_card(ask, view, theme, cx),
     }
+}
+
+/// The "…" beside a message (D405): its text copied, or published through
+/// the session's host — offered only while that host has a paste service
+/// connected. An answer goes as Markdown, which it is.
+fn message_menu(
+    view: &WeakEntity<ChatView>,
+    number: u64,
+    text: SharedString,
+    kind: Option<PasteKind>,
+    cx: &App,
+) -> AnyElement {
+    use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+    let host = view.upgrade().map(|view| view.read(cx).host);
+    let ready = host.is_some_and(|host| shell::shell(cx).read(cx).paste_ready(host));
+    Button::new(gpui_kit::ElementId::NamedInteger("chat-menu".into(), number))
+        .debug_selector(move || format!("chat-menu-{number}"))
+        .icon(IconName::Ellipsis)
+        .ghost()
+        .xsmall()
+        .tooltip(t!("chat-menu"))
+        .accessibility_label(t!("chat-menu"))
+        .dropdown_menu(move |menu, _, _| {
+            let copied = text.clone();
+            let menu = menu.item(PopupMenuItem::new(t!("chat-menu-copy")).on_click(move |_, _, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copied.to_string()))
+            }));
+            match host.filter(|_| ready) {
+                Some(host) => {
+                    let text = text.clone();
+                    menu.item(PopupMenuItem::new(t!("chat-menu-publish")).on_click(move |_, _, cx| {
+                        let content = text.to_string();
+                        shell::later(cx, move |shell, _| {
+                            shell.publish(host, molf_proto::PasteSource::Text { content }, None, kind)
+                        });
+                    }))
+                }
+                None => menu,
+            }
+        })
+        .into_any_element()
 }
 
 /// What a tool row is drawn from.

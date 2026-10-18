@@ -30,8 +30,8 @@ pub(super) fn gate(peer: Option<Peer>, message: &ClientMessage) -> Gate {
 }
 
 /// The phone's list (spec/mobile.md MB5, the remote client's allow-list):
-/// sessions and what is done in them, its theme, dictation, and the
-/// host's Claude Code account (D340). Not the GUI seat, not the daemon's
+/// sessions and what is done in them, its theme, dictation, the host's
+/// Claude Code account (D340), and publishing through its integrations. Not the GUI seat, not the daemon's
 /// end, not pairing and devices — those are the desk's.
 fn allowed_to_phones(call: &Call) -> bool {
     matches!(
@@ -59,6 +59,12 @@ fn allowed_to_phones(call: &Call) -> bool {
             // moves the host's sessions to another account (D340).
             | Call::SetAccount { .. }
             | Call::RefreshUsage
+            // What the host is connected to, and publishing through it
+            // (D400): a phone that may type into every shell here adds
+            // nothing by publishing. Connecting is a setting of the host,
+            // and a token is typed at the desk.
+            | Call::ListIntegrations
+            | Call::PublishPaste { .. }
             // A known phone that forgot this host pairs again (D130);
             // with no window open the daemon refuses it like any code.
             | Call::Pair { .. }

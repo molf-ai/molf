@@ -264,6 +264,48 @@ impl Repo {
         Ok(GitDiff { path: path.to_string(), text, truncated: truncated || ran.cut, binary })
     }
 
+    /// Every change against HEAD as one patch — what the Changes panel's
+    /// "Share diff" publishes (D405): the tracked files' diff, then each
+    /// untracked file against nothing. At most `max` bytes; `true` with the
+    /// text when there was more.
+    pub fn diff_all(&self, max: usize) -> Result<(String, bool), GitFailure> {
+        let porcelain = self.porcelain(true)?;
+        let base = self.base(porcelain.oid.as_deref())?;
+        let flags =
+            ["--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/"];
+        let mut args = vec!["diff"];
+        args.extend(flags);
+        args.extend([base.as_str(), "--"]);
+        let ran = self.ok(self.git(&args).cap(max + 1))?;
+        let mut patch = ran.stdout;
+        let mut cut_short = ran.cut;
+        let untracked = porcelain.files.iter().filter(|file| file.unstaged == Some(molf_proto::GitChange::Untracked));
+        for file in untracked {
+            if patch.len() > max || cut_short {
+                cut_short = true;
+                break;
+            }
+            let mut args = vec!["diff", "--no-index"];
+            args.extend(flags);
+            args.extend(["--", "/dev/null", file.path.as_str()]);
+            match self.git(&args).cap(max + 1 - patch.len()).run() {
+                // `--no-index` exits 1 when the two differ, which they do.
+                Ok(ran) if ran.code == Some(0) || ran.code == Some(1) => {
+                    patch.extend_from_slice(&ran.stdout);
+                    cut_short |= ran.cut;
+                }
+                Ok(ran) => return Err(failed("git", &ran)),
+                Err(RunError::TimedOut) => return Err(ran_out(QUICK)),
+                Err(RunError::Missing) => return Err(GitFailure::NoGit),
+                Err(RunError::Io(error)) => {
+                    return Err(GitFailure::Command { program: "git".into(), code: None, message: error.to_string() });
+                }
+            }
+        }
+        let (text, truncated) = cut(&patch, max);
+        Ok((text, truncated || cut_short))
+    }
+
     fn untracked(&self, path: &str) -> Result<bool, GitFailure> {
         let ran = self.ok(self.git(&["ls-files", "--others", "--exclude-standard", "-z", "--", path]))?;
         Ok(!ran.stdout.is_empty())

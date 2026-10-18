@@ -60,6 +60,7 @@ impl Hub {
             name: self.name(),
             extra_keys: Some(extra_keys(&config)),
             accounts: Some(self.accounts.shown.lock().unwrap().clone()),
+            integrations: Some(self.integrations.list()),
         };
         registry.subscribe(client, reply_id, state);
         drop(registry);

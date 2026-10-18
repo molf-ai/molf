@@ -70,6 +70,14 @@ impl Agent {
         }
     }
 
+    /// What the shim adds for flof's MCP server (D404).
+    pub(crate) fn mcp(self, runtime_dir: &Path) -> std::io::Result<crate::mcp::Words> {
+        match self {
+            Agent::Claude => crate::mcp::claude_words(runtime_dir),
+            Agent::Codex => crate::mcp::codex_words(runtime_dir),
+        }
+    }
+
     /// One event of the CLI's, as its hook reported it, into signals. An event
     /// that says nothing trustworthy about the agent's state is an empty list —
     /// never a guess (DM15, P35).

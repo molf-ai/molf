@@ -28,6 +28,7 @@ mod calls;
 mod gate;
 mod git;
 mod input;
+mod integrations;
 mod screen;
 mod socket;
 mod submit;

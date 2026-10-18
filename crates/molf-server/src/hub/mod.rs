@@ -21,6 +21,8 @@
 //!   (`net`);
 //! - `accounts` — the Claude Code accounts and the sessions that follow a
 //!   change of account (`accounts`);
+//! - `integrations` — the services this host is connected to, and the
+//!   agents' MCP file that follows them (`integrations`, D400);
 //! - `kept` — the sessions written down for the next daemon, and brought
 //!   back by it (`keeper`);
 //! - this file — the struct, the screens' and the history's wake-ups
@@ -37,6 +39,7 @@ mod agents;
 pub(crate) mod chat;
 mod clients;
 mod events;
+mod integrations;
 mod kept;
 mod net;
 mod ports;
@@ -134,6 +137,10 @@ pub struct Hub {
     /// between them (D295).
     accounts: crate::accounts::Accounts,
 
+    // integrations
+    /// What this host is connected to, and the tokens (D400, D401).
+    integrations: crate::integrations::Integrations,
+
     // kept
     /// Writes `sessions.json` for the next daemon (D296); `None` until the
     /// daemon starts keeping, and when the file could not be cleared.
@@ -163,6 +170,7 @@ impl Hub {
             Self {
                 net,
                 accounts: crate::accounts::Accounts::new(&dirs),
+                integrations: crate::integrations::Integrations::new(&dirs),
                 keeper: Mutex::new(None),
                 run: new_run_id(),
                 started: Instant::now(),

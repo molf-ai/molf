@@ -115,7 +115,7 @@ impl SettingsView {
     }
 
     /// A page of the daemon's without the daemon's word yet.
-    fn waiting(&self, colors: Colors, cx: &App) -> AnyElement {
+    pub(super) fn waiting(&self, colors: Colors, cx: &App) -> AnyElement {
         let (shell, host) = (shell::shell(cx).read(cx), self.about(cx));
         let text = match (shell.connected_to(host), shell.daemon_named(host)) {
             (true, None) => t!("settings-daemon-asking"),

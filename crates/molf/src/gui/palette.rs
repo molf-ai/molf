@@ -153,6 +153,12 @@ pub fn open(window_id: molf_layout::WindowId, fallback: FocusHandle, window: &mu
     });
 }
 
+/// A command of an integration the host has not connected: not offered at
+/// all (D405), where a missing terminal only dims its commands.
+fn hidden(row: &Row, paste: bool) -> bool {
+    row.requires.contains(&Need::Paste) && !paste
+}
+
 impl Palette {
     /// Why a command cannot run from here, or `None` when it can. What it
     /// needs may come and go while the palette is open — the daemon, the
@@ -166,6 +172,10 @@ impl Palette {
                 // The host a new terminal of this window would go to.
                 Need::Daemon if !shell.connected_to(shell.host_for(self.window)) => {
                     return Some(shell.disconnected(shell.host_for(self.window)));
+                }
+                // Not listed at all (`hidden`); said should it be run.
+                Need::Paste if !shell.paste_ready(shell.host_for(self.window)) => {
+                    return Some(t!("palette-no-paste"));
                 }
                 Need::Voice => {
                     if let Some(why) = shell.voice_unavailable() {
@@ -207,10 +217,15 @@ impl Render for Palette {
         let query = self.search.read(cx).query(cx);
         let needle = Needle::new(&query);
         let exact = query.trim();
+        let paste = {
+            let shell = shell::shell(cx).read(cx);
+            shell.paste_ready(shell.host_for(self.window))
+        };
         let mut matches: Vec<(usize, usize)> = self
             .rows
             .iter()
             .enumerate()
+            .filter(|(_, row)| !hidden(row, paste))
             .filter_map(|(index, row)| {
                 let score = fuzzy_score(&needle, &row.haystack)?;
                 Some((index, if exact.eq_ignore_ascii_case(row.invocation.0) { 0 } else { score + 1 }))
@@ -230,8 +245,10 @@ impl Render for Palette {
                 let shortcut = row.shortcut.clone();
                 let disabled = reason.is_some();
                 let detail = SharedString::from(reason.unwrap_or_else(|| row.invocation.0.to_string()));
+                let id = row.invocation.0;
                 CommandItem::new().label(label.clone()).disabled(disabled).child(move |_, cx| {
                     v_flex()
+                        .debug_selector(move || format!("palette-row-{id}"))
                         .w_full()
                         .gap(rems_from_px(3.))
                         .child(

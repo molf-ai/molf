@@ -1,6 +1,6 @@
 //! A request and its answer. `call` only says which kind a call is; the
 //! calls about one showing are in `screen`, speech in `voice`, worktrees in
-//! `worktrees`, and the rest —
+//! `worktrees`, integrations in `integrations`, and the rest —
 //! the list, the daemon, its settings, the phones — are short enough to stay
 //! here.
 
@@ -168,6 +168,12 @@ impl Connection {
             | Call::WorktreeState { .. }
             | Call::RemoveWorktree(_)
             | Call::Worktrees { .. }) => return self.worktree(id, worktree),
+
+            // Integrations (D400): `integrations`.
+            call @ (Call::ListIntegrations
+            | Call::ConnectIntegration { .. }
+            | Call::DisconnectIntegration { .. }
+            | Call::PublishPaste { .. }) => return self.integration(id, call),
         })
     }
 

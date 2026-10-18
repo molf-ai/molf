@@ -5,6 +5,7 @@
 
 #[cfg(unix)]
 pub mod claude;
+pub mod paste;
 
 use std::{
     path::{Path, PathBuf},

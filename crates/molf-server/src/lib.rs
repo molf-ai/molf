@@ -24,6 +24,7 @@ mod cwd;
 mod entry;
 mod git;
 mod hub;
+mod integrations;
 mod keep;
 mod launch;
 mod lifecycle;
@@ -227,6 +228,8 @@ impl Daemon {
             agents,
             timing,
         });
+        // Also where the agents' MCP file is first put right (D404): after
+        // the shims, whose link it names.
         config.attach(&hub);
         let hooks = adapters::listen(&hub);
         hub.net().start();

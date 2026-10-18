@@ -561,7 +561,8 @@ impl ChangesPanel {
 
     fn repository(&mut self, key: Key, status: &GitStatus, facts: &Facts, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let header = self.header(status, &theme);
+        let share = self.share_button(key, cx);
+        let header = self.header(status, share, &theme);
         let files = self.files(key, status, &theme, cx);
         let diff = self.open.as_ref().map(|_| self.diff_view(facts, &theme, cx));
         let commit = self.commit_box(status, facts, cx);
@@ -585,8 +586,39 @@ impl ChangesPanel {
             .into_any_element()
     }
 
+    /// "Share diff" (D405): the open file's diff, or every change, published
+    /// through the session's host — which reads the repository itself. Only
+    /// while that host has a paste service connected.
+    fn share_button(&self, key: Key, cx: &App) -> Option<AnyElement> {
+        use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+        if !shell::shell(cx).read(cx).paste_ready(key.host) {
+            return None;
+        }
+        let open = self.open.as_ref().map(|open| open.file.path.clone());
+        let share = move |path: Option<String>, cx: &mut App| {
+            let source = molf_proto::PasteSource::Diff { session: wire(key), path };
+            shell::later(cx, move |shell, _| shell.publish(key.host, source, None, None));
+        };
+        let button = Button::new("changes-share")
+            .debug_selector(|| "changes-share".into())
+            .label(t!("changes-share"))
+            .ghost()
+            .xsmall()
+            .dropdown_menu(move |menu, _, _| {
+                let menu = match open.clone() {
+                    Some(path) => menu.item(
+                        PopupMenuItem::new(t!("changes-share-file"))
+                            .on_click(move |_, _, cx| share(Some(path.clone()), cx)),
+                    ),
+                    None => menu,
+                };
+                menu.item(PopupMenuItem::new(t!("changes-share-all")).on_click(move |_, _, cx| share(None, cx)))
+            });
+        Some(button.into_any_element())
+    }
+
     /// The branch, how far it is from its upstream, and the lines all told.
-    fn header(&self, status: &GitStatus, theme: &Theme) -> impl IntoElement + use<> {
+    fn header(&self, status: &GitStatus, share: Option<AnyElement>, theme: &Theme) -> impl IntoElement + use<> {
         let branch: SharedString = match &status.branch {
             Some(branch) => branch.clone().into(),
             None => t!("changes-detached").into(),
@@ -607,7 +639,8 @@ impl ChangesPanel {
                     .child(Icon::new(Glyph::Branch).size_3p5().text_color(theme.muted_foreground))
                     .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(branch))
                     .child(div().flex_1())
-                    .child(line_counts(added, removed, theme)),
+                    .child(line_counts(added, removed, theme))
+                    .children(share),
             )
             .child(
                 h_flex()

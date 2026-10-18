@@ -353,6 +353,15 @@ VNC и mosh). `Ack` подтверждает и все экраны до сво�
 | `SubscribeDaemonSettings` / `EditDaemonSettings { edits }` | значения `daemon.json` сейчас и каждое изменение после — окну настроек; правки, которые пишет демон, единственный писатель своего файла (удаление ключа — умолчание) — **новые**, [settings.md](settings.md) C14, D155 |
 | `Agents { rescan }` / `NetStatus` | найденные агенты (путь на `PATH` демона мимо шимов, версия, что с адаптером) и что слушает сеть (записи `net.listen` и их адреса, число телефонов, интерфейсы хоста) — **новые**, для окна настроек |
 | `Conversations { folders, limit }` | прошлые разговоры Claude Code в этих папках и внутри них, новые первыми, не больше `limit` на папку: id, папка, название, время, каталог конфигурации, если не `~/.claude` — **новый**, [sessions.md](sessions.md) S13, D290; телефону не открыт |
+| `WorktreeBases { folder }` | что новому worktree репозитория `folder` предложить: основная копия, ветка по умолчанию, до двенадцати веток, файл setup (`.flof/setup.sh` или `orca.yaml`), неотслеживаемые `.env*` — **новый**, [sessions.md](sessions.md) S18, D315; телефону не открыт |
+| `CreateWorktree { repo, branch, base?, path?, fetch, copy_env, setup }` | `git worktree add` на хосте (ветка из `base`, `--no-track`; существующая — выгружается), папка по умолчанию — `<основная копия>-<ветка>`; `fetch` — сначала `git fetch` удалённой ветки базы (до 30 с); копии `.env*`; скрипт setup в git-каталоге worktree (D316). Ответ `WorktreeCreated { path, branch, repo, new_branch, copied, setup? }` — **новый**, S18, D315; им же пользуется `ctl worktree new` |
+| `WorktreeState { path }` / `RemoveWorktree { path, discard }` | что удаление потеряет — незакоммиченное, незапушенное (`None` без remote), смёржена ли ветка, сессии демона в папке, основная ли копия; удаление — сессии остановлены, `git worktree remove` (`--force` только с `discard`), ветка — только смёрженная. Ответ удаления несёт ветку и коммит для undo — **новые**, S19, D317 |
+
+Вызовы worktree работают на своём потоке и отвечают, когда `git` закончил:
+поток соединения дальше носит ввод. Отказ — ответ `WorktreeRefused { why }`:
+`not_a_repository`, `exists`, `bad_branch`, `main`, `dirty { changes }`,
+`git { said }` — слова git как данные. Отдельным ответом, а не полем
+`ErrorDetails`: поле добавило бы места ошибке каждого вызова.
 
 **PR5. Ввод** (архив PR12). События клавиш, IME-текст, вставка, мышь, фокус;
 кодирует движок. Адрес — session + incarnation. Вставка неделима; отказ —

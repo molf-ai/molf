@@ -13,6 +13,11 @@
     {
       "bindings": {
         "cmd-t": "workspace::NewTerminal",
+        // Orca's keys for its two most used actions (D319): an agent where
+        // the work is, and a worktree for a new task. cmd-n is free here —
+        // "New window" has no key — and cmd-shift-n stays DetachTab.
+        "cmd-alt-t": "workspace::NewAgent",
+        "cmd-n": "workspace::NewWorktree",
         // Where every Mac application keeps its settings.
         "cmd-,": "settings::Open",
         "cmd-w": "workspace::CloseTab",

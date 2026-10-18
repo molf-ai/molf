@@ -23,6 +23,7 @@ mod terminal;
 mod themes;
 pub(crate) mod voice;
 mod window;
+mod worktrees;
 
 #[cfg(test)]
 mod tests;

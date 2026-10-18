@@ -123,10 +123,12 @@ fn written_folder(typed: &str) -> Option<String> {
     (folder.starts_with('/') || folder == "~" || folder.starts_with("~/")).then(|| folder.to_string())
 }
 
-/// What is typed to resume `conversation`, Enter and all; `None` for an id
-/// that is not one Claude Code makes — it is a file name on the host, and
-/// goes into a shell.
-fn resume_line(conversation: &Conversation) -> Option<String> {
+/// What is typed to resume `conversation`, Enter and all, with `command`
+/// — `agent.command`, the person's flags with it (D318) — when that runs
+/// Claude Code, else plain `claude`; `None` for an id that is not one
+/// Claude Code makes — it is a file name on the host, and goes into a
+/// shell.
+fn resume_line(conversation: &Conversation, command: Option<&str>) -> Option<String> {
     let id = &conversation.id;
     let plain = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     if !plain || conversation.agent != "claude" {
@@ -136,7 +138,8 @@ fn resume_line(conversation: &Conversation) -> Option<String> {
         Some(dir) => format!("CLAUDE_CONFIG_DIR='{}' ", dir.display().replace('\'', r"'\''")),
         None => String::new(),
     };
-    Some(format!("{config}claude --resume {id}\r"))
+    let claude = command.filter(|command| crate::gui::worktrees::runs_claude(command)).unwrap_or("claude");
+    Some(format!("{config}{claude} --resume {id}\r"))
 }
 
 /// A folder's folders and the worktrees its rows are in: what its
@@ -444,7 +447,7 @@ impl Shell {
     /// own terminals have, so `PATH`, the agent's hooks and the shell after
     /// the agent ends are as ever.
     pub fn resume(&mut self, host: HostId, conversation: &Conversation, place: Place, _: &mut Context<Self>) {
-        let Some(line) = resume_line(conversation) else { return };
+        let Some(line) = resume_line(conversation, self.agent_command().as_deref()) else { return };
         if !self.connected_to(host) {
             return;
         }
@@ -513,14 +516,26 @@ mod tests {
             modified: 0,
             config_dir: None,
         };
-        assert_eq!(resume_line(&conversation).unwrap(), "claude --resume 5cbc7d5f-9fe5-46b1-97dc-bffe22cce137\r");
+        let line = |conversation: &Conversation| resume_line(conversation, Some("claude"));
+        assert_eq!(line(&conversation).unwrap(), "claude --resume 5cbc7d5f-9fe5-46b1-97dc-bffe22cce137\r");
+        let flags = Some("claude --dangerously-skip-permissions");
+        assert_eq!(
+            resume_line(&conversation, flags).unwrap(),
+            "claude --dangerously-skip-permissions --resume 5cbc7d5f-9fe5-46b1-97dc-bffe22cce137\r",
+            "the person's agent command, flags and all (D318)"
+        );
+        assert_eq!(
+            resume_line(&conversation, Some("codex")).unwrap(),
+            "claude --resume 5cbc7d5f-9fe5-46b1-97dc-bffe22cce137\r",
+            "a Claude Code conversation is resumed by Claude Code"
+        );
         conversation.config_dir = Some(WirePath::from("/home/me/.claude-secondary"));
         assert_eq!(
-            resume_line(&conversation).unwrap(),
+            line(&conversation).unwrap(),
             "CLAUDE_CONFIG_DIR='/home/me/.claude-secondary' claude --resume 5cbc7d5f-9fe5-46b1-97dc-bffe22cce137\r",
             "another account's conversation, with its configuration"
         );
         conversation.id = "x; rm -rf ~".into();
-        assert_eq!(resume_line(&conversation), None, "a file name is not a command");
+        assert_eq!(line(&conversation), None, "a file name is not a command");
     }
 }

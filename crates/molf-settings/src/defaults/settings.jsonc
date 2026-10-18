@@ -58,7 +58,12 @@
     // turn (which includes waiting), or "never".
     "notify": "done",
     // "system" plays the desktop's notification sound, "none" none.
-    "sound": "system"
+    "sound": "system",
+    // What a new agent runs, typed into a new terminal on its host: the new
+    // agent key, a new worktree, a conversation resumed (with --resume <id>
+    // added). Flags go here too: "claude --dangerously-skip-permissions".
+    // Empty opens a plain terminal.
+    "command": "claude"
   },
   "microphone": {
     // The input dictation records from, by the name the sound system gives

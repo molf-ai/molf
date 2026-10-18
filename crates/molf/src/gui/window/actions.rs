@@ -90,6 +90,13 @@ impl WindowView {
             cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| this.new_terminal(|w| Place::Window(w.id), cx)),
         )
         .on_action(cx.listener(|this, _: &ws_actions::NewSessionOn, window, cx| this.new_session_on(window, cx)))
+        // An agent where the work is, a worktree for a new task (D315, D318).
+        .on_action(
+            cx.listener(|this, _: &ws_actions::NewAgent, _, cx| this.act(cx, |shell, id, cx| shell.new_agent(id, cx))),
+        )
+        .on_action(cx.listener(|this, _: &ws_actions::NewWorktree, window, cx| {
+            crate::gui::worktrees::sheet::open(this.id, window, cx)
+        }))
         .on_action(
             cx.listener(|_, _: &ws_actions::ConnectHost, window, cx| crate::gui::host::add::open_add(None, window, cx)),
         )

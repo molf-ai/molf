@@ -15,6 +15,10 @@
         "ctrl-shift-d": "workspace::SplitRight",
         "ctrl-shift-e": "workspace::SplitDown",
         "ctrl-shift-n": "workspace::DetachTab",
+        // As on Linux (D319). Where ctrl-alt is AltGr, a layout that types
+        // a letter with AltGr-t or AltGr-n loses it to these.
+        "ctrl-alt-t": "workspace::NewAgent",
+        "ctrl-alt-n": "workspace::NewWorktree",
 
         // Outside the zone, for the habit of GNOME Terminal and kitty. The
         // price is named in C8: vim inside loses ctrl-pageup, readline loses

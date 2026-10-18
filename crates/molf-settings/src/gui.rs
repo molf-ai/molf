@@ -161,6 +161,12 @@ pub enum Side {
 pub struct Agent {
     pub notify: Notify,
     pub sound: Sound,
+    /// The command line that starts the agent wherever flof starts one for
+    /// the person — a new agent, a new worktree, a conversation resumed
+    /// (which adds `--resume <id>` to it) — typed into the shell of a new
+    /// terminal on the host, so the shell's `PATH` finds it (D318). Empty
+    /// opens a plain terminal instead.
+    pub command: String,
 }
 
 /// What a notification sounds like. The desktop owns the sounds; flof only

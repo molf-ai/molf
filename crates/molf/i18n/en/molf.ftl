@@ -110,6 +110,8 @@ window-title-numbered = flof — { $n }
 window-badge = Window { $n }
 
 cmd-workspace-new-terminal = New terminal
+cmd-workspace-new-agent = New agent
+cmd-workspace-new-worktree = New worktree…
 cmd-workspace-new-session-on = New session on…
 cmd-workspace-connect-host = Connect a host…
 cmd-workspace-disconnect-host = Disconnect a host…
@@ -266,6 +268,8 @@ devices-revoke = Revoke
 
 sessions-title = Sessions
 sidebar-search = Search or run…
+island-empty-new-agent = New agent on { $host }
+island-empty-new-worktree = New worktree…
 island-empty-new-terminal = New terminal on { $host }
 island-empty-resume = Resume a Claude conversation
 island-empty-open-project = Open a project
@@ -295,6 +299,8 @@ session-stop = Stop
 
 sessions-section-other = Other
 project-new-terminal = New terminal here
+project-new-agent = New agent here
+project-new-worktree = New worktree…
 project-add-folder = Add folder…
 project-remove = Remove project
 project-keep = Keep as project
@@ -317,6 +323,69 @@ add-project-name-placeholder = The folder’s name
 add-project-add = Add
 add-project-not-absolute = The folder starts with / or ~.
 add-project-known = That folder is already the project { $name }.
+
+## Worktrees made and removed by the host (D315, D317)
+
+worktree-sheet-title = New worktree
+worktree-sheet-project = Project
+worktree-sheet-project-on = { $project } on { $host }
+worktree-sheet-no-project = There is no project to make a worktree of. Add one with “Add project…” first.
+worktree-sheet-name = Task
+worktree-sheet-name-placeholder = What it is for: the branch and the folder are named after it
+worktree-sheet-name-empty = The name needs a letter or a digit.
+# The branch and the folder are the host's names, shown as they are.
+worktree-sheet-preview = Branch { $branch } in { $folder }
+worktree-sheet-asking = Asking { $host } about the repository…
+worktree-sheet-base = Start from
+worktree-sheet-copy-env = Copy .env files
+# A list of file names, as the host has them.
+worktree-sheet-copy-env-files = From the main checkout: { $files }
+worktree-sheet-copy-env-none = The main checkout has none.
+worktree-sheet-setup = Run setup
+worktree-sheet-setup-from = What { $file } says, before the agent starts.
+worktree-sheet-agent = Start agent
+worktree-sheet-agent-command = Runs { $command }.
+worktree-sheet-agent-none = agent.command is empty in the settings: a plain terminal opens.
+worktree-sheet-prompt-placeholder = First prompt, sent once the agent is ready (optional)
+worktree-sheet-creating = Making { $folder } on { $host }…
+worktree-sheet-create = Create
+worktree-not-a-repository = { $path } is not in a git repository.
+worktree-exists = { $path } already exists.
+worktree-bad-branch = “{ $branch }” is not a name git takes for a branch.
+worktree-main = That is the repository’s main checkout, which is not removed.
+worktree-dirty = { $count ->
+    [one] The worktree has a change that is not committed.
+   *[other] The worktree has { $count } changes that are not committed.
+}
+# What git said, in its own words.
+worktree-git = git: { $said }
+worktree-remove-menu = Remove worktree…
+worktree-remove-title = Remove worktree
+worktree-remove-main = This is the main checkout: it is not removed.
+worktree-remove-clean = Nothing uncommitted.
+worktree-remove-changes = { $count ->
+    [one] One uncommitted change, lost with it.
+   *[other] { $count } uncommitted changes, lost with it.
+}
+worktree-remove-no-remote = The repository has no remote to push to.
+worktree-remove-pushed = Every commit is on a remote.
+worktree-remove-unpushed = { $count ->
+    [one] One commit is on no remote.
+   *[other] { $count } commits are on no remote.
+}
+worktree-remove-sessions = { $count ->
+    [one] The session working here stops.
+   *[other] The { $count } sessions working here stop.
+}
+worktree-remove-branch-merged = Branch { $branch } is merged and is deleted with it.
+worktree-remove-branch-kept = Branch { $branch } is not merged and is kept.
+worktree-remove-detached = It is on no branch.
+worktree-remove-discard = Discard the uncommitted changes
+worktree-remove-confirm = Remove
+worktree-removed = Removed { $name }.
+worktree-removed-branch-deleted = Removed { $name } and its merged branch { $branch }.
+worktree-removed-branch-kept = Removed { $name }. Branch { $branch } is kept: it is not merged.
+worktree-undo = Undo
 
 ## Claude Code accounts at the foot of the list (D295)
 

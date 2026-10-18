@@ -50,6 +50,7 @@ pub mod screen;
 pub mod session;
 pub mod settings;
 pub mod wire;
+pub mod worktree;
 
 pub use accounts::*;
 pub use chat::*;
@@ -65,6 +66,9 @@ pub use settings::*;
 pub use wire::{Encoding, ProtocolError};
 #[cfg(feature = "framing")]
 pub use wire::{Framed, RawSocket, Recv, Transport};
+pub use worktree::{
+    MadeWorktree, NewWorktree, RemoveWorktree, RemovedWorktree, WorktreeBases, WorktreeFailure, WorktreeState,
+};
 
 /// The first version has no protocol versioning: nothing is kept so that a
 /// peer of another protocol can still read the stream. The number stays in

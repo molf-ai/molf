@@ -111,6 +111,8 @@ fn the_linux_layer_is_table_w11() {
         (None, "ctrl-shift-d", "workspace::SplitRight", None),
         (None, "ctrl-shift-e", "workspace::SplitDown", None),
         (None, "ctrl-shift-n", "workspace::DetachTab", None),
+        (None, "ctrl-alt-t", "workspace::NewAgent", None),
+        (None, "ctrl-alt-n", "workspace::NewWorktree", None),
         (None, "ctrl-pageup", "workspace::PreviousTab", None),
         (None, "ctrl-pagedown", "workspace::NextTab", None),
         (None, "ctrl-shift-pageup", "workspace::MoveTabLeft", None),
@@ -156,6 +158,8 @@ fn the_macos_layer_is_table_w11() {
     let dir = |dir: &str| Some(json!({ "dir": dir }));
     let mut table: Vec<Row> = vec![
         (None, "cmd-t", "workspace::NewTerminal", None),
+        (None, "cmd-alt-t", "workspace::NewAgent", None),
+        (None, "cmd-n", "workspace::NewWorktree", None),
         (None, "cmd-,", "settings::Open", None),
         (None, "cmd-w", "workspace::CloseTab", None),
         (None, "cmd-d", "workspace::SplitRight", None),
@@ -194,6 +198,37 @@ fn the_macos_layer_is_table_w11() {
         table.push((None, key, "workspace::ActivateTab", Some(json!(index + 1))));
     }
     assert_eq!(rows(&load(Platform::MacOs, None), Source::Platform), expect(table));
+}
+
+/// D319: the new agent and the new worktree sit on Orca's keys, and each
+/// of those keystrokes means only that, in every context of every layer —
+/// "New window" (cmd-n elsewhere) has no key here, and DetachTab keeps
+/// cmd-shift-n / ctrl-shift-n.
+#[test]
+fn the_agent_and_worktree_keys_are_orca_s_and_nobody_else_s() {
+    let expected = [
+        (Platform::MacOs, "cmd-alt-t", "cmd-n"),
+        (Platform::Linux, "ctrl-alt-t", "ctrl-alt-n"),
+        (Platform::Windows, "ctrl-alt-t", "ctrl-alt-n"),
+    ];
+    for (platform, agent, worktree) in expected {
+        let loaded = load(platform, None);
+        for (key, command) in [(agent, "workspace::NewAgent"), (worktree, "workspace::NewWorktree")] {
+            let bound: Vec<&str> = loaded
+                .bindings
+                .iter()
+                .filter(|binding| binding.written == key)
+                .filter_map(|binding| binding.command.as_deref())
+                .collect();
+            assert_eq!(bound, [command], "{platform:?} {key}");
+        }
+        assert!(
+            !loaded.bindings.iter().any(|b| b.command.as_deref() == Some("workspace::NewWindow")),
+            "{platform:?}: New window stays without a key"
+        );
+        let detach = if platform == Platform::MacOs { "cmd-shift-n" } else { "ctrl-shift-n" };
+        assert_eq!(find(&loaded, Source::Platform, "workspace::DetachTab").written, detach);
+    }
 }
 
 #[test]

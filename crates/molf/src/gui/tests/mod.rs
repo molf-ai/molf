@@ -16,6 +16,7 @@ mod projects;
 mod settings;
 mod terminal;
 mod voice;
+mod worktrees;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 

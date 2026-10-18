@@ -31,6 +31,7 @@ mod screen;
 mod socket;
 mod submit;
 mod voice;
+mod worktrees;
 
 use gate::{Gate, gate};
 use socket::handshake;

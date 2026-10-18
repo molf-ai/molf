@@ -1435,3 +1435,59 @@ fn the_phone_shows_an_agent_as_a_chat_and_writes_to_it() {
     core.chat_detach(host.clone(), session.id.0);
     assert!(chat().is_none());
 }
+
+/// S12 on the phone: a group per repository the daemon named, a worktree's
+/// rows under its repository with the worktree's name and branch, the rest
+/// in one group with no project; a new shell opens in a group's folder.
+#[test]
+fn the_phone_files_sessions_under_their_repository() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+
+    // A repository at `app` and a worktree of it at `app-fix`, as `git
+    // worktree add` lays them out (molf-server/src/repo.rs).
+    let top = daemon.dirs.state.parent().unwrap().join("code");
+    let (main, linked) = (top.join("app"), top.join("app-fix"));
+    let own = main.join(".git/worktrees/app-fix");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(own.join("HEAD"), "ref: refs/heads/fix\n").unwrap();
+    std::fs::write(own.join("commondir"), "../..\n").unwrap();
+    std::fs::create_dir_all(linked.join("src")).unwrap();
+    std::fs::write(linked.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+    std::fs::create_dir_all(main.join("src")).unwrap();
+
+    let plain = spawn(&desk, &top, "plain");
+    let fix = spawn(&desk, &linked.join("src"), "fix");
+    // From the phone, in the repository's folder.
+    let id = core.spawn_in(host.clone(), main.join("src").to_string_lossy().into_owned(), 40, 12).expect("spawned");
+    assert!(until(|| core.sessions(host.clone()).len() == 3));
+
+    let groups = core.groups(host.clone());
+    let projects: Vec<Option<&str>> = groups.iter().map(|g| g.project.as_deref()).collect();
+    assert_eq!(projects, vec![Some("app"), None], "{groups:#?}");
+    let app = &groups[0];
+    let root = app.root.as_deref().expect("a repository has its folder");
+    assert!(std::path::Path::new(root).ends_with("code/app"), "{root}");
+    // The main checkout's row first, then the worktree's.
+    let rows: Vec<u64> = app.rows.iter().map(|r| r.id).collect();
+    assert_eq!(rows, vec![id, fix.id.0], "{app:#?}");
+    let (here, there) = (&app.rows[0], &app.rows[1]);
+    assert_eq!(
+        (here.project.as_deref(), here.branch.as_deref(), here.worktree.as_deref()),
+        (Some("app"), Some("main"), None)
+    );
+    assert_eq!(
+        (there.project.as_deref(), there.branch.as_deref(), there.worktree.as_deref()),
+        (Some("app"), Some("fix"), Some("fix"))
+    );
+    assert_eq!(groups[1].rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![plain.id.0]);
+    assert_eq!((groups[1].root.as_deref(), groups[1].rows[0].project.as_deref()), (None, None));
+
+    // A shell opened in the group's folder lands in it.
+    let more = core.spawn_in(host.clone(), root.to_string(), 40, 12).expect("spawned");
+    assert!(until(|| core.groups(host.clone())[0].rows.iter().any(|r| r.id == more)));
+}

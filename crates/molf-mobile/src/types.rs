@@ -245,6 +245,11 @@ pub struct AgentRow {
     pub name: String,
     pub state: AgentDot,
     pub seen: bool,
+    /// What it waits for, as its adapter put it (`AgentInfo::what`): data
+    /// to show, not a label. Last, with a default, so that a record made
+    /// by name in Kotlin before it existed still compiles.
+    #[uniffi(default)]
+    pub what: Option<String>,
 }
 
 /// One row of the Sessions screen.
@@ -257,6 +262,37 @@ pub struct SessionRow {
     pub pinned: bool,
     pub running: bool,
     pub agent: Option<AgentRow>,
+    // The fields below came after the Android app was written: last, each
+    // with a default, so that its records made in tests still compile.
+    /// The terminal's title as the program set it (OSC 0/2); empty when it
+    /// set none.
+    #[uniffi(default)]
+    pub title: String,
+    /// The name of the repository its folder is in (S12): its main
+    /// checkout's folder name, the same for every worktree of it.
+    #[uniffi(default)]
+    pub project: Option<String>,
+    /// The branch of the checkout it is in; none when detached.
+    #[uniffi(default)]
+    pub branch: Option<String>,
+    /// The linked worktree it is in, by the name the window shows under
+    /// the project (`molf_core::projects::worktree_name`); `None` in the
+    /// main checkout or outside a repository.
+    #[uniffi(default)]
+    pub worktree: Option<String>,
+}
+
+/// A folder of the list as the phone shows it (S12): a repository and its
+/// rows, or the rows in none.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SessionGroup {
+    /// The repository's folder name; `None` for the rows in no repository.
+    pub project: Option<String>,
+    /// The repository's folder, from `~` as the rows' folders read.
+    pub folder: Option<String>,
+    /// The same folder whole, as `spawn_in` takes it.
+    pub root: Option<String>,
+    pub rows: Vec<SessionRow>,
 }
 
 /// A session as the phone names it (D210): its host's fingerprint and
@@ -481,7 +517,24 @@ impl SessionRow {
             cwd: s.cwd.display_from(home),
             pinned: s.pinned,
             running: s.lifecycle.is_running(),
-            agent: s.agent.as_ref().map(|a| AgentRow { name: a.name.clone(), state: a.state.into(), seen: a.seen }),
+            agent: s.agent.as_ref().map(|a| AgentRow {
+                name: a.name.clone(),
+                state: a.state.into(),
+                seen: a.seen,
+                what: a.what.clone(),
+            }),
+            title: s.title.clone(),
+            project: s
+                .repo
+                .as_ref()
+                .and_then(|repo| repo.root.as_path().file_name())
+                .map(|name| name.to_string_lossy().into_owned()),
+            branch: s.repo.as_ref().and_then(|repo| repo.branch.clone()),
+            worktree: s
+                .repo
+                .as_ref()
+                .filter(|repo| repo.worktree != repo.root)
+                .map(|repo| molf_core::projects::worktree_name(repo.worktree.as_path(), repo.root.as_path())),
         }
     }
 }

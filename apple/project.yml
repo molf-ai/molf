@@ -1,0 +1,124 @@
+# flof for iPhone: `xcodegen` makes flof.xcodeproj from this file (build.sh
+# runs it). The Rust core is built by core.sh before the app compiles.
+name: flof
+options:
+  bundleIdPrefix: dev.flof
+  createIntermediateGroups: true
+  developmentLanguage: en
+  xcodeVersion: "27.0"
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    CODE_SIGN_STYLE: Automatic
+    # Nobody's team is written here: Xcode signs with the one picked under
+    # Signing & Capabilities (a free Apple ID's Personal Team will do), and
+    # `build.sh device <udid> <team>` passes one on the command line.
+    DEVELOPMENT_TEAM: ""
+    LIBRARY_SEARCH_PATHS: "$(SRCROOT)/build/$(PLATFORM_NAME)"
+    OTHER_LDFLAGS: "-lmolf_mobile -framework SystemConfiguration"
+    SWIFT_INCLUDE_PATHS: "$(SRCROOT)/build/headers"
+    STRING_CATALOG_GENERATE_SYMBOLS: YES
+    ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    LOCALIZED_STRING_SWIFTUI_SUPPORT: NO
+    SWIFT_EMIT_LOC_STRINGS: NO
+aggregateTargets:
+  flof-core:
+    settings:
+      SDKROOT: iphoneos
+      SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+    buildScripts:
+      - name: Rust core and bindings
+        script: '"$SRCROOT/core.sh"'
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/Shared/Bindings/molf_mobile.swift
+          - $(SRCROOT)/build/headers/molf_mobileFFI.h
+          - $(SRCROOT)/build/headers/module.modulemap
+          - $(SRCROOT)/build/$(PLATFORM_NAME)/libmolf_mobile.a
+targets:
+  flof:
+    type: application
+    platform: iOS
+    dependencies:
+      - target: flof-core
+      - target: flof-widgets
+    sources:
+      - path: iOS
+      - path: Shared
+        excludes:
+          - "Fonts/**"
+          - "Bindings/**"
+      - path: Shared/Bindings/molf_mobile.swift
+        optional: true
+      - path: Shared/Fonts
+        buildPhase: resources
+      # The layered icon of Icon Composer: actool makes the app icon of it.
+      - path: ../assets/icon/flof.icon
+        type: file
+        buildPhase: resources
+    preBuildScripts:
+      - name: Strings gate
+        script: '"$SRCROOT/strings-gate.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.flof.ios
+        PRODUCT_NAME: flof
+        PRODUCT_MODULE_NAME: flof
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: flof
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleDisplayName: flof
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSSupportsLiveActivities: true
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: flof connects to your own computer on the local network.
+        NSMicrophoneUsageDescription: flof dictates into the terminal of your computer.
+        NSCameraUsageDescription: flof scans the pairing code your computer shows.
+        UIAppFonts:
+          - LilexNerdFontMono-Regular.ttf
+          - LilexNerdFontMono-Bold.ttf
+        CFBundleURLTypes:
+          # Pairing links are the daemon's, `molf://pair?…` (MB4).
+          - CFBundleURLName: dev.flof.pair
+            CFBundleURLSchemes: [molf]
+          # A session opened from a notification or the Live Activity.
+          - CFBundleURLName: dev.flof.open
+            CFBundleURLSchemes: [flof]
+  flof-widgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+      - path: iOS/LiveActivity.swift
+      - path: Shared/Ago.swift
+      - path: Shared/Localizable.xcstrings
+      - path: iOS/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.flof.ios.widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        OTHER_LDFLAGS: ""
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: flof
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+schemes:
+  flof:
+    build:
+      targets:
+        flof: all
+    run:
+      config: Debug

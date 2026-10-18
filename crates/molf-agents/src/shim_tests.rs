@@ -503,18 +503,36 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     uninstall(&world.shims, &world.runtime).unwrap();
 }
 
-/// A stand-in that reports the account it was started on, and nothing else.
-fn account_stand_in(world: &World) {
-    let script = "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.278 (Claude Code)'; exit 0; fi\n\
-         { echo \"config=${CLAUDE_CONFIG_DIR-unset}\"; echo \"chosen=${MOLF_CLAUDE_ACCOUNT-unset}\"; } > \"$REPORT/claude\"\n";
-    executable(&world.real.join("claude"), script);
+/// A stand-in that reports the account it was started on and its first
+/// word, and nothing else.
+fn account_stand_in(world: &World, agent: Agent) {
+    let version = match agent {
+        Agent::Claude => "2.1.278 (Claude Code)",
+        Agent::Codex => "codex-cli 0.163.0",
+    };
+    let (variable, carrier) = (agent.account_variable(), agent.account_carrier());
+    let name = agent.name();
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '{version}'; exit 0; fi\n\
+         {{ echo \"config=${{{variable}-unset}}\"; echo \"chosen=${{{carrier}-unset}}\"; }} > \"$REPORT/{name}\"\n\
+         for a do last=$a; done; echo \"last=${{last-}}\" >> \"$REPORT/{name}\"\n"
+    );
+    executable(&world.real.join(name), &script);
 }
 
 impl World {
     /// `claude` from a molf terminal (or not), with `env` on top.
     fn account(&self, in_molf: bool, env: &[(&str, &str)]) -> Vec<String> {
+        let mut reported = self.account_of(Agent::Claude, in_molf, env, &[]);
+        reported.truncate(2);
+        reported
+    }
+
+    /// `agent` from a molf terminal (or not), with `env` on top and
+    /// `args` after it: what it says of its account, and its last word.
+    fn account_of(&self, agent: Agent, in_molf: bool, env: &[(&str, &str)], args: &[&str]) -> Vec<String> {
         let mut command = Command::new("/bin/sh");
-        command.args(["-c", "exec claude"]).env_clear();
+        command.args(["-c", "exec \"$0\" \"$@\"", agent.name()]).args(args).env_clear();
         command.env("PATH", self.path(&[&self.shims, &self.real])).env("REPORT", &self.report);
         if in_molf {
             command.env("MOLF_SOCKET", "/nowhere.sock").env("MOLF_SESSION", "7").env("MOLF_INCARNATION", "2");
@@ -523,7 +541,7 @@ impl World {
         let out = output_once_the_file_is_free(&mut command);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8_lossy(&out.stderr), "", "the shim says nothing");
-        self.reported("claude")
+        self.reported(agent.name())
     }
 }
 
@@ -532,9 +550,9 @@ impl World {
 #[test]
 fn a_new_claude_run_starts_on_the_chosen_account() {
     let world = world();
-    account_stand_in(&world);
+    account_stand_in(&world, Agent::Claude);
     world.install();
-    let file = crate::account_file(&world.runtime);
+    let file = crate::account_file(&world.runtime, Agent::Claude);
     // Nothing chosen: the default, which is no variable at all.
     assert_eq!(world.account(true, &[]), ["config=unset", "chosen="]);
 
@@ -555,11 +573,11 @@ fn a_new_claude_run_starts_on_the_chosen_account() {
 #[test]
 fn whoever_chose_last_on_the_way_wins_the_account() {
     let world = world();
-    account_stand_in(&world);
+    account_stand_in(&world, Agent::Claude);
     world.install();
     let chosen = world.real.parent().unwrap().join("chosen");
     fs::create_dir_all(&chosen).unwrap();
-    fs::write(crate::account_file(&world.runtime), format!("{}\n", chosen.display())).unwrap();
+    fs::write(crate::account_file(&world.runtime, Agent::Claude), format!("{}\n", chosen.display())).unwrap();
     let chosen = chosen.to_str().unwrap();
 
     // The person's own variable beats the file.
@@ -578,4 +596,46 @@ fn whoever_chose_last_on_the_way_wins_the_account() {
     // Outside molf nothing is read and nothing is set.
     assert_eq!(world.account(false, &[]), ["config=unset", "chosen=unset"]);
     assert_eq!(world.account(false, &[("CLAUDE_CONFIG_DIR", "/mine")]), ["config=/mine", "chosen=unset"]);
+}
+
+/// D370: Codex's shim reads its own file into `CODEX_HOME`, by the same
+/// rules as Claude Code's — and the two choices never mix.
+#[test]
+fn a_new_codex_run_starts_on_the_chosen_account() {
+    let world = world();
+    account_stand_in(&world, Agent::Claude);
+    account_stand_in(&world, Agent::Codex);
+    world.install();
+    let codex = |env: &[(&str, &str)]| world.account_of(Agent::Codex, true, env, &["resume"]);
+
+    // Nothing chosen: the default, which is no variable at all.
+    assert_eq!(codex(&[]), ["config=unset", "chosen=", "last=resume"]);
+
+    let work = world.real.parent().unwrap().join("it's .codex-work");
+    fs::create_dir_all(&work).unwrap();
+    let dir = work.to_str().unwrap();
+    fs::write(crate::account_file(&world.runtime, Agent::Codex), format!("{dir}\n")).unwrap();
+    assert_eq!(codex(&[]), [format!("config={dir}"), format!("chosen={dir}"), "last=resume".into()]);
+    // Claude Code's choice is its own: still the default.
+    assert_eq!(world.account(true, &[]), ["config=unset", "chosen="]);
+
+    // The person's own CODEX_HOME beats the file; a choice handed down
+    // beats both, empty being the default.
+    assert_eq!(codex(&[("CODEX_HOME", "/mine")]), ["config=/mine", "chosen=/mine", "last=resume"]);
+    assert_eq!(
+        codex(&[("CODEX_HOME", "/mine"), ("MOLF_CODEX_ACCOUNT", "")]),
+        ["config=unset", "chosen=", "last=resume"]
+    );
+    assert_eq!(codex(&[("MOLF_CODEX_ACCOUNT", "/up")]), ["config=/up", "chosen=/up", "last=resume"]);
+
+    // A directory that is gone is the default, not a broken start.
+    fs::write(crate::account_file(&world.runtime, Agent::Codex), "/nowhere/.codex-gone\n").unwrap();
+    assert_eq!(codex(&[]), ["config=unset", "chosen=", "last=resume"]);
+
+    // The login line `AddAccount` types (D372) reaches the real `codex`
+    // with the new home, `login` still its own subcommand.
+    let typed = world.account_of(Agent::Codex, true, &[("CODEX_HOME", dir)], &["login"]);
+    assert_eq!(typed, [format!("config={dir}"), format!("chosen={dir}"), "last=login".into()]);
+    // Outside molf nothing is read and nothing is set.
+    assert_eq!(world.account_of(Agent::Codex, false, &[], &[]), ["config=unset", "chosen=unset", "last="]);
 }

@@ -160,9 +160,14 @@ final class Model {
     @ObservationIgnored weak var terminal: TerminalView?
     var chat: ChatSnapshot?
     var extraKeys: [String: [ExtraKeyRow]] = [:]
-    /// Each host's Claude Code accounts as its daemon last said (D341).
-    var accounts: [String: HostAccounts] = [:]
+    /// Each host's accounts as its daemon last said, by provider: Claude
+    /// Code's (D341) and Codex's (D374).
+    var accounts: [String: [AccountProvider: HostAccounts]] = [:]
     var showAccounts = false
+    /// The sheet's page, as last chosen (D374).
+    var accountsPage: AccountProvider = .claude {
+        didSet { defaults.set(accountsPage == .codex ? "codex" : "claude", forKey: "accountsPage") }
+    }
     /// Hosts whose sessions can be dictated into: someone hears (D255).
     var hears: [String: Bool] = [:]
     var sticky: UInt8 = 0
@@ -181,11 +186,12 @@ final class Model {
         self.core = core
         self.defaults = defaults
         notify = defaults.string(forKey: "notify").flatMap(NotifyMode.init) ?? .done
+        accountsPage = defaults.string(forKey: "accountsPage") == "codex" ? .codex : .claude
         hosts = core.hosts()
         currentID = Self.id(of: core.current(wanted: nil))
         if let host {
             groups[host.id] = core.groups(host: host.id)
-            accounts[host.id] = core.accounts(host: host.id)
+            accounts[host.id] = readAccounts(host: host.id)
         }
     }
 
@@ -325,18 +331,41 @@ final class Model {
         extraKeys[host] = core.extraKeys(host: host)
     }
 
-    // MARK: - Claude Code accounts (D341)
+    // MARK: - Accounts: Claude Code's (D341) and Codex's (D374)
+
+    /// Both providers' accounts of `host`, those it has.
+    private func readAccounts(host: String) -> [AccountProvider: HostAccounts] {
+        var read: [AccountProvider: HostAccounts] = [:]
+        for provider in [AccountProvider.claude, .codex] {
+            read[provider] = core.accounts(host: host, provider: provider)
+        }
+        return read
+    }
 
     func accountsChanged(host: String) {
-        let now = core.accounts(host: host)
+        let now = readAccounts(host: host)
         if accounts[host] != now {
             accounts[host] = now
         }
     }
 
-    /// The current host's accounts; `nil` while it has none to show.
+    /// The providers the current host has accounts of, in their order.
+    var accountPages: [AccountProvider] {
+        guard let host, let held = accounts[host.id] else { return [] }
+        return [AccountProvider.claude, .codex].filter { held[$0] != nil }
+    }
+
+    /// The pill's accounts: Claude Code's, or Codex's on a host with no
+    /// other; `nil` while it has none to show.
     var shownAccounts: HostAccounts? {
-        host.flatMap { accounts[$0.id] }
+        accountPages.first.flatMap { provider in host.flatMap { accounts[$0.id]?[provider] } }
+    }
+
+    /// The sheet's accounts: the page chosen last while the host has it.
+    var sheetAccounts: HostAccounts? {
+        let pages = accountPages
+        let page = pages.contains(accountsPage) ? accountsPage : pages.first
+        return page.flatMap { provider in host.flatMap { accounts[$0.id]?[provider] } }
     }
 
     /// The accounts were opened: the usage now, not at the daemon's next
@@ -348,11 +377,12 @@ final class Model {
         accountsChanged(host: host)
     }
 
-    /// New and running Claude Code sessions of the current host go to
-    /// `dir`; the daemon moves them and tells every window and phone.
-    func switchAccount(to dir: String) {
+    /// New runs of `provider` on the current host start on `dir`; Claude
+    /// Code's running sessions follow, Codex's keep theirs. The daemon
+    /// tells every window and phone.
+    func switchAccount(to dir: String, provider: AccountProvider) {
         guard let host = host?.id else { return }
-        core.setAccount(host: host, dir: dir)
+        core.setAccount(host: host, provider: provider, dir: dir)
     }
 
     func select(_ host: String) {

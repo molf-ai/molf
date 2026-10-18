@@ -12,6 +12,17 @@
         }
       }
     },
+    "accountsApiKey" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signed in with an API key: no plan limits to show"
+          }
+        }
+      }
+    },
     "accountsChecking" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -186,6 +197,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Usage unknown: no login token on this host"
+          }
+        }
+      }
+    },
+    "accountsPageClaude" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code"
+          }
+        }
+      }
+    },
+    "accountsPageCodex" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex"
           }
         }
       }
@@ -659,6 +692,72 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Close"
+          }
+        }
+      }
+    },
+    "codexAccountsExpired" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usage unknown until Codex runs on this account again"
+          }
+        }
+      }
+    },
+    "codexAccountsHint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choosing an account applies to new Codex runs on this host. Running Codex sessions keep their account until they are started again."
+          }
+        }
+      }
+    },
+    "codexAccountsPill" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex account: %(account)@"
+          }
+        }
+      }
+    },
+    "codexAccountsRefusedLogin" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The usage service no longer takes this login: sign in again"
+          }
+        }
+      }
+    },
+    "codexAccountsSwitchMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Codex runs on %(host)@ start on %(account)@. Running Codex sessions keep their account."
+          }
+        }
+      }
+    },
+    "codexAccountsTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex on %(host)@"
           }
         }
       }

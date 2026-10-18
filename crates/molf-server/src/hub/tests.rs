@@ -11,7 +11,7 @@ use molf_proto::{CallResult, DaemonState, ServerMessage, Update};
 use molf_settings::DaemonSettings;
 
 use super::Hub;
-use crate::{launch::Launcher, net::Peer, registry::Outbox, tray::Tray};
+use crate::{accounts::poll::UsageUrls, launch::Launcher, net::Peer, registry::Outbox, tray::Tray};
 
 /// Long enough for a thread to reach a lock somebody holds. Too short makes
 /// the tests below pass when they should not, never fail when they should
@@ -224,7 +224,7 @@ fn a_paired_phone_alone_has_the_usage_asked_and_told() {
     let url = format!("http://{}/api/oauth/usage", service.local_addr().unwrap());
     let fingerprint = molf_tls::Fingerprint::parse(&"12".repeat(32)).unwrap();
     let (phone, to_phone) = client(&hub, Some(Peer::Device(fingerprint)));
-    hub.start_accounts_asking(url);
+    hub.start_accounts_asking(UsageUrls { claude: url, codex: nobody_listens() });
     assert_eq!(answer_one(&service, REACH * 3, ANSWER), None, "asked with nobody to show it to");
 
     hub.subscribe(phone, 1);
@@ -249,6 +249,123 @@ fn a_paired_phone_alone_has_the_usage_asked_and_told() {
     let report = told.list[0].usage.report.as_ref().unwrap();
     assert_eq!(report.five_hour.map(|l| l.percent), Some(93.0));
     assert_eq!(report.seven_day.map(|l| l.percent), Some(41.0));
+}
+
+/// A usage service that is never there: a port that was free a moment ago.
+fn nobody_listens() -> String {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    format!("http://{closed}/")
+}
+
+/// A home with Codex's default, never logged in here, and `.codex-work`
+/// with a made-up login far from expiry: only the test's own listener ever
+/// sees its token.
+fn home_with_codex(root: &std::path::Path) -> std::path::PathBuf {
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::create_dir_all(home.join(".codex-work")).unwrap();
+    let login = crate::accounts::codex::tests::chatgpt_login("work@example.com", "pro", 99_999_999_999, "s");
+    std::fs::write(home.join(".codex-work/auth.json"), login).unwrap();
+    molf_platform::system::canonical(home).unwrap()
+}
+
+/// The accounts of `provider` the hub holds, once `pick` likes them.
+fn shown_until(
+    hub: &Hub,
+    provider: molf_proto::Provider,
+    pick: impl Fn(&molf_proto::Accounts) -> bool,
+) -> molf_proto::Accounts {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let shown = hub.accounts().side(provider).shown.lock().unwrap().clone();
+        if pick(&shown) {
+            return shown;
+        }
+        assert!(std::time::Instant::now() < deadline, "never so: {shown:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// D370, D371: a Codex account is chosen where Codex's shim reads it, on
+/// its own beside Claude Code's, and nothing is moved for it.
+#[test]
+fn a_codex_choice_is_kept_for_the_shim_and_moves_nothing() {
+    use molf_proto::Provider;
+    let temp = tempfile::tempdir().unwrap();
+    let mut dirs =
+        molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    let home = home_with_codex(temp.path());
+    dirs.home = Some(home.clone());
+    let hub = hub_with(dirs.clone());
+    hub.start_accounts_asking(UsageUrls { claude: nobody_listens(), codex: nobody_listens() });
+    let shown = shown_until(&hub, Provider::Codex, |a| a.list.len() == 2);
+    assert_eq!(shown.active.as_path(), home.join(".codex"), "nothing chosen: the default");
+    assert_eq!(shown.list[1].email.as_deref(), Some("work@example.com"));
+    assert_eq!(shown.list[1].plan.as_deref(), Some("pro"));
+    let mirror = || std::fs::read_to_string(molf_agents::account_file(&dirs.runtime, molf_agents::Agent::Codex));
+
+    let work = home.join(".codex-work");
+    hub.set_account(Provider::Codex, &work).unwrap();
+    assert_eq!(mirror().unwrap(), format!("{}\n", work.display()));
+    assert_eq!(std::fs::read_to_string(dirs.state.join("codex-account")).unwrap(), format!("{}\n", work.display()));
+    assert!(!dirs.state.join("claude-account").exists(), "Claude Code's choice is its own");
+    let shown = hub.accounts().codex.shown.lock().unwrap().clone();
+    assert_eq!((shown.active.as_path(), shown.moves.len()), (work.as_path(), 0));
+
+    hub.set_account(Provider::Codex, &home.join(".codex")).unwrap();
+    assert_eq!(mirror().unwrap(), "", "the default is no variable at all");
+    let error = hub.set_account(Provider::Codex, &home.join(".claude")).unwrap_err();
+    assert_eq!(error.code, molf_proto::ErrorCode::Missing);
+    // A Codex directory is no Claude Code account either.
+    let error = hub.set_account(Provider::Claude, &work).unwrap_err();
+    assert_eq!(error.code, molf_proto::ErrorCode::Missing);
+}
+
+/// The phone alone again, for Codex: its token and its ChatGPT account go
+/// to the stand-in service, and the windows it answers reach the phone.
+#[test]
+fn a_paired_phone_alone_has_the_codex_usage_asked_and_told() {
+    const ANSWER: &str = r#"{"plan_type": "pro", "rate_limit": {
+        "primary_window": {"used_percent": 64, "limit_window_seconds": 18000, "reset_at": 1792335600},
+        "secondary_window": {"used_percent": 12, "limit_window_seconds": 604800, "reset_at": 1792573200}}}"#;
+    let temp = tempfile::tempdir().unwrap();
+    let mut dirs =
+        molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    dirs.home = Some(home_with_codex(temp.path()));
+    let hub = hub_with(dirs);
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    service.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/backend-api/wham/usage", service.local_addr().unwrap());
+    let fingerprint = molf_tls::Fingerprint::parse(&"34".repeat(32)).unwrap();
+    let (phone, to_phone) = client(&hub, Some(Peer::Device(fingerprint)));
+    hub.start_accounts_asking(UsageUrls { claude: nobody_listens(), codex: url });
+    assert_eq!(answer_one(&service, REACH * 3, ANSWER), None, "asked with nobody to show it to");
+
+    hub.subscribe(phone, 1);
+    let head = answer_one(&service, Duration::from_secs(10), ANSWER).expect("the phone's arrival did not ask");
+    assert!(head.iter().any(|line| line == "chatgpt-account-id: acc-1"), "{head:?}");
+    assert!(head.iter().any(|line| line.starts_with("authorization: bearer ey")), "{head:?}");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let told = loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match to_phone.recv_timeout(left) {
+            Ok(ServerMessage::Update(Update::StateChanged(change))) => {
+                assert!(change.accounts.as_ref().is_none_or(|a| a.list.is_empty()), "no Claude Code here");
+                if let Some(accounts) = change.codex_accounts
+                    && accounts.list.iter().any(|a| a.usage.report.is_some())
+                {
+                    break accounts;
+                }
+            }
+            Ok(_) => {}
+            Err(_) => panic!("the phone was never told the usage"),
+        }
+    };
+    assert_eq!(told.list[0].usage.problem, Some(molf_proto::UsageProblem::NoCredentials), "the default, not in");
+    let report = told.list[1].usage.report.as_ref().unwrap();
+    assert_eq!(report.five_hour.map(|l| (l.percent, l.resets_at)), Some((64.0, Some(1_792_335_600))));
+    assert_eq!(report.seven_day.map(|l| l.percent), Some(12.0));
 }
 
 /// D343: a transcript whose reading panicked left its chat's lock poisoned

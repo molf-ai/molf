@@ -291,6 +291,7 @@ impl Shell {
                     write_failed: false,
                     windows: HashMap::new(),
                     drag: None,
+                    accounts_page: Default::default(),
                 },
                 table: SessionTable::default(),
                 views: HashMap::new(),
@@ -507,6 +508,9 @@ impl Shell {
                 }
                 if let Some(name) = change.name {
                     link.machine.name = name;
+                }
+                if let Some(accounts) = change.codex_accounts {
+                    link.codex_accounts = Some(accounts);
                 }
                 if let Some(accounts) = change.accounts {
                     link.accounts = Some(accounts);

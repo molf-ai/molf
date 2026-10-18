@@ -86,7 +86,7 @@ pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) 
     // every window; a bare `global_mut` edit would reach neither.
     let zoom = scale::clamp(settings.zoom.get());
     Theme::update(cx, |theme| {
-        theme.font_family = SharedString::from(crate::gui::fonts::UI_FAMILY);
+        theme.font_family = SharedString::from(crate::gui::fonts::ui_family());
         theme.mono_font_family = SharedString::from(crate::gui::fonts::MONO_FAMILY);
         // The Kit's `Root` makes this the window's rem, so the zoom reaches
         // every size given in rems (D159). Set outright each time: no theme

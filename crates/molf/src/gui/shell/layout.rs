@@ -214,6 +214,17 @@ impl Shell {
         cx.emit(ShellEvent::FocusTerminal(window));
     }
 
+    /// The terminal `window` is about: the one in front of its active group,
+    /// or with the list in front there, the one last looked at in the window
+    /// — what the island's foot line speaks of (D289).
+    pub fn front_of(&self, window: WindowId) -> Option<Key> {
+        let model = self.layout.model();
+        model.selected_session(window).or_else(|| {
+            let tab = model.first_shown_in(window, self.table.recent().iter().copied())?;
+            model.tab(tab)?.session()
+        })
+    }
+
     /// Whether the person is looking at this session: its tab is the selected
     /// one of the active group of the active window (S10). Shown in a second,
     /// inactive group is not looking.

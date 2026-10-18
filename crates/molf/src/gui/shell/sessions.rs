@@ -43,6 +43,12 @@ impl Shell {
         self.table.get(key)
     }
 
+    /// Since when the session's agent has been in its state, as far as this
+    /// window saw (D289).
+    pub fn since(&self, key: Key) -> Option<std::time::Instant> {
+        self.table.since(key)
+    }
+
     /// Every session, the most recently looked at first (S6).
     pub fn sessions_by_recency(&self) -> Vec<(Key, &SessionInfo)> {
         self.table.by_recency()

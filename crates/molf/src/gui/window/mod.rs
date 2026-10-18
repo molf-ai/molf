@@ -5,21 +5,23 @@
 //! never a copy of the layout.
 //!
 //! Here the view, its focus and its frame; `actions` the commands, `drag`
-//! a tab or row being dragged, `group` the splits and groups, `tab` one tab
-//! of a strip, `top_bar` what the window says of itself, `ask` `ssh`'s
-//! question.
+//! a tab or row being dragged, `group` the splits and groups, `sidebar` the
+//! session list on the window's material, `tab` one tab of a strip,
+//! `top_bar` what the window says of itself and the island's foot, `ask`
+//! `ssh`'s question.
 //!
-//! The window is drawn as cards on a frame (D287): every group a rounded
-//! card with a gap round it, over a frame the desktop may show through. On
-//! macOS the system's titlebar is transparent and its buttons sit on the
-//! strip of the card in the top left corner.
+//! The window is drawn as a sidebar and an island (D289): the session list
+//! straight on the window's material, the desktop blurred through it, and
+//! everything else on one rounded island floating beside it. On macOS the
+//! system's titlebar is transparent and its buttons sit at the top left, on
+//! the sidebar or on the island's tab bar.
 
 use std::rc::Rc;
 
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::{
-    App, Bounds, Context, Div, DragMoveEvent, ElementId, FocusHandle, Focusable, MouseButton, Pixels, Stateful,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*,
+    AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, FocusHandle, Focusable, MouseButton, Pixels,
+    Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, relative,
 };
 use molf_layout::{Axis, Content, GroupId, Node, TabId, WindowId, Zone};
 
@@ -35,6 +37,7 @@ mod actions;
 mod ask;
 mod drag;
 mod group;
+mod sidebar;
 mod tab;
 mod top_bar;
 
@@ -42,22 +45,41 @@ mod top_bar;
 /// number: worked out once a frame, shared by every tab's menu.
 type Targets = Rc<[(u32, WindowId)]>;
 
-/// What a frame decides once for every group it draws (D287).
+/// What a frame decides once for every group it draws (D287, D289).
 pub(super) struct Frame {
     pub surfaces: Surfaces,
-    /// The group in the window's top left corner: its strip begins with the
-    /// window's own items, after the macOS buttons when `lights`.
+    pub chrome: look::Chrome,
+    /// The island's group in its top left corner: its tab bar begins with
+    /// the macOS buttons when `lights`, and the window's own leading items
+    /// when `lead`.
     pub top_left: Option<GroupId>,
-    /// The group in the top right corner: its strip ends with the rest.
+    /// The island's group in its top right corner: its tab bar ends with
+    /// `+` and the window's trailing items.
     pub top_right: Option<GroupId>,
-    /// The macOS buttons are over the top-left strip: not in full screen,
-    /// where the system hides them, and not under the status line, which
-    /// then takes them.
+    /// The macOS buttons are over the island: no sidebar at the left to hold
+    /// them, not in full screen, where the system hides them, and not under
+    /// the line about this machine's daemon, which then takes them.
     pub lights: bool,
-    /// More than one group: the edge of the active one says it is.
+    /// No sidebar carries the window's leading items.
+    pub lead: bool,
+    /// More than one group on the island: the keyboard's tab has a ring.
     pub split: bool,
+    /// More than one host's sessions in the window: tabs name theirs.
+    pub hosts: bool,
+    /// The keys of the palette and of a new terminal, as the keymap has them
+    /// now: said beside the search pill and the empty island's first action.
+    pub palette_key: Option<gpui_kit::SharedString>,
+    pub new_terminal_key: Option<gpui_kit::SharedString>,
 }
 
+/// The first keystroke bound to `action`, as macOS writes it (`⇧⌘P`) or as
+/// the others do (`Ctrl+Shift+P`).
+fn key_of(action: &dyn gpui_kit::Action, window: &Window) -> Option<gpui_kit::SharedString> {
+    use gpui_kit::AsKeystroke as _;
+    let binding = window.highest_precedence_binding_for_action(action)?;
+    let key = binding.keystrokes().first()?;
+    Some(gpui_kit::component::kbd::Kbd::format(key.as_keystroke()).into())
+}
 /// The group in a top corner of the tree: the first child of every split
 /// down, but the last of a row for the right corner.
 fn corner(node: &Node, right: bool) -> Option<GroupId> {
@@ -337,11 +359,148 @@ impl Focusable for WindowView {
     }
 }
 
+impl WindowView {
+    /// The window under its banner (D289): the sidebar and the island, or
+    /// the island alone.
+    #[allow(clippy::too_many_arguments, reason = "the frame's context, passed down as `node` passes it")]
+    fn body(
+        &self,
+        shape: &group::Shape,
+        model: &molf_layout::Window,
+        sidebar_lights: bool,
+        shell: &Shell,
+        targets: &Targets,
+        frame: &Frame,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let inset = rems_from_px(look::ISLAND_INSET);
+        let active = model.active_group();
+        // The island's cell, its gap kept on every side the sidebar is not.
+        let island = |content: AnyElement, left: Option<bool>| {
+            div()
+                .size_full()
+                .py(inset)
+                .when(left != Some(true), |cell| cell.pl(inset))
+                .when(left != Some(false), |cell| cell.pr(inset))
+                .child(self.island(content, shell, frame, cx))
+                .into_any_element()
+        };
+        // A cell of the window's row, its share of the width.
+        let cell = |share: f32, content: AnyElement| {
+            let mut cell = div().min_w_0().h_full().flex().child(content);
+            cell.style().flex_basis = Some(relative(0.).into());
+            cell.style().flex_grow = Some(share);
+            cell.style().flex_shrink = Some(1.);
+            cell
+        };
+        match *shape {
+            group::Shape::Island => {
+                let content = match model.root() {
+                    Node::Group(group) if group.tabs().is_empty() => self.empty_island(shell, frame, cx),
+                    root => self.node(root, active, shell, targets, frame, cx),
+                };
+                island(content, None)
+            }
+            // The list alone: the sidebar at the width it keeps, an empty
+            // island beside it — never the list across the window.
+            group::Shape::Sidebar { group, row: None, left } => {
+                let share = model.list_share.clamp(0.05, 0.9);
+                let sidebar = cell(share, self.sidebar(group, sidebar_lights, shell, frame, cx));
+                let rest = cell(1. - share, island(self.empty_island(shell, frame, cx), Some(left)));
+                let gap = div().flex_none().w(inset);
+                let row = div().size_full().flex().flex_row();
+                if left { row.child(sidebar).child(gap).child(rest) } else { row.child(rest).child(gap).child(sidebar) }
+                    .into_any_element()
+            }
+            group::Shape::Sidebar { group, row: Some((split, at)), left } => {
+                let id = split.id;
+                let boundary = if left { 0 } else { at - 1 };
+                let list_share = split.children[at].ratio;
+                let children = shape.island_children().unwrap_or_default();
+                let content = match children.as_slice() {
+                    [(_, only)] => self.node(&only.node, active, shell, targets, frame, cx),
+                    _ => self.island_row(split, &children, active, shell, targets, frame, cx),
+                };
+                // The gap between the sidebar and the island is the row's
+                // border: dragged, the sidebar follows the pointer.
+                let handle = div()
+                    .id(("border", boundary))
+                    .flex_none()
+                    .w(inset)
+                    .h_full()
+                    .cursor_col_resize()
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_drag(group::BorderDrag { split: id, boundary }, |_, _, _, cx| cx.new(|_| Blank));
+                let sidebar = cell(list_share, self.sidebar(group, sidebar_lights, shell, frame, cx));
+                let rest = cell(1. - list_share, island(content, Some(left)));
+                let row = div().id(("split", id.0)).size_full().flex().flex_row().on_drag_move(cx.listener(
+                    move |_, event: &DragMoveEvent<group::BorderDrag>, _, cx| {
+                        let drag = *event.drag(cx);
+                        if drag.split != id || drag.boundary != boundary {
+                            return;
+                        }
+                        let extent = f32::from(event.bounds.size.width);
+                        if extent <= 0.0 {
+                            return;
+                        }
+                        let target = f32::from(event.event.position.x - event.bounds.origin.x) / extent;
+                        let min = SIDEBAR_MIN / extent;
+                        shell::later(cx, move |shell, cx| {
+                            drop(shell.apply(cx, |ws| ws.set_boundary(id, boundary, target, min)))
+                        });
+                    },
+                ));
+                if left {
+                    row.child(sidebar).child(handle).child(rest)
+                } else {
+                    row.child(rest).child(handle).child(sidebar)
+                }
+                .into_any_element()
+            }
+        }
+    }
+
+    /// The island (D289): one rounded surface over the material, more
+    /// opaque than it, with a hairline edge and the window's one shadow;
+    /// the groups in it, and its foot line.
+    fn island(&self, content: AnyElement, shell: &Shell, frame: &Frame, cx: &Context<Self>) -> AnyElement {
+        div()
+            .id("island")
+            .debug_selector(|| "island".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .rounded(rems_from_px(look::ISLAND_RADIUS))
+            .border_1()
+            .border_color(frame.chrome.edge)
+            .bg(frame.surfaces.island(&frame.chrome))
+            .shadow(look::island_shadow())
+            .overflow_hidden()
+            .child(div().flex_1().min_h_0().min_w_0().flex().child(content))
+            .children(self.island_foot(shell, frame, cx))
+            .into_any_element()
+    }
+}
+
+/// The narrowest the sidebar gets when its border is dragged.
+const SIDEBAR_MIN: f32 = 160.0;
+
+/// What a dragged border shows under the cursor: nothing.
+struct Blank;
+
+impl Render for Blank {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shell_entity = shell::shell(cx);
         let lights = cfg!(target_os = "macos") && !window.is_fullscreen();
-        let (title, dragging, layout, status, other_build, surfaces) = {
+        let palette_key = key_of(&molf_keymap::actions::workspace::CommandPalette, window);
+        let new_terminal_key = key_of(&molf_keymap::actions::workspace::NewTerminal, window);
+        let (title, dragging, body, banner, surfaces) = {
             let shell = shell_entity.read(cx);
             let Some(model) = shell.model().window(self.id) else { return div().into_any_element() };
             // "flof", and with two or more windows "flof — N" (W8).
@@ -352,17 +511,39 @@ impl Render for WindowView {
             };
             let targets: Targets =
                 shell.model().windows().iter().filter(|w| w.id != self.id).map(|w| (w.number, w.id)).collect();
-            let status = self.status(shell, lights, cx);
+            let banner = self.status(shell, lights, cx);
+            let lights = lights && banner.is_none();
+            let shape = group::Shape::of(model.root(), shell.list_edge() == molf_layout::ListEdge::Left);
+            let (sidebar, sidebar_left) = match shape {
+                group::Shape::Sidebar { group, left, .. } => (Some(group.id), left),
+                group::Shape::Island => (None, false),
+            };
+            // The island's own tree: its corners carry the window's items.
+            let (top_left, top_right) = match (&shape, shape.island_children()) {
+                (_, Some(children)) => (
+                    children.first().and_then(|(_, c)| corner(&c.node, false)),
+                    children.last().and_then(|(_, c)| corner(&c.node, true)),
+                ),
+                (group::Shape::Sidebar { .. }, None) => (None, None),
+                (group::Shape::Island, None) => (corner(model.root(), false), corner(model.root(), true)),
+            };
+            let island_groups = model.groups().filter(|g| Some(g.id) != sidebar).count();
+            let mut hosts = model.tabs().filter_map(|t| t.session()).map(|k| k.host);
+            let first = hosts.next();
             let frame = Frame {
                 surfaces: Surfaces::new(&shell.settings().window),
-                top_left: corner(model.root(), false),
-                top_right: corner(model.root(), true),
-                lights: lights && status.is_none(),
-                split: matches!(model.root(), Node::Split(_)),
+                chrome: look::Chrome::of(cx.theme()),
+                top_left,
+                top_right,
+                lights: lights && !sidebar_left,
+                lead: sidebar.is_none(),
+                split: island_groups > 1,
+                hosts: first.is_some_and(|first| hosts.any(|host| host != first)),
+                palette_key,
+                new_terminal_key,
             };
-            let layout = self.node(model.root(), model.active_group(), shell, &targets, &frame, cx);
-            let other_build = self.other_build(shell, cx);
-            (title, shell.drag().is_some(), layout, status, other_build, frame.surfaces)
+            let body = self.body(&shape, model, lights && sidebar_left, shell, &targets, &frame, cx);
+            (title, shell.drag().is_some(), body, banner, frame.surfaces)
         };
         if title != self.title {
             window.set_window_title(&title);
@@ -371,7 +552,6 @@ impl Render for WindowView {
 
         let sheet = self.ask_sheet(window, cx);
         let theme = cx.theme();
-        let gap = rems_from_px(look::GAP);
         let root = div()
             .id("root")
             .relative()
@@ -380,10 +560,9 @@ impl Render for WindowView {
             .size_full()
             .flex()
             .flex_col()
-            // The frame: cards stand on it with a gap round each (D287).
-            .p(gap)
-            .gap(gap)
-            .bg(surfaces.frame(theme))
+            // The window's material: the sidebar stands straight on it, the
+            // island floats over it (D289).
+            .bg(surfaces.frame(&look::Chrome::of(theme)))
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             // The window that started a drag hears every move and the
@@ -398,19 +577,18 @@ impl Render for WindowView {
                 }),
             );
         let root = self.register_actions(root, cx);
-        // The gap above the cards moves the window, as a titlebar would.
-        let top_edge = self.grip("grip-top", div().absolute().top_0().left_0().right_0().h(gap));
-        let layout = div().min_w_0().h_full().flex().child(layout);
-        let body = div().id("body").flex_1().min_h_0().flex().gap(gap);
-        let body = match other_build {
-            // The list keeps a column of its own at its edge, and the
-            // question takes the place of the terminal (D223).
-            Some((panel, list_right)) => {
-                let list = layout.flex_none().w(rems_from_px(300.));
-                if list_right { body.child(panel).child(list) } else { body.child(list).child(panel) }
-            }
-            None => body.child(layout.flex_1()),
-        };
-        root.children(status).child(body).child(top_edge).children(sheet).into_any_element()
+        // The gap above the island moves the window, as a titlebar would.
+        let top_edge = self.grip(
+            "grip-top",
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(rems_from_px(look::ISLAND_INSET))
+                .bg(gpui_kit::transparent_black()),
+        );
+        let body = div().id("body").flex_1().min_h_0().flex().child(body);
+        root.children(banner).child(body).child(top_edge).children(sheet).into_any_element()
     }
 }

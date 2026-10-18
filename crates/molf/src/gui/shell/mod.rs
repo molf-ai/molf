@@ -17,6 +17,7 @@
 pub(crate) mod config;
 pub(crate) mod layout;
 mod notices;
+mod rtt;
 mod sessions;
 pub(crate) mod settings;
 
@@ -152,6 +153,8 @@ pub struct Shell {
     pub(super) asked: Option<crate::gui::host::ask::Pending>,
     /// Held for its socket: it goes with the process.
     pub(super) _askpass: Option<crate::gui::host::ask::Listening>,
+    /// The round trip to each host reached over the network (D289).
+    pub(super) rtt: HashMap<HostId, rtt::Rtt>,
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -211,6 +214,7 @@ impl Shell {
         shell.update(cx, |shell, cx| {
             shell.watch_config(cx);
             shell.connect_desktop(cx);
+            shell.start_pings(cx);
         });
         shell
     }
@@ -269,6 +273,7 @@ impl Shell {
                 asks: std::collections::VecDeque::new(),
                 asked: None,
                 _askpass: None,
+                rtt: HashMap::new(),
             }
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));

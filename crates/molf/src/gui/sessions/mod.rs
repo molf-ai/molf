@@ -20,45 +20,20 @@ use gpui_kit::{
     AnyElement, App, Context, DragMoveEvent, Entity, FocusHandle, Focusable, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
-use molf_keymap::actions::sessions::*;
-use molf_proto::{AgentState, SessionInfo};
+use molf_keymap::actions::{sessions::*, workspace as ws_actions};
 
 use super::{
     host::status::{Action, Status},
     shell::{self, Dragged, Shell},
     table::{HostId, Key},
 };
+use crate::gui::look;
 use crate::gui::scale::rems_from_px;
 use crate::t;
 
 mod row;
 
 use row::Row;
-
-/// The agent's state as a dot (S8), on the row and on the tab alike; nothing
-/// when there is no agent. Colour is never the only signal: waiting is a
-/// thick ring, a finished turn not yet seen a filled dot, working a filled
-/// dot of the accent, anything else a thin ring.
-pub fn agent_dot(info: &SessionInfo, theme: &gpui_kit::component::Theme) -> Option<gpui_kit::Div> {
-    let agent = info.agent.as_ref()?;
-    let (color, hollow, thick) = match (agent.state, agent.seen) {
-        (AgentState::Waiting, _) => (theme.warning, true, true),
-        (AgentState::Done, false) => (theme.success, false, false),
-        (AgentState::Working, _) => (theme.primary, false, false),
-        (AgentState::Done, true) | (AgentState::Present, _) | (AgentState::Unknown, _) => {
-            (theme.muted_foreground, true, false)
-        }
-    };
-    Some(
-        div()
-            .size(rems_from_px(8.))
-            .rounded_full()
-            .flex_none()
-            .when(hollow && thick, |d| d.border_2().border_color(color))
-            .when(hollow && !thick, |d| d.border_1().border_color(color))
-            .when(!hollow, |d| d.bg(color)),
-    )
-}
 
 /// Closing the tab of an unpinned session with a program running (D115):
 /// pin it and hide the tab, stop it, or leave everything as it was. The
@@ -294,26 +269,49 @@ impl SessionList {
     /// The head of a section (D115): its name and how many rows it holds. A
     /// row dropped on it joins the section at the boundary — the end of the
     /// pinned rows, the start of the others.
+    ///
+    /// Plain text (D289): the name in the secondary colour, the count muted,
+    /// and on hover a `+` for a new terminal.
     fn section_head(&self, pinned: bool, count: usize, boundary: usize, cx: &Context<Self>) -> AnyElement {
         let theme: &Theme = cx.theme();
+        let chrome = look::Chrome::of(theme);
         let target = Slot { index: boundary, pinned };
         let label = if pinned { t!("sessions-section-pinned") } else { t!("sessions-section-others") };
+        let add = (!pinned).then(|| {
+            Button::new("head-new-terminal")
+                .icon(IconName::Plus)
+                .ghost()
+                .xsmall()
+                .accessibility_label(t!("sessions-new-terminal"))
+                .invisible()
+                .group_hover("head", |s| s.visible())
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(ws_actions::NewTerminal), cx))
+        });
         div()
             .id(if pinned { "head-pinned" } else { "head-others" })
             .debug_selector(move || if pinned { "head-pinned".into() } else { "head-others".into() })
+            .group("head")
             .flex()
-            .items_baseline()
-            .gap_2()
-            .h(rems_from_px(26.))
-            .px_2()
-            .mt_1()
-            .rounded(theme.radius)
-            .text_xs()
+            .items_center()
+            .gap(rems_from_px(6.))
+            .h(rems_from_px(28.))
+            .pl(rems_from_px(8.))
+            .pr(rems_from_px(4.))
+            .mt(rems_from_px(6.))
+            .rounded(rems_from_px(look::HOVER_RADIUS))
+            .text_size(rems_from_px(look::TEXT_LABEL))
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            .text_color(theme.muted_foreground)
+            .text_color(chrome.secondary)
             .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
             .child(SharedString::from(label))
-            .child(div().font_weight(gpui_kit::FontWeight::NORMAL).child(SharedString::from(count.to_string())))
+            .child(
+                div()
+                    .font_weight(gpui_kit::FontWeight::NORMAL)
+                    .text_color(chrome.muted)
+                    .child(SharedString::from(count.to_string())),
+            )
+            .child(div().flex_1())
+            .children(add)
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
             )

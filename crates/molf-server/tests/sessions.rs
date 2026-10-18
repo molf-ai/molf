@@ -419,7 +419,7 @@ fn a_daemon_on_its_way_is_waited_for_not_started_again() {
     let lock =
         std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.lock()).unwrap();
     assert!(molf_platform::running::try_lock(&lock, true).unwrap());
-    std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "test")).unwrap();
+    std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "test", "test")).unwrap();
     let binding = {
         let dirs = dirs.clone();
         std::thread::spawn(move || {
@@ -460,12 +460,12 @@ fn a_daemon_taking_the_lock_is_waited_for_not_named() {
 
     let temp = common::temp_dir("molf-t");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let lock = hold_lock(&dirs, &molf_platform::running::record(i32::MAX as u32, "old-build"));
+    let lock = hold_lock(&dirs, &molf_platform::running::record(i32::MAX as u32, "old-build", "old"));
     let binding = {
         let dirs = dirs.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));
-            std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "test")).unwrap();
+            std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "test", "test")).unwrap();
             molf_server::run_in_process(dirs).expect("bound")
         })
     };
@@ -481,19 +481,20 @@ fn a_daemon_taking_the_lock_is_waited_for_not_named() {
     drop(lock);
 }
 
-/// D242: the build is read again once a socket answers — the daemon that
-/// answers may not be the one first read — and one of another build is
+/// D242: the record is read again once a socket answers — the daemon that
+/// answers may not be the one first read — and one of another protocol is
 /// named, not spoken to.
 #[test]
 fn a_socket_that_answers_is_checked_for_its_build() {
     let temp = common::temp_dir("molf-t");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let lock = hold_lock(&dirs, &molf_platform::running::record(std::process::id(), "test"));
+    let lock = hold_lock(&dirs, &molf_platform::running::record(std::process::id(), "test", "test"));
     let binding = {
         let dirs = dirs.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));
-            std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "a1b2c3d")).unwrap();
+            std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "a1b2c3d", "other"))
+                .unwrap();
             molf_server::run_in_process(dirs).expect("bound")
         })
     };
@@ -505,6 +506,20 @@ fn a_socket_that_answers_is_checked_for_its_build() {
         "{:?}",
         stream.map(drop)
     );
+    drop(lock);
+}
+
+/// D286: a daemon of another build that speaks this protocol is joined,
+/// not named — a window of last week keeps its sessions.
+#[test]
+fn a_daemon_of_another_build_and_this_protocol_is_joined() {
+    let temp = common::temp_dir("molf-t");
+    let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    let lock = hold_lock(&dirs, &molf_platform::running::record(std::process::id(), "a1b2c3d", "test"));
+    let _daemon = molf_server::run_in_process(dirs.clone()).expect("bound");
+    let mut never = || panic!("a daemon that answers is not started again");
+    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut never), false, &Default::default());
+    assert!(stream.is_ok(), "{:?}", stream.err());
     drop(lock);
 }
 

@@ -1,9 +1,9 @@
 //! The running daemon as its files say, for those who cannot ask it: a
 //! client of another build cannot read its hello (D204). Whether one runs is
 //! its lock, held for its whole life (DM2); who it is, the record inside the
-//! lock — its pid, how it is asked to leave, and its build, written whole in
-//! one line as it takes the lock (D242); its children, how many sessions it
-//! has.
+//! lock — its pid, how it is asked to leave, its build, and the fingerprint
+//! of the protocol it speaks (D286), written whole in one line as it takes
+//! the lock (D242); its children, how many sessions it has.
 
 use std::{
     fs::File,
@@ -104,16 +104,18 @@ pub enum Daemon {
     /// left by a daemon that crashed, read before the next one wrote its
     /// own. Who it is, is not known: it is waited for, never named.
     Changing,
-    /// The lock's holder: its pid and its build — `"unknown"` for a daemon
-    /// that wrote its pid alone, as builds before D242 did.
-    Running { pid: u32, build: String },
+    /// The lock's holder: its pid, its build and its protocol's
+    /// fingerprint — `"unknown"` for what a daemon did not write: its build
+    /// before D242, its fingerprint before D286.
+    Running { pid: u32, build: String, wire: String },
 }
 
-/// The line a daemon writes into its lock as it takes it: pid and build,
-/// whole, ended by a newline, so a reader tells a whole record from one
-/// being written.
-pub fn record(pid: u32, build: &str) -> String {
-    format!("{pid} {build}\n")
+/// The line a daemon writes into its lock as it takes it: pid, build and
+/// the protocol's fingerprint, whole, ended by a newline, so a reader tells
+/// a whole record from one being written. The fingerprint is last: a record
+/// of a daemon before D286 reads as an unknown one, so as another protocol.
+pub fn record(pid: u32, build: &str, wire: &str) -> String {
+    format!("{pid} {build} {wire}\n")
 }
 
 /// The daemon of `dirs` now.
@@ -123,7 +125,7 @@ pub fn daemon(dirs: &Dirs) -> Daemon {
     }
     let text = std::fs::read_to_string(dirs.lock()).unwrap_or_default();
     match parse(&text) {
-        Some((pid, build)) if crate::process::alive(pid) => Daemon::Running { pid, build },
+        Some((pid, build, wire)) if crate::process::alive(pid) => Daemon::Running { pid, build, wire },
         _ => Daemon::Changing,
     }
 }
@@ -137,13 +139,15 @@ pub fn build(dirs: &Dirs) -> Option<String> {
     }
 }
 
-/// A whole record: a line with the pid and, after a space, the build.
-fn parse(text: &str) -> Option<(u32, String)> {
+/// A whole record: a line with the pid and, after spaces, the build and
+/// the fingerprint.
+fn parse(text: &str) -> Option<(u32, String, String)> {
     let line = text.strip_suffix('\n')?;
-    let (pid, build) = line.split_once(' ').unwrap_or((line, ""));
-    let pid = pid.parse().ok().filter(|pid| *pid > 0)?;
-    let build = build.trim();
-    Some((pid, if build.is_empty() { "unknown".to_string() } else { build.to_string() }))
+    let mut fields = line.split(' ');
+    let pid = fields.next()?.parse().ok().filter(|pid| *pid > 0)?;
+    let mut field = || fields.next().map(str::trim).filter(|f| !f.is_empty()).unwrap_or("unknown").to_string();
+    let (build, wire) = (field(), field());
+    Some((pid, build, wire))
 }
 
 /// Asks the daemon in the lock file to leave, then waits for the lock to
@@ -255,13 +259,16 @@ mod tests {
     use super::*;
 
     /// A record is whole only with its newline; one with a pid alone is a
-    /// daemon of a build before records — of an unknown build, not none.
+    /// daemon of a build before records — of an unknown build, not none —
+    /// and one without a fingerprint is of an unknown protocol.
     #[test]
     fn a_record_is_read_only_whole() {
-        assert_eq!(parse(&record(812, "a1b2c3d")), Some((812, "a1b2c3d".to_string())));
+        let read = |build: &str, wire: &str| Some((812, build.to_string(), wire.to_string()));
+        assert_eq!(parse(&record(812, "a1b2c3d", "f00d")), read("a1b2c3d", "f00d"));
         assert_eq!(parse("812 a1b2"), None, "cut short");
         assert_eq!(parse(""), None, "not written yet");
-        assert_eq!(parse("812\n"), Some((812, "unknown".to_string())));
+        assert_eq!(parse("812\n"), read("unknown", "unknown"));
+        assert_eq!(parse("812 a1b2c3d\n"), read("a1b2c3d", "unknown"), "before D286");
         assert_eq!(parse("x y\n"), None);
     }
 
@@ -279,11 +286,11 @@ mod tests {
         std::fs::write(dirs.lock(), format!("{} ab", std::process::id())).unwrap();
         assert_eq!(daemon(&dirs), Daemon::Changing, "cut short");
         // A pid no process has: the record of a daemon that crashed.
-        std::fs::write(dirs.lock(), record(i32::MAX as u32 - 3, "old")).unwrap();
+        std::fs::write(dirs.lock(), record(i32::MAX as u32 - 3, "old", "w")).unwrap();
         assert_eq!(daemon(&dirs), Daemon::Changing, "a dead pid's");
-        std::fs::write(dirs.lock(), record(std::process::id(), "abc")).unwrap();
+        std::fs::write(dirs.lock(), record(std::process::id(), "abc", "w")).unwrap();
         let me = std::process::id();
-        assert_eq!(daemon(&dirs), Daemon::Running { pid: me, build: "abc".into() });
+        assert_eq!(daemon(&dirs), Daemon::Running { pid: me, build: "abc".into(), wire: "w".into() });
         drop(lock);
         // A test beside this one forks with `pre_exec`, and until its child
         // execs, the child holds a copy of every descriptor — this lock's

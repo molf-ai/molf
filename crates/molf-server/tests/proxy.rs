@@ -51,16 +51,19 @@ impl Drop for Dirs {
     }
 }
 
-/// The record in the daemon's lock: its pid and its build (D242).
+/// The record in the daemon's lock: its pid and its build (D242); the
+/// protocol's fingerprint after them is left out.
 fn record(dirs: &Dirs) -> (u32, String) {
     let text = std::fs::read_to_string(dirs.runtime.join("daemon.lock")).unwrap();
-    let (pid, build) = text.trim().split_once(' ').expect("a whole record");
-    (pid.parse().unwrap(), build.to_string())
+    let mut fields = text.split_whitespace();
+    let pid = fields.next().expect("a whole record").parse().unwrap();
+    (pid, fields.next().expect("a whole record").to_string())
 }
 
-/// The daemon `pid` written down as of `build`, as an update leaves it.
-fn pretend(dirs: &Dirs, pid: u32, build: &str) {
-    std::fs::write(dirs.runtime.join("daemon.lock"), format!("{pid} {build}\n")).unwrap();
+/// The daemon `pid` written down as of `build` and protocol `wire`, as an
+/// update leaves it.
+fn pretend(dirs: &Dirs, pid: u32, build: &str, wire: &str) {
+    std::fs::write(dirs.runtime.join("daemon.lock"), format!("{pid} {build} {wire}\n")).unwrap();
 }
 
 /// The proxy's status line, read a byte at a time: whatever follows it is
@@ -119,7 +122,7 @@ fn the_proxy_starts_the_daemon_and_then_is_a_pipe() {
     let _ = child.wait();
 }
 
-/// D204: a daemon of another build is named, not spoken to; `--replace`
+/// D204: a daemon of another protocol is named, not spoken to; `--replace`
 /// stops it and starts this build's.
 #[test]
 fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
@@ -129,7 +132,7 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     drop(stream);
     let _ = child.wait();
     let (pid, ours) = record(&dirs);
-    pretend(&dirs, pid, "a1b2c3d");
+    pretend(&dirs, pid, "a1b2c3d", "other");
 
     let (mut stream, mut child) = local(&dirs, &[]);
     let answer = status(&mut stream);
@@ -233,6 +236,26 @@ fn the_proxy_leaves_when_its_window_does() {
     assert!(left.elapsed() < Duration::from_secs(5));
 }
 
+/// D286: a daemon of another build that speaks this protocol is joined —
+/// a window of last week's build reaches a host updated since.
+#[test]
+fn a_daemon_of_another_build_and_this_protocol_is_joined() {
+    let dirs = dirs();
+    let (mut stream, mut child) = local(&dirs, &[]);
+    assert_eq!(status(&mut stream)["status"], "ready");
+    drop(stream);
+    let _ = child.wait();
+    let (pid, _) = record(&dirs);
+    let wire = String::from_utf8(Command::new(SERVER).arg("wire").output().unwrap().stdout).unwrap();
+    pretend(&dirs, pid, "a1b2c3d", wire.trim());
+
+    let (mut stream, mut child) = local(&dirs, &[]);
+    assert_eq!(status(&mut stream)["status"], "ready");
+    assert_eq!(record(&dirs), (pid, "a1b2c3d".to_string()), "the same daemon, not replaced");
+    talk(stream);
+    let _ = child.wait();
+}
+
 /// D229: the commands find the daemon as the proxy does, so one of another
 /// build is never spoken to — `status` names it, `devices` refuses, and
 /// `stop` stops it by its lock.
@@ -244,7 +267,7 @@ fn the_commands_do_not_talk_to_a_daemon_of_another_build() {
     drop(stream);
     let _ = child.wait();
     let (pid, _) = record(&dirs);
-    pretend(&dirs, pid, "a1b2c3d");
+    pretend(&dirs, pid, "a1b2c3d", "other");
 
     let run = |command: &str| Command::new(SERVER).arg(command).args(&dirs.flags).output().unwrap();
     let status = run("status");

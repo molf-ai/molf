@@ -7,9 +7,9 @@
 //! Two constraints shaped everything here, and they pull against each other:
 //! the types must be checked by a compiler on both ends, and the bytes must be
 //! cheap enough to send to a phone over a cellular link. A third — a daemon
-//! that outlives an app update still talking to the new client — is not taken
-//! on in the first version: window and daemon are one build (see
-//! [`PROTOCOL`]).
+//! that outlives a change of this crate still talking to the new client — is
+//! not taken on in the first version: a peer of another protocol is refused,
+//! not translated (see [`WIRE`]).
 //!
 //! ## Why not protobuf
 //!
@@ -62,31 +62,38 @@ pub use wire::{Encoding, ProtocolError};
 #[cfg(feature = "framing")]
 pub use wire::{Framed, RawSocket, Recv, Transport};
 
-/// The first version has no protocol versioning: the window and the daemon
-/// are one build of one binary, and nothing is kept so that a peer of another
-/// build can still read the stream. The number stays in the subprotocol only
-/// because the handshake names one; it is not bumped. A daemon left running
-/// from an older build is stopped by the person ("Quit and stop all
-/// sessions") — nothing here recognises it.
+/// The first version has no protocol versioning: nothing is kept so that a
+/// peer of another protocol can still read the stream. The number stays in
+/// the subprotocol only because the handshake names one; it is not bumped
+/// (D209). What tells two protocols apart is [`WIRE`].
 pub const PROTOCOL: u32 = 1;
 
-/// The WebSocket subprotocol string carrying version and encoding together.
+/// The protocol's fingerprint: a hash of this crate's sources, comments
+/// aside (`build.rs`, D286). Two builds with the same one read each other's
+/// stream; a window of last week's build keeps working with today's daemon
+/// as long as nothing here changed.
+pub const WIRE: &str = env!("MOLF_WIRE");
+
+/// The WebSocket subprotocol string carrying version, fingerprint and
+/// encoding together: `molf.1.<wire>.json`.
 ///
 /// The handshake already exists and already negotiates this; inventing an
 /// in-band hello just to pick an encoding would be a second handshake behind
-/// the first one.
+/// the first one. A peer of another fingerprint is refused here, before a
+/// message it could not read (D286).
 pub fn subprotocol(encoding: Encoding) -> String {
-    format!("molf.{PROTOCOL}.{}", encoding.name())
+    format!("molf.{PROTOCOL}.{WIRE}.{}", encoding.name())
 }
 
 /// Parses a subprotocol offered by a peer. `None` means "not ours, or a
-/// version we cannot speak" — the caller refuses the connection and says so,
+/// protocol we cannot speak" — the caller refuses the connection and says so,
 /// rather than guessing.
 pub fn parse_subprotocol(s: &str) -> Option<(u32, Encoding)> {
     let rest = s.strip_prefix("molf.")?;
-    let (version, encoding) = rest.split_once('.')?;
+    let (version, rest) = rest.split_once('.')?;
+    let (wire, encoding) = rest.split_once('.')?;
     let version: u32 = version.parse().ok()?;
-    if version != PROTOCOL {
+    if version != PROTOCOL || wire != WIRE {
         return None;
     }
     Some((version, Encoding::from_name(encoding)?))
@@ -107,7 +114,10 @@ mod tests {
     #[test]
     fn a_foreign_or_future_subprotocol_is_refused_not_guessed() {
         assert_eq!(parse_subprotocol("chat.1.json"), None);
-        assert_eq!(parse_subprotocol(&format!("molf.{}.json", PROTOCOL + 1)), None);
-        assert_eq!(parse_subprotocol("molf.1.cbor"), None);
+        assert_eq!(parse_subprotocol(&format!("molf.{}.{WIRE}.json", PROTOCOL + 1)), None);
+        assert_eq!(parse_subprotocol(&format!("molf.1.{WIRE}.cbor")), None);
+        // The form before D286, and a peer whose sources differ.
+        assert_eq!(parse_subprotocol("molf.1.json"), None);
+        assert_eq!(parse_subprotocol("molf.1.0000000000000000.json"), None);
     }
 }

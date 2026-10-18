@@ -44,16 +44,17 @@ pub fn try_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<DaemonLock>>
     let file = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dirs.lock())?;
     if molf_platform::running::try_lock(&file, true)? {
         // Who holds it — the pid, for `proxy --replace` and the count of
-        // sessions, and the build, for a client of another build that
-        // cannot read a hello (D204) — in one line written whole: read
-        // apart, a reader could pair this daemon's lock with the build the
-        // one before left beside it (D242). Until it is written, a reader
-        // sees no whole record and waits.
+        // sessions, the build, to name it, and the protocol's fingerprint,
+        // for a client of another protocol that cannot read a hello (D204,
+        // D286) — in one line written whole: read apart, a reader could
+        // pair this daemon's lock with the build the one before left
+        // beside it (D242). Until it is written, a reader sees no whole
+        // record and waits.
         let mut file = file;
         let _ = file.set_len(0).and_then(|()| {
             use std::io::{Seek, Write};
             file.seek(std::io::SeekFrom::Start(0))?;
-            file.write_all(molf_platform::running::record(std::process::id(), build).as_bytes())
+            file.write_all(molf_platform::running::record(std::process::id(), build, molf_proto::WIRE).as_bytes())
         });
         #[cfg(unix)]
         {

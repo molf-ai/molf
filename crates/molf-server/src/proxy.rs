@@ -1,6 +1,6 @@
 //! `molf-server proxy [--replace]`: what a window on another machine runs
 //! through `ssh` (D201). It makes sure this machine's daemon runs — of this
-//! build — and then joins its own standard streams to the daemon's socket.
+//! protocol, of whatever build (D286) — and then joins its own standard streams to the daemon's socket.
 //! The protocol is the window's and the daemon's; the proxy is a pipe and
 //! reads none of it (D206).
 //!
@@ -13,8 +13,8 @@
 //! not be read), so the window replaces an empty one without asking
 //! (D223). `failed` names the daemon's log there, where it says why; a
 //! window that does not know the field reads `failed` alone. On
-//! `build_mismatch` the proxy leaves; `--replace` stops the daemon of the
-//! other build first — every session on it stops with it — and starts this
+//! `build_mismatch` — a daemon of another protocol — the proxy leaves;
+//! `--replace` stops that daemon first — every session on it stops with it — and starts this
 //! one.
 //!
 //! The daemon is found and started the way every client here finds it
@@ -52,7 +52,7 @@ pub fn run(dirs: &Dirs, replace: bool, build: &str, start: Duration) -> i32 {
     molf_platform::process::on_input_closed(move || flag.store(true, Ordering::Release));
     let wait = Wait { cancel: Some(gone), give_up: Some(start) };
     let mut start = || daemon::spawn(&std::env::current_exe()?, dirs);
-    let socket = match daemon::ensure(dirs, build, Some(&mut start), replace, &wait) {
+    let socket = match daemon::ensure(dirs, molf_proto::WIRE, Some(&mut start), replace, &wait) {
         Ok(socket) => socket,
         Err(NoDaemon::OtherBuild { build: daemon, sessions }) => {
             // Counted here, where its processes are, so that the window

@@ -726,6 +726,8 @@ impl Worker {
             | Update::OpenWindow { .. }
             | Update::Clipboard { .. }
             | Update::DaemonSettings(_)
+            // The phone shows no chat yet (D291).
+            | Update::Chat { .. }
             // The daemon stopping on purpose is the window's switch (D105);
             // to the phone its close says it, and the link tries for the
             // next one.

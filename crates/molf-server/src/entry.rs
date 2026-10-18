@@ -117,6 +117,9 @@ pub struct Entry {
     /// waits rather than pasting between the first one's text and its
     /// Enter.
     pub submits: Arc<Mutex<crate::submit::Submits>>,
+    /// The agent's conversation as a chat, and who shows it (D291). Taken
+    /// after `meta`, never before it, and nothing is taken while it is held.
+    pub chat: Mutex<crate::chat::Chat>,
 }
 
 impl Entry {
@@ -136,6 +139,7 @@ impl Entry {
             published: Mutex::new(Published::default()),
             watchers: Mutex::new(Vec::new()),
             submits: Arc::default(),
+            chat: Mutex::default(),
         })
     }
 

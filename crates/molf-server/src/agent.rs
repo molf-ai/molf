@@ -13,7 +13,7 @@ use molf_proto::{AgentInfo, AgentState};
 
 use molf_platform::process::Watch;
 
-use crate::names;
+use crate::{chat::Conversation, names};
 
 #[derive(Debug, Default)]
 pub struct AgentTrack {
@@ -29,6 +29,8 @@ pub struct AgentTrack {
     /// The first prompt of a run names the session once (S4), unless the
     /// agent's own name for the conversation got there first (D106).
     named_this_run: bool,
+    /// Where the current run keeps its conversation, as it said (D291).
+    conversation: Option<Conversation>,
 }
 
 /// What an event changed.
@@ -59,6 +61,17 @@ impl AgentTrack {
         self.agent = None;
         self.run = None;
         self.watch = None;
+        self.conversation = None;
+    }
+
+    /// The current run's conversation, once it said where it keeps it.
+    pub fn conversation(&self) -> Option<&Conversation> {
+        self.conversation.as_ref()
+    }
+
+    /// The run whose hooks are listened to.
+    pub fn run(&self) -> Option<&str> {
+        self.run.as_deref()
     }
 
     /// One hook of an agent adapter, already translated into our terms.
@@ -83,6 +96,9 @@ impl AgentTrack {
                     && previous != event.run
                 {
                     self.closed_runs.insert(previous);
+                    // Its conversation went with it; the new run says its
+                    // own right after.
+                    self.conversation = None;
                 }
                 self.named_this_run = false;
                 agent.state = AgentState::Present;
@@ -140,6 +156,14 @@ impl AgentTrack {
                 self.exited();
                 return Changed { shown: before.is_some(), ..Default::default() };
             }
+            // What the chat reads (D291, D292); nothing the list shows.
+            Signal::Conversation { id, transcript } => {
+                self.run.get_or_insert_with(|| event.run.clone());
+                self.conversation = Some(Conversation { id: id.clone(), transcript: transcript.clone() });
+            }
+            Signal::Asked { .. } => {
+                self.run.get_or_insert_with(|| event.run.clone());
+            }
         }
         let mut watch = None;
         if self.run != before_run {
@@ -181,6 +205,7 @@ impl AgentTrack {
             return false;
         }
         self.watch = None;
+        self.conversation = None;
         if let Some(run) = self.run.take() {
             self.closed_runs.insert(run);
         }
@@ -340,6 +365,29 @@ mod tests {
         // An agent with a run is ended by its run, not by a process name.
         track.apply(&event("7-a", Signal::Working), true);
         assert!(!track.presence(None));
+    }
+
+    /// D291: a run's conversation is where it last said; a new run's is
+    /// not the old one's, and an ended run has none.
+    #[test]
+    fn a_conversation_belongs_to_its_run() {
+        let mut track = AgentTrack::default();
+        let conversation =
+            |id: &str| Signal::Conversation { id: id.into(), transcript: format!("/c/{id}.jsonl").into() };
+        track.apply(&event("7-a", Signal::Started), true);
+        assert!(!track.apply(&event("7-a", conversation("one")), true).shown, "nothing the list shows");
+        assert_eq!(track.conversation().map(|c| c.id.as_str()), Some("one"));
+        // `/clear`: the same run, another conversation.
+        track.apply(&event("7-a", Signal::Started), true);
+        track.apply(&event("7-a", conversation("two")), true);
+        assert_eq!(track.conversation().map(|c| c.id.as_str()), Some("two"));
+        track.apply(&event("8-b", Signal::Started), true);
+        assert_eq!(track.conversation(), None, "a new run has said nothing yet");
+        track.apply(&event("7-a", conversation("late")), true);
+        assert_eq!(track.conversation(), None, "a closed run's news is no news");
+        track.apply(&event("8-b", conversation("three")), true);
+        track.apply(&event("8-b", Signal::Ended), true);
+        assert_eq!(track.conversation(), None);
     }
 
     #[test]

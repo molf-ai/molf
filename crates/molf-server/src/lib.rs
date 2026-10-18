@@ -13,6 +13,7 @@
 
 mod adapters;
 mod agent;
+mod chat;
 mod clock;
 mod compress;
 mod convert;
@@ -227,6 +228,8 @@ impl Daemon {
             .name("compress".into())
             .spawn(move || compress::run(compressing))
             .expect("compress thread");
+        let tailing = hub.clone();
+        std::thread::Builder::new().name("chat".into()).spawn(move || chat::tail::run(tailing)).expect("chat thread");
         // A daemon started by a command that then never connects must not stay
         // for ever; one started by a window is kept alive by its connection.
         hub.consider_idle_exit();

@@ -42,6 +42,14 @@ impl Connection {
             Call::Kill { session, incarnation, if_idle } => self.kill(session, incarnation, if_idle),
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
             Call::Submit { session, incarnation, text } => return self.submit(id, session, incarnation, text),
+
+            // The chat (D291, D292).
+            Call::ChatAttach { session } => ok(hub.chat_attach(self.client, session)),
+            Call::ChatDetach { session } => {
+                hub.chat_detach(self.client, session);
+                CallResult::Ok
+            }
+            Call::ChatAnswer { session, ask, allow } => ok(hub.chat_answer(session, &ask, allow)),
             Call::SetTheme(theme) => {
                 self.set_theme(theme);
                 CallResult::Ok

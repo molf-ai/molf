@@ -95,16 +95,21 @@ pub(crate) fn prepare(runtime_dir: &Path, hook: &Path) -> std::io::Result<Inject
 pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
     match event {
         // Compaction restarts the "session" in the middle of a turn; the
-        // agent did not go anywhere and is not idle.
-        "SessionStart" if text(payload, "source") == "compact" => vec![],
-        "SessionStart" => vec![Signal::Started],
+        // agent did not go anywhere and is not idle. Its transcript is the
+        // same file, said again.
+        "SessionStart" if text(payload, "source") == "compact" => conversation(payload).into_iter().collect(),
+        "SessionStart" => std::iter::once(Signal::Started).chain(conversation(payload)).collect(),
         "UserPromptSubmit" => prompt(payload).into_iter().chain([Signal::Working]).collect(),
         "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "ElicitationResult" => vec![Signal::Working],
         // Fires the moment a permission dialog is needed. Questions to the
         // user (`AskUserQuestion`) and plan approval go through the same
         // path — their permission check answers "ask" — so this one event
         // covers "waits for a human" in all its forms.
-        "PermissionRequest" => vec![Signal::Waiting { what: text(payload, "tool_name").to_string() }],
+        "PermissionRequest" => {
+            let tool = text(payload, "tool_name").to_string();
+            let input = payload.get("tool_input").cloned().unwrap_or(Value::Null);
+            vec![Signal::Waiting { what: tool.clone() }, Signal::Asked { tool, input }]
+        }
         "Elicitation" => vec![Signal::Waiting { what: "elicitation".into() }],
         "Notification" => match text(payload, "notification_type") {
             // The same dialog as `PermissionRequest`, announced a few
@@ -125,6 +130,15 @@ pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
         "SessionEnd" => vec![Signal::Ended],
         _ => vec![],
     }
+}
+
+/// The run's conversation, from the fields every hook payload carries:
+/// `session_id` and `transcript_path` — absolute, inside whichever
+/// `CLAUDE_CONFIG_DIR` the run uses (D291). Nothing without both.
+fn conversation(payload: &Value) -> Option<Signal> {
+    let (id, transcript) = (text(payload, "session_id"), text(payload, "transcript_path"));
+    (!id.is_empty() && !transcript.is_empty())
+        .then(|| Signal::Conversation { id: id.to_string(), transcript: PathBuf::from(transcript) })
 }
 
 /// The glyphs Claude Code leads its title with. A title without one is not
@@ -200,6 +214,39 @@ mod tests {
             assert_eq!(translate("Notification", &json!({ "notification_type": kind })), vec![], "{kind}");
         }
         assert_eq!(translate("SessionStart", &json!({ "source": "compact" })), vec![]);
+    }
+
+    /// D291: the transcript is where the hook says, in any configuration
+    /// directory; a compaction says the same file again and starts nothing.
+    #[test]
+    fn a_session_start_says_where_the_conversation_is() {
+        let payload = json!({
+            "session_id": "5c1f",
+            "transcript_path": "/home/u/.claude-secondary/projects/-srv-app/5c1f.jsonl",
+            "source": "startup",
+        });
+        let conversation = Signal::Conversation {
+            id: "5c1f".into(),
+            transcript: PathBuf::from("/home/u/.claude-secondary/projects/-srv-app/5c1f.jsonl"),
+        };
+        assert_eq!(translate("SessionStart", &payload), vec![Signal::Started, conversation.clone()]);
+        let mut compact = payload.clone();
+        compact["source"] = json!("compact");
+        assert_eq!(translate("SessionStart", &compact), vec![conversation]);
+        assert_eq!(translate("SessionStart", &json!({ "source": "startup" })), vec![Signal::Started]);
+    }
+
+    /// D292: the question comes with what it is about.
+    #[test]
+    fn a_permission_request_says_what_is_asked() {
+        let payload = json!({ "tool_name": "Bash", "tool_input": { "command": "rm -rf target" } });
+        assert_eq!(
+            translate("PermissionRequest", &payload),
+            vec![
+                Signal::Waiting { what: "Bash".into() },
+                Signal::Asked { tool: "Bash".into(), input: json!({ "command": "rm -rf target" }) }
+            ]
+        );
         assert_eq!(translate("SessionEnd", &json!({ "reason": "clear" })), vec![]);
     }
 

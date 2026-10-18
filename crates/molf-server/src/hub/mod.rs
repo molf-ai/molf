@@ -28,6 +28,7 @@
 //! it so that a subscriber's snapshot and every change after it agree (D259).
 
 mod agents;
+pub(crate) mod chat;
 mod clients;
 mod events;
 mod net;
@@ -82,6 +83,9 @@ pub struct Hub {
     /// The screens' pump and the history's compressor wait on these.
     pump: Signal,
     compress: Signal,
+    /// The chat's tail waits on this: somebody began to show a chat, or a
+    /// conversation moved to another file (D291).
+    chat_wake: Signal,
 
     // sessions
     /// How sessions are started: what a window's hello tells it (D208).
@@ -143,6 +147,7 @@ impl Hub {
                 config: RwLock::new(config),
                 pump: Signal::default(),
                 compress: Signal::default(),
+                chat_wake: Signal::default(),
                 proc_poll_armed: AtomicBool::new(false),
                 leaving,
                 tray,

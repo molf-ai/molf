@@ -32,7 +32,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use notify::{RecursiveMode, Watcher};
+use notify::{
+    EventKind, RecursiveMode, Watcher,
+    event::{AccessKind, AccessMode},
+};
 
 use molf_platform::atomic::link_chain;
 
@@ -93,7 +96,10 @@ impl Watch {
         // An error from the backend (a queue overflow, say) means events were
         // lost, which is one more reason to look — so the result is ignored
         // and the files are compared either way.
-        let mut watcher = notify::recommended_watcher(move |_: notify::Result<notify::Event>| {
+        let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if event.is_ok_and(|event| is_a_read(&event.kind)) {
+                return;
+            }
             let _ = events.send(());
         })?;
         let weak_slot = Arc::downgrade(&slot);
@@ -172,6 +178,15 @@ impl<K: Copy, F: FnMut(K, Content)> Files<K, F> {
             }
         }
     }
+}
+
+/// inotify reports a file being opened, and `notify` asks for that; FSEvents
+/// and `ReadDirectoryChangesW` report no reads at all. Taken as a reason to
+/// look, a read makes the look itself the next event: every watcher re-read
+/// its files ten times a second for ever, and anyone reading the directory
+/// woke it. Closing after a write stays a reason — it is how a save ends.
+fn is_a_read(kind: &EventKind) -> bool {
+    matches!(kind, EventKind::Access(access) if *access != AccessKind::Close(AccessMode::Write))
 }
 
 fn directory_of(path: &Path) -> PathBuf {

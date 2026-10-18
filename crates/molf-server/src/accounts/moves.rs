@@ -98,22 +98,34 @@ fn quote(word: &str, flavour: Flavour) -> String {
 /// again on the account `dir` with `args`. The account goes in front, so
 /// the person sees which one: `CLAUDE_CONFIG_DIR=<dir>`, or for the default
 /// `MOLF_CLAUDE_ACCOUNT=` — the shim then clears a `CLAUDE_CONFIG_DIR` the
-/// shell may have, since the default is no variable at all. A space first
-/// keeps the line out of a history that ignores such lines (bash's
-/// `ignorespace`, zsh's `HIST_IGNORE_SPACE`, fish always).
-pub fn command_line(shell: &str, dir: &Path, default: bool, args: &[String]) -> String {
-    let flavour = flavour(shell);
-    let assignment = if default {
-        "MOLF_CLAUDE_ACCOUNT=".to_string()
+/// shell may have, since the default is no variable at all.
+pub fn claude_line(shell: &str, dir: &Path, default: bool, args: &[String]) -> String {
+    if default {
+        command_line(shell, ("MOLF_CLAUDE_ACCOUNT", ""), "claude", args)
     } else {
-        format!("CLAUDE_CONFIG_DIR={}", quote(&dir.to_string_lossy(), flavour))
-    };
+        command_line(shell, ("CLAUDE_CONFIG_DIR", &dir.to_string_lossy()), "claude", args)
+    }
+}
+
+/// The line typed at `shell` to run `program` with `args` and one variable
+/// set for it — the account's, in front where the person sees it; an empty
+/// value is set empty. A space first keeps the line out of a history that
+/// ignores such lines (bash's `ignorespace`, zsh's `HIST_IGNORE_SPACE`,
+/// fish always). What a move, a restore (D296) and a new account's login
+/// (D372) type.
+pub fn command_line(shell: &str, (name, value): (&str, &str), program: &str, args: &[String]) -> String {
+    let flavour = flavour(shell);
     let mut line = String::from(" ");
     if flavour == Flavour::Other {
         line.push_str("env ");
     }
-    line.push_str(&assignment);
-    line.push_str(" claude");
+    line.push_str(name);
+    line.push('=');
+    if !value.is_empty() {
+        line.push_str(&quote(value, flavour));
+    }
+    line.push(' ');
+    line.push_str(program);
     for arg in args {
         line.push(' ');
         line.push_str(&quote(arg, flavour));
@@ -173,20 +185,20 @@ mod tests {
     fn the_line_names_the_account_first_and_quotes_what_needs_it() {
         let resume = args(&["--resume", "abc-1", "--model", "opus", "--append-system-prompt", "be brief, it's late"]);
         assert_eq!(
-            command_line("zsh", Path::new("/home/u/.claude-secondary"), false, &resume),
+            claude_line("zsh", Path::new("/home/u/.claude-secondary"), false, &resume),
             " CLAUDE_CONFIG_DIR=/home/u/.claude-secondary claude --resume abc-1 --model opus \
              --append-system-prompt 'be brief, it'\\''s late'"
         );
         assert_eq!(
-            command_line("bash", Path::new("/home/u/.claude"), true, &args(&["--resume", "abc-1"])),
+            claude_line("bash", Path::new("/home/u/.claude"), true, &args(&["--resume", "abc-1"])),
             " MOLF_CLAUDE_ACCOUNT= claude --resume abc-1"
         );
         assert_eq!(
-            command_line("fish", Path::new("/home/my u/.claude-x"), false, &args(&["--system-prompt", "a\\b 'c'"])),
+            claude_line("fish", Path::new("/home/my u/.claude-x"), false, &args(&["--system-prompt", "a\\b 'c'"])),
             " CLAUDE_CONFIG_DIR='/home/my u/.claude-x' claude --system-prompt 'a\\\\b \\'c\\''"
         );
         assert_eq!(
-            command_line("nu", Path::new("/h/.claude-x"), false, &args(&["--resume", "i"])),
+            claude_line("nu", Path::new("/h/.claude-x"), false, &args(&["--resume", "i"])),
             " env CLAUDE_CONFIG_DIR=/h/.claude-x claude --resume i"
         );
     }
@@ -197,7 +209,7 @@ mod tests {
     fn a_posix_shell_reads_the_words_back() {
         let words =
             args(&["--resume", "abc", "--append-system-prompt", "it's \"$HOME\" `x` *", "--add-dir", "~", "=x"]);
-        let line = command_line("sh", Path::new("/my dir/.claude-x"), false, &words);
+        let line = claude_line("sh", Path::new("/my dir/.claude-x"), false, &words);
         let script = format!("claude() {{ printf '%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$@\"; }}\n{line}");
         let out = std::process::Command::new("/bin/sh").arg("-c").arg(&script).output().unwrap();
         let mut expected = vec!["/my dir/.claude-x".to_string()];

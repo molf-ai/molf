@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// The host's Claude Code account in the header of its sessions (D341):
-/// which account its sessions run on and how much of its two limits is
-/// used; a tap opens every account. Everything here is what the host's
+/// The host's Claude Code account in the header of its sessions (D341) —
+/// Codex's on a host with no Claude Code account (D374): which account its
+/// sessions run on and how much of its two limits is used; a tap opens
+/// every account, a page per provider. Everything here is what the host's
 /// daemon said, read by the core; a choice is one call, and the daemon
-/// moves the sessions (D295).
+/// moves Claude Code's sessions (D295).
 struct AccountHeader: View {
     @Bindable var model: Model
     let accounts: HostAccounts
@@ -15,12 +16,12 @@ struct AccountHeader: View {
         if let active = accounts.list.first(where: \.active) {
             let connected = host.status.kind == .connected
             VStack(alignment: .leading, spacing: 8) {
-                AccountPill(account: active) { model.openAccounts() }
+                AccountPill(account: active, provider: accounts.provider) { model.openAccounts() }
                     .opacity(connected ? 1 : 0.45)
                 // Offered, never taken: the person taps, and says yes.
                 if let suggestion = accounts.suggestion, connected {
                     Button {
-                        asking = SwitchTarget(dir: suggestion.dir, label: suggestion.label)
+                        asking = SwitchTarget(dir: suggestion.dir, label: suggestion.label, provider: accounts.provider)
                     } label: {
                         unlinked(.accountsSwitchTo(account: suggestion.label, percent: Int(suggestion.percent)))
                             .lineLimit(1)
@@ -45,6 +46,7 @@ struct AccountHeader: View {
 /// week, coloured as the window colours them.
 struct AccountPill: View {
     let account: AccountInfo
+    let provider: AccountProvider
     let open: () -> Void
 
     var body: some View {
@@ -71,7 +73,9 @@ struct AccountPill: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(.accountsPill(account: account.label)))
+        .accessibilityLabel(
+            Text(provider == .codex ? .codexAccountsPill(account: account.label) : .accountsPill(account: account.label))
+        )
         .accessibilityIdentifier("account-pill")
     }
 
@@ -145,7 +149,8 @@ extension UsageLevel {
 }
 
 /// Every account of the host with its usage and when each limit starts
-/// over; a tap on another one switches, once the person says yes.
+/// over; a tap on another one switches, once the person says yes. With
+/// accounts of both providers, a segment above chooses whose (D374).
 struct AccountsSheet: View {
     @Bindable var model: Model
     @State private var asking: SwitchTarget?
@@ -154,17 +159,31 @@ struct AccountsSheet: View {
         NavigationStack {
             if let host = model.host {
                 let connected = host.status.kind == .connected
+                let accounts = model.sheetAccounts
                 TimelineView(.everyMinute) { time in
                     List {
-                        if let accounts = model.shownAccounts {
+                        if model.accountPages.count > 1 {
+                            Picker(selection: $model.accountsPage) {
+                                Text(.accountsPageClaude).tag(AccountProvider.claude)
+                                Text(.accountsPageCodex).tag(AccountProvider.codex)
+                            } label: {
+                                EmptyView()
+                            }
+                            .pickerStyle(.segmented)
+                            .accessibilityIdentifier("accounts-page")
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
+                        }
+                        if let accounts {
                             Section {
                                 ForEach(Array(accounts.list.enumerated()), id: \.element.dir) { index, account in
-                                    row(account, now: time.date, connected: connected)
+                                    row(account, provider: accounts.provider, now: time.date, connected: connected)
                                         .accessibilityIdentifier("account-\(index)")
                                         .themedRow()
                                 }
                             } footer: {
-                                Text(.accountsHint)
+                                // What a switch does, as the core says it.
+                                Text(accounts.movesSessions ? .accountsHint : .codexAccountsHint)
                                     .foregroundStyle(Theme.muted)
                             }
                             let lines = moveLines(accounts.moves)
@@ -181,7 +200,12 @@ struct AccountsSheet: View {
                     }
                 }
                 .themedList()
-                .navigationTitle(Text(.accountsTitle(host: hostTitle(host))))
+                .navigationTitle(
+                    Text(
+                        accounts?.provider == .codex
+                            ? .codexAccountsTitle(host: hostTitle(host)) : .accountsTitle(host: hostTitle(host))
+                    )
+                )
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -198,10 +222,10 @@ struct AccountsSheet: View {
         .tint(Theme.accent)
     }
 
-    private func row(_ account: AccountInfo, now: Date, connected: Bool) -> some View {
+    private func row(_ account: AccountInfo, provider: AccountProvider, now: Date, connected: Bool) -> some View {
         Button {
             if !account.active {
-                asking = SwitchTarget(dir: account.dir, label: account.label)
+                asking = SwitchTarget(dir: account.dir, label: account.label, provider: provider)
             }
         } label: {
             VStack(alignment: .leading, spacing: 10) {
@@ -211,6 +235,12 @@ struct AccountsSheet: View {
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    // The plan as the service names it: data.
+                    if let plan = account.plan {
+                        Text(verbatim: plan)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.muted)
+                    }
                     Spacer(minLength: 8)
                     if account.active {
                         Label(.accountsActive, systemImage: "checkmark")
@@ -227,7 +257,7 @@ struct AccountsSheet: View {
                 ForEach(account.models, id: \.model) { model in
                     LimitDetail(name: Text(.accountsModelWeek(model: model.model)), limit: model.limit, now: now)
                 }
-                if let status = usageStatus(account.usage) {
+                if let status = usageStatus(account.usage, provider: provider) {
                     status.text
                         .font(.system(size: 13))
                         .foregroundStyle(status.warn ? Theme.needsYou : Theme.muted)
@@ -307,15 +337,19 @@ func resetsIn(_ at: UInt64, now: Date) -> Text {
 
 /// What is wrong with an account's usage, or how old it is; `true` when it
 /// is worth the warning colour.
-func usageStatus(_ usage: UsageState) -> (text: Text, warn: Bool)? {
-    switch usage {
-    case .fresh: nil
-    case .checking: (Text(.accountsChecking), false)
-    case .stale(let minutes): (Text(.accountsStale(minutes: Int(minutes))), false)
-    case .noCredentials: (Text(.accountsNoCredentials), false)
-    case .expired: (Text(.accountsExpired), false)
-    case .refused(let status): (Text(.accountsRefused(status: Int(status))), true)
-    case .unreachable: (Text(.accountsUnreachable), true)
+func usageStatus(_ usage: UsageState, provider: AccountProvider) -> (text: Text, warn: Bool)? {
+    switch (usage, provider) {
+    case (.fresh, _): nil
+    case (.checking, _): (Text(.accountsChecking), false)
+    case (.stale(let minutes), _): (Text(.accountsStale(minutes: Int(minutes))), false)
+    case (.noCredentials, _): (Text(.accountsNoCredentials), false)
+    case (.expired, .claude): (Text(.accountsExpired), false)
+    case (.expired, .codex): (Text(.codexAccountsExpired), false)
+    case (.apiKey, _): (Text(.accountsApiKey), false)
+    // A login Codex's own refresh did not keep, or signed out elsewhere.
+    case (.refused(401), .codex): (Text(.codexAccountsRefusedLogin), true)
+    case (.refused(let status), _): (Text(.accountsRefused(status: Int(status))), true)
+    case (.unreachable, _): (Text(.accountsUnreachable), true)
     }
 }
 
@@ -332,11 +366,13 @@ func unlinked(_ resource: LocalizedStringResource) -> Text {
 struct SwitchTarget: Equatable {
     let dir: String
     let label: String
+    let provider: AccountProvider
 }
 
 extension View {
-    /// "Switch to X?" — every Claude Code session of the host moves (S14),
-    /// so a tap alone never does it.
+    /// "Switch to X?" — every Claude Code session of the host moves (S14);
+    /// for Codex, every new run starts there (D371): a tap alone never does
+    /// either.
     func switchAccountAlert(model: Model, host: HostInfo, asking: Binding<SwitchTarget?>) -> some View {
         let target = asking.wrappedValue
         return alert(
@@ -345,9 +381,12 @@ extension View {
             presenting: target
         ) { target in
             Button(role: .cancel) {}
-            Button(.accountsSwitch) { model.switchAccount(to: target.dir) }
+            Button(.accountsSwitch) { model.switchAccount(to: target.dir, provider: target.provider) }
         } message: { target in
-            Text(.accountsSwitchMessage(host: hostTitle(host), account: target.label))
+            switch target.provider {
+            case .claude: Text(.accountsSwitchMessage(host: hostTitle(host), account: target.label))
+            case .codex: Text(.codexAccountsSwitchMessage(host: hostTitle(host), account: target.label))
+            }
         }
     }
 }

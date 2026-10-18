@@ -567,6 +567,32 @@ accounts-failed-print = { $session } stays: it runs with -p
 accounts-failed-no-transcript = { $session } stays: its conversation file is missing
 accounts-failed-did-not-stop = { $session } stays: Claude Code did not stop
 accounts-failed-copy = { $session } stays: its conversation could not be copied
+accounts-api-key = Signed in with an API key: no plan limits to show
+
+## Codex accounts beside Claude Code's: a page each (D370, D371, D373)
+
+# The names of the two pages; the one shown is a click or a swipe away.
+accounts-page-claude = Claude
+accounts-page-codex = Codex
+codex-accounts-button = Codex account: { $account }
+codex-accounts-title = Codex on { $host }
+codex-accounts-switch-hint = Choosing an account here applies to new Codex runs on this host. Running Codex sessions keep their account until they are started again.
+codex-accounts-expired = Usage unknown until Codex runs on this account again
+codex-accounts-refused-login = The usage service no longer takes this login: sign in again
+
+## A new account, logged in from a terminal (D372)
+
+accounts-add = Add account…
+accounts-add-claude-title = Add a Claude Code account
+accounts-add-codex-title = Add a Codex account
+accounts-add-name = Name
+# An example name, and the name the folder is shown with until one is typed.
+accounts-add-placeholder = work
+accounts-add-confirm = Open login
+accounts-add-invalid = Letters, digits, dashes and underscores only, at most 32, and not a backup's name
+accounts-add-taken = { $folder } is already an account here
+accounts-add-claude-hint = A terminal opens on { $host } with Claude Code in { $folder }. Type /login there; the account appears here once it is signed in.
+accounts-add-codex-hint = A terminal opens on { $host } running codex login with CODEX_HOME={ $folder }. The account appears here once it is signed in.
 
 ## Other hosts in the list (spec/remote.md RM11)
 

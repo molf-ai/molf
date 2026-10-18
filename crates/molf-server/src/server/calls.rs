@@ -156,12 +156,18 @@ impl Connection {
             | Call::GitPr { .. }
             | Call::GitSuggest { .. }) => return self.git(id, call),
 
-            // Claude Code accounts (D295).
+            // The agents' accounts (D295, D370, D372).
             Call::RefreshUsage => {
                 hub.refresh_usage();
                 CallResult::Ok
             }
-            Call::SetAccount { dir } => ok(hub.set_account(dir.as_path())),
+            Call::SetAccount { dir, provider } => ok(hub.set_account(provider, dir.as_path())),
+            Call::AddAccount { provider, name, cols, rows } => {
+                match hub.add_account(provider, &name, cols, rows, self.theme.map(|theme| (self.client, theme))) {
+                    Ok(session) => CallResult::Spawned { session },
+                    Err(error) => CallResult::Error(error),
+                }
+            }
 
             // Worktrees (D315, D317, D332, D351): `worktrees`.
             worktree @ (Call::WorktreeBases { .. }

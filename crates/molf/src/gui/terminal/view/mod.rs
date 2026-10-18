@@ -705,9 +705,10 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// Terminal | Chat, at the pane's top right while the agent can be shown
-    /// as a chat.
-    fn mode_switch(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    /// Terminal | Chat while the agent can be shown as a chat: over the
+    /// screen's top right corner, or — `floating` off — in the chat's own
+    /// header, where it covers no message.
+    fn mode_switch(&self, floating: bool, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         if !(self.chat_possible() || self.chat_shown) {
             return None;
         }
@@ -716,9 +717,7 @@ impl TerminalView {
         Some(
             div()
                 .debug_selector(|| "mode-switch".to_string())
-                .absolute()
-                .top(rems_from_px(6.))
-                .right(rems_from_px(14.))
+                .when(floating, |el| el.absolute().top(rems_from_px(6.)).right(rems_from_px(14.)))
                 .flex()
                 .gap(rems_from_px(2.))
                 .p(rems_from_px(2.))
@@ -900,8 +899,17 @@ impl Render for TerminalView {
                 .flex()
                 .flex_col()
                 .on_action(cx.listener(Self::on_toggle_chat))
+                .child(
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .flex()
+                        .justify_end()
+                        .px(rems_from_px(12.))
+                        .pt(rems_from_px(6.))
+                        .children(self.mode_switch(false, cx)),
+                )
                 .child(div().flex_1().min_h_0().child(chat))
-                .children(self.mode_switch(cx))
                 .children(self.status_line(cx))
                 .into_any_element();
         }
@@ -1009,7 +1017,7 @@ impl Render for TerminalView {
             )
             .children(compose)
             .children(self.status_line(cx))
-            .children(self.mode_switch(cx))
+            .children(self.mode_switch(true, cx))
             .into_any_element()
     }
 }

@@ -158,7 +158,9 @@ impl SessionList {
             )
             // Another host's folders say whose they are, as its rows do
             // (D211).
-            .children(shell.far_name(host).map(|far| {
+            // With a single other host there is nothing to tell apart, and
+            // its name on every folder is noise (flof).
+            .children(shell.far_name(host).filter(|_| shell.remote_hosts() > 1).map(|far| {
                 div()
                     .min_w_0()
                     .overflow_hidden()
@@ -234,7 +236,8 @@ impl SessionList {
         let here = self.window;
         let theme: &Theme = cx.theme();
         let host: HostId = folders[group].host;
-        let hover = theme.foreground.opacity(look::HOVER_ALPHA);
+        let chrome = look::Chrome::of(theme);
+        let hover = chrome.hover();
         shell
             .conversations_of(folders, group)
             .into_iter()
@@ -252,8 +255,10 @@ impl SessionList {
                     .pl(rems_from_px(26.))
                     .pr_1()
                     .rounded(rems_from_px(look::HOVER_RADIUS))
-                    .text_size(rems_from_px(11.))
-                    .text_color(theme.muted_foreground)
+                    .text_size(rems_from_px(look::TEXT_SMALL))
+                    // Secondary, not muted: Tokyo Night's muted colour is its
+                    // comment grey, unreadable over a light window behind.
+                    .text_color(chrome.secondary)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))

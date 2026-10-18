@@ -242,7 +242,7 @@ impl WindowView {
         let middle = match self.other_build(shell, cx) {
             Some(panel) => panel,
             None => {
-                let host = shell.host_name(shell.host_for(self.id));
+                let host = shell.host_name(shell.new_terminal_at(self.id, None).0);
                 let action =
                     |id: &'static str, label: String, key: Option<SharedString>, act: Box<dyn gpui_kit::Action>| {
                         div()

@@ -45,8 +45,14 @@ impl Shell {
     /// in front, else the first host that has any.
     pub(in crate::gui) fn accounts_host(&self, window: WindowId) -> Option<HostId> {
         let has = |host: HostId| self.accounts_of(host).is_some_and(|accounts| !accounts.list.is_empty());
+        // An empty window names the host its next terminal opens on (flof):
+        // with a remote host that is where the agents run.
         let front = self.model().selected_session(window).map(|session| session.host);
-        front.filter(|host| has(*host)).or_else(|| self.hosts().into_iter().find(|host| has(*host)))
+        let next = self.new_terminal_at(window, None).0;
+        front
+            .filter(|host| has(*host))
+            .or_else(|| has(next).then_some(next))
+            .or_else(|| self.hosts().into_iter().find(|host| has(*host)))
     }
 
     /// A host's accounts as its daemon last said.

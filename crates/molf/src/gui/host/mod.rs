@@ -56,6 +56,11 @@ impl Shell {
         self.links.iter().filter(|(_, link)| !link.core.trial()).map(|(c, _)| *c).collect()
     }
 
+    /// How many hosts other than this machine the window has.
+    pub fn remote_hosts(&self) -> usize {
+        self.hosts().into_iter().filter(|host| *host != crate::gui::table::LOCAL).count()
+    }
+
     /// A host's machine, as its daemon's hello said.
     pub fn machine_of(&self, host: HostId) -> &Machine {
         &self.link(host).machine

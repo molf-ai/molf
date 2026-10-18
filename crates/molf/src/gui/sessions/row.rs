@@ -235,7 +235,7 @@ impl SessionList {
                 .text_color(chrome.muted)
                 .child(SharedString::from(look::ago(at.elapsed())))
         });
-        let place = shell.far_name(id.host);
+        let place = shell.far_name(id.host).filter(|_| shell.remote_hosts() > 1);
         let under: AnyElement = match (away, state) {
             (true, _) => div().child(SharedString::from(t!("session-offline"))).into_any_element(),
             (false, AgentLook::NeedsYou) => div()

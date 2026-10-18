@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     gui::{
         shell::{Dragged, Shell, ShellEvent, notices::show_notices, shell},
-        table::{HostId, Key},
+        table::{HostId, Key, LOCAL},
         terminal::TerminalView,
         window::WindowView,
     },
@@ -325,6 +325,13 @@ impl Shell {
             let link = self.links.get(&host)?;
             Some(link.machine.home.as_ref()?.as_path().to_path_buf())
         };
+        // An empty window opens where the work is (flof): the first other
+        // host it has, rather than this machine, which with a remote host
+        // configured is mostly the client.
+        let on = on.or_else(|| {
+            let empty = self.layout.model().selected_session(window).is_none();
+            empty.then(|| self.hosts().into_iter().find(|host| *host != LOCAL)).flatten()
+        });
         window::new_terminal(&self.layout.core, self.table.sessions(), window, on, home)
     }
 

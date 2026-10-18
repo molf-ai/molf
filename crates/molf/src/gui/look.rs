@@ -63,9 +63,12 @@ pub const TEXT_SMALL: f32 = 11.0;
 
 // ── Fills ───────────────────────────────────────────────────────────────
 
-/// The window's material over the blurred desktop: its tint at this alpha.
-/// The island is painted over it and comes out at `window.opacity`.
-pub const MATERIAL_ALPHA: f32 = 0.55;
+/// The window's material over the blurred desktop: its tint at this share
+/// of `window.opacity` (flof). A share rather than a fixed alpha, so every
+/// opacity the setting allows stays reachable for the island over it with
+/// its shadow; 0.78 keeps the sidebar dark enough to read over a light
+/// window behind (0.55 alone left it grey).
+pub const MATERIAL_SHARE: f32 = 0.78;
 /// A hovered row or tab: the raised colour at this alpha.
 pub const HOVER_ALPHA: f32 = 0.5;
 /// Where the keyboard is: a ring of the focus colour at this alpha.
@@ -211,7 +214,7 @@ impl Surfaces {
     /// The material's alpha: never above the island's, and whole in an
     /// opaque window.
     fn material_alpha(self) -> f32 {
-        if self.opacity >= 1.0 { 1.0 } else { MATERIAL_ALPHA.min(self.opacity) }
+        if self.opacity >= 1.0 { 1.0 } else { MATERIAL_SHARE * self.opacity }
     }
 
     /// The window's material: the theme's title bar colour, which every

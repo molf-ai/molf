@@ -185,6 +185,7 @@ impl WindowView {
             if window.is_window_active() {
                 let id = this.id;
                 shell::later(cx, move |shell, cx| {
+                    shell.worktrees_on_return(cx);
                     if shell.model().active_window() != id {
                         let _ = shell.apply(cx, |ws| ws.set_active_window(id));
                     } else {
@@ -382,6 +383,9 @@ impl WindowView {
     ) -> AnyElement {
         let inset = rems_from_px(look::ISLAND_INSET);
         let active = model.active_group();
+        // However narrow the window, the list keeps room for its names
+        // (D333): the island gives way first.
+        let sidebar_min = rems_from_px(SIDEBAR_MIN);
         // The island's cell, its gap kept on every side the sidebar is not.
         let island = |content: AnyElement, left: Option<bool>| {
             div()
@@ -412,7 +416,7 @@ impl WindowView {
             // island beside it — never the list across the window.
             group::Shape::Sidebar { group, row: None, left } => {
                 let share = model.list_share.clamp(0.05, 0.9);
-                let sidebar = cell(share, self.sidebar(group, sidebar_lights, shell, frame, cx));
+                let sidebar = cell(share, self.sidebar(group, sidebar_lights, shell, frame, cx)).min_w(sidebar_min);
                 let rest = cell(1. - share, island(self.empty_island(shell, frame, cx), Some(left)));
                 let gap = div().flex_none().w(inset);
                 let row = div().size_full().flex().flex_row();
@@ -438,7 +442,8 @@ impl WindowView {
                     .cursor_col_resize()
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_drag(group::BorderDrag { split: id, boundary }, |_, _, _, cx| cx.new(|_| Blank));
-                let sidebar = cell(list_share, self.sidebar(group, sidebar_lights, shell, frame, cx));
+                let sidebar =
+                    cell(list_share, self.sidebar(group, sidebar_lights, shell, frame, cx)).min_w(sidebar_min);
                 let rest = cell(1. - list_share, island(content, Some(left)));
                 let row = div().id(("split", id.0)).size_full().flex().flex_row().on_drag_move(cx.listener(
                     move |_, event: &DragMoveEvent<group::BorderDrag>, _, cx| {
@@ -490,8 +495,10 @@ impl WindowView {
     }
 }
 
-/// The narrowest the sidebar gets when its border is dragged.
-const SIDEBAR_MIN: f32 = 160.0;
+/// The narrowest the sidebar gets, dragged or in a narrow window (D333):
+/// a project's name and a session's title keep about ten characters
+/// beside their marks. 160 left "n…" beside a count.
+const SIDEBAR_MIN: f32 = 200.0;
 
 /// What a dragged border shows under the cursor: nothing.
 struct Blank;

@@ -135,6 +135,7 @@ mod tests {
             agent: None,
             pinned: false,
             repo: None,
+            ports: None,
         }
     }
 

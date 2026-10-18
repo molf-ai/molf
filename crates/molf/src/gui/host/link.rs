@@ -369,6 +369,10 @@ impl Shell {
         self.carry_out_table(changes, cx);
         self.mark_seen_if_looked_at(cx);
         self.ask_conversations(Some(host), true, cx);
+        self.ask_worktrees(Some(host), true, cx);
+        // A new master, perhaps: the forwards asked of it again (D331).
+        self.reforward(host, cx);
+        self.follow_ports(host, cx);
         cx.notify();
     }
 

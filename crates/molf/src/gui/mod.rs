@@ -13,6 +13,7 @@ mod notify;
 mod pairing;
 mod palette;
 mod picker;
+mod ports;
 mod problems;
 pub(crate) mod scale;
 mod sessions;

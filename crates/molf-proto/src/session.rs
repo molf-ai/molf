@@ -81,6 +81,21 @@ pub struct SessionInfo {
     /// the list files it under when no project of the person's holds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<Box<Repo>>,
+    /// The TCP ports its processes listen on, lowest first (D330): what a
+    /// window opens in a browser, forwarded over its `ssh` from another
+    /// host (D331). Ports the kernel picked — a server bound to port 0 —
+    /// are left out: nobody types them into a browser. `None` for none;
+    /// boxed as `repo` is, since every message carrying a `SessionInfo`
+    /// grows with it ([`ports`](Self::ports) reads it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ports: Option<Box<Vec<u16>>>,
+}
+
+impl SessionInfo {
+    /// The ports it listens on, lowest first; empty for none.
+    pub fn ports(&self) -> &[u16] {
+        self.ports.as_deref().map_or(&[], Vec::as_slice)
+    }
 }
 
 /// A repository as the daemon found it from a folder, by its files alone

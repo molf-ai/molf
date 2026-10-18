@@ -1,8 +1,9 @@
 //! A folder of the list (S12, D290): its head — the project's mark in its
 //! colour, its name, how many sessions, and on hover the chevron that folds
-//! it and a "+" for a terminal in its folder — a line per worktree over that
-//! worktree's rows, and under the rows the agents' past conversations it
-//! offers to resume (S13).
+//! it and a "+" for a terminal in its folder — a line per worktree, over
+//! that worktree's rows or alone and muted when nobody works in it (D332),
+//! and under the rows the agents' past conversations it offers to resume
+//! (S13).
 
 use std::path::{Path, PathBuf};
 
@@ -17,12 +18,15 @@ use molf_core::projects::{Kind, worktree_name};
 use molf_layout::Place;
 use molf_proto::Conversation;
 
-use super::{Fold, SessionList, Slot};
+use super::{Fold, Hovered, SessionList, Slot};
 use crate::gui::{
     control::control_with_id,
     look,
     scale::rems_from_px,
-    shell::{self, Dragged, Shell, projects::ListFolder},
+    shell::{
+        self, Dragged, Shell,
+        projects::{ListFolder, WorktreeLine},
+    },
     table::HostId,
 };
 use crate::t;
@@ -112,6 +116,12 @@ impl SessionList {
     /// The head of a folder (S12). A click folds it here; "+" opens a
     /// terminal in its folder on its host; a row dropped on it goes before
     /// its first. "Other" has no mark of its own and no "+".
+    ///
+    /// The name comes first (D333): the count only when there is
+    /// something to count, the chevron, the agent and the "+" only while
+    /// the pointer is over the head — invisible, they would still take
+    /// their room from the name, and a narrow list showed "n…" beside a
+    /// "0".
     #[allow(clippy::too_many_arguments, reason = "one head, drawn from what the list already worked out")]
     pub(super) fn folder_head(
         &self,
@@ -134,15 +144,14 @@ impl SessionList {
             folder.name.clone().into()
         };
         let hover = theme.foreground.opacity(look::HOVER_ALPHA);
-        let plus = folder.root.clone().filter(|_| shell.connected_to(host)).map(|root| {
+        let hovered = self.hovered.as_ref() == Some(&Hovered::Head(fold.clone()));
+        let plus = folder.root.clone().filter(|_| hovered && shell.connected_to(host)).map(|root| {
             let selector = format!("project-new-{group}");
             let button = Button::new(SharedString::from(selector.clone()))
                 .icon(IconName::Plus)
                 .ghost()
                 .xsmall()
                 .accessibility_label(t!("project-new-terminal"))
-                .invisible()
-                .group_hover("folder-head", |s| s.visible())
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     let root = root.clone();
@@ -154,26 +163,26 @@ impl SessionList {
         // An agent in the project's folder, beside the terminal's "+"
         // (D318): what most new terminals there are for.
         let agent =
-            folder.root.clone().filter(|_| shell.connected_to(host) && shell.agent_command().is_some()).map(|root| {
-                let selector = format!("project-agent-{group}");
-                let button = Button::new(SharedString::from(selector.clone()))
-                    .icon(Icon::default().path(AGENT))
-                    .ghost()
-                    .xsmall()
-                    .accessibility_label(t!("project-new-agent"))
-                    .invisible()
-                    .group_hover("folder-head", |s| s.visible())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        let root = root.clone();
-                        shell::later(cx, move |shell, cx| {
-                            let line = shell.agent_command();
-                            shell.start_in(host, root, line, None, Place::Window(here), cx)
-                        });
-                        this.keyboard_to_terminal(cx);
-                    }));
-                div().flex_none().debug_selector(move || selector.clone()).child(button)
-            });
+            folder.root.clone().filter(|_| hovered && shell.connected_to(host) && shell.agent_command().is_some()).map(
+                |root| {
+                    let selector = format!("project-agent-{group}");
+                    let button = Button::new(SharedString::from(selector.clone()))
+                        .icon(Icon::default().path(AGENT))
+                        .ghost()
+                        .xsmall()
+                        .accessibility_label(t!("project-new-agent"))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            let root = root.clone();
+                            shell::later(cx, move |shell, cx| {
+                                let line = shell.agent_command();
+                                shell.start_in(host, root, line, None, Place::Window(here), cx)
+                            });
+                            this.keyboard_to_terminal(cx);
+                        }));
+                    div().flex_none().debug_selector(move || selector.clone()).child(button)
+                },
+            );
         let tooltip: Option<SharedString> = folder.root.as_ref().map(|root| root.display().to_string().into());
         let menu_folder = folder.clone();
         let icon = if other {
@@ -185,16 +194,22 @@ impl SessionList {
         } else {
             mark(&folder.icon, folder.color, &folder.name)
         };
+        let count = folder.rows.len();
+        let listed = self.all_worktrees.contains(&fold);
+        let list = cx.entity().downgrade();
+        let hover_fold = fold.clone();
+        let menu_fold = fold.clone();
         let head = control_with_id(SharedString::from(selector.clone()), Role::ListItem, name.clone())
             .debug_selector(move || selector.clone())
-            .group("folder-head")
             .flex()
             .items_center()
             .gap_2()
             .h(rems_from_px(28.))
+            .flex_none()
             .pl_2()
             .pr_1()
             .mt_1()
+            .overflow_hidden()
             .rounded(rems_from_px(look::HOVER_RADIUS))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
@@ -205,7 +220,8 @@ impl SessionList {
             .child(icon)
             .child(
                 div()
-                    .min_w_0()
+                    .flex_shrink(1.)
+                    .min_w(look::name_floor(&name))
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
@@ -214,13 +230,16 @@ impl SessionList {
                     .text_color(theme.foreground)
                     .child(name),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(rems_from_px(11.))
-                    .text_color(theme.muted_foreground)
-                    .child(SharedString::from(folder.rows.len().to_string())),
-            )
+            // Nothing to count says nothing (D333).
+            .when(count > 0, |head| {
+                head.child(
+                    div()
+                        .flex_none()
+                        .text_size(rems_from_px(11.))
+                        .text_color(theme.muted_foreground)
+                        .child(SharedString::from(count.to_string())),
+                )
+            })
             // Another host's folders say whose they are, as its rows do
             // (D211).
             // With a single other host there is nothing to tell apart, and
@@ -228,6 +247,8 @@ impl SessionList {
             .children(shell.far_name(host).filter(|_| shell.remote_hosts() > 1).map(|far| {
                 div()
                     .min_w_0()
+                    // The host goes before the name does.
+                    .flex_shrink(8.)
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
@@ -237,14 +258,12 @@ impl SessionList {
             }))
             .child(div().flex_1())
             // Folded, the chevron says so all the time; open, on hover.
-            .child(
-                div()
-                    .flex_none()
-                    .child(chevron(folded, theme))
-                    .when(!folded, |c| c.invisible().group_hover("folder-head", |s| s.visible())),
-            )
+            .when(folded || hovered, |head| head.child(div().flex_none().child(chevron(folded, theme))))
             .children(agent)
             .children(plus)
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                this.hover(Hovered::Head(hover_fold.clone()), *hovered, cx)
+            }))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_fold(fold.clone(), cx)))
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
@@ -253,42 +272,112 @@ impl SessionList {
         if other {
             return head.into_any_element();
         }
-        head.context_menu(move |menu, _, _| folder_menu(menu, &menu_folder, here)).into_any_element()
+        head.context_menu(move |menu, _, _| {
+            let menu = folder_menu(menu, &menu_folder, here);
+            // A repository's worktrees, a tool's own too (D332): only
+            // where the host listed any.
+            if menu_folder.root.is_none() {
+                return menu;
+            }
+            let (list, fold) = (list.clone(), menu_fold.clone());
+            menu.separator().item(PopupMenuItem::new(t!("project-show-all-worktrees")).checked(listed).on_click(
+                move |_, _, cx| {
+                    let fold = fold.clone();
+                    let _ = list.update(cx, |this, cx| this.toggle_all_worktrees(fold, cx));
+                },
+            ))
+        })
+        .into_any_element()
     }
 
-    /// The line over a worktree's rows: its branch, else what its folder
-    /// adds to the project's name.
+    /// The line over a worktree's rows (D290), or of a worktree nobody
+    /// works in that the host listed (D332): its branch, else what its
+    /// folder adds to the project's name. An idle one is muted, and a
+    /// click on it — or on its agent button, shown on hover — starts a new
+    /// agent there (`agent.command`; a plain terminal when that is empty).
     pub(super) fn worktree_line(
         &self,
         folder: &ListFolder,
-        worktree: &Path,
+        line: &WorktreeLine,
         branch: Option<String>,
+        shell: &Shell,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme: &Theme = cx.theme();
+        let chrome = look::Chrome::of(theme);
         let own = folder.root.clone().unwrap_or_default();
+        let worktree = line.path.as_path();
         let name = branch.unwrap_or_else(|| worktree_name(worktree, &own));
         let tooltip: SharedString = worktree.display().to_string().into();
         let selector = format!("worktree-{name}");
         let (host, here, path) = (folder.host, self.window, worktree.to_path_buf());
-        // A line is there because sessions work in it (D290).
-        let sessions = folder.rows.iter().filter(|row| row.worktree.as_deref() == Some(worktree)).count();
-        let removable = crate::gui::worktrees::remove::removable(worktree, sessions);
+        let idle = line.sessions == 0;
+        let removable = crate::gui::worktrees::remove::removable(worktree, line.sessions);
+        let hovered = self.hovered.as_ref() == Some(&Hovered::Line(host, path.clone()));
+        let connected = shell.connected_to(host);
+        let start = {
+            let path = path.clone();
+            move |cx: &mut gpui_kit::App| {
+                let path = path.clone();
+                shell::later(cx, move |shell, cx| {
+                    let line = shell.agent_command();
+                    shell.start_in(host, path, line, None, Place::Window(here), cx)
+                })
+            }
+        };
+        let agent = (hovered && connected).then(|| {
+            let selector = format!("worktree-agent-{name}");
+            let start = start.clone();
+            let button = Button::new(SharedString::from(selector.clone()))
+                .icon(Icon::default().path(AGENT))
+                .ghost()
+                .xsmall()
+                .accessibility_label(t!("project-new-agent"))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    start(cx);
+                    this.keyboard_to_terminal(cx);
+                }));
+            div().flex_none().debug_selector(move || selector.clone()).child(button)
+        });
+        let hover = chrome.hover();
+        let hover_path = path.clone();
         div()
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
             .flex()
             .items_center()
             .gap_1()
-            .h(rems_from_px(20.))
+            .h(rems_from_px(22.))
             .pl(rems_from_px(26.))
+            .pr_1()
+            .rounded(rems_from_px(look::HOVER_RADIUS))
             .text_size(rems_from_px(11.))
             .text_color(theme.muted_foreground)
+            // Nobody works in it: there, not in the way.
+            .when(idle, |line| line.opacity(0.6))
+            .when(idle && connected, |line| line.cursor_pointer().hover(move |s| s.bg(hover)))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .child(Icon::default().path(BRANCH).size(rems_from_px(11.)).flex_none())
             .child(
-                div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(SharedString::from(name)),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(name)),
             )
+            .children(agent)
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                this.hover(Hovered::Line(host, hover_path.clone()), *hovered, cx)
+            }))
+            .when(idle && connected, |line| {
+                line.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    start(cx);
+                    this.keyboard_to_terminal(cx);
+                }))
+            })
             .context_menu(move |menu, _, _| worktree_menu(menu, host, &path, removable, here))
             .into_any_element()
     }
@@ -323,6 +412,7 @@ impl SessionList {
                     .items_center()
                     .gap_2()
                     .h(rems_from_px(24.))
+                    .flex_none()
                     .pl(rems_from_px(26.))
                     .pr_1()
                     .rounded(rems_from_px(look::HOVER_RADIUS))

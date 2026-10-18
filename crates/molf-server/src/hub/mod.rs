@@ -12,6 +12,7 @@
 //!   size, colours (`launcher`);
 //! - `events` — what a pty says on its own: output, title, folder, exit, and
 //!   the look at the foreground processes (`proc_poll_armed`);
+//! - `ports` — the ports the sessions listen on (`ports_armed`, `ports`);
 //! - `agents` — agents' hooks and the adapters found (`agents`);
 //! - `clients` — connections, subscriptions and the GUI seat;
 //! - `settings` — `daemon.json` as the daemon reads and serves it (`config`,
@@ -38,6 +39,7 @@ mod clients;
 mod events;
 mod kept;
 mod net;
+mod ports;
 mod sessions;
 mod settings;
 #[cfg(test)]
@@ -100,6 +102,13 @@ pub struct Hub {
     // events
     /// Whether a look at the foreground processes is already scheduled.
     proc_poll_armed: AtomicBool,
+    /// Whether a look at the ports is already coming (`ports`, D330).
+    ports_armed: AtomicBool,
+    /// Whether the look of a while later, while some session listens, is
+    /// coming.
+    ports_recheck: AtomicBool,
+    /// What the last look at the ports saw.
+    ports: Mutex<crate::ports::Ports>,
 
     // agents
     /// What became of each agent adapter, as last looked at (DM15).
@@ -167,6 +176,9 @@ impl Hub {
                 compress: Signal::default(),
                 chat_wake: Signal::default(),
                 proc_poll_armed: AtomicBool::new(false),
+                ports_armed: AtomicBool::new(false),
+                ports_recheck: AtomicBool::new(false),
+                ports: Mutex::default(),
                 leaving,
                 tray,
                 dirs,

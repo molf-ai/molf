@@ -67,6 +67,12 @@ fn a_worktree_is_made_and_removed_with_the_sessions_in_it() {
     let path = top.join("shop-feat-sound");
     assert_eq!((made.path.as_path(), made.copied.as_slice()), (path.as_path(), [".env".to_string()].as_slice()));
     assert_eq!(made.setup, None, "nothing to set up");
+    // Listed under the project with its branch, sessions or none (D332).
+    let CallResult::Worktrees { repos } = peer.call(Call::Worktrees { folders: vec![WirePath::new(&repo)] }) else {
+        panic!("worktrees")
+    };
+    let listed: Vec<_> = repos[0].worktrees.iter().map(|w| (w.path.as_path(), w.branch.as_deref())).collect();
+    assert_eq!(listed, [(repo.as_path(), Some("main")), (path.as_path(), Some("feat/sound"))]);
     // Taken: refused in its own terms, nothing overwritten.
     let refused = peer.call(Call::CreateWorktree(new));
     assert!(matches!(refused, CallResult::WorktreeRefused(WorktreeFailure::Exists { path: p }) if p.as_path() == path));

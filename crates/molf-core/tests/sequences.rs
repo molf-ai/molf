@@ -498,6 +498,7 @@ fn row(id: u64, pinned: bool) -> SessionInfo {
         agent: None,
         pinned,
         repo: None,
+        ports: None,
     }
 }
 

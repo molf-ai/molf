@@ -60,6 +60,7 @@
     "copy_on_select": false, "clipboard_write": true, "primary_selection": true
   },
   "sidebar": { "side": "left", "conversations": 3 },
+  "ports": { "auto": false },
   "agent": { "notify": "done", "sound": "system", "command": "claude" },
   "microphone": { "device": null },
   "voice": { "host": null },
@@ -110,7 +111,9 @@ worktree репозитория проекта попадают под него 
 `icon` — имя иконки Lucide, без него — `folder-git-2` и цвет по имени);
 `sidebar.conversations` — сколько
 прошлых разговоров Claude Code показывать под проектом, 0 — ни одного
-(S13); `hosts` — другие хосты окна, по имени для
+(S13); `ports.auto` — пробрасывать порт сессии другого хоста сюда, как
+только она его слушает, а не по первому клику ([sessions.md](sessions.md)
+S20, D331); `hosts` — другие хосты окна, по имени для
 `ssh` ([remote.md](remote.md) RM4, D201); `name` в `daemon.json` — как
 этот хост называется во всех окнах и на телефонах, `null` — имя
 машины в ОС ([remote.md](remote.md) RM7a, D218); `agents.track: false` — новые сессии без шимов агентов, агент

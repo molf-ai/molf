@@ -33,6 +33,13 @@ pub struct Meta {
     /// theme of `Entry::theme_of`. Kept so that a restart of the process
     /// starts in it; not written down.
     pub theme: Option<molf_proto::Theme>,
+    /// The session's own program and its arguments, as it was started:
+    /// `None` is the shell. What a restored session starts again (D296).
+    pub program: Option<String>,
+    pub args: Vec<String>,
+    /// The repository of the folder last asked about, and that folder:
+    /// found again only when the folder changes (S12).
+    pub repo: Option<(std::path::PathBuf, Option<molf_proto::Repo>)>,
 }
 
 impl Meta {
@@ -113,6 +120,13 @@ pub struct Entry {
     render: Mutex<Option<Instant>>,
     published: Mutex<Published>,
     watchers: Mutex<Vec<Watcher>>,
+    /// Submitted messages waiting for their turn (D291): a second one
+    /// waits rather than pasting between the first one's text and its
+    /// Enter.
+    pub submits: Arc<Mutex<crate::submit::Submits>>,
+    /// The agent's conversation as a chat, and who shows it (D292). Taken
+    /// after `meta`, never before it, and nothing is taken while it is held.
+    pub chat: Mutex<crate::chat::Chat>,
 }
 
 impl Entry {
@@ -131,6 +145,8 @@ impl Entry {
             render: Mutex::new(None),
             published: Mutex::new(Published::default()),
             watchers: Mutex::new(Vec::new()),
+            submits: Arc::default(),
+            chat: Mutex::default(),
         })
     }
 
@@ -255,7 +271,16 @@ impl Entry {
     }
 
     pub fn info(&self) -> SessionInfo {
-        let meta = self.meta.lock().unwrap();
+        let mut meta = self.meta.lock().unwrap();
+        let cwd = meta.cwd.cwd().to_path_buf();
+        let repo = match &meta.repo {
+            Some((folder, repo)) if *folder == cwd => repo.clone(),
+            _ => {
+                let repo = crate::repo::resolve(&cwd);
+                meta.repo = Some((cwd, repo.clone()));
+                repo
+            }
+        };
         SessionInfo {
             id: self.id,
             incarnation: self.incarnation(),
@@ -268,6 +293,7 @@ impl Entry {
             lifecycle: meta.lifecycle.clone(),
             agent: meta.agent.info().cloned(),
             pinned: meta.pinned,
+            repo: repo.map(Box::new),
         }
     }
 }

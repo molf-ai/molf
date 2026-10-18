@@ -35,7 +35,7 @@ pub use ghostty_vt::{
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
-pub use process::Foreground;
+pub use process::{Foreground, arguments};
 use pty::{Terminal, spawn_threads};
 pub use pwd::{Location, decode_pwd};
 
@@ -446,8 +446,9 @@ impl Session {
         Ok(())
     }
 
-    /// Bytes accepted and not yet taken by the pty.
-    #[cfg(test)]
+    /// Bytes accepted and not yet taken by the pty: zero once everything
+    /// queued so far is in the program's input. What a daemon waits on
+    /// before the Enter of a submitted message (D291).
     pub fn queued_input_bytes(&self) -> usize {
         self.shared.input.queued_bytes()
     }

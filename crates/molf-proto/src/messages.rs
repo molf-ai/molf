@@ -16,6 +16,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    accounts::Accounts,
+    chat::{ChatItem, ChatLive},
     error::CallError,
     git::{GitDiff, GitState},
     input::Input,
@@ -217,6 +219,39 @@ pub enum Call {
     MarkSeen {
         session: SessionId,
     },
+    /// A message typed somewhere else than the terminal — a field under it,
+    /// the chat, a phone — into the program as one whole (D291): the daemon
+    /// pastes `text` (bracketed when the program asked) and then presses
+    /// Enter itself, once the paste has reached the pty and settled. Two
+    /// keystroke messages from a window a network away could arrive split
+    /// by the latency and land the Enter inside the paste; one call cannot.
+    /// The answer comes after the Enter is queued. Refused with
+    /// `agent_asking` while the session's agent waits for an answer: the
+    /// Enter would answer it.
+    Submit {
+        session: SessionId,
+        incarnation: u32,
+        text: String,
+    },
+    // ---- the chat (D292)
+    /// Shows the session's agent as a chat: the reply is `Ok`, and
+    /// `Update::Chat` follows with the conversation so far, then with each
+    /// change, until `ChatDetach`. Refused with `missing` when the session's
+    /// agent has said nothing of a transcript.
+    ChatAttach {
+        session: SessionId,
+    },
+    ChatDetach {
+        session: SessionId,
+    },
+    /// The person's answer to the question `ask` (`ChatAsk::id`), as the
+    /// keys that answer it in the terminal (D293). Refused with `stale` when
+    /// that question is not the one asked now.
+    ChatAnswer {
+        session: SessionId,
+        ask: String,
+        allow: bool,
+    },
     /// This client's theme (T11): what a program in a session it types
     /// into is told when it asks for its colours. Nothing is drawn with it —
     /// every client draws with its own. Sent again when the theme changes;
@@ -282,6 +317,15 @@ pub enum Call {
     },
     /// What the network side listens on now, and who is connected.
     NetStatus,
+    /// The agents' past conversations that ran in these folders or inside
+    /// them, newest first, at most `limit` per folder: what the list offers
+    /// to resume under a project (spec/sessions.md S13). Claude Code's
+    /// transcripts, from every configuration directory of the daemon's
+    /// home. The answer is `Conversations`.
+    Conversations {
+        folders: Vec<WirePath>,
+        limit: u16,
+    },
     // ---- the phone (spec/mobile.md, MB4)
     /// Opens the pairing window for five minutes: the answer is the link
     /// the QR shows. A second one replaces the first, whose secret is then
@@ -366,6 +410,17 @@ pub enum Call {
     /// person's Claude plan, so only ever asked for by a person.
     GitSuggest {
         session: SessionId,
+    },
+    // ---- Claude Code accounts (D295); windows only
+    /// Asks every account's usage now rather than at the next look: a
+    /// window opening the accounts' menu. Answered at once; what comes of it
+    /// arrives as `StateChanged::accounts`.
+    RefreshUsage,
+    /// The account new Claude Code runs on this host start on, by its
+    /// `dir`. Running sessions follow: idle ones at once, working ones when
+    /// their turn ends (`Accounts::moves`).
+    SetAccount {
+        dir: WirePath,
     },
 }
 
@@ -554,7 +609,31 @@ pub enum CallResult {
         url: String,
         existed: bool,
     },
+    /// Newest first.
+    Conversations {
+        conversations: Vec<Conversation>,
+    },
     Error(CallError),
+}
+
+/// An agent's conversation that can be resumed (S13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conversation {
+    /// `claude`.
+    pub agent: String,
+    /// What the agent resumes it by: `claude --resume <id>`.
+    pub id: String,
+    /// Where it ran; it is resumed there.
+    pub cwd: WirePath,
+    /// The name the agent or the person gave it, else its first prompt —
+    /// shortened. Data, not a label.
+    pub title: String,
+    /// Its last write, in seconds since the Unix epoch.
+    pub modified: u64,
+    /// The agent's configuration directory, when it is not the default
+    /// one: the resume runs with `CLAUDE_CONFIG_DIR` set to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_dir: Option<WirePath>,
 }
 
 /// Where the match sits in the viewport the daemon has just scrolled to.
@@ -570,6 +649,18 @@ pub struct SearchMatch {
 pub enum Update {
     Screen {
         delta: ScreenDelta,
+    },
+    /// The chat of a session this client attached to (D292): the items
+    /// from number `first` on, and the live part whole. `reset` starts over —
+    /// the first answer to `ChatAttach`, another conversation in the
+    /// session, a client fallen behind what is kept.
+    Chat {
+        session: SessionId,
+        #[serde(default, skip_serializing_if = "is_false")]
+        reset: bool,
+        first: u64,
+        items: Vec<ChatItem>,
+        live: ChatLive,
     },
     /// Title and bell: what the engine noticed (T19). The mouse mode rides
     /// in the screen delta instead (D107), so a client that attaches later
@@ -668,6 +759,10 @@ pub struct DaemonState {
     /// anybody else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+    /// The host's Claude Code accounts (D295): to windows, `None` to a
+    /// phone, which shows none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<Accounts>,
 }
 
 /// The parts of `DaemonState` that are different now, each whole; `None` is
@@ -684,6 +779,9 @@ pub struct StateChange {
     /// To a paired phone only, as in `DaemonState`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+    /// To windows only, as in `DaemonState`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<Accounts>,
 }
 
 impl StateChange {

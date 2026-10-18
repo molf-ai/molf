@@ -30,28 +30,31 @@ struct Daemon {
     _temp: tempfile::TempDir,
 }
 
-fn daemon_json(config: &Path, port: u16) {
-    daemon_json_with(config, port, "");
-}
-
 /// The network on, and `extra` — more members of the object — as written.
 /// On Windows the shell is Git Bash's `sh`: the tests type POSIX into it,
 /// and the default there is PowerShell.
 fn daemon_json_with(config: &Path, port: u16, extra: &str) {
+    daemon_json_terminal(config, port, &[], extra);
+}
+
+/// As [`daemon_json_with`], with members of `terminal` besides the shell.
+fn daemon_json_terminal(config: &Path, port: u16, terminal: &[String], extra: &str) {
     std::fs::create_dir_all(config).unwrap();
-    #[cfg(unix)]
-    let shell = String::new();
+    #[allow(unused_mut)]
+    let mut terminal = terminal.to_vec();
     #[cfg(windows)]
-    let shell = {
+    {
         let root =
             std::env::var_os("ProgramFiles").map_or_else(|| "C:\\Program Files".into(), std::path::PathBuf::from);
         let sh = root.join("Git").join("bin").join("sh.exe");
         assert!(sh.is_file(), "{} is missing: the tests need Git for Windows", sh.display());
-        format!(r#", "terminal": {{ "shell": {} }}"#, serde_json::to_string(&sh.to_string_lossy()).unwrap())
-    };
+        terminal.push(format!(r#""shell": {}"#, serde_json::to_string(&sh.to_string_lossy()).unwrap()));
+    }
+    let terminal =
+        if terminal.is_empty() { String::new() } else { format!(r#", "terminal": {{ {} }}"#, terminal.join(", ")) };
     std::fs::write(
         config.join("daemon.json"),
-        format!(r#"{{ "net": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{shell}{extra} }}"#),
+        format!(r#"{{ "net": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{terminal}{extra} }}"#),
     )
     .unwrap();
 }
@@ -73,10 +76,15 @@ fn start(port: u16) -> Daemon {
 }
 
 fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
+    start_in_with(temp, port, &[])
+}
+
+/// As [`start_in`], with members of `terminal` in daemon.json.
+fn start_in_with(temp: tempfile::TempDir, port: u16, terminal: &[String]) -> Daemon {
     #[cfg(windows)]
     tell_msys_on_failure();
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    daemon_json(&dirs.config, port);
+    daemon_json_terminal(&dirs.config, port, terminal, "");
     let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
     assert!(until(|| !hub.net_addrs().is_empty()), "no listener");
     Daemon { hub, dirs, _temp: temp }
@@ -161,6 +169,7 @@ struct Noted {
     hosts: Mutex<u32>,
     sessions: Mutex<Vec<String>>,
     screens: Mutex<Vec<u64>>,
+    chats: Mutex<Vec<u64>>,
     settings: Mutex<Vec<String>>,
     notices: Mutex<Vec<Notice>>,
     attention: Mutex<Vec<(u64, String, Option<molf_mobile::AgentDot>)>>,
@@ -176,6 +185,9 @@ impl Listener for Noted {
     }
     fn screen_changed(&self, _host: String, session: u64) {
         self.screens.lock().unwrap().push(session);
+    }
+    fn chat_changed(&self, _host: String, session: u64) {
+        self.chats.lock().unwrap().push(session);
     }
     fn settings_changed(&self, host: String) {
         self.settings.lock().unwrap().push(host);
@@ -590,7 +602,8 @@ fn a_new_daemon_takes_the_shown_session_away() {
     let temp = daemon._temp;
     drop(daemon.hub);
     std::thread::sleep(Duration::from_millis(500));
-    let daemon = start_in(temp, port);
+    // Without the sessions kept (D296): with them, it would come back.
+    let daemon = start_in_with(temp, port, &[r#""restore": false"#.to_string()]);
     assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
     assert!(until(|| core.sessions(host.clone()).iter().all(|s| s.id != session.id.0)));
     assert!(!daemon.hub.has_session(session.id));
@@ -849,6 +862,7 @@ impl Listener for Echo {
     }
     fn sessions_changed(&self, _host: String) {}
     fn screen_changed(&self, _host: String, _session: u64) {}
+    fn chat_changed(&self, _host: String, _session: u64) {}
     fn settings_changed(&self, _host: String) {}
     fn notice(&self, _host: String, _notice: Notice) {}
     fn attention(&self, _host: String, _session: u64, _name: String, _state: molf_mobile::AgentDot) {}
@@ -1327,4 +1341,97 @@ fn the_phone_paints_a_screen_in_its_own_theme() {
     };
     assert!(until(|| red().is_some()), "{}", screen_text(&core, &host, session.id.0));
     assert_eq!(red(), Some((Some(0xef7177), 0xd5d2c8, 0x0b0e14)));
+}
+
+/// D292, D293 from the phone: the conversation as rows, a message shown at
+/// once and sent whole, a permission answered — against a daemon whose
+/// agent's hooks are handed in and whose "agent" is `cat -v`.
+#[cfg(unix)]
+#[test]
+fn the_phone_shows_an_agent_as_a_chat_and_writes_to_it() {
+    use molf_mobile::{ChatRow, ChatSendState};
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = match desk.call_blocking(
+        Call::Spawn(Spawn {
+            cwd: WirePath::new(&folder),
+            program: Some("/bin/sh".into()),
+            args: vec!["-c".into(), "stty raw -echo; printf '\\033[?2004hready>'; exec cat -v".into()],
+            cols: 80,
+            rows: 24,
+            name: Some("agent".into()),
+        }),
+        WAIT,
+    ) {
+        CallResult::Spawned { session } => session,
+        other => panic!("spawn: {other:?}"),
+    };
+    assert!(until(|| !names(&core, &host).is_empty()));
+    let said = |text: &str| {
+        serde_json::json!({ "type": "user", "uuid": text, "message": { "role": "user", "content": text } }).to_string()
+            + "\n"
+    };
+    let transcript = folder.join("conversation.jsonl");
+    std::fs::write(&transcript, said("an earlier message")).unwrap();
+    let event = |signal| molf_agents::HookEvent {
+        session: session.id.0,
+        incarnation: session.incarnation,
+        run: "r1".into(),
+        agent: molf_agents::Agent::Claude,
+        signal,
+    };
+    daemon.hub.agent_event(event(molf_agents::Signal::Started));
+    daemon
+        .hub
+        .agent_event(event(molf_agents::Signal::Conversation { id: "c1".into(), transcript: transcript.clone() }));
+
+    let (h, s) = (host.clone(), session.id.0);
+    let chat = || core.chat(h.clone(), s);
+    assert!(chat().is_none(), "nothing before it is attached");
+    core.chat_attach(host.clone(), session.id.0);
+    assert!(until(|| chat().is_some_and(|c| c.loaded && !c.rows.is_empty())), "{:?}", chat());
+    assert_eq!(chat().unwrap().rows, vec![ChatRow::User { number: 0, text: "an earlier message".into() }]);
+    assert!(noted.chats.lock().unwrap().contains(&session.id.0));
+
+    // Sent from the phone: pending at once, delivered as one paste and its
+    // Enter, gone when the transcript has it.
+    let id = core.chat_send(host.clone(), session.id.0, "fix the build".into()).expect("attached");
+    assert_eq!(chat().unwrap().pending[0].id, id);
+    assert!(until(|| chat().unwrap().pending.first().is_some_and(|p| p.state == ChatSendState::Delivered)));
+    assert!(
+        until(|| daemon_text(&desk, session.id).contains("^[[200~fix the build^[[201~^M")),
+        "{}",
+        daemon_text(&desk, session.id)
+    );
+    let mut file = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
+    std::io::Write::write_all(&mut file, said("fix the build").as_bytes()).unwrap();
+    assert!(until(|| chat().unwrap().pending.is_empty() && chat().unwrap().rows.len() == 2), "{:?}", chat());
+
+    // A permission question, answered from the phone: Enter into the pty.
+    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "Bash".into() }));
+    daemon.hub.agent_event(event(molf_agents::Signal::Asked {
+        tool: "Bash".into(),
+        input: serde_json::json!({ "command": "cargo test" }),
+    }));
+    assert!(until(|| chat().unwrap().question.is_some()));
+    let question = chat().unwrap().question.unwrap();
+    assert_eq!((question.tool.as_str(), question.summary.as_str(), question.answerable), ("Bash", "cargo test", true));
+    let refused = core.chat_send(host.clone(), session.id.0, "while it asks".into()).unwrap();
+    assert!(until(|| chat().unwrap().pending.iter().any(|p| p.id == refused && p.state == ChatSendState::Refused)));
+    core.chat_forget(host.clone(), session.id.0, refused);
+    core.chat_answer(host.clone(), session.id.0, question.id, true);
+    assert!(until(|| chat().unwrap().question.is_none()));
+    assert!(until(|| daemon_text(&desk, session.id).contains("^M^M")), "{}", daemon_text(&desk, session.id));
+    assert!(chat().unwrap().pending.is_empty());
+
+    // The terminal's text line, sent whole as well.
+    core.submit(host.clone(), session.id.0, "from the line".into());
+    assert!(until(|| daemon_text(&desk, session.id).contains("from the line^[[201~^M")));
+
+    core.chat_detach(host.clone(), session.id.0);
+    assert!(chat().is_none());
 }

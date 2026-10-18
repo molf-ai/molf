@@ -816,6 +816,15 @@ private class ScriptedCore : CoreInterface {
     override fun text(host: String, session: ULong, text: String) { calls += "text $host $session $text" }
     override fun extraKey(host: String, session: ULong, name: String, mods: UByte) { calls += "extraKey $host $session $name mods=$mods" }
     override fun paste(host: String, session: ULong, text: String) { calls += "paste $host $session $text" }
+    override fun submit(host: String, session: ULong, text: String) { calls += "submit $host $session $text" }
+    // The chat (D292): the app draws none yet, the core has it ready.
+    override fun chatAttach(host: String, session: ULong) { calls += "chatAttach $host $session" }
+    override fun chatDetach(host: String, session: ULong) { calls += "chatDetach $host $session" }
+    override fun chat(host: String, session: ULong): molf.core.ChatSnapshot? = null
+    override fun chatSend(host: String, session: ULong, text: String): ULong? = null
+    override fun chatForget(host: String, session: ULong, pending: ULong) {}
+    override fun chatInterrupt(host: String, session: ULong) { calls += "chatInterrupt $host $session" }
+    override fun chatAnswer(host: String, session: ULong, question: String, allow: Boolean) { calls += "chatAnswer $host $session $question $allow" }
     override fun scroll(host: String, session: ULong, rows: Float, col: UShort, row: UShort): ScrollPosition? {
         calls += "scroll $host $session $rows at $col,$row"
         return null

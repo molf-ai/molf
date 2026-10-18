@@ -308,8 +308,18 @@ commands! {
         Stop () in "SessionList", hidden => "cmd-sessions-stop";
         /// The row under the list's cursor, or else the active tab's session
         /// (D115). No key by default: the menu and the palette.
-        TogglePin () needs [Terminal] => "cmd-sessions-toggle-pin";
+        TogglePin () needs [Terminal], hidden => "cmd-sessions-toggle-pin";
         LeaveList () in "SessionList", hidden => "cmd-sessions-leave-list";
+    }
+
+    projects {
+        /// A folder on one of the window's hosts as a project: the list
+        /// groups the sessions in it under its name (S12, D290).
+        Add () => "cmd-projects-add";
+        /// Another folder of a project — a git worktree beside it.
+        AddFolder () => "cmd-projects-add-folder";
+        /// A project out of `projects`; its sessions run on, under "Other".
+        Remove () => "cmd-projects-remove";
     }
 
     switcher {
@@ -333,6 +343,14 @@ commands! {
         ScrollPageDown () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-page-down";
         ScrollToTop () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-to-top";
         ScrollToBottom () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-to-bottom";
+        /// A field under the terminal to write a whole message in, sent at
+        /// once — paste and Enter by the daemon (D291) — or the field put
+        /// away again. Without a context: it works from the field as well.
+        ToggleCompose () needs [Terminal] => "cmd-terminal-toggle-compose";
+        /// The agent's conversation as a chat in place of its terminal, or
+        /// the terminal back (D292). Nothing where no agent tells where its
+        /// conversation is.
+        ToggleChat () needs [Terminal] => "cmd-terminal-toggle-chat";
     }
 
     voice {

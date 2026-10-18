@@ -23,6 +23,7 @@ fn session() -> SessionInfo {
             seen: false,
         }),
         pinned: false,
+        repo: None,
     }
 }
 
@@ -158,6 +159,7 @@ fn the_daemon_state_and_its_changes_round_trip_and_a_problem_nobody_knows_is_an_
         voice: true,
         name: "studio".into(),
         extra_keys: Some(vec![vec![ExtraKey { key: "ESC".into(), popup: None }]]),
+        accounts: Some(accounts()),
     };
     let message = ServerMessage::Reply(Reply { id: 3, result: CallResult::State(state.clone()) });
     for back in round_trip(&message) {
@@ -172,7 +174,7 @@ fn the_daemon_state_and_its_changes_round_trip_and_a_problem_nobody_knows_is_an_
     for back in round_trip(&update) {
         let ServerMessage::Update(Update::StateChanged(back)) = back else { panic!("shape changed") };
         assert_eq!(back, change);
-        assert_eq!((back.voice, back.extra_keys), (None, None));
+        assert_eq!((back.voice, back.extra_keys, back.accounts), (None, None, None));
     }
     let future = json!({"t": "update", "body": {"update": "state_changed", "body": {"problems": [{"kind": "disk_on_fire", "how": "badly"}]}}});
     for encoding in BOTH {
@@ -330,4 +332,80 @@ fn a_pin_names_the_session_and_the_side() {
         let ClientMessage::Request(Request { call: Call::SetPinned { session, pinned }, .. }) = back else { panic!() };
         assert_eq!((session, pinned), (SessionId(3), true));
     }
+}
+
+fn accounts() -> Accounts {
+    let limit = |percent, resets_at| Limit { percent, resets_at };
+    Accounts {
+        list: vec![
+            ClaudeAccount {
+                dir: WirePath::from("/home/user/.claude"),
+                email: Some("me@example.com".into()),
+                default: true,
+                usage: Usage {
+                    report: Some(UsageReport {
+                        at: 1_790_000_000,
+                        five_hour: Some(limit(37.5, Some(1_790_003_600))),
+                        seven_day: Some(limit(81.0, None)),
+                        scoped: vec![ScopedLimit { name: "Fable".into(), limit: limit(12.0, Some(1_790_500_000)) }],
+                    }),
+                    problem: Some(UsageProblem::Refused { status: 429 }),
+                },
+            },
+            ClaudeAccount {
+                dir: WirePath::from("/home/user/.claude-secondary"),
+                email: None,
+                default: false,
+                usage: Usage { report: None, problem: Some(UsageProblem::NoCredentials) },
+            },
+        ],
+        active: WirePath::from("/home/user/.claude-secondary"),
+        moves: vec![
+            Move { session: SessionId(7), state: MoveState::AfterTurn },
+            Move { session: SessionId(8), state: MoveState::Moving },
+            Move {
+                session: SessionId(9),
+                state: MoveState::Failed { why: MoveFailure::Copy { detail: "full".into() } },
+            },
+            Move { session: SessionId(10), state: MoveState::Failed { why: MoveFailure::NoShell } },
+        ],
+    }
+}
+
+/// The accounts of a host (D295): the whole state round-trips in both
+/// encodings, a change carries it whole, and a state nobody knows is an
+/// error rather than a guess.
+#[test]
+fn the_accounts_and_their_moves_round_trip() {
+    let change =
+        ServerMessage::Update(Update::StateChanged(StateChange { accounts: Some(accounts()), ..Default::default() }));
+    for back in round_trip(&change) {
+        let ServerMessage::Update(Update::StateChanged(back)) = back else { panic!("shape changed") };
+        assert_eq!(back.accounts, Some(accounts()));
+        assert_eq!((back.problems, back.voice, back.name), (None, None, None));
+    }
+    // What is not known is not on the wire at all, in either encoding.
+    let bare = Usage::default();
+    assert_eq!(serde_json::to_value(&bare).unwrap(), json!({}));
+    let future = json!({"session": 3, "state": {"state": "teleported"}});
+    for encoding in BOTH {
+        let bytes = encoding.encode(&future).unwrap();
+        assert!(encoding.decode::<Move>(&bytes).is_err());
+    }
+}
+
+#[test]
+fn choosing_an_account_and_asking_its_usage_are_calls() {
+    let calls = [Call::SetAccount { dir: WirePath::from("/home/user/.claude-secondary") }, Call::RefreshUsage];
+    for call in calls {
+        let message = ClientMessage::Request(Request { id: 5, call: call.clone() });
+        for back in round_trip(&message) {
+            let ClientMessage::Request(Request { id: 5, call: back }) = back else { panic!("shape changed") };
+            assert_eq!(format!("{back:?}"), format!("{call:?}"));
+        }
+    }
+    assert_eq!(
+        serde_json::to_value(Call::SetAccount { dir: WirePath::from("/h/.claude") }).unwrap(),
+        json!({"call": "set_account", "dir": "/h/.claude"})
+    );
 }

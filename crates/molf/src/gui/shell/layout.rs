@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     gui::{
         shell::{Dragged, Shell, ShellEvent, notices::show_notices, shell},
-        table::{HostId, Key},
+        table::{HostId, Key, LOCAL},
         terminal::TerminalView,
         window::WindowView,
     },
@@ -214,6 +214,17 @@ impl Shell {
         cx.emit(ShellEvent::FocusTerminal(window));
     }
 
+    /// The terminal `window` is about: the one in front of its active group,
+    /// or with the list in front there, the one last looked at in the window
+    /// — what the island's foot line speaks of (D289).
+    pub fn front_of(&self, window: WindowId) -> Option<Key> {
+        let model = self.layout.model();
+        model.selected_session(window).or_else(|| {
+            let tab = model.first_shown_in(window, self.table.recent().iter().copied())?;
+            model.tab(tab)?.session()
+        })
+    }
+
     /// Whether the person is looking at this session: its tab is the selected
     /// one of the active group of the active window (S10). Shown in a second,
     /// inactive group is not looking.
@@ -314,6 +325,13 @@ impl Shell {
             let link = self.links.get(&host)?;
             Some(link.machine.home.as_ref()?.as_path().to_path_buf())
         };
+        // An empty window opens where the work is (flof): the first other
+        // host it has, rather than this machine, which with a remote host
+        // configured is mostly the client.
+        let on = on.or_else(|| {
+            let empty = self.layout.model().selected_session(window).is_none();
+            empty.then(|| self.hosts().into_iter().find(|host| *host != LOCAL)).flatten()
+        });
         window::new_terminal(&self.layout.core, self.table.sessions(), window, on, home)
     }
 

@@ -11,25 +11,31 @@
 //! package's and the phone core's — can run the same daemon inside their own
 //! process (`run_in_process`).
 
+mod accounts;
 mod adapters;
 mod agent;
+mod chat;
 mod clock;
 mod compress;
+mod conversations;
 mod convert;
 mod cwd;
 mod entry;
 mod git;
 mod hub;
+mod keep;
 mod launch;
 mod lifecycle;
 mod names;
 mod net;
 mod pump;
 mod registry;
+mod repo;
 mod seat;
 mod server;
 mod settings;
 mod signal;
+mod submit;
 pub mod timing;
 mod tracker;
 mod tray;
@@ -219,6 +225,7 @@ impl Daemon {
         config.attach(&hub);
         let hooks = adapters::listen(&hub);
         hub.net().start();
+        hub.start_accounts();
 
         let pumping = hub.clone();
         std::thread::Builder::new().name("pump".into()).spawn(move || pump::run(pumping)).expect("pump thread");
@@ -227,6 +234,15 @@ impl Daemon {
             .name("compress".into())
             .spawn(move || compress::run(compressing))
             .expect("compress thread");
+        // What the last daemon left, before anyone is served: a window that
+        // connects finds its sessions where its tabs expect them (D296).
+        let (kept, writer) = keep::open(&hub.dirs.state);
+        if let Some(writer) = writer {
+            hub.start_keeping(writer);
+        }
+        hub.restore(kept);
+        let tailing = hub.clone();
+        std::thread::Builder::new().name("chat".into()).spawn(move || chat::tail::run(tailing)).expect("chat thread");
         // A daemon started by a command that then never connects must not stay
         // for ever; one started by a window is kept alive by its connection.
         hub.consider_idle_exit();
@@ -243,6 +259,8 @@ impl Daemon {
             hooks.shutdown();
         }
         self.hub.drain_outboxes();
+        // The sessions as the last change before the stop left them.
+        self.hub.flush_kept();
         tracing::info!("leaving");
     }
 }

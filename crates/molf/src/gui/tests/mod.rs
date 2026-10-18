@@ -3,14 +3,17 @@
 //! the helpers every subsystem's tests share; the tests themselves are in
 //! the files beside it, one per subsystem.
 
+mod accounts;
 mod attention;
 mod changes;
+mod chat;
 mod fake_daemon;
 mod hosts;
 mod layout;
 mod link;
 mod list;
 mod pairing;
+mod projects;
 mod settings;
 mod terminal;
 mod voice;

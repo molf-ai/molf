@@ -74,12 +74,6 @@ pub(in crate::gui) fn is_open(window: WindowId, cx: &App) -> bool {
 }
 
 impl Shell {
-    /// The session in front in `window`: the selected tab of its active
-    /// group, when that is a terminal.
-    pub(in crate::gui) fn session_in_front(&self, window: WindowId) -> Option<Key> {
-        self.model().window(window)?.active().selected()?.session()
-    }
-
     pub(in crate::gui) fn open_changes(&mut self, window: WindowId, cx: &mut Context<Self>) {
         let following = cx.default_global::<Changes>().following.is_some();
         let follow = (!following).then(|| cx.observe_self(|shell: &mut Shell, cx| shell.watch_changes(cx)));
@@ -112,7 +106,7 @@ impl Shell {
             }
         }
         for window in open {
-            if let Some(front) = self.session_in_front(window) {
+            if let Some(front) = self.front_of(window) {
                 want.entry(front.host).or_default().1.push(wire(front));
             }
         }
@@ -172,6 +166,23 @@ impl Shell {
     }
 }
 
+/// Icons the library does not ship: Lucide's, as its own are.
+#[derive(Clone, Copy)]
+enum Glyph {
+    Branch,
+    Diff,
+}
+
+impl gpui_kit::component::IconNamed for Glyph {
+    fn path(self) -> gpui_kit::SharedString {
+        match self {
+            Glyph::Branch => "icons/changes/branch.svg",
+            Glyph::Diff => "icons/changes/file-diff.svg",
+        }
+        .into()
+    }
+}
+
 /// Lines added: the colour the owner named, Tokyo Night's green; a light
 /// theme's own green, where that one would not read.
 pub(in crate::gui) fn added_color(theme: &Theme) -> Hsla {
@@ -210,7 +221,7 @@ pub(in crate::gui) fn badge(key: Key, cx: &App) -> Option<AnyElement> {
     Some(
         h_flex()
             .flex_none()
-            .text_xs()
+            .text_size(rems_from_px(crate::gui::look::TEXT_SMALL))
             .when(counts, |el| el.child(line_counts(added, removed, theme)))
             .when(!counts, |el| el.child(div().size(rems_from_px(6.)).rounded_full().bg(theme.muted_foreground)))
             .into_any_element(),
@@ -237,5 +248,35 @@ pub(in crate::gui) fn toggle_button(window: WindowId, cx: &App) -> AnyElement {
                 .tooltip_with_action(t!("cmd-workspace-toggle-changes"), &ToggleChanges, None)
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleChanges), cx)),
         )
+        .into_any_element()
+}
+
+/// Whether a panel shows `key` now: what the button beside Terminal | Chat
+/// marks.
+pub(in crate::gui) fn shown(key: Key, cx: &App) -> bool {
+    let Some(changes) = cx.try_global::<Changes>() else { return false };
+    let shell = crate::gui::shell::shell(cx);
+    let shell = shell.read(cx);
+    changes.open.iter().any(|window| shell.front_of(*window) == Some(key))
+}
+
+/// "Changes" beside an agent's Terminal | Chat (D300): the panel next to
+/// the conversation, opened and closed as `cmd-shift-g` does. A toggle, not
+/// a third mode: the diff is read beside the agent, not instead of it.
+pub(in crate::gui) fn mode_button(key: Key, cx: &App) -> AnyElement {
+    use gpui_kit::component::{
+        Icon, Selectable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+    };
+    use molf_keymap::actions::workspace::ToggleChanges;
+    Button::new("mode-changes")
+        .debug_selector(|| "mode-changes".to_string())
+        .label(t!("changes-title"))
+        .icon(Icon::new(Glyph::Diff))
+        .ghost()
+        .xsmall()
+        .selected(shown(key, cx))
+        .tooltip_with_action(t!("cmd-workspace-toggle-changes"), &ToggleChanges, None)
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleChanges), cx))
         .into_any_element()
 }

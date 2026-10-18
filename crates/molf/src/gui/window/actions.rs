@@ -3,8 +3,8 @@
 
 use gpui_kit::{Context, Window, prelude::*};
 use molf_keymap::actions::{
-    appearance, daemon as daemon_actions, keymap as keymap_actions, sessions as sessions_actions,
-    settings as settings_actions, workspace as ws_actions,
+    appearance, daemon as daemon_actions, keymap as keymap_actions, projects as projects_actions,
+    sessions as sessions_actions, settings as settings_actions, workspace as ws_actions,
 };
 use molf_layout::{Place, Side};
 use molf_settings::gui::Mode;
@@ -98,6 +98,16 @@ impl WindowView {
                 crate::gui::host::disconnect_picker(window, cx)
             }),
         )
+        // Projects in the list (S12).
+        .on_action(cx.listener(|this, _: &projects_actions::Add, window, cx| {
+            crate::gui::sessions::add_project::open_add(this.id, window, cx)
+        }))
+        .on_action(cx.listener(|_, _: &projects_actions::AddFolder, window, cx| {
+            crate::gui::sessions::add_project::open_add_folder(window, cx)
+        }))
+        .on_action(cx.listener(|_, _: &projects_actions::Remove, window, cx| {
+            crate::gui::sessions::add_project::open_remove(window, cx)
+        }))
         .on_action(cx.listener(|this, _: &ws_actions::SplitRight, _, cx| {
             this.new_terminal(|w| Place::Edge { group: w.active_group(), side: Side::Right }, cx)
         }))
@@ -171,7 +181,8 @@ impl WindowView {
         .on_action(cx.listener(|this, action: &sessions_actions::ShowNth, _, cx| {
             let n = action.0 as usize;
             this.act(cx, move |shell, id, cx| {
-                let Some(session) = n.checked_sub(1).and_then(|i| shell.sessions().get(i).map(|(k, _)| *k)) else {
+                // Counted as the list shows them, in their groups (S12).
+                let Some(session) = n.checked_sub(1).and_then(|i| shell.listed().get(i).copied()) else {
                     return;
                 };
                 shell.reveal(session, id, cx);

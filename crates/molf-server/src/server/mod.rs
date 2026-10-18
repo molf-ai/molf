@@ -30,6 +30,7 @@ mod git;
 mod input;
 mod screen;
 mod socket;
+mod submit;
 mod voice;
 
 use gate::{Gate, gate};

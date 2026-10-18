@@ -254,9 +254,116 @@ fn children_with_terminal(parent: u32) -> Option<Vec<u32>> {
     Some(children)
 }
 
+/// One session of the daemon, as the kernel knows it: what `molf-server ctl`
+/// shows beside the list, which says neither when a session started nor
+/// when it last printed — the daemon does not keep either, and putting them
+/// on the wire would change the protocol for two numbers a script wants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionProcess {
+    /// `MOLF_SESSION` of its environment, the session's id.
+    pub session: u64,
+    /// `MOLF_INCARNATION` of its environment.
+    pub incarnation: u32,
+    pub pid: u32,
+    /// When the process started: when this incarnation of the session did.
+    pub started: Option<std::time::SystemTime>,
+    /// When something was last written to its terminal: the terminal's
+    /// mtime, which Linux moves on a write, at most every eight seconds (so
+    /// that it does not tell keystrokes apart).
+    pub printed: Option<std::time::SystemTime>,
+}
+
+/// The leading process of each session of the daemon of `dirs`. `None` where
+/// it cannot be read — no daemon, or a system without `/proc`: only Linux
+/// tells another process's environment without asking.
+pub fn session_processes(dirs: &Dirs) -> Option<Vec<SessionProcess>> {
+    let Daemon::Running { pid, .. } = daemon(dirs) else { return None };
+    session_processes_of(pid)
+}
+
+#[cfg(target_os = "linux")]
+fn session_processes_of(daemon: u32) -> Option<Vec<SessionProcess>> {
+    use std::time::SystemTime;
+    let booted = std::fs::read_to_string("/proc/stat").ok().as_deref().and_then(boot_time);
+    // SAFETY: a plain query with no arguments.
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    let mut out = Vec::new();
+    for pid in children_with_terminal(daemon)? {
+        // Gone meanwhile, or not ours to read: not a session to tell of.
+        let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else { continue };
+        let Some((session, incarnation)) = session_of(&environ) else { continue };
+        let started = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .as_deref()
+            .and_then(start_ticks)
+            .zip(booted)
+            .filter(|_| ticks > 0)
+            .map(|(start, boot)| SystemTime::UNIX_EPOCH + Duration::from_secs(boot) + ticks_to(start, ticks as u64));
+        let printed = std::fs::metadata(format!("/proc/{pid}/fd/0")).and_then(|meta| meta.modified()).ok();
+        out.push(SessionProcess { session, incarnation, pid, started, printed });
+    }
+    Some(out)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn session_processes_of(_daemon: u32) -> Option<Vec<SessionProcess>> {
+    None
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn ticks_to(ticks: u64, per_second: u64) -> Duration {
+    Duration::from_secs(ticks / per_second) + Duration::from_nanos((ticks % per_second) * 1_000_000_000 / per_second)
+}
+
+/// `btime` of `/proc/stat`: the boot, in seconds since the epoch.
+#[cfg(any(target_os = "linux", test))]
+fn boot_time(stat: &str) -> Option<u64> {
+    stat.lines().find_map(|line| line.strip_prefix("btime ")).and_then(|secs| secs.trim().parse().ok())
+}
+
+/// `starttime` of a `/proc/<pid>/stat` line, in clock ticks since the boot:
+/// the twentieth field after the name, which is counted from its last `)`.
+#[cfg(any(target_os = "linux", test))]
+fn start_ticks(stat: &str) -> Option<u64> {
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// The session and incarnation the daemon put into a process's environment
+/// (`launch.rs` in molf-server): both, or nothing.
+#[cfg(any(target_os = "linux", test))]
+fn session_of(environ: &[u8]) -> Option<(u64, u32)> {
+    let mut session = None;
+    let mut incarnation = None;
+    for entry in environ.split(|byte| *byte == 0) {
+        if let Some(value) = entry.strip_prefix(b"MOLF_SESSION=") {
+            session = std::str::from_utf8(value).ok()?.parse().ok();
+        } else if let Some(value) = entry.strip_prefix(b"MOLF_INCARNATION=") {
+            incarnation = std::str::from_utf8(value).ok()?.parse().ok();
+        }
+    }
+    session.zip(incarnation)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the kernel files say, read apart: the boot, a process's start
+    /// in ticks, and the session the daemon put into its environment.
+    #[test]
+    fn a_session_process_is_read_from_its_files() {
+        assert_eq!(boot_time("cpu  1 2 3\nbtime 1760000000\nprocesses 9\n"), Some(1_760_000_000));
+        assert_eq!(boot_time("cpu 1\n"), None);
+        let stat = "4242 (claude (x) y) S 700 4242 4242 34818 4242 4194560 1 2 3 4 5 6 7 8 20 0 1 0 123456 9 9";
+        assert_eq!(start_ticks(stat), Some(123_456));
+        assert_eq!(start_ticks("garbage"), None);
+        assert_eq!(ticks_to(250, 100), Duration::from_millis(2500));
+        let environ = b"HOME=/h\0MOLF_SESSION=77\0MOLF_INCARNATION=3\0PATH=/bin\0";
+        assert_eq!(session_of(environ), Some((77, 3)));
+        assert_eq!(session_of(b"MOLF_SESSION=77\0"), None, "both or nothing");
+        assert_eq!(session_of(b"MOLF_SESSION=x\0MOLF_INCARNATION=1\0"), None);
+    }
 
     /// A record is whole only with its newline; one with a pid alone is a
     /// daemon of a build before records — of an unknown build, not none —

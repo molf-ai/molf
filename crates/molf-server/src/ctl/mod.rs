@@ -1,0 +1,387 @@
+//! `molf-server ctl`: the daemon for scripts — list the sessions, read a
+//! screen, type into a session, start one, wait for its agent, read what the
+//! agent last said. Each command is one watcher connection to the daemon of
+//! this machine (`conn.rs`), made the way `status` makes its own.
+//!
+//! A command of `molf-server` rather than a program of its own: the file
+//! that runs the daemon is the file that goes to a server (RM1), and a
+//! client of its build speaks its protocol by construction (D286).
+//!
+//! With `--json` every command prints one JSON object on standard output —
+//! on failure too, `{"error": {"code", "message"}}`, the code stable and the
+//! message the catalogue's. Without it, what a person or a shell pipe
+//! wants: ids, text, nothing at all. The exit code is 0 for success; 1 for
+//! "not yet" — a wait that timed out, a transcript with no answer in it; 2
+//! for a mistake on the command line or no daemon to ask; 3 for a session
+//! that is not there or has ended.
+//!
+//! Everything here reads what the daemon already tells every client — the
+//! git checkout of a session too (`SessionInfo::repo`, S12). Two things it
+//! does not tell are read beside it: on Linux, when the session's process
+//! started and its terminal last printed
+//! (`molf_platform::running::session_processes`), and the agent's
+//! transcript (`claude.rs`).
+
+mod args;
+mod claude;
+mod conn;
+mod git;
+mod screen;
+mod submit;
+mod wait;
+
+use std::{
+    io::Read as _,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+use molf_platform::{Dirs, running::SessionProcess};
+use molf_proto::{AgentInfo, Call, CallResult, Lifecycle, SessionInfo, Spawn, WirePath};
+use serde_json::{Value, json};
+
+use crate::t;
+use args::{Command, NewSession, Text, Usage};
+use conn::Conn;
+
+/// What a command answers.
+pub struct Answer {
+    json: Value,
+    /// Printed without `--json`; nothing when empty.
+    text: String,
+    exit: i32,
+}
+
+impl Answer {
+    fn ok(json: Value, text: String) -> Self {
+        Self { json, text, exit: 0 }
+    }
+}
+
+/// Why a command did not do what it was asked: a stable code for scripts,
+/// a sentence of the catalogue for people.
+#[derive(Debug)]
+pub struct Failure {
+    code: &'static str,
+    exit: i32,
+    message: String,
+}
+
+impl Failure {
+    pub fn new(code: &'static str, exit: i32, message: String) -> Self {
+        Self { code, exit, message }
+    }
+}
+
+/// `args` are what follows `ctl`.
+pub fn run(args: Vec<String>) -> i32 {
+    let ctl = match args::parse(args) {
+        Ok(ctl) => ctl,
+        Err(usage) => {
+            eprintln!("{}", usage_text(&usage));
+            return 2;
+        }
+    };
+    let dirs = Dirs::resolve(&ctl.dirs);
+    let answered = match ctl.command {
+        Command::Help => {
+            println!("{}", t!("ctl-usage"));
+            return 0;
+        }
+        Command::Sessions => sessions(&dirs),
+        Command::Screen { id, lines } => screen(&dirs, &id, lines),
+        Command::Send { id, text, enter, typed, delay } => send(&dirs, &id, text, typed, enter, delay),
+        Command::New(spec) => new(&dirs, &spec, None),
+        Command::Wait { id, until, timeout, quiet } => wait::wait(&dirs, &id, until, timeout, quiet),
+        Command::LastMessage { id, transcript } => last_message(&dirs, &id, transcript),
+        Command::Kill { id } => kill(&dirs, &id),
+        Command::WorktreeNew { repo, branch, base, session } => worktree_new(&dirs, &repo, &branch, base, session),
+    };
+    match answered {
+        Ok(answer) => {
+            if ctl.json {
+                println!("{}", answer.json);
+            } else if !answer.text.is_empty() {
+                println!("{}", answer.text);
+            }
+            answer.exit
+        }
+        Err(failure) => {
+            if ctl.json {
+                println!("{}", json!({ "error": { "code": failure.code, "message": failure.message } }));
+            } else {
+                eprintln!("{}", failure.message);
+            }
+            failure.exit
+        }
+    }
+}
+
+fn usage_text(usage: &Usage) -> String {
+    match usage {
+        Usage::UnknownCommand(command) => t!("ctl-unknown-command", command = command.clone()),
+        Usage::UnknownOption(option) => t!("server-unknown-option", option = option.clone()),
+        Usage::MissingValue(option) => t!("server-missing-value", option = option.clone()),
+        Usage::MissingId => t!("ctl-missing-id"),
+        Usage::Missing(option) => t!("ctl-missing-option", option = option.to_string()),
+        Usage::BadNumber { option, value } => t!("ctl-bad-number", option = option.clone(), value = value.clone()),
+        Usage::BadUntil(value) => t!("ctl-bad-until", value = value.clone()),
+        Usage::Extra(argument) => t!("ctl-extra-argument", argument = argument.clone()),
+    }
+}
+
+fn millis(at: SystemTime) -> Option<u64> {
+    at.duration_since(SystemTime::UNIX_EPOCH).ok().map(|since| since.as_millis() as u64)
+}
+
+fn process_of<'a>(processes: &'a [SessionProcess], info: &SessionInfo) -> Option<&'a SessionProcess> {
+    processes.iter().find(|process| process.session == info.id.0 && process.incarnation == info.incarnation)
+}
+
+fn agent_json(agent: &AgentInfo) -> Value {
+    json!({
+        "kind": agent.name,
+        "state": serde_json::to_value(agent.state).unwrap_or_default(),
+        "idle": agent.state != molf_proto::AgentState::Working,
+        "waiting_for": agent.what,
+        "seen": agent.seen,
+    })
+}
+
+fn session_json(info: &SessionInfo, processes: &[SessionProcess]) -> Value {
+    let process = process_of(processes, info);
+    // `root` is the checkout the session is in, `repo` the repository's own
+    // folder that every worktree of it shares (S12).
+    let checkout = info
+        .repo
+        .as_ref()
+        .map(|r| json!({ "root": r.worktree.display(), "branch": r.branch, "repo": r.root.display() }));
+    json!({
+        "id": info.id.to_string(),
+        "incarnation": info.incarnation,
+        "name": info.name,
+        "user_name": info.user_name,
+        "title": info.title,
+        "cwd": info.cwd.display(),
+        "git": checkout,
+        "agent": info.agent.as_ref().map(agent_json),
+        "running": info.lifecycle.is_running(),
+        "failed": match &info.lifecycle {
+            Lifecycle::Failed { reason } => Some(reason.clone()),
+            Lifecycle::Running => None,
+        },
+        "pinned": info.pinned,
+        "cols": info.cols,
+        "rows": info.rows,
+        "started_at": process.and_then(|p| p.started).and_then(millis),
+        "last_output_at": process.and_then(|p| p.printed).and_then(millis),
+    })
+}
+
+fn sessions(dirs: &Dirs) -> Result<Answer, Failure> {
+    let conn = Conn::open(dirs, false)?;
+    let sessions = conn.sessions();
+    conn.close();
+    let sessions = sessions?;
+    let processes = molf_platform::running::session_processes(dirs).unwrap_or_default();
+    let listed: Vec<Value> = sessions.iter().map(|info| session_json(info, &processes)).collect();
+    // A line per session for a shell: data separated by tabs, no words.
+    let text = sessions
+        .iter()
+        .map(|info| {
+            let state = info.agent.as_ref().map_or("-".to_string(), |agent| {
+                serde_json::to_value(agent.state).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+            });
+            format!("{}\t{}\t{}\t{}", info.id, state, info.name, info.cwd.display())
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(Answer::ok(json!({ "sessions": listed }), text))
+}
+
+fn screen(dirs: &Dirs, id: &str, lines: Option<u16>) -> Result<Answer, Failure> {
+    let conn = Conn::open(dirs, false)?;
+    let read = conn.find(id).and_then(|info| {
+        let overscan = lines.map_or(0, |lines| lines.saturating_sub(info.rows));
+        conn.screen(&info, overscan).map(|replica| (info, replica))
+    });
+    conn.close();
+    let (info, replica) = read?;
+    let text = screen::read(&replica, lines.map(usize::from));
+    let value = json!({
+        "id": info.id.to_string(),
+        "incarnation": info.incarnation,
+        "title": info.title,
+        "cols": replica.screen.cols,
+        "rows": replica.screen.rows.len(),
+        "lines": text.lines,
+        "cursor": text.cursor.map(|(row, col)| json!({ "row": row, "col": col })),
+        "scrolled_back": text.scrolled_back,
+    });
+    Ok(Answer::ok(value, text.lines.join("\n")))
+}
+
+/// What `--text` names: the text itself, or standard input with its last
+/// line break taken off — what `echo` and a here-document add and nobody
+/// meant to paste.
+fn text_of(text: Option<Text>) -> Result<Vec<u8>, Failure> {
+    match text {
+        None => Ok(Vec::new()),
+        Some(Text::Literal(text)) => Ok(text.into_bytes()),
+        Some(Text::Stdin) => {
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .read_to_end(&mut bytes)
+                .map_err(|error| Failure::new("stdin", 2, t!("ctl-stdin-unreadable", error = error.to_string())))?;
+            while bytes.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+                bytes.pop();
+            }
+            Ok(bytes)
+        }
+    }
+}
+
+fn send(
+    dirs: &Dirs,
+    id: &str,
+    text: Option<Text>,
+    typed: bool,
+    enter: bool,
+    delay: Duration,
+) -> Result<Answer, Failure> {
+    let text = text_of(text)?;
+    let conn = Conn::open(dirs, false)?;
+    let sent = conn.find(id).and_then(|info| {
+        if !info.lifecycle.is_running() {
+            return Err(conn::gone(info.id));
+        }
+        submit::submit(&conn, &info, &text, typed, enter, delay).map(|()| info)
+    });
+    conn.close();
+    let info = sent?;
+    let sent = json!({ "id": info.id.to_string(), "pasted": text.len(), "typed": typed, "enter": enter });
+    Ok(Answer::ok(sent, String::new()))
+}
+
+/// A new session in `spec.cwd`, with the shell of the daemon's settings,
+/// and `spec.command` typed into it once its prompt is up: the session
+/// outlives the command, as a terminal a person opened would.
+fn new(dirs: &Dirs, spec: &NewSession, worktree: Option<Value>) -> Result<Answer, Failure> {
+    let cwd = std::fs::canonicalize(&spec.cwd).ok().filter(|cwd| cwd.is_dir()).ok_or_else(|| {
+        Failure::new("not_a_folder", 2, t!("ctl-not-a-folder", path = spec.cwd.display().to_string()))
+    })?;
+    let conn = Conn::open(dirs, true)?;
+    let made = start(&conn, spec, cwd);
+    conn.close();
+    let info = made?;
+    let mut value = json!({
+        "id": info.id.to_string(),
+        "incarnation": info.incarnation,
+        "name": info.name,
+        "cwd": info.cwd.display(),
+        "command": spec.command,
+    });
+    if let Some(worktree) = worktree {
+        value["worktree"] = worktree;
+    }
+    Ok(Answer::ok(value, info.id.to_string()))
+}
+
+fn start(conn: &Conn, spec: &NewSession, cwd: PathBuf) -> Result<SessionInfo, Failure> {
+    let spawn = Spawn {
+        cwd: WirePath::new(cwd),
+        program: None,
+        args: Vec::new(),
+        cols: spec.cols,
+        rows: spec.rows,
+        name: spec.name.clone(),
+    };
+    let info = match conn.call(Call::Spawn(spawn)) {
+        CallResult::Spawned { session } => session,
+        other => return Err(conn::unexpected(other)),
+    };
+    if let Some(command) = &spec.command {
+        conn.settle(&info, Duration::from_millis(300), Duration::from_secs(10))?;
+        submit::submit(conn, &info, command.as_bytes(), false, true, Duration::from_millis(100))?;
+    }
+    Ok(info)
+}
+
+fn kill(dirs: &Dirs, id: &str) -> Result<Answer, Failure> {
+    let conn = Conn::open(dirs, false)?;
+    let killed = conn.find(id).and_then(|info| {
+        conn.ok(Call::Kill { session: info.id, incarnation: info.incarnation, if_idle: false }).map(|()| info)
+    });
+    conn.close();
+    let info = killed?;
+    Ok(Answer::ok(json!({ "id": info.id.to_string(), "killed": true }), String::new()))
+}
+
+/// Where the session's transcript is. The daemon does not pass the path the
+/// agent's `SessionStart` hook names yet; when it does, it is taken from
+/// `info` here, and the search stays for agents started before it.
+fn transcript_of(info: &SessionInfo, process: Option<&SessionProcess>) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let configured = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+    let configs = claude::config_dirs(home.as_deref(), configured);
+    // A transcript written before this incarnation started is another
+    // session's; a few seconds of slack for clocks read apart.
+    let since = process.and_then(|p| p.started).and_then(|at| at.checked_sub(Duration::from_secs(2)));
+    claude::find(info.cwd.as_path(), &configs, since)
+}
+
+fn last_message(dirs: &Dirs, id: &str, transcript: Option<PathBuf>) -> Result<Answer, Failure> {
+    let conn = Conn::open(dirs, false)?;
+    let found = conn.find(id);
+    conn.close();
+    let info = found?;
+    let path = match transcript {
+        Some(path) => path,
+        None => {
+            let processes = molf_platform::running::session_processes(dirs).unwrap_or_default();
+            transcript_of(&info, process_of(&processes, &info))
+                .ok_or_else(|| Failure::new("no_transcript", 1, t!("ctl-no-transcript", id = info.id.to_string())))?
+        }
+    };
+    let shown = path.display().to_string();
+    let text = std::fs::read_to_string(&path).map_err(|error| {
+        Failure::new(
+            "no_transcript",
+            1,
+            t!("ctl-transcript-unreadable", path = shown.clone(), error = error.to_string()),
+        )
+    })?;
+    let message = claude::last_message(&text)
+        .ok_or_else(|| Failure::new("no_message", 1, t!("ctl-no-message", path = shown.clone())))?;
+    let value = json!({
+        "id": info.id.to_string(),
+        "transcript": shown,
+        "conversation": message.conversation,
+        "at": message.at,
+        "text": message.text,
+    });
+    Ok(Answer::ok(value, message.text))
+}
+
+fn worktree_new(
+    dirs: &Dirs,
+    repo: &Path,
+    branch: &str,
+    base: Option<String>,
+    mut session: NewSession,
+) -> Result<Answer, Failure> {
+    let made = git::add(repo, branch, base.as_deref()).map_err(|error| match error {
+        git::NoWorktree::Exists(path) => {
+            Failure::new("worktree_exists", 2, t!("ctl-worktree-exists", path = path.display().to_string()))
+        }
+        git::NoWorktree::Git(said) => Failure::new("git", 2, t!("ctl-git-failed", error = said)),
+    })?;
+    session.cwd = made.path.clone();
+    let worktree = json!({
+        "path": made.path.to_string_lossy(),
+        "branch": made.branch,
+        "repo": made.repo.to_string_lossy(),
+        "new_branch": made.new_branch,
+    });
+    new(dirs, &session, Some(worktree))
+}

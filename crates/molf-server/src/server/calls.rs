@@ -41,6 +41,15 @@ impl Connection {
             Call::SetPinned { session, pinned } => ok(hub.set_pinned(session, pinned)),
             Call::Kill { session, incarnation, if_idle } => self.kill(session, incarnation, if_idle),
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
+            Call::Submit { session, incarnation, text } => return self.submit(id, session, incarnation, text),
+
+            // The chat (D292, D293).
+            Call::ChatAttach { session } => ok(hub.chat_attach(self.client, session)),
+            Call::ChatDetach { session } => {
+                hub.chat_detach(self.client, session);
+                CallResult::Ok
+            }
+            Call::ChatAnswer { session, ask, allow } => ok(hub.chat_answer(session, &ask, allow)),
             Call::SetTheme(theme) => {
                 self.set_theme(theme);
                 CallResult::Ok
@@ -95,6 +104,20 @@ impl Connection {
                 return None;
             }
             Call::NetStatus => CallResult::NetStatus(hub.net_status()),
+            // Transcripts on a disk, tens of megabytes some of them: read
+            // on a thread of their own, as the agents' rescan is.
+            Call::Conversations { folders, limit } => {
+                let outbox = self.outbox.clone();
+                let home = hub.dirs.home.clone();
+                std::thread::spawn(move || {
+                    let folders: Vec<std::path::PathBuf> = folders.into_iter().map(|folder| folder.0).collect();
+                    let conversations = home
+                        .map(|home| crate::conversations::list(&home, &folders, usize::from(limit)))
+                        .unwrap_or_default();
+                    outbox.reply(id, CallResult::Conversations { conversations });
+                });
+                return None;
+            }
 
             // The phones (MB4).
             Call::OpenPairing => match hub.net().open_pairing(self.client) {
@@ -124,6 +147,13 @@ impl Connection {
             | Call::GitPrDraft { .. }
             | Call::GitPr { .. }
             | Call::GitSuggest { .. }) => return self.git(id, call),
+
+            // Claude Code accounts (D295).
+            Call::RefreshUsage => {
+                hub.refresh_usage();
+                CallResult::Ok
+            }
+            Call::SetAccount { dir } => ok(hub.set_account(dir.as_path())),
         })
     }
 

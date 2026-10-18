@@ -10,6 +10,23 @@ cli-missing-value = { $option } needs a value.
 cli-extra-argument = Only one folder can be given; “{ $argument }” is one too many.
 cli-conflicting-options = { $first } and { $second } cannot be used together.
 cli-no-folder-with = { $option } takes no folder.
+# `--import-orca` (spec/sessions.md S12): what it found in Orca and did.
+import-orca-not-found = No Orca data was found in { $path }.
+import-orca-unreadable = Orca’s data could not be read: { $detail }
+import-orca-added = Added { $name }: { $path } on { $host }.
+import-orca-added-here = Added { $name }: { $path } on this machine.
+import-orca-extended = { $name }: { $count ->
+    [one] one more folder added.
+   *[other] { $count } more folders added.
+}
+import-orca-kept = Already there: { $name }.
+import-orca-skipped-home = Left out { $path } on { $host }: a home folder would take every session there.
+import-orca-skipped-home-here = Left out { $path } on this machine: a home folder would take every session here.
+import-orca-skipped-host = Left out { $path }: Orca’s host { $host } has no name flof knows.
+import-orca-not-a-host = { $host } is not one of the hosts of settings.json yet: connect it with “Connect a host…” to see its sessions under these projects.
+import-orca-written = Projects written to { $path }.
+import-orca-nothing-new = Nothing new: every project from Orca is already in { $path }.
+import-orca-not-saved = settings.json was not written: { $reason }
 cli-revoke-alone = --revoke goes with --devices.
 cli-no-server = molf-server could not be run from beside molf: { $error }
 cli-server-missing = molf-server is missing: it should be at { $path }.
@@ -65,6 +82,7 @@ error-refused-session-running = The session still has a running process.
 error-refused-program-running = A program is running in the session.
 error-refused-shutting-down = The daemon is shutting down.
 error-refused-shutting-down-on = The daemon on { $host } is shutting down.
+error-refused-agent-asking = The agent is waiting for your answer. Answer it first; the message was not sent.
 error-stale = The history moved in the meantime. Nothing was copied; select again.
 error-stale-incarnation = That process has already been replaced. Nothing was sent.
 error-too-large = Too large to send at once.
@@ -134,6 +152,10 @@ cmd-sessions-stop = Stop session
 cmd-sessions-toggle-pin = Pin or unpin session
 cmd-sessions-leave-list = Back to the terminal
 
+cmd-projects-add = Add project…
+cmd-projects-add-folder = Add folder to project…
+cmd-projects-remove = Remove project…
+
 cmd-switcher-show-here = Show the session in this window
 
 cmd-terminal-send-keystroke = Send key to the terminal
@@ -147,6 +169,8 @@ cmd-terminal-scroll-page-up = Scroll page up
 cmd-terminal-scroll-page-down = Scroll page down
 cmd-terminal-scroll-to-top = Scroll to top
 cmd-terminal-scroll-to-bottom = Scroll to bottom
+cmd-terminal-toggle-compose = Write a message under the terminal
+cmd-terminal-toggle-chat = Show the agent as a chat
 
 cmd-voice-dictate = Start or stop dictation
 cmd-voice-cancel = Cancel dictation
@@ -242,6 +266,20 @@ device-never-seen = Not seen since pairing
 devices-revoke = Revoke
 
 sessions-title = Sessions
+sidebar-search = Search or run…
+island-empty-new-terminal = New terminal on { $host }
+island-empty-resume = Resume a Claude conversation
+island-empty-open-project = Open a project
+status-rtt = { $ms } ms
+agent-state-working = Working
+agent-state-needs-you = Needs you
+agent-state-done = Done
+agent-state-idle = Idle
+agent-state-failed = Didn’t start
+time-now = now
+time-minutes = { $n }m
+time-hours = { $n }h
+time-days = { $n }d
 sessions-new-terminal = New terminal
 session-in-window = window { $n }
 session-not-open = not open
@@ -253,11 +291,71 @@ session-rename = Rename
 session-reset-name = Reset name
 session-open-in-new-window = Open in new window
 session-stop = Stop
-session-pin = Pin
-session-unpin = Unpin
-sessions-section-pinned = Pinned
-sessions-section-others = Sessions
-sessions-pinned-empty = Drag a session here to pin it
+
+## Projects in the list (spec/sessions.md S12)
+
+sessions-section-other = Other
+project-new-terminal = New terminal here
+project-add-folder = Add folder…
+project-remove = Remove project
+project-keep = Keep as project
+project-change-icon = Change icon…
+look-picker-title = Icon of { $project }
+look-picker-search = Search icons
+look-picker-about = Pick a colour, then an icon. A project without one shows a folder in a colour of its own.
+look-picker-done = Done
+project-pick-placeholder = Which project?
+project-pick-none = There is no project yet.
+project-pick-detail-on = { $path } on { $host }
+add-project-title = New project on { $host }
+add-folder-title = Another folder of { $project }
+add-project-folder = Folder
+add-project-folder-placeholder = ~/src/app
+add-project-folder-about = A folder on that host. Every session working inside it is listed under the project.
+add-folder-folder-about = A folder beside the project, such as one of its git worktrees. Ending it in * takes every folder whose path starts with the rest.
+add-project-name = Name
+add-project-name-placeholder = The folder’s name
+add-project-add = Add
+add-project-not-absolute = The folder starts with / or ~.
+add-project-known = That folder is already the project { $name }.
+
+## Claude Code accounts at the foot of the list (D295)
+
+accounts-button = Claude Code account: { $account }
+accounts-title = Claude Code on { $host }
+accounts-active = In use
+accounts-five-hour = 5 hours
+accounts-week = Week
+# A model's own weekly limit; the model's name is the service's.
+accounts-scoped-week = { $model } week
+accounts-five-hour-short = 5h { $percent }%
+accounts-week-short = Week { $percent }%
+accounts-used = { $percent }% used
+accounts-resets-minutes = resets in { $minutes } min
+accounts-resets-hours = resets in { $hours } h { $minutes } min
+accounts-resets-days = resets in { $days } d { $hours } h
+accounts-checking = Asking for the usage…
+accounts-stale = As of { $minutes } min ago
+accounts-no-credentials = Usage unknown: no login token on this host
+accounts-expired = Usage unknown until Claude Code runs on this account again
+accounts-refused = The usage service said no ({ $status })
+accounts-unreachable = The usage service did not answer
+# Offered when the account in use is all but used up; never done alone.
+accounts-switch-to = Switch to { $account } ({ $percent }% used)
+accounts-switch-hint = Choosing an account moves every Claude Code session on this host: idle ones at once, busy ones when their turn ends.
+accounts-moves-after-turn = { $count ->
+    [one] One session moves when its turn ends
+   *[other] { $count } sessions move when their turn ends
+}
+accounts-moves-moving = { $count ->
+    [one] Moving one session…
+   *[other] Moving { $count } sessions…
+}
+accounts-failed-no-shell = { $session } stays: Claude Code was not started from a shell
+accounts-failed-print = { $session } stays: it runs with -p
+accounts-failed-no-transcript = { $session } stays: its conversation file is missing
+accounts-failed-did-not-stop = { $session } stays: Claude Code did not stop
+accounts-failed-copy = { $session } stays: its conversation could not be copied
 
 ## Other hosts in the list (spec/remote.md RM11)
 
@@ -875,3 +973,36 @@ changes-error-timed-out = { $seconds ->
 }
 changes-error-command-silent = { $program } failed and said nothing.
 changes-error-command = { $program } failed: { $detail }
+
+## Writing to an agent outside its terminal (D291)
+
+compose-placeholder = Write a message…
+compose-send = Send
+compose-hint = Enter sends · Shift+Enter starts a new line · Esc in an empty field stops the agent
+compose-close = Close the message field
+
+## The agent as a chat (D292, D293)
+
+chat-switch-terminal = Terminal
+chat-switch-chat = Chat
+chat-placeholder = Message Claude…
+chat-loading = Loading the conversation…
+chat-empty = Nothing here yet. Write below to start.
+chat-thinking = Thinking
+chat-tool-failed = failed
+chat-interrupted = Interrupted
+chat-compacted = The conversation was compacted
+chat-sending = Sending…
+chat-delivered = Waiting for Claude to take it
+chat-not-sent = Not sent.
+chat-retry = Send again
+chat-dismiss = Dismiss
+chat-ask-title = Allow?
+chat-allow = Allow
+chat-deny = Deny
+chat-ask-in-terminal = This question is answered in the terminal.
+chat-open-terminal = Open the terminal
+chat-working = Claude is working…
+chat-waiting = Claude is waiting for your answer
+chat-stop = Stop
+chat-jump-to-latest = Jump to latest

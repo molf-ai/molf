@@ -11,6 +11,7 @@
 //! everything else returns at once and is fit for the main thread.
 
 mod api;
+mod chat;
 mod dictation;
 mod host;
 mod showing;
@@ -21,5 +22,6 @@ mod types;
 uniffi::setup_scaffolding!();
 
 pub use api::*;
+pub use chat::*;
 pub use store::{MemoryStorage, Storage, StorageError, Stored};
 pub use types::*;

@@ -3,9 +3,11 @@
 //! Written whole by a background thread behind a debounce with a ceiling, the
 //! first write immediate, each write the full ritual of [`atomic::write`].
 //! One writer per file, and only after [`load`] has looked at it: the window
-//! has one for `windows.json`, the daemon one for `remote/devices.json`.
-//! Sessions never go through here (DM12): a terminal's screen and scrollback
-//! are never written, not even into the temp file (D62).
+//! has one for `windows.json`, the daemon one for `remote/devices.json`
+//! and one for `sessions.json` — what each session is, so that the next
+//! daemon starts it again (D296). What a session showed never goes through
+//! here (DM12): a terminal's screen and scrollback are never written, not
+//! even into the temp file (D62).
 
 use std::{
     fs, io,

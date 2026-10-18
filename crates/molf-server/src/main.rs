@@ -19,6 +19,9 @@
 //!   molf-server version   this build
 //!   molf-server wire      the fingerprint of its protocol (D286): a window
 //!                         of another build looks for it through ssh
+//!   molf-server ctl …     the daemon for scripts: sessions, screens, input,
+//!                         new sessions and worktrees, waits for an agent,
+//!                         its last message (`ctl/`), `--json` throughout
 //!
 //! `molf --status` and its kin run these. Every command but `hook`,
 //! `version` and `wire` takes `--config-dir`, `--state-dir` and `--runtime-dir`, as
@@ -29,6 +32,7 @@
 //! declared here are the commands, and none of them is part of it.
 
 mod cli;
+mod ctl;
 mod i18n;
 mod login;
 mod proxy;
@@ -90,6 +94,10 @@ fn main() {
             std::process::exit(proxy::run(&dirs, replace, BUILD, molf_server::Timing::from_env().start));
         }
         "print-env" => std::process::exit(login::print_env(&args.next().unwrap_or_default())),
+        "ctl" => {
+            logging::init(logging::Role::Window);
+            std::process::exit(ctl::run(args.collect()));
+        }
         "status" | "stop" | "pair" | "devices" => {
             let mut rest: Vec<String> = args.collect();
             let typed = if rest.iter().any(|arg| arg == VIA_MOLF) { cli::Typed::Molf } else { cli::Typed::Server };

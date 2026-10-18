@@ -340,12 +340,15 @@ fn json_and_msgpack_clients_see_the_same_daemon() {
     assert_eq!(packed.client.hello.run, plain.client.hello.run);
 }
 
-/// DM4 and DM13: the sessions end with the daemon that held them, and the
-/// next one starts with none — a `state.json` an older build left behind
-/// included.
+/// DM4 and DM13 with `terminal.restore` off (D296): the sessions end with
+/// the daemon that held them, and the next one starts with none — a
+/// `state.json` an older build left behind included. With it on, they come
+/// back: `tests/restore.rs`.
 #[test]
 fn after_shutdown_the_next_daemon_starts_with_no_sessions() {
     let daemon = start();
+    std::fs::create_dir_all(&daemon.dirs.config).unwrap();
+    std::fs::write(daemon.dirs.daemon_file(), r#"{ "terminal": { "restore": false } }"#).unwrap();
     let peer = connect(&daemon);
     let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     peer.ok(Call::Shutdown);

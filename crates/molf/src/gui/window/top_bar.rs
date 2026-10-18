@@ -1,56 +1,56 @@
-//! What the window says of itself, with no strip of its own (D287): the
-//! sidebar toggle and the window's number at the start of the strip in the
-//! top left corner, the rest at the end of the strip in the top right one;
-//! the line about this machine's daemon, and the panel for a daemon of
-//! another build.
+//! What the window says of itself, with no strip of its own (D287, D289):
+//! the sidebar toggle and the window's number at the top of the sidebar —
+//! or, with none, at the start of the island's tab bar — the rest at the
+//! end of the island's tab bar; the line at the island's foot about what is
+//! in front; the empty island; the line about this machine's daemon, and
+//! the panel for a daemon of another build.
 
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _, h_flex};
-use gpui_kit::{AnyElement, App, SharedString, div, prelude::*, px};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::{AnyElement, App, Context, SharedString, div, prelude::*, px};
 use molf_keymap::actions::{settings as settings_actions, workspace as ws_actions};
-use molf_layout::WindowId;
+use molf_layout::{Place, WindowId};
 use molf_settings::gui::Side as SidebarSide;
 
-use super::WindowView;
-use crate::gui::look::{self, Surfaces};
+use super::{Frame, WindowView};
+use crate::gui::look::{self, AgentLook};
 use crate::gui::scale::{rems_from_px, scaled_px};
 use crate::gui::{
     host::status::Action,
-    shell::{self, Shell},
+    shell::{self, Dragged, Shell},
     table::LOCAL,
     voice,
 };
 use crate::t;
 
 impl WindowView {
-    /// The sidebar toggle, when the list's edge is the left one, and with two
-    /// windows or more which one this is: the start of the top-left strip.
-    pub(super) fn lead(&self, shell: &Shell, cx: &App) -> Vec<AnyElement> {
-        let theme = cx.theme();
-        let toggle = (shell.settings().sidebar.side == SidebarSide::Left).then(|| sidebar_toggle(SidebarSide::Left));
+    /// The sidebar toggle and, with two windows or more, which one this is.
+    /// `in_sidebar`: at the top of the sidebar, which always has the toggle;
+    /// on the island it is here only when the list's edge is the left one.
+    pub(super) fn lead(&self, shell: &Shell, in_sidebar: bool, cx: &App) -> Vec<AnyElement> {
+        let chrome = look::Chrome::of(cx.theme());
+        let side = shell.settings().sidebar.side;
+        let toggle = (in_sidebar || side == SidebarSide::Left).then(|| sidebar_toggle(side));
         // With two windows or more each says which it is, as the list does.
         let model = shell.model();
         let badge_number = (model.windows().len() > 1).then(|| model.window(self.id).map(|w| w.number)).flatten();
         let window_badge = badge_number.map(|n| {
             div()
                 .flex_none()
-                .px(rems_from_px(8.))
-                .py(rems_from_px(2.))
-                .rounded(rems_from_px(look::CONTROL_RADIUS))
-                .border_1()
-                .border_color(Surfaces::hairline(theme))
-                .text_xs()
-                .text_color(theme.muted_foreground)
+                .px(rems_from_px(6.))
+                .text_size(rems_from_px(look::TEXT_SMALL))
+                .text_color(chrome.muted)
                 .child(SharedString::from(t!("window-badge", n = n)))
                 .into_any_element()
         });
-        toggle.into_iter().chain(window_badge).collect()
+        window_badge.into_iter().chain(toggle).collect()
     }
 
-    /// The end of the top-right strip: the way back for a moved-out
+    /// The end of the island's tab bar: the way back for a moved-out
     /// terminal, the microphone, what is wrong with the configuration and
     /// with the daemon's files, the way into the settings window (C3, C12,
-    /// C13), and the sidebar toggle when the list's edge is the right one.
-    pub(super) fn trail(&self, shell: &Shell, cx: &App) -> Vec<AnyElement> {
+    /// C13), and with no sidebar shown the toggle when the list's edge is
+    /// the right one.
+    pub(super) fn trail(&self, shell: &Shell, sidebar: bool, cx: &App) -> Vec<AnyElement> {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
         let theme = cx.theme();
         let problems: Vec<(SharedString, SharedString)> = shell
@@ -90,8 +90,8 @@ impl WindowView {
                     let mono = mono.clone();
                     window.open_dialog(cx, move |dialog, window, _| {
                         dialog.title(SharedString::from(t!("config-problems-title"))).w(scaled_px(720., window)).child(
-                            gpui_kit::component::v_flex().gap_1().children(problems.iter().map(|(place, message)| {
-                                gpui_kit::component::h_flex()
+                            v_flex().gap_1().children(problems.iter().map(|(place, message)| {
+                                h_flex()
                                     .gap_2()
                                     .items_start()
                                     .text_sm()
@@ -120,7 +120,8 @@ impl WindowView {
             .tooltip_with_action(t!("cmd-settings-open"), &settings_actions::Open, None)
             .on_click(|_, window, cx| window.dispatch_action(Box::new(settings_actions::Open), cx));
         let settings = div().flex_none().debug_selector(|| "open-settings".into()).child(settings).into_any_element();
-        let toggle = (shell.settings().sidebar.side == SidebarSide::Right).then(|| sidebar_toggle(SidebarSide::Right));
+        let side = shell.settings().sidebar.side;
+        let toggle = (!sidebar && side == SidebarSide::Right).then(|| sidebar_toggle(side));
         // The microphone is open, and every window says so (V5). Where the
         // target terminal is on screen, the pill in it says it; elsewhere a
         // small copy of the pill goes here.
@@ -149,15 +150,176 @@ impl WindowView {
         reattach.into_iter().chain(dictation).chain(badge).chain([changes, settings]).chain(toggle).collect()
     }
 
-    /// A daemon of another build here, with sessions, and this window has
-    /// no terminal to show: the question in the terminal's place, not only
-    /// at the foot of the list, since `molf DIR` from a hotkey otherwise
-    /// opens a window with nothing in it (D223). With the list's edge.
-    pub(super) fn other_build(&self, shell: &Shell, cx: &App) -> Option<(AnyElement, bool)> {
-        use gpui_kit::component::{
-            button::{Button, ButtonVariants as _},
-            v_flex,
+    /// The line at the island's foot (D289): about the terminal in front —
+    /// its host and whether it is reached, its folder, its agent — and the
+    /// round trip to that host, which says how far away it is. Without a
+    /// terminal, the host a new one would open on.
+    pub(super) fn island_foot(&self, shell: &Shell, frame: &Frame, _cx: &App) -> Option<AnyElement> {
+        let chrome = frame.chrome;
+        shell.model().window(self.id)?;
+        let front = shell.front_of(self.id);
+        let host = front.map_or_else(|| shell.host_for(self.id), |key| key.host);
+        let info = front.and_then(|key| shell.session(key));
+        let reached = shell.connected_to(host);
+        let small = rems_from_px(look::TEXT_SMALL);
+        let segment = || h_flex().flex_none().gap(rems_from_px(5.)).items_center().min_w_0();
+        let host_segment = segment()
+            .debug_selector(|| "foot-host".into())
+            .child(div().flex_none().size(rems_from_px(6.)).rounded_full().bg(if reached {
+                chrome.done
+            } else {
+                chrome.error
+            }))
+            .child(SharedString::from(shell.host_name(host)));
+        let folder = info.map(|info| {
+            let cwd = info.cwd.display_from(shell.home_of(host));
+            segment().flex_shrink(1.).child(Icon::new(IconName::Folder).size(small).text_color(chrome.muted)).child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(look::folder_tail(&cwd))),
+            )
+        });
+        let agent = info.filter(|info| info.agent.is_some()).map(|info| {
+            let look = AgentLook::of(info);
+            let name = info.agent.as_ref().map(|agent| agent.name.clone()).unwrap_or_default();
+            let (word, color) = state_word(look, &chrome);
+            segment()
+                .child(look.glyph(&chrome, look::TEXT_SMALL, "foot-agent"))
+                .child(SharedString::from(name))
+                .children(word.map(|word| div().text_color(color).child(word)))
+        });
+        // How far away the host is, as the round trip of a call (D289): what
+        // every keystroke there costs before its echo can come back.
+        let rtt = shell.rtt(host).map(|rtt| {
+            let ms = rtt.as_millis().max(1) as u64;
+            div()
+                .flex_none()
+                .debug_selector(|| "foot-rtt".into())
+                .text_color(chrome.rtt(rtt))
+                .child(SharedString::from(t!("status-rtt", ms = ms)))
+        });
+        Some(
+            h_flex()
+                .debug_selector(|| "island-foot".into())
+                .flex_none()
+                .h(rems_from_px(look::STATUS_HEIGHT))
+                .px(rems_from_px(12.))
+                .gap(rems_from_px(16.))
+                .items_center()
+                .text_size(small)
+                .text_color(chrome.muted)
+                .child(host_segment)
+                .children(folder)
+                .children(agent)
+                .child(div().flex_1())
+                .children(rtt)
+                .into_any_element(),
+        )
+    }
+
+    /// The island with nothing on it (D289): three plain ways to start,
+    /// rather than the session list stretched across the window. A row or a
+    /// tab let go on it opens there.
+    pub(super) fn empty_island(&self, shell: &Shell, frame: &Frame, cx: &Context<Self>) -> AnyElement {
+        let chrome = frame.chrome;
+        // The bar a group's tabs would stand in, with what the window says
+        // of itself: an empty island still has the way into the settings.
+        let bar = h_flex()
+            .h(rems_from_px(look::TAB_BAR_HEIGHT))
+            .flex_none()
+            .px(rems_from_px(6.))
+            .gap(rems_from_px(2.))
+            .items_center()
+            .when(frame.lights, |bar| {
+                let room = look::TRAFFIC_LIGHTS_SPACE - look::ISLAND_INSET - 1.0;
+                bar.child(self.grip("grip-lights-empty", div().flex_none().w(px(room)).h_full()))
+            })
+            .children(if frame.lead { self.lead(shell, false, cx) } else { Vec::new() })
+            .child(self.grip("grip-empty", div().flex_1().h_full()))
+            .children(self.trail(shell, !frame.lead, cx));
+        let middle = match self.other_build(shell, cx) {
+            Some(panel) => panel,
+            None => {
+                let host = shell.host_name(shell.new_terminal_at(self.id, None).0);
+                let action =
+                    |id: &'static str, label: String, key: Option<SharedString>, act: Box<dyn gpui_kit::Action>| {
+                        div()
+                            .id(id)
+                            .debug_selector(move || id.into())
+                            .w(rems_from_px(340.))
+                            .h(rems_from_px(34.))
+                            .px(rems_from_px(12.))
+                            .flex()
+                            .items_center()
+                            .gap(rems_from_px(10.))
+                            .rounded(rems_from_px(look::ROW_RADIUS))
+                            .text_size(rems_from_px(look::TEXT_BODY))
+                            .text_color(chrome.secondary)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(chrome.hover()).text_color(chrome.text))
+                            .child(div().flex_1().child(SharedString::from(label)))
+                            .children(key.map(|key| {
+                                div()
+                                    .flex_none()
+                                    .text_size(rems_from_px(look::TEXT_SMALL))
+                                    .text_color(chrome.muted)
+                                    .child(key)
+                            }))
+                            .on_click(move |_, window, cx| window.dispatch_action(act.boxed_clone(), cx))
+                    };
+                v_flex()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .gap(rems_from_px(2.))
+                    // Its middle a little above the island's: what the eye
+                    // takes for the middle of a window.
+                    .pb(rems_from_px(look::TAB_BAR_HEIGHT))
+                    .child(action(
+                        "empty-new-terminal",
+                        t!("island-empty-new-terminal", host = host.as_str()),
+                        frame.new_terminal_key.clone(),
+                        Box::new(ws_actions::NewTerminal),
+                    ))
+                    .child(action(
+                        "empty-resume",
+                        t!("island-empty-resume"),
+                        None,
+                        Box::new(ws_actions::CommandPalette),
+                    ))
+                    .child(action(
+                        "empty-open-project",
+                        t!("island-empty-open-project"),
+                        None,
+                        Box::new(ws_actions::CommandPalette),
+                    ))
+                    .into_any_element()
+            }
         };
+        v_flex()
+            .id("island-empty")
+            .debug_selector(|| "island-empty".into())
+            .size_full()
+            .drag_over::<Dragged>(|style, _, _, cx| style.bg(cx.theme().drop_target))
+            .on_drop(cx.listener(|this, drag: &Dragged, window, cx| {
+                let (dragged, id) = (*drag, this.id);
+                this.end_drag(window, cx);
+                shell::later(cx, move |shell, cx| shell.drop_at(dragged, Place::Window(id), cx));
+            }))
+            .child(bar)
+            .child(div().flex_1().min_h_0().flex().child(middle))
+            .into_any_element()
+    }
+
+    /// A daemon of another build here, with sessions, and this window has
+    /// no terminal to show: the question on the island, not only at the
+    /// foot of the list, since `molf DIR` from a hotkey otherwise opens a
+    /// window with nothing in it (D223).
+    pub(super) fn other_build(&self, shell: &Shell, cx: &App) -> Option<AnyElement> {
+        use gpui_kit::component::button::{Button, ButtonVariants as _};
         let status = shell.status(LOCAL);
         if status.action != Some(Action::Restart) {
             return None;
@@ -166,35 +328,30 @@ impl WindowView {
         if window.groups().any(|group| group.tabs().iter().any(|tab| tab.session().is_some())) {
             return None;
         }
-        let theme = cx.theme();
-        let surfaces = Surfaces::new(&shell.settings().window);
+        let chrome = look::Chrome::of(cx.theme());
         let panel = div()
             .debug_selector(|| "other-build".into())
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .rounded(rems_from_px(look::CARD_RADIUS))
-            .border_1()
-            .border_color(Surfaces::hairline(theme))
-            .bg(surfaces.card(theme.background, theme))
             .child(
                 v_flex()
                     .w(rems_from_px(360.))
                     .gap_3()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(rems_from_px(look::TEXT_BODY + 2.))
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(chrome.text)
                             .child(SharedString::from(status.title)),
                     )
-                    .children(
-                        status.detail.into_iter().map(|body| {
-                            div().text_sm().text_color(theme.muted_foreground).child(SharedString::from(body))
-                        }),
-                    )
+                    .children(status.detail.into_iter().map(|body| {
+                        div()
+                            .text_size(rems_from_px(look::TEXT_BODY))
+                            .text_color(chrome.secondary)
+                            .child(SharedString::from(body))
+                    }))
                     .child(
                         h_flex().child(
                             Button::new("other-build-restart")
@@ -207,42 +364,49 @@ impl WindowView {
                     ),
             )
             .into_any_element();
-        Some((panel, shell.list_edge() == molf_layout::ListEdge::Right))
+        Some(panel)
     }
 
-    /// What the window says when it has nothing to show, or no daemon:
-    /// only this machine's line is the window's to speak of, and of it
-    /// only what leaves the window nothing to show; anything else is a line
-    /// at the foot of the list, as for any host (D211). A card above the
-    /// others, so on macOS the window's buttons sit on it when `lights`.
+    /// What the window says when it has no daemon at all: only this
+    /// machine's line is the window's to speak of, and of it only what leaves
+    /// the window nothing to show; anything else is a line at the foot of the
+    /// list, as for any host (D211). A banner over the window, so on macOS
+    /// the window's buttons sit on it when `lights`.
     pub(super) fn status(&self, shell: &Shell, lights: bool, cx: &App) -> Option<AnyElement> {
         let status = shell.status(LOCAL);
         if !status.bar {
             return None;
         }
-        let theme = cx.theme();
-        let surfaces = Surfaces::new(&shell.settings().window);
+        let chrome = look::Chrome::of(cx.theme());
         Some(
             h_flex()
-                .w_full()
                 .flex_none()
-                .min_h(rems_from_px(look::STRIP_HEIGHT + 2. * look::STRIP_INSET))
-                .px_3()
-                .py_1()
+                .h(rems_from_px(look::ISLAND_INSET + 1. + look::TAB_BAR_HEIGHT))
+                .pt(rems_from_px(look::ISLAND_INSET + 1.))
+                .px(rems_from_px(look::SIDEBAR_PAD))
                 .gap_3()
                 .items_center()
-                .text_sm()
-                .rounded(rems_from_px(look::CARD_RADIUS))
-                .border_1()
-                .border_color(Surfaces::hairline(theme))
-                .bg(surfaces.card(theme.secondary, theme))
-                .text_color(theme.muted_foreground)
+                .text_size(rems_from_px(look::TEXT_BODY))
+                .text_color(chrome.secondary)
                 .when(lights, |line| {
-                    line.child(self.grip("grip-status", div().flex_none().w(px(look::TRAFFIC_LIGHTS_SPACE)).h_full()))
+                    let room = look::TRAFFIC_LIGHTS_SPACE - look::SIDEBAR_PAD;
+                    line.child(self.grip("grip-status", div().flex_none().w(px(room)).h_full()))
                 })
                 .child(div().flex_1().child(status.title))
                 .into_any_element(),
         )
+    }
+}
+
+/// An agent's state in a word, and the colour it is said in.
+fn state_word(look: AgentLook, chrome: &look::Chrome) -> (Option<String>, gpui_kit::Hsla) {
+    match look {
+        AgentLook::Working => (Some(t!("agent-state-working")), chrome.working),
+        AgentLook::NeedsYou => (Some(t!("agent-state-needs-you")), chrome.needs_you),
+        AgentLook::Done => (Some(t!("agent-state-done")), chrome.done),
+        AgentLook::Failed => (Some(t!("agent-state-failed")), chrome.error),
+        AgentLook::Quiet => (Some(t!("agent-state-idle")), chrome.muted),
+        AgentLook::Shell => (None, chrome.muted),
     }
 }
 

@@ -11,7 +11,7 @@
 use std::{collections::HashMap, ops::Range, rc::Rc};
 
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, IconNamed, Sizable as _, Theme,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
@@ -26,12 +26,12 @@ use molf_layout::WindowId;
 use molf_proto::{Call, CallError, CallResult, GitChange, GitFile, GitState, GitStatus};
 
 use super::{
-    added_color,
+    Glyph, added_color,
     diff::{self, Kind, Line},
     line_counts, removed_color, words,
 };
 use crate::gui::{
-    look::{self, Surfaces},
+    look,
     scale::rems_from_px,
     shell,
     table::{Key, wire},
@@ -44,23 +44,6 @@ const MIN_WIDTH: f32 = 300.;
 const MAX_SHARE: f32 = 0.75;
 /// How much of an added or removed line's colour is under it.
 const LINE_FILL_ALPHA: f32 = 0.12;
-
-/// Icons the library does not ship: Lucide's, as its own are.
-#[derive(Clone, Copy)]
-enum Glyph {
-    Branch,
-    Diff,
-}
-
-impl IconNamed for Glyph {
-    fn path(self) -> SharedString {
-        match self {
-            Glyph::Branch => "icons/changes/branch.svg",
-            Glyph::Diff => "icons/changes/file-diff.svg",
-        }
-        .into()
-    }
-}
 
 /// The panel's left edge, being dragged.
 #[derive(Clone, Copy)]
@@ -425,7 +408,6 @@ struct Facts {
     folder: String,
     /// The session's agent is Claude Code: Suggest is offered.
     claude: bool,
-    surfaces: Surfaces,
     mono: SharedString,
     font_size: f32,
 }
@@ -433,7 +415,7 @@ struct Facts {
 fn facts(window: WindowId, cx: &App) -> Facts {
     let shell = shell::shell(cx);
     let shell = shell.read(cx);
-    let front = shell.session_in_front(window);
+    let front = shell.front_of(window);
     let info = front.and_then(|key| shell.session(key));
     let settings = shell.settings();
     Facts {
@@ -442,7 +424,6 @@ fn facts(window: WindowId, cx: &App) -> Facts {
         host: front.map(|key| shell.host_name(key.host)).unwrap_or_default(),
         folder: front.zip(info).map(|(key, info)| info.cwd.display_from(shell.home_of(key.host))).unwrap_or_default(),
         claude: info.and_then(|info| info.agent.as_ref()).is_some_and(|agent| agent.name == "claude"),
-        surfaces: Surfaces::new(&settings.window),
         mono: settings.terminal.font_family.clone().into(),
         font_size: settings.terminal.font_size.get(),
     }
@@ -491,6 +472,7 @@ impl Render for ChangesPanel {
         }
 
         let theme = cx.theme().clone();
+        let chrome = look::Chrome::of(&theme);
         let body: AnyElement = match (facts.front, state) {
             (None, _) => self.empty(t!("changes-no-session"), &theme),
             (Some(_), _) if !facts.connected => {
@@ -512,7 +494,7 @@ impl Render for ChangesPanel {
             .top_0()
             .bottom_0()
             .left_0()
-            .w(px(look::GAP))
+            .w(px(look::SPLIT_GRAB))
             .cursor_col_resize()
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_drag(Edge, |_, _, _, cx| cx.new(|_| Nothing));
@@ -523,10 +505,8 @@ impl Render for ChangesPanel {
             .flex_none()
             .w(px(self.width))
             .h_full()
-            .rounded(rems_from_px(look::CARD_RADIUS))
-            .border_1()
-            .border_color(Surfaces::hairline(&theme))
-            .bg(facts.surfaces.card(theme.sidebar, &theme))
+            .border_l_1()
+            .border_color(chrome.edge)
             .overflow_hidden()
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Edge>, window, cx| {
                 let right = event.bounds.right();
@@ -535,26 +515,24 @@ impl Render for ChangesPanel {
                 this.width = wanted.clamp(MIN_WIDTH, most.max(MIN_WIDTH));
                 cx.notify();
             }))
-            .child(self.title_bar(&theme, cx))
+            .child(self.title_bar(&theme))
             .child(body)
             .child(edge)
     }
 }
 
 impl ChangesPanel {
-    fn title_bar(&self, theme: &Theme, _: &Context<Self>) -> impl IntoElement + use<> {
+    /// As tall as the island's tab bars, so the panel's top lines up with
+    /// the terminal's.
+    fn title_bar(&self, theme: &Theme) -> impl IntoElement + use<> {
         use molf_keymap::actions::workspace::ToggleChanges;
         h_flex()
             .flex_none()
-            .h(rems_from_px(look::STRIP_HEIGHT))
-            .mt(rems_from_px(look::STRIP_INSET))
-            .mx(rems_from_px(look::STRIP_INSET))
-            .px(rems_from_px(8.))
+            .h(rems_from_px(look::TAB_BAR_HEIGHT))
+            .px(rems_from_px(12.))
             .gap_2()
-            .rounded(rems_from_px(look::STRIP_RADIUS))
-            .bg(theme.foreground.opacity(look::STRIP_ALPHA))
             .child(Icon::new(Glyph::Diff).size_3p5().text_color(theme.muted_foreground))
-            .child(div().flex_1().text_sm().child(t!("changes-title")))
+            .child(div().flex_1().text_size(rems_from_px(look::TEXT_LABEL)).child(t!("changes-title")))
             .child(
                 Button::new("changes-close")
                     .icon(IconName::Close)
@@ -567,7 +545,13 @@ impl ChangesPanel {
     }
 
     fn empty(&self, text: String, theme: &Theme) -> AnyElement {
-        div().flex_1().p(rems_from_px(16.)).text_sm().text_color(theme.muted_foreground).child(text).into_any_element()
+        div()
+            .flex_1()
+            .p(rems_from_px(16.))
+            .text_size(rems_from_px(look::TEXT_BODY))
+            .text_color(theme.muted_foreground)
+            .child(text)
+            .into_any_element()
     }
 
     fn repository(&mut self, key: Key, status: &GitStatus, facts: &Facts, cx: &mut Context<Self>) -> AnyElement {
@@ -614,7 +598,7 @@ impl ChangesPanel {
             .child(
                 h_flex()
                     .gap_2()
-                    .text_sm()
+                    .text_size(rems_from_px(look::TEXT_BODY))
                     .child(Icon::new(Glyph::Branch).size_3p5().text_color(theme.muted_foreground))
                     .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(branch))
                     .child(div().flex_1())
@@ -623,7 +607,7 @@ impl ChangesPanel {
             .child(
                 h_flex()
                     .gap_2()
-                    .text_xs()
+                    .text_size(rems_from_px(look::TEXT_SMALL))
                     .text_color(theme.muted_foreground)
                     .children(status.upstream.clone().map(|upstream| div().child(upstream)))
                     .children(far(status.ahead, t!("changes-ahead", count = status.ahead)))
@@ -637,7 +621,7 @@ impl ChangesPanel {
             .when(status.truncated, |el| {
                 el.child(
                     div()
-                        .text_xs()
+                        .text_size(rems_from_px(look::TEXT_SMALL))
                         .text_color(theme.warning)
                         .child(t!("changes-truncated", count = status.files.len())),
                 )
@@ -664,7 +648,7 @@ impl ChangesPanel {
                 .px(rems_from_px(6.))
                 .gap_2()
                 .rounded(rems_from_px(look::HOVER_RADIUS))
-                .text_sm()
+                .text_size(rems_from_px(look::TEXT_BODY))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .when(is_selected, |s| s.bg(active))
@@ -673,7 +657,7 @@ impl ChangesPanel {
                         .id(("changes-letter", index))
                         .flex_none()
                         .w(rems_from_px(12.))
-                        .text_xs()
+                        .text_size(rems_from_px(look::TEXT_SMALL))
                         .text_color(color)
                         .tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
@@ -696,17 +680,18 @@ impl ChangesPanel {
                         .overflow_hidden()
                         .text_ellipsis()
                         .whitespace_nowrap()
-                        .text_xs()
+                        .text_size(rems_from_px(look::TEXT_SMALL))
                         .text_color(theme.muted_foreground)
                         .children(dir.map(str::to_string)),
                 )
                 .child(match file.lines {
-                    Some((added, removed)) => {
-                        div().text_xs().child(line_counts(added, removed, theme)).into_any_element()
-                    }
+                    Some((added, removed)) => div()
+                        .text_size(rems_from_px(look::TEXT_SMALL))
+                        .child(line_counts(added, removed, theme))
+                        .into_any_element(),
                     None => div()
                         .flex_none()
-                        .text_xs()
+                        .text_size(rems_from_px(look::TEXT_SMALL))
                         .text_color(theme.muted_foreground)
                         .child(t!("changes-binary"))
                         .into_any_element(),
@@ -735,7 +720,7 @@ impl ChangesPanel {
             .py(rems_from_px(4.))
             .gap_2()
             .border_t_1()
-            .border_color(Surfaces::hairline(theme))
+            .border_color(look::Chrome::of(theme).edge)
             .child(
                 Button::new("changes-diff-close")
                     .icon(IconName::ArrowLeft)
@@ -755,11 +740,18 @@ impl ChangesPanel {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .text_xs()
+                    .text_size(rems_from_px(look::TEXT_SMALL))
                     .font_family(facts.mono.clone())
                     .child(path),
             );
-        let note = |text: String| div().p(rems_from_px(12.)).text_sm().text_color(muted).child(text).into_any_element();
+        let note = |text: String| {
+            div()
+                .p(rems_from_px(12.))
+                .text_size(rems_from_px(look::TEXT_BODY))
+                .text_color(muted)
+                .child(text)
+                .into_any_element()
+        };
         let content = match &open.diff {
             None => note(t!("changes-diff-loading")),
             Some(Err(error)) => note(error.clone()),
@@ -795,7 +787,7 @@ impl ChangesPanel {
                                 .flex_none()
                                 .px(rems_from_px(12.))
                                 .py(rems_from_px(4.))
-                                .text_xs()
+                                .text_size(rems_from_px(look::TEXT_SMALL))
                                 .text_color(theme.warning)
                                 .child(t!("changes-diff-truncated")),
                         )
@@ -905,7 +897,7 @@ impl ChangesPanel {
             .gap(rems_from_px(6.))
             .p(rems_from_px(10.))
             .border_t_1()
-            .border_color(Surfaces::hairline(&theme))
+            .border_color(look::Chrome::of(&theme).edge)
             .children(staged_only)
             .when(dirty, |el| el.child(message).child(commit_row))
             .children(push_row)
@@ -919,7 +911,12 @@ impl ChangesPanel {
         let idle = busy.is_none();
         v_flex()
             .gap_1()
-            .child(div().text_xs().text_color(theme.muted_foreground).child(t!("changes-open-pr")))
+            .child(
+                div()
+                    .text_size(rems_from_px(look::TEXT_SMALL))
+                    .text_color(theme.muted_foreground)
+                    .child(t!("changes-open-pr")),
+            )
             .child(Input::new(&form.title).small().disabled(!idle))
             .child(Textarea::new(&form.body).small().disabled(!idle))
             .child(
@@ -969,14 +966,14 @@ impl ChangesPanel {
                 Busy::Draft => t!("changes-drafting"),
                 Busy::Pr => t!("changes-pr-creating"),
             };
-            div().text_xs().text_color(theme.muted_foreground).child(text)
+            div().text_size(rems_from_px(look::TEXT_SMALL)).text_color(theme.muted_foreground).child(text)
         });
         let said = self.said.iter().map(|said| {
             let color = if said.ok { theme.muted_foreground } else { theme.danger };
             let url = said.url.clone();
             h_flex()
                 .gap_2()
-                .text_xs()
+                .text_size(rems_from_px(look::TEXT_SMALL))
                 .text_color(color)
                 .child(div().flex_1().min_w_0().child(said.text.clone()))
                 .children(url.map(|url| {
@@ -999,7 +996,7 @@ fn diff_row(line: &Line, digits: usize, size: f32, mono: &SharedString, theme: &
         Kind::Added => (added_color(theme), Some(added_color(theme).opacity(LINE_FILL_ALPHA)), "+"),
         Kind::Removed => (removed_color(theme), Some(removed_color(theme).opacity(LINE_FILL_ALPHA)), "-"),
         Kind::Context => (theme.foreground, None, " "),
-        Kind::Hunk => (muted, Some(theme.foreground.opacity(look::STRIP_ALPHA)), ""),
+        Kind::Hunk => (muted, Some(theme.secondary), ""),
         Kind::Meta => (muted, None, ""),
     };
     // A monospace digit is about 0.6 of the size.

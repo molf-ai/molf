@@ -41,6 +41,12 @@ pub struct Timing {
     /// `cd` by up to twice this — which is why integration is the default
     /// and this is the fallback.
     pub proc_poll: Duration,
+    /// How long a submitted message lies in the program's input before its
+    /// Enter (D291): an agent's TUI takes a paste in as a paste for a moment
+    /// after its last byte, and an Enter inside that moment becomes a line
+    /// break of the message instead of sending it. Longer for a long text
+    /// (`submit::settle`).
+    pub submit_settle: Duration,
 }
 
 impl Default for Timing {
@@ -51,6 +57,7 @@ impl Default for Timing {
             login_shell: Duration::from_secs(10),
             start: Duration::from_secs(10),
             proc_poll: Duration::from_secs(2),
+            submit_settle: Duration::from_millis(200),
         }
     }
 }
@@ -70,12 +77,13 @@ impl Timing {
     pub fn to_env(&self) -> String {
         let ms = |d: Duration| d.as_millis();
         format!(
-            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={}",
+            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},submit_settle={}",
             ms(self.net_handshake),
             ms(self.guest_wait),
             ms(self.login_shell),
             ms(self.start),
             ms(self.proc_poll),
+            ms(self.submit_settle),
         )
     }
 
@@ -95,6 +103,7 @@ impl Timing {
                 "login_shell" => &mut self.login_shell,
                 "start" => &mut self.start,
                 "proc_poll" => &mut self.proc_poll,
+                "submit_settle" => &mut self.submit_settle,
                 _ => {
                     tracing::warn!("{ENV}: no wait called {name}");
                     continue;

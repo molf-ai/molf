@@ -893,6 +893,11 @@ impl Render for TerminalView {
         // keys to switch back.
         if let Some((chat, _)) = self.chat.as_ref().filter(|_| self.chat_shown) {
             let chat = chat.clone();
+            // A tab hidden and shown again let its chat go meanwhile: it
+            // attaches on its first frame, as the screen does (DM8).
+            if self.running() {
+                chat.update(cx, |chat, cx| chat.attach(cx));
+            }
             return div()
                 .size_full()
                 .relative()

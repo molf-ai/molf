@@ -1,0 +1,260 @@
+//! A client's copy of one chat (D291): the conversation as the daemon sent
+//! it, and the messages this client sent that the conversation does not
+//! show yet. The window and the phone hold one per chat they show, and draw
+//! from it; neither decides anything of its own about what is in it.
+//!
+//! A message sent goes in at once as pending — the person sees it the moment
+//! they press Enter, however far the daemon is — and leaves when the
+//! transcript brings it back as the person's message.
+
+use molf_proto::{ChatItem, ChatLive};
+
+/// What became of an update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Applied {
+    /// Taken in; whether anything shown changed.
+    Taken { changed: bool },
+    /// It starts after items this copy never had: only a fresh attach can
+    /// fill the gap (`ChatAttach` again).
+    Gap,
+}
+
+/// Where a message of this client's is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sending {
+    /// On its way to the daemon.
+    Out,
+    /// In the agent's input; the agent has not written it down yet — it is
+    /// busy, or the message is queued behind its turn.
+    Delivered,
+    /// Refused: it never reached the agent, and the person may send it
+    /// again.
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    pub id: u64,
+    pub text: String,
+    pub state: Sending,
+}
+
+#[derive(Debug, Default)]
+pub struct ChatStore {
+    /// The number of `items[0]` in the conversation.
+    first: u64,
+    items: Vec<ChatItem>,
+    live: ChatLive,
+    /// Moves with every change of what is shown: a view keeps what it
+    /// derived against it.
+    revision: u64,
+    /// Whether any update has come since the last (re)attach.
+    received: bool,
+    pending: Vec<Pending>,
+    next: u64,
+}
+
+impl ChatStore {
+    pub fn items(&self) -> &[ChatItem] {
+        &self.items
+    }
+
+    /// The number of the first item held.
+    pub fn first(&self) -> u64 {
+        self.first
+    }
+
+    pub fn live(&self) -> &ChatLive {
+        &self.live
+    }
+
+    pub fn pending(&self) -> &[Pending] {
+        &self.pending
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether the daemon has said anything since the chat was attached:
+    /// before, an empty chat is "loading", not "empty".
+    pub fn received(&self) -> bool {
+        self.received
+    }
+
+    /// One `Update::Chat`.
+    pub fn apply(&mut self, reset: bool, first: u64, items: Vec<ChatItem>, live: ChatLive) -> Applied {
+        let end = self.first + self.items.len() as u64;
+        let new: Vec<ChatItem> = if reset {
+            // What a fresh copy has that the old one had already said is
+            // not news for the pending messages.
+            let known = items.len().min(self.items.len());
+            let new =
+                if self.items.get(..known) == items.get(..known) { items[known..].to_vec() } else { items.clone() };
+            self.first = first;
+            self.items = items;
+            new
+        } else if first >= self.first && first <= end {
+            let keep = (first - self.first) as usize;
+            self.items.truncate(keep);
+            self.items.extend(items.iter().cloned());
+            items
+        } else {
+            return Applied::Gap;
+        };
+        let changed = reset || !new.is_empty() || live != self.live || !self.received;
+        self.received = true;
+        self.live = live;
+        self.settle(&new);
+        if changed {
+            self.revision += 1;
+        }
+        Applied::Taken { changed }
+    }
+
+    /// The chat is attached again: what comes next starts it over.
+    pub fn reattached(&mut self) {
+        self.received = false;
+        self.revision += 1;
+    }
+
+    /// A message this client is sending; its id names it in `delivered` and
+    /// `refused`.
+    pub fn send(&mut self, text: String) -> u64 {
+        self.next += 1;
+        self.pending.push(Pending { id: self.next, text, state: Sending::Out });
+        self.revision += 1;
+        self.next
+    }
+
+    /// The daemon put it into the agent's input.
+    pub fn delivered(&mut self, id: u64) {
+        self.mark(id, Sending::Delivered);
+    }
+
+    /// The daemon refused it.
+    pub fn refused(&mut self, id: u64) {
+        self.mark(id, Sending::Refused);
+    }
+
+    /// A refused message the person put away, or sent again as a new one.
+    pub fn forget(&mut self, id: u64) {
+        let before = self.pending.len();
+        self.pending.retain(|pending| pending.id != id);
+        if self.pending.len() != before {
+            self.revision += 1;
+        }
+    }
+
+    fn mark(&mut self, id: u64, state: Sending) {
+        if let Some(pending) = self.pending.iter_mut().find(|pending| pending.id == id) {
+            pending.state = state;
+            self.revision += 1;
+        }
+    }
+
+    /// The person's messages that came in: each takes the pending one it
+    /// is — or, written down differently than it was typed (a long paste,
+    /// a command), the oldest one delivered.
+    fn settle(&mut self, new: &[ChatItem]) {
+        for item in new {
+            let ChatItem::User { text } = item else { continue };
+            let said = normal(text);
+            let index = self
+                .pending
+                .iter()
+                .position(|pending| pending.state != Sending::Refused && normal(&pending.text) == said)
+                .or_else(|| self.pending.iter().position(|pending| pending.state == Sending::Delivered));
+            if let Some(index) = index {
+                self.pending.remove(index);
+            }
+        }
+    }
+}
+
+/// A message as compared: its words, whatever the whitespace around and
+/// between them.
+fn normal(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn user(text: &str) -> ChatItem {
+        ChatItem::User { text: text.into() }
+    }
+
+    fn answer(text: &str) -> ChatItem {
+        ChatItem::Assistant { text: text.into() }
+    }
+
+    #[test]
+    fn updates_extend_the_copy_and_a_gap_asks_for_a_fresh_one() {
+        let mut store = ChatStore::default();
+        assert!(!store.received());
+        assert_eq!(
+            store.apply(true, 0, vec![user("a"), answer("b")], ChatLive::default()),
+            Applied::Taken { changed: true }
+        );
+        assert!(store.received());
+        store.apply(false, 2, vec![user("c")], ChatLive::default());
+        assert_eq!(store.items().len(), 3);
+        assert_eq!(store.apply(false, 5, vec![user("far")], ChatLive::default()), Applied::Gap);
+        assert_eq!(store.apply(false, 3, vec![], ChatLive::default()), Applied::Taken { changed: false });
+        // A reset from a later number: what was shed is gone.
+        store.apply(true, 500, vec![user("x")], ChatLive::default());
+        assert_eq!((store.first(), store.items().len()), (500, 1));
+    }
+
+    #[test]
+    fn a_sent_message_shows_at_once_and_leaves_when_the_transcript_has_it() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![], ChatLive::default());
+        let id = store.send("fix the  build\n".into());
+        assert_eq!(store.pending()[0].state, Sending::Out);
+        store.delivered(id);
+        assert_eq!(store.pending()[0].state, Sending::Delivered);
+        store.apply(false, 0, vec![answer("unrelated")], ChatLive::default());
+        assert_eq!(store.pending().len(), 1, "the agent's words are not the message");
+        store.apply(false, 1, vec![user("fix the build")], ChatLive::default());
+        assert!(store.pending().is_empty(), "the same words, whatever the spaces");
+    }
+
+    #[test]
+    fn a_message_written_down_differently_takes_the_oldest_delivered() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![], ChatLive::default());
+        let first = store.send("a very long paste".into());
+        let second = store.send("next".into());
+        store.delivered(first);
+        store.delivered(second);
+        store.apply(false, 0, vec![user("[Pasted text #1 +40 lines]")], ChatLive::default());
+        assert_eq!(store.pending().iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["next"]);
+    }
+
+    #[test]
+    fn a_refused_message_stays_until_put_away() {
+        let mut store = ChatStore::default();
+        let id = store.send("too soon".into());
+        store.refused(id);
+        store.apply(true, 0, vec![user("something else")], ChatLive::default());
+        assert_eq!(store.pending()[0].state, Sending::Refused);
+        store.forget(id);
+        assert!(store.pending().is_empty());
+    }
+
+    #[test]
+    fn a_reattach_that_repeats_the_conversation_does_not_take_pending_messages() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![user("same")], ChatLive::default());
+        let id = store.send("same".into());
+        store.delivered(id);
+        store.reattached();
+        store.apply(true, 0, vec![user("same")], ChatLive::default());
+        assert_eq!(store.pending().len(), 1, "the old message again is not the new one");
+        store.apply(false, 1, vec![user("same")], ChatLive::default());
+        assert!(store.pending().is_empty());
+    }
+}

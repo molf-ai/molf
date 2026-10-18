@@ -17,7 +17,8 @@ pub struct Note {
     pub title: String,
     pub status: String,
     pub folder: String,
-    /// Shown without the desktop's sound (`agent.sound`).
+    /// Shown without the desktop's sound: none was chosen, flof plays its
+    /// own, or one was heard a moment ago (`agent.sounds`, D380).
     pub quiet: bool,
 }
 

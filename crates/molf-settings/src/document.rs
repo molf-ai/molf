@@ -33,6 +33,14 @@ pub trait Document: DeserializeOwned + JsonSchema + Clone + 'static {
     /// first release nothing is kept for compatibility (D209); an old key
     /// is said, with its new name, instead of being ignored in silence.
     const RENAMED: &'static [(&'static str, &'static str)] = &[];
+
+    /// The person's layer as this build reads it, from a shape an earlier
+    /// one wrote: an old key's value moved under the keys that replaced it,
+    /// where the file does not set those itself. It runs on every read,
+    /// before anything else looks at the layer, and never writes the file:
+    /// the old key leaves it when the person — or the settings window,
+    /// writing the new keys — takes it out (D381).
+    fn migrate(_user: &mut Value) {}
 }
 
 /// The defaults of `T` as a value tree, for one platform.

@@ -61,7 +61,8 @@
   },
   "sidebar": { "side": "left", "conversations": 3 },
   "ports": { "auto": false },
-  "agent": { "notify": "done", "sound": "system", "command": "claude" },
+  "agent": { "notify": "done", "sounds": { "done": "Glass", "waiting": "Ping" }, "volume": 0.6,
+             "command": "claude" },
   "microphone": { "device": null },
   "voice": { "host": null },
   "hosts": [],
@@ -94,8 +95,11 @@
 `confirm_close: false` закрывает вкладку с работающей программой без
 вопроса (D115); `copy_on_select` кладёт законченное выделение в буфер, как
 `Copy`; `clipboard_write: false` не даёт программам писать в буфер (OSC 52,
-[terminal.md](terminal.md) T5); `agent.sound: "none"` — уведомление без звука рабочего стола
-(подсказка `suppress-sound`); `agent.command` — строка, которой flof
+[terminal.md](terminal.md) T5); `agent.sounds` — звук закончившего ход
+агента (`done`) и ждущего ответа (`waiting`): `"none"`, `"system"`, звук
+системы по имени или путь к файлу, `agent.volume` — их громкость 0–1
+([sessions.md](sessions.md) S11, D380; прежний `agent.sound` читается как
+оба — D381); `agent.command` — строка, которой flof
 запускает агента для человека: новый агент, новый worktree, возобновление
 разговора (с `--resume <id>`), набранная в оболочку нового терминала на
 хосте; пустая — обычный терминал (D318; у владельца —
@@ -257,6 +261,18 @@ host…». Страница самого хоста — вид одной стр
 сегменты, выпадающий список, степпер или поле. Точек «изменено» нет:
 значение, отличное от умолчания, отдельно не помечается — кроме клавиш
 (C15).
+
+Notifications (D380): «Notify me» — три варианта `agent.notify`; под «How» —
+строки «When a session finishes» и «When a session needs you», у каждой
+список (No sound, Notification default, звуки системы — читаются, когда
+список открывается, — Choose file…), ▶ — тот звук сейчас, с выбранной
+громкостью, и у файла — его имя в списке и × назад к умолчанию; строка
+звука, который при нынешнем `agent.notify` не прозвучит, так и говорит.
+Ниже — Volume, ползунок `agent.volume`, пишется, когда его отпустили, и
+«Send test notification» со звуком законченного хода. Choose file… на Mac —
+`NSOpenPanel`, показывающая только то, что играет `NSSound`; на Linux —
+панель GPUI без фильтра, и не звуковой файл не пишется, а говорится. Выбор
+звука убирает из файла прежний `agent.sound` (D381).
 
 **C14. Правка — это правка файла.** Значения окна — из хранилища
 `settings.json` и `keymap.json` в памяти окна; правка уходит в файл CST-ом

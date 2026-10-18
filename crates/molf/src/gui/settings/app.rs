@@ -10,7 +10,7 @@ use gpui_kit::{
 use molf_settings::{
     Edit,
     daemon::{OptionAsAlt, OptionSide},
-    gui::{Bell, Cursor, Mode, Notify, Sound},
+    gui::{Bell, Cursor, Mode, Notify},
     values::Opacity,
 };
 
@@ -32,6 +32,8 @@ pub struct State {
     /// "Send test notification" was pressed: the row says what to make of
     /// silence.
     tested: bool,
+    /// The sounds' volume (`sounds.rs`).
+    pub(super) volume: Option<super::sounds::Volume>,
 }
 
 /// Font sizes a person can step through, in points.
@@ -395,26 +397,7 @@ impl SettingsView {
                     ))
                     .into_any_element()
             });
-        let sound = select(
-            colors,
-            "sound",
-            220.,
-            match agent.sound {
-                Sound::System => t!("settings-sound-system"),
-                Sound::None => t!("settings-sound-none"),
-            },
-            move |menu, _, _| {
-                let pick = |sound: Sound| {
-                    move |_: &mut gpui_kit::Window, cx: &mut App| {
-                        with_shell(cx, move |shell, cx| {
-                            shell.edit_settings(vec![Edit::set(&["agent", "sound"], sound)], cx)
-                        })
-                    }
-                };
-                menu.item(choice(t!("settings-sound-system"), agent.sound == Sound::System, pick(Sound::System)))
-                    .item(choice(t!("settings-sound-none"), agent.sound == Sound::None, pick(Sound::None)))
-            },
-        );
+        let mut how = self.sound_rows(colors, &agent, cx);
         let view = cx.entity();
         let test = gpui_kit::component::button::Button::new("send-test")
             .label(t!("settings-send-test"))
@@ -428,6 +411,7 @@ impl SettingsView {
                 with_shell(cx, |shell, cx| shell.test_notification(cx));
             });
         let tested = if self.app.tested { t!("settings-test-sent") } else { t!("settings-test-about") };
+        how.push(row(colors, t!("settings-try-it"), Some(tested.into()), test));
         v_flex()
             .gap_6()
             .child(section(colors, t!("settings-notify-me"), card(colors, radios)))
@@ -435,13 +419,7 @@ impl SettingsView {
                 v_flex()
                     .gap_2()
                     .child(widgets::caption_text(colors, t!("settings-how")))
-                    .child(card(
-                        colors,
-                        [
-                            row(colors, t!("settings-sound"), Some(t!("settings-sound-about").into()), sound),
-                            row(colors, t!("settings-try-it"), Some(tested.into()), test),
-                        ],
-                    ))
+                    .child(card(colors, how))
                     .child(note(colors, t!("settings-notify-note"))),
             )
             .into_any_element()

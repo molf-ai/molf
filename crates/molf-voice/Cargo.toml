@@ -33,7 +33,12 @@ microphone = ["dep:cpal", "dep:rubato", "dep:parking_lot"]
 # TLS, which only the daemon sends (D101). The window and the phone record
 # and wrap the WAV and link none of it — cargo unifies the features of one
 # invocation, so the flake builds the window apart from the daemon (D259).
+# The local recogniser (`whisper`, D385) is the daemon's too: a Python
+# process it keeps, spoken to in JSON.
 service = ["dep:serde_json", "dep:base64", "dep:ureq"]
+
+[dev-dependencies]
+tempfile = "3"
 
 [[example]]
 name = "transcribe"

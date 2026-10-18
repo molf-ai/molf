@@ -197,6 +197,17 @@ impl StandIn {
                 (CallResult::Ok, vec![Update::DaemonSettings(self.daemon_settings())])
             }
             Call::Agents { .. } => (CallResult::Agents { agents: Vec::new() }, Vec::new()),
+            // Whisper on a GPU, whatever daemon.json says (D387).
+            Call::PrepareTranscribe => {
+                let model =
+                    self.daemon_settings().values["voice"]["whisper"]["model"].as_str().unwrap_or("").to_string();
+                let ready = CallResult::TranscribeReady {
+                    model,
+                    device: Some("cuda".into()),
+                    compute_type: Some("float16".into()),
+                };
+                (ready, Vec::new())
+            }
             Call::SetAccount { dir } => {
                 let mut accounts = self.accounts.borrow_mut();
                 let Some(accounts) = accounts.as_mut().filter(|a| a.list.iter().any(|account| account.dir == dir))

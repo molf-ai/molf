@@ -21,6 +21,7 @@ mod dictation;
 mod host;
 mod keyboard;
 mod microphone;
+mod whisper;
 mod widgets;
 
 use gpui_kit::component::{

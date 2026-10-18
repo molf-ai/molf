@@ -138,6 +138,11 @@ pub struct Hub {
     /// Writes `sessions.json` for the next daemon (D296); `None` until the
     /// daemon starts keeping, and when the file could not be cleared.
     keeper: Mutex<Option<molf_platform::persist::Writer>>,
+
+    // voice
+    /// The local recogniser, loaded between recordings (D385): one for
+    /// every client, which take turns at it.
+    whisper: Arc<molf_voice::whisper::Warm>,
 }
 
 /// Everything the daemon's parts are, handed to [`Hub::new`] once, by
@@ -164,6 +169,7 @@ impl Hub {
                 net,
                 accounts: crate::accounts::Accounts::new(&dirs),
                 keeper: Mutex::new(None),
+                whisper: molf_voice::whisper::Warm::new(),
                 run: new_run_id(),
                 started: Instant::now(),
                 timing,
@@ -191,6 +197,11 @@ impl Hub {
     /// Runs `job` on the clock's thread after `delay`.
     pub fn after(&self, delay: Duration, job: impl FnOnce() + Send + 'static) {
         self.clock.after(delay, job);
+    }
+
+    /// The local recogniser (D385).
+    pub fn whisper(&self) -> &Arc<molf_voice::whisper::Warm> {
+        &self.whisper
     }
 
     pub fn broadcast(&self, update: Update) {

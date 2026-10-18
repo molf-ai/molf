@@ -1,11 +1,12 @@
 //! Daemon · Dictation (C13, V6–V8): the switch, the speech model and the
 //! options that model has, the person's vocabulary, and a try. The model's
-//! options are the model's own — a Gemini key is not an OpenAI key — so
-//! they come from the model, not from a list shared by every provider; the
-//! vocabulary is the person's and outlives a change of model.
+//! options are the model's own — a Gemini key is not a Python for whisper —
+//! so they come from the model, not from a list shared by every provider;
+//! the vocabulary is the person's and outlives a change of model.
 //!
-//! Only Google's model is built. The picker lists what is, not what might
-//! be: a model that cannot be chosen is not offered.
+//! Two providers are built: Google's model and whisper on the host (D385,
+//! `whisper.rs`). Picking a model picks its provider. The picker lists what
+//! is, not what might be: a model that cannot be chosen is not offered.
 
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,7 @@ use gpui_kit::{
 };
 use molf_core::provider::{Capability, Choice};
 use molf_proto::{Call, CallResult};
-use molf_settings::daemon::VoiceMode;
+use molf_settings::daemon::{VoiceMode, VoiceProvider};
 use serde_json::Value;
 
 use super::{
@@ -48,6 +49,8 @@ pub struct State {
     /// Which trial an answer is for: one started after another was
     /// abandoned must not take the first one's microphone or text.
     trials: u64,
+    /// The fields of whisper on the host.
+    pub(super) whisper: super::whisper::State,
 }
 
 /// "Try it": a recording through this window's microphone, sent to the
@@ -80,7 +83,8 @@ impl State {
                 view.add_to_list("vocabulary", &view.dictation.word.clone(), window, cx);
             }
         }));
-        Self { key, show_key: false, language, word, trial: Trial::Idle, trials: 0 }
+        let whisper = super::whisper::State::new(window, cx, subscriptions);
+        Self { key, show_key: false, language, word, trial: Trial::Idle, trials: 0, whisper }
     }
 }
 
@@ -221,60 +225,22 @@ impl SettingsView {
             )],
         );
 
-        let model = voice.gemini.model.clone();
-        let picker = model_picker(colors, &model);
-
-        let key_field = self.key_field(font.clone(), cx);
-        let languages = h_flex()
-            .flex_wrap()
-            .gap(rems_from_px(6.))
-            .children(voice.languages.iter().enumerate().map(|(index, tag)| {
-                let removed = tag.clone();
-                chip(
-                    colors,
-                    ("remove-language", index),
-                    tag.clone(),
-                    None,
-                    move |_, _, cx| SettingsView::remove_from_list("languages", removed.clone(), cx),
-                    t!("settings-remove").into(),
-                )
-            }))
-            .child(div().w(rems_from_px(180.)).child(Input::new(&self.dictation.language).small()));
-        let mode = segmented(
-            colors,
-            "voice-mode",
-            vec![
-                (VoiceMode::Smart, t!("settings-mode-smart").into()),
-                (VoiceMode::Verbatim, t!("settings-mode-verbatim").into()),
-            ],
-            voice.mode,
-            |mode, _, cx| {
-                let value = match mode {
-                    VoiceMode::Smart => "smart",
-                    VoiceMode::Verbatim => "verbatim",
-                };
-                with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["voice", "mode"], value)], cx))
-            },
-        );
-        let options = card(
-            colors,
-            [
-                row(colors, t!("settings-google-key"), Some(t!("settings-google-key-about").into()), key_field),
-                row(colors, t!("settings-clean-up"), Some(t!("settings-clean-up-about").into()), mode),
-                stacked_row(colors, t!("settings-languages"), Some(t!("settings-languages-about").into()), languages),
-                row(
-                    colors,
-                    t!("settings-vocabulary"),
-                    Some(t!("settings-vocabulary-gemini").into()),
-                    div()
-                        .text_xs()
-                        .text_color(colors.success)
-                        .child(t!("settings-uses-words", count = voice.vocabulary.len())),
-                ),
-            ],
-        );
-
+        let whisper = voice.provider == VoiceProvider::Whisper;
+        let model = if whisper { voice.whisper.model.clone() } else { voice.gemini.model.clone() };
+        let picker = model_picker(colors, &voice);
+        let about_model = if whisper { t!("settings-model-whisper-about") } else { t!("settings-model-google-about") };
+        let options = if whisper {
+            self.whisper_options(colors, &voice, font.clone(), window, cx)
+        } else {
+            self.gemini_options(colors, &voice, font.clone(), cx)
+        };
         let vocabulary = self.vocabulary(colors, &voice.vocabulary, font);
+        // A model on the host has a state of its own — loaded, where, or
+        // what is missing — said next to the choice of it (D387).
+        let mut model_rows = vec![row(colors, t!("settings-model"), Some(about_model.into()), picker)];
+        if whisper {
+            model_rows.push(self.check_row(colors, &voice, cx));
+        }
 
         let dimmed = !voice.enabled;
         v_flex()
@@ -285,10 +251,12 @@ impl SettingsView {
                 v_flex()
                     .gap_6()
                     .when(dimmed, |this| this.opacity(0.45))
-                    .child(v_flex().gap_2().child(caption_text(colors, t!("settings-speech-model"))).child(card(
-                        colors,
-                        [row(colors, t!("settings-model"), Some(t!("settings-model-google-about").into()), picker)],
-                    )))
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(caption_text(colors, t!("settings-speech-model")))
+                            .child(card(colors, model_rows)),
+                    )
                     .child(
                         v_flex()
                             .gap_2()
@@ -327,6 +295,67 @@ impl SettingsView {
                     .child(self.trial(colors, voice.enabled, &model, window, cx)),
             )
             .into_any_element()
+    }
+
+    /// The options card of Google's model: its key, its clean-up, the
+    /// languages it is told.
+    fn gemini_options(
+        &mut self,
+        colors: Colors,
+        voice: &molf_settings::daemon::Voice,
+        font: SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key_field = self.key_field(font, cx);
+        let languages = h_flex()
+            .flex_wrap()
+            .gap(rems_from_px(6.))
+            .children(voice.languages.iter().enumerate().map(|(index, tag)| {
+                let removed = tag.clone();
+                chip(
+                    colors,
+                    ("remove-language", index),
+                    tag.clone(),
+                    None,
+                    move |_, _, cx| SettingsView::remove_from_list("languages", removed.clone(), cx),
+                    t!("settings-remove").into(),
+                )
+            }))
+            .child(div().w(rems_from_px(180.)).child(Input::new(&self.dictation.language).small()));
+        let mode = segmented(
+            colors,
+            "voice-mode",
+            vec![
+                (VoiceMode::Smart, t!("settings-mode-smart").into()),
+                (VoiceMode::Verbatim, t!("settings-mode-verbatim").into()),
+            ],
+            voice.mode,
+            |mode, _, cx| {
+                let value = match mode {
+                    VoiceMode::Smart => "smart",
+                    VoiceMode::Verbatim => "verbatim",
+                };
+                with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["voice", "mode"], value)], cx))
+            },
+        );
+        card(
+            colors,
+            [
+                row(colors, t!("settings-google-key"), Some(t!("settings-google-key-about").into()), key_field),
+                row(colors, t!("settings-clean-up"), Some(t!("settings-clean-up-about").into()), mode),
+                stacked_row(colors, t!("settings-languages"), Some(t!("settings-languages-about").into()), languages),
+                row(
+                    colors,
+                    t!("settings-vocabulary"),
+                    Some(t!("settings-vocabulary-gemini").into()),
+                    div()
+                        .text_xs()
+                        .text_color(colors.success)
+                        .child(t!("settings-uses-words", count = voice.vocabulary.len())),
+                ),
+            ],
+        )
+        .into_any_element()
     }
 
     /// The field for the service's key, and the button that shows it.
@@ -604,29 +633,66 @@ fn runs_on_elsewhere(colors: Colors, cx: &mut Context<SettingsView>) -> AnyEleme
         .into_any_element()
 }
 
-/// The speech model, from the ones there are and the file's own.
-fn model_picker(colors: Colors, model: &str) -> impl IntoElement + use<> {
-    let model = model.to_string();
-    let mut models: Vec<String> = GEMINI_MODELS.iter().map(|m| m.to_string()).collect();
-    if !models.contains(&model) {
-        models.push(model.clone());
+/// The models of one provider: the ones there are, and the file's own when
+/// it names another.
+fn models_of(known: &[&str], configured: &str) -> Vec<String> {
+    let mut models: Vec<String> = known.iter().map(|m| m.to_string()).collect();
+    if !models.iter().any(|m| m == configured) {
+        models.push(configured.to_string());
     }
-    let shown = h_flex().gap(rems_from_px(10.)).items_center().child(letter(colors, "G", 22.)).child(
-        v_flex().min_w_0().child(div().text_sm().child(model.clone())).child(
-            div().text_size(rems_from_px(11.)).text_color(colors.description).child(t!("settings-model-google")),
-        ),
+    models
+}
+
+/// The speech model, Google's and whisper's in one list: picking one picks
+/// its provider too.
+fn model_picker(colors: Colors, voice: &molf_settings::daemon::Voice) -> impl IntoElement + use<> {
+    let whisper = voice.provider == VoiceProvider::Whisper;
+    let (model, mark, provider) = if whisper {
+        (voice.whisper.model.clone(), "W", t!("settings-model-whisper"))
+    } else {
+        (voice.gemini.model.clone(), "G", t!("settings-model-google"))
+    };
+    let shown = h_flex().gap(rems_from_px(10.)).items_center().child(letter(colors, mark, 22.)).child(
+        v_flex()
+            .min_w_0()
+            .child(div().text_sm().child(model))
+            .child(div().text_size(rems_from_px(11.)).text_color(colors.description).child(provider)),
     );
-    let current = model.clone();
+    let groups = [
+        (
+            t!("settings-provider-google"),
+            "gemini",
+            models_of(GEMINI_MODELS, &voice.gemini.model),
+            (!whisper).then(|| voice.gemini.model.clone()),
+        ),
+        (
+            t!("settings-provider-whisper"),
+            "whisper",
+            models_of(super::whisper::WHISPER_MODELS, &voice.whisper.model),
+            whisper.then(|| voice.whisper.model.clone()),
+        ),
+    ];
     select_tall(colors, "speech-model", 340., 40., shown, move |mut menu, _, _| {
-        menu = menu.label(t!("settings-provider-google"));
-        for id in &models {
-            let picked = id.clone();
-            menu = menu.item(choice(id.clone(), *id == current, move |_, cx| {
-                let picked = picked.clone();
-                with_shell(cx, move |shell, cx| {
-                    shell.edit_daemon(vec![daemon_set(&["voice", "gemini", "model"], picked)], cx)
-                })
-            }));
+        for (index, (label, provider, models, current)) in groups.iter().enumerate() {
+            if index > 0 {
+                menu = menu.separator();
+            }
+            menu = menu.label(label.clone());
+            for id in models {
+                let (picked, provider) = (id.clone(), *provider);
+                menu = menu.item(choice(id.clone(), current.as_ref() == Some(id), move |_, cx| {
+                    let picked = picked.clone();
+                    with_shell(cx, move |shell, cx| {
+                        shell.edit_daemon(
+                            vec![
+                                daemon_set(&["voice", "provider"], provider),
+                                daemon_set(&["voice", provider, "model"], picked),
+                            ],
+                            cx,
+                        )
+                    })
+                }));
+            }
         }
         menu
     })

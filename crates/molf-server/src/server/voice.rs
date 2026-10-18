@@ -1,14 +1,22 @@
-//! `Transcribe`: the recording goes to the speech service on a thread of
-//! its own, and the answer comes back through the outbox (V6, V8).
+//! `Transcribe` and `PrepareTranscribe`: the recording goes to the speech
+//! service on a thread of its own, and the answer comes back through the
+//! outbox (V6, V8). Gemini is one request per recording; whisper is the
+//! hub's warm worker (D385), at which recordings from every client take
+//! turns.
+
+use std::{sync::Arc, time::Duration};
 
 use molf_proto::{CallError, CallResult, VoiceFailure};
+use molf_settings::daemon::{Voice, VoiceProvider};
+use molf_voice::whisper::{Hints, Setup};
 
 use super::Connection;
+use crate::{contain::contain, hub::Hub};
 
 /// The request `voice` describes, with the key from the environment when
 /// the section leaves it null. Translated here: the settings are the
 /// daemon's, and `molf-voice` does not know them.
-fn transcription(voice: &molf_settings::daemon::Voice) -> Result<molf_voice::gemini::Request, molf_voice::Error> {
+fn transcription(voice: &Voice) -> Result<molf_voice::gemini::Request, molf_voice::Error> {
     use molf_settings::daemon::VoiceMode;
     use molf_voice::gemini::{Mode, Request, api_key};
     Ok(Request {
@@ -23,6 +31,63 @@ fn transcription(voice: &molf_settings::daemon::Voice) -> Result<molf_voice::gem
     })
 }
 
+/// The worker `voice.whisper` describes, with the helper written next to
+/// the daemon's state — this build's, so a helper an older daemon left is
+/// replaced — and how long it may idle.
+pub(crate) fn whisper_setup(hub: &Hub, voice: &Voice) -> Result<(Setup, Option<Duration>), molf_voice::Error> {
+    let helper = molf_voice::whisper::install(&hub.dirs.state.join("whisper"))
+        .map_err(|error| molf_voice::Error::Recogniser(format!("the helper could not be written: {error}")))?;
+    let whisper = &voice.whisper;
+    let python = whisper
+        .command
+        .as_ref()
+        .map(|command| command.words().iter().map(|word| home(word, hub.dirs.home.as_deref())).collect())
+        .unwrap_or_default();
+    let setup = Setup {
+        python,
+        helper,
+        model: whisper.model.clone(),
+        device: whisper.device.as_str().to_string(),
+        compute_type: whisper.compute_type.as_str().to_string(),
+    };
+    Ok((setup, whisper.unload_after_minutes.map(|minutes| Duration::from_secs(minutes * 60))))
+}
+
+/// `~/` at the start of a word is the home: a command in daemon.json is
+/// not read by a shell, and a path to a venv is written the way it is
+/// typed.
+fn home(word: &str, home: Option<&std::path::Path>) -> String {
+    match (word.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => home.join(rest).display().to_string(),
+        _ => word.to_string(),
+    }
+}
+
+/// What one recording is heard with: the language, the prompt and the
+/// person's vocabulary. Blank is none.
+fn hints(voice: &Voice) -> Hints {
+    let blank = |text: &str| text.trim().is_empty();
+    Hints {
+        language: voice.whisper.language.clone().filter(|language| !blank(language)),
+        prompt: Some(voice.whisper.prompt.clone()).filter(|prompt| !blank(prompt)),
+        hotwords: voice.vocabulary.iter().filter(|word| !blank(word)).cloned().collect(),
+    }
+}
+
+/// Whether the worker of `was` has no place in `now`: whisper is no longer
+/// what listens, or listens with another model, Python or place. Its
+/// memory is freed at once rather than when it would have gone idle; the
+/// language, the prompt and the vocabulary are a recording's and need no
+/// new one.
+pub(crate) fn whisper_outdated(was: &Voice, now: &Voice) -> bool {
+    let listens = |voice: &Voice| voice.enabled && voice.provider == VoiceProvider::Whisper;
+    let setup = |voice: &Voice| {
+        let w = &voice.whisper;
+        (w.command.clone(), w.model.clone(), w.device, w.compute_type)
+    };
+    listens(was) && (!listens(now) || setup(was) != setup(now))
+}
+
 /// What the speech request could not do, as the protocol says it (V6). The
 /// microphone's failures never reach here: the microphone is the window's.
 fn voice_error(error: molf_voice::Error) -> CallError {
@@ -32,11 +97,37 @@ fn voice_error(error: molf_voice::Error) -> CallError {
         Error::TooLong => CallError::voice(VoiceFailure::TooLong),
         Error::Transport(message) => CallError::voice(VoiceFailure::Transport { message }),
         Error::Service { status, message } => CallError::voice(VoiceFailure::Refused { status, message }),
+        Error::NoPython { command, message } => CallError::voice(VoiceFailure::NoPython { command, message }),
+        Error::NoWhisper { command, message } => CallError::voice(VoiceFailure::NoWhisper { command, message }),
+        Error::NoModel { model, message } => CallError::voice(VoiceFailure::NoModel { model, message }),
+        Error::Recogniser(message) => CallError::voice(VoiceFailure::Recogniser { message }),
         Error::MicrophoneOpen(message) | Error::MicrophoneLost(message) | Error::Convert(message) => {
             CallError::failed(message)
         }
         Error::NoMicrophone | Error::Silence => CallError::failed("the microphone is the window's"),
     }
+}
+
+/// `audio` into text by the provider `voice` names. Blocking: seconds at a
+/// service, or a turn at the warm worker.
+pub(crate) fn hear(hub: &Hub, voice: &Voice, audio: &[u8]) -> Result<String, molf_voice::Error> {
+    let started = std::time::Instant::now();
+    let heard = match voice.provider {
+        VoiceProvider::Gemini => transcription(voice).and_then(|request| request.transcribe(audio)),
+        VoiceProvider::Whisper => whisper_setup(hub, voice).and_then(|(setup, idle)| {
+            let heard = hub.whisper().transcribe(&setup, idle, &hints(voice), audio)?;
+            tracing::debug!(language = ?heard.language, audio_seconds = heard.audio_seconds, "whisper heard");
+            Ok(heard.text)
+        }),
+    };
+    tracing::info!(
+        provider = ?voice.provider,
+        audio_bytes = audio.len(),
+        elapsed = ?started.elapsed(),
+        ok = heard.is_ok(),
+        "transcribed"
+    );
+    heard
 }
 
 impl Connection {
@@ -49,39 +140,128 @@ impl Connection {
             return Some(CallResult::Error(CallError::voice(VoiceFailure::TooLong)));
         }
         // Seconds at the service: on a thread, not on this connection's,
-        // which has keystrokes to carry meanwhile. The key is read now, so a
-        // key added to daemon.json since the last request counts.
+        // which has keystrokes to carry meanwhile. The settings are read
+        // now, so a key added to daemon.json since the last request counts.
         let voice = self.hub.config().voice;
         // Off in daemon.json (V8): a client that heard so never asks; one
         // that did not is told, not served.
         if !voice.enabled {
             return Some(CallResult::Error(CallError::voice(VoiceFailure::Disabled)));
         }
-        let outbox = self.outbox.clone();
+        let (hub, outbox) = (self.hub.clone(), self.outbox.clone());
         let spawned = std::thread::Builder::new().name("transcribe".into()).spawn(move || {
-            let text = transcription(&voice).and_then(|request| {
-                let started = std::time::Instant::now();
-                let text = request.transcribe(&audio);
-                tracing::info!(
-                    model = %request.model,
-                    audio_bytes = audio.len(),
-                    elapsed = ?started.elapsed(),
-                    ok = text.is_ok(),
-                    "transcribed"
-                );
-                text
-            });
-            outbox.reply(
-                id,
-                match text {
-                    Ok(text) => CallResult::Text { text },
-                    Err(error) => CallResult::Error(voice_error(error)),
-                },
-            );
+            // The helper's answers are another program's words: a shape not
+            // foreseen ends this recording, not the daemon (D343).
+            let result = contain("transcribe", || match hear(&hub, &voice, &audio) {
+                Ok(text) => CallResult::Text { text },
+                Err(error) => CallResult::Error(voice_error(error)),
+            })
+            .unwrap_or_else(|| CallResult::Error(CallError::failed("the daemon failed at this recording")));
+            outbox.reply(id, result);
         });
         match spawned {
             Ok(_) => None,
             Err(error) => Some(CallResult::Error(CallError::failed(format!("no thread for the request: {error}")))),
         }
+    }
+
+    /// `None` when the thread took the work: the reply is its.
+    pub(super) fn prepare_transcribe(&self, id: u32) -> Option<CallResult> {
+        let voice = self.hub.config().voice;
+        if !voice.enabled {
+            return Some(CallResult::Error(CallError::voice(VoiceFailure::Disabled)));
+        }
+        if voice.provider == VoiceProvider::Gemini {
+            // Nothing to load: what can be known before the recording is
+            // whether there is a key.
+            return Some(match molf_voice::gemini::api_key(voice.gemini.api_key.as_deref()) {
+                Ok(_) => CallResult::TranscribeReady { model: voice.gemini.model, device: None, compute_type: None },
+                Err(error) => CallResult::Error(voice_error(error)),
+            });
+        }
+        let (hub, outbox) = (self.hub.clone(), self.outbox.clone());
+        let spawned = std::thread::Builder::new().name("transcribe".into()).spawn(move || {
+            let result = contain("prepare transcribe", || match prepare(&hub, &voice) {
+                Ok(result) => result,
+                Err(error) => CallResult::Error(voice_error(error)),
+            })
+            .unwrap_or_else(|| CallResult::Error(CallError::failed("the daemon failed at loading the recogniser")));
+            outbox.reply(id, result);
+        });
+        match spawned {
+            Ok(_) => None,
+            Err(error) => Some(CallResult::Error(CallError::failed(format!("no thread for the request: {error}")))),
+        }
+    }
+}
+
+fn prepare(hub: &Arc<Hub>, voice: &Voice) -> Result<CallResult, molf_voice::Error> {
+    let (setup, idle) = whisper_setup(hub, voice)?;
+    let ready = hub.whisper().prepare(&setup, idle)?;
+    Ok(CallResult::TranscribeReady {
+        model: ready.model,
+        device: Some(ready.device),
+        compute_type: Some(ready.compute_type),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    #[test]
+    fn a_tilde_is_the_home_only_at_the_start() {
+        let home = PathBuf::from("/home/me");
+        assert_eq!(home_of("~/venv/bin/python", Some(&home)), "/home/me/venv/bin/python");
+        assert_eq!(home_of("~/venv/bin/python", None), "~/venv/bin/python", "no home: as written");
+        assert_eq!(home_of("python3", Some(&home)), "python3");
+        assert_eq!(home_of("--with=~/x", Some(&home)), "--with=~/x");
+    }
+
+    fn home_of(word: &str, home: Option<&PathBuf>) -> String {
+        super::home(word, home.map(PathBuf::as_path))
+    }
+
+    /// The section as daemon.json's defaults have it.
+    fn voice() -> Voice {
+        let defaults =
+            molf_settings::document::defaults::<molf_settings::DaemonSettings>(molf_platform::Platform::Linux);
+        serde_json::from_value::<molf_settings::DaemonSettings>(defaults).unwrap().voice
+    }
+
+    #[test]
+    fn the_hints_are_the_language_the_prompt_and_the_vocabulary() {
+        let mut voice = voice();
+        assert_eq!(hints(&voice).language, None, "detected unless said");
+        assert!(hints(&voice).prompt.unwrap().contains("Claude"));
+        voice.whisper.language = Some(" ".into());
+        voice.whisper.prompt = String::new();
+        voice.vocabulary = vec!["flof".into(), " ".into(), "opolelink".into()];
+        assert_eq!(
+            hints(&voice),
+            Hints { language: None, prompt: None, hotwords: vec!["flof".into(), "opolelink".into()] }
+        );
+    }
+
+    #[test]
+    fn the_worker_goes_when_whisper_no_longer_listens_or_listens_otherwise() {
+        let mut was = voice();
+        was.enabled = true;
+        assert!(!whisper_outdated(&was, &was), "gemini: there is no worker");
+        was.provider = VoiceProvider::Whisper;
+        let mut now = was.clone();
+        now.whisper.prompt = "other words".into();
+        now.whisper.language = Some("ru".into());
+        assert!(!whisper_outdated(&was, &now), "a recording's hints need no new worker");
+        now.whisper.model = "small".into();
+        assert!(whisper_outdated(&was, &now));
+        let mut off = was.clone();
+        off.enabled = false;
+        assert!(whisper_outdated(&was, &off));
+        let mut gemini = was.clone();
+        gemini.provider = VoiceProvider::Gemini;
+        assert!(whisper_outdated(&was, &gemini));
     }
 }

@@ -290,3 +290,52 @@ fn a_worktree_lies_beside_its_repository_with_a_session_in_it() {
     let next = home.ok(&["worktree", "new", "--repo", path.to_str().unwrap(), "--branch", "fix"]);
     assert_eq!(next["worktree"]["path"], home.path().join("shop-fix").to_str().unwrap());
 }
+
+/// D388: a recording into text the way a script asks — a file or standard
+/// input to `ctl transcribe`, the text in its JSON — by the daemon's own
+/// recogniser: the real helper against the stub faster-whisper beside it.
+#[test]
+fn a_recording_becomes_text_for_a_script() {
+    if !Command::new("python3").arg("--version").output().is_ok_and(|out| out.status.success()) {
+        eprintln!("skipped: no python3");
+        return;
+    }
+    let home = home();
+    let stub = concat!(env!("CARGO_MANIFEST_DIR"), "/../molf-voice/whisper/stub");
+    let config = serde_json::json!({ "voice": {
+        "enabled": true,
+        "provider": "whisper",
+        "whisper": { "command": ["env", format!("PYTHONPATH={stub}"), "python3", "-S", "-B"], "language": "ru" },
+    }});
+    std::fs::create_dir_all(home.path().join("c")).unwrap();
+    std::fs::write(home.path().join("c/daemon.json"), config.to_string()).unwrap();
+    // A session keeps the daemon up between the commands (DM3).
+    home.ok(&["new", "--cwd", home.path().to_str().unwrap()]);
+
+    let note = home.path().join("note.wav");
+    std::fs::write(&note, "SAY:Сделай коммит и запушь в main.").unwrap();
+    let heard = home.ok(&["transcribe", "--prepare", note.to_str().unwrap()]);
+    assert_eq!(heard["text"], "Сделай коммит и запушь в main.", "{heard}");
+    assert_eq!(heard["ready"]["model"], "large-v3-turbo");
+    assert_eq!(heard["ready"]["device"], "cpu");
+    assert!(heard["seconds"].as_f64().is_some() && heard["ready"]["seconds"].as_f64().is_some(), "{heard}");
+
+    let (piped, code) = home.ctl_with_input(&["transcribe", "-"], Some("SAY:from a pipe"));
+    assert_eq!((code, &piped["text"]), (0, &Value::from("from a pipe")), "{piped}");
+
+    let (missing, code) = home.ctl(&["transcribe", "/nonexistent/note.ogg"]);
+    assert_eq!((code, missing["error"]["code"].as_str()), (2, Some("unreadable")), "{missing}");
+
+    // The daemon's reason, in words a person can act on.
+    let gone = serde_json::json!({ "voice": {
+        "enabled": true,
+        "provider": "whisper",
+        "whisper": { "command": "/nonexistent/python3" },
+    }});
+    std::fs::write(home.path().join("c/daemon.json"), gone.to_string()).unwrap();
+    until("the daemon reads its file again", || home.ctl(&["transcribe", note.to_str().unwrap()]).1 == 2);
+    let (failed, _) = home.ctl(&["transcribe", note.to_str().unwrap()]);
+    assert_eq!(failed["error"]["code"], "voice", "{failed}");
+    let message = failed["error"]["message"].as_str().unwrap();
+    assert!(message.contains("/nonexistent/python3") && message.contains("voice.whisper.command"), "{message}");
+}

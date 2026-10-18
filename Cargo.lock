@@ -4883,6 +4883,7 @@ dependencies = [
  "parking_lot",
  "rubato",
  "serde_json",
+ "tempfile",
  "tracing",
  "ureq",
 ]

@@ -13,12 +13,17 @@ use molf_proto::Call;
 use super::Shell;
 use crate::gui::table::HostId;
 
-/// How often each host is asked.
-const EVERY: Duration = Duration::from_secs(2);
+/// How often each host is asked. Every answer that changes the number
+/// redraws the whole window — about 25 ms of a Mac's main thread with a full
+/// list — so it is asked seldom and redraws only on a change worth seeing
+/// (flof: at 2 s the idle window spent 3.5% of a core on it).
+const EVERY: Duration = Duration::from_secs(5);
+/// A new measurement closer than this to the shown one is not redrawn.
+const WORTH: Duration = Duration::from_millis(30);
 /// An answer this late is given up on, and the host asked again.
 const GIVE_UP: Duration = Duration::from_secs(20);
 /// The session list's times are minutes: it is told to redraw this often.
-const MINUTE_TICKS: u32 = 15;
+const MINUTE_TICKS: u32 = 12;
 
 /// One host's round trip.
 #[derive(Default)]
@@ -74,9 +79,12 @@ impl Shell {
             self.request(host, Call::ConnectionStats, move |shell, _, cx| {
                 let Some(rtt) = shell.rtt.get_mut(&host) else { return };
                 if rtt.out.is_some_and(|(out, _)| out == seq) {
-                    rtt.last = Some(sent.elapsed());
+                    let now = sent.elapsed();
+                    let before = rtt.last.replace(now);
                     rtt.out = None;
-                    cx.notify();
+                    if before.is_none_or(|before| worth_showing(before, now)) {
+                        cx.notify();
+                    }
                 }
             });
         }
@@ -95,5 +103,26 @@ impl Shell {
             (Some(last), Some(waiting)) => Some(last.max(waiting)),
             (last, _) => last,
         }
+    }
+}
+
+/// Whether `now` differs enough from the `shown` round trip to redraw for
+/// it: by `WORTH`, or across a colour band of the foot line (D289).
+fn worth_showing(shown: Duration, now: Duration) -> bool {
+    use crate::gui::look::{RTT_BAD, RTT_SLOW};
+    let band = |d: Duration| u8::from(d > RTT_SLOW) + u8::from(d > RTT_BAD);
+    shown.abs_diff(now) >= WORTH || band(shown) != band(now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jitter_is_not_redrawn_but_a_band_is() {
+        let ms = Duration::from_millis;
+        assert!(!worth_showing(ms(330), ms(345)));
+        assert!(worth_showing(ms(330), ms(370)));
+        assert!(worth_showing(crate::gui::look::RTT_SLOW, crate::gui::look::RTT_SLOW + ms(1)));
     }
 }

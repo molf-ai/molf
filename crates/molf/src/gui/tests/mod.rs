@@ -4,6 +4,7 @@
 //! the files beside it, one per subsystem.
 
 mod attention;
+mod changes;
 mod fake_daemon;
 mod hosts;
 mod layout;

@@ -130,6 +130,8 @@ pub struct WindowView {
     /// macOS buttons were placed: a settings change is news only when one
     /// of them moved.
     backdrop: Option<(Surfaces, f32)>,
+    /// The Changes panel at the right edge, while open (D300).
+    changes: Option<gpui_kit::Entity<crate::gui::changes::ChangesPanel>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -196,6 +198,7 @@ impl WindowView {
             title: String::new(),
             ask: None,
             backdrop: None,
+            changes: None,
             _subscriptions: vec![observe, events, activation, bounds],
         }
     }
@@ -409,7 +412,7 @@ impl Render for WindowView {
                 let list = layout.flex_none().w(rems_from_px(300.));
                 if list_right { body.child(panel).child(list) } else { body.child(list).child(panel) }
             }
-            None => body.child(layout.flex_1()),
+            None => body.child(layout.flex_1()).children(self.changes.clone()),
         };
         root.children(status).child(body).child(top_edge).children(sheet).into_any_element()
     }

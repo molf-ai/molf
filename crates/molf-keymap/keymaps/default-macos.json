@@ -48,6 +48,8 @@
         // ⌘P finds a session, as it finds a file elsewhere.
         "cmd-p": "workspace::SwitchSession",
         "cmd-b": "workspace::FocusSidebar",
+        // The Changes panel (D300): G for git, as in VS Code's source control.
+        "cmd-shift-g": "workspace::ToggleChanges",
         // Closes the windows; the sessions live on in the daemon.
         "cmd-q": "workspace::Quit",
         // The zoom (D159), where every Mac application keeps it.

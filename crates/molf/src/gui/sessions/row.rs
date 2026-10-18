@@ -279,9 +279,12 @@ impl SessionList {
                 cx.stop_propagation();
                 this.stop(id, window, cx);
             }));
-        where_label
-            .map(|label| div().flex_none().text_xs().text_color(theme.muted_foreground).child(label).into_any_element())
+        // Lines changed in its repository, while a Changes panel is open (D300).
+        crate::gui::changes::badge(id, cx)
             .into_iter()
+            .chain(where_label.map(|label| {
+                div().flex_none().text_xs().text_color(theme.muted_foreground).child(label).into_any_element()
+            }))
             .chain(bring.map(IntoElement::into_any_element))
             .chain(std::iter::once(stop.into_any_element()))
             .collect()

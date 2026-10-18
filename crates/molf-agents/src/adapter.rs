@@ -82,10 +82,31 @@ impl Agent {
 }
 
 impl Agent {
+    /// The variable that names the CLI's configuration directory — its
+    /// account (D295, D370).
+    pub fn account_variable(self) -> &'static str {
+        match self {
+            Agent::Claude => "CLAUDE_CONFIG_DIR",
+            Agent::Codex => "CODEX_HOME",
+        }
+    }
+
+    /// The variable the shim hands the chosen account on in, to whatever
+    /// the run starts: set, it decides before anything else; empty, it is
+    /// the default (see `shim`).
+    pub fn account_carrier(self) -> &'static str {
+        match self {
+            Agent::Claude => "MOLF_CLAUDE_ACCOUNT",
+            Agent::Codex => "MOLF_CODEX_ACCOUNT",
+        }
+    }
+
     /// The arguments that start conversation `id` again, the person's
     /// flags from `argv` (the run's command line) carried over (D295).
-    /// `None`: this CLI's conversations are not moved — Codex has no
-    /// accounts here.
+    /// `None`: this CLI's conversations are not moved. Codex has accounts
+    /// (D370), but a switch takes only its new runs (D371): its threads
+    /// are indexed per home, and a conversation resumed under another
+    /// account was not shown to work.
     pub fn resume_args(
         self,
         argv: &[String],

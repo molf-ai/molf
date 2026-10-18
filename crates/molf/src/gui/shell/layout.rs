@@ -42,12 +42,17 @@ struct WindowsState {
     #[serde(default)]
     order: Order<SessionId>,
     layout: Workspace,
+    /// The page of the accounts at the foot of the list the person looked
+    /// at last (D373): a choice of what to see, kept with the layout rather
+    /// than in the settings (D295's reasoning for the account itself).
+    #[serde(default)]
+    accounts_page: molf_proto::Provider,
 }
 
 impl WindowsState {
-    fn new(saved: Saved) -> Self {
+    fn new(saved: Saved, accounts_page: molf_proto::Provider) -> Self {
         let Saved { hosts, order, layout } = saved;
-        Self { version: Self::VERSION, hosts, order, layout }
+        Self { version: Self::VERSION, hosts, order, layout, accounts_page }
     }
 
     fn saved(self) -> Saved {
@@ -90,6 +95,9 @@ pub(in crate::gui) struct Layout {
     pub(in crate::gui) write_failed: bool,
     pub(in crate::gui) windows: HashMap<WindowId, (AnyWindowHandle, Entity<WindowView>)>,
     pub(in crate::gui) drag: Option<Dragged>,
+    /// Which provider's accounts the foot of the list shows (D373), as
+    /// `windows.json` keeps it.
+    pub(in crate::gui) accounts_page: molf_proto::Provider,
 }
 
 impl Layout {
@@ -285,7 +293,7 @@ impl Shell {
             .filter_map(|(c, link)| Some((*c, link.reach.destination()?.to_string())))
             .collect();
         let saved = self.layout.core.saved(hosts, self.table.order().clone());
-        writer.save_owned(WindowsState::new(saved));
+        writer.save_owned(WindowsState::new(saved, self.layout.accounts_page));
         match failure {
             Some(reason) if !self.layout.write_failed => {
                 self.layout.write_failed = true;
@@ -392,6 +400,7 @@ impl Shell {
         let saved = match persist::load::<WindowsState>(&path) {
             Loaded::Ok(state, clearance) => {
                 self.layout.writer = Some(layout_writer(clearance));
+                self.layout.accounts_page = state.accounts_page;
                 Some(state.saved())
             }
             Loaded::Absent(clearance) => {
@@ -553,7 +562,8 @@ mod tests {
         let saved = state.saved();
         assert_eq!(saved.hosts.get(&1).map(String::as_str), Some("rednite"));
         let again: WindowsState =
-            serde_json::from_slice(&serde_json::to_vec(&WindowsState::new(saved.clone())).unwrap()).unwrap();
+            serde_json::from_slice(&serde_json::to_vec(&WindowsState::new(saved.clone(), Default::default())).unwrap())
+                .unwrap();
         assert_eq!(again.hosts, saved.hosts);
     }
 }

@@ -92,7 +92,8 @@ pub fn session_env(hub: &Hub, cwd: &Path) -> Env {
     // would give it — the shim is left out above: `claude -p` drafts on the
     // plan the person picked, unless they set their own directory.
     if !env.iter().any(|(name, _)| name == "CLAUDE_CONFIG_DIR") {
-        let chosen = std::fs::read_to_string(molf_agents::account_file(&hub.dirs.runtime)).unwrap_or_default();
+        let chosen = std::fs::read_to_string(molf_agents::account_file(&hub.dirs.runtime, molf_agents::Agent::Claude))
+            .unwrap_or_default();
         let chosen = chosen.lines().next().unwrap_or("").trim_end();
         if !chosen.is_empty() && Path::new(chosen).is_dir() {
             env.push(("CLAUDE_CONFIG_DIR".into(), chosen.into()));

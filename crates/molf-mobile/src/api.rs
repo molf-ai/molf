@@ -19,7 +19,7 @@ use molf_tls::{Fingerprint, Identity, PairingLink};
 use parking_lot::Mutex;
 
 use crate::{
-    accounts::HostAccounts,
+    accounts::{AccountProvider, HostAccounts},
     host::{HostLink, connect_first},
     store::{Storage, Stored, StoredHost},
     types::*,
@@ -558,26 +558,29 @@ impl Core {
 
     // ---------------------------------------------------------------- accounts (D341)
 
-    /// The host's Claude Code accounts as its daemon last said (D295,
-    /// D340), with their usage now: how old an answer is depends on when
-    /// this is asked. `None` while there is none to show — not said yet, a
-    /// host without accounts, or a daemon that tells phones none.
-    pub fn accounts(&self, host: String) -> Option<HostAccounts> {
-        let accounts = self.with_link_value(&host, HostLink::accounts).flatten()?;
+    /// The host's accounts of `provider` — Claude Code's (D295, D340) or
+    /// Codex's (D370) — as its daemon last said, with their usage now: how
+    /// old an answer is depends on when this is asked. `None` while there is
+    /// none to show — not said yet, a host without accounts of that
+    /// provider, or a daemon that tells phones none.
+    pub fn accounts(&self, host: String, provider: AccountProvider) -> Option<HostAccounts> {
+        let accounts = self.with_link_value(&host, |link| link.accounts(provider.into())).flatten()?;
         let now =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
         let lists = self.inner.lists.lock();
-        HostAccounts::new(&accounts, now, |id| {
+        HostAccounts::new(&accounts, provider, now, |id| {
             lists.sessions().get(&Key::new(host.clone(), id)).map(|s| s.name.clone())
         })
     }
 
-    /// New and running Claude Code sessions on `host` go to the account
-    /// `dir` (`AccountInfo::dir`): the daemon there writes the choice down
-    /// and moves them — idle ones at once, busy ones after their turn — and
-    /// tells every window and phone. A refusal is told as a notice.
-    pub fn set_account(&self, host: String, dir: String) {
-        let call = Call::SetAccount { dir: molf_proto::WirePath::new(std::path::PathBuf::from(dir)) };
+    /// New runs of `provider` on `host` start on the account `dir`
+    /// (`AccountInfo::dir`): the daemon there writes the choice down and
+    /// tells every window and phone. Claude Code's running sessions follow —
+    /// idle ones at once, busy ones after their turn; Codex's keep theirs
+    /// (`HostAccounts::moves_sessions`, D371). A refusal is told as a notice.
+    pub fn set_account(&self, host: String, provider: AccountProvider, dir: String) {
+        let dir = molf_proto::WirePath::new(std::path::PathBuf::from(dir));
+        let call = Call::SetAccount { dir, provider: provider.into() };
         self.inner.call(&host, call, Notice::AccountRefused);
     }
 

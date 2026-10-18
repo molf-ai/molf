@@ -40,6 +40,10 @@ molf-tls.workspace = true
 # The usage of a Claude Code account (D295): one GET with its token, from
 # the host the token is on. The same client the speech request uses.
 ureq = "3"
+# What a Codex login says of itself (D370): the claims of its tokens, read
+# without a check of the signature — for an address and an expiry, never to
+# trust anything. Already in the tree through the speech request.
+base64 = "0.23"
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
 # The lines of Claude Code's transcripts: for the conversations a project

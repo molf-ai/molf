@@ -43,6 +43,8 @@ tungstenite.workspace = true
 tracing.workspace = true
 # The commands without a window (`cli.rs`) are clients of the daemon.
 molf-client.workspace = true
+# What `ctl` prints for scripts, and the transcripts it reads.
+serde_json.workspace = true
 # The pairing code in a terminal, as half blocks (MB4).
 qrcode = { version = "0.14", default-features = false }
 # The paired phones' dates in the host's own time zone.
@@ -73,7 +75,6 @@ libc.workspace = true
 # `tests/net.rs` plays the phone, over TLS; the tracker's tests build their
 # screens with the replica's helpers.
 molf-client = { workspace = true, features = ["tls", "testing"] }
-serde_json.workspace = true
 tempfile = "3"
 # What Codex itself parses `-c` values with; the tests read the generated
 # overrides the way the CLI will.

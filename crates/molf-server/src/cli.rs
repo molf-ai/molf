@@ -65,7 +65,7 @@ fn other_build(build: String, sessions: Option<usize>, typed: Typed) -> String {
 
 /// Why there is no daemon to talk to, as a whole sentence per case: only
 /// the system's own words for an error go into a slot (rule 3).
-fn no_daemon(error: NoDaemon, typed: Typed) -> String {
+pub(crate) fn no_daemon(error: NoDaemon, typed: Typed) -> String {
     match error {
         NoDaemon::OtherBuild { build, sessions } => other_build(build, sessions, typed),
         NoDaemon::NotRunning(_) => t!("cli-daemon-not-running"),
@@ -317,7 +317,7 @@ fn connect(dirs: &Dirs) -> Result<(Arc<Client>, Receiver<()>), NoDaemon> {
     }
 }
 
-enum Reach {
+pub(crate) enum Reach {
     /// No daemon of this protocol to talk to.
     Daemon(NoDaemon),
     /// One answered the socket and then not the handshake.
@@ -326,7 +326,7 @@ enum Reach {
 
 /// The daemon of this protocol (D286), started when `start` and none runs — this same
 /// file with `daemon` (A1), on the same directories.
-fn reach(dirs: &Dirs, start: bool, watcher: bool, sink: Sink) -> Result<Arc<Client>, Reach> {
+pub(crate) fn reach(dirs: &Dirs, start: bool, watcher: bool, sink: Sink) -> Result<Arc<Client>, Reach> {
     let mut spawn = || daemon::spawn(&std::env::current_exe()?, dirs);
     let start: Option<&mut dyn FnMut() -> std::io::Result<()>> = if start { Some(&mut spawn) } else { None };
     let stream =

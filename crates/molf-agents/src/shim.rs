@@ -35,6 +35,12 @@ pub(crate) struct Shim<'a> {
     /// matched as `flag` and `flag=…`. The user's wish wins: the shim adds
     /// nothing and the session falls back to presence.
     pub(crate) stand_aside: &'a [&'a str],
+    /// The file naming the Claude Code account a run starts on (D295):
+    /// Claude's shim reads it on every launch, so a run started after the
+    /// window chose another account gets that one, whichever terminal it
+    /// is typed in. Not on Windows yet: the Windows shim reads no such file.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) account_file: Option<&'a str>,
 }
 
 #[cfg(unix)]
@@ -52,8 +58,47 @@ pub(crate) fn script(shim: &Shim) -> String {
         // Everything after `--` is the user's text, not flags.
         format!("for arg do\n  case $arg in\n    --) break ;;\n    {patterns}) attach=0 ;;\n  esac\ndone\n")
     };
-    fill(TEMPLATE, &[("NAME", &name), ("NEEDS_FILE", &needs_file), ("STAND_ASIDE", &stand_aside), ("INJECT", &inject)])
+    let account = shim.account_file.map(|file| fill(ACCOUNT, &[("FILE", &sh(file))])).unwrap_or_default();
+    fill(
+        TEMPLATE,
+        &[
+            ("NAME", &name),
+            ("NEEDS_FILE", &needs_file),
+            ("STAND_ASIDE", &stand_aside),
+            ("ACCOUNT", &account),
+            ("INJECT", &inject),
+        ],
+    )
 }
+
+// The account, in order of who decided it (D295): `MOLF_CLAUDE_ACCOUNT`
+// already set — by the shim of the agent this run is started from, or typed
+// by the daemon moving a session, empty for the default — wins; then a
+// `CLAUDE_CONFIG_DIR` the person set themselves; then the file the daemon
+// writes when the window chooses. A directory that is gone is the default.
+// The choice is passed on as `MOLF_CLAUDE_ACCOUNT`, so an agent's own
+// `claude` stays where its parent is. `read` is a builtin: no `cat` needed.
+#[cfg(unix)]
+const ACCOUNT: &str = r#"if [ -n "${MOLF_SOCKET-}" ] && [ -n "${MOLF_SESSION-}" ]; then
+  # The Claude Code account chosen in molf, as CLAUDE_CONFIG_DIR.
+  if [ -z "${MOLF_CLAUDE_ACCOUNT+set}" ]; then
+    if [ -n "${CLAUDE_CONFIG_DIR-}" ]; then
+      MOLF_CLAUDE_ACCOUNT=$CLAUDE_CONFIG_DIR
+    else
+      MOLF_CLAUDE_ACCOUNT=
+      [ -r @{FILE} ] && IFS= read -r MOLF_CLAUDE_ACCOUNT < @{FILE}
+      [ -d "$MOLF_CLAUDE_ACCOUNT" ] || MOLF_CLAUDE_ACCOUNT=
+    fi
+  fi
+  if [ -n "$MOLF_CLAUDE_ACCOUNT" ]; then
+    CLAUDE_CONFIG_DIR=$MOLF_CLAUDE_ACCOUNT
+    export CLAUDE_CONFIG_DIR
+  else
+    unset CLAUDE_CONFIG_DIR
+  fi
+  export MOLF_CLAUDE_ACCOUNT
+fi
+"#;
 
 /// The shim at `path`: the script on Unix. On Windows `molf-shim.exe` from
 /// beside `hook_bin` — `molf-server` itself — copied under the CLI's name
@@ -219,7 +264,7 @@ attach=1
 [ -n "${MOLF_SOCKET-}" ] && [ -n "${MOLF_SESSION-}" ] && [ -n "${MOLF_INCARNATION-}" ] || attach=0
 here="${MOLF_SOCKET-} ${MOLF_SESSION-} ${MOLF_INCARNATION-}"
 [ "${MOLF_AGENT_OF-}" != "$here" ] || attach=0
-@{NEEDS_FILE}@{STAND_ASIDE}
+@{NEEDS_FILE}@{STAND_ASIDE}@{ACCOUNT}
 if [ "$attach" = 1 ]; then
   stamp=${EPOCHSECONDS-}
   [ -n "$stamp" ] || stamp=$(date +%s 2>/dev/null)
@@ -242,6 +287,7 @@ mod tests {
             inject: &inject,
             needs_file: Some(r"C:\Users\my name\molf\claude-hooks.json"),
             stand_aside: &["--settings"],
+            account_file: None,
         });
         assert_eq!(
             text,
@@ -259,6 +305,7 @@ mod tests {
             inject: &inject,
             needs_file: Some("/run/my dir/it's.json"),
             stand_aside: &["--settings"],
+            account_file: None,
         });
         assert!(text.contains("exec \"$real\" --settings '/run/my dir/it'\\''s.json' \"$@\""), "{text}");
         assert!(text.contains("[ -r '/run/my dir/it'\\''s.json' ] || attach=0"), "{text}");

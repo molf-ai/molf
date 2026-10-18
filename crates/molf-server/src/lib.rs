@@ -11,6 +11,7 @@
 //! package's and the phone core's — can run the same daemon inside their own
 //! process (`run_in_process`).
 
+mod accounts;
 mod adapters;
 mod agent;
 mod clock;
@@ -218,6 +219,7 @@ impl Daemon {
         config.attach(&hub);
         let hooks = adapters::listen(&hub);
         hub.net().start();
+        hub.start_accounts();
 
         let pumping = hub.clone();
         std::thread::Builder::new().name("pump".into()).spawn(move || pump::run(pumping)).expect("pump thread");

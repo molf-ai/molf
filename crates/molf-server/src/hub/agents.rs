@@ -60,6 +60,9 @@ impl Hub {
         if shown {
             self.changed(&entry);
         }
+        // A session waiting for its turn to end to move to the chosen
+        // account moves now that it has (D295).
+        self.revisit_move(&entry, false);
     }
 
     /// Notices an agent that dies without saying so: its process's end is

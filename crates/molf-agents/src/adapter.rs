@@ -82,6 +82,22 @@ impl Agent {
 }
 
 impl Agent {
+    /// The arguments that start conversation `id` again, the person's
+    /// flags from `argv` (the run's command line) carried over (D295).
+    /// `None`: this CLI's conversations are not moved — Codex has no
+    /// accounts here.
+    pub fn resume_args(
+        self,
+        argv: &[String],
+        runtime_dir: &Path,
+        id: &str,
+    ) -> Option<Result<Vec<String>, claude::Unresumable>> {
+        match self {
+            Agent::Claude => Some(claude::resume_args(argv, &claude::settings_file(runtime_dir), id)),
+            Agent::Codex => None,
+        }
+    }
+
     /// The conversation's name in a terminal title this CLI set, as it wrote
     /// it — uncleaned. `None` for a title that is not this CLI's form, or
     /// that is the CLI's placeholder for "no name yet" (D106). Only asked

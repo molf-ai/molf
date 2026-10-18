@@ -432,6 +432,9 @@ impl Shell {
                 if let Some(name) = change.name {
                     link.machine.name = name;
                 }
+                if let Some(accounts) = change.accounts {
+                    link.accounts = Some(accounts);
+                }
                 cx.notify();
             }
             // A phone came in through the pairing dialog or `molf --pair`

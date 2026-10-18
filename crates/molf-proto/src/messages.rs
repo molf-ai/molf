@@ -16,6 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    accounts::Accounts,
     error::CallError,
     input::Input,
     net::{DeviceInfo, ExtraKey, PairingClosedReason},
@@ -309,6 +310,17 @@ pub enum Call {
         #[serde(with = "serde_bytes")]
         audio: Vec<u8>,
     },
+    // ---- Claude Code accounts (D295); windows only
+    /// Asks every account's usage now rather than at the next look: a
+    /// window opening the accounts' menu. Answered at once; what comes of it
+    /// arrives as `StateChanged::accounts`.
+    RefreshUsage,
+    /// The account new Claude Code runs on this host start on, by its
+    /// `dir`. Running sessions follow: idle ones at once, working ones when
+    /// their turn ends (`Accounts::moves`).
+    SetAccount {
+        dir: WirePath,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -583,6 +595,10 @@ pub struct DaemonState {
     /// anybody else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+    /// The host's Claude Code accounts (D295): to windows, `None` to a
+    /// phone, which shows none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<Accounts>,
 }
 
 /// The parts of `DaemonState` that are different now, each whole; `None` is
@@ -599,6 +615,9 @@ pub struct StateChange {
     /// To a paired phone only, as in `DaemonState`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+    /// To windows only, as in `DaemonState`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<Accounts>,
 }
 
 impl StateChange {

@@ -258,8 +258,14 @@ fn a_claude_code_turn_arrives_as_signals_in_order() {
     }
     let prompt =
         "Use your shell tool to run exactly this command: touch molf-probe.txt   Then reply with the single word ok.";
+    let id = "bde77d13-17d4-4614-a0a9-91babfc1b3d6";
     let expected = [
         Signal::Started,
+        // What a move to another account resumes it by (D295).
+        Signal::Conversation {
+            id: id.into(),
+            transcript: format!("/home/user/.claude/projects/-tmp-x-it-s-live-work-dir/{id}.jsonl").into(),
+        },
         Signal::Prompt { text: prompt.into() },
         Signal::Working,
         Signal::Working,

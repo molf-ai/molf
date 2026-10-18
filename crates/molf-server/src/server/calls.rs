@@ -114,6 +114,13 @@ impl Connection {
 
             // Speech: `voice`.
             Call::Transcribe { audio } => return self.transcribe(id, audio),
+
+            // Claude Code accounts (D295).
+            Call::RefreshUsage => {
+                hub.refresh_usage();
+                CallResult::Ok
+            }
+            Call::SetAccount { dir } => ok(hub.set_account(dir.as_path())),
         })
     }
 

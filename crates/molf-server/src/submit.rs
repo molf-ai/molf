@@ -1,4 +1,4 @@
-//! Submitted messages (D290): a message typed outside the terminal — the
+//! Submitted messages (D291): a message typed outside the terminal — the
 //! field under it, the chat, a phone — goes into the program as one whole:
 //! its text as a paste, and then Enter, pressed here.
 //!

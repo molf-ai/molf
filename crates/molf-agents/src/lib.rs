@@ -78,14 +78,14 @@ pub enum Signal {
     Idle,
     /// The agent is exiting. Not the shell's exit: the pty lives on (DM15).
     Ended,
-    /// Where the run keeps its conversation (D291): the CLI's own id for
+    /// Where the run keeps its conversation (D292): the CLI's own id for
     /// it and the file it writes it to. Claude Code says so at every
     /// `SessionStart` — a new one after `/clear` or `/resume`, the same one
     /// after a compaction — under whichever configuration directory the run
     /// uses, so nobody has to guess where to look.
     Conversation { id: String, transcript: PathBuf },
     /// The agent asks the person for permission to run `tool` with `input`
-    /// (D292): what the chat shows of the question it waits on. It follows
+    /// (D293): what the chat shows of the question it waits on. It follows
     /// the `Waiting` of the same hook. `input` is what the agent wants to
     /// run — a command, a file's contents: never log it.
     Asked { tool: String, input: Value },

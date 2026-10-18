@@ -1,5 +1,5 @@
 //! Reading what an agent wrote to its transcript since the last look
-//! (D291). A look every quarter second while somebody shows the chat, and
+//! (D292). A look every quarter second while somebody shows the chat, and
 //! none otherwise: no file watcher, which would be one more thing per
 //! platform for a file that only grows at the end.
 

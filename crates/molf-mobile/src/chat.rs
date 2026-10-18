@@ -1,6 +1,6 @@
-//! A session's agent as a chat, as Kotlin and Swift see it (D291): attach
-//! and let go, the conversation as rows, a message sent whole (D290) and
-//! shown at once, the agent stopped, a permission answered (D292). The rows
+//! A session's agent as a chat, as Kotlin and Swift see it (D292): attach
+//! and let go, the conversation as rows, a message sent whole (D291) and
+//! shown at once, the agent stopped, a permission answered (D293). The rows
 //! are made here, not in the interface: a tool's result drawn on its own
 //! tool's row, the messages still on their way after the conversation — the
 //! rules of the copy are `molf_core::chat`'s, the same as the window's.
@@ -109,7 +109,7 @@ pub enum ChatSendState {
     Refused,
 }
 
-/// A permission question (D292). `answerable`: Allow and Deny answer it
+/// A permission question (D293). `answerable`: Allow and Deny answer it
 /// with `chat_answer`; otherwise it is answered in the terminal.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ChatQuestion {
@@ -228,7 +228,7 @@ impl Core {
         self.with_link_value(&host, |link| link.chat(SessionId(session), ChatSnapshot::of))?
     }
 
-    /// A message into the agent, whole (D290): pending in the chat at once,
+    /// A message into the agent, whole (D291): pending in the chat at once,
     /// gone from it when the conversation brings it back. Its id names it
     /// in the snapshot; `None` when the chat is not attached.
     pub fn chat_send(&self, host: String, session: u64, text: String) -> Option<u64> {
@@ -247,13 +247,13 @@ impl Core {
         self.input(&host, session, InputEvent::Key(escape));
     }
 
-    /// The answer to the question `question` (`ChatQuestion::id`), D292.
+    /// The answer to the question `question` (`ChatQuestion::id`), D293.
     /// A question already gone is no question: nothing happens.
     pub fn chat_answer(&self, host: String, session: u64, question: String, allow: bool) {
         self.with_link(&host, |link| link.chat_answer(SessionId(session), question, allow));
     }
 
-    /// The text line sent whole (D290): the daemon pastes it and presses
+    /// The text line sent whole (D291): the daemon pastes it and presses
     /// Enter itself, so the network cannot split the two. A refusal comes
     /// as the notice `InputRejected`.
     pub fn submit(&self, host: String, session: u64, text: String) {

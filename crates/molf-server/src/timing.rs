@@ -42,7 +42,7 @@ pub struct Timing {
     /// and this is the fallback.
     pub proc_poll: Duration,
     /// How long a submitted message lies in the program's input before its
-    /// Enter (D290): an agent's TUI takes a paste in as a paste for a moment
+    /// Enter (D291): an agent's TUI takes a paste in as a paste for a moment
     /// after its last byte, and an Enter inside that moment becomes a line
     /// break of the message instead of sending it. Longer for a long text
     /// (`submit::settle`).

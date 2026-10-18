@@ -218,7 +218,7 @@ pub enum Call {
         session: SessionId,
     },
     /// A message typed somewhere else than the terminal — a field under it,
-    /// the chat, a phone — into the program as one whole (D290): the daemon
+    /// the chat, a phone — into the program as one whole (D291): the daemon
     /// pastes `text` (bracketed when the program asked) and then presses
     /// Enter itself, once the paste has reached the pty and settled. Two
     /// keystroke messages from a window a network away could arrive split
@@ -231,7 +231,7 @@ pub enum Call {
         incarnation: u32,
         text: String,
     },
-    // ---- the chat (D291)
+    // ---- the chat (D292)
     /// Shows the session's agent as a chat: the reply is `Ok`, and
     /// `Update::Chat` follows with the conversation so far, then with each
     /// change, until `ChatDetach`. Refused with `missing` when the session's
@@ -243,7 +243,7 @@ pub enum Call {
         session: SessionId,
     },
     /// The person's answer to the question `ask` (`ChatAsk::id`), as the
-    /// keys that answer it in the terminal (D292). Refused with `stale` when
+    /// keys that answer it in the terminal (D293). Refused with `stale` when
     /// that question is not the one asked now.
     ChatAnswer {
         session: SessionId,
@@ -527,7 +527,7 @@ pub enum Update {
     Screen {
         delta: ScreenDelta,
     },
-    /// The chat of a session this client attached to (D291): the items
+    /// The chat of a session this client attached to (D292): the items
     /// from number `first` on, and the live part whole. `reset` starts over —
     /// the first answer to `ChatAttach`, another conversation in the
     /// session, a client fallen behind what is kept.

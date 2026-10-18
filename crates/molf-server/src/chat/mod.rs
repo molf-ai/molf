@@ -1,4 +1,4 @@
-//! An agent's conversation as a chat (D291): what the daemon keeps of it,
+//! An agent's conversation as a chat (D292): what the daemon keeps of it,
 //! read from the agent's own transcript, and what each client showing it
 //! has and has not been sent.
 //!

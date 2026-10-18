@@ -1,4 +1,4 @@
-//! An agent's conversation as a chat (D291): what the daemon reads of it
+//! An agent's conversation as a chat (D292): what the daemon reads of it
 //! from the agent's own transcript, and what a client sends back.
 //!
 //! The terminal stays the agent's: the chat is a second view of the same
@@ -78,7 +78,7 @@ pub enum LineMark {
     Removed,
 }
 
-/// A question the agent waits on the person for (D292): a permission for a
+/// A question the agent waits on the person for (D293): a permission for a
 /// tool, as its hook described it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatAsk {

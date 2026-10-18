@@ -1,5 +1,5 @@
 //! Claude Code's transcript, one JSONL line at a time, into chat items
-//! (D291).
+//! (D292).
 //!
 //! The file is the CLI's own record of the conversation: `transcript_path`
 //! of its hooks, under whichever `CLAUDE_CONFIG_DIR` the run uses. Its

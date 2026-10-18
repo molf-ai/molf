@@ -1,4 +1,4 @@
-//! The chat (D291, D292) through a real daemon: a session whose agent said
+//! The chat (D292, D293) through a real daemon: a session whose agent said
 //! where its transcript is, a client that shows it, lines appended to the
 //! file as Claude Code appends them, a permission question and its answer.
 //! No `claude` runs: the hooks are handed in as the listener would.

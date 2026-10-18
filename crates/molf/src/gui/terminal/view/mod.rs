@@ -148,11 +148,11 @@ pub struct TerminalView {
     /// until committed (T2).
     marked: Option<String>,
     connected: bool,
-    /// The field under the terminal for a whole message (D290), made the
+    /// The field under the terminal for a whole message (D291), made the
     /// first time it is asked for and kept with what was written in it.
     compose: Option<(gpui_kit::Entity<Compose>, Subscription)>,
     compose_open: bool,
-    /// The agent's conversation as a chat (D291), made the first time it is
+    /// The agent's conversation as a chat (D292), made the first time it is
     /// shown, and whether it is shown in place of the screen.
     chat: Option<(gpui_kit::Entity<ChatView>, Subscription)>,
     chat_shown: bool,
@@ -372,7 +372,7 @@ impl TerminalView {
     }
 
     /// The agent can be shown as a chat: Claude Code, heard through its
-    /// hooks, says where its transcript is (D291). Whether it did is the
+    /// hooks, says where its transcript is (D292). Whether it did is the
     /// daemon's to know; a run that did not shows an empty chat.
     fn chat_possible(&self) -> bool {
         self.info.agent.as_ref().is_some_and(|agent| agent.name == "claude")
@@ -646,7 +646,7 @@ impl TerminalView {
         });
     }
 
-    /// `terminal::ToggleCompose` (D290): the field under the terminal, and
+    /// `terminal::ToggleCompose` (D291): the field under the terminal, and
     /// the keyboard with it; pressed again, both go back.
     fn on_toggle_compose(&mut self, _: &ToggleCompose, window: &mut Window, cx: &mut Context<Self>) {
         let compose = match &self.compose {
@@ -661,7 +661,7 @@ impl TerminalView {
         self.show_compose(!self.compose_open, &compose, window, cx);
     }
 
-    /// `terminal::ToggleChat` (D291): the agent's conversation in place of
+    /// `terminal::ToggleChat` (D292): the agent's conversation in place of
     /// the screen, and the keyboard in its field; pressed again, the screen.
     fn on_toggle_chat(&mut self, _: &ToggleChat, window: &mut Window, cx: &mut Context<Self>) {
         self.show_chat(!self.chat_shown, window, cx);
@@ -788,7 +788,7 @@ impl TerminalView {
         }
     }
 
-    /// One message, paste and Enter, by the daemon (D290), through the
+    /// One message, paste and Enter, by the daemon (D291), through the
     /// shell: its answer comes in order with the daemon's news. A refusal is
     /// said, and the text goes back into the field it came from.
     fn submit(&mut self, text: String, compose: gpui_kit::WeakEntity<Compose>, cx: &mut Context<Self>) {
@@ -889,7 +889,7 @@ impl Render for TerminalView {
         // frame, and so before the subscriptions above exist: the state is
         // read here as well, not only heard about.
         self.note_focus(self.focus.is_focused(window), cx);
-        // The chat in place of the screen (D291): the same pane, the same
+        // The chat in place of the screen (D292): the same pane, the same
         // keys to switch back.
         if let Some((chat, _)) = self.chat.as_ref().filter(|_| self.chat_shown) {
             let chat = chat.clone();

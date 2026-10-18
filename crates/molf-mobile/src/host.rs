@@ -80,7 +80,7 @@ pub(crate) struct HostModel {
     /// (D218).
     name: Option<String>,
     showings: HashMap<SessionId, Showing>,
-    /// The chats shown (D291), each with whether it was let go for the
+    /// The chats shown (D292), each with whether it was let go for the
     /// background.
     chats: HashMap<SessionId, Chat>,
 }
@@ -247,7 +247,7 @@ impl HostLink {
     }
 
     /// Shows a session's chat: the daemon sends the conversation and every
-    /// change (D291).
+    /// change (D292).
     pub fn chat_attach(&self, session: SessionId) {
         let client = {
             let mut model = self.model.lock();
@@ -271,7 +271,7 @@ impl HostLink {
         self.model.lock().chats.get(&session).map(|chat| read(&chat.store))
     }
 
-    /// A message of the chat's, pending at once and sent whole (D290); its
+    /// A message of the chat's, pending at once and sent whole (D291); its
     /// answer comes to the host's thread, which says what became of it.
     pub fn chat_send(&self, session: SessionId, incarnation: Option<u32>, text: String) -> Option<u64> {
         let (id, client) = {
@@ -300,12 +300,12 @@ impl HostLink {
         }
     }
 
-    /// The answer to a permission question (D292).
+    /// The answer to a permission question (D293).
     pub fn chat_answer(&self, session: SessionId, ask: String, allow: bool) {
         self.answered(Call::ChatAnswer { session, ask, allow });
     }
 
-    /// The text line, sent whole (D290).
+    /// The text line, sent whole (D291).
     pub fn submit(&self, session: SessionId, incarnation: Option<u32>, text: String) {
         if let Some(incarnation) = incarnation {
             self.answered(Call::Submit { session, incarnation, text });

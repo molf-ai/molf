@@ -113,11 +113,11 @@ pub struct Entry {
     render: Mutex<Option<Instant>>,
     published: Mutex<Published>,
     watchers: Mutex<Vec<Watcher>>,
-    /// Submitted messages waiting for their turn (D290): a second one
+    /// Submitted messages waiting for their turn (D291): a second one
     /// waits rather than pasting between the first one's text and its
     /// Enter.
     pub submits: Arc<Mutex<crate::submit::Submits>>,
-    /// The agent's conversation as a chat, and who shows it (D291). Taken
+    /// The agent's conversation as a chat, and who shows it (D292). Taken
     /// after `meta`, never before it, and nothing is taken while it is held.
     pub chat: Mutex<crate::chat::Chat>,
 }

@@ -817,7 +817,7 @@ private class ScriptedCore : CoreInterface {
     override fun extraKey(host: String, session: ULong, name: String, mods: UByte) { calls += "extraKey $host $session $name mods=$mods" }
     override fun paste(host: String, session: ULong, text: String) { calls += "paste $host $session $text" }
     override fun submit(host: String, session: ULong, text: String) { calls += "submit $host $session $text" }
-    // The chat (D291): the app draws none yet, the core has it ready.
+    // The chat (D292): the app draws none yet, the core has it ready.
     override fun chatAttach(host: String, session: ULong) { calls += "chatAttach $host $session" }
     override fun chatDetach(host: String, session: ULong) { calls += "chatDetach $host $session" }
     override fun chat(host: String, session: ULong): molf.core.ChatSnapshot? = null

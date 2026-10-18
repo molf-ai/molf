@@ -788,14 +788,14 @@ settings-idle = Stop when idle
 settings-idle-about = Seconds after the last window closes with no terminal left.
 settings-idle-net = Not used while devices are let in: the daemon stays up for them.
 
-## Writing to an agent outside its terminal (D290)
+## Writing to an agent outside its terminal (D291)
 
 compose-placeholder = Write a message…
 compose-send = Send
 compose-hint = Enter sends · Shift+Enter starts a new line · Esc in an empty field stops the agent
 compose-close = Close the message field
 
-## The agent as a chat (D291, D292)
+## The agent as a chat (D292, D293)
 
 chat-switch-terminal = Terminal
 chat-switch-chat = Chat

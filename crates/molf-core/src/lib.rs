@@ -24,7 +24,7 @@
 //!   dropped in a strip;
 //! - [`hosts`] — the window's other hosts against `hosts` in
 //!   its settings, and its own changes to that list;
-//! - [`chat`] — a client's copy of one chat and the messages it sent (D291);
+//! - [`chat`] — a client's copy of one chat and the messages it sent (D292);
 //! - [`provider`] — not an automaton: which host carries out a service
 //!   that may run anywhere (voice), and whether there is a choice to show.
 //!

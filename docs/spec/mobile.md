@@ -430,7 +430,7 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 **Что можно удалённому клиенту** — белый список: `ListSessions`,
 `Subscribe`, `Spawn`, `Attach`/`Detach`/`Resize`,
 `Input`, `Scroll`, `ReadSelection`, `Kill`, `Rename`, `SetPinned`,
-`MarkSeen`, `Submit` (D290), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D291, D292), `SetTheme`, `Transcribe`, `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
+`MarkSeen`, `Submit` (D291), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
 `Pair` от окна — `refused` `pairing_closed`. `Pair` от спаренного телефона
 при открытом окне — обычное спаривание (D130): телефон забыл хост, а
 хост его помнит, и код — достаточное доказательство; секрет тратится,
@@ -483,7 +483,7 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 `idle_exit_seconds` (DM3) не срабатывает. Своего юнита systemd нет; после
 перезагрузки машины демон снова поднимает первое окно.
 
-**MB15. Чат агента — в ядре, интерфейса пока нет** (D290–D292). Ядро
+**MB15. Чат агента — в ядре, интерфейса пока нет** (D291–D293). Ядро
 готово для Android и SwiftUI: `chat_attach`/`chat_detach`, `chat()` — снимок
 (`ChatSnapshot`: строки разговора, где результат инструмента уже на строке
 инструмента; свои ожидающие сообщения; вопрос о разрешении; модель и

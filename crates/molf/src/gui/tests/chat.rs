@@ -1,4 +1,4 @@
-//! Writing to an agent outside its terminal (D290): the field under the
+//! Writing to an agent outside its terminal (D291): the field under the
 //! terminal sends a whole message as one `Submit`.
 
 use super::*;
@@ -69,7 +69,7 @@ fn claude(cx: &mut TestAppContext, state: molf_proto::AgentState) {
     });
 }
 
-/// D291: an agent's tab shows its conversation as a chat on a key and
+/// D292: an agent's tab shows its conversation as a chat on a key and
 /// back; a message written there goes out whole and shows at once.
 #[gpui_kit::test]
 fn an_agent_is_shown_as_a_chat_and_written_to_from_it(cx: &mut TestAppContext) {
@@ -111,7 +111,7 @@ fn an_agent_is_shown_as_a_chat_and_written_to_from_it(cx: &mut TestAppContext) {
     assert!(terminal_focused(window, 1, cx));
 }
 
-/// D292: a permission question is a card; Allow answers it by name.
+/// D293: a permission question is a card; Allow answers it by name.
 #[gpui_kit::test]
 fn a_permission_is_answered_from_the_chat(cx: &mut TestAppContext) {
     let daemon = Daemon::default();

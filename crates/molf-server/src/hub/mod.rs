@@ -84,7 +84,7 @@ pub struct Hub {
     pump: Signal,
     compress: Signal,
     /// The chat's tail waits on this: somebody began to show a chat, or a
-    /// conversation moved to another file (D291).
+    /// conversation moved to another file (D292).
     chat_wake: Signal,
 
     // sessions

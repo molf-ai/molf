@@ -39,7 +39,7 @@ molf-voice = { workspace = true, features = ["service"] }
 molf-tls.workspace = true
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
-# An agent's transcript, a line of JSON at a time, for the chat (D291); the
+# An agent's transcript, a line of JSON at a time, for the chat (D292); the
 # questions its hooks bring.
 serde_json.workspace = true
 tungstenite.workspace = true

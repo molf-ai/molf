@@ -46,7 +46,7 @@ impl Hub {
             }
             let changed = meta.agent.apply(&event, config.agents.names_from_prompt);
             // A question of the run listened to, and only while it waits:
-            // a late one of a run that is over asks nothing (D292).
+            // a late one of a run that is over asks nothing (D293).
             if let molf_agents::Signal::Asked { tool, input } = &event.signal
                 && meta.agent.run() == Some(event.run.as_str())
                 && meta.agent.info().is_some_and(|agent| agent.state == molf_proto::AgentState::Waiting)

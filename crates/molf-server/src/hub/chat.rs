@@ -1,4 +1,4 @@
-//! The chat (D291, D292): who shows which session's conversation, reading
+//! The chat (D292, D293): who shows which session's conversation, reading
 //! its transcript on while somebody does, the question its agent waits on,
 //! and the answer to it.
 //!
@@ -30,7 +30,7 @@ use crate::{
 pub const TAIL_EVERY: Duration = Duration::from_millis(250);
 
 /// Tools whose question is not "may I": a question with choices of its
-/// own, a plan to approve. Answered in the terminal (D292).
+/// own, a plan to approve. Answered in the terminal (D293).
 const ASKED_IN_TERMINAL: &[&str] = &["AskUserQuestion", "ExitPlanMode"];
 
 static ASKS: AtomicU64 = AtomicU64::new(1);
@@ -111,7 +111,7 @@ impl Hub {
         }
     }
 
-    /// `ChatAnswer` (D292): the answer to the open question, as the keys
+    /// `ChatAnswer` (D293): the answer to the open question, as the keys
     /// that give it in the terminal — Enter on the dialog's first choice
     /// ("Yes"), Esc for "No". Only to the question asked now: keys sent
     /// after the dialog has gone would land in the agent's prompt.

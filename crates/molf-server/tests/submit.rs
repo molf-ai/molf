@@ -1,4 +1,4 @@
-//! `Submit` (D290): a message goes into the program as one paste and then
+//! `Submit` (D291): a message goes into the program as one paste and then
 //! Enter, both by the daemon, in the order the messages came — the program
 //! here is `cat -v` behind a raw tty that asked for bracketed paste, so what
 //! it shows is every byte it was sent.

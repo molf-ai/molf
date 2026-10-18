@@ -41,7 +41,7 @@ pub trait Listener: Send + Sync {
     fn sessions_changed(&self, host: String);
     /// The screen of a showing changed: `screen()` has a new picture.
     fn screen_changed(&self, host: String, session: u64);
-    /// A chat changed (D291): `chat()` has new rows, a message moved on, a
+    /// A chat changed (D292): `chat()` has new rows, a message moved on, a
     /// question came or went.
     fn chat_changed(&self, host: String, session: u64);
     /// The host's extra key rows arrived or changed (MB6).

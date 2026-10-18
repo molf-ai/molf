@@ -448,7 +448,7 @@ impl Session {
 
     /// Bytes accepted and not yet taken by the pty: zero once everything
     /// queued so far is in the program's input. What a daemon waits on
-    /// before the Enter of a submitted message (D290).
+    /// before the Enter of a submitted message (D291).
     pub fn queued_input_bytes(&self) -> usize {
         self.shared.input.queued_bytes()
     }

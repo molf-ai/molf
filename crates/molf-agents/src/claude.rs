@@ -134,7 +134,7 @@ pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
 
 /// The run's conversation, from the fields every hook payload carries:
 /// `session_id` and `transcript_path` — absolute, inside whichever
-/// `CLAUDE_CONFIG_DIR` the run uses (D291). Nothing without both.
+/// `CLAUDE_CONFIG_DIR` the run uses (D292). Nothing without both.
 fn conversation(payload: &Value) -> Option<Signal> {
     let (id, transcript) = (text(payload, "session_id"), text(payload, "transcript_path"));
     (!id.is_empty() && !transcript.is_empty())
@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(translate("SessionStart", &json!({ "source": "compact" })), vec![]);
     }
 
-    /// D291: the transcript is where the hook says, in any configuration
+    /// D292: the transcript is where the hook says, in any configuration
     /// directory; a compaction says the same file again and starts nothing.
     #[test]
     fn a_session_start_says_where_the_conversation_is() {
@@ -236,7 +236,7 @@ mod tests {
         assert_eq!(translate("SessionStart", &json!({ "source": "startup" })), vec![Signal::Started]);
     }
 
-    /// D292: the question comes with what it is about.
+    /// D293: the question comes with what it is about.
     #[test]
     fn a_permission_request_says_what_is_asked() {
         let payload = json!({ "tool_name": "Bash", "tool_input": { "command": "rm -rf target" } });

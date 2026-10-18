@@ -1,4 +1,4 @@
-//! `Submit` (D290): who may send a message into a session now. The queue
+//! `Submit` (D291): who may send a message into a session now. The queue
 //! that delivers it, paste and Enter, is `crate::submit`.
 
 use std::sync::{Arc, atomic::Ordering};

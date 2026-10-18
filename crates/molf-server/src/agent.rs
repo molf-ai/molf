@@ -29,7 +29,7 @@ pub struct AgentTrack {
     /// The first prompt of a run names the session once (S4), unless the
     /// agent's own name for the conversation got there first (D106).
     named_this_run: bool,
-    /// Where the current run keeps its conversation, as it said (D291).
+    /// Where the current run keeps its conversation, as it said (D292).
     conversation: Option<Conversation>,
 }
 
@@ -156,7 +156,7 @@ impl AgentTrack {
                 self.exited();
                 return Changed { shown: before.is_some(), ..Default::default() };
             }
-            // What the chat reads (D291, D292); nothing the list shows.
+            // What the chat reads (D292, D293); nothing the list shows.
             Signal::Conversation { id, transcript } => {
                 self.run.get_or_insert_with(|| event.run.clone());
                 self.conversation = Some(Conversation { id: id.clone(), transcript: transcript.clone() });
@@ -367,7 +367,7 @@ mod tests {
         assert!(!track.presence(None));
     }
 
-    /// D291: a run's conversation is where it last said; a new run's is
+    /// D292: a run's conversation is where it last said; a new run's is
     /// not the old one's, and an ended run has none.
     #[test]
     fn a_conversation_belongs_to_its_run() {

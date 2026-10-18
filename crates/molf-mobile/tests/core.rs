@@ -1334,7 +1334,7 @@ fn the_phone_paints_a_screen_in_its_own_theme() {
     assert_eq!(red(), Some((Some(0xef7177), 0xd5d2c8, 0x0b0e14)));
 }
 
-/// D291, D292 from the phone: the conversation as rows, a message shown at
+/// D292, D293 from the phone: the conversation as rows, a message shown at
 /// once and sent whole, a permission answered — against a daemon whose
 /// agent's hooks are handed in and whose "agent" is `cat -v`.
 #[cfg(unix)]

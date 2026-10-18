@@ -1,4 +1,4 @@
-//! A client's copy of one chat (D291): the conversation as the daemon sent
+//! A client's copy of one chat (D292): the conversation as the daemon sent
 //! it, and the messages this client sent that the conversation does not
 //! show yet. The window and the phone hold one per chat they show, and draw
 //! from it; neither decides anything of its own about what is in it.

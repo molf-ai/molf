@@ -331,11 +331,11 @@ commands! {
         ScrollToTop () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-to-top";
         ScrollToBottom () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-to-bottom";
         /// A field under the terminal to write a whole message in, sent at
-        /// once — paste and Enter by the daemon (D290) — or the field put
+        /// once — paste and Enter by the daemon (D291) — or the field put
         /// away again. Without a context: it works from the field as well.
         ToggleCompose () needs [Terminal] => "cmd-terminal-toggle-compose";
         /// The agent's conversation as a chat in place of its terminal, or
-        /// the terminal back (D291). Nothing where no agent tells where its
+        /// the terminal back (D292). Nothing where no agent tells where its
         /// conversation is.
         ToggleChat () needs [Terminal] => "cmd-terminal-toggle-chat";
     }

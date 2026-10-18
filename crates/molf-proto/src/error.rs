@@ -70,7 +70,7 @@ pub enum RefusedReason {
     /// so the window can say which session, rather than "it failed".
     Ended,
     /// `Submit` while the session's agent waits for the person — a
-    /// permission, a question (D290): the message's Enter would answer it.
+    /// permission, a question (D291): the message's Enter would answer it.
     AgentAsking,
 }
 

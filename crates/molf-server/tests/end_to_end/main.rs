@@ -262,13 +262,13 @@ fn a_claude_code_turn_arrives_as_signals_in_order() {
     let transcript = format!("/home/user/.claude/projects/-tmp-x-it-s-live-work-dir/{session}.jsonl");
     let expected = [
         Signal::Started,
-        // Where the chat reads the conversation (D291).
+        // Where the chat reads the conversation (D292).
         Signal::Conversation { id: session.into(), transcript: transcript.into() },
         Signal::Prompt { text: prompt.into() },
         Signal::Working,
         Signal::Working,
         Signal::Waiting { what: "Bash".into() },
-        // What the chat shows of the question (D292).
+        // What the chat shows of the question (D293).
         Signal::Asked {
             tool: "Bash".into(),
             input: serde_json::json!({

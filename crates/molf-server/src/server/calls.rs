@@ -43,7 +43,7 @@ impl Connection {
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
             Call::Submit { session, incarnation, text } => return self.submit(id, session, incarnation, text),
 
-            // The chat (D291, D292).
+            // The chat (D292, D293).
             Call::ChatAttach { session } => ok(hub.chat_attach(self.client, session)),
             Call::ChatDetach { session } => {
                 hub.chat_detach(self.client, session);

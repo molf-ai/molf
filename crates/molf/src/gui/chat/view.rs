@@ -1,7 +1,7 @@
-//! An agent's session as a chat (D291): the same run as its terminal, shown
+//! An agent's session as a chat (D292): the same run as its terminal, shown
 //! as messages — the person's on the right, the agent's answers as
 //! Markdown, its tools as rows that open — with its permission questions as
-//! buttons (D292) and a field to write in (D290).
+//! buttons (D293) and a field to write in (D291).
 //!
 //! Everything comes from the daemon (`Update::Chat`) and goes back as calls;
 //! the agent stays in its pty, so the terminal is one switch away and
@@ -222,7 +222,7 @@ impl ChatView {
 
     // ------------------------------------------------------------ the person
 
-    /// A message, shown at once and sent whole (D290).
+    /// A message, shown at once and sent whole (D291).
     fn send(&mut self, text: String, cx: &mut Context<Self>) {
         let id = self.store.send(text.clone());
         self.rebuild(cx);
@@ -274,7 +274,7 @@ impl ChatView {
         }
     }
 
-    /// The answer to the question shown (D292).
+    /// The answer to the question shown (D293).
     fn answer(&mut self, ask: String, allow: bool, cx: &mut Context<Self>) {
         let (host, session) = (self.host, self.session);
         shell::later(cx, move |shell, cx| shell.call(host, Call::ChatAnswer { session, ask, allow }, cx));
@@ -606,7 +606,7 @@ fn pending_row(
         .into_any_element()
 }
 
-/// A permission question as a card (D292): what the agent wants to do, and
+/// A permission question as a card (D293): what the agent wants to do, and
 /// the two answers — or, for a question with choices of its own, the way to
 /// the terminal where it is answered.
 fn ask_card(ask: &ChatAsk, view: &WeakEntity<ChatView>, theme: &Theme, _: &mut App) -> AnyElement {

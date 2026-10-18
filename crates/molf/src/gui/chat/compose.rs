@@ -1,4 +1,4 @@
-//! A field to write a message in, sent whole (D290): under a terminal as its
+//! A field to write a message in, sent whole (D291): under a terminal as its
 //! compose bar, and at the foot of the chat. Typing stays in this window —
 //! no keystroke crosses the network — and Enter hands the text to whoever
 //! owns the field, which sends it as one `Submit`.

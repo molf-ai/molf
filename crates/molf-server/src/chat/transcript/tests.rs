@@ -89,7 +89,7 @@ fn the_model_and_the_mode_are_read_along() {
     assert_eq!(lines[0].mode.as_deref(), Some("default"));
     assert!(lines.iter().filter_map(|line| line.model.as_deref()).all(|model| model == "claude-opus-5-5"));
     assert!(lines.iter().any(|line| line.model.is_some()));
-    assert_eq!(lines.iter().filter_map(|line| line.mode.as_deref()).last(), Some("acceptEdits"));
+    assert_eq!(lines.iter().filter_map(|line| line.mode.as_deref()).next_back(), Some("acceptEdits"));
     assert_eq!(lines[2].uuid.as_deref(), Some("u-0001"));
 }
 

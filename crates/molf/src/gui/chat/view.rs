@@ -435,59 +435,8 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
                 .into_any_element()
         }
         Row::Tool { number, id, name, summary, detail, result, running, open } => {
-            let number = *number;
-            let state: AnyElement = match result {
-                None if *running => Spinner::new().xsmall().color(theme.muted_foreground).into_any_element(),
-                // Stopped before it answered: nothing to say beside it.
-                None => div().into_any_element(),
-                Some((_, true)) => {
-                    div().text_color(theme.danger).child(SharedString::from(t!("chat-tool-failed"))).into_any_element()
-                }
-                Some(_) => gpui_kit::component::Icon::new(IconName::Check)
-                    .xsmall()
-                    .text_color(theme.success)
-                    .into_any_element(),
-            };
-            let header = fold(("chat-tool", number as usize), name.clone(), *open, theme)
-                .debug_selector(move || format!("chat-tool-{number}"))
-                .child(div().flex_none().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(name.clone()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .font_family(mono.clone())
-                        .text_color(theme.muted_foreground)
-                        .child(summary.clone()),
-                )
-                .child(div().flex_none().text_xs().child(state))
-                .on_click(toggle(view, id.clone()));
-            let body = open.then(|| {
-                let output = result.as_ref().map(|(text, error)| {
-                    let shown: String = text.lines().take(OUTPUT_LINES).collect::<Vec<_>>().join("\n");
-                    let cut = text.lines().count() > OUTPUT_LINES;
-                    div()
-                        .px(rems_from_px(10.))
-                        .py(rems_from_px(6.))
-                        .rounded(rems_from_px(6.))
-                        .bg(theme.muted)
-                        .font_family(mono.clone())
-                        .text_xs()
-                        .text_color(if *error { theme.danger } else { theme.muted_foreground })
-                        .child(shown)
-                        .when(cut, |el| el.child("…"))
-                });
-                div()
-                    .pl(rems_from_px(20.))
-                    .flex()
-                    .flex_col()
-                    .gap(rems_from_px(4.))
-                    .when(!detail.is_empty(), |el| el.child(lines(detail, theme)))
-                    .children(output)
-            });
-            div().flex().flex_col().gap(rems_from_px(4.)).child(header).children(body).into_any_element()
+            let tool = ToolRow { number: *number, id, name, summary, detail, result, running: *running, open: *open };
+            tool_row(tool, view, theme)
         }
         Row::Note { note, text } => match note {
             NoteKind::Output => div()
@@ -512,73 +461,149 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
             NoteKind::Interrupted => quiet(t!("chat-interrupted"), theme),
             NoteKind::Compacted => quiet(t!("chat-compacted"), theme),
         },
-        Row::Pending { id, text, state, why } => {
-            let id = *id;
-            let status = match state {
-                Sending::Out => t!("chat-sending"),
-                Sending::Delivered => t!("chat-delivered"),
-                Sending::Refused => t!("chat-not-sent"),
-            };
-            let refused = *state == Sending::Refused;
-            let (retry, dismiss) = (view.clone(), view.clone());
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(rems_from_px(4.))
-                .child(
-                    div()
-                        .debug_selector(move || format!("chat-pending-{id}"))
-                        .max_w(gpui_kit::relative(0.8))
-                        .px(rems_from_px(12.))
-                        .py(rems_from_px(8.))
-                        .rounded(rems_from_px(12.))
-                        .bg(theme.secondary)
-                        .text_color(theme.secondary_foreground)
-                        .opacity(if refused { 1.0 } else { 0.6 })
-                        .when(refused, |el| el.border_1().border_color(theme.danger))
-                        .child(text.clone()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(rems_from_px(6.))
-                        .text_xs()
-                        .text_color(if refused { theme.danger } else { theme.muted_foreground })
-                        .when(!refused, |el| el.child(Spinner::new().xsmall().color(theme.muted_foreground)))
-                        .child(SharedString::from(status))
-                        .children(why.clone())
-                        .when(refused, |el| {
-                            el.child(
-                                Button::new(("chat-retry", id as usize))
-                                    .label(t!("chat-retry"))
-                                    .ghost()
-                                    .xsmall()
-                                    .on_click(move |_, _, cx| {
-                                        if let Some(view) = retry.upgrade() {
-                                            view.update(cx, |view, cx| view.resend(id, cx));
-                                        }
-                                    }),
-                            )
-                            .child(
-                                Button::new(("chat-dismiss", id as usize))
-                                    .label(t!("chat-dismiss"))
-                                    .ghost()
-                                    .xsmall()
-                                    .on_click(move |_, _, cx| {
-                                        if let Some(view) = dismiss.upgrade() {
-                                            view.update(cx, |view, cx| view.forget(id, cx));
-                                        }
-                                    }),
-                            )
-                        }),
-                )
-                .into_any_element()
-        }
+        Row::Pending { id, text, state, why } => pending_row(*id, text, *state, why, view, theme),
         Row::Ask(ask) => ask_card(ask, view, theme, cx),
     }
+}
+
+/// What a tool row is drawn from.
+struct ToolRow<'a> {
+    number: u64,
+    id: &'a SharedString,
+    name: &'a SharedString,
+    summary: &'a SharedString,
+    detail: &'a Rc<[ChatLine]>,
+    result: &'a Option<(SharedString, bool)>,
+    running: bool,
+    open: bool,
+}
+
+/// A tool the agent called: its name, its one line and how it went; opened,
+/// its input and its output.
+fn tool_row(tool: ToolRow, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyElement {
+    let ToolRow { number, id, name, summary, detail, result, running, open } = tool;
+    let mono = theme.mono_font_family.clone();
+    let state: AnyElement = match result {
+        None if running => Spinner::new().xsmall().color(theme.muted_foreground).into_any_element(),
+        // Stopped before it answered: nothing to say beside it.
+        None => div().into_any_element(),
+        Some((_, true)) => {
+            div().text_color(theme.danger).child(SharedString::from(t!("chat-tool-failed"))).into_any_element()
+        }
+        Some(_) => {
+            gpui_kit::component::Icon::new(IconName::Check).xsmall().text_color(theme.success).into_any_element()
+        }
+    };
+    let header = fold(("chat-tool", number as usize), name.clone(), open, theme)
+        .debug_selector(move || format!("chat-tool-{number}"))
+        .child(div().flex_none().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(name.clone()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .font_family(mono.clone())
+                .text_color(theme.muted_foreground)
+                .child(summary.clone()),
+        )
+        .child(div().flex_none().text_xs().child(state))
+        .on_click(toggle(view, id.clone()));
+    let body = open.then(|| {
+        let output = result.as_ref().map(|(text, error)| {
+            let shown: String = text.lines().take(OUTPUT_LINES).collect::<Vec<_>>().join("\n");
+            let cut = text.lines().count() > OUTPUT_LINES;
+            div()
+                .px(rems_from_px(10.))
+                .py(rems_from_px(6.))
+                .rounded(rems_from_px(6.))
+                .bg(theme.muted)
+                .font_family(mono.clone())
+                .text_xs()
+                .text_color(if *error { theme.danger } else { theme.muted_foreground })
+                .child(shown)
+                .when(cut, |el| el.child("…"))
+        });
+        div()
+            .pl(rems_from_px(20.))
+            .flex()
+            .flex_col()
+            .gap(rems_from_px(4.))
+            .when(!detail.is_empty(), |el| el.child(lines(detail, theme)))
+            .children(output)
+    });
+    div().flex().flex_col().gap(rems_from_px(4.)).child(header).children(body).into_any_element()
+}
+
+/// A message of ours the conversation does not show yet: dimmed while on
+/// its way, with the reason and the way out when refused.
+fn pending_row(
+    id: u64,
+    text: &SharedString,
+    state: Sending,
+    why: &Option<SharedString>,
+    view: &WeakEntity<ChatView>,
+    theme: &Theme,
+) -> AnyElement {
+    let status = match state {
+        Sending::Out => t!("chat-sending"),
+        Sending::Delivered => t!("chat-delivered"),
+        Sending::Refused => t!("chat-not-sent"),
+    };
+    let refused = state == Sending::Refused;
+    let (retry, dismiss) = (view.clone(), view.clone());
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(rems_from_px(4.))
+        .child(
+            div()
+                .debug_selector(move || format!("chat-pending-{id}"))
+                .max_w(gpui_kit::relative(0.8))
+                .px(rems_from_px(12.))
+                .py(rems_from_px(8.))
+                .rounded(rems_from_px(12.))
+                .bg(theme.secondary)
+                .text_color(theme.secondary_foreground)
+                .opacity(if refused { 1.0 } else { 0.6 })
+                .when(refused, |el| el.border_1().border_color(theme.danger))
+                .child(text.clone()),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(rems_from_px(6.))
+                .text_xs()
+                .text_color(if refused { theme.danger } else { theme.muted_foreground })
+                .when(!refused, |el| el.child(Spinner::new().xsmall().color(theme.muted_foreground)))
+                .child(SharedString::from(status))
+                .children(why.clone())
+                .when(refused, |el| {
+                    el.child(
+                        Button::new(("chat-retry", id as usize)).label(t!("chat-retry")).ghost().xsmall().on_click(
+                            move |_, _, cx| {
+                                if let Some(view) = retry.upgrade() {
+                                    view.update(cx, |view, cx| view.resend(id, cx));
+                                }
+                            },
+                        ),
+                    )
+                    .child(
+                        Button::new(("chat-dismiss", id as usize)).label(t!("chat-dismiss")).ghost().xsmall().on_click(
+                            move |_, _, cx| {
+                                if let Some(view) = dismiss.upgrade() {
+                                    view.update(cx, |view, cx| view.forget(id, cx));
+                                }
+                            },
+                        ),
+                    )
+                }),
+        )
+        .into_any_element()
 }
 
 /// A permission question as a card (D292): what the agent wants to do, and

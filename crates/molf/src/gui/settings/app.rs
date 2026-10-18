@@ -110,13 +110,14 @@ impl SettingsView {
             |_, _, cx| with_shell(cx, |shell, cx| shell.zoom(Zoom::In, cx)),
             mono(cx),
         );
-        // In steps of 5%, onto the grid from a value written by hand (D287).
+        // In steps of 1% (flof: 5% was too coarse to find the right one),
+        // onto the grid from a value written by hand (D287).
         let window = shell.read(cx).settings().window.clone();
         let opacity = window.opacity.get();
         let set_opacity = |up: bool| {
-            let twentieths = opacity * 20.0;
-            let next = if up { (twentieths + 1e-3).floor() + 1.0 } else { (twentieths - 1e-3).ceil() - 1.0 };
-            let value = ((next / 20.0).clamp(Opacity::MIN, 1.0) * 100.0).round() / 100.0;
+            let hundredths = opacity * 100.0;
+            let next = if up { (hundredths + 1e-3).floor() + 1.0 } else { (hundredths - 1e-3).ceil() - 1.0 };
+            let value = ((next / 100.0).clamp(Opacity::MIN, 1.0) * 100.0).round() / 100.0;
             move |_: &gpui_kit::ClickEvent, _: &mut gpui_kit::Window, cx: &mut App| {
                 with_shell(cx, move |shell, cx| shell.edit_settings(vec![Edit::set(&["window", "opacity"], value)], cx))
             }

@@ -14,13 +14,14 @@
 
 ## Шаги
 
+Сборка уже знает свой идентификатор (D204, `tools/build-id.rs`): коммит,
+у грязного дерева — `<rev>-dirty-<hash>` (в Nix `dirty-<hash>`). Для
+`dirty` скачивание не предлагается.
+
 1. CI на каждый коммит в `main` собирает `molf-server` для
    `x86_64-linux-musl`, `aarch64-linux-musl`, `x86_64-darwin`,
    `aarch64-darwin` и публикует под идентификатором сборки.
-2. Сборка знает свой идентификатор: в Nix — `self.rev`, в CI — коммит;
-   из грязного дерева идентификатора нет, и скачивание для неё не
-   предлагается.
-3. Поиск сервера при входе ([spec/remote.md](../spec/remote.md) RM4)
+2. Поиск сервера при входе ([spec/remote.md](../spec/remote.md) RM4)
    получает ещё один шаг: ничего не нашлось и платформа другая — удалённый
    качает по `curl`/`wget`, ошибка называет этот адрес для ручного
    скачивания.
@@ -34,6 +35,7 @@
 |---|---|---|---|
 | NixOS, nix-darwin (сейчас, только владелец) | пакет | `bin/molf`, `bin/molf-server` | да: `PATH` без профиля (`/etc/zshenv`, `set-environment`); в nix-darwin ещё и `molf.app` в `/Applications` |
 | macOS | `molf.app` в `.dmg` или `.zip` | оба в `Contents/MacOS` (A10b) | да, если app в `/Applications` или `~/Applications`; Homebrew — нет, его `PATH` только в `.zprofile` |
+| Windows | `molf-windows-x86_64.zip` (`cargo xtask windows-package`, A10c) | `molf.exe`, `molf.com`, `molf-server.exe` и др. | нет: Windows как удалённый хост — потом ([spec/windows.md](../spec/windows.md#чего-нет)) |
 | Linux для остальных, когда понадобится | `molf-linux-<arch>.tar.gz` и скрипт установки в `~/.local`, как у Zed; позже `.deb` | `bin/`, иконка, `.desktop` | да: `~/.local/bin/molf-server` назван явно; `.deb` — через `PATH` (`/usr/bin`) |
 | удалённый | `molf-server-<платформа>` | тот же файл, что внутри архива | да: `~/.molf/server/<сборка>/` — первое место |
 

@@ -341,7 +341,7 @@ libghostty-vt собирает nix-выражение самого Ghostty из 
 после пересборки macOS может спросить их заново. libghostty-vt на darwin
 собирает то же nix-выражение Ghostty, что на Linux.
 
-**A10c. Zip для Windows** (plan/windows.md, срез 10; [windows.md](windows.md)
+**A10c. Zip для Windows** ([windows.md](windows.md)
 WIN1). Без Nix: окно собирается только на Windows (`fxc.exe` в `build.rs`
 GPUI), поэтому `cargo xtask windows-package` делает release-сборку на стенде
 (TS11), `package.ps1` кладёт в `molf-windows-x86_64.zip` папку `molf\` —

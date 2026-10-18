@@ -58,10 +58,9 @@ root root 10d`) пропускает каталог под BSD-замком «и
 
 ## Windows
 
-[windows.md](windows.md) кладёт сокеты, замок и шимы в
-`%LOCALAPPDATA%\molf`, а не в `%TEMP%` — тот чистят «Контроль памяти» и
-«Очистка диска». Туда же должны лечь `claude-hooks.json`, `molf-hook.exe`
-и `bashrc` для Git Bash — это дописано в windows.md. У PowerShell и cmd
+Не касается: [windows.md](../spec/windows.md) кладёт сокеты, замок, шимы и
+хуки в `%LOCALAPPDATA%\molf\run`, а не в `%TEMP%` — тот чистят «Контроль
+памяти» и «Очистка диска». У PowerShell и cmd
 файлов интеграции нет: PowerShell получает скрипт текстом в `-Command`,
 cmd — через `PROMPT` в окружении. Демон в WSL
 ([windows-wsl.md](windows-wsl.md)) живёт по раскладке Linux.

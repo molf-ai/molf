@@ -179,9 +179,12 @@ Wayland (sway) не делается: поведение на niri провер�
 | `macos::tray` | помощник — ребёнок демона; у строки меню на одно окно больше; `"tray": false`/`true`; `--status`, `--stop`, без «reset» в `daemon.log` |
 | `macos::agent` | подменный `claude` по шиму и `molf-hook`: имя из промпта, Working → Waiting → Done, имя из заголовка (D106), конец процесса снимает агента |
 
-**TS11. Стенд Windows** (plan/windows.md, D265, D269, D272). Своя Windows 11
+**TS11. Стенд Windows** (D265, D269, D272). Своя Windows 11
 в KVM, которую поднимает `xtask` — исключение из TS5, как эмулятор у
-`mobile-live`: VM — окружение, которое тест сам не поднимет.
+`mobile-live`: VM — окружение, которое тест сам не поднимет. Запускается
+вручную — когда трогаем Windows или по запросу, не на каждую правку: прогон
+долгий, и Windows может тихо сломаться от правки общего кода между
+прогонами; это принято (D269).
 
 - `cargo xtask windows-image [--rebuild]` — образ из evaluation-ISO
   Windows 11 Enterprise (26H2, ссылка `go.microsoft.com/fwlink/?LinkId=2382600`):

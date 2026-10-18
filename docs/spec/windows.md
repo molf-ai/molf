@@ -4,8 +4,7 @@ molf на Windows — тот же демон и то же окно, что на 
 WSL: демон держит терминалы в псевдоконсолях ConPTY, окно — GPUI на
 DirectX 11, трей — иконка в области уведомлений. Решено владельцем
 2026-10-16 (D265, D269): Windows 11, x86_64, без подписи exe. Здесь — то,
-чем Windows отличается; всё остальное — как в главах спеки. План порта по
-срезам — [plan/windows.md](../plan/windows.md), стенд — TS11
+чем Windows отличается; всё остальное — как в главах спеки. Стенд — TS11
 [testing.md](testing.md).
 
 ## Программы
@@ -194,6 +193,33 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
 вопроса, пока его не выключили в «Конфиденциальности». Запись из одних
 нулей — то же `Silence`, что на Linux и macOS.
 
+## Чего нет
+
+- **Звук заметок.** GPUI на Windows зашит в «тихо»: `agent.sound` не
+  исполняется. Патч на `gpui-pre-windows` в `vendor/patches/` (D271) — когда
+  владелец захочет звук.
+- **Клик по toast после окна.** Доходит, пока процесс окна жив; после —
+  нужен COM-активатор.
+- **Запасные пути из job, запрещающего выход** (WIN5): WMI и
+  `ShellExecute` не сделаны, пока такой job не встретился — у настоящих
+  VS Code и Windows Terminal не замерено.
+- **Сервер для Linux-хоста** окно с Windows положить не может (D212) — до
+  [server-builds.md](../plan/server-builds.md) вручную. Без `ControlMaster`
+  связь и заливка сервера спросят passphrase каждая; заливка на стенде не
+  проверялась (сервер там уже лежит).
+- **Не входит:** демон в WSL ([windows-wsl.md](../plan/windows-wsl.md));
+  Windows как удалённый хост по `ssh` (`molf-server proxy` за sshd с cmd
+  или PowerShell); служба, переживающая logoff (вместе с
+  [server-service.md](../plan/server-service.md)); Windows 10 и ARM64.
+
+Вопросы владельцу (в [плане](../plan/README.md#ждут-владельца)): подпись
+exe — Smart App Control во включённом состоянии блокирует неподписанный
+`molf.com` без обхода (D269 под сомнением; варианты — Azure Trusted Signing
+около $10 в месяц или сертификат, MSIX через Store, или строка в README);
+срок `--version` у шима — 3 с, холодный `claude.cmd` из npm на нагруженном
+стенде однажды не уложился, и агенты остались без хуков до следующей
+установки; ответ темой под ConPTY (WIN13a).
+
 ## Проверено
 
 2026-10-18, общие наборы тестов. Тесты сессии, не завязанные на систему,
@@ -314,7 +340,7 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
 молча глотает `CSI 27;2;13~` и понимает записи win32-input-mode; консоль
 Cygwin под ConPTY не отображает эхом мышиные последовательности.
 
-Не проверено (план, [windows.md](../plan/windows.md)): голос с настоящей речью
+Не проверено (вживую у владельца, [план](../plan/README.md#ждут-владельца)): голос с настоящей речью
 до распознавания (в VM только нули, ключа Gemini на стенде нет); вопрос
 брандмауэра у пользователя без прав администратора; поставка на чужой машине и Smart App Control,
 включённый самой Windows, а не ключом реестра.
@@ -323,6 +349,28 @@ Cygwin под ConPTY не отображает эхом мышиные посл�
 пока передний план держат панели оболочки (после перезапуска Explorer или
 toast) — ни `SetForegroundWindow` (и с присоединённым вводом, и после Alt),
 ни активацией или фокусом UIA; клик по заголовку окна выводит.
+
+## Где смотреть
+
+| что | где |
+|---|---|
+| libghostty-vt на Windows | herdr `build.rs` (цель Zig для msvc, `static=ghostty-vt-static`), `vendor/libghostty-vt.patches.md`; Windows у них в превью, архив — `herdr.exe` со своим ConPTY |
+| ConPTY в Rust | `references/alacritty/alacritty_terminal/src/tty/windows/conpty.rs`, `references/herdr/vendor/portable-pty/src/win/psuedocon.rs` (свой dll, sha256, `HERDR_WINDOWS_CONPTY=system`) |
+| Тесты ConPTY | microsoft/terminal `src/winconpty/ft_pty/ConPtyTests.cpp`, `src/host/ut_host/VtIoTests.cpp` |
+| Процессы и cwd | herdr `src/platform/windows.rs` (`process_cwd`, цепочки npm и Git Bash), WezTerm `mux/src/localpane.rs` и `procinfo` |
+| AF_UNIX на Windows | WezTerm `wezterm-mux-server-impl/src/local.rs`, Zed `references/zed/crates/net/src/` (`smol::Async`) |
+| Демон вне job | Zed `crates/remote_server/src/windows.rs` (`ShellExecute`), herdr (WMI) |
+| Окружение из реестра | microsoft/terminal `src/inc/til/env.h` |
+| Шим без `exec` | uv-trampoline `bounce.rs`, Scoop `rust/shim.rs`, mise `windows_shim_mode` |
+| Интеграция PowerShell | VS Code `terminalEnvironment.ts`, `shellIntegration.ps1`; orca `windows-powershell-hook-launcher.ts` |
+| Хуки Codex на Windows | openai/codex `codex-rs/hooks/src/engine/command_runner.rs` |
+| Трей | tauri-apps/tray-icon `src/platform_impl/windows/mod.rs` |
+| Уведомления | `gpui-pre-windows` `system_notifications.rs` |
+| ssh на Windows | Zed `remote/src/transport/ssh.rs`; Win32-OpenSSH #405, #1726, #2115 |
+| Мост в сессию стола | Qt minicoin `minicoin/util/run_helper.ps1` |
+| Образ VM | M-Labs wfvm (`autounattend.nix`, `utils.nix`), rgl/windows-vagrant (`windows-evaluation-isos.json`) |
+| UIA на CI | xa11y `scripts/run_integ_tests_windows.ps1`, `.github/workflows/ci.yml` |
+| WARP в тестах | storytold/photocraft `crates/testkit/src/gpu.rs`, `.config/nextest.toml` (не больше четырёх WARP-устройств параллельно) |
 
 ## Из архива
 

@@ -154,7 +154,7 @@ pub fn ran_in(files: &[PathBuf]) -> Vec<String> {
     for transcript in files.iter().filter(|file| file.extension().is_some_and(|extension| extension == "jsonl")) {
         let own = transcript.parent().and_then(Path::file_name);
         folders.extend(own.map(|name| name.to_string_lossy().into_owned()));
-        if let Some((cwd, _)) = crate::conversations::read(transcript) {
+        if let Some(cwd) = crate::conversations::folder_of(transcript) {
             folders.extend(molf_platform::system::canonical(&cwd).ok().map(|cwd| spelled(&cwd)));
             folders.push(spelled(&cwd));
         }

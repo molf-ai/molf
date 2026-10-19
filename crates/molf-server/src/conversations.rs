@@ -170,6 +170,12 @@ fn open(path: &Path) -> Option<Opened> {
     Some(Opened { file, size, head, cwd })
 }
 
+/// The folder a transcript's first lines name: what the trash spells a
+/// conversation's other directories by (D444).
+pub(crate) fn folder_of(path: &Path) -> Option<PathBuf> {
+    open(path).map(|opened| opened.cwd)
+}
+
 impl Opened {
     /// Its title: the name the person gave it, else the latest Claude gave
     /// it, else its first prompt. `None` for a conversation with nothing

@@ -1505,3 +1505,11 @@ integration-refused = paste.dev.su refused ({ $status }): { $detail }
 integration-refused-bare = paste.dev.su refused with status { $status }.
 integration-unreachable = paste.dev.su could not be reached: { $detail }
 integration-unreadable = The answer could not be read: { $detail }
+
+# Per-project workspaces (W13).
+project-switch-placeholder = Which project?
+project-switch-none = No matching projects
+project-switch-open-here = { $host } · open here
+project-switch-unsorted = Unsorted
+project-fold = Fold or unfold project
+project-needs-you = An agent here is waiting for you

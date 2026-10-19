@@ -1114,6 +1114,38 @@ fn switching_spaces_keeps_each_projects_tabs_and_splits() {
 }
 
 #[test]
+fn switching_projects_preserves_island_geometry_on_either_sidebar_edge() {
+    for edge in [ListEdge::Left, ListEdge::Right] {
+        let (mut ws, tabs) = with_tabs(3);
+        let window = first_window(&ws);
+        ws.show_list(window, edge).unwrap();
+        let left = ws.find_tab(tabs[0]).unwrap().1;
+        ws.move_tab(tabs[1], Place::Edge { group: left, side: Side::Right }).unwrap();
+        ws.move_tab(tabs[2], Place::Edge { group: left, side: Side::Down }).unwrap();
+        ws.sort_spaces(|_| space(1));
+        let rects = |ws: &Workspace| {
+            let w = ws.window(window).unwrap();
+            w.rects().into_iter().filter(|(id, _)| !w.group(*id).unwrap().only_list()).collect::<Vec<_>>()
+        };
+        let before = rects(&ws);
+        for _ in 0..10 {
+            ws.switch_space(window, space(2)).unwrap();
+            assert_eq!(ws.window(window).unwrap().list_edge(), edge);
+            ws = serde_json::from_value(serde_json::to_value(&ws).unwrap()).unwrap();
+            ws.switch_space(window, space(1)).unwrap();
+        }
+        for ((group, before), (after_group, after)) in before.into_iter().zip(rects(&ws)) {
+            assert_eq!(group, after_group);
+            for (before, after) in [(before.x, after.x), (before.y, after.y), (before.w, after.w), (before.h, after.h)]
+            {
+                assert!((before - after).abs() < 1e-5, "{edge:?}: {before} != {after}");
+            }
+        }
+        ws.check().unwrap();
+    }
+}
+
+#[test]
 fn the_list_goes_with_the_window_from_space_to_space() {
     let (mut ws, w, _) = split_in_one();
     let Node::Split(split) = ws.window(w).unwrap().root() else { panic!() };
@@ -1312,6 +1344,7 @@ fn a_file_without_spaces_reads_as_unsorted() {
     let window = value["windows"][0].as_object_mut().unwrap();
     assert!(!window.contains_key("space") && !window.contains_key("parked"), "nothing written for none");
     window.remove("space");
+    window.remove("list_edge");
     let back: Workspace = serde_json::from_value(value).unwrap();
     assert_eq!(back.windows()[0].space(), None);
     assert!(back.has_unsorted());

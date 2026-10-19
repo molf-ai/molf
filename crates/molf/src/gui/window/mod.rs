@@ -31,7 +31,6 @@ use super::{
     shell::{self, Dragged, Shell, ShellEvent},
 };
 use crate::gui::scale::rems_from_px;
-use crate::t;
 
 mod actions;
 mod ask;
@@ -156,6 +155,9 @@ pub struct WindowView {
     /// Set only when it changes: the title is the desktop's, and setting it
     /// is a round trip to the compositor.
     title: String,
+    /// A modal may outlive a workspace switch; its return focus can then
+    /// point into a parked tree. Reconcile when it closes, too.
+    dialog_open: bool,
     /// The field of `ssh`'s question being asked here, by the question's
     /// id (D213).
     ask: Option<(u64, gpui_kit::Entity<gpui_kit::component::input::InputState>, Subscription)>,
@@ -237,6 +239,7 @@ impl WindowView {
             },
             to_terminal: false,
             title: String::new(),
+            dialog_open: false,
             ask: None,
             backdrop: None,
             changes: None,
@@ -525,6 +528,11 @@ impl Render for Blank {
 
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dialog_open = window.has_active_dialog(cx);
+        if self.dialog_open && !dialog_open {
+            cx.defer_in(window, |this, window, cx| this.refocus(window, cx));
+        }
+        self.dialog_open = dialog_open;
         let shell_entity = shell::shell(cx);
         let lights = cfg!(target_os = "macos") && !window.is_fullscreen();
         let palette_key = key_of(&molf_keymap::actions::workspace::CommandPalette, window);
@@ -534,17 +542,12 @@ impl Render for WindowView {
         let (title, dragging, body, banner, surfaces) = {
             let shell = shell_entity.read(cx);
             let Some(model) = shell.model().window(self.id) else { return div().into_any_element() };
-            // "flof", and with two or more windows "flof — N" (W8).
-            let title = if shell.model().windows().len() > 1 {
-                t!("window-title-numbered", n = model.number)
-            } else {
-                t!("window-title")
-            };
+            let title = top_bar::window_title(shell, self.id);
             let targets: Targets =
                 shell.model().windows().iter().filter(|w| w.id != self.id).map(|w| (w.number, w.id)).collect();
             let banner = self.status(shell, lights, cx);
             let lights = lights && banner.is_none();
-            let shape = group::Shape::of(model.root(), shell.list_edge() == molf_layout::ListEdge::Left);
+            let shape = group::Shape::of(model.root(), model.list_edge() == molf_layout::ListEdge::Left);
             let (sidebar, sidebar_left) = match shape {
                 group::Shape::Sidebar { group, left, .. } => (Some(group.id), left),
                 group::Shape::Island => (None, false),

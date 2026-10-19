@@ -260,6 +260,10 @@ pub struct Window {
     /// as a share of the window: showing it again puts it back as it was.
     #[serde(default = "list_share")]
     pub list_share: f32,
+    /// A list alone fills the model's root, so geometry cannot recover
+    /// its edge until a terminal arrives. Keep it across empty spaces.
+    #[serde(default)]
+    list_edge: ListEdge,
     root: Node,
     active_group: GroupId,
     /// The space on view (W13); `None` — not sorted into one: a layout
@@ -279,6 +283,7 @@ impl Window {
             number,
             bounds,
             list_share: LIST_SHARE,
+            list_edge: ListEdge::Left,
             active_group: group.id,
             root: Node::Group(group),
             space: None,
@@ -293,6 +298,16 @@ impl Window {
     /// The space on view (W13); `None` when the window is not sorted.
     pub fn space(&self) -> Option<&Space> {
         self.space.as_ref()
+    }
+
+    pub fn list_edge(&self) -> ListEdge {
+        let group = self.list_tab().and_then(|tab| self.root.group_of_tab(tab));
+        self.rects().into_iter().find(|(id, rect)| Some(*id) == group && rect.w < 0.999).map_or(
+            self.list_edge,
+            |(_, rect)| {
+                if rect.center().x > 0.5 { ListEdge::Right } else { ListEdge::Left }
+            },
+        )
     }
 
     /// The window's spaces not on view, as they were left.
@@ -388,6 +403,7 @@ impl Window {
             // Bit for bit: any change of the share is a change of the
             // layout, however small.
             && self.list_share.to_bits() == other.list_share.to_bits()
+            && self.list_edge == other.list_edge
             && self.root == other.root
             && self.active_group == other.active_group
             && self.space == other.space
@@ -768,6 +784,7 @@ impl Workspace {
     fn place_list(&mut self, window: WindowId, tab: Tab, edge: ListEdge) {
         let (gid, sid) = (GroupId(self.alloc()), SplitId(self.alloc()));
         let w = self.window_mut(window).expect("validated");
+        w.list_edge = edge;
         if let Node::Group(g) = &mut w.root
             && g.tabs().is_empty()
         {
@@ -784,10 +801,7 @@ impl Workspace {
 
     /// The edge the list of `window` stands nearer to.
     fn list_edge(&self, window: WindowId) -> ListEdge {
-        let w = self.window(window).expect("validated");
-        let group = w.list_tab().and_then(|t| w.root.group_of_tab(t));
-        let right = w.rects().into_iter().find(|(g, _)| Some(*g) == group).is_some_and(|(_, r)| r.center().x > 0.5);
-        if right { ListEdge::Right } else { ListEdge::Left }
+        self.window(window).expect("validated").list_edge()
     }
 
     /// `ToggleSidebar`: the list of `window` hidden when it is shown, and
@@ -839,7 +853,9 @@ impl Workspace {
             .map(|(g, _)| *g);
         match nearest {
             Some(group) => Place::Group { group, index: None },
-            None => Place::Edge { group, side: if from.x > 0.001 { Side::Left } else { Side::Right } },
+            None => {
+                Place::Edge { group, side: if w.list_edge() == ListEdge::Right { Side::Left } else { Side::Right } }
+            }
         }
     }
 
@@ -1048,7 +1064,35 @@ impl Workspace {
                     if let Some(rect) = rect.filter(|r| r.h > 0.999 && r.w < 0.999) {
                         ws.window_mut(window)?.list_share = rect.w;
                     }
-                    Some((ws.take(tab).expect("the list is in this window").tab, edge))
+                    // Removing a group normally gives its width to its
+                    // neighbour. A sidebar is outside the island: parking
+                    // it must preserve the island's relative split widths.
+                    let shares = match &ws.window(window).expect("validated").root {
+                        Node::Split(split) if split.axis == Axis::Horizontal => split
+                            .children
+                            .iter()
+                            .position(|child| matches!(&child.node, Node::Group(g) if g.id == group && g.only_list()))
+                            .map(|index| {
+                                split
+                                    .children
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(i, _)| *i != index)
+                                    .map(|(_, child)| child.ratio)
+                                    .collect::<Vec<_>>()
+                            }),
+                        _ => None,
+                    };
+                    let tab = ws.take(tab).expect("the list is in this window").tab;
+                    if let Some(shares) = shares.filter(|shares| shares.len() > 1)
+                        && let Node::Split(split) = &mut ws.window_mut(window)?.root
+                    {
+                        let total: f32 = shares.iter().sum();
+                        for (child, share) in split.children.iter_mut().zip(shares) {
+                            child.ratio = share / total;
+                        }
+                    }
+                    Some((tab, edge))
                 }
                 None => None,
             };
@@ -1545,6 +1589,7 @@ impl Workspace {
     fn take(&mut self, tab: TabId) -> Option<Taken> {
         let window = self.window_of_tab(tab)?;
         let w = self.window_mut(window).ok()?;
+        w.list_edge = w.list_edge();
         let (taken, space) = if w.root.group_of_tab(tab).is_some() {
             let (taken, _) = w.root.take_tab(&mut w.active_group, tab)?;
             (taken, w.space.clone())

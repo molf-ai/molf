@@ -155,6 +155,19 @@ impl Shell {
         line: Option<String>,
         prompt: Option<String>,
         place: Place,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self.spawn_place(place);
+        self.start_in_at(host, cwd, line, prompt, target, cx);
+    }
+
+    pub(in crate::gui) fn start_in_at(
+        &mut self,
+        host: HostId,
+        cwd: PathBuf,
+        line: Option<String>,
+        prompt: Option<String>,
+        place: crate::gui::shell::spaces::SpawnPlace,
         _: &mut Context<Self>,
     ) {
         if !self.connected_to(host) {

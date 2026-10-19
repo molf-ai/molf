@@ -778,3 +778,20 @@ fn automatic_account_thresholds_default_to_95_and_validate_percent_ranges() {
     assert_eq!(store.snapshot().problems.len(), 2);
     assert_eq!(store.settings().accounts.auto_switch_at.get(), 95.0);
 }
+
+#[test]
+fn project_workspaces_default_on_and_accept_only_the_two_modes() {
+    use molf_settings::gui::Workspaces;
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert_eq!(store.settings().sidebar.workspaces, Workspaces::Projects);
+    fs::write(&file, r#"{"sidebar":{"workspaces":"off"}}"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert!(store.snapshot().problems.is_empty());
+    assert_eq!(store.settings().sidebar.workspaces, Workspaces::Off);
+    fs::write(&file, r#"{"sidebar":{"workspaces":"worktrees"}}"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert_eq!(store.snapshot().problems.len(), 1);
+    assert_eq!(store.settings().sidebar.workspaces, Workspaces::Projects);
+}

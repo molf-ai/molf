@@ -169,6 +169,7 @@ impl Shell {
         // the size it shows the moment it attaches, before the shell's
         // prompt has settled for the login to be typed.
         let call = Call::AddAccount { provider, name, title: Some(title), cols: 80, rows: 24 };
+        let place = self.spawn_place(place);
         self.request(host, call, move |shell, result, cx| match result {
             CallResult::Spawned { session } => shell.show_spawned(host, session, place, cx),
             CallResult::Error(error) => shell.fail(host, &error, cx),

@@ -59,7 +59,7 @@
     "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true,
     "copy_on_select": false, "clipboard_write": true, "primary_selection": true
   },
-  "sidebar": { "side": "left", "conversations": 3, "stale_days": 14 },
+  "sidebar": { "side": "left", "conversations": 3, "stale_days": 14, "workspaces": "projects" },
   "ports": { "auto": false },
   "agent": { "notify": "done", "sounds": { "done": "Glass", "waiting": "Ping" }, "volume": 0.6,
              "command": "claude" },
@@ -114,7 +114,10 @@ RM14, D203, D214); `projects` — проекты списка сессий:
 worktree репозитория проекта попадают под него сами, по `repo` сессии;
 `icon` — имя иконки Lucide, `favicon:<домен>` — favicon сайта или
 `url:<https-адрес>` — картинка (D393), без него — `folder-git-2` и цвет по
-имени); `sidebar.conversations` — сколько
+имени); `sidebar.workspaces` — `"projects"` по умолчанию: отдельное дерево
+вкладок на весь проект, со всеми worktree (W13, D429). `"off"` собирает
+вкладки зон в одно дерево окна; перечитывается на лету.
+`sidebar.conversations` — сколько
 прошлых разговоров Claude Code показывать под проектом, пока в нём не
 работает агент, 0 — ни одного (S13, D392); `sidebar.stale_days` — через сколько дней без коммитов и без
 признаков жизни несмёрженный worktree с запушенными коммитами считается

@@ -89,7 +89,9 @@ pub(crate) fn targets(shell: &Shell, window: WindowId) -> (Vec<Target>, usize) {
     let mut chosen = 0;
     for folder in folders.iter().filter(|f| !matches!(f.kind, Kind::Other(_)) && shell.connected_to(f.host)) {
         let Some(root) = folder.root.clone() else { continue };
-        if front.is_some_and(|front| folder.rows.iter().any(|row| row.key == front)) {
+        if front.is_some_and(|front| folder.rows.iter().any(|row| row.key == front))
+            || (front.is_none() && shell.model().window(window).and_then(|w| w.space()) == Some(&folder.space()))
+        {
             chosen = targets.len();
         }
         let label = match shell.far_name(folder.host).filter(|_| several) {
@@ -246,7 +248,11 @@ impl WorktreeSheet {
         let agent = self.agent;
         let prompt = agent.then(|| self.prompt.read(cx).value().to_string()).filter(|p| !p.trim().is_empty());
         let (me, handle, window) = (cx.weak_entity(), self.handle, self.window);
-        shell::later(cx, move |shell, _| {
+        shell::later(cx, move |shell, cx| {
+            let space =
+                molf_layout::Space { host: target.host, root: Some(target.root.to_string_lossy().into_owned()) };
+            shell.enter_space(window, Some(space), cx);
+            let place = shell.spawn_place(Place::Window(window));
             shell.request(target.host, Call::CreateWorktree(request), move |shell, result, cx| match result {
                 CallResult::WorktreeCreated(made) => {
                     let command = agent.then(|| shell.agent_command()).flatten();
@@ -255,7 +261,7 @@ impl WorktreeSheet {
                     let line = start_line(setup, command.as_deref());
                     let prompt = prompt.filter(|_| command.is_some());
                     let path = made.path.as_path().to_path_buf();
-                    shell.start_in(target.host, path, line, prompt, Place::Window(window), cx);
+                    shell.start_in_at(target.host, path, line, prompt, place, cx);
                     // Outside the shell's update: closing it updates a window.
                     cx.defer(move |cx| {
                         let _ = handle.update(cx, |_, window, cx| window.close_dialog(cx));

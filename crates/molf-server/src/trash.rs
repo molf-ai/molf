@@ -21,6 +21,8 @@ use std::{
 use molf_proto::ConversationFailure;
 use serde::{Deserialize, Serialize};
 
+use crate::conversations::spelled;
+
 /// How long a deleted conversation can still be put back by hand.
 pub const KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -119,6 +121,47 @@ fn copies(configs: &[PathBuf], id: &str) -> Result<Vec<PathBuf>, ConversationFai
         true => Err(ConversationFailure::NotFound),
         false => Ok(files),
     }
+}
+
+/// How far into the folder of a conversation's id a write is looked for:
+/// `<id>/subagents/agent-….jsonl`, `<id>/tool-results/…`. A subagent's
+/// long run writes there, not in the transcript.
+const DEPTH: u32 = 2;
+
+/// Whether anything of `files` — a transcript, the folder of its id and
+/// what lies in it [`DEPTH`] levels down — was written at `since` or later.
+pub fn written_since(files: &[PathBuf], since: SystemTime) -> bool {
+    files.iter().any(|file| written(file, since, DEPTH))
+}
+
+fn written(path: &Path, since: SystemTime, depth: u32) -> bool {
+    // Not through a link: what it leads to is not the conversation's.
+    let Ok(meta) = fs::symlink_metadata(path) else { return false };
+    if meta.modified().is_ok_and(|at| at >= since) {
+        return true;
+    }
+    depth > 0
+        && meta.is_dir()
+        && fs::read_dir(path).into_iter().flatten().flatten().any(|entry| written(&entry.path(), since, depth - 1))
+}
+
+/// The folders conversation `files` ran in, spelled as Claude Code names
+/// its folders in `projects`: each transcript's own folder there, and the
+/// folder its first lines name, as written and with its links resolved —
+/// a session's folder is a resolved one.
+pub fn ran_in(files: &[PathBuf]) -> Vec<String> {
+    let mut folders = Vec::new();
+    for transcript in files.iter().filter(|file| file.extension().is_some_and(|extension| extension == "jsonl")) {
+        let own = transcript.parent().and_then(Path::file_name);
+        folders.extend(own.map(|name| name.to_string_lossy().into_owned()));
+        if let Some((cwd, _)) = crate::conversations::read(transcript) {
+            folders.extend(molf_platform::system::canonical(&cwd).ok().map(|cwd| spelled(&cwd)));
+            folders.push(spelled(&cwd));
+        }
+    }
+    folders.sort();
+    folders.dedup();
+    folders
 }
 
 /// A transcript, and the folder of its id beside it when there is one.
@@ -412,6 +455,60 @@ mod tests {
         assert_eq!(restore(&home, &trash, &name), Err(ConversationFailure::Occupied));
         assert_eq!(fs::read_to_string(&transcript).unwrap(), "new\n");
         assert!(trash.join(&name).join("0-one.jsonl").is_file(), "still in the trash");
+    }
+
+    /// `path`, file or folder, last written at `when`. Unix only: Windows
+    /// opens no folder as a file.
+    #[cfg(unix)]
+    fn stamp(path: &Path, when: SystemTime) {
+        fs::File::open(path).unwrap().set_modified(when).unwrap();
+    }
+
+    /// D444: a write to a conversation since a moment is seen in its
+    /// transcript, and in the folder of its id — a subagent's file two
+    /// levels down; one before it is not.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_to_a_conversation_is_seen_wherever_it_lies() {
+        let Home { home, .. } = home();
+        let folder = home.join(".claude/projects/-w-app");
+        let transcript = folder.join("one.jsonl");
+        let side = folder.join("one/subagents/agent-1.jsonl");
+        write(&transcript, "x\n");
+        write(&side, "side\n");
+        let files = [transcript.clone(), folder.join("one")];
+        let all = [&transcript, &side, &folder.join("one/subagents"), &folder.join("one")];
+        for path in all {
+            stamp(path, at(1_000));
+        }
+        assert!(!written_since(&files, at(2_000)), "quiet since");
+        assert!(written_since(&files, at(1_000)), "written at that second");
+        stamp(&transcript, at(3_000));
+        assert!(written_since(&files, at(2_000)), "the transcript");
+        stamp(&transcript, at(1_000));
+        stamp(&side, at(3_000));
+        assert!(written_since(&files, at(2_000)), "a subagent's, in the folder of its id");
+        assert!(!written_since(&[home.join("none.jsonl")], at(0)), "no file, no write");
+    }
+
+    /// D444: a conversation ran in the folder of `projects` it lies in, and
+    /// in the folder its lines name, as written and resolved.
+    #[cfg(unix)]
+    #[test]
+    fn a_conversation_ran_in_its_folder_as_written_and_resolved() {
+        let Home { home, .. } = home();
+        let real = home.join("real");
+        fs::create_dir_all(&real).unwrap();
+        let link = home.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let transcript = home.join(".claude/projects/-moved/one.jsonl");
+        let line = serde_json::json!({ "type": "user", "cwd": link, "message": { "role": "user", "content": "hi" } });
+        write(&transcript, &format!("{line}\n"));
+        fs::create_dir_all(transcript.with_extension("")).unwrap();
+        let resolved = spelled(&molf_platform::system::canonical(&real).unwrap());
+        let mut expected = vec!["-moved".to_string(), spelled(&link), resolved];
+        expected.sort();
+        assert_eq!(ran_in(&[transcript.clone(), transcript.with_extension("")]), expected);
     }
 
     /// D444: what has lain in the trash thirty days is emptied, what is

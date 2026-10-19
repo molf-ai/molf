@@ -90,6 +90,41 @@ fn dont_ask_again_turns_the_stop_question_off(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| shell::shell(cx).read(cx).settings().terminal.confirm_stop), "asked again");
 }
 
+/// D444: Enter in a stop question is Stop, the default button — as in a
+/// macOS alert, and as the list's question was before it had buttons of
+/// its own: the tab's close question stops the program, the box left
+/// alone; Delete then Enter in the list stops the agent's session, and the
+/// ticked box goes with it.
+#[gpui_kit::test]
+fn enter_in_a_stop_question_is_stop(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_with(cx, 3, daemon.clone());
+    for id in 1..=3 {
+        daemon.0.busy.borrow_mut().insert(id, "claude".into());
+        change(cx, id, |info| info.agent = claude());
+    }
+    cx.simulate_keystrokes(window, "ctrl-shift-w");
+    assert!(dialog_open(cx, window), "the tab's close asks");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert!(!dialog_open(cx, window));
+    assert_eq!(sessions(cx).len(), 2, "Enter stopped it");
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).settings().terminal.confirm_close), "the box was not ticked");
+
+    cx.simulate_keystrokes(window, "ctrl-shift-b");
+    cx.simulate_keystrokes(window, "delete");
+    assert!(dialog_open(cx, window), "an agent lives there: asked");
+    press(cx, window, "stop-dont-ask");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert!(!dialog_open(cx, window));
+    assert_eq!(sessions(cx).len(), 1, "Delete, Enter: stopped");
+    assert!(!cx.update(|cx| shell::shell(cx).read(cx).settings().terminal.confirm_stop), "and asked no more");
+    let plain = |call: &Call| matches!(call, Call::Kill { if_idle: false, .. });
+    assert_eq!(calls(&daemon).iter().filter(|call| plain(call)).count(), 2, "plain stops");
+    assert!(!calls(&daemon).iter().any(|call| matches!(call, Call::DeleteConversation { .. })), "nothing deleted");
+}
+
 /// D444: the same box in the tab's close question turns that question off
 /// — `terminal.confirm_close` — and the next busy tab closes at once. A
 /// program that is not Claude Code has no conversation to delete.

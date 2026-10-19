@@ -33,7 +33,7 @@ const TITLE: usize = 100;
 const READ_PER_ANSWER: usize = 4;
 
 /// Claude Code's spelling of a folder as a directory name.
-fn spelled(folder: &Path) -> String {
+pub(crate) fn spelled(folder: &Path) -> String {
     folder.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 

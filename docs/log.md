@@ -2053,3 +2053,26 @@ Everforest, Tokyo Storm/Moon — свои 16 цветов терминала. В
 `trash`, `tests/conversations.rs` демона, `compat.rs`, `tests/net.rs`,
 слой 2 `gui::tests::delete`; `cargo test -p molf -p molf-server -p
 molf-proto -p molf-settings` на opolelink.
+
+## 2026-10-19 — Два дефекта ревью D444
+
+Enter в вопросе Stop снова останавливает: у прежнего вопроса (`confirm()`
+с `on_ok`) так и было, а новый, со своим footer без `on_ok`, по Enter
+только закрывался — gpui-component по умолчанию закрывает диалог, —
+ничего не останавливая и теряя галочку «Don't ask again». Теперь у обоих
+вопросов (Stop в списке и закрытие вкладки) Enter — Stop с галочкой, как
+кнопка по умолчанию в алерте macOS; тест слоя 2 жмёт `Delete` и Enter.
+
+Удаление разговора больше не уносит транскрипт из-под агента, о котором
+демон не знает, в каком он разговоре. Раньше `running` проверял только
+разговор из хука `SessionStart`. Теперь отказ и тогда, когда в сессии той
+же папки Claude Code известен только по процессу (хуков нет, адаптер
+стар, shim не встал) или ещё не назвал разговор, и — при удалении по id —
+когда в транскрипт или папку его id писали за последнюю минуту (Claude
+Code вне molf). «Stop and delete» минуту не ждёт: писал его же агент, и он
+ушёл. Слова отказа — «may be open in a running agent: stop it, or try
+again in a minute». Тесты: модульные `trash` (запись видна, папки
+разговора), демон — только что дописанный разговор и `claude` без хуков в
+папке; оба теста и тест слоя 2 падают без исправлений (проверено);
+`cargo test -p molf -p molf-server -p molf-proto -p molf-settings`,
+clippy и `cargo fmt --check` на opolelink.

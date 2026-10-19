@@ -65,6 +65,8 @@ pub(crate) fn runs_claude(info: &molf_proto::SessionInfo) -> bool {
 /// "Don't ask again", which a stop then turns this question off with —
 /// `terminal.confirm_stop` for the list's Stop, `terminal.confirm_close`
 /// for the tab's close; the settings' Terminal page turns it on again.
+/// Enter is Stop, the default button, as in a macOS alert, and takes the
+/// box with it; a button the keyboard moved to takes Enter itself.
 /// The process asked about is the one stopped: a shell replaced meanwhile
 /// is not. "Pin & hide" went with Pinned (D290, D314); the protocol's flag
 /// stays.
@@ -106,16 +108,7 @@ pub(crate) fn ask_stop(
             let quiet = quiet.clone();
             move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
                 window.close_dialog(cx);
-                let quiet = quiet.get();
-                shell::later(cx, move |shell, cx| {
-                    if quiet {
-                        shell.edit_settings(vec![Edit::set(&["terminal", key], false)], cx);
-                    }
-                    match delete {
-                        true => shell.stop_and_delete(session, incarnation, cx),
-                        false => shell.stop_incarnation(session, incarnation, cx),
-                    }
-                });
+                answered(session, incarnation, key, quiet.get(), delete, cx);
             }
         };
         let mut footer = DialogFooter::new().child(selected(
@@ -139,10 +132,17 @@ pub(crate) fn ask_stop(
             "stop",
             Button::new(id("stop")).label(stop.clone()).danger().on_click(answer(false)).into_any_element(),
         ));
-        let ticked = quiet.clone();
+        let (ticked, entered) = (quiet.clone(), quiet.clone());
         alert
             .title(SharedString::from(title.clone()))
             .description(SharedString::from(body.clone()))
+            // Without it the dialog's own Enter closes it, and nothing
+            // stops: a footer of our own leaves the default handler to
+            // nothing but closing.
+            .on_ok(move |_, _, cx| {
+                answered(session, incarnation, key, entered.get(), false, cx);
+                true
+            })
             .child(selected(
                 "dont-ask",
                 Checkbox::new(id("dont-ask"))
@@ -155,6 +155,21 @@ pub(crate) fn ask_stop(
                     .into_any_element(),
             ))
             .footer(footer)
+    });
+}
+
+/// The stop question answered with a stop, by a button or by Enter:
+/// `delete`, the conversation with it; `quiet`, the question turned off
+/// (`terminal.<key>`).
+fn answered(session: Key, incarnation: u32, key: &'static str, quiet: bool, delete: bool, cx: &mut App) {
+    shell::later(cx, move |shell, cx| {
+        if quiet {
+            shell.edit_settings(vec![Edit::set(&["terminal", key], false)], cx);
+        }
+        match delete {
+            true => shell.stop_and_delete(session, incarnation, cx),
+            false => shell.stop_incarnation(session, incarnation, cx),
+        }
     });
 }
 

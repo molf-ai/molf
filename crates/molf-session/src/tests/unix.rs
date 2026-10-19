@@ -286,9 +286,11 @@ mod paste_mouse_focus {
         let screen = plain.wait_text("two");
         assert!(screen.contains("ready>one^Mtwo"), "{screen}");
         assert!(!screen.contains("200~"), "{screen}");
+        assert!(!plain.session.frame().bracketed_paste);
         plain.session.kill();
 
         let mut bracketed = echo_back("\\033[?2004h");
+        assert!(bracketed.session.frame().bracketed_paste, "the frame says what the window asks by (D450)");
         bracketed.session.paste(b"one two").unwrap();
         let screen = bracketed.wait_text("201~");
         assert!(screen.contains("ready>^[[200~one two^[[201~"), "{screen}");

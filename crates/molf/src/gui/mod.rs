@@ -2,6 +2,7 @@
 //! no pty, no engine.
 
 mod accounts;
+mod ask;
 pub(crate) mod assets;
 mod changes;
 mod chat;

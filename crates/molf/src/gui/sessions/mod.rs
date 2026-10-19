@@ -11,12 +11,11 @@
 //! only while it does: a word, and a click for what to do about it —
 //! infrastructure stays out of sight while all is well.
 
-use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc};
+use std::{collections::HashSet, path::PathBuf};
 
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    checkbox::Checkbox,
     dialog::DialogFooter,
     input::{InputEvent, InputState},
     menu::PopupMenu,
@@ -30,6 +29,7 @@ use molf_keymap::actions::sessions::*;
 use molf_settings::Edit;
 
 use super::{
+    ask::{DontAsk, selected},
     host::status::{Action, Status},
     shell::{self, Dragged, Shell, projects::ListFolder},
     table::{HostId, Key},
@@ -95,23 +95,18 @@ pub(crate) fn ask_stop(
             t!("close-confirm-stop"),
         ),
     };
-    // The box is the dialog's own: the dialog is built anew each frame, and
-    // reads it each time.
-    let quiet = Rc::new(Cell::new(false));
+    let quiet = DontAsk::default();
     window.open_alert_dialog(cx, move |alert, _, _| {
-        let selected = |part: &str, element: AnyElement| {
-            let selector = format!("{tag}-{part}");
-            div().debug_selector(move || selector.clone()).child(element)
-        };
         let id = |part: &str| SharedString::from(format!("{tag}-{part}"));
         let answer = |delete: bool| {
             let quiet = quiet.clone();
             move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
                 window.close_dialog(cx);
-                answered(session, incarnation, key, quiet.get(), delete, cx);
+                answered(session, incarnation, key, quiet.ticked(), delete, cx);
             }
         };
         let mut footer = DialogFooter::new().child(selected(
+            tag,
             "cancel",
             Button::new(id("cancel"))
                 .label(t!("dialog-cancel"))
@@ -120,6 +115,7 @@ pub(crate) fn ask_stop(
         ));
         if deletable {
             footer = footer.child(selected(
+                tag,
                 "delete",
                 Button::new(id("delete"))
                     .label(t!("stop-confirm-delete"))
@@ -129,10 +125,11 @@ pub(crate) fn ask_stop(
             ));
         }
         footer = footer.child(selected(
+            tag,
             "stop",
             Button::new(id("stop")).label(stop.clone()).danger().on_click(answer(false)).into_any_element(),
         ));
-        let (ticked, entered) = (quiet.clone(), quiet.clone());
+        let entered = quiet.clone();
         alert
             .title(SharedString::from(title.clone()))
             .description(SharedString::from(body.clone()))
@@ -140,20 +137,10 @@ pub(crate) fn ask_stop(
             // stops: a footer of our own leaves the default handler to
             // nothing but closing.
             .on_ok(move |_, _, cx| {
-                answered(session, incarnation, key, entered.get(), false, cx);
+                answered(session, incarnation, key, entered.ticked(), false, cx);
                 true
             })
-            .child(selected(
-                "dont-ask",
-                Checkbox::new(id("dont-ask"))
-                    .label(t!("stop-confirm-dont-ask"))
-                    .checked(quiet.get())
-                    .on_click(move |checked, window, _| {
-                        ticked.set(*checked);
-                        window.refresh();
-                    })
-                    .into_any_element(),
-            ))
+            .child(quiet.render(tag))
             .footer(footer)
     });
 }

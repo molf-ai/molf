@@ -19,7 +19,7 @@ use std::{
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Selectable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    dialog::DialogButtonProps,
+    dialog::DialogFooter,
     h_flex,
     input::{Input, InputEvent as FieldEvent, InputState},
     menu::ContextMenuExt as _,
@@ -46,6 +46,7 @@ use super::{
     keys,
 };
 use molf_keymap::actions::{terminal::*, voice as voice_actions};
+use molf_settings::Edit;
 
 mod find;
 mod ime;
@@ -55,6 +56,7 @@ use find::{Matches, Search};
 
 use crate::{
     gui::{
+        ask::{DontAsk, selected},
         chat::{
             compose::{Compose, ComposeEvent},
             view::{ChatEvent, ChatView},
@@ -80,6 +82,9 @@ pub(in crate::gui) enum MenuItem {
     Paste,
     Publish,
 }
+
+/// The end of a bracketed paste (mode 2004).
+const PASTE_END: &str = "\x1b[201~";
 
 /// The right click's menu, built when it opens: empty — not shown — while
 /// the program has the mouse, so the click stays the program's.
@@ -181,6 +186,8 @@ pub struct TerminalView {
     held: Vec<WireButton>,
     #[cfg(test)]
     mouse_reports: SharedCell<usize>,
+    #[cfg(test)]
+    pastes: RefCell<Vec<String>>,
     search: Option<Search>,
     matches: Option<Matches>,
     /// The rows as text runs of the accessibility tree (TS5): built per
@@ -274,6 +281,8 @@ impl TerminalView {
             held: Vec::new(),
             #[cfg(test)]
             mouse_reports: SharedCell::new(0),
+            #[cfg(test)]
+            pastes: RefCell::new(Vec::new()),
             search: None,
             matches: None,
             spoken: Rc::new([]),
@@ -708,44 +717,101 @@ impl TerminalView {
     }
 
     /// A paste with line breaks runs commands the moment it lands; with
-    /// `terminal.confirm_multiline_paste` it asks first (T5). The address is
-    /// taken now: switching tabs while the question is open does not
-    /// redirect it, and a shell that was replaced meanwhile refuses it.
-    /// Dictated text comes in this way too (V4).
+    /// `terminal.confirm_multiline_paste` it asks first (T5): Cancel or
+    /// Paste, Enter is Paste, and "Don't ask again" with Paste turns the
+    /// question off — the settings' Terminal page turns it on again (D450).
+    /// Not while the program has bracketed paste on: there it runs nothing
+    /// (D450). The address is taken now: switching tabs while the question
+    /// is open does not redirect it, and a shell that was replaced meanwhile
+    /// refuses it. Dictated text comes in this way too (V4).
     pub(in crate::gui) fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if text.is_empty() || !self.running() {
             return;
         }
         let lines = text.trim_end_matches(['\n', '\r']).lines().count();
-        if self.look.confirm_multiline_paste && lines > 1 {
+        // A program with bracketed paste on — zsh, bash 5.1+ and fish at
+        // their prompt, Claude Code's field — gets the paste framed, and a
+        // line break inside runs nothing: a question there protects nothing
+        // and only trains the click that turns it off everywhere. A shell
+        // turns the mode off before the command it runs, so `cat`, a REPL
+        // or plain `sh` are still asked about (Ghostty's
+        // `clipboard-paste-bracketed-safe`). The mode is the picture's, a
+        // frame and the way from the host behind, as the mouse's is (D107).
+        // Text holding the end of the frame is asked about anyway, as in
+        // Ghostty: the engine blanks it, but nothing honest carries one.
+        let framed = self.replica.screen.bracketed_paste && !text.contains(PASTE_END);
+        if self.look.confirm_multiline_paste && lines > 1 && !framed {
             let (client, session, incarnation) = (self.client.clone(), self.session, self.info.incarnation);
             let view = cx.entity().downgrade();
+            let quiet = DontAsk::default();
+            // One answer for the button and for Enter, so that Enter takes
+            // the box with it, as it does in the stop questions (D444).
+            let paste: Rc<dyn Fn(&mut App)> = Rc::new({
+                let quiet = quiet.clone();
+                move |cx| {
+                    if quiet.ticked() {
+                        shell::later(cx, |shell, cx| {
+                            shell.edit_settings(vec![Edit::set(&["terminal", "confirm_multiline_paste"], false)], cx)
+                        });
+                    }
+                    if let Some(client) = client.get() {
+                        client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
+                    }
+                    if let Some(view) = view.upgrade() {
+                        #[cfg(test)]
+                        view.update(cx, |view, _| view.pastes.borrow_mut().push(text.clone()));
+                        view.update(cx, |_, cx| cx.emit(TerminalEvent::Typed));
+                    }
+                }
+            });
             window.open_alert_dialog(cx, move |alert, _, _| {
-                let (text, view, client) = (text.clone(), view.clone(), client.clone());
+                let (clicked, entered) = (paste.clone(), paste.clone());
+                let footer = DialogFooter::new()
+                    .child(selected(
+                        "paste",
+                        "cancel",
+                        Button::new("paste-cancel")
+                            .label(t!("dialog-cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx))
+                            .into_any_element(),
+                    ))
+                    .child(selected(
+                        "paste",
+                        "ok",
+                        Button::new("paste-ok")
+                            .label(t!("paste-confirm-ok"))
+                            .primary()
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                clicked(cx);
+                            })
+                            .into_any_element(),
+                    ));
                 alert
-                    .confirm()
                     .title(SharedString::from(t!("paste-confirm-title")))
                     .description(SharedString::from(t!("paste-confirm-body", lines = lines)))
-                    .button_props(
-                        DialogButtonProps::default()
-                            .show_cancel(true)
-                            .ok_text(t!("paste-confirm-ok"))
-                            .cancel_text(t!("dialog-cancel")),
-                    )
+                    // A footer of our own leaves the dialog's Enter nothing
+                    // but closing: without this it pastes nothing.
                     .on_ok(move |_, _, cx| {
-                        if let Some(client) = client.get() {
-                            client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
-                        }
-                        if let Some(view) = view.upgrade() {
-                            view.update(cx, |_, cx| cx.emit(TerminalEvent::Typed));
-                        }
+                        entered(cx);
                         true
                     })
+                    .child(quiet.render("paste"))
+                    .footer(footer)
             });
             return;
         }
+        #[cfg(test)]
+        self.pastes.borrow_mut().push(text.clone());
         self.send(InputEvent::Paste { data: text.into_bytes() }, cx);
         cx.emit(TerminalEvent::Typed);
+    }
+
+    /// What went to the program as pastes, in order: the stand-in daemon of
+    /// the tests has no line for input to go down.
+    #[cfg(test)]
+    pub fn pastes(&self) -> Vec<String> {
+        self.pastes.borrow().clone()
     }
 
     /// `voice::Dictate` (V1). A stop is a stop from whichever terminal it is

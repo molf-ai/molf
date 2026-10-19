@@ -108,9 +108,13 @@ pub enum Mode {
 pub struct TerminalLook {
     pub font_family: String,
     pub font_size: PositiveF32,
+    /// A paste of several lines asks first: in a shell each line runs as a
+    /// command (T5). Not while the program has bracketed paste on, where
+    /// none does. "Don't ask again" in the question turns it off (D450).
     pub confirm_multiline_paste: bool,
     /// Closing the tab of a terminal a program still runs in asks first
-    /// (D115); off, the tab closes and the program ends.
+    /// (D115); off, the tab closes and the program ends. "Don't ask again"
+    /// in the question turns it off (D444).
     pub confirm_close: bool,
     /// Stop in the session list asks first when an agent runs in the
     /// session (S2); off, it stops at once. "Don't ask again" in the

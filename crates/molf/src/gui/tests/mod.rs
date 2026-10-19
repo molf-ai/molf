@@ -16,6 +16,7 @@ mod layout;
 mod link;
 mod list;
 mod pairing;
+mod paste;
 mod plus;
 mod ports;
 mod preview;
@@ -275,6 +276,12 @@ fn press(cx: &mut TestAppContext, window: AnyWindowHandle, button: &'static str)
     let at = center(&mut vcx, button);
     vcx.simulate_click(at, Modifiers::default());
     cx.run_until_parked();
+}
+
+/// `settings.json` as the window last wrote it; empty before it has.
+fn settings_text(cx: &mut TestAppContext) -> String {
+    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    std::fs::read_to_string(path).unwrap_or_default()
 }
 
 /// A folder of system sounds for the test, Glass and Ping in it, heard

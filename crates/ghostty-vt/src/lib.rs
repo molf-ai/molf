@@ -802,6 +802,10 @@ pub struct Frame {
     /// Read with the cells, so a window never holds a picture and a mode
     /// from different moments.
     pub mouse: bool,
+    /// The program has bracketed paste on (mode 2004): a paste reaches it
+    /// framed, and a line break inside runs nothing. The window asks before
+    /// a paste of several lines only when it is off (T5, D450).
+    pub bracketed_paste: bool,
 }
 
 pub struct Renderer {
@@ -815,6 +819,7 @@ pub struct Renderer {
     links: Vec<grid::LinkRun>,
     cols: u16,
     mouse: bool,
+    bracketed_paste: bool,
     colours: grid::Colours,
 }
 
@@ -829,7 +834,16 @@ impl Renderer {
         let mut cells: RowCells = std::ptr::null_mut();
         let rc = unsafe { ghostty_render_state_row_cells_new(std::ptr::null(), &mut cells) };
         assert_eq!(rc, SUCCESS, "row_cells_new");
-        Self { state, iterator, cells, links: Vec::new(), cols: 0, mouse: false, colours: grid::Colours::default() }
+        Self {
+            state,
+            iterator,
+            cells,
+            links: Vec::new(),
+            cols: 0,
+            mouse: false,
+            bracketed_paste: false,
+            colours: grid::Colours::default(),
+        }
     }
 
     /// Consumes the terminal's dirty state. Everything after this call reads
@@ -842,14 +856,21 @@ impl Renderer {
         self.cols = term.size().0;
         // The render state carries no modes; the terminal is still borrowed.
         self.mouse = term.mouse_reporting();
+        self.bracketed_paste = term.bracketed_paste();
         // Nor what of its palette is still the theme's.
         self.colours = grid::Colours::of(term.raw);
     }
 
     pub fn frame(&mut self) -> Frame {
         let colours = &self.colours;
-        let mut frame =
-            Frame { cols: self.cols, mouse: self.mouse, fg: colours.fg, bg: colours.bg, ..Frame::default() };
+        let mut frame = Frame {
+            cols: self.cols,
+            mouse: self.mouse,
+            bracketed_paste: self.bracketed_paste,
+            fg: colours.fg,
+            bg: colours.bg,
+            ..Frame::default()
+        };
         unsafe {
             let mut visible = false;
             let mut has_pos = false;

@@ -111,6 +111,9 @@ impl ScreenReplica {
         if let Some(mouse) = delta.mouse {
             self.screen.mouse = mouse;
         }
+        if let Some(bracketed) = delta.bracketed_paste {
+            self.screen.bracketed_paste = bracketed;
+        }
         self.generation = delta.generation;
         for Around(row, line) in &delta.around {
             self.around.insert(*row, line.clone());

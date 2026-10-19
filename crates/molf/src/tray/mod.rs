@@ -523,8 +523,13 @@ mod tests {
                 problem: None,
             },
         };
-        let accounts =
-            Accounts { list: vec![account("/a"), account("/b")], active: WirePath::new("/b"), moves: Vec::new(), automatic: None, auto_switch_blocked: None };
+        let accounts = Accounts {
+            list: vec![account("/a"), account("/b")],
+            active: WirePath::new("/b"),
+            moves: Vec::new(),
+            automatic: None,
+            auto_switch_blocked: None,
+        };
         watched.take(
             Message::Update(Update::StateChanged(StateChange { accounts: Some(accounts), ..StateChange::default() })),
             at(1),

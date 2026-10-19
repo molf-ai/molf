@@ -22,8 +22,10 @@ impl Hub {
         // have gone idle (D385). On a thread: a recording under way holds
         // the worker, and the reread does not wait for it.
         if crate::server::whisper_outdated(&self.config.read().unwrap().voice, &config.voice) {
-            let whisper = self.whisper.clone();
-            let _ = std::thread::Builder::new().name("whisper-unload".into()).spawn(move || whisper.unload());
+            let (whisper, dirs, voice) = (self.whisper.clone(), self.dirs.clone(), config.voice.clone());
+            let _ = std::thread::Builder::new()
+                .name("whisper-unload".into())
+                .spawn(move || crate::server::whisper_settle(&whisper, &dirs, &voice));
         }
         // Written and told under the registry lock, which `subscribe` reads
         // the configuration under: a subscriber gets the new values either

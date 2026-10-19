@@ -197,16 +197,19 @@ pub struct Whisper {
     pub command: Option<CommandLine>,
     /// A faster-whisper model name, a Hugging Face repository, or a folder.
     pub model: String,
-    /// The language spoken, as whisper names it (`"ru"`); `None` detects
-    /// it in each recording.
+    /// The language spoken, as whisper names it (`"ru"`; the daemon reads
+    /// a tag such as `"ru-RU"` as its first part); `None` detects it in
+    /// each recording.
     pub language: Option<String>,
     pub device: WhisperDevice,
     pub compute_type: WhisperCompute,
-    /// What whisper reads before each recording: spellings to prefer and
-    /// punctuation to copy.
+    /// What whisper reads before a recording: spellings to prefer and
+    /// punctuation to copy. Its terms, split at commas, are hotwords as
+    /// well: whisper reads a prompt before the first 30 seconds only.
     pub prompt: String,
-    /// Minutes without a recording before the model leaves memory; `None`
-    /// keeps it while the daemon runs.
+    /// Minutes without a recording before the model leaves memory; `0`
+    /// after each recording; `None` keeps it while the daemon runs. More
+    /// than a clock can count is `None` too.
     pub unload_after_minutes: Option<u64>,
 }
 

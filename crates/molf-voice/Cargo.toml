@@ -16,6 +16,9 @@ base64 = { version = "0.23", optional = true }
 # the webpki roots — the same on every platform, no system TLS to find.
 ureq = { version = "3", optional = true }
 tracing.workspace = true
+# The local recogniser's process group and the descriptors it must not
+# inherit (D153), as the daemon's other children have them.
+molf-platform = { workspace = true, optional = true }
 # The microphone (V3, D135): PipeWire on Linux, CoreAudio on macOS.
 cpal = { workspace = true, optional = true }
 # From the device's rate to 16 kHz, once, at the stop (record.rs says why).
@@ -35,10 +38,13 @@ microphone = ["dep:cpal", "dep:rubato", "dep:parking_lot"]
 # invocation, so the flake builds the window apart from the daemon (D259).
 # The local recogniser (`whisper`, D385) is the daemon's too: a Python
 # process it keeps, spoken to in JSON.
-service = ["dep:serde_json", "dep:base64", "dep:ureq"]
+service = ["dep:serde_json", "dep:base64", "dep:ureq", "dep:molf-platform"]
 
 [dev-dependencies]
 tempfile = "3"
+# Itself with the service: `cargo test -p molf-voice` alone would otherwise
+# build none of `gemini` and `whisper`, and pass without their tests.
+molf-voice = { path = ".", features = ["service"] }
 
 [[example]]
 name = "transcribe"

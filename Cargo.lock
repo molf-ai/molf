@@ -4882,6 +4882,8 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "cpal",
+ "molf-platform",
+ "molf-voice",
  "parking_lot",
  "rubato",
  "serde_json",

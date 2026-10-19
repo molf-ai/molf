@@ -75,9 +75,16 @@
       // tiny, base, small, medium, large-v3, large-v3-turbo, or a Hugging
       // Face repository or a folder of a CTranslate2 model. Downloaded on
       // first use into ~/.cache/huggingface; large-v3-turbo is 1.6 GB.
+      // large-v3 (3 GB) hears languages other than English better —
+      // Russian with English words in it most of all — and on a GPU is
+      // still well under a second a phrase; on a processor it is several
+      // times slower than turbo.
       "model": "large-v3-turbo",
-      // The language you speak, e.g. "ru"; null detects it in each
-      // recording. English words in Russian speech stay English either way.
+      // The language you speak, as whisper names it: "ru", "en"; a tag
+      // such as "ru-RU" is read as "ru". null detects it in each
+      // recording, which a short one can get wrong (Russian heard as
+      // Ukrainian): if you speak one language, name it. English words in
+      // Russian speech stay English either way.
       "language": null,
       // "auto" is the NVIDIA GPU when there is one, else the processor;
       // "cuda" or "cpu" to choose.
@@ -85,13 +92,15 @@
       // "auto" is float16 on the GPU and int8 on the processor; "int8_float16"
       // takes less GPU memory, "float32" is for processors without int8.
       "compute_type": "auto",
-      // What whisper reads before each recording: the spelling of words it
-      // should prefer and the punctuation to copy. The vocabulary above
-      // reaches it too.
+      // What whisper reads before a recording: the spelling of words it
+      // should prefer and the punctuation to copy. Whisper reads it before
+      // the first 30 seconds only, so its terms, split at the commas, go
+      // with every 30 seconds as hints too, with the vocabulary above.
       "prompt": "Claude, Claude Code, Codex, worktree, commit, push, merge, deploy, pull request, flof.",
       // The model stays loaded between recordings, so a short one takes a
-      // second, and leaves memory after this many minutes without one.
-      // null keeps it while the daemon runs.
+      // second, and leaves memory after this many minutes without one; 0
+      // ends it after each recording. A recording under way keeps it
+      // whatever this says. null keeps it while the daemon runs.
       "unload_after_minutes": 15
     }
   },

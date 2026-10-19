@@ -120,7 +120,9 @@ fn whisper_hears_on_this_host_and_the_text_comes_back_to_the_caller() {
     assert!(daemon.dirs.state.join("whisper/transcribe.py").is_file(), "the helper beside the state");
     let pid = daemon.hub.whisper_pid().expect("loaded");
     let heard = text(peer.call(Call::Transcribe { audio: "ECHO:Привет".as_bytes().to_vec() }));
-    assert_eq!(heard, "Привет | ru | Claude, worktree. | flof, opolelink");
+    // The prompt's terms are hotwords too: whisper reads the prompt before
+    // the first 30 seconds only, and hotwords before every window.
+    assert_eq!(heard, "Привет | ru | Claude, worktree. | Claude, worktree, flof, opolelink.");
     // Another client, the same worker.
     let other = connect(&daemon);
     assert_eq!(text(other.call(Call::Transcribe { audio: "SAY:ещё".as_bytes().to_vec() })), "ещё");

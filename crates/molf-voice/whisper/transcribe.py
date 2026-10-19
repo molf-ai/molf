@@ -21,6 +21,8 @@ The protocol is lines of JSON, UTF-8, one object per line.
             "hotwords": "..."|null}
            followed by N bytes of audio: a file in any container PyAV reads
            (the window sends WAV, 16 kHz mono s16).
+    out    {"id": 7, "audio_seconds": 4.2} once the file is read and before
+           it is decoded: how long it is, which the daemon waits by;
     out    {"id": 7, "text": "...", "language": "ru", "probability": 0.98,
             "audio_seconds": 4.2, "seconds": 0.7}
            or {"id": 7, "error": "..."}: this recording failed, the next
@@ -149,13 +151,31 @@ def candidates(device, compute_type):
     return [(d, compute_type if compute_type != "auto" else ("float16" if d == "cuda" else "int8")) for d in devices]
 
 
+def cpu_threads():
+    """CTranslate2 takes four threads of the processor unless told; a host
+    that computes on its processor has more, and speech is faster on its
+    physical cores than on four. Hyper-threads add little to matrix work,
+    so half of what the system counts, never under four. OMP_NUM_THREADS,
+    when the person set it, is theirs: 0 leaves the choice to it."""
+    if os.environ.get("OMP_NUM_THREADS"):
+        return 0
+    try:
+        count = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        count = os.cpu_count() or 4
+    return max(4, count // 2)
+
+
 def load(WhisperModel, name, device, compute_type):
     """The model on the first place that loads it and runs it once."""
     failures = []
     for where, compute in candidates(device, compute_type):
         started = time.monotonic()
         try:
-            model = WhisperModel(name, device=where, compute_type=compute)
+            if where == "cpu":
+                model = WhisperModel(name, device=where, compute_type=compute, cpu_threads=cpu_threads())
+            else:
+                model = WhisperModel(name, device=where, compute_type=compute)
             segments, _ = model.transcribe(silence(), language="en", beam_size=1, vad_filter=False)
             for _ in segments:
                 pass
@@ -186,8 +206,8 @@ def said(failures):
 # more become one; short repeats are left, people do say "ну, ну".
 LOOP = re.compile(r"\b(\w[\w'’ -]{8,}?\w)([,;:]?\s+\1\b){2,}", re.IGNORECASE)
 
-# What whisper says for noise it was trained to caption: whole answers only,
-# never a part of one.
+# What whisper says for noise it was trained to caption, most of all at the
+# end of a recording: whole segments only, never a part of one.
 GHOSTS = {
     "продолжение следует",
     "субтитры сделал dimatorzok",
@@ -196,6 +216,16 @@ GHOSTS = {
     "thank you for watching",
     "thanks for watching",
 }
+
+# The same in English after speech in another language: a Russian voice
+# note that ends in "Thank you" did not say it (heard on opolelink at the
+# end of a minute of Russian). In English it may have been said, and stays.
+FOREIGN_GHOSTS = {"thank you", "thank you very much", "thank you so much"}
+
+
+def ghost(part, language):
+    said = part.lower().strip(" .!…")
+    return said in GHOSTS or (language != "en" and said in FOREIGN_GHOSTS)
 
 
 def clean(text):
@@ -210,30 +240,43 @@ def clean(text):
 
 
 def transcribe(model, audio, job):
+    """The segments, still to be decoded, and what is known before: the
+    length, the language. faster-whisper reads the file, runs the VAD and
+    finds the language here; the decoding happens as the segments are read.
+    """
     options = {
         "language": job.get("language") or None,
         "initial_prompt": job.get("prompt") or None,
         "vad_filter": True,
         "beam_size": 5,
-    }
-    newer = {
+        # Every faster-whisper has it, and without it one bad window
+        # snowballs into repetition: never dropped.
         "condition_on_previous_text": False,
-        "word_timestamps": True,
-        "hallucination_silence_threshold": 2.0,
     }
+    # faster-whisper 1.0 and later. hallucination_silence_threshold needs
+    # the word timestamps, and they cost time without it.
+    newer = {"word_timestamps": True, "hallucination_silence_threshold": 2.0}
     if job.get("hotwords"):
         newer["hotwords"] = job["hotwords"]
     try:
-        segments, info = model.transcribe(audio, **options, **newer)
+        return model.transcribe(audio, **options, **newer)
     except TypeError as error:
         # An older faster-whisper knows fewer of them; the prompt still
         # reaches the model.
         sys.stderr.write(f"whisper: this faster-whisper takes fewer options ({error})\n")
         audio.seek(0)
-        segments, info = model.transcribe(audio, **options)
-    # The segments are lazy: the decoding happens here.
-    text = " ".join(part for part in (segment.text.strip() for segment in segments) if part)
-    return clean(text), info
+        return model.transcribe(audio, **options)
+
+
+def heard(segments, language):
+    """The text of the segments, without the ones that are captions of
+    silence: the decoding happens here."""
+    parts = (segment.text.strip() for segment in segments)
+    return clean(" ".join(part for part in parts if part and not ghost(part, language)))
+
+
+def seconds_of(info):
+    return round(float(getattr(info, "duration", 0.0) or 0.0), 3)
 
 
 def read_exactly(stream, count):
@@ -264,7 +307,9 @@ def serve(model):
             return 0
         started = time.monotonic()
         try:
-            text, info = transcribe(model, io.BytesIO(audio), job)
+            segments, info = transcribe(model, io.BytesIO(audio), job)
+            say({"id": job.get("id"), "audio_seconds": seconds_of(info)})
+            text = heard(segments, getattr(info, "language", None))
         except Exception as error:  # noqa: BLE001 - one recording, not the worker
             say({"id": job.get("id"), "error": f"{type(error).__name__}: {error}"})
             continue
@@ -274,7 +319,7 @@ def serve(model):
                 "text": text,
                 "language": getattr(info, "language", None),
                 "probability": round(float(getattr(info, "language_probability", 0.0) or 0.0), 3),
-                "audio_seconds": round(float(getattr(info, "duration", 0.0) or 0.0), 3),
+                "audio_seconds": seconds_of(info),
                 "seconds": round(time.monotonic() - started, 3),
             }
         )

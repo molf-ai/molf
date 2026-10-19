@@ -6,9 +6,10 @@
 
 use std::{sync::Arc, time::Duration};
 
+use molf_platform::Dirs;
 use molf_proto::{CallError, CallResult, VoiceFailure};
 use molf_settings::daemon::{Voice, VoiceProvider};
-use molf_voice::whisper::{Hints, Setup};
+use molf_voice::whisper::{Hints, Setup, Warm};
 
 use super::Connection;
 use crate::{contain::contain, hub::Hub};
@@ -34,14 +35,14 @@ fn transcription(voice: &Voice) -> Result<molf_voice::gemini::Request, molf_voic
 /// The worker `voice.whisper` describes, with the helper written next to
 /// the daemon's state — this build's, so a helper an older daemon left is
 /// replaced — and how long it may idle.
-pub(crate) fn whisper_setup(hub: &Hub, voice: &Voice) -> Result<(Setup, Option<Duration>), molf_voice::Error> {
-    let helper = molf_voice::whisper::install(&hub.dirs.state.join("whisper"))
+pub(crate) fn whisper_setup(dirs: &Dirs, voice: &Voice) -> Result<(Setup, Option<Duration>), molf_voice::Error> {
+    let helper = molf_voice::whisper::install(&dirs.state.join("whisper"))
         .map_err(|error| molf_voice::Error::Recogniser(format!("the helper could not be written: {error}")))?;
     let whisper = &voice.whisper;
     let python = whisper
         .command
         .as_ref()
-        .map(|command| command.words().iter().map(|word| home(word, hub.dirs.home.as_deref())).collect())
+        .map(|command| command.words().iter().map(|word| home(word, dirs.home.as_deref())).collect())
         .unwrap_or_default();
     let setup = Setup {
         python,
@@ -50,7 +51,14 @@ pub(crate) fn whisper_setup(hub: &Hub, voice: &Voice) -> Result<(Setup, Option<D
         device: whisper.device.as_str().to_string(),
         compute_type: whisper.compute_type.as_str().to_string(),
     };
-    Ok((setup, whisper.unload_after_minutes.map(|minutes| Duration::from_secs(minutes * 60))))
+    Ok((setup, idle(whisper.unload_after_minutes)))
+}
+
+/// `unload_after_minutes` as a time. More minutes than a `Duration` holds
+/// is never, as `null` is: someone who wants the model kept may well type
+/// a very large number, and it must not wrap to a small one.
+fn idle(minutes: Option<u64>) -> Option<Duration> {
+    minutes?.checked_mul(60).map(Duration::from_secs)
 }
 
 /// `~/` at the start of a word is the home: a command in daemon.json is
@@ -64,14 +72,47 @@ fn home(word: &str, home: Option<&std::path::Path>) -> String {
 }
 
 /// What one recording is heard with: the language, the prompt and the
-/// person's vocabulary. Blank is none.
+/// words to expect. Blank is none.
+///
+/// The prompt's terms are hotwords as well as the prompt. whisper reads the
+/// prompt before the first 30 seconds only — with no conditioning on the
+/// previous window, faster-whisper drops it after — while hotwords come
+/// before every window: without them a voice note longer than half a
+/// minute heard "worktree" as "Work3" from then on (measured on opolelink,
+/// 2026-10-19).
 fn hints(voice: &Voice) -> Hints {
-    let blank = |text: &str| text.trim().is_empty();
-    Hints {
-        language: voice.whisper.language.clone().filter(|language| !blank(language)),
-        prompt: Some(voice.whisper.prompt.clone()).filter(|prompt| !blank(prompt)),
-        hotwords: voice.vocabulary.iter().filter(|word| !blank(word)).cloned().collect(),
+    let prompt = voice.whisper.prompt.trim();
+    let mut hotwords: Vec<String> = Vec::new();
+    let terms = prompt.split([',', ';', '\n']).map(|term| term.trim().trim_end_matches(['.', '!', '?', '…']).trim());
+    for word in terms.chain(voice.vocabulary.iter().map(|word| word.trim())) {
+        if !word.is_empty() && !hotwords.iter().any(|known| known.to_lowercase() == word.to_lowercase()) {
+            hotwords.push(word.to_string());
+        }
     }
+    Hints {
+        language: voice.whisper.language.as_deref().and_then(language),
+        prompt: Some(prompt.to_string()).filter(|prompt| !prompt.is_empty()),
+        hotwords,
+    }
+}
+
+/// The language as whisper names it: `ru` of `ru-RU` — Gemini's
+/// `languages` take tags, and a person who wrote one there writes it here
+/// too, where faster-whisper refuses every recording for it. Blank and
+/// `auto` detect.
+fn language(written: &str) -> Option<String> {
+    let primary = written.trim().split(['-', '_']).next().unwrap_or_default().to_lowercase();
+    (!primary.is_empty() && primary != "auto").then_some(primary)
+}
+
+/// After a change of daemon.json that [`whisper_outdated`] saw: the worker
+/// stays only if it is the one `now` describes. Compared against the worker
+/// there is when the lock is had, not the one there was at the change: a
+/// recording with the new settings may have started its own meanwhile.
+pub(crate) fn whisper_settle(warm: &Warm, dirs: &Dirs, now: &Voice) {
+    let listens = now.enabled && now.provider == VoiceProvider::Whisper;
+    let wanted = if listens { whisper_setup(dirs, now).ok().map(|(setup, _)| setup) } else { None };
+    warm.keep_only(wanted.as_ref());
 }
 
 /// Whether the worker of `was` has no place in `now`: whisper is no longer
@@ -114,7 +155,7 @@ pub(crate) fn hear(hub: &Hub, voice: &Voice, audio: &[u8]) -> Result<String, mol
     let started = std::time::Instant::now();
     let heard = match voice.provider {
         VoiceProvider::Gemini => transcription(voice).and_then(|request| request.transcribe(audio)),
-        VoiceProvider::Whisper => whisper_setup(hub, voice).and_then(|(setup, idle)| {
+        VoiceProvider::Whisper => whisper_setup(&hub.dirs, voice).and_then(|(setup, idle)| {
             let heard = hub.whisper().transcribe(&setup, idle, &hints(voice), audio)?;
             tracing::debug!(language = ?heard.language, audio_seconds = heard.audio_seconds, "whisper heard");
             Ok(heard.text)
@@ -196,7 +237,7 @@ impl Connection {
 }
 
 fn prepare(hub: &Arc<Hub>, voice: &Voice) -> Result<CallResult, molf_voice::Error> {
-    let (setup, idle) = whisper_setup(hub, voice)?;
+    let (setup, idle) = whisper_setup(&hub.dirs, voice)?;
     let ready = hub.whisper().prepare(&setup, idle)?;
     Ok(CallResult::TranscribeReady {
         model: ready.model,
@@ -243,6 +284,45 @@ mod tests {
             hints(&voice),
             Hints { language: None, prompt: None, hotwords: vec!["flof".into(), "opolelink".into()] }
         );
+    }
+
+    #[test]
+    fn the_prompts_terms_are_hotwords_too_for_every_window() {
+        let mut voice = voice();
+        let defaults = hints(&voice);
+        assert!(defaults.hotwords.contains(&"worktree".to_string()), "{:?}", defaults.hotwords);
+        assert!(defaults.hotwords.contains(&"flof".to_string()), "the last term, without its full stop");
+        voice.whisper.prompt = "Claude Code, worktree; deploy.\nflof!".into();
+        voice.vocabulary = vec!["opolelink".into(), "Worktree".into(), "claude code".into()];
+        assert_eq!(
+            hints(&voice).hotwords,
+            ["Claude Code", "worktree", "deploy", "flof", "opolelink"],
+            "in order, each once whatever its case"
+        );
+        assert_eq!(hints(&voice).prompt.as_deref(), Some("Claude Code, worktree; deploy.\nflof!"), "as written");
+    }
+
+    #[test]
+    fn a_language_tag_is_whispers_name_for_it() {
+        for (written, named) in
+            [("ru", Some("ru")), ("ru-RU", Some("ru")), (" EN_us ", Some("en")), ("yue", Some("yue"))]
+        {
+            assert_eq!(language(written).as_deref(), named, "{written}");
+        }
+        for detect in ["", " ", "auto", "Auto", "-RU"] {
+            assert_eq!(language(detect), None, "{detect:?}");
+        }
+    }
+
+    #[test]
+    fn minutes_too_many_to_count_are_never() {
+        assert_eq!(idle(None), None);
+        assert_eq!(idle(Some(0)), Some(Duration::ZERO));
+        assert_eq!(idle(Some(15)), Some(Duration::from_secs(900)));
+        assert_eq!(idle(Some(u64::MAX / 60 + 1)), None, "would wrap to a small number");
+        assert_eq!(idle(Some(9_999_999_999_999_999_999)), None);
+        // Large but countable: the worker's arithmetic takes it (whisper.rs).
+        assert_eq!(idle(Some(200_000_000_000_000_000)), Some(Duration::from_secs(12_000_000_000_000_000_000)));
     }
 
     #[test]

@@ -161,8 +161,9 @@ impl Connection {
                 CallResult::Ok
             }
             Call::SetAccount { dir, provider } => ok(hub.set_account(provider, dir.as_path())),
-            Call::AddAccount { provider, name, cols, rows } => {
-                match hub.add_account(provider, &name, cols, rows, self.theme.map(|theme| (self.client, theme))) {
+            Call::AddAccount { provider, name, title, cols, rows } => {
+                let theme = self.theme.map(|theme| (self.client, theme));
+                match hub.add_account(provider, &name, title, (cols, rows), theme) {
                     Ok(session) => CallResult::Spawned { session },
                     Err(error) => CallResult::Error(error),
                 }

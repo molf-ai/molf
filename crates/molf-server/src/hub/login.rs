@@ -1,13 +1,25 @@
-//! A new account (D372): `AddAccount` makes its folder, opens a terminal in
-//! home and types the CLI's login there. The rest is the person's — Claude
-//! Code's `/login`, Codex's browser or device code — and the poller lists
-//! the account once its login lands in the folder.
+//! A new account (D372, D375): `AddAccount` makes its folder, opens a
+//! terminal in home on that account and types the CLI's login there. The
+//! rest is the person's — Claude Code's `/login`, Codex's browser or device
+//! code — and the poller lists the account once its login lands in the
+//! folder.
 //!
-//! Typed at a shell rather than run as the terminal's own program: when the
-//! login is done the terminal is a shell on the new account's line, where
-//! `claude` or `codex` can be started at once, and a login that fails leaves
-//! its words on the screen instead of a terminal that ended. The daemon types
-//! it and not the window: only the host knows its shell's flavour
+//! The terminal itself is on the new account: the account's variable
+//! (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) is in its environment from the
+//! start, so the shell has it exported whatever its flavour, and every
+//! `claude` or `codex` started in that tab is on the new account — a login
+//! tried again, `codex login --device-auth` after the browser's way could
+//! not come back to a remote host, the agent itself once signed in. The
+//! shim lets a variable the shell has win over the window's choice (D370).
+//! A line with the variable in front of the command alone set it for that
+//! one command: a second try in the same tab logged into the account in
+//! use and replaced its login.
+//!
+//! The line is still typed with the variable in front, where the person
+//! sees which account the login is for, and typed at a shell rather than
+//! run as the terminal's own program: a login that fails leaves its words
+//! on the screen instead of a terminal that ended. The daemon types it and
+//! not the window: only the host knows its shell's flavour
 //! (`moves::command_line`), and only the host can make the folder.
 
 use std::{
@@ -25,28 +37,38 @@ use crate::accounts::{self, Credentials, moves, same_dir};
 /// seconds: a browser sign-in with a second factor fits.
 const LOGIN_WAIT: Duration = Duration::from_secs(10 * 60);
 
+/// What the CLI of `provider` reads its account from.
+fn account_variable(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => "CLAUDE_CONFIG_DIR",
+        Provider::Codex => "CODEX_HOME",
+    }
+}
+
 /// The line that starts a login at `shell` with the account in `dir`:
 /// Claude Code itself, whose `/login` the person then types — it has no
-/// login command of its own a shell can run — or `codex login`.
+/// login command of its own a shell can run — or `codex login`. The
+/// variable in front says the account; the terminal has it already.
 pub(super) fn login_line(provider: Provider, shell: &str, dir: &Path) -> String {
     let dir = dir.to_string_lossy();
+    let variable = (account_variable(provider), dir.as_ref());
     match provider {
-        Provider::Claude => moves::command_line(shell, ("CLAUDE_CONFIG_DIR", &dir), "claude", &[]),
-        Provider::Codex => moves::command_line(shell, ("CODEX_HOME", &dir), "codex", &["login".into()]),
+        Provider::Claude => moves::command_line(shell, variable, "claude", &[]),
+        Provider::Codex => moves::command_line(shell, variable, "codex", &["login".into()]),
     }
 }
 
 impl Hub {
     /// `AddAccount`: the folder of the account `name` of `provider` made,
-    /// and a terminal in home with its login typed at the prompt. The
-    /// terminal is what is answered; the account follows when its login
-    /// lands.
+    /// and a terminal in home on that account, called `title`, with its
+    /// login typed at the prompt. The terminal is what is answered; the
+    /// account follows when its login lands.
     pub fn add_account(
         self: &Arc<Self>,
         provider: Provider,
         name: &str,
-        cols: u16,
-        rows: u16,
+        title: Option<String>,
+        (cols, rows): (u16, u16),
         theme: Option<(u64, Theme)>,
     ) -> Result<SessionInfo, CallError> {
         if !molf_proto::new_account_name_ok(name) {
@@ -69,18 +91,9 @@ impl Hub {
             return Err(CallError::new(ErrorCode::Unsupported).with_message("already an account"));
         }
         make_private_dir(&dir).map_err(|error| CallError::failed(format!("{}: {error}", dir.display())))?;
+        let env = vec![(account_variable(provider).to_string(), dir.to_string_lossy().into_owned())];
         let entry = self.bear(
-            Born {
-                id: None,
-                name: None,
-                pinned: false,
-                cwd: home,
-                program: None,
-                args: Vec::new(),
-                env: Vec::new(),
-                cols,
-                rows,
-            },
+            Born { id: None, name: title, pinned: false, cwd: home, program: None, args: Vec::new(), env, cols, rows },
             theme,
         )?;
         self.keep();

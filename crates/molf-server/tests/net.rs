@@ -656,6 +656,8 @@ fn a_phone_may_not_stop_the_daemon_or_take_the_seat() {
         Call::ListDevices,
         Call::RevokeDevice { fingerprint: "0".repeat(64) },
         Call::Pair { secret: "0".repeat(32), name: "again".into() },
+        // A new account's folder and login terminal are the desk's (D372).
+        Call::AddAccount { provider: Provider::Codex, name: "phone".into(), title: None, cols: 80, rows: 24 },
     ] {
         let error = live.error(call.clone());
         assert!(

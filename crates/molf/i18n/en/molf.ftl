@@ -552,7 +552,14 @@ accounts-expired = Usage unknown until Claude Code runs on this account again
 accounts-refused = The usage service said no ({ $status })
 accounts-unreachable = The usage service did not answer
 # Offered when the account in use is all but used up; never done alone.
+# The whole sentence, for a screen reader: the button shows the short one
+# and the percentage beside it.
 accounts-switch-to = Switch to { $account } ({ $percent }% used)
+# The account's address up to its @, or its folder.
+accounts-switch-short = Switch to { $account }
+accounts-percent = { $percent }%
+# Said for a moment once the host has taken the choice (D376).
+accounts-switched = Claude Code on { $host } now uses { $account }.
 accounts-switch-hint = Choosing an account moves every Claude Code session on this host: idle ones at once, busy ones when their turn ends.
 accounts-moves-after-turn = { $count ->
     [one] One session moves when its turn ends
@@ -572,27 +579,51 @@ accounts-api-key = Signed in with an API key: no plan limits to show
 ## Codex accounts beside Claude Code's: a page each (D370, D371, D373)
 
 # The names of the two pages; the one shown is a click or a swipe away.
-accounts-page-claude = Claude
+accounts-page-claude = Claude Code
 accounts-page-codex = Codex
 codex-accounts-button = Codex account: { $account }
 codex-accounts-title = Codex on { $host }
 codex-accounts-switch-hint = Choosing an account here applies to new Codex runs on this host. Running Codex sessions keep their account until they are started again.
 codex-accounts-expired = Usage unknown until Codex runs on this account again
 codex-accounts-refused-login = The usage service no longer takes this login: sign in again
+codex-accounts-switched = New Codex runs on { $host } use { $account }.
+# The plans Codex's login names (chatgpt_plan_type); another one is shown
+# as the service writes it.
+accounts-plan-free = Free
+accounts-plan-go = Go
+accounts-plan-plus = Plus
+accounts-plan-pro = Pro
+accounts-plan-team = Team
+accounts-plan-business = Business
+accounts-plan-enterprise = Enterprise
+accounts-plan-edu = Edu
 
-## A new account, logged in from a terminal (D372)
+## A new account, logged in from a terminal (D372, D375)
 
 accounts-add = Add account…
 accounts-add-claude-title = Add a Claude Code account
 accounts-add-codex-title = Add a Codex account
 accounts-add-name = Name
-# An example name, and the name the folder is shown with until one is typed.
+# Examples for the name field: the first that is not an account already.
 accounts-add-placeholder = work
+accounts-add-placeholder-second = personal
+accounts-add-placeholder-third = team
 accounts-add-confirm = Open login
-accounts-add-invalid = Letters, digits, dashes and underscores only, at most 32, and not a backup's name
+accounts-add-invalid = Letters, digits, dashes and underscores only, at most { $max }, and not a backup's name
 accounts-add-taken = { $folder } is already an account here
-accounts-add-claude-hint = A terminal opens on { $host } with Claude Code in { $folder }. Type /login there; the account appears here once it is signed in.
-accounts-add-codex-hint = A terminal opens on { $host } running codex login with CODEX_HOME={ $folder }. The account appears here once it is signed in.
+# Followed by the command line the terminal runs, once a name is typed.
+accounts-add-opens = A terminal opens on { $host } and runs:
+# Before a name is typed: no folder to name yet.
+accounts-add-opens-unnamed = A terminal opens on { $host } with the login, in a folder of this name.
+accounts-add-claude-after = Type /login there. The account appears here once it is signed in.
+accounts-add-codex-after = The account appears here once it is signed in.
+# Codex's browser sign-in returns to localhost:1455 of the computer the
+# browser is on; the host is another one.
+accounts-add-codex-after-remote = The browser's sign-in comes back to port 1455 of this computer: forward port 1455 from the terminal's row once it shows there, or run codex login --device-auth in that terminal instead. The account appears here once it is signed in.
+accounts-add-offline = Not connected to { $host } right now.
+# The terminal a login runs in, in the list.
+accounts-login-claude = Claude Code login: { $name }
+accounts-login-codex = Codex login: { $name }
 
 ## Other hosts in the list (spec/remote.md RM11)
 

@@ -272,25 +272,39 @@ fn login_stage() -> (Daemon, Peer, PathBuf, PathBuf) {
 }
 
 fn add(peer: &Peer, provider: Provider, name: &str) -> CallResult {
-    peer.call(Call::AddAccount { provider, name: name.into(), cols: 100, rows: 30 })
+    peer.call(Call::AddAccount { provider, name: name.into(), title: None, cols: 100, rows: 30 })
 }
 
-/// D372: "Add account…" for Codex — the folder made for its owner alone, a
-/// terminal in home with `CODEX_HOME=… codex login` typed at its shell, and
-/// the account listed once the login has written it.
+/// D372, D375: "Add account…" for Codex — the folder made for its owner
+/// alone, a terminal in home on that account, called as the window asked,
+/// with `CODEX_HOME=… codex login` typed at its shell, and the account
+/// listed once the login has written it. A `codex` typed later in that
+/// terminal with nothing in front — a second try, `--device-auth` — is on
+/// the new account too, never on the one in use.
 #[test]
 fn a_new_codex_account_is_logged_in_from_a_terminal_and_then_listed() {
     let (daemon, peer, home, reports) = login_stage();
-    let CallResult::Spawned { session } = add(&peer, Provider::Codex, "work") else { panic!("no terminal") };
+    let title = Some("Codex login: work".to_string());
+    let call =
+        Call::AddAccount { provider: Provider::Codex, name: "work".into(), title: title.clone(), cols: 100, rows: 30 };
+    let CallResult::Spawned { session } = peer.call(call) else { panic!("no terminal") };
     let work = home.join(".codex-work");
     let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&work).unwrap().permissions());
     assert_eq!(mode & 0o777, 0o700);
     assert_eq!(session.cwd.0, home, "the terminal is in home");
+    assert_eq!(session.user_name, title, "the window's name for it");
     let codex = accounts_of_until(&peer, Provider::Codex, |a| a.list.iter().any(|a| a.dir.0 == work));
     assert_eq!(codex.list.len(), 1, "no default: there is no ~/.codex here");
     assert_eq!(codex.list[0].usage.problem, Some(UsageProblem::ApiKey), "an API key: nothing to ask");
     let report = std::fs::read_to_string(reports.join("codex")).unwrap();
     assert_eq!(report.trim_end(), format!("home={}", work.display()));
+
+    std::fs::remove_file(reports.join("codex")).unwrap();
+    peer.type_line(&session, "codex --device-auth");
+    let written = || std::fs::read_to_string(reports.join("codex")).is_ok_and(|report| report.ends_with('\n'));
+    assert!(until(written), "the second codex never ran");
+    let report = std::fs::read_to_string(reports.join("codex")).unwrap();
+    assert_eq!(report.trim_end(), format!("home={}", work.display()), "still the new account");
     // Logged in now: the same name again is refused; a bad name always.
     let CallResult::Error(error) = add(&peer, Provider::Codex, "work") else { panic!("added twice") };
     assert_eq!(error.message.as_deref(), Some("already an account"));

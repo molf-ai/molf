@@ -56,6 +56,16 @@ pub fn label(account: &Account) -> String {
     })
 }
 
+/// What an account is called where there is little room — the switch
+/// offered at the foot of the list: the address up to its `@`, else the
+/// directory's name.
+pub fn short_label(account: &Account) -> String {
+    match account.email.as_deref().and_then(|email| email.split_once('@')) {
+        Some((local, _)) if !local.is_empty() => local.to_string(),
+        _ => label(account),
+    }
+}
+
 /// The most used of an account's limits, in percent; `None` without an
 /// answer.
 pub fn most_used(account: &Account) -> Option<f32> {
@@ -149,6 +159,11 @@ mod tests {
         assert_eq!(label(&named), ".claude-secondary");
         named.email = Some("me@example.com".into());
         assert_eq!(label(&named), "me@example.com");
+        assert_eq!(short_label(&named), "me");
+        named.email = Some("@odd".into());
+        assert_eq!(short_label(&named), "@odd", "nothing before the @: the whole address");
+        named.email = None;
+        assert_eq!(short_label(&named), ".claude-secondary");
     }
 
     #[test]

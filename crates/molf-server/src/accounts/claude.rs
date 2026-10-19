@@ -2,9 +2,16 @@
 //!
 //! `~/.claude` is the default — what Claude Code uses with no
 //! `CLAUDE_CONFIG_DIR`, its account file beside it as `~/.claude.json` — and
-//! every `~/.claude-<name>` holding a `.claude.json` or a `.credentials.json`
-//! is another, its account file inside. Backups (`.claude-x.bak`,
-//! `.claude-bak`) are not accounts.
+//! every `~/.claude-<name>` that has been logged in is another, its account
+//! file inside. Backups (`.claude-x.bak`, `.claude-bak`) are not accounts.
+//!
+//! Logged in is a `.credentials.json`, or an `oauthAccount` in
+//! `.claude.json` — a macOS host keeps the token in the Keychain and only
+//! the account in the file. A `.claude.json` alone is not: Claude Code
+//! writes one the moment it starts, before `/login`, and a login begun from
+//! "Add account…" and given up would otherwise stay in the menu as an
+//! account to switch to — one that moves every session onto no login
+//! (D377).
 
 use std::path::{Path, PathBuf};
 
@@ -21,14 +28,19 @@ pub fn discover(home: &Path, now_ms: u64) -> Vec<Found> {
     if default.is_dir() || default_file.is_file() {
         found.push(read(default, &default_file, true, now_ms));
     }
-    let others = named_dirs(home, ".claude")
-        .into_iter()
-        .filter(|dir| dir.join(".claude.json").is_file() || dir.join(".credentials.json").is_file());
+    let others = named_dirs(home, ".claude").into_iter().filter(|dir| logged_in(dir));
     for dir in others {
         let file = dir.join(".claude.json");
         found.push(read(dir, &file, false, now_ms));
     }
     found
+}
+
+/// Whether a named directory has been logged in: its token, or its
+/// account in the account file.
+fn logged_in(dir: &Path) -> bool {
+    dir.join(".credentials.json").is_file()
+        || json(&dir.join(".claude.json")).is_some_and(|file| file.get("oauthAccount").is_some_and(Value::is_object))
 }
 
 fn read(dir: PathBuf, account_file: &Path, default: bool, now_ms: u64) -> Found {
@@ -94,6 +106,9 @@ mod tests {
         write(&h.join(".claude-backup-2026/.credentials.json"), "{}");
         std::fs::create_dir_all(h.join(".claude-empty")).unwrap();
         write(&h.join(".claude-file"), "{}");
+        // Claude Code started there and never logged in: what it writes at
+        // its first start, and no account.
+        write(&h.join(".claude-team/.claude.json"), r#"{"numStartups":1,"oauthAccount":null}"#);
         // Codex's are not Claude Code's.
         write(&h.join(".codex-work/auth.json"), "{}");
         home
@@ -112,6 +127,26 @@ mod tests {
         assert_eq!(found[1].credentials, Credentials::Expired);
         // A token is never printed, whoever prints the account.
         assert!(!format!("{found:?}").contains("sk-main"));
+    }
+
+    /// A login begun and given up is no account; the same folder once
+    /// logged in is, by its token or by its account alone (D377).
+    #[test]
+    fn a_named_folder_is_an_account_once_logged_in() {
+        let home = tempfile::tempdir().unwrap();
+        let team = home.path().join(".claude-team");
+        write(&team.join(".claude.json"), r#"{"numStartups":1,"installMethod":"native"}"#);
+        assert!(discover(home.path(), NOW).is_empty(), "started, not logged in");
+        write(&team.join(".claude.json"), r#"{"numStartups":2,"oauthAccount":{"emailAddress":"t@example.com"}}"#);
+        let found = discover(home.path(), NOW);
+        assert_eq!((found.len(), found[0].email.as_deref()), (1, Some("t@example.com")));
+        assert_eq!(found[0].credentials, Credentials::None, "the token in a Keychain");
+        std::fs::remove_file(team.join(".claude.json")).unwrap();
+        write(
+            &team.join(".credentials.json"),
+            &format!(r#"{{"claudeAiOauth":{{"accessToken":"sk-t","expiresAt":{}}}}}"#, NOW + 1),
+        );
+        assert_eq!(discover(home.path(), NOW).len(), 1, "a token alone");
     }
 
     #[test]

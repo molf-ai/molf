@@ -355,10 +355,11 @@ final class Model {
         return [AccountProvider.claude, .codex].filter { held[$0] != nil }
     }
 
-    /// The pill's accounts: Claude Code's, or Codex's on a host with no
-    /// other; `nil` while it has none to show.
+    /// The pill's accounts: the sheet's page, so the limits looked at last
+    /// stay in the header — Claude Code's at first, Codex's on a host with
+    /// no other (D376); `nil` while it has none to show.
     var shownAccounts: HostAccounts? {
-        accountPages.first.flatMap { provider in host.flatMap { accounts[$0.id]?[provider] } }
+        sheetAccounts
     }
 
     /// The sheet's accounts: the page chosen last while the host has it.

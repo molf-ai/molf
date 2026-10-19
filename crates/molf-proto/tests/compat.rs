@@ -404,7 +404,14 @@ fn choosing_an_account_and_asking_its_usage_are_calls() {
         Call::SetAccount { dir: WirePath::from("/home/user/.claude-secondary"), provider: Provider::Claude },
         Call::SetAccount { dir: WirePath::from("/home/user/.codex-work"), provider: Provider::Codex },
         Call::RefreshUsage,
-        Call::AddAccount { provider: Provider::Codex, name: "work".into(), cols: 100, rows: 30 },
+        Call::AddAccount { provider: Provider::Codex, name: "work".into(), title: None, cols: 100, rows: 30 },
+        Call::AddAccount {
+            provider: Provider::Claude,
+            name: "team".into(),
+            title: Some("Claude Code login: team".into()),
+            cols: 100,
+            rows: 30,
+        },
     ];
     for call in calls {
         let message = ClientMessage::Request(Request { id: 5, call: call.clone() });
@@ -443,10 +450,12 @@ fn the_codex_accounts_are_a_part_of_their_own() {
 
 #[test]
 fn an_account_name_is_a_plain_word_and_never_a_backup() {
-    for good in ["work", "b", "my_work-2", "W0rk"] {
+    // Letters that happen to spell `bak` inside a word are no backup (D377).
+    for good in ["work", "b", "my_work-2", "W0rk", "kebab", "baker", "bakery"] {
         assert!(account_name_ok(good) && new_account_name_ok(good), "{good}");
     }
-    for bad in ["", "x.bak", "bak", "old-backup", "Backup", "a b", "a/b", "..", "ü"] {
+    let backups = ["bak", "old-backup", "Backup", "backup-2026", "secondary_bak", "work-bak2", "mybackups", "x-BAK"];
+    for bad in backups.into_iter().chain(["", "x.bak", "a b", "a/b", "..", "ü"]) {
         assert!(!account_name_ok(bad) && !new_account_name_ok(bad), "{bad}");
     }
     let long = "a".repeat(NEW_ACCOUNT_NAME_MAX + 1);

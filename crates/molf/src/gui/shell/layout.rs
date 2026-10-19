@@ -44,9 +44,24 @@ struct WindowsState {
     layout: Workspace,
     /// The page of the accounts at the foot of the list the person looked
     /// at last (D373): a choice of what to see, kept with the layout rather
-    /// than in the settings (D295's reasoning for the account itself).
-    #[serde(default)]
+    /// than in the settings (D295's reasoning for the account itself). A
+    /// page this build does not know — a provider a newer one added — is
+    /// the first page, not a file set aside with the whole layout in it.
+    #[serde(default, deserialize_with = "known_or_first")]
     accounts_page: molf_proto::Provider,
+}
+
+fn known_or_first<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<molf_proto::Provider, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Page {
+        Known(molf_proto::Provider),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Page::deserialize(deserializer)? {
+        Page::Known(page) => page,
+        Page::Other(_) => molf_proto::Provider::default(),
+    })
 }
 
 impl WindowsState {

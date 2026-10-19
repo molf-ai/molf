@@ -170,6 +170,41 @@ fn an_empty_command_line_takes_its_agent_out_of_the_menu(cx: &mut TestAppContext
     assert_eq!(submitted(&daemon).len(), 1);
 }
 
+/// D445: `agent.plus_menu` off is the "+" from before the menu — the tab
+/// bar's and a project head's open a terminal at once — with the command
+/// lines untouched: the agent key still types its line. On again, the
+/// menu is back without a restart.
+#[gpui_kit::test]
+fn the_plus_menu_turned_off_opens_a_terminal_at_once(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let settings = r#"{ "agent": { "plus_menu": false },
+                       "projects": [ { "name": "app", "path": "/g/app" }, { "name": "api", "path": "/g/api" } ] }"#;
+    let window = start_in_app(cx, daemon.clone(), settings);
+    let before = spawned_in(&daemon).len();
+    press(cx, window, "tab-plus");
+    assert!(!has(cx, window, TERMINAL_KEY), "no menu");
+    assert_eq!(spawned_in(&daemon).len(), before + 1, "a terminal at once");
+    assert!(submitted(&daemon).is_empty(), "a plain shell: nothing typed into it");
+
+    press_head_plus(cx, window, 1);
+    assert!(!has(cx, window, TERMINAL_KEY), "no menu on the head either");
+    assert_eq!(spawned_in(&daemon).len(), before + 2);
+    assert_eq!(spawned_in(&daemon).last().map(String::as_str), Some("/g/api"), "in the project's folder");
+    assert!(submitted(&daemon).is_empty());
+
+    cx.simulate_keystrokes(window, "ctrl-alt-t");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon).last().map(|(_, text)| text.as_str()), Some(CLAUDE), "the agent key keeps its line");
+
+    let on = molf_settings::Edit::set(&["agent", "plus_menu"], true);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.edit_settings(vec![on], cx)));
+    cx.run_until_parked();
+    let started = spawned_in(&daemon).len();
+    press(cx, window, "tab-plus");
+    assert!(menu_open(cx, window), "the menu back, read on the fly");
+    assert_eq!(spawned_in(&daemon).len(), started, "nothing started yet");
+}
+
 /// D445: the Codex page shows the line "Codex" starts with, and what is
 /// typed there is the window's `settings.json`, which the menu then types.
 #[gpui_kit::test]

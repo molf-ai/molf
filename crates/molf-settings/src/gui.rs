@@ -206,6 +206,11 @@ pub struct Agent {
     /// `workspace::NewCodex`, typed the same way (D445). Empty takes Codex
     /// out of the menu.
     pub codex_command: String,
+    /// The tab bar's and a project head's "+" open the menu of Claude
+    /// Code, Codex and a terminal (D445); off, "+" opens a terminal at
+    /// once, as before the menu — with both command lines and their keys
+    /// kept, which emptying them would not.
+    pub plus_menu: bool,
 }
 
 /// The sound of each note an agent's request makes (S11, D380): a turn

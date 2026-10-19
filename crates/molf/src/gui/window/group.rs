@@ -411,8 +411,8 @@ impl WindowView {
         let plus = Button::new(("new-terminal", gid.0)).icon(IconName::Plus).ghost().small();
         // What to start, at the button (D445): an item picked is its
         // command, as its key — in the tab in front's folder, on its host,
-        // in the project the window shows. With no agent to offer, "+" is
-        // the terminal it always was.
+        // in the project the window shows. With the menu off or no agent to
+        // offer, "+" is the terminal it always was.
         let plus = if crate::gui::plus::has_menu(shell) {
             plus.accessibility_label(t!("plus-new"))
                 .tooltip(t!("plus-new"))

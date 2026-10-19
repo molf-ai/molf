@@ -96,7 +96,11 @@
     "command": "claude --dangerously-skip-permissions",
     // What "Codex" in the + menu and the new Codex key run, the same way.
     // Empty: no Codex in the menu.
-    "codex_command": "codex --dangerously-bypass-approvals-and-sandbox"
+    "codex_command": "codex --dangerously-bypass-approvals-and-sandbox",
+    // The tab bar's and a project's + open a menu: Claude Code, Codex or a
+    // terminal. false: + opens a terminal at once; the agent keys and the
+    // command lines above stay as they are.
+    "plus_menu": true
   },
   "microphone": {
     // The input dictation records from, by the name the sound system gives

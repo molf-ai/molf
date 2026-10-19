@@ -232,9 +232,11 @@ impl Shell {
 
     fn drop_host(&mut self, host: HostId, cx: &mut Context<Self>) {
         self.close_questions(host);
-        // Its link goes first: nothing it still says is taken in.
+        // Its forwards cancelled while its link still names its master
+        // (D447), which outlives the link.
+        self.let_go_forwards(host, cx);
+        // Then its link, before the rest: nothing it still says is taken in.
         self.links.remove(&host);
-        self.forget_forwards(host);
         self.worktrees.forget(host);
         self.facts.forget(host);
         let changes = self.table.drop_host(host);

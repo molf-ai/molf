@@ -237,7 +237,8 @@ fn a_port_taken_here_is_forwarded_to_another_and_the_chip_says_so(cx: &mut TestA
     let (host, window, devbox) = devbox_listening(cx, &[3000, 5173]);
     let mut asked = forwards(&devbox);
     asked.sort_unstable();
-    assert_eq!(asked, [(3001, 3000, false), (5173, 5173, false)], "3000 is taken here: the next one");
+    let next = [(3000, 3000, true), (3001, 3000, false), (5173, 5173, false)];
+    assert_eq!(asked, next, "3000 is taken here, and not by a forward the master let go of: the next one");
     let moved = forwarding(cx, host, 3000);
     assert_eq!(moved, Some(Forwarding::Open(3001)));
     assert_eq!(chip_label(false, 3000, moved), crate::t!("port-forwarded-elsewhere", port = "3000", local = "3001"));
@@ -245,6 +246,51 @@ fn a_port_taken_here_is_forwarded_to_another_and_the_chip_says_so(cx: &mut TestA
     assert_eq!(chip_label(false, 5173, same), crate::t!("port-forwarded", local = "5173"));
     press(cx, window, "port-1-1-3000");
     assert_eq!(cx.opened_url().as_deref(), Some("http://localhost:3001"));
+}
+
+/// D447: a port held here by its own forward an earlier run left on the
+/// master — flof killed, the master kept by a browser tab's connection — is
+/// cancelled there first and forwarded to its own number again, not to the
+/// next one.
+#[gpui_kit::test]
+fn a_port_an_earlier_run_left_forwarded_is_taken_back(cx: &mut TestAppContext) {
+    let (host, window, devbox) = devbox_listening(cx, &[]);
+    let asked = devbox.0.forwards.clone();
+    // 3100 answers here until the master is asked to cancel 3100:localhost:3100.
+    let left = move |port| port == 3100 && !asked.lock().unwrap().contains(&(3100, 3100, true));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.ports_free = Rc::new(move |port| !left(port))));
+    change_on(cx, host, 1, |info| info.ports = Some(Box::new(vec![3100])));
+    assert_eq!(forwards(&devbox), [(3100, 3100, true), (3100, 3100, false)], "cancelled first, then made again");
+    assert_eq!(forwarding(cx, host, 3100), Some(Forwarding::Open(3100)), "on its own number");
+    press(cx, window, "port-1-1-3100");
+    assert_eq!(cx.opened_url().as_deref(), Some("http://localhost:3100"));
+}
+
+/// D447: a host taken out of the window cancels its forwards on its master,
+/// which outlives the link and would hold the ports here.
+#[gpui_kit::test]
+fn a_host_taken_out_lets_go_of_its_forwards(cx: &mut TestAppContext) {
+    let (host, _, devbox) = devbox_listening(cx, &[5173, 8080]);
+    assert_eq!(forwards(&devbox).len(), 2);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.remove_host(host, cx)));
+    cx.run_until_parked();
+    let mut asked = forwards(&devbox)[2..].to_vec();
+    asked.sort_unstable();
+    assert_eq!(asked, [(5173, 5173, true), (8080, 8080, true)], "each one cancelled");
+    assert_eq!(forwarding(cx, host, 5173), None);
+}
+
+/// D447: the window process ending cancels every forward before it goes —
+/// its threads would not outlive it — and forwards nothing after.
+#[gpui_kit::test]
+fn quitting_lets_go_of_every_forward(cx: &mut TestAppContext) {
+    let (host, _, devbox) = devbox_listening(cx, &[5173, 8080]);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.quit(cx)));
+    let mut asked = forwards(&devbox)[2..].to_vec();
+    asked.sort_unstable();
+    assert_eq!(asked, [(5173, 5173, true), (8080, 8080, true)], "cancelled before the quit returned");
+    change_on(cx, host, 1, |info| info.ports = Some(Box::new(vec![5173, 8080, 9000])));
+    assert_eq!(forwards(&devbox).len(), 4, "nothing forwarded while it quits");
 }
 
 /// `ports.auto` off: nothing is forwarded before a click (D331).
@@ -260,14 +306,14 @@ fn with_auto_off_a_port_waits_for_a_click(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url().as_deref(), Some("http://localhost:5173"));
 
     press(cx, window, "port-1-1-3000");
-    assert_eq!(forwards(&devbox)[1], (3001, 3000, false), "3000 is taken here: the next one");
+    assert_eq!(forwards(&devbox)[1..], [(3000, 3000, true), (3001, 3000, false)], "3000 is taken here: the next one");
     assert_eq!(cx.opened_url().as_deref(), Some("http://localhost:3001"));
     press(cx, window, "port-1-1-3000");
-    assert_eq!(forwards(&devbox).len(), 2, "a second click opens the forward it has");
+    assert_eq!(forwards(&devbox).len(), 3, "a second click opens the forward it has");
 
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_forward(host, 3000, cx)));
     cx.run_until_parked();
-    assert_eq!(forwards(&devbox)[2], (3001, 3000, true), "stopped: the same forward, cancelled");
+    assert_eq!(forwards(&devbox)[3], (3001, 3000, true), "stopped: the same forward, cancelled");
     assert_eq!(forwarding(cx, host, 3000), None);
 }
 

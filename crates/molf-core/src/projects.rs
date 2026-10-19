@@ -5,10 +5,14 @@
 //! A session goes, in this order of preference, under:
 //!
 //! 1. the person's project whose folder or worktree holds its folder — the
-//!    deepest one; or whose folder is the session's repository, for a
-//!    worktree of it that lives elsewhere;
+//!    deepest one — unless another repository lies in between (D441); or
+//!    whose folder is the session's repository, for a worktree of it that
+//!    lives elsewhere;
 //! 2. else its repository, as a project of its own (automatic);
 //! 3. else "Other", one per host.
+//!
+//! A past conversation goes under a folder of the list by the first rule,
+//! the same [`project_of`]: what a session there would be filed under.
 //!
 //! Membership is decided anew on every draw: `cd` moves a session and
 //! nothing is stored about it. The archive kept a manual "home" per session
@@ -46,14 +50,42 @@ fn holds(folder: &str, cwd: &Path) -> Option<(usize, PathBuf)> {
     (folder.has_root() && cwd.starts_with(folder)).then(|| (trimmed.len(), folder.to_path_buf()))
 }
 
+/// Whether a project's folder `held`, which holds a row's folder, takes the
+/// row, given the repository the row is in — its root and its checkout
+/// (D441). Not when that is another repository nested inside the folder:
+/// `~/Git` holds `~/Git/app`, a repository of its own, and would otherwise
+/// swallow every session and conversation of it. A row in no repository,
+/// in the checkout the folder is or is inside of (a package of a monorepo),
+/// or in a worktree of the folder's own repository (`.claude/worktrees`
+/// inside it) is the folder's.
+///
+/// The checkout holds the row's folder, as `held` does, so one of the two
+/// holds the other: the repository lies in between when its checkout is
+/// strictly inside `held` and its root is neither `held` nor above it.
+fn claims(held: &Path, repo: Option<(&Path, &Path)>) -> bool {
+    let Some((root, worktree)) = repo else { return true };
+    held.starts_with(worktree) || held.starts_with(root)
+}
+
 /// The person's project of `host` holding `cwd` — the deepest, and of two
 /// as deep the first — with the worktree it is in when that is not the
-/// project's own folder.
-pub fn project_of<H: PartialEq>(projects: &[Folders<H>], host: &H, cwd: &Path) -> Option<(usize, Option<PathBuf>)> {
+/// project's own folder. `repo` is the repository `cwd` is in, its root and
+/// its checkout, as the daemon says: a folder does not hold what is in
+/// another repository nested inside it (D441). `None` — no repository, or
+/// a daemon that does not say — leaves the folder alone to decide.
+pub fn project_of<H: PartialEq>(
+    projects: &[Folders<H>],
+    host: &H,
+    cwd: &Path,
+    repo: Option<(&Path, &Path)>,
+) -> Option<(usize, Option<PathBuf>)> {
     let mut best: Option<(usize, usize, Option<PathBuf>)> = None;
     for (index, project) in projects.iter().enumerate().filter(|(_, project)| project.host == *host) {
         for (n, folder) in project.folders.iter().enumerate() {
             let Some((depth, held)) = holds(folder, cwd) else { continue };
+            if !claims(&held, repo) {
+                continue;
+            }
             if best.as_ref().is_none_or(|(_, deepest, _)| depth > *deepest) {
                 best = Some((index, depth, (n > 0).then_some(held)));
             }
@@ -124,7 +156,7 @@ pub fn groups<'a, K: Copy, H: PartialEq + Ord + Clone + 'a>(
     // repository.
     let own = |index: usize| projects[index].folders.first().map(|f| PathBuf::from(f.trim_end_matches('/')));
     for (index, row) in rows.into_iter().enumerate() {
-        let by_folder = project_of(projects, &row.host, row.cwd);
+        let by_folder = project_of(projects, &row.host, row.cwd, row.repo);
         let by_repo = || {
             let (root, _) = row.repo?;
             (0..projects.len()).find(|i| projects[*i].host == row.host && own(*i).as_deref() == Some(root))
@@ -311,7 +343,7 @@ mod tests {
     }
 
     fn of(projects: &[Folders<u16>], host: u16, cwd: &str) -> Option<usize> {
-        project_of(projects, &host, Path::new(cwd)).map(|(index, _)| index)
+        project_of(projects, &host, Path::new(cwd), None).map(|(index, _)| index)
     }
 
     #[test]
@@ -341,13 +373,17 @@ mod tests {
             project(0, &["/g/seoffy", "/g/seoffy-*"]),
             project(0, &["/g/seoffy-templates"]),
         ];
-        let found = project_of(&projects, &0, Path::new("/g/golove-frontend-feed-sound/src"));
+        let found = project_of(&projects, &0, Path::new("/g/golove-frontend-feed-sound/src"), None);
         assert_eq!(found, Some((0, Some(PathBuf::from("/g/golove-frontend-feed-sound")))));
         assert_eq!(of(&projects, 0, "/g/golove-frontend-other"), None, "only the folders named");
-        let pattern = project_of(&projects, &0, Path::new("/g/seoffy-new-branch/src"));
+        let pattern = project_of(&projects, &0, Path::new("/g/seoffy-new-branch/src"), None);
         assert_eq!(pattern, Some((1, Some(PathBuf::from("/g/seoffy-new-branch")))), "a pattern takes later ones");
         assert_eq!(of(&projects, 0, "/g/seoffy-templates/x"), Some(2), "a project of its own is deeper than a pattern");
-        assert_eq!(project_of(&projects, &0, Path::new("/g/seoffy")), Some((1, None)), "the project's own folder");
+        assert_eq!(
+            project_of(&projects, &0, Path::new("/g/seoffy"), None),
+            Some((1, None)),
+            "the project's own folder"
+        );
     }
 
     #[test]
@@ -423,6 +459,54 @@ mod tests {
             shape(&groups),
             vec![(Kind::Repo(0, PathBuf::from("/g/api")), vec![(2, None), (1, Some("api-fix".into()))])]
         );
+    }
+
+    /// D441: a project at `~/Git` holds the folders of many repositories,
+    /// and a session in one of them is under that repository, not under
+    /// the project — its worktree beside it too. What is in no repository
+    /// stays the project's; a project that is a repository keeps its
+    /// subfolders and its worktrees, beside it and inside it, but not a
+    /// repository of its own inside it; a package of a monorepo keeps its
+    /// folder.
+    #[test]
+    fn a_repository_nested_in_a_project_s_folder_is_not_the_project_s() {
+        let projects =
+            [project(0, &["/h/Git"]), project(0, &["/w/app", "/w/app-fix"]), project(0, &["/m/mono/packages/web"])];
+        let p = |s: &'static str| Path::new(s);
+        let own = |s: &'static str| Some((p(s), p(s)));
+        let claude = "/w/app/.claude/worktrees/wf_1";
+        let rows = [
+            Row { key: 1, host: 0u16, cwd: p("/h/Git/a/src"), repo: own("/h/Git/a") },
+            Row { key: 2, host: 0, cwd: p("/h/Git"), repo: None },
+            Row { key: 3, host: 0, cwd: p("/h/Git/notes"), repo: None },
+            Row { key: 4, host: 0, cwd: p("/w/app/src/deep"), repo: own("/w/app") },
+            Row { key: 5, host: 0, cwd: p("/w/app-fix"), repo: Some((p("/w/app"), p("/w/app-fix"))) },
+            Row { key: 6, host: 0, cwd: p(claude), repo: Some((p("/w/app"), p(claude))) },
+            Row { key: 7, host: 0, cwd: p("/w/app/vendor/lib"), repo: own("/w/app/vendor/lib") },
+            Row { key: 8, host: 0, cwd: p("/m/mono/packages/web/src"), repo: own("/m/mono") },
+            Row { key: 9, host: 0, cwd: p("/h/Git/a-fix"), repo: Some((p("/h/Git/a"), p("/h/Git/a-fix"))) },
+        ];
+        assert_eq!(
+            shape(&groups(rows, &projects)),
+            vec![
+                (Kind::Project(0), vec![(2, None), (3, None)]),
+                (Kind::Project(1), vec![(4, None), (6, Some("wf_1".into())), (5, Some("app-fix".into()))]),
+                (Kind::Project(2), vec![(8, None)]),
+                (Kind::Repo(0, PathBuf::from("/h/Git/a")), vec![(1, None), (9, Some("a-fix".into()))]),
+                (Kind::Repo(0, PathBuf::from("/w/app/vendor/lib")), vec![(7, None)]),
+            ],
+            "nested repositories under their own heads, the rest under the projects"
+        );
+
+        // A conversation, filed by the list's folders: the repository's
+        // head once it has one, never the project around it; without a
+        // word from the daemon, by the folder as before.
+        let nested = own("/h/Git/a");
+        assert_eq!(project_of(&projects, &0, p("/h/Git/a/src"), nested), None);
+        assert_eq!(project_of(&projects, &0, p("/h/Git/a/src"), None), Some((0, None)), "a daemon that does not say");
+        let list = [project(0, &["/h/Git"]), project(0, &["/h/Git/a"])];
+        assert_eq!(project_of(&list, &0, p("/h/Git/a/src"), nested), Some((1, None)));
+        assert_eq!(project_of(&list, &0, p("/h/Git/b"), None), Some((0, None)), "a folder in no repository");
     }
 
     /// D393: a mark is a Lucide name, a favicon by its domain or an image by

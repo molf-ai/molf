@@ -25,7 +25,7 @@ use crate::{
     net::{DeviceInfo, ExtraKey, PairingClosedReason},
     path::WirePath,
     screen::ScreenDelta,
-    session::{SessionId, SessionInfo, SessionMeta},
+    session::{Repo, SessionId, SessionInfo, SessionMeta},
     settings::{DaemonSettingsState, InstalledAgent, NetStatus, SettingEdit},
     upload::{Attachment, Upload},
     worktree::{
@@ -823,6 +823,15 @@ pub struct Conversation {
     /// one: the resume runs with `CLAUDE_CONFIG_DIR` set to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<WirePath>,
+    /// The repository its folder is in now, found as a session's `repo`
+    /// is (D441): what keeps a conversation of a repository nested in a
+    /// project's folder from being filed under that project. Its root as
+    /// well as its checkout, so that a worktree of the project's own
+    /// repository inside its folder stays the project's. No branch: the
+    /// checkout's branch today is not the one the conversation ran on.
+    /// `None` outside any repository, and from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<Repo>,
 }
 
 /// Where the match sits in the viewport the daemon has just scrolled to.

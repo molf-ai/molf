@@ -251,6 +251,7 @@ fn a_project_offers_its_past_conversations_to_resume(cx: &mut TestAppContext) {
         title: format!("talk {id}"),
         modified,
         config_dir: None,
+        repo: None,
     };
     *daemon.0.conversations.borrow_mut() = vec![
         conversation("c3", "/app-fix", 30),
@@ -276,6 +277,56 @@ fn a_project_offers_its_past_conversations_to_resume(cx: &mut TestAppContext) {
         _ => None,
     });
     assert_eq!(spawned.as_deref(), Some("/app/src"), "resumed where it ran");
+}
+
+/// D441: a project whose folder holds other repositories — `~/Git` — does
+/// not offer their past conversations: one in a repository nested in it is
+/// not under the project, and is under that repository once it has a head
+/// of its own, as its session is; one in no repository stays the project's.
+#[gpui_kit::test]
+fn a_conversation_in_a_nested_repository_is_not_the_project_s(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let repo = |path: &str| molf_proto::Repo {
+        root: molf_proto::WirePath::from(path),
+        worktree: molf_proto::WirePath::from(path),
+        branch: None,
+    };
+    let conversation = |id: &str, cwd: &str, repo: Option<molf_proto::Repo>| molf_proto::Conversation {
+        agent: "claude".into(),
+        id: id.into(),
+        cwd: molf_proto::WirePath::from(cwd),
+        title: format!("talk {id}"),
+        modified: 10,
+        config_dir: None,
+        repo,
+    };
+    *daemon.0.conversations.borrow_mut() = vec![
+        conversation("nested", "/g/neurosima/src", Some(repo("/g/neurosima"))),
+        conversation("loose", "/g/notes", None),
+    ];
+    let settings = r#"{ "sidebar": { "conversations": 5 },
+        "projects": [ { "name": "opolelink", "path": "/g" } ] }"#;
+    let window = start_in(cx, daemon, settings, &["/g/neurosima/src"]);
+    let offered = |cx: &mut TestAppContext, group: usize| {
+        cx.update(|cx| {
+            let shell = shell::shell(cx);
+            let shell = shell.read(cx);
+            let folders = shell.list_folders();
+            shell.conversations_of(&folders, group).into_iter().map(|c| c.id.clone()).collect::<Vec<_>>()
+        })
+    };
+    assert!(has(cx, window, "conversation-loose"), "in no repository: the project's");
+    assert!(!has(cx, window, "conversation-nested"), "another repository's, not the project's");
+    assert_eq!(offered(cx, 0), ["loose"]);
+
+    change(cx, 2, |info| info.repo = Some(Box::new(repo("/g/neurosima"))));
+    assert_eq!(listed(cx), vec![2, 1], "the session under its repository's head, then Other");
+    let head = cx.update(|cx| shell::shell(cx).read(cx).list_folders()[1].clone());
+    assert_eq!((head.name.as_str(), head.project.is_none()), ("neurosima", true), "the repository's own head");
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).list_folders()[0].rows.is_empty()), "none under the project");
+    assert_eq!(offered(cx, 0), ["loose"], "still not the project's");
+    assert_eq!(offered(cx, 1), ["nested"], "under its repository");
+    assert!(has(cx, window, "conversation-nested"));
 }
 
 fn agent(state: molf_proto::AgentState, seen: bool) -> Option<molf_proto::AgentInfo> {
@@ -415,6 +466,7 @@ fn conversations_wait_while_an_agent_works_in_the_project(cx: &mut TestAppContex
         title: "talk c1".into(),
         modified: 10,
         config_dir: None,
+        repo: None,
     }];
     let settings = r#"{ "sidebar": { "conversations": 1 }, "projects": [ { "name": "app", "path": "/app" } ] }"#;
     let window = start_in(cx, daemon.clone(), settings, &["/app/src"]);
@@ -439,6 +491,7 @@ fn a_row_is_one_line_laid_out_as_a_conversation_s(cx: &mut TestAppContext) {
         title: "talk c1".into(),
         modified: 10,
         config_dir: None,
+        repo: None,
     }];
     let settings = r#"{ "projects": [ { "name": "app", "path": "/app" } ] }"#;
     let window = start_in(cx, daemon, settings, &["/app"]);

@@ -21,19 +21,19 @@ fn linked_dir(file: &Path) -> Option<PathBuf> {
     Some(if target.is_absolute() { target.to_path_buf() } else { file.parent()?.join(target) })
 }
 
-/// The shared directory of a worktree's own `.git` directory: `commondir`
-/// names it, relative to it; the main worktree's is itself.
-fn common_dir(dir: &Path) -> PathBuf {
-    match fs::read_to_string(dir.join("commondir")) {
-        Ok(text) => {
-            let common = Path::new(text.trim());
-            let common = if common.is_absolute() { common.to_path_buf() } else { dir.join(common) };
-            // `../..` read as written: a path with `..` in it is not the
-            // same text as the repository's folder found the other way.
-            common.canonicalize().unwrap_or(common)
-        }
-        Err(_) => dir.to_path_buf(),
-    }
+/// The shared directory of a linked worktree's own `.git` directory:
+/// `commondir` names it, relative to it. `None` when there is none: the
+/// `.git` file points at a whole repository's directory — a submodule's
+/// (`.git/modules/<name>`) or one made with `--separate-git-dir` — and the
+/// folder holding the file is that repository's own (D441). Its parent
+/// would name `.git/modules` instead, a repository nobody has.
+fn common_dir(dir: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(dir.join("commondir")).ok()?;
+    let common = Path::new(text.trim());
+    let common = if common.is_absolute() { common.to_path_buf() } else { dir.join(common) };
+    // `../..` read as written: a path with `..` in it is not the same
+    // text as the repository's folder found the other way.
+    Some(common.canonicalize().unwrap_or(common))
 }
 
 /// The branch a checkout's own directory says it is on: `HEAD` naming
@@ -61,8 +61,9 @@ pub fn resolve(folder: &Path) -> Option<Repo> {
             && let Some(dir) = linked_dir(&entry)
             && dir.join("HEAD").is_file()
         {
-            let common = common_dir(&dir);
-            let root = common.parent().map_or_else(|| here.to_path_buf(), Path::to_path_buf);
+            let root = common_dir(&dir)
+                .and_then(|common| common.parent().map(Path::to_path_buf))
+                .unwrap_or_else(|| here.to_path_buf());
             let branch = branch(&dir);
             return Some(Repo { root: WirePath::new(root), worktree: WirePath::new(here), branch });
         }
@@ -108,6 +109,24 @@ mod tests {
         assert_eq!(repo.worktree.as_path(), linked.as_path());
         assert_eq!(repo.branch.as_deref(), Some("fix"), "the worktree's own branch");
         assert_eq!(resolve(&main).unwrap().branch.as_deref(), Some("main"));
+    }
+
+    /// D441: a submodule's `.git` file points at a whole repository's
+    /// directory, with no `commondir`: the submodule's folder is its own
+    /// repository — not `.git/modules` — and lies inside its parent's.
+    #[test]
+    fn a_submodule_is_a_repository_of_its_own() {
+        let temp = tempfile::tempdir().unwrap();
+        let (main, _) = repository(temp.path());
+        let modules = main.join(".git/modules/lib");
+        fs::create_dir_all(&modules).unwrap();
+        fs::write(modules.join("HEAD"), "ref: refs/heads/trunk\n").unwrap();
+        let lib = main.join("vendor/lib");
+        fs::create_dir_all(lib.join("src")).unwrap();
+        fs::write(lib.join(".git"), "gitdir: ../../.git/modules/lib\n").unwrap();
+        let repo = resolve(&lib.join("src")).unwrap();
+        assert_eq!((repo.root.as_path(), repo.worktree.as_path()), (lib.as_path(), lib.as_path()));
+        assert_eq!(repo.branch.as_deref(), Some("trunk"));
     }
 
     #[test]

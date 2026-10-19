@@ -362,11 +362,11 @@ mod tests {
         assert_eq!(sound("Glass"), Ok(Sound::Named("Glass".into())));
         assert_eq!(sound("message-new-instant"), Ok(Sound::Named("message-new-instant".into())));
         assert_eq!(sound("~/Sounds/peon.WAV"), Ok(Sound::File("~/Sounds/peon.WAV".into())));
-        assert_eq!(
-            sound("/System/Library/Sounds/Hero.aiff"),
-            Ok(Sound::File("/System/Library/Sounds/Hero.aiff".into()))
-        );
-        for bad in ["", "Sounds/peon.wav", "~peon.wav", "/tmp/notes.txt", "/tmp/no-extension", "~"] {
+        let absolute = if cfg!(windows) { r"C:\Sounds\Hero.aiff" } else { "/System/Library/Sounds/Hero.aiff" };
+        assert_eq!(sound(absolute), Ok(Sound::File(absolute.into())));
+        #[cfg(windows)]
+        assert!(sound("/System/Library/Sounds/Hero.aiff").is_err(), "a Windows absolute path needs a drive or share");
+        for bad in ["", "Sounds/peon.wav", "~peon.wav", "~/notes.txt", "~/no-extension", "~"] {
             assert!(sound(bad).is_err(), "{bad:?}");
         }
         // Written back as it was read.

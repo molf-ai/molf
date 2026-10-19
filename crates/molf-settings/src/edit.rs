@@ -26,6 +26,7 @@ pub struct Edit {
     path: Vec<String>,
     /// `None` removes the key: the layer below — the default — shows through.
     value: Option<Value>,
+    only_if_absent: bool,
 }
 
 impl Edit {
@@ -36,14 +37,21 @@ impl Edit {
         Edit {
             path: path.iter().map(|part| part.to_string()).collect(),
             value: Some(serde_json::to_value(value).expect("a settings value is plain JSON")),
+            only_if_absent: false,
         }
+    }
+
+    /// Preserve an inherited value without overwriting an explicit one,
+    /// including a value the settings loader cannot use.
+    pub fn set_if_absent(path: &[&str], value: impl Serialize) -> Edit {
+        Edit { only_if_absent: true, ..Self::set(path, value) }
     }
 
     /// An edit that arrived as data — from the window over the wire, for
     /// the daemon's own file. `None` removes the key.
     pub fn new(path: Vec<String>, value: Option<Value>) -> Edit {
         assert!(!path.is_empty(), "an edit names a key");
-        Edit { path, value }
+        Edit { path, value, only_if_absent: false }
     }
 
     /// Take the key out of the file: the default applies again.
@@ -76,12 +84,12 @@ pub(crate) fn apply(text: &str, edits: &[Edit]) -> Result<String, EditError> {
         detail: error.kind().to_string(),
     })?;
     for edit in edits {
-        set(&root, &edit.path, edit.value.as_ref())?;
+        set(&root, &edit.path, edit.value.as_ref(), edit.only_if_absent)?;
     }
     Ok(root.to_string())
 }
 
-fn set(root: &CstRootNode, path: &[String], value: Option<&Value>) -> Result<(), EditError> {
+fn set(root: &CstRootNode, path: &[String], value: Option<&Value>, only_if_absent: bool) -> Result<(), EditError> {
     let (last, parents) = path.split_last().expect("`Edit::new` refuses an empty path");
     let Some(value) = value else { return remove(root, parents, last) };
     // `_or_set` creates the root object in an empty file — which is exactly
@@ -93,6 +101,7 @@ fn set(root: &CstRootNode, path: &[String], value: Option<&Value>) -> Result<(),
             .ok_or_else(|| EditError::NotAnObject { key: path[..=depth].join(".") })?;
     }
     match object.get(last) {
+        Some(_) if only_if_absent => {}
         Some(property) => property.set_value(to_input(value)),
         None => {
             object.append(last, to_input(value));
@@ -146,6 +155,16 @@ mod tests {
     "plugin.thing": { "kept": true }
 }
 "#;
+
+    #[test]
+    fn an_inherited_value_only_fills_an_absent_key() {
+        let original = "{\"agent\": {\"sounds\": {\"waiting\": null /* keep this */}}}";
+        let edit = Edit::set_if_absent(&["agent", "sounds", "waiting"], "none");
+        assert_eq!(apply(original, std::slice::from_ref(&edit)).unwrap(), original);
+        let inserted = apply("{}", &[edit]).unwrap();
+        let value: Value = serde_json::from_str(&inserted).unwrap();
+        assert_eq!(value["agent"]["sounds"]["waiting"], "none");
+    }
 
     #[test]
     fn set_keeps_comments_order_indentation_and_unknown_keys() {

@@ -1,7 +1,7 @@
 //! The sound of a note (S11, D380): which file a setting names, at most one
 //! sound a second, and how this process plays it — `NSSound` on a Mac,
-//! `pw-play` or `paplay` on Linux, nothing on Windows, where GPUI's toast is
-//! silent and stays so (WIN17).
+//! `pw-play` or `paplay` on Linux, nothing on Windows, where the notification
+//! keeps its own sound behaviour (WIN17).
 //!
 //! Played here rather than asked of the note: GPUI posts a Mac's note
 //! without a sound and has no way to ask for one, a freedesktop server
@@ -20,8 +20,8 @@ use molf_settings::gui::{Sound, Sounds as Chosen};
 
 /// Whether the desktop's note plays the desktop's notification sound by
 /// itself: a freedesktop server does, unless told `suppress-sound`; GPUI
-/// posts a Mac's note without one, and its toast on Windows is silent. Where
-/// it does not, the desktop's own is played here instead (`Speaker::desktop`).
+/// posts a Mac's note without one, so the desktop's own is played here
+/// instead (`Speaker::desktop`). Windows bypasses this player (`PLAYS`).
 pub const BANNER_SOUNDS: bool = cfg!(target_os = "linux");
 
 /// Whether a named sound or a file plays here at all. On Windows they do
@@ -226,7 +226,7 @@ impl Sounds {
     /// second ago. Whether the note itself should sound — the desktop's
     /// own, where it plays one by itself.
     pub fn ring(&mut self, sound: &Sound, volume: f32, now: Instant) -> bool {
-        self.chime.ring(now) && self.play(sound, volume)
+        *sound != Sound::None && self.chime.ring(now) && self.play(sound, volume)
     }
 
     /// `sound` now, whatever played before: the settings window's ▶ and its
@@ -234,6 +234,11 @@ impl Sounds {
     /// not there, or does not play, is the desktop's own, said in the log
     /// once a run.
     pub fn play(&mut self, sound: &Sound, volume: f32) -> bool {
+        // Windows leaves playback to the notification; names and paths
+        // are not resolved there, so they cannot be reported as missing.
+        if !PLAYS {
+            return *sound != Sound::None;
+        }
         let heard = match self.library.resolve(sound) {
             Ok(heard) => heard,
             Err(missing) => {
@@ -543,6 +548,7 @@ mod tests {
         assert!(chime.ring(at(5000)));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn a_missing_sound_plays_as_the_desktops_own() {
         let (temp, library) = library();
@@ -572,5 +578,43 @@ mod tests {
         recorder.0.borrow_mut().clear();
         assert!(!sounds.play(&Sound::None, 0.5));
         assert!(recorder.0.borrow().is_empty(), "silence is silence");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_silent_note_does_not_use_the_audible_notes_second() {
+        let (temp, library) = library();
+        let recorder = Recorder::default();
+        let mut sounds = Sounds::new(library, Box::new(recorder.clone()));
+        let start = Instant::now();
+        let ping = Sound::Named("Ping".into());
+
+        assert!(!sounds.ring(&Sound::None, 0.6, start));
+        assert!(recorder.0.borrow().is_empty());
+        sounds.ring(&ping, 0.6, start + Duration::from_millis(400));
+        assert_eq!(recorder.0.borrow().as_slice(), [Played::File(temp.path().join("mine/Ping.wav"), 0.6)]);
+        sounds.ring(&Sound::None, 0.6, start + Duration::from_millis(800));
+        sounds.ring(&ping, 0.6, start + Duration::from_millis(1399));
+        assert_eq!(recorder.0.borrow().len(), 1);
+        sounds.ring(&ping, 0.6, start + Duration::from_millis(1400));
+        assert_eq!(recorder.0.borrow().len(), 2);
+
+        let mut sounds = Sounds::new(Library::new(Vec::new(), None), Box::new(recorder));
+        sounds.ring(&Sound::None, 0.6, start);
+        assert_eq!(sounds.ring(&Sound::System, 0.6, start + Duration::from_millis(400)), BANNER_SOUNDS);
+        assert_eq!(sounds.chime.last, Some(start + Duration::from_millis(400)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_leaves_sound_to_the_notification_without_resolving_files() {
+        let recorder = Recorder::default();
+        let mut sounds = Sounds::new(Library::new(Vec::new(), None), Box::new(recorder.clone()));
+        for sound in [Sound::System, Sound::Named("Glass".into()), Sound::File("~/gone.wav".into())] {
+            assert!(sounds.play(&sound, 0.6));
+        }
+        assert!(!sounds.play(&Sound::None, 0.6));
+        assert!(sounds.warned.is_empty());
+        assert!(recorder.0.borrow().is_empty());
     }
 }

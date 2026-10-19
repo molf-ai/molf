@@ -240,6 +240,15 @@ impl Shell {
                     Err(error) => {
                         shell.notice(crate::gui::problems::not_saved(&error), cx);
                         shell.drive_hosts(molf_core::hosts::Event::WriteFailed, cx);
+                        if shell
+                            .config
+                            .writing
+                            .as_ref()
+                            .is_some_and(|edits| edits.iter().any(|edit| edit.path() == ["agent", "volume"]))
+                            && let Some((_, view)) = shell.settings_window()
+                        {
+                            cx.defer(move |cx| view.update(cx, |view, cx| view.reset_volume(cx)));
+                        }
                     }
                     Ok(()) => {}
                 }

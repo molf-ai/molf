@@ -42,6 +42,17 @@ pub struct Volume {
 }
 
 impl SettingsView {
+    /// A refused write must not leave the slider showing an unsaved volume.
+    pub(in crate::gui) fn reset_volume(&mut self, cx: &mut Context<Self>) {
+        self.app.volume = None;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn volume_for_tests(&self, cx: &App) -> Option<f32> {
+        self.app.volume.as_ref().map(|slider| slider.state.read(cx).value().end())
+    }
+
     /// The rows of the page's "How" card that are about sounds.
     pub(super) fn sound_rows(&mut self, colors: Colors, agent: &Agent, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let about = |ask: Ask| match (ask, agent.notify) {
@@ -127,6 +138,7 @@ fn file_name(path: &str) -> String {
 
 /// The list, the × of a file, the ▶.
 fn sound_control(colors: Colors, ask: Ask, current: Sound) -> impl IntoElement {
+    let current = if !PLAYS && current != Sound::None { Sound::System } else { current };
     let pick = move |sound: Sound| {
         move |_: &mut gpui_kit::Window, cx: &mut App| {
             let sound = sound.clone();
@@ -136,6 +148,16 @@ fn sound_control(colors: Colors, ask: Ask, current: Sound) -> impl IntoElement {
     let list = {
         let current = current.clone();
         select(colors, id(ask, ""), 200., shown(&current), move |mut menu, _, cx| {
+            if PLAYS {
+                menu = menu.item(
+                    PopupMenuItem::new(t!("settings-sound-choose"))
+                        .on_click(move |_, _, cx| with_shell(cx, move |shell, cx| shell.choose_sound(ask, cx))),
+                );
+                if let Sound::File(path) = &current {
+                    menu = menu.item(choice(file_name(path), true, |_, _| {}));
+                }
+                menu = menu.separator();
+            }
             menu = menu
                 .item(choice(t!("settings-sound-none"), current == Sound::None, pick(Sound::None)))
                 .item(choice(t!("settings-sound-system"), current == Sound::System, pick(Sound::System)));
@@ -152,14 +174,7 @@ fn sound_control(colors: Colors, ask: Ask, current: Sound) -> impl IntoElement {
                 let on = matches!(&current, Sound::Named(chosen) if chosen.eq_ignore_ascii_case(&name));
                 menu = menu.item(choice(name.clone(), on, pick(Sound::Named(name))));
             }
-            menu = menu.separator();
-            if let Sound::File(path) = &current {
-                menu = menu.item(choice(file_name(path), true, |_, _| {}));
-            }
-            menu.item(
-                PopupMenuItem::new(t!("settings-sound-choose"))
-                    .on_click(move |_, _, cx| with_shell(cx, move |shell, cx| shell.choose_sound(ask, cx))),
-            )
+            menu
         })
     };
     // The × keeps its place when there is none, so the two lists stand

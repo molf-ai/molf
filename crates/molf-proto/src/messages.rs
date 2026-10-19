@@ -483,12 +483,16 @@ pub enum Call {
     },
     /// A new account of `provider` named `name` (`new_account_name_ok`):
     /// the daemon makes its folder, `~/.claude-<name>` or
-    /// `~/.codex-<name>`, opens a terminal in home `cols`×`rows` and types
-    /// the CLI's login there (D372). Answered by `Spawned`; the account is
-    /// listed once its login is written. Windows only.
+    /// `~/.codex-<name>`, opens a terminal in home `cols`×`rows` on that
+    /// account and types the CLI's login there (D372, D375). The terminal
+    /// is called `title` — the window's words, in its language — or like
+    /// any other without one. Answered by `Spawned`; the account is listed
+    /// once its login is written. Windows only.
     AddAccount {
         provider: Provider,
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
         cols: u16,
         rows: u16,
     },

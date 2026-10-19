@@ -1,27 +1,59 @@
 //! The menu behind the switcher: every account of the page's provider with
 //! its usage, the one in use marked, Claude Code's moves under way, what a
 //! switch does, and "Add account…".
+//!
+//! The menu opens above the zone at the foot of the list, and a window can
+//! be short — a tiler's quarter of a laptop's screen — so it is never
+//! taller than the room between the zone and the window's title bar: the
+//! accounts scroll inside it, and the title, the hint and "Add account…"
+//! stay in sight.
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
-use gpui_kit::{AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, prelude::*};
+use gpui_kit::{
+    AnyElement, App, Context, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, Window, div,
+    prelude::*,
+};
 use molf_core::accounts::{label, rounded, stale_minutes, switch_moves_sessions};
 use molf_proto::{Account, Limit, MoveFailure, MoveState, Provider, UsageProblem};
 
 use super::{AccountSwitcher, Shown, add, bar};
-use crate::gui::{scale::rems_from_px, shell};
+use crate::gui::{
+    look,
+    scale::{rems_from_px, scaled_px},
+    shell,
+};
 use crate::t;
 
-/// What the menu holds; a click on another account chooses it.
+/// What the popover adds around the menu — its padding, its gap to the
+/// trigger — and a little air under the title bar, at 100%.
+const FRAME: f32 = 36.0;
+
+/// The least the menu is given however short the window: its title, the
+/// hint and "Add account…" with one account.
+const LEAST: f32 = 160.0;
+
+/// The height the menu may take when the zone's top is at `top`, in
+/// window pixels: up to the row of the window's buttons.
+pub(super) fn room_above(top: Pixels, window: &Window) -> Pixels {
+    let reserved = scaled_px(look::ISLAND_INSET + look::TAB_BAR_HEIGHT + FRAME, window);
+    (top - reserved).max(scaled_px(LEAST, window))
+}
+
+/// What the menu holds; a click on another account chooses it. `room`
+/// is the most it may be tall (`room_above`), when the zone has been laid
+/// out.
 pub(super) fn menu(
     shown: &Shown,
     switcher: gpui_kit::WeakEntity<AccountSwitcher>,
+    room: Option<Pixels>,
     cx: &mut Context<gpui_kit::component::popover::PopoverState>,
 ) -> AnyElement {
     let theme: &Theme = cx.theme();
+    let chrome = look::Chrome::of(theme);
     let (host, provider) = (shown.host, shown.provider);
     let close = move |cx: &mut App| {
         let _ = switcher.update(cx, |this, cx| {
@@ -44,6 +76,8 @@ pub(super) fn menu(
             .h_auto()
             .py(rems_from_px(4.))
             .toggled(active)
+            // The library's toggled ghost looks like an untoggled one.
+            .when(active, |row| row.bg(chrome.raised))
             .on_click(move |_, _, cx| {
                 close(cx);
                 if !active {
@@ -77,20 +111,31 @@ pub(super) fn menu(
                 add::open(&shown, window, cx);
             })
     };
+    // Only the accounts give way when room is short: everything else is
+    // as tall as its words.
     v_flex()
         .w(rems_from_px(300.))
         .gap_2()
+        .when_some(room, |menu, room| menu.max_h(room))
         .child(
             div()
+                .flex_none()
                 .text_xs()
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(theme.muted_foreground)
                 .child(SharedString::from(title)),
         )
-        .child(v_flex().gap_1().children(rows))
-        .children(moves)
-        .child(div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(hint)))
-        .child(div().border_t_1().border_color(theme.border).pt_1().child(adding))
+        .child(
+            div()
+                .id("accounts-list")
+                .debug_selector(|| "accounts-list".into())
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(v_flex().gap_1().children(rows)),
+        )
+        .children(moves.map(|moves| div().flex_none().child(moves)))
+        .child(div().flex_none().text_xs().text_color(theme.muted_foreground).child(SharedString::from(hint)))
+        .child(div().flex_none().border_t_1().border_color(theme.border).pt_1().child(adding))
         .into_any_element()
 }
 
@@ -109,6 +154,7 @@ fn account_details(account: &Account, provider: Provider, active: bool, now: u64
     let status = status(account, provider, now);
     v_flex()
         .w_full()
+        .min_w_0()
         .gap_1()
         .py_1()
         .child(
@@ -126,13 +172,18 @@ fn account_details(account: &Account, provider: Provider, active: bool, now: u64
                         .text_left()
                         .child(SharedString::from(label(account))),
                 )
-                // The plan as the service names it: data, not a label.
-                .children(account.plan.as_ref().map(|plan| {
+                // The plan, in the catalogue's words when it is one we
+                // know, as the service writes it otherwise.
+                .children(account.plan.as_deref().map(|plan| {
                     div()
                         .flex_none()
+                        .px(rems_from_px(5.))
+                        .rounded(rems_from_px(4.))
+                        .border_1()
+                        .border_color(theme.border)
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(SharedString::from(plan.clone()))
+                        .child(SharedString::from(plan_name(plan)))
                 }))
                 .when(active, |row| {
                     row.child(
@@ -162,14 +213,35 @@ fn account_details(account: &Account, provider: Provider, active: bool, now: u64
                 )
                 .child(bar(limit.percent, theme))
         }))
+        // Wrapped: a button's text stays on one line, and this one is a
+        // sentence.
         .children(status.map(|(text, warn)| {
             div()
+                .w_full()
+                .whitespace_normal()
                 .text_xs()
                 .text_left()
                 .text_color(if warn { theme.warning } else { theme.muted_foreground })
                 .child(SharedString::from(text))
         }))
         .into_any_element()
+}
+
+/// A plan as people read it: Codex's `chatgpt_plan_type` words have their
+/// names in the catalogue; one the catalogue does not know is shown as the
+/// service wrote it.
+fn plan_name(plan: &str) -> String {
+    match plan {
+        "free" => t!("accounts-plan-free"),
+        "go" => t!("accounts-plan-go"),
+        "plus" => t!("accounts-plan-plus"),
+        "pro" => t!("accounts-plan-pro"),
+        "team" => t!("accounts-plan-team"),
+        "business" => t!("accounts-plan-business"),
+        "enterprise" => t!("accounts-plan-enterprise"),
+        "edu" => t!("accounts-plan-edu"),
+        other => other.to_string(),
+    }
 }
 
 /// The moves under way, counted, and the ones that failed by name: Claude

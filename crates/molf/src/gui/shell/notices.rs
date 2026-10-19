@@ -53,6 +53,8 @@ impl Shell {
     /// News that needs no answer, said in the active window and gone by
     /// itself.
     pub fn inform(&mut self, text: String, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        self.informed.push(text.clone());
         self.notices.push(Notice::Info(text));
         cx.defer(show_notices);
     }

@@ -44,15 +44,26 @@ impl Provider {
 
 /// What may follow `.claude-` or `.codex-` in an account's folder: letters,
 /// digits, `-` and `_`, and not a backup — which is what people call a copy
-/// they keep (`.claude-bak`, `.codex-old-backup`); a dot (`.claude-x.bak`)
-/// is no account either. The daemon finds accounts by it, and a new
-/// account's name is checked against it on both ends (D372).
+/// they keep (`.claude-bak`, `.codex-old-backup`, `.claude-backup-2026`);
+/// a dot (`.claude-x.bak`) is no account either. The daemon finds accounts
+/// by it, and a new account's name is checked against it on both ends
+/// (D372).
+///
+/// A backup is told by its words — the parts between `-` and `_` — not by
+/// letters anywhere in the name (D377): `kebab` and `baker` are names a
+/// person may type; a word with `backup` in it, one ending in `bak`, or
+/// `bak` with a number (`bak2`) is a copy.
 pub fn account_name_ok(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
     !name.is_empty()
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        && !lower.contains("bak")
-        && !lower.contains("backup")
+        && !name.split(['-', '_']).any(backup_word)
+}
+
+fn backup_word(word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    word.contains("backup")
+        || word.ends_with("bak")
+        || word.strip_prefix("bak").is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// The longest name `AddAccount` gives a new account: what the menu has

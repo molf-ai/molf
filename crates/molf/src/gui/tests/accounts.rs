@@ -230,6 +230,9 @@ fn a_new_codex_account_is_asked_of_the_daemon_by_its_name(cx: &mut TestAppContex
             .collect::<Vec<_>>()
     };
 
+    // Nothing typed: the line it runs waits for a name (D375).
+    assert!(!has(cx, window, "accounts-add-command"));
+    assert!(has(cx, window, "accounts-add-after"));
     // A backup's name, and one logged in already: said, and nothing sent.
     cx.simulate_input(window, "old.bak");
     cx.simulate_keystrokes(window, "enter");
@@ -245,9 +248,139 @@ fn a_new_codex_account_is_asked_of_the_daemon_by_its_name(cx: &mut TestAppContex
     cx.simulate_input(window, "second");
     cx.run_until_parked();
     assert!(!has(cx, window, "accounts-add-wrong"));
+    assert!(has(cx, window, "accounts-add-command"), "a name: the line it runs");
     let before = sessions(cx).len();
     press(cx, window, "accounts-add-confirm");
     assert_eq!(added(&daemon), [(Provider::Codex, "second".to_string())]);
     assert!(!dialog_open(cx, window));
     assert_eq!(sessions(cx).len(), before + 1, "the login's terminal is shown");
+    // Called by what it is for, in the window's words: three logins are
+    // not three rows called "home".
+    let title = daemon.0.calls.borrow().iter().find_map(|c| match c {
+        Call::AddAccount { title, .. } => title.clone(),
+        _ => None,
+    });
+    assert_eq!(title.as_deref(), Some("Codex login: second"));
+}
+
+/// D375: on another machine, Codex's browser sign-in comes back to this
+/// one — the dialog says what gets it through; here it is not said.
+#[gpui_kit::test]
+fn a_codex_login_on_another_host_says_what_its_browser_needs(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"] }"#));
+    let devbox = Others::get(cx, "devbox");
+    *devbox.0.machine.borrow_mut() = Some(super::super::host::driver::unknown("devbox"));
+    *devbox.0.codex_accounts.borrow_mut() = Some(codex_accounts(30.0));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_host(1, false, cx)));
+    cx.run_until_parked();
+    let window = cx.windows()[0];
+    press(cx, window, "accounts-trigger");
+    press(cx, window, "accounts-add");
+    assert!(dialog_open(cx, window));
+    assert!(has(cx, window, "accounts-add-remote"));
+    assert!(!has(cx, window, "accounts-add-after"));
+}
+
+/// D376: the zone is as tall as its taller page, so the page names and
+/// the line above the zone stay put when the page turns — here Codex's
+/// page offers another account and Claude Code's does not.
+#[gpui_kit::test]
+fn the_names_of_the_pages_stay_put_when_the_page_turns(cx: &mut TestAppContext) {
+    let window = start_with(cx, 1, daemon_with_both(96.0));
+    let bounds = |cx: &mut TestAppContext, selector: &'static str| {
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.run_until_parked();
+        vcx.debug_bounds(selector).unwrap_or_else(|| panic!("no {selector}"))
+    };
+    let (zone, names) = (bounds(cx, "accounts"), bounds(cx, "accounts-page-claude"));
+    assert!(!has(cx, window, "accounts-suggest"), "Claude Code's page: nothing offered");
+    press(cx, window, "accounts-page-codex");
+    assert!(has(cx, window, "accounts-suggest"));
+    assert_eq!(bounds(cx, "accounts"), zone, "the zone did not change");
+    assert_eq!(bounds(cx, "accounts-page-claude"), names, "the names did not move");
+    press(cx, window, "accounts-page-claude");
+    assert_eq!(page(cx), Some(Provider::Claude), "the name is where it was, and turns back");
+}
+
+/// D376: with motion on, the fingers move the pages and a turn slides the
+/// new page in from the side they went to, into the place the old one had.
+#[gpui_kit::test]
+fn the_pages_follow_the_fingers_and_slide_into_place(cx: &mut TestAppContext) {
+    let window = start_with(cx, 1, daemon_with_both(30.0));
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    let rest = vcx.debug_bounds("accounts-trigger").unwrap();
+    let scroll = |phase, x: f32| ScrollWheelEvent {
+        position: rest.center(),
+        delta: ScrollDelta::Pixels(point(px(x), px(0.0))),
+        modifiers: Modifiers::default(),
+        touch_phase: phase,
+    };
+    vcx.simulate_event(scroll(TouchPhase::Started, 0.0));
+    vcx.simulate_event(scroll(TouchPhase::Moved, -40.0));
+    vcx.run_until_parked();
+    let pulled = vcx.debug_bounds("accounts-trigger").unwrap();
+    assert!(pulled.origin.x < rest.origin.x, "with the fingers: {pulled:?} from {rest:?}");
+    assert_eq!(page(cx), Some(Provider::Claude), "not turned while the fingers are down");
+
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_event(scroll(TouchPhase::Moved, -30.0));
+    vcx.simulate_event(scroll(TouchPhase::Ended, 0.0));
+    vcx.run_until_parked();
+    assert_eq!(page(cx), Some(Provider::Codex));
+    let coming = vcx.debug_bounds("accounts-trigger").unwrap();
+    assert!(coming.origin.x > rest.origin.x, "Codex's page comes in from the right: {coming:?}");
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+    assert_eq!(vcx.debug_bounds("accounts-trigger").unwrap(), rest, "in place");
+}
+
+/// D376: past the last page there is nothing to turn to — the page stays.
+#[gpui_kit::test]
+fn a_swipe_past_the_last_page_turns_nothing(cx: &mut TestAppContext) {
+    let window = start_with(cx, 1, daemon_with_both(30.0));
+    press(cx, window, "accounts-page-codex");
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let at = center(&mut vcx, "accounts-trigger");
+    for (phase, x) in [(TouchPhase::Started, 0.0), (TouchPhase::Moved, -90.0), (TouchPhase::Ended, 0.0)] {
+        vcx.simulate_event(ScrollWheelEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(x), px(0.0))),
+            modifiers: Modifiers::default(),
+            touch_phase: phase,
+        });
+    }
+    cx.run_until_parked();
+    assert_eq!(page(cx), Some(Provider::Codex));
+}
+
+/// A choice is said once the host has it: the menu closes on the click,
+/// and a name changing at the foot of the list is easy to miss.
+#[gpui_kit::test]
+fn a_choice_the_host_took_is_said(cx: &mut TestAppContext) {
+    let daemon = daemon_with_both(30.0);
+    let window = start_with(cx, 1, daemon.clone());
+    let informed = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).informed.clone());
+    press(cx, window, "accounts-page-codex");
+    press(cx, window, "accounts-trigger");
+    press(cx, window, "account-1");
+    assert_eq!(chosen(&daemon), [(Provider::Codex, WirePath::from("/home/u/.codex-work"))]);
+    let said = informed(cx);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("New Codex runs on ") && said[0].ends_with(" use work@example.com."), "{said:?}");
+}
+
+/// A page a newer build wrote is the first page here, and the layout in
+/// the same file is read, not set aside.
+#[gpui_kit::test]
+fn a_page_this_build_does_not_know_keeps_the_layout(cx: &mut TestAppContext) {
+    let mut layout = molf_layout::Workspace::new();
+    let window = layout.windows()[0].id;
+    layout.open(SessionId::new(0, 1), Place::Window(window)).unwrap();
+    let windows = serde_json::json!({ "version": 1, "layout": layout, "accounts_page": "gemini" }).to_string();
+    launch_with_files(cx, daemon_with_both(30.0), None, Some(&windows));
+    assert_eq!(page(cx), Some(Provider::Claude));
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).said.clone()), Vec::<String>::new(), "nothing set aside");
 }

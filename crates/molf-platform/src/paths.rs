@@ -17,6 +17,7 @@ use crate::Platform;
 const CONFIG_FLAG: &str = "--config-dir";
 const STATE_FLAG: &str = "--state-dir";
 const RUNTIME_FLAG: &str = "--runtime-dir";
+const SUPPORT_FLAG: &str = "--support-dir";
 
 /// The three directories of one molf installation.
 #[derive(Clone, Debug)]
@@ -103,9 +104,10 @@ impl Env {
 }
 
 impl Dirs {
-    /// Platform defaults, overridden by `--config-dir DIR`, `--state-dir DIR`
-    /// and `--runtime-dir DIR` (also spelled `--flag=DIR`) found anywhere in
-    /// `args`. Unrelated arguments are ignored: every role has its own.
+    /// Platform defaults, overridden by `--config-dir DIR`, `--state-dir DIR`,
+    /// `--runtime-dir DIR` and `--support-dir DIR` (also spelled
+    /// `--flag=DIR`) found anywhere in `args`. Unrelated arguments are
+    /// ignored: every role has its own.
     pub fn resolve(args: &[String]) -> Dirs {
         resolve_with(Platform::current(), &Env::from_process(), args)
     }
@@ -116,11 +118,9 @@ impl Dirs {
         Dirs { config: config.into(), state: state.into(), support: runtime.clone(), runtime, home: None }
     }
 
-    /// The three flags that reproduce these directories in another process.
-    /// All three always, even when they are the defaults: the sibling may run
+    /// The four flags that reproduce these directories in another process.
+    /// All four always, even when they are the defaults: the sibling may run
     /// with a different environment, and the point is that it must not matter.
-    /// The support directory needs no flag of its own: a runtime directory
-    /// given by flag takes it along (`resolve_with`).
     pub fn as_args(&self) -> Vec<String> {
         let text = |path: &Path| path.to_string_lossy().into_owned();
         vec![
@@ -130,6 +130,8 @@ impl Dirs {
             text(&self.state),
             RUNTIME_FLAG.to_string(),
             text(&self.runtime),
+            SUPPORT_FLAG.to_string(),
+            text(&self.support),
         ]
     }
 
@@ -243,9 +245,12 @@ impl Dirs {
 
 fn resolve_with(platform: Platform, env: &Env, args: &[String]) -> Dirs {
     let chosen = flag(args, RUNTIME_FLAG);
-    // A runtime directory given by hand — a test, a portable install — keeps
-    // everything of the daemon's together and touches nothing of the person's.
-    let support = chosen.clone().unwrap_or_else(|| default_support(platform, env));
+    // A runtime directory given by hand without a support one — a test, a
+    // portable install — keeps everything of the daemon's together and
+    // touches nothing of the person's.
+    let support = flag(args, SUPPORT_FLAG)
+        .or_else(|| chosen.clone())
+        .unwrap_or_else(|| default_support(platform, env));
     let runtime = chosen.unwrap_or_else(|| default_runtime(platform, env));
     let config = flag(args, CONFIG_FLAG).unwrap_or_else(|| default_config(platform, env, &runtime));
     let state = flag(args, STATE_FLAG).unwrap_or_else(|| default_state(platform, env, &runtime));
@@ -476,6 +481,11 @@ mod tests {
         assert_eq!(dirs.state, PathBuf::from("/s"));
         assert_eq!(dirs.runtime, PathBuf::from("/r"));
         assert_eq!(dirs.support, PathBuf::from("/r"), "a runtime given by hand takes the support files along");
+
+        // What the window hands the daemon it starts: the defaults, all four.
+        let defaults = resolve_with(Platform::Linux, &env(), &[]);
+        let daemon = resolve_with(Platform::Linux, &Env::default(), &defaults.as_args());
+        assert_eq!(daemon.support, PathBuf::from("/home/ada/.local/share/molf"));
 
         let again = resolve_with(Platform::MacOs, &Env::default(), &dirs.as_args());
         assert_eq!(

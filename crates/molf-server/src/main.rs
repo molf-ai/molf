@@ -21,9 +21,9 @@
 //!                         of another build looks for it through ssh
 //!
 //! `molf --status` and its kin run these. Every command but `hook`,
-//! `version` and `wire` takes `--config-dir`, `--state-dir` and `--runtime-dir`, as
-//! every role of `molf` does, so a test never touches the person's own
-//! files.
+//! `version` and `wire` takes `--config-dir`, `--state-dir`, `--runtime-dir`
+//! and `--support-dir`, as every role of `molf` does, so a test never
+//! touches the person's own files.
 //!
 //! The daemon itself is this package's library (`lib.rs`); the modules
 //! declared here are the commands, and none of them is part of it.
@@ -41,7 +41,7 @@ use molf_platform::{Dirs, logging};
 pub const BUILD: &str = env!("MOLF_BUILD");
 
 /// The flags that take a directory; `Dirs` reads them.
-const DIR_FLAGS: &[&str] = &["--config-dir", "--state-dir", "--runtime-dir"];
+const DIR_FLAGS: &[&str] = &["--config-dir", "--state-dir", "--runtime-dir", "--support-dir"];
 
 /// Given by `molf` when it hands `--status` and its kin over: what this
 /// process says names the command the person typed (`cli::Typed`).

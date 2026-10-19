@@ -500,8 +500,10 @@ impl Shell {
 
     /// The conversations the list offers under the folder at `index` of
     /// `all` (S13): of its host, filed by the rule the sessions are filed
-    /// by — the deepest folder holding it, unless the conversation is in
-    /// another repository nested inside that folder (D441) — newest first.
+    /// by, [`projects::folder_of`] — the deepest folder holding it, unless
+    /// the conversation is in another repository nested inside that folder
+    /// (D441); else the folder whose own is its repository's root (D442) —
+    /// newest first.
     pub fn conversations_of<'a>(&'a self, all: &[ListFolder], index: usize) -> Vec<&'a Conversation> {
         let folder = &all[index];
         let Some(conversations) = self.conversations.by_host.get(&folder.host) else { return Vec::new() };
@@ -511,7 +513,7 @@ impl Shell {
             .iter()
             .filter(|c| {
                 let repo = c.repo.as_ref().map(|repo| (repo.root.as_path(), repo.worktree.as_path()));
-                projects::project_of(&folders, &folder.host, c.cwd.as_path(), repo).map(|(i, _)| i) == Some(index)
+                projects::folder_of(&folders, &folder.host, c.cwd.as_path(), repo).map(|(i, _)| i) == Some(index)
             })
             .collect()
     }

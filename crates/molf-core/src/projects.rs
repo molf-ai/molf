@@ -11,8 +11,9 @@
 //! 2. else its repository, as a project of its own (automatic);
 //! 3. else "Other", one per host.
 //!
-//! A past conversation goes under a folder of the list by the first rule,
-//! the same [`project_of`]: what a session there would be filed under.
+//! A past conversation goes under a folder of the list by the whole first
+//! rule, the same [`folder_of`]: what a session there would be filed under,
+//! in a worktree beside its project's folder too (D442).
 //!
 //! Membership is decided anew on every draw: `cd` moves a session and
 //! nothing is stored about it. The archive kept a manual "home" per session
@@ -94,6 +95,34 @@ pub fn project_of<H: PartialEq>(
     best.map(|(index, _, worktree)| (index, worktree))
 }
 
+/// The person's project of `host` a row at `cwd` in `repo` goes under —
+/// the whole first rule of S12: the folder that holds it ([`project_of`]),
+/// else the project whose own folder is the root of its repository, for a
+/// worktree of it that lives elsewhere — with the worktree it is in when
+/// that is not the project's own folder. The list files its sessions by it
+/// and the conversations by it too (D442): a conversation in a worktree
+/// beside the repository's project, `~/Git/app-fix` of `~/Git/app`, is
+/// that project's, as its session would be — not lost because the `~/Git`
+/// around it no longer takes it (D441). Of a list's folders, a repository
+/// no project holds has its root as its own folder, and is found the same
+/// way.
+pub fn folder_of<H: PartialEq>(
+    projects: &[Folders<H>],
+    host: &H,
+    cwd: &Path,
+    repo: Option<(&Path, &Path)>,
+) -> Option<(usize, Option<PathBuf>)> {
+    // A project's own folder, to know a worktree of it elsewhere by its
+    // repository.
+    let own = |index: usize| projects[index].folders.first().map(|f| PathBuf::from(f.trim_end_matches('/')));
+    if let Some((project, worktree)) = project_of(projects, host, cwd, repo) {
+        return Some((project, worktree.or_else(|| linked(repo, &own(project).unwrap_or_default()))));
+    }
+    let (root, _) = repo?;
+    let project = (0..projects.len()).find(|i| projects[*i].host == *host && own(*i).as_deref() == Some(root))?;
+    Some((project, linked(repo, &own(project).unwrap_or_default())))
+}
+
 /// What a folder of the list is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Kind<H> {
@@ -152,20 +181,8 @@ pub fn groups<'a, K: Copy, H: PartialEq + Ord + Clone + 'a>(
         (0..projects.len()).map(|index| Group { kind: Kind::Project(index), rows: Vec::new() }).collect();
     let mut repos: Vec<Group<K, H>> = Vec::new();
     let mut others: Vec<Group<K, H>> = Vec::new();
-    // A project's own folder, to know a worktree of it elsewhere by its
-    // repository.
-    let own = |index: usize| projects[index].folders.first().map(|f| PathBuf::from(f.trim_end_matches('/')));
     for (index, row) in rows.into_iter().enumerate() {
-        let by_folder = project_of(projects, &row.host, row.cwd, row.repo);
-        let by_repo = || {
-            let (root, _) = row.repo?;
-            (0..projects.len()).find(|i| projects[*i].host == row.host && own(*i).as_deref() == Some(root))
-        };
-        if let Some((project, worktree)) = by_folder {
-            let worktree = worktree.or_else(|| linked(row.repo, &own(project).unwrap_or_default()));
-            filed[project].rows.push(Filed { index, key: row.key, worktree });
-        } else if let Some(project) = by_repo() {
-            let worktree = linked(row.repo, &own(project).unwrap_or_default());
+        if let Some((project, worktree)) = folder_of(projects, &row.host, row.cwd, row.repo) {
             filed[project].rows.push(Filed { index, key: row.key, worktree });
         } else if let Some((root, _)) = row.repo {
             let kind = Kind::Repo(row.host.clone(), root.to_path_buf());
@@ -507,6 +524,24 @@ mod tests {
         let list = [project(0, &["/h/Git"]), project(0, &["/h/Git/a"])];
         assert_eq!(project_of(&list, &0, p("/h/Git/a/src"), nested), Some((1, None)));
         assert_eq!(project_of(&list, &0, p("/h/Git/b"), None), Some((0, None)), "a folder in no repository");
+    }
+
+    /// D442: a conversation is filed by the whole first rule, as a session
+    /// is: one in a worktree beside a project's repository — which the
+    /// `/g` around it does not take (D441) and no folder of the project
+    /// holds — is that project's, in its worktree, not `/g`'s and not
+    /// nobody's.
+    #[test]
+    fn a_worktree_beside_its_project_is_the_project_s_by_its_root() {
+        let p = |s: &'static str| Path::new(s);
+        let projects = [project(0, &["/g"]), project(0, &["/g/app"])];
+        let fix = Some((p("/g/app"), p("/g/app-fix")));
+        assert_eq!(project_of(&projects, &0, p("/g/app-fix/src"), fix), None, "no folder holds it");
+        assert_eq!(folder_of(&projects, &0, p("/g/app-fix/src"), fix), Some((1, Some(PathBuf::from("/g/app-fix")))));
+        assert_eq!(folder_of(&projects, &1, p("/g/app-fix/src"), fix), None, "another host's project");
+        let mono = Some((p("/g/app"), p("/g/app")));
+        assert_eq!(folder_of(&projects, &0, p("/g/app/src"), mono), Some((1, None)), "by its folder first");
+        assert_eq!(folder_of(&projects, &0, p("/g/notes"), None), Some((0, None)));
     }
 
     /// D393: a mark is a Lucide name, a favicon by its domain or an image by

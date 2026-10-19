@@ -11,9 +11,12 @@
 //! anything they run under: a listener among those is refused, since
 //! stopping it is stopping the session.
 //!
-//! SIGTERM first; what still listens after [`GRACE`] gets SIGKILL — only
-//! when the same process still holds the port, so a server that left and a
-//! new one in its place are not confused.
+//! SIGTERM first; what still listens after the grace (`Timing::port_grace`,
+//! three seconds) gets SIGKILL — only when the same process still holds the
+//! port, so a server that left and a new one in its place are not
+//! confused. Every target is signalled even when the system refuses one:
+//! the rest are still waited for and killed, and the refusal is said at
+//! the end.
 
 #![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 
@@ -22,10 +25,6 @@ use std::collections::{HashMap, HashSet};
 use molf_proto::{CallError, PortFailure, SessionId};
 
 use super::{Process, SessionRoot};
-
-/// How long a server has to leave after SIGTERM before SIGKILL.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-const GRACE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// How long a port may take to be let go of after SIGKILL.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -121,38 +120,91 @@ pub(crate) fn is_agent(name: &str) -> bool {
 }
 
 /// Stops what listens on `port` for `session` (D432): SIGTERM to each
-/// target, up to [`GRACE`] for the port to be let go of, SIGKILL to the
+/// target, up to `grace` for the port to be let go of, SIGKILL to the
 /// target of a listener that still holds it, and a moment more. `spared`
 /// are the processes that must live — every session's program and agent;
 /// the daemon is added here.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn stop(session: SessionId, port: u16, sessions: &[SessionRoot], spared: &[u32]) -> Result<(), CallError> {
+pub(crate) fn stop(
+    session: SessionId,
+    port: u16,
+    sessions: &[SessionRoot],
+    spared: &[u32],
+    grace: std::time::Duration,
+) -> Result<(), CallError> {
     let uid = super::uid();
     let found = holders(sessions, session, port, uid);
     let agents = found.names.iter().filter(|(_, name)| is_agent(name)).map(|(pid, _)| *pid);
     let seeds: Vec<u32> = spared.iter().copied().chain(agents).chain([std::process::id()]).collect();
     let kept = with_ancestors(seeds, &found.processes);
-    let targets =
-        plan(&found.listeners, &found.processes, |pid| found.mine.contains(&pid), &kept).map_err(CallError::port)?;
+    let targets = match plan(&found.listeners, &found.processes, |pid| found.mine.contains(&pid), &kept) {
+        Ok(targets) => targets,
+        Err(failure) => {
+            tracing::info!(%session, port, ?failure, "nothing stopped");
+            return Err(CallError::port(failure));
+        }
+    };
     tracing::info!(%session, port, ?targets, "stopping what listens");
-    send(&targets, libc::SIGTERM)?;
+    let (signalled, refused) = send(&targets, libc::SIGTERM);
+    let settled = settle(session, port, signalled, grace, uid);
+    // A target never signalled is said first: those that were may well
+    // have left, and the one that stays is the one to tell of.
+    match refused {
+        Some(message) => Err(CallError::port(PortFailure::Signal { message })),
+        None => settled,
+    }
+}
+
+/// The signalled `targets` given `grace` to let go of the port, SIGKILL to
+/// those whose listener still holds it, and [`AFTER_KILL`] more.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn settle(
+    session: SessionId,
+    port: u16,
+    targets: Vec<(u32, Target)>,
+    grace: std::time::Duration,
+    uid: u32,
+) -> Result<(), CallError> {
+    // Not seeing the port again is not seeing it let go of: nothing is
+    // killed on a guess, and the stop is not said to have worked.
+    let unseen = || {
+        tracing::warn!(%session, port, "the port could not be looked at again");
+        CallError::port(PortFailure::Signal { message: UNSEEN.to_string() })
+    };
+    if targets.is_empty() {
+        return Ok(());
+    }
     let listeners: Vec<u32> = targets.iter().map(|(pid, _)| *pid).collect();
-    let left = wait(GRACE, || still(port, &listeners, uid));
+    let left = wait(grace, || still(port, &listeners, uid)).ok_or_else(unseen)?;
     if left.is_empty() {
         return Ok(());
     }
     tracing::info!(%session, port, ?left, "still listening after SIGTERM: SIGKILL");
     let stubborn: Vec<(u32, Target)> = targets.into_iter().filter(|(pid, _)| left.contains(pid)).collect();
-    send(&stubborn, libc::SIGKILL)?;
-    match wait(AFTER_KILL, || still(port, &left, uid)).is_empty() {
-        true => Ok(()),
-        false => Err(CallError::port(PortFailure::Survived)),
+    let (killed, refused) = send(&stubborn, libc::SIGKILL);
+    let killed: Vec<u32> = killed.iter().map(|(pid, _)| *pid).collect();
+    let survived = !killed.is_empty() && !wait(AFTER_KILL, || still(port, &killed, uid)).ok_or_else(unseen)?.is_empty();
+    match (refused, survived) {
+        (Some(message), _) => Err(CallError::port(PortFailure::Signal { message })),
+        (None, true) => Err(CallError::port(PortFailure::Survived)),
+        (None, false) => Ok(()),
     }
 }
 
+/// What a stop says when the port could not be looked at again after the
+/// signal: `lsof` did not run (macOS; `/proc` is always there to read).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const UNSEEN: &str = "lsof could not be run to see whether the server left";
+
 /// No way to say who listens here: nothing is stopped.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) fn stop(_: SessionId, _: u16, _: &[SessionRoot], _: &[u32]) -> Result<(), CallError> {
+pub(crate) fn stop(
+    _: SessionId,
+    _: u16,
+    _: &[SessionRoot],
+    _: &[u32],
+    _: std::time::Duration,
+) -> Result<(), CallError> {
     Err(CallError::new(molf_proto::ErrorCode::Unsupported))
 }
 
@@ -162,8 +214,8 @@ fn holders(sessions: &[SessionRoot], session: SessionId, port: u16, uid: u32) ->
 }
 
 #[cfg(target_os = "linux")]
-fn still(port: u16, pids: &[u32], _uid: u32) -> Vec<u32> {
-    super::linux::still(std::path::Path::new("/proc"), port, pids)
+fn still(port: u16, pids: &[u32], _uid: u32) -> Option<Vec<u32>> {
+    Some(super::linux::still(std::path::Path::new("/proc"), port, pids))
 }
 
 #[cfg(target_os = "macos")]
@@ -172,49 +224,78 @@ fn holders(sessions: &[SessionRoot], session: SessionId, port: u16, uid: u32) ->
 }
 
 #[cfg(target_os = "macos")]
-fn still(port: u16, pids: &[u32], uid: u32) -> Vec<u32> {
+fn still(port: u16, pids: &[u32], uid: u32) -> Option<Vec<u32>> {
     super::mac::still(port, pids, uid)
 }
 
-/// `signal` to each target once. A target gone meanwhile has done what was
-/// asked; one the system will not let us signal is said in its words.
+/// `signal` to each target once: those it reached — a target gone
+/// meanwhile has done what was asked — and the system's words for the
+/// first it would not let us signal. One refusal does not keep the signal
+/// from the rest: a server of two processes, one of them refused, still
+/// has the other stopped.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn send(targets: &[(u32, Target)], signal: libc::c_int) -> Result<(), CallError> {
-    let mut sent: Vec<Target> = Vec::new();
+fn send(targets: &[(u32, Target)], signal: libc::c_int) -> (Vec<(u32, Target)>, Option<String>) {
+    send_with(targets, |pid| {
+        // SAFETY: a plain syscall with a pid `send_with` checked.
+        if unsafe { libc::kill(pid, signal) } == 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        match error.raw_os_error() == Some(libc::ESRCH) {
+            true => Ok(()),
+            false => {
+                tracing::warn!(pid, signal, "not signalled: {error}");
+                Err(error.to_string())
+            }
+        }
+    })
+}
+
+/// [`send`] with `kill` for the system call: `Err` with its words when it
+/// was refused.
+fn send_with(
+    targets: &[(u32, Target)],
+    mut kill: impl FnMut(i32) -> Result<(), String>,
+) -> (Vec<(u32, Target)>, Option<String>) {
+    let mut done: Vec<(Target, bool)> = Vec::new();
+    let mut refused = None;
     for (_, target) in targets {
-        if sent.contains(target) {
+        if done.iter().any(|(sent, _)| sent == target) {
             continue;
         }
-        sent.push(*target);
         // A group is a negative pid to `kill`; 0 and -1 would be this
         // process's group and every process, and `plan` never names them.
         let pid = match *target {
             Target::Group(group) => i32::try_from(group).ok().filter(|group| *group > 1).map(|group| -group),
             Target::Process(pid) => i32::try_from(pid).ok().filter(|pid| *pid > 1),
         };
-        let Some(pid) = pid else { continue };
-        // SAFETY: a plain syscall with a pid checked above.
-        if unsafe { libc::kill(pid, signal) } == 0 {
-            continue;
-        }
-        let error = std::io::Error::last_os_error();
-        if error.raw_os_error() != Some(libc::ESRCH) {
-            tracing::warn!(?target, signal, "not signalled: {error}");
-            return Err(CallError::port(PortFailure::Signal { message: error.to_string() }));
-        }
+        let reached = match pid.map(&mut kill) {
+            Some(Err(message)) => {
+                refused.get_or_insert(message);
+                false
+            }
+            Some(Ok(())) => true,
+            None => false,
+        };
+        done.push((*target, reached));
     }
-    Ok(())
+    let reached = targets
+        .iter()
+        .filter(|(_, target)| done.iter().any(|(sent, reached)| sent == target && *reached))
+        .copied()
+        .collect();
+    (reached, refused)
 }
 
 /// What `left` says is still there, looked at every [`POLL`] until it says
-/// nothing or `limit` has passed.
+/// nothing or `limit` has passed; `None` as soon as it cannot say.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn wait(limit: std::time::Duration, mut left: impl FnMut() -> Vec<u32>) -> Vec<u32> {
+fn wait(limit: std::time::Duration, mut left: impl FnMut() -> Option<Vec<u32>>) -> Option<Vec<u32>> {
     let end = std::time::Instant::now() + limit;
     loop {
-        let now = left();
+        let now = left()?;
         if now.is_empty() || std::time::Instant::now() >= end {
-            return now;
+            return Some(now);
         }
         std::thread::sleep(POLL);
     }
@@ -284,6 +365,33 @@ mod tests {
         assert_eq!(plan(&[200]), Err(PortFailure::OwnProcess), "the agent");
         assert_eq!(plan(&[50]), Err(PortFailure::OwnProcess), "the daemon");
         assert_eq!(plan(&[301, 200]), Err(PortFailure::OwnProcess), "one of them the agent");
+    }
+
+    /// One target the system refuses does not keep the signal from the
+    /// rest; a group two listeners share is signalled once; a pid that
+    /// would be every process is not signalled at all.
+    #[test]
+    fn every_target_is_signalled_and_the_first_refusal_kept() {
+        let targets = [
+            (301, Target::Group(300)),
+            (300, Target::Group(300)),
+            (7, Target::Process(7)),
+            (8, Target::Process(8)),
+            (9, Target::Process(9)),
+            (1, Target::Process(1)),
+        ];
+        let mut asked = Vec::new();
+        let (reached, refused) = send_with(&targets, |pid| {
+            asked.push(pid);
+            match pid {
+                7 => Err("Operation not permitted".into()),
+                8 => Err("a second refusal".into()),
+                _ => Ok(()),
+            }
+        });
+        assert_eq!(asked, [-300, 7, 8, 9], "each once, the group negative, init never");
+        assert_eq!(reached, [(301, Target::Group(300)), (300, Target::Group(300)), (9, Target::Process(9))]);
+        assert_eq!(refused.as_deref(), Some("Operation not permitted"), "the first refusal's words");
     }
 
     #[test]

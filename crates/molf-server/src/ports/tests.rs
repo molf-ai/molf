@@ -96,17 +96,28 @@ fn lsof_says_each_process_s_listening_sockets() {
     assert_eq!(parse_lsof(text), [(501, 3000), (501, 9229), (502, 5173)]);
 }
 
-/// `ps -o pid=,ppid=,pgid=,uid=,ruid=,comm=`: our user's processes only,
-/// each with its group and its program's name — a path with spaces, too
-/// (D432).
+/// `ps -o pid=,ppid=,pgid=,uid=,ruid=,comm=`: every process, each with
+/// its group, its program's name — a path with spaces, too — and whether
+/// it is wholly our user's (D432): `sudo` in a job of ours, its real user
+/// ours and its effective one root, is not, nor is the reverse.
 #[test]
-fn ps_says_our_processes_with_their_groups_and_names() {
-    let text = "  PID  PPID  PGID UID RUID COMM\n    1     0     1    0    0 /sbin/launchd\n  501     1   501 1000 1000 /usr/local/bin/node\n 502 501 501 1000 1000 /Applications/Some App.app/Contents/MacOS/claude\n 503 1 503 1000 0 /usr/bin/sudo\n 504 1 504 1000 1000\n bad line\n";
+fn ps_says_every_process_with_its_group_name_and_whether_it_is_ours() {
+    let text = "  PID  PPID  PGID UID RUID COMM\n    1     0     1    0    0 /sbin/launchd\n  501     1   501 1000 1000 /usr/local/bin/node\n 502 501 501 1000 1000 /Applications/Some App.app/Contents/MacOS/claude\n 503 501 501 0 1000 /usr/bin/sudo\n 505 1 505 1000 0 /usr/bin/odd\n 504 1 504 1000 1000\n bad line\n";
     let found = parse_ps(text, 1000);
-    let named: Vec<(u32, Option<u32>, &str)> =
-        found.iter().map(|(process, name)| (process.pid, process.group, name.as_str())).collect();
-    assert_eq!(named, [(501, Some(501), "node"), (502, Some(501), "claude"), (504, Some(504), "")]);
-    assert_eq!(found[1].0.ppid, 501);
+    let named: Vec<(u32, Option<u32>, &str, bool)> =
+        found.iter().map(|ps| (ps.process.pid, ps.process.group, ps.name.as_str(), ps.ours)).collect();
+    assert_eq!(
+        named,
+        [
+            (1, Some(1), "launchd", false),
+            (501, Some(501), "node", true),
+            (502, Some(501), "claude", true),
+            (503, Some(501), "sudo", false),
+            (505, Some(505), "odd", false),
+            (504, Some(504), "", true),
+        ]
+    );
+    assert_eq!(found[2].process.ppid, 501);
 }
 
 /// A port this test process listens on is its own session's, as the

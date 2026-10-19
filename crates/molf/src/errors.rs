@@ -125,16 +125,24 @@ pub fn describe_integration(failure: &molf_proto::IntegrationFailure, host: Opti
     }
 }
 
-/// Why the server on `port` was not stopped (D432). What the system said
-/// goes into a slot, quoted.
-pub fn describe_port(failure: &molf_proto::PortFailure, port: u16) -> String {
+/// Why the server on `port` was not stopped (D432), naming `host` when the
+/// window has several (D258, D435). What the system said goes into a
+/// slot, quoted.
+pub fn describe_port(failure: &molf_proto::PortFailure, port: u16, host: Option<&str>) -> String {
     use molf_proto::PortFailure as F;
     let port = port.to_string();
-    match failure {
-        F::NotListening => t!("port-stop-not-listening", port = port.as_str()),
-        F::OwnProcess => t!("port-stop-own", port = port.as_str()),
-        F::Signal { message } => t!("port-stop-refused", port = port.as_str(), detail = message.as_str()),
-        F::Survived => t!("port-stop-survived", port = port.as_str()),
+    let port = port.as_str();
+    match (failure, host) {
+        (F::NotListening, None) => t!("port-stop-not-listening", port = port),
+        (F::NotListening, Some(host)) => t!("port-stop-not-listening-on", port = port, host = host),
+        (F::OwnProcess, None) => t!("port-stop-own", port = port),
+        (F::OwnProcess, Some(host)) => t!("port-stop-own-on", port = port, host = host),
+        (F::Signal { message }, None) => t!("port-stop-refused", port = port, detail = message.as_str()),
+        (F::Signal { message }, Some(host)) => {
+            t!("port-stop-refused-on", port = port, host = host, detail = message.as_str())
+        }
+        (F::Survived, None) => t!("port-stop-survived", port = port),
+        (F::Survived, Some(host)) => t!("port-stop-survived-on", port = port, host = host),
     }
 }
 

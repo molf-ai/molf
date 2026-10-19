@@ -351,11 +351,16 @@ port-stop-forwarding = Stop forwarding { $port }
 port-no-free = No port near { $port } is free on this machine to forward it to.
 port-forward-failed = Port { $port } could not be forwarded: { $reason }
 # The × on a port's chip (D432): stops what listens there on the session's host.
+# The "-on" forms name the host, when the window has several (D258, D435).
 port-stop = Stop the server on port { $port }
 port-stop-not-listening = Nothing of this session listens on port { $port } any more.
-port-stop-own = Port { $port } is held by the session's own program. Stop the session to stop it.
+port-stop-not-listening-on = Nothing of this session listens on port { $port } on { $host } any more.
+port-stop-own = Port { $port } is held by a session's program, an agent or the daemon, and is not stopped from here.
+port-stop-own-on = Port { $port } on { $host } is held by a session's program, an agent or the daemon, and is not stopped from here.
 port-stop-refused = The server on port { $port } could not be stopped: { $detail }
+port-stop-refused-on = The server on port { $port } on { $host } could not be stopped: { $detail }
 port-stop-survived = The server on port { $port } still listens after it was killed.
+port-stop-survived-on = The server on port { $port } on { $host } still listens after it was killed.
 
 ## Projects in the list (spec/sessions.md S12)
 

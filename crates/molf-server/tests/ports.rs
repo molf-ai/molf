@@ -71,6 +71,64 @@ while True:
     time.sleep(0.2)
 ";
 
+/// Ignores SIGTERM and listens on the port it is given: only SIGKILL
+/// stops it. Writes its pid to the file it is given once it listens.
+#[cfg(target_os = "linux")]
+const DEAF: &str = "import os, signal, socket, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(('127.0.0.1', int(sys.argv[1])))
+s.listen()
+with open(sys.argv[2], 'w') as f:
+    f.write(str(os.getpid()))
+time.sleep(120)
+";
+
+/// Lets go of its port on SIGTERM and runs on: what SIGKILL is not for.
+#[cfg(target_os = "linux")]
+const POLITE: &str = "import os, signal, socket, sys, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(('127.0.0.1', int(sys.argv[1])))
+s.listen()
+signal.signal(signal.SIGTERM, lambda *_: s.close())
+with open(sys.argv[2], 'w') as f:
+    f.write(str(os.getpid()))
+time.sleep(120)
+";
+
+/// Whether something listens on `port` of loopback.
+#[cfg(target_os = "linux")]
+fn answers(port: u16) -> bool {
+    std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+}
+
+/// A port of loopback free a moment ago, from `from` on.
+#[cfg(target_os = "linux")]
+fn free(from: u16) -> u16 {
+    (from..from + 200).find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok()).unwrap()
+}
+
+/// Whether `pid` has ended.
+#[cfg(target_os = "linux")]
+fn gone(pid: u32) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Err(_) => true,
+        // A zombie holds nothing and waits only to be reaped by its shell.
+        Ok(stat) => stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')),
+    }
+}
+
+/// A folder for a test's servers. Not under `/tmp`: the other tests'
+/// daemons run in this process with sessions in `/tmp`, and would take
+/// these servers for theirs by their folder (D420) — and theirs would be
+/// this one's.
+#[cfg(target_os = "linux")]
+fn project(prefix: &str) -> tempfile::TempDir {
+    tempfile::Builder::new().prefix(prefix).tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+}
+
 /// D432: the × on a port's chip stops what listens there — a job with its
 /// own group whole, so its parent does not start it again; a server in the
 /// shell's own group alone, the shell left running — and stops nothing for
@@ -79,27 +137,14 @@ while True:
 #[cfg(target_os = "linux")]
 #[test]
 fn stopping_a_port_stops_the_session_s_server_and_nothing_else() {
-    use std::{
-        net::{TcpListener, TcpStream},
-        time::Duration,
-    };
+    use std::{net::TcpListener, time::Duration};
 
-    let answers = |port: u16| TcpStream::connect(("127.0.0.1", port)).is_ok();
-    let free = |from: u16| (from..from + 200).find(|port| TcpListener::bind(("127.0.0.1", *port)).is_ok()).unwrap();
-    let gone = |pid: u32| match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Err(_) => true,
-        // A zombie holds nothing and waits only to be reaped by its shell.
-        Ok(stat) => stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')),
-    };
     let failure = |error: CallError| error.port_failure().cloned();
 
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::Subscribe);
-    // Not under `/tmp`: the other tests' daemons run in this process with
-    // sessions in `/tmp`, and would take these servers for theirs by their
-    // folder (D420) — and theirs would be this one's.
-    let project = tempfile::Builder::new().prefix("molf-stop").tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let project = project("molf-stop");
     std::fs::write(project.path().join("listen.py"), LISTEN).unwrap();
     std::fs::write(project.path().join("job.py"), JOB).unwrap();
     let (job, beside, own) = (free(20900), free(21100), free(21300));
@@ -149,6 +194,55 @@ fn stopping_a_port_stops_the_session_s_server_and_nothing_else() {
     for session in [shell, server] {
         peer.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
     }
+}
+
+/// D432, D435: a server deaf to SIGTERM gets SIGKILL once the grace is
+/// over; one that lets go of its port on SIGTERM and runs on is not
+/// killed — SIGKILL goes only to a process that still holds the port.
+#[cfg(target_os = "linux")]
+#[test]
+fn sigkill_goes_only_to_what_still_holds_the_port_after_the_grace() {
+    use std::time::{Duration, Instant};
+
+    let grace = Duration::from_millis(400);
+    let daemon = start_timed(molf_server::Timing { port_grace: grace, ..Default::default() });
+    let peer = connect(&daemon);
+    let project = project("molf-kill");
+    std::fs::write(project.path().join("deaf.py"), DEAF).unwrap();
+    std::fs::write(project.path().join("polite.py"), POLITE).unwrap();
+    let (deaf, polite) = (free(21700), free(21900));
+    // Both in the shell's own group, without job control: each is
+    // signalled alone.
+    let script = format!("python3 deaf.py {deaf} deaf.pid & python3 polite.py {polite} polite.pid & sleep 120");
+    let shell = peer.spawn_program(project.path(), Some(sh()), &["-c", &script]);
+    let pid_of = |name: &str| {
+        let file = project.path().join(name);
+        let mut pid = None;
+        assert!(
+            until(|| {
+                pid = std::fs::read_to_string(&file).ok().and_then(|t| t.parse::<u32>().ok());
+                pid.is_some()
+            }),
+            "no {name}"
+        );
+        pid.unwrap()
+    };
+    let (deaf_pid, polite_pid) = (pid_of("deaf.pid"), pid_of("polite.pid"));
+    assert!(until(|| answers(deaf) && answers(polite)), "the servers never listened");
+
+    let asked = Instant::now();
+    peer.ok(Call::StopPort { session: shell.id, port: deaf });
+    assert!(asked.elapsed() >= grace, "SIGTERM had its grace first");
+    assert!(!answers(deaf), "the deaf server's port is free");
+    assert!(until(|| gone(deaf_pid)), "SIGKILL ended it");
+
+    peer.ok(Call::StopPort { session: shell.id, port: polite });
+    assert!(!answers(polite), "the polite server let go of its port");
+    std::thread::sleep(grace * 2);
+    assert!(!gone(polite_pid), "and runs on: it held nothing any more, so no SIGKILL");
+    // SAFETY: a plain syscall; the test's own child, checked alive above.
+    unsafe { libc::kill(polite_pid as libc::pid_t, libc::SIGKILL) };
+    peer.ok(Call::Kill { session: shell.id, incarnation: shell.incarnation, if_idle: false });
 }
 
 #[cfg(target_os = "linux")]

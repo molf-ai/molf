@@ -140,7 +140,8 @@ fn a_port_that_could_not_be_stopped_is_said(cx: &mut TestAppContext) {
     assert_eq!(
         crate::errors::describe_port(
             &molf_proto::PortFailure::Signal { message: "Operation not permitted".into() },
-            80
+            80,
+            None
         ),
         crate::t!("port-stop-refused", port = "80", detail = "Operation not permitted"),
         "the system's words, quoted"
@@ -164,6 +165,19 @@ fn a_stopped_port_s_forward_goes_with_it(cx: &mut TestAppContext) {
     assert_eq!(forwarding(cx, host, 5173), None);
     assert_eq!(forwards(&devbox).last(), Some(&(5173, 5173, true)), "the forward cancelled");
     assert!(!has(cx, window, "port-1-1-5173"));
+}
+
+/// D435: with two hosts in the window, what another host's daemon would
+/// not stop is said with that host's name.
+#[gpui_kit::test]
+fn another_host_s_refusal_names_the_host(cx: &mut TestAppContext) {
+    let (host, window, devbox) = devbox_listening(cx, &[5173]);
+    *devbox.0.refuse_stop.borrow_mut() = Some(molf_proto::PortFailure::Survived);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_port(SessionId::new(host, 1), 5173, cx)));
+    cx.run_until_parked();
+    let said = cx.update(|cx| shell::shell(cx).read(cx).said.clone());
+    assert_eq!(said.last(), Some(&crate::t!("port-stop-survived-on", port = "5173", host = "devbox")));
+    assert!(has(cx, window, "port-1-1-5173"), "the chip stays");
 }
 
 #[gpui_kit::test]

@@ -448,7 +448,10 @@ impl ChatView {
     /// A command of the composer's toolbar (D362), typed for the person as a
     /// message would be (D291) but with no bubble: the conversation shows it
     /// as a command once the agent took it. A refusal is said as any failed
-    /// call is.
+    /// call is. The dialog Claude Code may answer `/model` and `/effort` with
+    /// — the conversation in its prompt cache — is confirmed by the daemon
+    /// before the next message goes in (D441): the person chose here, and
+    /// the chat does not show it.
     fn command(&mut self, text: String, cx: &mut Context<Self>) {
         let (host, session) = (self.host, self.session);
         shell::later(cx, move |shell, _| {

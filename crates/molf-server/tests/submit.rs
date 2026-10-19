@@ -294,9 +294,14 @@ fn an_ended_pty_with_pending_messages_remains_in_the_session_list() {
 /// by `$ARGV[1]`: `defer` — held and pressed by the program itself once the
 /// paste is in, as Claude Code does, a paste meanwhile joining the line;
 /// `late` — the same, and the paste drawn only once it is in, as a busy
-/// Claude Code draws it; `drop` — lost; `deaf` — every Enter lost, ever.
-/// What it takes is a line in the log `$ARGV[0]`: `paste …`, `held`,
-/// `dropped`, `message …`.
+/// Claude Code draws it; `drop` — lost; `deaf` — every Enter lost, ever;
+/// `blink` — `defer`, and every 50 ms a repaint hides the cursor for 10 ms,
+/// as a frame caught between two pty reads does (D441); `dialog` — `defer`,
+/// and a `/model x` sent opens Claude Code's "Switch model?" in the line's
+/// place, the cursor at the start of its focused "Yes" — a paste is lost
+/// there and an Enter confirms it (D441). What it takes is a line in the
+/// log `$ARGV[0]`: `paste …`, `held`, `dropped`, `message …`, `lost …`,
+/// `confirmed`.
 const INPUT_LINE: &str = r#"
 use strict; use IO::Select; use Time::HiRes qw(time);
 my ($log, $mode, $hold) = @ARGV;
@@ -305,22 +310,37 @@ select((select($out), $| = 1)[0]); $| = 1;
 system('stty raw -echo');
 print "\e[?2004h";
 my $in = IO::Select->new(\*STDIN);
-my ($line, $buf, $busy, $held, $undrawn) = ('', '', 0, 0, 0);
+my ($line, $buf, $busy, $held, $undrawn, $dialog, $hidden) = ('', '', 0, 0, 0, 0, 0);
+my $blink = $mode eq 'blink' ? time + 0.05 : 0;
 sub draw { print "\r\e[K> $line"; }
-sub send_line { print $out "message $line\n"; print "\r\n"; $line = ''; draw(); }
+sub ask { $dialog = 1; print "Switch model?\r\n  slower\r\n> 1. Yes, switch to $_[0]\r\n  2. No, go back\e[1A\r"; }
+sub send_line {
+    print $out "message $line\n"; print "\r\n";
+    my $sent = $line; $line = '';
+    if ($mode eq 'dialog' && $sent =~ m{\A/model (\S+)}) { ask($1); } else { draw(); }
+}
 draw();
 while (1) {
-    my $wait = ($held || $undrawn) ? $busy - time : undef;
+    my @at = sort { $a <=> $b } grep { $_ } (($held || $undrawn) ? $busy : 0), $blink;
+    my $wait = @at ? $at[0] - time : undef;
     $wait = 0 if defined $wait && $wait < 0;
     if (!$in->can_read($wait)) {
-        if ($undrawn) { $undrawn = 0; draw(); }
-        if ($held) { $held = 0; send_line(); }
+        my $now = time;
+        if ($blink && $now >= $blink) {
+            if ($hidden) { $hidden = 0; draw(); print "\e[?25h"; $blink = $now + 0.04; }
+            else { $hidden = 1; print "\e[?25l"; $blink = $now + 0.01; }
+        }
+        if (($held || $undrawn) && $now >= $busy) {
+            if ($undrawn) { $undrawn = 0; draw(); }
+            if ($held) { $held = 0; send_line(); }
+        }
         next;
     }
     sysread(STDIN, my $c, 1) or last;
     if ($buf eq '' && $c ne "\e") {
         next unless $c eq "\r";
-        if ($mode eq 'deaf' || ($mode eq 'drop' && time < $busy)) { print $out "dropped\n"; }
+        if ($dialog) { $dialog = 0; print $out "confirmed\n"; print "\e[2A\r\e[J"; draw(); }
+        elsif ($mode eq 'deaf' || ($mode eq 'drop' && time < $busy)) { print $out "dropped\n"; }
         elsif (time < $busy) { $held = 1; print $out "held\n"; }
         else { send_line(); }
         next;
@@ -329,6 +349,7 @@ while (1) {
     next unless $buf =~ /\e\[201~\z/;
     my ($paste) = $buf =~ /\A\e\[200~(.*)\e\[201~\z/s;
     $buf = '';
+    if ($dialog) { print $out "lost $paste\n"; next; }
     $line .= $paste;
     print $out "paste $paste\n";
     if ($mode eq 'late') { $undrawn = 1; } else { draw(); }
@@ -370,10 +391,10 @@ fn messages(lines: &[String]) -> Vec<&str> {
     lines.iter().filter_map(|line| line.strip_prefix("message ")).collect()
 }
 
-/// A message and a toolbar command right behind it, both on the wire
-/// before either is answered, into the stand-in in `mode`; what it logged
-/// once it sent two messages, or gave up.
-fn message_and_command(mode: &str) -> Vec<String> {
+/// Two messages, both on the wire before either is answered, into the
+/// stand-in in `mode`; what it logged once it sent two messages, or gave
+/// up.
+fn two_messages(mode: &str, texts: [&str; 2]) -> Vec<String> {
     let daemon = start_timed(molf_server::Timing {
         submit_settle: Duration::from_millis(30),
         submit_confirm: Duration::from_secs(3),
@@ -384,7 +405,7 @@ fn message_and_command(mode: &str) -> Vec<String> {
     let log = temp.path().join("taken");
     let session = input_line(&daemon, &peer, &log, mode, true);
     let (answers, answered) = std::sync::mpsc::channel();
-    for text in ["one", "/model opus"] {
+    for text in texts {
         let answers = answers.clone();
         let call = Call::Submit {
             session: session.id,
@@ -400,6 +421,11 @@ fn message_and_command(mode: &str) -> Vec<String> {
     let lines = logged(&log, |lines| messages(lines).len() >= 2);
     peer.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
     lines
+}
+
+/// A message and a toolbar command right behind it.
+fn message_and_command(mode: &str) -> Vec<String> {
+    two_messages(mode, ["one", "/model opus"])
 }
 
 /// D440: an agent that holds an Enter while it takes a paste in. The
@@ -420,6 +446,32 @@ fn the_enter_waits_for_a_busy_agent_to_draw_the_paste() {
     let lines = message_and_command("late");
     assert_eq!(messages(&lines), ["one", "/model opus"], "{lines:?}");
     assert!(!lines.iter().any(|line| line == "held"), "no Enter came before the paste was in: {lines:?}");
+}
+
+/// D441: an agent whose repaints, caught between two pty reads, hide the
+/// cursor for a moment — Claude Code's every frame, larger than one read
+/// or written in pieces. Neither before the paste nor while the Enter is
+/// held does a hidden cursor say the message left the line: without that,
+/// `one/model opus`.
+#[test]
+fn a_repaint_that_hides_the_cursor_is_not_the_message_gone() {
+    let lines = message_and_command("blink");
+    assert_eq!(messages(&lines), ["one", "/model opus"], "{lines:?}");
+    assert!(lines.iter().any(|line| line == "held"), "the Enter came while the paste was taken in: {lines:?}");
+}
+
+/// D441: `/model` on a conversation Claude Code's prompt cache holds opens
+/// "Switch model?" in the input line's place. The daemon confirms the
+/// choice, and the message after it goes into the line again, not into the
+/// dialog — where it was lost and its Enter answered the dialog.
+#[test]
+fn the_switch_dialog_is_confirmed_before_the_next_message() {
+    let lines = two_messages("dialog", ["/model opus", "one"]);
+    assert_eq!(messages(&lines), ["/model opus", "one"], "{lines:?}");
+    let confirmed = lines.iter().position(|line| line == "confirmed");
+    let pasted = lines.iter().position(|line| line == "paste one");
+    assert!(confirmed.is_some() && confirmed < pasted, "{lines:?}");
+    assert!(!lines.iter().any(|line| line.starts_with("lost")), "{lines:?}");
 }
 
 /// An Enter the agent lost leaves the message in its line: it is pressed

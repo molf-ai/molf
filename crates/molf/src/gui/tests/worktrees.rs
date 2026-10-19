@@ -465,12 +465,13 @@ fn a_worktree_s_card_says_what_its_host_knows(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("worktree-card").is_some(), "the card under the pointer");
     assert!(vcx.debug_bounds("worktree-card-subject").is_some(), "with its last commit");
     assert_eq!(facts_asked(&daemon).len(), 1, "what is kept is fresh");
-    let text = cx.update(|cx| {
+    assert!(vcx.debug_bounds("worktree-card-chips").is_some(), "with its state as chips");
+    let said = cx.update(|cx| {
         let shell = shell::shell(cx).read(cx);
         let facts = &shell.worktree_facts(crate::gui::table::LOCAL, std::path::Path::new("/g/app-old")).unwrap().facts;
-        crate::gui::worktrees::card::fact_lines(facts, "origin/main", true, shell::facts::unix_now())
+        crate::gui::worktrees::card::facts_of(facts, true)
     });
-    assert!(text.contains(&crate::t!("worktree-card-unpushed", count = 2)), "{text:?}");
+    assert!(said.contains(&crate::gui::worktrees::card::Fact::Unpushed(2)), "{said:?}");
 
     let mut vcx = VisualTestContext::from_window(window, cx);
     vcx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
@@ -512,7 +513,12 @@ fn old_worktrees_are_counted_and_cleaned_up_together(cx: &mut TestAppContext) {
     assert_eq!(stale, 3, "merged, and the two idle ones");
     assert!(has(cx, window, "worktree-stale-done") && !has(cx, window, "worktree-stale-new"));
 
-    press(cx, window, "project-stale-0");
+    // The broom at rest is said; under the pointer the head's broom
+    // button opens the sheet (D425).
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let head = center(&mut vcx, "project-0");
+    vcx.simulate_mouse_move(head, None, Modifiers::default());
+    press(cx, window, "project-clean-0");
     assert!(dialog_open(cx, window) && has(cx, window, "worktree-cleanup"));
     for row in ["cleanup-done", "cleanup-idle", "cleanup-late", "cleanup-dirty", "cleanup-wip"] {
         assert!(has(cx, window, row), "{row}");
@@ -564,4 +570,72 @@ fn no_days_no_count_and_nothing_asked_ahead(cx: &mut TestAppContext) {
     let window = start_in_project(cx, daemon.clone(), settings);
     assert!(facts_asked(&daemon).is_empty());
     assert!(!has(cx, window, "project-stale-0"));
+}
+
+/// D427: the sheet closed while it removes — Cancel, Esc, a click beside it
+/// — stops what was not begun; the one under way finishes, its line goes
+/// from the list and its Undo is offered, as with a sheet left open.
+#[gpui_kit::test]
+fn a_clean_up_closed_midway_still_offers_its_undo(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    with_worktrees(
+        &daemon,
+        vec![molf_proto::WorktreeFacts { merged: true, ..facts_of("done", 3) }, facts_of("idle", 30)],
+    );
+    let window = start_in_project(cx, daemon.clone(), SETTINGS);
+    cx.update_window(window, |_, window, cx| {
+        crate::gui::worktrees::cleanup::open(crate::gui::table::LOCAL, PathBuf::from("/g/app"), false, window, cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(has(cx, window, "cleanup-done") && has(cx, window, "cleanup-idle"));
+    // Remove, and close the sheet before the host has answered anything.
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let confirm = center(&mut vcx, "worktree-cleanup-confirm");
+    vcx.simulate_click(confirm, Modifiers::default());
+    vcx.update(|window, cx| {
+        use gpui_kit::component::WindowExt as _;
+        window.close_dialog(cx)
+    });
+    cx.run_until_parked();
+    let removed: Vec<String> = calls(&daemon)
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::RemoveWorktree(remove) => Some(remove.path.display()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(removed, ["/g/app-done"], "the one under way, not the rest");
+    assert!(!dialog_open(cx, window));
+    assert!(!has(cx, window, "worktree-done"), "its line went");
+    assert!(has(cx, window, "worktree-idle"), "the other was not begun");
+    assert!(has(cx, window, "worktree-cleanup-undo"), "its Undo is offered");
+}
+
+/// D426: while a head's menu is open its card does not come up over it,
+/// however long the pointer stays; once the menu is gone it does again.
+#[gpui_kit::test]
+fn a_head_s_card_waits_while_its_menu_is_open(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    with_worktrees(&daemon, vec![facts_of("old", 30)]);
+    let window = start_in_project(cx, daemon.clone(), SETTINGS);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let head = center(&mut vcx, "project-0");
+    vcx.simulate_mouse_move(head, None, Modifiers::default());
+    vcx.simulate_mouse_down(head, MouseButton::Right, Modifiers::default());
+    vcx.simulate_mouse_up(head, MouseButton::Right, Modifiers::default());
+    vcx.run_until_parked();
+    let left = point(head.x - px(30.), head.y);
+    vcx.simulate_mouse_move(left, None, Modifiers::default());
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("worktree-card").is_none(), "no card over the menu");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    vcx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+    vcx.run_until_parked();
+    vcx.simulate_mouse_move(head, None, Modifiers::default());
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("worktree-card").is_some(), "the card again, the menu gone");
 }

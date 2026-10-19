@@ -4,6 +4,11 @@
 //! pushed, who works there or when it was last touched, and whether the
 //! clean-up would offer it — or, on a head, of its worktrees together.
 //!
+//! Drawn as a card, not a list of sentences (D427): the branch as its
+//! title, the state as a row of chips in the colours the window says
+//! states in, the last commit as one line, where it is and when it was
+//! used muted under it. Nine lines of one weight read as a log.
+//!
 //! A view of its own that watches the shell: it opens at once with what is
 //! kept, asks the host when that is old (`CARD_AGAIN`; a head's,
 //! `HEAD_AGAIN`), and fills in when the answer comes — 330 ms away, the
@@ -11,17 +16,18 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::{ActiveTheme as _, Theme, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Theme, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
-    prelude::*,
+    AnyElement, Context, Hsla, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
+    Window, div, prelude::*,
 };
-use molf_core::worktrees::{Verdict, Why};
-use molf_proto::{Upstream, WirePath, WorktreeFacts};
+use molf_core::worktrees::{Keep, Verdict, Why};
+use molf_proto::{WirePath, WorktreeFacts};
 
 use crate::gui::{
     look,
     scale::rems_from_px,
+    sessions::project::BROOM,
     shell::{
         self, Shell,
         facts::{CARD_AGAIN, HEAD_AGAIN, unix_now},
@@ -29,6 +35,13 @@ use crate::gui::{
     table::HostId,
 };
 use crate::t;
+
+/// Lucide's marks for the chips.
+const MERGED: &str = "icons/git-merge.svg";
+const AHEAD: &str = "icons/arrow-up.svg";
+const BEHIND: &str = "icons/arrow-down.svg";
+const CHANGED: &str = "icons/circle-dot.svg";
+const SESSION: &str = "icons/square-terminal.svg";
 
 /// How long ago something was, as a sentence names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,13 +64,14 @@ impl Ago {
     }
 }
 
-/// "Last commit 3 days ago", from the commit's time.
-pub(crate) fn last_commit(at: u64, now: u64) -> String {
+/// "3 days ago", from a time: a line's beginning, the commit's subject
+/// after it.
+pub(crate) fn ago(at: u64, now: u64) -> String {
     match Ago::of(now.saturating_sub(at)) {
-        Ago::Now => t!("worktree-card-commit-now"),
-        Ago::Minutes(count) => t!("worktree-card-commit-minutes", count = count),
-        Ago::Hours(count) => t!("worktree-card-commit-hours", count = count),
-        Ago::Days(count) => t!("worktree-card-commit-days", count = count),
+        Ago::Now => t!("worktree-ago-now"),
+        Ago::Minutes(count) => t!("worktree-ago-minutes", count = count),
+        Ago::Hours(count) => t!("worktree-ago-hours", count = count),
+        Ago::Days(count) => t!("worktree-ago-days", count = count),
     }
 }
 
@@ -71,54 +85,135 @@ pub(crate) fn last_used(at: u64, now: u64) -> String {
     }
 }
 
-/// How a branch stands against what it tracks.
-fn upstream_line(upstream: Option<&Upstream>) -> String {
-    let Some(upstream) = upstream else { return t!("worktree-card-no-upstream") };
-    let name = upstream.name.as_str();
-    match (upstream.gone, upstream.ahead, upstream.behind) {
-        (true, _, _) => t!("worktree-card-upstream-gone", upstream = name),
-        (false, 0, 0) => t!("worktree-card-upstream-even", upstream = name),
-        (false, ahead, 0) => t!("worktree-card-upstream-ahead", count = ahead, upstream = name),
-        (false, 0, behind) => t!("worktree-card-upstream-behind", count = behind, upstream = name),
-        (false, ahead, behind) => {
-            t!("worktree-card-upstream-diverged", ahead = ahead, behind = behind, upstream = name)
+/// One fact of a worktree as a chip says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fact {
+    Main,
+    Detached,
+    Merged,
+    NotMerged,
+    /// Its upstream is gone from the remote.
+    Gone,
+    /// Commits ahead of and behind the branch it tracks.
+    Tracks { ahead: u32, behind: u32 },
+    NoRemote,
+    /// Every commit is on a remote.
+    Pushed,
+    /// Commits on no remote, where no upstream already says so.
+    Unpushed(u32),
+    Clean,
+    Changed(u32),
+    Sessions(u32),
+}
+
+/// What the chips say of one worktree, in order: the facts git gave,
+/// nothing for the ones it did not, and each once — "1 ahead" of the
+/// branch it tracks already says a commit is on no remote, and a branch
+/// that tracks none says nothing of tracking (L5).
+pub(crate) fn facts_of(facts: &WorktreeFacts, remotes: bool) -> Vec<Fact> {
+    let mut said = Vec::new();
+    said.push(match (facts.main, &facts.branch, facts.merged) {
+        (true, _, _) => Fact::Main,
+        (false, None, _) => Fact::Detached,
+        (false, Some(_), true) => Fact::Merged,
+        (false, Some(_), false) => Fact::NotMerged,
+    });
+    let upstream = facts.upstream.as_ref().filter(|_| facts.branch.is_some());
+    match upstream {
+        Some(upstream) if upstream.gone => said.push(Fact::Gone),
+        Some(upstream) if upstream.ahead > 0 || upstream.behind > 0 => {
+            said.push(Fact::Tracks { ahead: upstream.ahead, behind: upstream.behind })
+        }
+        _ => {}
+    }
+    let ahead = upstream.is_some_and(|upstream| !upstream.gone && upstream.ahead > 0);
+    match (remotes, facts.unpushed) {
+        (false, _) => said.push(Fact::NoRemote),
+        (true, Some(0)) => said.push(Fact::Pushed),
+        (true, Some(count)) if !ahead => said.push(Fact::Unpushed(count)),
+        (true, _) => {}
+    }
+    match facts.changes {
+        Some(0) => said.push(Fact::Clean),
+        Some(count) => said.push(Fact::Changed(count)),
+        None => {}
+    }
+    if facts.sessions > 0 {
+        said.push(Fact::Sessions(facts.sessions));
+    }
+    said
+}
+
+/// What a chip's colour says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    /// Safe: merged, offered to clean up.
+    Good,
+    /// Look first: changes, commits on no remote, an upstream gone.
+    Heed,
+    /// Somebody works there.
+    Busy,
+    Plain,
+    Quiet,
+}
+
+impl Tone {
+    pub(crate) fn color(self, chrome: &look::Chrome) -> Hsla {
+        match self {
+            Tone::Good => chrome.done,
+            Tone::Heed => chrome.needs_you,
+            Tone::Busy => chrome.working,
+            Tone::Plain => chrome.secondary,
+            Tone::Quiet => chrome.muted,
         }
     }
 }
 
-/// What the card says of one worktree, top to bottom, each a whole
-/// sentence (L5): the facts git gave, nothing for the ones it did not.
-pub(crate) fn fact_lines(facts: &WorktreeFacts, default: &str, remotes: bool, now: u64) -> Vec<String> {
-    let mut lines = Vec::new();
-    if facts.main {
-        lines.push(t!("worktree-card-main"));
-    } else if facts.branch.is_some() {
-        lines.push(if facts.merged {
-            t!("worktree-card-merged", base = default)
-        } else {
-            t!("worktree-card-not-merged", base = default)
-        });
+/// A chip: a few words, or marks with numbers, on a wash of its colour.
+pub(crate) fn chip(tone: Tone, chrome: &look::Chrome) -> gpui_kit::Div {
+    let color = tone.color(chrome);
+    h_flex()
+        .flex_none()
+        .gap(rems_from_px(3.))
+        .h(rems_from_px(18.))
+        .px(rems_from_px(6.))
+        .rounded(rems_from_px(4.))
+        .bg(color.opacity(CHIP_WASH))
+        .text_color(color)
+        .text_size(rems_from_px(look::TEXT_SMALL))
+        .whitespace_nowrap()
+}
+
+/// How much of a chip's colour is under its words.
+const CHIP_WASH: f32 = 0.14;
+
+fn mark(path: &'static str) -> Icon {
+    Icon::default().path(path).size(rems_from_px(11.)).flex_none()
+}
+
+/// The chip of one fact.
+fn fact_chip(fact: Fact, chrome: &look::Chrome) -> AnyElement {
+    let said = |tone: Tone, icon: Option<&'static str>, text: String| {
+        chip(tone, chrome).children(icon.map(mark)).child(SharedString::from(text)).into_any_element()
+    };
+    match fact {
+        Fact::Main => said(Tone::Quiet, None, t!("worktree-chip-main")),
+        Fact::Detached => said(Tone::Quiet, None, t!("worktree-chip-detached")),
+        Fact::Merged => said(Tone::Good, Some(MERGED), t!("worktree-chip-merged")),
+        Fact::NotMerged => said(Tone::Plain, None, t!("worktree-chip-not-merged")),
+        Fact::Gone => said(Tone::Heed, None, t!("worktree-chip-gone")),
+        // Marks and numbers only: nothing in it to translate.
+        Fact::Tracks { ahead, behind } => chip(Tone::Plain, chrome)
+            .when(ahead > 0, |chip| chip.child(mark(AHEAD)).child(SharedString::from(ahead.to_string())))
+            .when(behind > 0, |chip| chip.child(mark(BEHIND)).child(SharedString::from(behind.to_string())))
+            .into_any_element(),
+        Fact::NoRemote => said(Tone::Quiet, None, t!("worktree-chip-no-remote")),
+        Fact::Pushed => said(Tone::Quiet, None, t!("worktree-chip-pushed")),
+        Fact::Unpushed(count) => said(Tone::Heed, Some(AHEAD), t!("worktree-chip-unpushed", count = count)),
+        Fact::Clean => said(Tone::Quiet, None, t!("worktree-chip-clean")),
+        Fact::Changed(count) => said(Tone::Heed, Some(CHANGED), t!("worktree-chip-changed", count = count)),
+        Fact::Sessions(count) => said(Tone::Busy, Some(SESSION), t!("worktree-chip-sessions", count = count)),
     }
-    if facts.branch.is_some() {
-        lines.push(upstream_line(facts.upstream.as_ref()));
-    }
-    match (remotes, facts.unpushed) {
-        (false, _) => lines.push(t!("worktree-card-no-remote")),
-        (true, Some(0)) => lines.push(t!("worktree-card-pushed")),
-        (true, Some(count)) => lines.push(t!("worktree-card-unpushed", count = count)),
-        (true, None) => {}
-    }
-    match facts.changes {
-        Some(0) => lines.push(t!("worktree-card-clean")),
-        Some(count) => lines.push(t!("worktree-card-changes", count = count)),
-        None => {}
-    }
-    match (facts.sessions, facts.used) {
-        (0, Some(used)) => lines.push(last_used(used, now)),
-        (0, None) => {}
-        (count, _) => lines.push(t!("worktree-card-sessions", count = count)),
-    }
-    lines
 }
 
 /// What the clean-up would make of it, when it would offer it.
@@ -193,84 +288,91 @@ impl WorktreeCard {
     fn line_body(&self, path: &Path, name: &str, shell: &Shell, theme: &Theme) -> Vec<AnyElement> {
         let chrome = look::Chrome::of(theme);
         let now = unix_now();
-        let mut body = vec![title(name, theme), path_line(path, self.host, shell, theme)];
+        let mut body = vec![title(name, theme)];
         let Some(known) = shell.worktree_facts(self.host, path) else {
+            body.push(meta(path_text(path, self.host, shell), None, theme));
             body.push(said(t!("worktree-card-asking", host = shell.host_name(self.host)), chrome.muted));
             return body;
         };
         let mut facts = known.facts.clone();
         facts.sessions = facts.sessions.max(shell.working_in(self.host, path) as u32);
-        if facts.branch.is_none() {
-            body.push(said(t!("worktree-card-detached"), chrome.secondary));
-        }
-        if let Some(committed) = facts.committed {
-            body.push(said(last_commit(committed, now), chrome.secondary));
-        }
-        if let Some(subject) = facts.subject.clone() {
+        let remotes = shell.repo_facts(self.host, &self.root).is_some_and(|repo| repo.remotes);
+        body.push(chips(facts_of(&facts, remotes).into_iter().map(|fact| fact_chip(fact, &chrome))));
+        // When, and what: the commit's subject is the person's words, in
+        // the text's colour; how long ago is muted before it.
+        if facts.committed.is_some() || facts.subject.is_some() {
             body.push(
-                div()
+                h_flex()
                     .debug_selector(|| "worktree-card-subject".into())
-                    .pl(rems_from_px(8.))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_color(chrome.text)
-                    .child(SharedString::from(subject))
+                    .gap(rems_from_px(6.))
+                    .min_w_0()
+                    .children(facts.committed.map(|at| {
+                        div().flex_none().text_color(chrome.muted).child(SharedString::from(ago(at, now)))
+                    }))
+                    .children(facts.subject.clone().map(|subject| {
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_color(chrome.text)
+                            .child(SharedString::from(subject))
+                    }))
                     .into_any_element(),
             );
         }
-        let (default, remotes) = shell
-            .repo_facts(self.host, &self.root)
-            .map(|repo| (repo.default.clone(), repo.remotes))
-            .unwrap_or_default();
-        for line in fact_lines(&facts, &default, remotes, now) {
-            body.push(said(line, chrome.secondary));
-        }
-        let verdict = shell
-            .list_folders()
-            .into_iter()
-            .find(|folder| folder.host == self.host && folder.root.as_deref() == Some(self.root.as_path()))
-            .and_then(|folder| {
-                shell.judged(&folder, true).into_iter().find(|judged| judged.line.path == path).map(|j| j.verdict)
-            });
+        let used = facts.used.filter(|_| facts.sessions == 0).map(|used| last_used(used, now));
+        body.push(meta(path_text(path, self.host, shell), used, theme));
+        let verdict = shell.folder_at(self.host, &self.root).and_then(|folder| {
+            shell.judged(&folder, true).into_iter().find(|judged| judged.line.path == path).map(|j| j.verdict)
+        });
         if let Some(line) = verdict.and_then(stale_line) {
-            body.push(said(line, chrome.needs_you));
+            body.push(stale_note(line, &chrome));
         }
         body
     }
 
     fn head_body(&self, name: &str, all: bool, shell: &Shell, theme: &Theme) -> Vec<AnyElement> {
         let chrome = look::Chrome::of(theme);
-        let mut body = vec![title(name, theme), path_line(&self.root, self.host, shell, theme)];
-        let Some(folder) = shell
-            .list_folders()
-            .into_iter()
-            .find(|folder| folder.host == self.host && folder.root.as_deref() == Some(self.root.as_path()))
-        else {
+        let mut body = vec![title(name, theme)];
+        let path = meta(path_text(&self.root, self.host, shell), None, theme);
+        let Some(folder) = shell.folder_at(self.host, &self.root) else {
+            body.push(path);
             return body;
         };
         let lines = shell.worktree_lines_of(&folder, all);
         if lines.is_empty() {
             body.push(said(t!("worktree-card-head-none"), chrome.secondary));
+            body.push(path);
             return body;
         }
         body.push(said(t!("worktree-card-head-worktrees", count = lines.len()), chrome.secondary));
         let working = lines.iter().filter(|line| line.sessions > 0).count();
-        if working > 0 {
-            body.push(said(t!("worktree-card-head-working", count = working), chrome.secondary));
+        let asked = shell.repo_facts(self.host, &self.root).and_then(|repo| repo.whole).is_some();
+        let judged = if asked { shell.judged(&folder, all) } else { Vec::new() };
+        let count = |test: &dyn Fn(&shell::facts::Judged) -> bool| judged.iter().filter(|j| test(j)).count();
+        let dirty = count(&|j| j.facts.changes.is_some_and(|n| n > 0));
+        let unpushed = count(&|j| j.facts.unpushed.is_some_and(|n| n > 0));
+        let gone = count(&|j| j.verdict == Verdict::Kept(Keep::UpstreamGone));
+        let stale = count(&|j| j.verdict.offered());
+        let mut chipped = Vec::new();
+        let mut put = |n: usize, tone: Tone, icon: Option<&'static str>, text: String| {
+            if n > 0 {
+                chipped.push(chip(tone, &chrome).children(icon.map(mark)).child(SharedString::from(text)).into_any_element());
+            }
+        };
+        put(working, Tone::Busy, Some(SESSION), t!("worktree-card-head-working", count = working));
+        put(dirty, Tone::Heed, Some(CHANGED), t!("worktree-card-head-dirty", count = dirty));
+        put(unpushed, Tone::Heed, Some(AHEAD), t!("worktree-card-head-unpushed", count = unpushed));
+        put(gone, Tone::Heed, None, t!("worktree-card-head-gone", count = gone));
+        if !chipped.is_empty() {
+            body.push(chips(chipped));
         }
-        if shell.repo_facts(self.host, &self.root).and_then(|repo| repo.whole).is_none() {
+        body.push(path);
+        if !asked {
             body.push(said(t!("worktree-card-asking", host = shell.host_name(self.host)), chrome.muted));
-            return body;
-        }
-        let judged = shell.judged(&folder, all);
-        let dirty = judged.iter().filter(|j| j.facts.changes.is_some_and(|n| n > 0)).count();
-        if dirty > 0 {
-            body.push(said(t!("worktree-card-head-dirty", count = dirty), chrome.secondary));
-        }
-        let stale = judged.iter().filter(|j| j.verdict.offered()).count();
-        if stale > 0 {
-            body.push(said(t!("worktree-card-head-stale", count = stale), chrome.needs_you));
+        } else if stale > 0 {
+            body.push(stale_note(t!("worktree-card-head-stale", count = stale), &chrome));
         }
         body
     }
@@ -288,19 +390,54 @@ fn title(name: &str, theme: &Theme) -> AnyElement {
         .into_any_element()
 }
 
-fn path_line(path: &Path, host: HostId, shell: &Shell, theme: &Theme) -> AnyElement {
-    div()
-        .font_family(theme.mono_font_family.clone())
-        .text_color(theme.muted_foreground)
-        .overflow_hidden()
-        .text_ellipsis()
-        .whitespace_nowrap()
-        .child(SharedString::from(WirePath::new(path).display_from(shell.home_of(host))))
+fn chips(chips: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+    h_flex()
+        .debug_selector(|| "worktree-card-chips".into())
+        .flex_wrap()
+        .gap(rems_from_px(4.))
+        .children(chips)
         .into_any_element()
 }
 
-fn said(text: String, color: gpui_kit::Hsla) -> AnyElement {
+fn path_text(path: &Path, host: HostId, shell: &Shell) -> String {
+    WirePath::new(path).display_from(shell.home_of(host))
+}
+
+/// Where it is and, after it, when it was last used: the quiet foot of
+/// the card.
+fn meta(path: String, used: Option<String>, theme: &Theme) -> AnyElement {
+    v_flex()
+        .text_color(theme.muted_foreground)
+        .child(
+            div()
+                .font_family(theme.mono_font_family.clone())
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .child(SharedString::from(path)),
+        )
+        .children(used.map(|used| div().child(SharedString::from(used))))
+        .into_any_element()
+}
+
+fn said(text: String, color: Hsla) -> AnyElement {
     div().text_color(color).child(SharedString::from(text)).into_any_element()
+}
+
+/// The clean-up's word on it, under a hairline: the one thing the card
+/// says to do.
+fn stale_note(text: String, chrome: &look::Chrome) -> AnyElement {
+    h_flex()
+        .debug_selector(|| "worktree-card-stale".into())
+        .gap(rems_from_px(4.))
+        .mt(rems_from_px(2.))
+        .pt(rems_from_px(5.))
+        .border_t_1()
+        .border_color(chrome.edge)
+        .text_color(chrome.needs_you)
+        .child(mark(BROOM))
+        .child(SharedString::from(text))
+        .into_any_element()
 }
 
 impl Render for WorktreeCard {
@@ -318,10 +455,11 @@ impl Render for WorktreeCard {
             v_flex()
                 .debug_selector(|| "worktree-card".into())
                 .m_3()
+                .min_w(rems_from_px(200.))
                 .max_w(rems_from_px(320.))
-                .py(rems_from_px(6.))
+                .py(rems_from_px(8.))
                 .px(rems_from_px(10.))
-                .gap(rems_from_px(3.))
+                .gap(rems_from_px(6.))
                 .bg(theme.popover)
                 .text_color(theme.popover_foreground)
                 .border_1()
@@ -336,6 +474,8 @@ impl Render for WorktreeCard {
 
 #[cfg(test)]
 mod tests {
+    use molf_proto::Upstream;
+
     use super::*;
 
     const NOW: u64 = 1_760_000_000;
@@ -364,33 +504,32 @@ mod tests {
         assert_eq!(Ago::of(5 * 60), Ago::Minutes(5));
         assert_eq!(Ago::of(3 * 3600 + 59), Ago::Hours(3));
         assert_eq!(Ago::of(40 * 86_400), Ago::Days(40));
-        assert_eq!(last_commit(NOW - 86_400, NOW), t!("worktree-card-commit-days", count = 1));
+        assert_eq!(ago(NOW - 86_400, NOW), t!("worktree-ago-days", count = 1));
     }
 
+    /// D353, D427: the chips say what git said, nothing it did not, and
+    /// nothing twice — a branch tracking none says nothing of tracking,
+    /// one ahead of what it tracks is not also "unpushed".
     #[test]
-    fn the_card_says_what_git_said_and_nothing_it_did_not() {
-        let lines = fact_lines(&facts(), "origin/main", true, NOW);
-        assert_eq!(
-            lines,
-            [
-                t!("worktree-card-not-merged", base = "origin/main"),
-                t!("worktree-card-no-upstream"),
-                t!("worktree-card-unpushed", count = 2),
-                t!("worktree-card-clean"),
-                t!("worktree-card-used-hours", count = 2),
-            ]
-        );
+    fn the_card_says_what_git_said_once_and_nothing_it_did_not() {
+        assert_eq!(facts_of(&facts(), true), [Fact::NotMerged, Fact::Unpushed(2), Fact::Clean]);
         let unknown = WorktreeFacts { unpushed: None, changes: None, used: None, ..facts() };
-        assert_eq!(fact_lines(&unknown, "origin/main", true, NOW).len(), 2, "unknown is left unsaid");
-        let working = WorktreeFacts { sessions: 2, ..facts() };
-        assert!(fact_lines(&working, "main", false, NOW).contains(&t!("worktree-card-sessions", count = 2)));
-        assert!(fact_lines(&working, "main", false, NOW).contains(&t!("worktree-card-no-remote")));
+        assert_eq!(facts_of(&unknown, true), [Fact::NotMerged], "unknown is left unsaid");
+        let working = WorktreeFacts { sessions: 2, merged: true, ..facts() };
+        assert_eq!(facts_of(&working, false), [Fact::Merged, Fact::NoRemote, Fact::Clean, Fact::Sessions(2)]);
+        let pushed = WorktreeFacts { unpushed: Some(0), ..facts() };
+        assert_eq!(facts_of(&pushed, true), [Fact::NotMerged, Fact::Pushed, Fact::Clean]);
         let gone = Upstream { name: "origin/x".into(), ahead: 1, behind: 0, gone: true };
-        assert_eq!(upstream_line(Some(&gone)), t!("worktree-card-upstream-gone", upstream = "origin/x"));
+        let gone = WorktreeFacts { upstream: Some(gone), unpushed: Some(1), ..facts() };
+        assert_eq!(facts_of(&gone, true), [Fact::NotMerged, Fact::Gone, Fact::Unpushed(1), Fact::Clean]);
         let both = Upstream { name: "origin/x".into(), ahead: 1, behind: 4, gone: false };
+        let both = WorktreeFacts { upstream: Some(both), unpushed: Some(1), changes: Some(3), ..facts() };
         assert_eq!(
-            upstream_line(Some(&both)),
-            t!("worktree-card-upstream-diverged", ahead = 1, behind = 4, upstream = "origin/x")
+            facts_of(&both, true),
+            [Fact::NotMerged, Fact::Tracks { ahead: 1, behind: 4 }, Fact::Changed(3)],
+            "one ahead says it is on no remote"
         );
+        let detached = WorktreeFacts { branch: None, upstream: None, ..facts() };
+        assert_eq!(facts_of(&detached, true)[0], Fact::Detached);
     }
 }

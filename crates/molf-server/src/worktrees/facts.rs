@@ -119,19 +119,21 @@ fn last_used(path: &Path, home: Option<&Path>) -> Option<u64> {
 }
 
 /// Branches merged into a merge target, by name — the targets themselves
-/// left out. `None` when git did not answer.
-fn merged_branches(
-    main: &Path,
-    targets: &Targets,
-    env: &crate::git::run::Env,
-    limit: Duration,
-) -> Option<HashSet<String>> {
+/// left out. Each target on its own, as D317's `merged` asks: one git
+/// cannot answer for — `origin/HEAD` left pointing at a branch the remote
+/// renamed and a fetch pruned — says nothing of the others, where one
+/// failure for all read every branch as not merged.
+fn merged_branches(main: &Path, targets: &Targets, env: &crate::git::run::Env, limit: Duration) -> HashSet<String> {
     let mut merged = HashSet::new();
     for target in targets.all() {
-        let listed = output_for(main, &["branch", "--format=%(refname:short)", "--merged", target], env, limit)?;
+        let Some(listed) = output_for(main, &["branch", "--format=%(refname:short)", "--merged", target], env, limit)
+        else {
+            tracing::debug!(repo = %main.display(), target, "no merged branches for this target");
+            continue;
+        };
         merged.extend(listed.lines().map(str::trim).filter(|b| !b.is_empty() && !targets.is_one(b)).map(String::from));
     }
-    Some(merged)
+    merged
 }
 
 /// What one worktree's own git runs say: what is not committed, what is
@@ -186,7 +188,7 @@ pub fn facts(
     let branches: HashMap<String, Branch> = output_for(&main, &["for-each-ref", REFS, "refs/heads"], &env, FACT)
         .map(|text| parse_refs(&text).into_iter().map(|branch| (branch.name.clone(), branch)).collect())
         .unwrap_or_default();
-    let merged = merged_branches(&main, &targets, &env, FACT).unwrap_or_default();
+    let merged = merged_branches(&main, &targets, &env, FACT);
 
     let wanted: Vec<PathBuf> = paths.iter().map(|path| canonical(path.as_path())).collect();
     let worktrees: Vec<&Worktree> = listed

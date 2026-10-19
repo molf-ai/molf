@@ -45,6 +45,13 @@ mod top_bar;
 /// number: worked out once a frame, shared by every tab's menu.
 type Targets = Rc<[(u32, WindowId)]>;
 
+/// Whether the session list of a window laid out as `root` stands on the
+/// window's material — the sidebar — rather than in the island (D289):
+/// what its items' fills lie over (D425).
+pub(in crate::gui) fn list_on_material(root: &Node) -> bool {
+    matches!(group::Shape::of(root, true), group::Shape::Sidebar { .. })
+}
+
 /// What a frame decides once for every group it draws (D287, D289).
 pub(super) struct Frame {
     pub surfaces: Surfaces,

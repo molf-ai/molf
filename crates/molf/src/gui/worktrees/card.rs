@@ -95,7 +95,10 @@ pub(crate) enum Fact {
     /// Its upstream is gone from the remote.
     Gone,
     /// Commits ahead of and behind the branch it tracks.
-    Tracks { ahead: u32, behind: u32 },
+    Tracks {
+        ahead: u32,
+        behind: u32,
+    },
     NoRemote,
     /// Every commit is on a remote.
     Pushed,
@@ -306,9 +309,11 @@ impl WorktreeCard {
                     .debug_selector(|| "worktree-card-subject".into())
                     .gap(rems_from_px(6.))
                     .min_w_0()
-                    .children(facts.committed.map(|at| {
-                        div().flex_none().text_color(chrome.muted).child(SharedString::from(ago(at, now)))
-                    }))
+                    .children(
+                        facts.committed.map(|at| {
+                            div().flex_none().text_color(chrome.muted).child(SharedString::from(ago(at, now)))
+                        }),
+                    )
                     .children(facts.subject.clone().map(|subject| {
                         div()
                             .min_w_0()
@@ -358,7 +363,9 @@ impl WorktreeCard {
         let mut chipped = Vec::new();
         let mut put = |n: usize, tone: Tone, icon: Option<&'static str>, text: String| {
             if n > 0 {
-                chipped.push(chip(tone, &chrome).children(icon.map(mark)).child(SharedString::from(text)).into_any_element());
+                chipped.push(
+                    chip(tone, &chrome).children(icon.map(mark)).child(SharedString::from(text)).into_any_element(),
+                );
             }
         };
         put(working, Tone::Busy, Some(SESSION), t!("worktree-card-head-working", count = working));

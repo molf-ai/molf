@@ -76,6 +76,10 @@ pub(super) struct StandIn {
     /// goes from it, and from `worktrees`, unless `worktree_state` says
     /// what to remove.
     pub(super) worktree_facts: RefCell<Option<molf_proto::RepoFacts>>,
+    /// Hold removal replies so tests can close or replace a sheet while
+    /// the host's answer is still in flight.
+    pub(super) hold_removals: std::cell::Cell<bool>,
+    pub(super) removal_replies: RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>>,
     /// The forwards asked of this host's `ssh` (D331): here, there, and
     /// whether it was a cancel; a thread's, so behind a lock.
     pub(super) forwards: std::sync::Arc<std::sync::Mutex<Vec<(u16, u16, bool)>>>,
@@ -438,12 +442,17 @@ impl Backend for Daemon {
     }
 
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
+        let held = self.0.hold_removals.get() && matches!(call, Call::RemoveWorktree(_));
         let (result, updates) = self.0.answer(call);
         if let Some(events) = self.0.events.borrow().as_ref() {
             for update in updates {
                 events.send(DriverEvent::Update(update));
             }
         }
-        reply(result);
+        if held {
+            self.0.removal_replies.borrow_mut().push_back(Box::new(move || reply(result)));
+        } else {
+            reply(result);
+        }
     }
 }

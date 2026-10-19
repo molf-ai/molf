@@ -363,10 +363,8 @@ impl SessionList {
     /// the list stands on — the window's material as the sidebar, the
     /// island otherwise: what its hover buttons are laid on (D425).
     fn hovered_fill(&self, fill: gpui_kit::Hsla, shell: &Shell, chrome: &crate::gui::look::Chrome) -> gpui_kit::Hsla {
-        let on_material = shell
-            .model()
-            .window(self.window)
-            .is_none_or(|model| crate::gui::window::list_on_material(model.root()));
+        let on_material =
+            shell.model().window(self.window).is_none_or(|model| crate::gui::window::list_on_material(model.root()));
         crate::gui::look::over(fill, if on_material { chrome.material } else { chrome.island })
     }
 

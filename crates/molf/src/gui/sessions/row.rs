@@ -130,9 +130,12 @@ impl SessionList {
         // Bring here and Stop, laid over the row's end under the pointer
         // (D425): laid out always, if unseen, they took a third of a
         // narrow row from the name.
-        let actions = look::hover_actions(self.hovered_fill(fill, shell, &chrome), self.row_actions(id, &tag, away_from_here, cx))
-            .invisible()
-            .group_hover("row", |s| s.visible());
+        let actions = look::hover_actions(
+            self.hovered_fill(fill, shell, &chrome),
+            self.row_actions(id, &tag, away_from_here, cx),
+        )
+        .invisible()
+        .group_hover("row", |s| s.visible());
         let list = cx.entity().downgrade();
         let held = list.clone();
         let selector = format!("session-{tag}");
@@ -182,11 +185,9 @@ impl SessionList {
                     // every item's (D350).
                     .when(foreign && !away, |s| s.opacity(look::DIMMED))
                     .when(away, |s| s.opacity(look::AWAY))
-                    .child(div().w(rems_from_px(16.)).flex_none().flex().justify_center().map(|slot| {
-                        match dictating {
-                            Some(dictating) => slot.child(dictating),
-                            None => slot.child(glyph),
-                        }
+                    .child(div().w(rems_from_px(16.)).flex_none().flex().justify_center().map(|slot| match dictating {
+                        Some(dictating) => slot.child(dictating),
+                        None => slot.child(glyph),
                     }))
                     .child(self.row_text(id, info, &cwd, away, away_from_here, state, shell, cx))
                     // Lines changed in its repository, while a Changes
@@ -280,7 +281,14 @@ impl SessionList {
         // The name keeps its floor beside how long, not the two together:
         // the floor was the column's and the age took part of it.
         let floor = look::name_floor_beside(&info.name, ago.as_deref());
-        let since = ago.map(|ago| div().flex_none().text_size(small).text_color(chrome.muted).child(SharedString::from(ago)));
+        let since = ago.map(|ago| {
+            div()
+                .debug_selector(move || format!("session-age-{}", tag(id)))
+                .flex_none()
+                .text_size(small)
+                .text_color(chrome.muted)
+                .child(SharedString::from(ago))
+        });
         let host = shell.far_name(id.host).filter(|_| shell.remote_hosts() > 1);
         let ports = if away { Vec::new() } else { self.port_chips(id, info, shell, cx) };
         // Where the session is when it is not here: another window, or none.
@@ -319,9 +327,10 @@ impl SessionList {
                     .child(under)
                     .children(ports)
                     .children(host.map(|host| div().flex_none().child(SharedString::from(host))))
-                    .children(elsewhere.map(|label| {
-                        div().debug_selector(|| "session-elsewhere".into()).flex_none().child(label)
-                    })),
+                    .children(
+                        elsewhere
+                            .map(|label| div().debug_selector(|| "session-elsewhere".into()).flex_none().child(label)),
+                    ),
             )
     }
 

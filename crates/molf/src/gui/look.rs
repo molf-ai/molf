@@ -119,26 +119,19 @@ pub fn hover_actions(fill: Hsla, buttons: Vec<AnyElement>) -> gpui_kit::Div {
         gpui_kit::linear_color_stop(fill.opacity(0.), 0.),
         gpui_kit::linear_color_stop(fill, 1.),
     );
-    div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .right_0()
-        .flex()
-        .child(div().w(rems_from_px(FADE)).h_full().bg(fade))
-        .child(
-            div()
-                .h_full()
-                .flex()
-                .items_center()
-                .gap(rems_from_px(ACTION_GAP))
-                .pr(rems_from_px(4.))
-                .bg(fill)
-                // The item's own corners: the fill is a rectangle and would
-                // square them.
-                .rounded_r(rems_from_px(LIST_RADIUS))
-                .children(buttons),
-        )
+    div().absolute().top_0().bottom_0().right_0().flex().child(div().w(rems_from_px(FADE)).h_full().bg(fade)).child(
+        div()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(rems_from_px(ACTION_GAP))
+            .pr(rems_from_px(4.))
+            .bg(fill)
+            // The item's own corners: the fill is a rectangle and would
+            // square them.
+            .rounded_r(rems_from_px(LIST_RADIUS))
+            .children(buttons),
+    )
 }
 
 // ── Fills ───────────────────────────────────────────────────────────────

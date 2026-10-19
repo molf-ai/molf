@@ -162,12 +162,22 @@ fn the_pointer_over_a_head_a_line_or_a_row_moves_nothing(cx: &mut TestAppContext
         assert!(vcx.debug_bounds(button).is_none(), "{button}: only under the pointer");
         let before = vcx.debug_bounds(name).expect("the name");
         let whole = vcx.debug_bounds(item).expect("the item");
-        assert!(before.right() > whole.right() - end, "{name}: nothing kept empty after it at rest");
+        let (end, content_end) = if item == "session-1" {
+            let age = vcx.debug_bounds("session-age-1").expect("the session's age");
+            assert!(age.right() > whole.right() - end, "the age reaches the end at rest");
+            (end + age.size.width + px(8.), age.right())
+        } else {
+            (end, before.right())
+        };
+        assert!(
+            before.right() > whole.right() - end,
+            "{name}: nothing kept empty after it at rest: {before:?} in {whole:?}"
+        );
         let at = center(&mut vcx, item);
         vcx.simulate_mouse_move(at, None, Modifiers::default());
         vcx.run_until_parked();
         let over = vcx.debug_bounds(button).unwrap_or_else(|| panic!("{button} under the pointer"));
-        assert!(over.right() <= whole.right() && over.left() < before.right(), "{button} lies over the end");
+        assert!(over.right() <= whole.right() && over.left() < content_end, "{button} lies over the end");
         assert_eq!(vcx.debug_bounds(name), Some(before), "{name} moved as the pointer came");
         assert_eq!(vcx.debug_bounds(item).map(|b| b.size), Some(whole.size), "{item} changed its size");
     }

@@ -36,6 +36,38 @@ fn a_hidden_session_comes_back_from_the_list(cx: &mut TestAppContext) {
     assert!(terminal_focused(window, 2, cx));
 }
 
+/// The whereabouts belongs below the name: a hidden agent keeps its name
+/// beside its age, and Stop stays inside a 190–200 pt row on hover.
+#[gpui_kit::test]
+fn a_hidden_agent_keeps_its_name_and_stop_inside_a_narrow_row(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    change(cx, 2, |info| {
+        info.name = "agent-run-task".into();
+        info.agent = Some(molf_proto::AgentInfo {
+            name: "claude".into(),
+            state: molf_proto::AgentState::Working,
+            what: None,
+            seen: true,
+        });
+    });
+    pin(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-w");
+    cx.simulate_window_resize(window, gpui_kit::size(px(900.), px(700.)));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    let row = vcx.debug_bounds("session-2").unwrap();
+    let name = vcx.debug_bounds("session-name-2").unwrap();
+    let elsewhere = vcx.debug_bounds("session-elsewhere").unwrap();
+    assert!(row.size.width >= px(180.) && row.size.width <= px(200.), "{row:?}");
+    assert!(name.size.width >= px(90.), "more than three letters beside the age: {name:?}");
+    assert!(elsewhere.top() >= name.bottom() && elsewhere.right() <= row.right(), "below the name: {elsewhere:?}");
+    vcx.simulate_mouse_move(row.center(), None, Modifiers::default());
+    vcx.run_until_parked();
+    let stop = vcx.debug_bounds("stop-2").unwrap();
+    assert!(stop.left() >= row.left() && stop.right() <= row.right(), "the entire button: {stop:?}");
+    assert_eq!(vcx.debug_bounds("session-name-2"), Some(name), "hover moves no text");
+}
+
 /// D115: closing the tab of an unpinned session with a program running asks
 /// first. Cancel leaves everything, Stop ends exactly the process asked
 /// about; "Pin & hide" is gone with Pinned (D314).

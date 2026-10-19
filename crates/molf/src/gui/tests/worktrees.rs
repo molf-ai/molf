@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use gpui_kit::AppContext as _;
 use molf_proto::{AgentInfo, AgentState, NewWorktree, Repo, WirePath, WorktreeBases, WorktreeState};
 
 use super::*;
@@ -572,15 +573,36 @@ fn no_days_no_count_and_nothing_asked_ahead(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "project-stale-0"));
 }
 
-/// D427: the sheet closed while it removes — Cancel, Esc, a click beside it
-/// — stops what was not begun; the one under way finishes, its line goes
-/// from the list and its Undo is offered, as with a sheet left open.
-#[gpui_kit::test]
-fn a_clean_up_closed_midway_still_offers_its_undo(cx: &mut TestAppContext) {
+/// A held reply models a removal committed by the host but not yet
+/// acknowledged in the window. Release it without borrowing across the
+/// callback, which may immediately enqueue the next reply.
+fn answer_removal(daemon: &Daemon, cx: &mut TestAppContext) {
+    let reply = daemon.0.removal_replies.borrow_mut().pop_front().expect("a removal in flight");
+    reply();
+    cx.run_until_parked();
+}
+
+#[derive(Clone, Copy)]
+enum CloseCleanup {
+    Cancel,
+    Escape,
+    Outside,
+    Replace,
+}
+
+/// D427: one acknowledged removal, one still in flight, one not begun.
+/// Every closing path preserves the completed work and its Undo, stops
+/// the queue, and leaves a replacement dialog alone.
+fn close_cleanup_midway(cx: &mut TestAppContext, close: CloseCleanup) {
     let daemon = Daemon::default();
+    daemon.0.hold_removals.set(true);
     with_worktrees(
         &daemon,
-        vec![molf_proto::WorktreeFacts { merged: true, ..facts_of("done", 3) }, facts_of("idle", 30)],
+        vec![
+            molf_proto::WorktreeFacts { merged: true, ..facts_of("done", 3) },
+            facts_of("idle", 30),
+            facts_of("later", 30),
+        ],
     );
     let window = start_in_project(cx, daemon.clone(), SETTINGS);
     cx.update_window(window, |_, window, cx| {
@@ -588,15 +610,43 @@ fn a_clean_up_closed_midway_still_offers_its_undo(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.run_until_parked();
-    assert!(has(cx, window, "cleanup-done") && has(cx, window, "cleanup-idle"));
-    // Remove, and close the sheet before the host has answered anything.
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let confirm = center(&mut vcx, "worktree-cleanup-confirm");
-    vcx.simulate_click(confirm, Modifiers::default());
-    vcx.update(|window, cx| {
-        use gpui_kit::component::WindowExt as _;
-        window.close_dialog(cx)
-    });
+    let before = VisualTestContext::from_window(window, cx).debug_bounds("worktree-cleanup-confirm").unwrap();
+    press(cx, window, "worktree-cleanup-confirm");
+    assert!(has(cx, window, "worktree-cleanup-progress"));
+    assert_eq!(
+        VisualTestContext::from_window(window, cx).debug_bounds("worktree-cleanup-confirm"),
+        Some(before),
+        "progress must not move or resize the button"
+    );
+    answer_removal(&daemon, cx);
+    match close {
+        CloseCleanup::Cancel => press(cx, window, "worktree-cleanup-cancel"),
+        CloseCleanup::Escape => cx.simulate_keystrokes(window, "escape"),
+        CloseCleanup::Outside => {
+            // The title bar deliberately does not dismiss dialogs.
+            VisualTestContext::from_window(window, cx).simulate_click(point(px(10.), px(100.)), Modifiers::default());
+        }
+        CloseCleanup::Replace => {
+            cx.update_window(window, |_, window, cx| {
+                use gpui_kit::component::WindowExt as _;
+                window.close_dialog(cx);
+                // Before a new frame releases the old sheet's rendered view.
+                crate::gui::worktrees::cleanup::open(
+                    crate::gui::table::LOCAL,
+                    PathBuf::from("/g/app"),
+                    false,
+                    window,
+                    cx,
+                );
+                let reply = daemon.0.removal_replies.borrow_mut().pop_front().unwrap();
+                reply();
+            })
+            .unwrap();
+        }
+    }
+    if !matches!(close, CloseCleanup::Replace) {
+        answer_removal(&daemon, cx);
+    }
     cx.run_until_parked();
     let removed: Vec<String> = calls(&daemon)
         .into_iter()
@@ -605,11 +655,38 @@ fn a_clean_up_closed_midway_still_offers_its_undo(cx: &mut TestAppContext) {
             _ => None,
         })
         .collect();
-    assert_eq!(removed, ["/g/app-done"], "the one under way, not the rest");
-    assert!(!dialog_open(cx, window));
-    assert!(!has(cx, window, "worktree-done"), "its line went");
-    assert!(has(cx, window, "worktree-idle"), "the other was not begun");
-    assert!(has(cx, window, "worktree-cleanup-undo"), "its Undo is offered");
+    assert_eq!(removed, ["/g/app-done", "/g/app-idle"], "the in-flight one finishes; the rest never start");
+    assert_eq!(dialog_open(cx, window), matches!(close, CloseCleanup::Replace), "only the replacement stays open");
+    assert!(!has(cx, window, "worktree-done") && !has(cx, window, "worktree-idle"), "removed lines went");
+    assert!(has(cx, window, "worktree-later"), "the last was not begun");
+    assert!(has(cx, window, "worktree-cleanup-undo"), "Undo survives the sheet");
+    if matches!(close, CloseCleanup::Replace) {
+        press(cx, window, "worktree-cleanup-cancel");
+    }
+    press(cx, window, "worktree-cleanup-undo");
+    let restored: Vec<String> = created(&daemon).into_iter().map(|new| new.path.unwrap().display()).collect();
+    assert_eq!(restored, ["/g/app-done", "/g/app-idle"], "all and only the successful removals are restored");
+    assert_eq!(spawned_in(&daemon).len(), 1, "Undo starts no terminals");
+}
+
+#[gpui_kit::test]
+fn a_clean_up_closed_midway_still_offers_its_undo(cx: &mut TestAppContext) {
+    close_cleanup_midway(cx, CloseCleanup::Cancel);
+}
+
+#[gpui_kit::test]
+fn escaping_a_clean_up_midway_still_offers_its_undo(cx: &mut TestAppContext) {
+    close_cleanup_midway(cx, CloseCleanup::Escape);
+}
+
+#[gpui_kit::test]
+fn clicking_outside_a_clean_up_midway_still_offers_its_undo(cx: &mut TestAppContext) {
+    close_cleanup_midway(cx, CloseCleanup::Outside);
+}
+
+#[gpui_kit::test]
+fn a_finished_clean_up_does_not_close_its_replacement(cx: &mut TestAppContext) {
+    close_cleanup_midway(cx, CloseCleanup::Replace);
 }
 
 /// D426: while a head's menu is open its card does not come up over it,
@@ -622,6 +699,9 @@ fn a_head_s_card_waits_while_its_menu_is_open(cx: &mut TestAppContext) {
     let mut vcx = VisualTestContext::from_window(window, cx);
     let head = center(&mut vcx, "project-0");
     vcx.simulate_mouse_move(head, None, Modifiers::default());
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("worktree-card").is_some(), "the card was already visible before the menu");
     vcx.simulate_mouse_down(head, MouseButton::Right, Modifiers::default());
     vcx.simulate_mouse_up(head, MouseButton::Right, Modifiers::default());
     vcx.run_until_parked();
@@ -638,4 +718,64 @@ fn a_head_s_card_waits_while_its_menu_is_open(cx: &mut TestAppContext) {
     vcx.executor().advance_clock(Duration::from_secs(2));
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("worktree-card").is_some(), "the card again, the menu gone");
+}
+
+/// At the reviewer's 190–200 pt width the head has room for its name,
+/// and its stale hint retains real bounds beside the session count.
+#[gpui_kit::test]
+fn a_narrow_head_keeps_its_name_and_stale_hint(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    with_worktrees(&daemon, vec![facts_of("old", 30)]);
+    let settings = SETTINGS.replace("\"name\": \"app\"", "\"name\": \"golove-frontend\"");
+    let window = start_in_project(cx, daemon, &settings);
+    cx.simulate_window_resize(window, gpui_kit::size(px(900.), px(700.)));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    let head = vcx.debug_bounds("project-0").unwrap();
+    let name = vcx.debug_bounds("project-name-0").unwrap();
+    let hint = vcx.debug_bounds("project-stale-0").unwrap();
+    assert!(head.size.width >= px(180.) && head.size.width <= px(200.), "{head:?}");
+    assert!(name.size.width >= px(100.), "a full project name, not an unused action slot: {name:?}");
+    assert!(hint.size.width >= px(18.) && hint.right() <= head.right(), "a visible hint: {hint:?}");
+    vcx.simulate_mouse_move(head.center(), None, Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(vcx.debug_bounds("project-name-0"), Some(name), "hover moves no text");
+    assert!(vcx.debug_bounds("project-clean-0").is_some(), "the broom opens clean-up on hover");
+}
+
+/// A long base branch must not truncate the reason or push it outside
+/// the sheet; blocked checkboxes must stay unticked when pressed.
+#[gpui_kit::test]
+fn cleanup_reasons_wrap_and_blocked_worktrees_cannot_be_ticked(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    with_worktrees(
+        &daemon,
+        vec![
+            molf_proto::WorktreeFacts { merged: true, ..facts_of("done", 3) },
+            molf_proto::WorktreeFacts { changes: Some(3), ..facts_of("dirty", 30) },
+        ],
+    );
+    daemon.0.worktree_facts.borrow_mut().as_mut().unwrap().default =
+        "origin/a-long-default-branch-with-enough-words-to-need-more-than-one-line".into();
+    let window = start_in_project(cx, daemon.clone(), SETTINGS);
+    cx.update_window(window, |_, window, cx| {
+        crate::gui::worktrees::cleanup::open(crate::gui::table::LOCAL, PathBuf::from("/g/app"), false, window, cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let body = vcx.debug_bounds("worktree-cleanup").unwrap();
+    let reason = vcx.debug_bounds("cleanup-reason").unwrap();
+    assert!(reason.size.height > px(18.), "the whole reason wraps: {reason:?}");
+    assert!(reason.right() <= body.right() && reason.left() >= body.left(), "inside the sheet: {reason:?}");
+    press(cx, window, "cleanup-dirty");
+    press(cx, window, "worktree-cleanup-confirm");
+    let removed: Vec<String> = calls(&daemon)
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::RemoveWorktree(remove) => Some(remove.path.display()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(removed, ["/g/app-done"], "uncommitted work is never selected by clean-up");
 }

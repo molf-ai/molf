@@ -14,6 +14,7 @@
 use std::{
     collections::{HashSet, VecDeque},
     path::PathBuf,
+    rc::{Rc, Weak},
 };
 
 use gpui_kit::component::{
@@ -71,6 +72,7 @@ pub(crate) struct CleanupDialog {
     host: HostId,
     root: PathBuf,
     handle: AnyWindowHandle,
+    open: Weak<()>,
     phase: Phase,
     /// What the sheet offers, as judged when the host answered.
     rows: Vec<Judged>,
@@ -86,6 +88,7 @@ struct Removal {
     host: HostId,
     root: PathBuf,
     handle: AnyWindowHandle,
+    open: Weak<()>,
     left: VecDeque<Judged>,
     of: usize,
     removed: Vec<RemovedWorktree>,
@@ -96,11 +99,16 @@ struct Removal {
 /// worktrees too with `all` — as its list shows them — in `window`.
 pub fn open(host: HostId, root: PathBuf, all: bool, window: &mut Window, cx: &mut App) {
     let handle = window.window_handle();
+    // Only the active dialog's builder owns this token. Rendered views
+    // can outlive a closed dialog, and another dialog can replace it
+    // before the next frame; neither means this clean-up is still open.
+    let open = Rc::new(());
     let view = cx.new(|cx| {
         let dialog = CleanupDialog {
             host,
             root: root.clone(),
             handle,
+            open: Rc::downgrade(&open),
             phase: Phase::Asking,
             rows: Vec::new(),
             ticked: HashSet::new(),
@@ -136,6 +144,7 @@ pub fn open(host: HostId, root: PathBuf, all: bool, window: &mut Window, cx: &mu
         dialog
     });
     window.open_dialog(cx, move |dialog, window, _| {
+        let _open = &open;
         let view = view.clone();
         dialog
             .title(SharedString::from(t!("worktree-cleanup-title")))
@@ -204,6 +213,7 @@ impl CleanupDialog {
             host: self.host,
             root: self.root.clone(),
             handle: self.handle,
+            open: self.open.clone(),
             left,
             of,
             removed: Vec::new(),
@@ -220,10 +230,7 @@ impl Removal {
     /// other. With the sheet gone nothing more is begun.
     fn next(mut self, sheet: WeakEntity<CleanupDialog>, shell: &mut Shell, cx: &mut Context<Shell>) {
         let done = self.of - self.left.len();
-        // Closed is gone, or about to be: the sheet's view lives on until
-        // the frame that drew it is replaced, so the window is asked too.
-        let open = self.handle.update(cx, |_, window, cx| window.has_active_dialog(cx)).unwrap_or(false);
-        let shown = open
+        let shown = self.open.upgrade().is_some()
             && sheet
                 .update(cx, |dialog, cx| {
                     dialog.phase = Phase::Removing { done, of: self.of };
@@ -258,11 +265,11 @@ impl Removal {
     /// something to say, and one toast with an Undo — the sheet there or
     /// not.
     fn finish(self, sheet: WeakEntity<CleanupDialog>, shell: &mut Shell, cx: &mut Context<Shell>) {
-        let Removal { host, root, handle, removed, refused, .. } = self;
+        let Removal { host, root, handle, open, removed, refused, .. } = self;
         // Their lines go from the list with them (D332).
         shell.ask_worktrees(Some(host), true, cx);
         let stays = !refused.is_empty();
-        let open = handle.update(cx, |_, window, cx| window.has_active_dialog(cx)).unwrap_or(false)
+        let shown = open.upgrade().is_some()
             && sheet
                 .update(cx, |dialog, cx| {
                     dialog.phase = Phase::Done;
@@ -271,7 +278,9 @@ impl Removal {
                 })
                 .is_ok();
         cx.defer(move |cx| {
-            if open && !stays {
+            // Closing can be followed by a new dialog even between this
+            // reply and the deferred update. Never close that new one.
+            if shown && !stays && open.upgrade().is_some() {
                 let _ = handle.update(cx, |_, window, cx| window.close_dialog(cx));
             }
             if !removed.is_empty() {
@@ -368,7 +377,7 @@ impl CleanupDialog {
                             .child(
                                 div()
                                     .id(SharedString::from(format!("cleanup-name-{name}")))
-                                    .min_w_0()
+                                    .min_w(look::name_floor(&name))
                                     .overflow_hidden()
                                     .text_ellipsis()
                                     .whitespace_nowrap()
@@ -383,7 +392,16 @@ impl CleanupDialog {
                                     })
                                     .child(SharedString::from(name)),
                             )
-                            .child(card::chip(tone, &chrome).child(SharedString::from(reason))),
+                            .child(
+                                card::chip(tone, &chrome)
+                                    .debug_selector(|| "cleanup-reason".into())
+                                    .flex_shrink(1.)
+                                    .min_w_0()
+                                    .h_auto()
+                                    .min_h(rems_from_px(18.))
+                                    .whitespace_normal()
+                                    .child(div().min_w_0().child(SharedString::from(reason))),
+                            ),
                     )
                     .child(
                         h_flex()
@@ -410,16 +428,26 @@ impl CleanupDialog {
     fn footer(&self, cx: &Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let progress = match self.phase {
-            Phase::Removing { done, of } => Some(
-                h_flex()
-                    .debug_selector(|| "worktree-cleanup-progress".into())
-                    .gap_2()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(Spinner::new().xsmall().color(muted))
-                    .child(SharedString::from(t!("worktree-cleanup-removing", done = done + 1, count = of))),
-            ),
+            Phase::Removing { done, of } => {
+                let label = t!("worktree-cleanup-removing", done = (done + 1), count = of);
+                Some(
+                    h_flex()
+                        .debug_selector(|| "worktree-cleanup-progress".into())
+                        .gap_2()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(Spinner::new().xsmall().color(muted))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .child(SharedString::from(label)),
+                        ),
+                )
+            }
             _ => None,
         };
         let buttons = if self.phase == Phase::Done {
@@ -455,7 +483,12 @@ impl CleanupDialog {
                     ),
                 )
         };
-        h_flex().gap_3().justify_between().child(div().min_w_0().children(progress)).child(buttons).into_any_element()
+        h_flex()
+            .gap_3()
+            .justify_between()
+            .child(div().min_w_0().children(progress))
+            .child(buttons.flex_none())
+            .into_any_element()
     }
 }
 

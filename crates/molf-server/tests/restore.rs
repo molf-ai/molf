@@ -134,9 +134,12 @@ fn pending_messages_and_their_ids_survive_a_daemon_restart() {
     let session = peer.spawn_program(&tmp(), Some(sh()), &[]);
     let mut ids = Vec::new();
     for text in ["first\nmessage", "second message"] {
-        let CallResult::Enqueued { id } =
-            peer.call(Call::Enqueue { session: session.id, incarnation: session.incarnation, text: text.into() })
-        else {
+        let CallResult::Enqueued { id } = peer.call(Call::Enqueue {
+            session: session.id,
+            incarnation: session.incarnation,
+            text: text.into(),
+            attachments: Vec::new(),
+        }) else {
             panic!()
         };
         ids.push(id);
@@ -148,10 +151,51 @@ fn pending_messages_and_their_ids_survive_a_daemon_restart() {
     assert_eq!(restored.queued[0].preview, "first message");
     assert!(kept_file(&next).contains("first\\nmessage"), "the full text survives, not just its preview");
     peer.ok(Call::Dequeue { session: restored.id, id: ids[0] });
-    let CallResult::Enqueued { id } =
-        peer.call(Call::Enqueue { session: restored.id, incarnation: restored.incarnation, text: "third".into() })
-    else {
+    let CallResult::Enqueued { id } = peer.call(Call::Enqueue {
+        session: restored.id,
+        incarnation: restored.incarnation,
+        text: "third".into(),
+        attachments: Vec::new(),
+    }) else {
         panic!()
     };
     assert!(id > ids[1], "an old ID cannot cancel a new message");
+}
+
+#[test]
+fn restored_upload_attachments_stay_queued_as_failed_when_the_runtime_files_are_cleared() {
+    let (daemon, _) = start_at_home();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(&tmp(), Some(sh()), &[]);
+    let CallResult::Uploaded { path } = peer.call(Call::Upload(Upload {
+        session: session.id,
+        upload: 1,
+        name: "pic.png".into(),
+        size: 4,
+        offset: 0,
+        bytes: b"test".to_vec(),
+    })) else {
+        panic!()
+    };
+    let attachments = vec![Attachment { at: 0, path: path.clone() }];
+    let CallResult::Enqueued { id } = peer.call(Call::Enqueue {
+        session: session.id,
+        incarnation: session.incarnation,
+        text: "picture".into(),
+        attachments: attachments.clone(),
+    }) else {
+        panic!()
+    };
+    let (next, _) = restart(daemon, peer);
+    let peer = connect(&next);
+    let restored = sessions(&peer).remove(0);
+    assert_eq!(restored.queued, [QueuedMessage { id, preview: "picture".into(), delivery_failed: true }]);
+    assert!(!path.as_path().exists());
+    assert!(until(|| {
+        serde_json::from_str::<serde_json::Value>(&kept_file(&next))
+            .is_ok_and(|kept| kept["sessions"][0]["queue"]["items"][0]["delivery_failed"] == true)
+    }));
+    let kept: serde_json::Value = serde_json::from_str(&kept_file(&next)).unwrap();
+    assert_eq!(kept["sessions"][0]["queue"]["items"][0]["attachments"], serde_json::to_value(attachments).unwrap());
+    peer.ok(Call::Dequeue { session: restored.id, id });
 }

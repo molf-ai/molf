@@ -7,7 +7,9 @@
 //! they press Enter, however far the daemon is — and leaves when the
 //! transcript brings it back as the person's message.
 
-use molf_proto::{ChatItem, ChatLive};
+pub mod models;
+
+use molf_proto::{ChatItem, ChatLive, NoteKind};
 
 /// What became of an update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +54,11 @@ pub struct ChatStore {
     received: bool,
     pending: Vec<Pending>,
     next: u64,
+    /// Pending messages the conversation has brought back since the last
+    /// `take_settled`: the pending one's id, and the number of the item it
+    /// became — what a client that drew it from its own copy (a picture
+    /// sent, D361) keeps drawing it by.
+    settled: Vec<(u64, u64)>,
 }
 
 impl ChatStore {
@@ -85,12 +92,16 @@ impl ChatStore {
     /// One `Update::Chat`.
     pub fn apply(&mut self, reset: bool, first: u64, items: Vec<ChatItem>, live: ChatLive) -> Applied {
         let end = self.first + self.items.len() as u64;
-        let new: Vec<ChatItem> = if reset {
+        // What is news, and the number of the first of it.
+        let (from, new): (u64, Vec<ChatItem>) = if reset {
             // What a fresh copy has that the old one had already said is
             // not news for the pending messages.
             let known = items.len().min(self.items.len());
-            let new =
-                if self.items.get(..known) == items.get(..known) { items[known..].to_vec() } else { items.clone() };
+            let new = if self.first == first && self.items.get(..known) == items.get(..known) {
+                (first + known as u64, items[known..].to_vec())
+            } else {
+                (first, items.clone())
+            };
             self.first = first;
             self.items = items;
             new
@@ -98,14 +109,14 @@ impl ChatStore {
             let keep = (first - self.first) as usize;
             self.items.truncate(keep);
             self.items.extend(items.iter().cloned());
-            items
+            (first, items)
         } else {
             return Applied::Gap;
         };
         let changed = reset || !new.is_empty() || live != self.live || !self.received;
         self.received = true;
         self.live = live;
-        self.settle(&new);
+        self.settle(from, &new);
         if changed {
             self.revision += 1;
         }
@@ -125,6 +136,12 @@ impl ChatStore {
         self.pending.push(Pending { id: self.next, text, state: Sending::Out });
         self.revision += 1;
         self.next
+    }
+
+    /// Which pending messages became which items since this was last
+    /// asked: `(pending id, item number)`.
+    pub fn take_settled(&mut self) -> Vec<(u64, u64)> {
+        std::mem::take(&mut self.settled)
     }
 
     /// The daemon put it into the agent's input.
@@ -154,28 +171,57 @@ impl ChatStore {
     }
 
     /// The person's messages that came in: each takes the pending one it
-    /// is — or, written down differently than it was typed (a long paste,
-    /// a command), the oldest one delivered.
-    fn settle(&mut self, new: &[ChatItem]) {
-        for item in new {
-            let ChatItem::User { text } = item else { continue };
+    /// is — or, written down differently than it was typed (a long paste),
+    /// the oldest one delivered. A command sent from here comes back as a
+    /// command (D360), and takes only the one it is: a command typed in the
+    /// terminal meanwhile is not the message on its way.
+    fn settle(&mut self, from: u64, new: &[ChatItem]) {
+        for (number, item) in (from..).zip(new) {
+            let (text, command) = match item {
+                ChatItem::User { text, .. } => (text, false),
+                ChatItem::Note { note: NoteKind::Command, text, .. } => (text, true),
+                _ => continue,
+            };
             let said = normal(text);
             let index = self
                 .pending
                 .iter()
                 .position(|pending| pending.state != Sending::Refused && normal(&pending.text) == said)
-                .or_else(|| self.pending.iter().position(|pending| pending.state == Sending::Delivered));
+                .or_else(|| {
+                    if command {
+                        return None;
+                    }
+                    self.pending.iter().position(|pending| pending.state == Sending::Delivered)
+                });
             if let Some(index) = index {
-                self.pending.remove(index);
+                let pending = self.pending.remove(index);
+                self.settled.push((pending.id, number));
             }
         }
     }
 }
 
 /// A message as compared: its words, whatever the whitespace around and
-/// between them.
+/// between them, and its pictures whatever their numbers — the agent counts
+/// its pictures across the conversation, the composer from one (D361).
 fn normal(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    const MARK: &str = "[Image #";
+    let mut unnumbered = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(MARK) {
+        let after = &rest[start + MARK.len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && after[digits..].starts_with(']') {
+            unnumbered.push_str(&rest[..start]);
+            unnumbered.push_str("[Image #]");
+            rest = &after[digits + 1..];
+        } else {
+            unnumbered.push_str(&rest[..start + MARK.len()]);
+            rest = after;
+        }
+    }
+    unnumbered.push_str(rest);
+    unnumbered.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -183,7 +229,25 @@ mod tests {
     use super::*;
 
     fn user(text: &str) -> ChatItem {
-        ChatItem::User { text: text.into() }
+        ChatItem::User { text: text.into(), images: 0 }
+    }
+
+    fn command(text: &str) -> ChatItem {
+        ChatItem::Note { note: NoteKind::Command, text: text.into(), detail: String::new() }
+    }
+
+    #[test]
+    fn a_command_sent_from_here_comes_back_as_a_command_and_takes_only_itself() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![], ChatLive::default());
+        let message = store.send("a long message".into());
+        let compact = store.send("/compact".into());
+        store.delivered(message);
+        store.delivered(compact);
+        store.apply(false, 0, vec![command("/model sonnet")], ChatLive::default());
+        assert_eq!(store.pending().len(), 2, "a command typed in the terminal is neither of them");
+        store.apply(false, 1, vec![command("/compact")], ChatLive::default());
+        assert_eq!(store.pending().iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["a long message"]);
     }
 
     fn answer(text: &str) -> ChatItem {
@@ -232,6 +296,23 @@ mod tests {
         store.delivered(second);
         store.apply(false, 0, vec![user("[Pasted text #1 +40 lines]")], ChatLive::default());
         assert_eq!(store.pending().iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["next"]);
+    }
+
+    #[test]
+    fn a_message_with_pictures_is_known_by_its_words_and_says_what_it_became() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![answer("hi")], ChatLive::default());
+        // Not delivered yet, and another one that is: only its words can
+        // tell the message.
+        let id = store.send("[Image #1] what is wrong".into());
+        let other = store.send("next".into());
+        store.delivered(other);
+        let back = ChatItem::User { text: "[Image #4] what is wrong".into(), images: 1 };
+        store.apply(false, 1, vec![answer("thinking"), back], ChatLive::default());
+        assert_eq!(store.pending().iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["next"]);
+        assert_eq!(store.take_settled(), [(id, 2)], "the picture's message is item 2");
+        assert!(store.take_settled().is_empty(), "said once");
+        assert_eq!(normal("[Image #12]  see [Image #x]"), "[Image #] see [Image #x]");
     }
 
     #[test]

@@ -286,18 +286,27 @@ impl HostLink {
         self.model.lock().chats.get(&session).map(|chat| read(&chat.store))
     }
 
-    /// A message of the chat's, pending at once and sent whole (D291); its
-    /// answer comes to the host's thread, which says what became of it.
-    pub fn chat_send(&self, session: SessionId, incarnation: Option<u32>, text: String) -> Option<u64> {
+    /// A message of the chat's, pending at once and sent whole (D291) —
+    /// `shown` in the chat, `text` with `attachments` pasted into the agent
+    /// (D365); its answer comes to the host's thread, which says what
+    /// became of it.
+    pub fn chat_send(
+        &self,
+        session: SessionId,
+        incarnation: Option<u32>,
+        shown: String,
+        text: String,
+        attachments: Vec<molf_proto::Attachment>,
+    ) -> Option<u64> {
         let (id, client) = {
             let mut model = self.model.lock();
-            let id = model.chats.get_mut(&session)?.store.send(text.clone());
+            let id = model.chats.get_mut(&session)?.store.send(shown);
             (id, model.serving())
         };
         let to_worker = self.to_worker.clone();
         match (client, incarnation) {
             (Some(client), Some(incarnation)) => {
-                client.request_with(Call::Submit { session, incarnation, text }, move |result| {
+                client.request_with(Call::Submit { session, incarnation, text, attachments }, move |result| {
                     let _ = to_worker.send(Msg::ChatSent(session, id, result));
                 })
             }
@@ -323,7 +332,7 @@ impl HostLink {
     /// The text line, sent whole (D291).
     pub fn submit(&self, session: SessionId, incarnation: Option<u32>, text: String) {
         if let Some(incarnation) = incarnation {
-            self.answered(Call::Submit { session, incarnation, text });
+            self.answered(Call::Submit { session, incarnation, text, attachments: Vec::new() });
         }
     }
 

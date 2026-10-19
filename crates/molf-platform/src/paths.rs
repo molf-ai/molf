@@ -170,6 +170,12 @@ impl Dirs {
         self.runtime.join("shell")
     }
 
+    /// Files clients hand to sessions' programs (D364): a folder per
+    /// session, gone with it.
+    pub fn uploads_dir(&self) -> PathBuf {
+        self.runtime.join("uploads")
+    }
+
     /// Create the runtime directory, private to this user.
     ///
     /// The fallback location is under a world-writable `/tmp`, and the name is

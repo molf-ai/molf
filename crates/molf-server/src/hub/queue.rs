@@ -2,14 +2,20 @@
 
 use super::Hub;
 use crate::{entry::Entry, submit};
-use molf_proto::{CallError, CallResult, ErrorCode, RefusedReason, SessionId};
+use molf_proto::{Attachment, CallError, CallResult, ErrorCode, RefusedReason, SessionId};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 
 impl Hub {
-    pub fn enqueue(self: &Arc<Self>, session: SessionId, incarnation: u32, text: String) -> Result<u64, CallError> {
+    pub fn enqueue(
+        self: &Arc<Self>,
+        session: SessionId,
+        incarnation: u32,
+        text: String,
+        attachments: Vec<Attachment>,
+    ) -> Result<u64, CallError> {
         let entry = self.find(session)?;
         let id = {
             let mut meta = entry.meta.lock().unwrap();
@@ -17,7 +23,7 @@ impl Hub {
             if current != incarnation {
                 return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
             }
-            meta.queue.enqueue(text)?
+            meta.queue.enqueue(text, attachments)?
         };
         self.keep();
         self.flush_kept();
@@ -56,6 +62,8 @@ impl Hub {
             session: live,
             settle: submit::settle(self.timing.submit_settle, message.text.len()),
             text: message.text,
+            attachments: message.attachments,
+            picture_wait: self.timing.submit_picture,
             gate: Some(Box::new(move |write| {
                 let accounts = guard_hub.accounts.claude.shown.lock().unwrap();
                 let meta = guard_entry.meta.lock().unwrap();

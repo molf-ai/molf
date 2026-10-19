@@ -73,7 +73,7 @@ impl Hub {
         let configured = self.config().terminal.shell;
         let configured = configured.as_ref().map(|shell| shell.as_str());
         let is_shell = |name: &str| super::sessions::is_shell(name, configured);
-        for session in sessions {
+        for mut session in sessions {
             let cwd = Some(session.cwd.clone())
                 .filter(|cwd| cwd.is_dir())
                 .or_else(|| home.clone().filter(|home| home.is_dir()));
@@ -95,6 +95,13 @@ impl Hub {
             };
             match self.bear(born, None) {
                 Ok(entry) => {
+                    // Upload numbers are reused after startup clears the files;
+                    // replaying an old path could send somebody else's image.
+                    for message in &mut session.queue.items {
+                        if message.attachments.iter().any(|a| a.path.as_path().starts_with(self.dirs.uploads_dir())) {
+                            message.delivery_failed = true;
+                        }
+                    }
                     entry.meta.lock().unwrap().queue = session.queue;
                     self.changed(&entry);
                     tracing::info!(session = %entry.id, claude = session.claude.is_some(), "session restored");

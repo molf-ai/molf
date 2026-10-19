@@ -80,19 +80,20 @@ impl Hub {
     /// every change of the agent; `asked` is the question a hook just
     /// brought.
     pub(super) fn chat_follow_agent(&self, entry: &Entry, asked: Option<ChatAsk>) {
-        let (conversation, waiting) = {
+        let (conversation, waiting, effort) = {
             let meta = entry.meta.lock().unwrap();
             let waiting = meta.agent.info().is_some_and(|agent| agent.state == AgentState::Waiting);
             let conversation = meta
                 .agent
                 .conversation()
                 .map(|c| crate::chat::Conversation { id: c.id.clone(), transcript: c.transcript.clone() });
-            (conversation, waiting)
+            (conversation, waiting, meta.agent.effort().map(str::to_string))
         };
         let (updates, read) = {
             let mut chat = entry.chat.lock().unwrap();
             let started_over = chat.set_conversation(conversation);
             let mut changed = started_over;
+            changed |= chat.set_effort(effort);
             match asked {
                 Some(ask) => changed |= chat.set_ask(Some(ask)),
                 // Answered, here or in the terminal, or the turn went on.

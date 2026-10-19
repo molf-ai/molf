@@ -249,7 +249,12 @@ fn enqueue(dirs: &Dirs, id: &str, text: Text) -> Result<Answer, Failure> {
     let text = String::from_utf8_lossy(&text_of(Some(text))?).into_owned();
     let conn = Conn::open(dirs, false)?;
     let result = conn.find(id).and_then(|info| {
-        match conn.call(Call::Enqueue { session: info.id, incarnation: info.incarnation, text }) {
+        match conn.call(Call::Enqueue {
+            session: info.id,
+            incarnation: info.incarnation,
+            text,
+            attachments: Vec::new(),
+        }) {
             CallResult::Enqueued { id } => {
                 Ok(Answer::ok(json!({"id": info.id.to_string(), "queued": id}), id.to_string()))
             }

@@ -35,7 +35,7 @@ fn sent(update: &Update) -> (bool, u64, Vec<String>) {
     let texts = items
         .iter()
         .map(|item| match item {
-            ChatItem::User { text } => text.clone(),
+            ChatItem::User { text, .. } => text.clone(),
             other => format!("{other:?}"),
         })
         .collect();
@@ -184,4 +184,46 @@ fn the_model_and_the_mode_ride_in_the_live_part() {
     let Update::Chat { live, .. } = &chat.updates(S)[0].1 else { panic!() };
     assert_eq!((live.model.as_deref(), live.mode.as_deref()), (Some("claude-opus-5-5"), Some("plan")));
     assert_eq!(chat.conversation().map(|c| c.id.as_str()), Some("a"));
+    assert_eq!(live.transcript, Some(WirePath::from("/c/a.jsonl")), "where it is read from, to copy");
+}
+
+/// D362: the product name comes with the model the CLI says the
+/// conversation runs on, and goes when an answer names another model.
+#[test]
+fn the_models_product_name_holds_for_that_model_only() {
+    let mut chat = watched("a");
+    let model = |uuid: &str, id: &str, name: &str| {
+        json!({ "type": "attachment", "uuid": uuid,
+                "attachment": { "type": "model", "identity": { "modelId": id, "marketingName": name } } })
+        .to_string()
+            + "\n"
+    };
+    let answer = |uuid: &str, id: &str| {
+        json!({ "type": "assistant", "uuid": uuid,
+                "message": { "model": id, "content": [{ "type": "text", "text": "ok" }] } })
+        .to_string()
+            + "\n"
+    };
+    take(&mut chat, "a", &(model("m1", "claude-opus-5-5", "Opus 5.5") + &answer("a1", "claude-opus-5-5")));
+    let Update::Chat { live, .. } = &chat.updates(S)[0].1 else { panic!() };
+    assert_eq!((live.model.as_deref(), live.model_name.as_deref()), (Some("claude-opus-5-5"), Some("Opus 5.5")));
+    take(&mut chat, "a", &answer("a2", "claude-sonnet-5-5"));
+    let Update::Chat { live, .. } = &chat.updates(S)[0].1 else { panic!() };
+    assert_eq!((live.model.as_deref(), live.model_name.as_deref()), (Some("claude-sonnet-5-5"), None));
+}
+
+/// D362: the effort is the run's: a hook's word goes out in the live part,
+/// survives `/clear` and the run's end, and nothing said changes nothing.
+#[test]
+fn the_effort_rides_in_the_live_part_and_outlives_the_conversation() {
+    let mut chat = watched("a");
+    assert!(chat.set_effort(Some("high".into())));
+    assert!(!chat.set_effort(Some("high".into())), "the same again is no news");
+    let Update::Chat { live, .. } = &chat.updates(S)[0].1 else { panic!() };
+    assert_eq!(live.effort.as_deref(), Some("high"));
+    assert!(!chat.set_effort(None), "the run ended: the last word stays");
+    chat.set_conversation(Some(conversation("b")));
+    let Update::Chat { live, reset, .. } = &chat.updates(S)[0].1 else { panic!() };
+    assert!(*reset);
+    assert_eq!(live.effort.as_deref(), Some("high"), "a new conversation of the same run");
 }

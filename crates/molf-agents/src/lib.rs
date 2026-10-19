@@ -90,6 +90,10 @@ pub enum Signal {
     /// the `Waiting` of the same hook. `input` is what the agent wants to
     /// run — a command, a file's contents: never log it.
     Asked { tool: String, input: Value },
+    /// The reasoning effort the agent's turn runs at, in the CLI's own
+    /// word for it (`high`, `xhigh`), as a hook of that turn carried it:
+    /// what the chat's effort control shows (D362). A state it is not.
+    Effort { level: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]

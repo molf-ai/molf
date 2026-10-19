@@ -146,6 +146,10 @@ pub struct Hub {
     /// The local recogniser, loaded between recordings (D385): one for
     /// every client, which take turns at it.
     whisper: Arc<molf_voice::whisper::Warm>,
+
+    /// The files clients handed to the sessions' programs (D364), each
+    /// session's gone with it.
+    pub uploads: crate::uploads::Uploads,
 }
 
 /// Everything the daemon's parts are, handed to [`Hub::new`] once, by
@@ -172,6 +176,7 @@ impl Hub {
                 net,
                 accounts: crate::accounts::Accounts::new(&dirs),
                 keeper: Mutex::new(None),
+                uploads: crate::uploads::Uploads::new(dirs.uploads_dir()),
                 whisper: molf_voice::whisper::Warm::new(),
                 run: new_run_id(),
                 started: Instant::now(),

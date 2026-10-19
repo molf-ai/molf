@@ -589,7 +589,7 @@ fn queue_preview_and_automatic_switch_fields_are_additive_in_both_encodings() {
         assert_eq!(back, state);
     }
     for call in [
-        Call::Enqueue { session: SessionId(7), incarnation: 2, text: "next\n🦀".into() },
+        Call::Enqueue { session: SessionId(7), incarnation: 2, text: "next\n🦀".into(), attachments: Vec::new() },
         Call::Dequeue { session: SessionId(7), id: 42 },
     ] {
         for back in round_trip(&call) {
@@ -598,5 +598,55 @@ fn queue_preview_and_automatic_switch_fields_are_additive_in_both_encodings() {
     }
     for back in round_trip(&CallResult::Enqueued { id: 42 }) {
         assert!(matches!(back, CallResult::Enqueued { id: 42 }));
+    }
+}
+
+#[test]
+fn submit_and_enqueue_share_additive_attachments_in_both_encodings() {
+    let attachments = vec![Attachment { at: 4, path: WirePath::from("/r/1.png") }];
+    for kind in ["submit", "enqueue"] {
+        let old = json!({"call": kind, "session": 7, "incarnation": 2, "text": "see 🦀"});
+        for encoding in BOTH {
+            let call: Call = encoding.decode(&encoding.encode(&old).unwrap()).unwrap();
+            match &call {
+                Call::Submit { attachments, .. } | Call::Enqueue { attachments, .. } => assert!(attachments.is_empty()),
+                _ => panic!("another call"),
+            }
+            assert_eq!(serde_json::to_value(&call).unwrap(), old);
+            let mut with = old.clone();
+            with["attachments"] = serde_json::to_value(&attachments).unwrap();
+            let call: Call = encoding.decode(&encoding.encode(&with).unwrap()).unwrap();
+            let back: Call = encoding.decode(&encoding.encode(&call).unwrap()).unwrap();
+            match back {
+                Call::Submit { attachments: back, text, .. } | Call::Enqueue { attachments: back, text, .. } => {
+                    assert_eq!(back, attachments);
+                    assert_eq!(text, "see 🦀");
+                }
+                _ => panic!("another call"),
+            }
+        }
+    }
+}
+
+#[test]
+fn uploads_and_queued_delivery_calls_coexist_in_both_encodings() {
+    for call in [
+        Call::Upload(Upload {
+            session: SessionId(7),
+            upload: 3,
+            name: "pic.png".into(),
+            size: 4,
+            offset: 0,
+            bytes: vec![0x89, b'P', b'N', b'G'],
+        }),
+        Call::Dequeue { session: SessionId(7), id: 42 },
+        Call::PrepareTranscribe,
+    ] {
+        for back in round_trip(&call) {
+            assert_eq!(serde_json::to_value(back).unwrap(), serde_json::to_value(&call).unwrap());
+        }
+    }
+    for back in round_trip(&CallResult::Uploaded { path: WirePath::from("/r/1.png") }) {
+        assert!(matches!(back, CallResult::Uploaded { path } if path == WirePath::from("/r/1.png")));
     }
 }

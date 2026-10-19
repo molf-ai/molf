@@ -42,12 +42,11 @@ impl Connection {
             Call::SetPinned { session, pinned } => ok(hub.set_pinned(session, pinned)),
             Call::Kill { session, incarnation, if_idle } => self.kill(session, incarnation, if_idle),
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
-            Call::Submit { session, incarnation, text } => return self.submit(id, session, incarnation, text),
-            Call::Enqueue { session, incarnation, text } => {
+            Call::Enqueue { session, incarnation, text, attachments } => {
                 if self.attachments.get(&session).is_some_and(|a| a.observer) {
                     CallResult::Error(molf_proto::CallError::refused(molf_proto::RefusedReason::Observer))
                 } else {
-                    match hub.enqueue(session, incarnation, text) {
+                    match hub.enqueue(session, incarnation, text, attachments) {
                         Ok(id) => CallResult::Enqueued { id },
                         Err(error) => CallResult::Error(error),
                     }
@@ -60,6 +59,10 @@ impl Connection {
                     ok(hub.dequeue(session, id))
                 }
             }
+            Call::Submit { session, incarnation, text, attachments } => {
+                return self.submit(id, session, incarnation, text, attachments);
+            }
+            Call::Upload(piece) => self.upload(piece),
 
             // The chat (D292, D293).
             Call::ChatAttach { session } => ok(hub.chat_attach(self.client, session)),

@@ -218,6 +218,7 @@ impl<K: Key> Sessions<K> {
             session: info.id,
             incarnation: info.incarnation,
             text,
+            attachments: Vec::new(),
         })
     }
 

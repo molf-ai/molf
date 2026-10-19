@@ -32,6 +32,9 @@ pub struct AgentTrack {
     /// The conversation the current run is in, as its `SessionStart` said:
     /// what the session is resumed by on another account (D295).
     conversation: Option<Conversation>,
+    /// The effort the current run's turns run at, as its hooks said last
+    /// (D362).
+    effort: Option<String>,
 }
 
 /// A conversation of the current run: the CLI's id and its file.
@@ -74,11 +77,17 @@ impl AgentTrack {
         self.run = None;
         self.watch = None;
         self.conversation = None;
+        self.effort = None;
     }
 
     /// The current run's conversation, while there is a current run.
     pub fn conversation(&self) -> Option<&Conversation> {
         self.run.as_ref().and(self.conversation.as_ref())
+    }
+
+    /// The current run's effort, once one of its turns said it.
+    pub fn effort(&self) -> Option<&str> {
+        self.run.as_ref().and(self.effort.as_deref())
     }
 
     /// How conversation `id` is resumed, once read off the run's command
@@ -125,8 +134,10 @@ impl AgentTrack {
                 {
                     self.closed_runs.insert(previous);
                     // Its conversation went with it; the new run says its
-                    // own right after.
+                    // own right after. Its effort too: a new run may have
+                    // been started with another.
                     self.conversation = None;
+                    self.effort = None;
                 }
                 self.named_this_run = false;
                 self.conversation = None;
@@ -195,6 +206,12 @@ impl AgentTrack {
             // `Waiting` before it.
             Signal::Asked { .. } => {
                 self.run.get_or_insert_with(|| event.run.clone());
+            }
+            // What the chat's effort control shows (D362); nothing the list
+            // does.
+            Signal::Effort { level } => {
+                self.run.get_or_insert_with(|| event.run.clone());
+                self.effort = Some(level.clone());
             }
         }
         let mut watch = None;

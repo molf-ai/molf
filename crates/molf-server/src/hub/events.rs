@@ -106,6 +106,7 @@ impl Hub {
                 }
                 drop(registry);
                 entry.wake_watchers();
+                self.uploads.forget(id);
                 // Ended by its own program — `exit` typed — is closed: it
                 // does not come back (D296).
                 self.keep();

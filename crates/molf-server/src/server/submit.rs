@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use molf_proto::{AgentState, CallError, CallResult, ErrorCode, RefusedReason, SessionId};
+use molf_proto::{AgentState, Attachment, CallError, CallResult, ErrorCode, RefusedReason, SessionId};
 use molf_session::Session;
 
 use super::Connection;
@@ -11,7 +11,17 @@ use crate::{entry::Entry, submit};
 
 impl Connection {
     /// `None`: the answer follows once the Enter is queued.
-    pub(super) fn submit(&mut self, id: u32, session: SessionId, incarnation: u32, text: String) -> Option<CallResult> {
+    pub(super) fn submit(
+        &mut self,
+        id: u32,
+        session: SessionId,
+        incarnation: u32,
+        text: String,
+        attachments: Vec<Attachment>,
+    ) -> Option<CallResult> {
+        if let Err(error) = submit::check(&text, &attachments) {
+            return Some(CallResult::Error(error));
+        }
         let (entry, live) = match self.submittable(session, incarnation) {
             Ok(found) => found,
             Err(error) => return Some(CallResult::Error(error)),
@@ -33,7 +43,9 @@ impl Connection {
         let job = submit::Job {
             session: live,
             settle: submit::settle(self.hub.timing.submit_settle, text.len()),
+            picture_wait: self.hub.timing.submit_picture,
             text,
+            attachments,
             gate: None,
             answer: Box::new(move |result| {
                 if !matches!(result, CallResult::Ok) {

@@ -17,7 +17,12 @@ use molf_proto::{Call, CallResult, ErrorCode, RefusedReason, SessionInfo};
 const RECORDER: &str = "stty raw -echo; printf '\\033[?2004hready>'; exec cat -v";
 
 fn submit(peer: &Peer, session: &SessionInfo, text: &str) -> CallResult {
-    peer.call(Call::Submit { session: session.id, incarnation: session.incarnation, text: text.into() })
+    peer.call(Call::Submit {
+        session: session.id,
+        incarnation: session.incarnation,
+        text: text.into(),
+        attachments: Vec::new(),
+    })
 }
 
 #[test]
@@ -51,7 +56,12 @@ fn messages_keep_their_order_and_their_enters() {
     let (answers, answered) = std::sync::mpsc::channel();
     for text in ["one", "two"] {
         let answers = answers.clone();
-        let call = Call::Submit { session: session.id, incarnation: session.incarnation, text: text.into() };
+        let call = Call::Submit {
+            session: session.id,
+            incarnation: session.incarnation,
+            text: text.into(),
+            attachments: Vec::new(),
+        };
         peer.client.request_with(call, move |result| drop(answers.send(result)));
     }
     for _ in 0..2 {
@@ -100,14 +110,23 @@ fn a_message_for_a_replaced_process_is_refused() {
     let daemon = start();
     let peer = connect(&daemon);
     let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-c", RECORDER]);
-    let error =
-        peer.error(Call::Submit { session: session.id, incarnation: session.incarnation + 1, text: "late".into() });
+    let error = peer.error(Call::Submit {
+        session: session.id,
+        incarnation: session.incarnation + 1,
+        text: "late".into(),
+        attachments: Vec::new(),
+    });
     assert_eq!(error.code, ErrorCode::StaleIncarnation);
     peer.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 
 fn enqueue(peer: &Peer, session: &SessionInfo, text: &str) -> u64 {
-    match peer.call(Call::Enqueue { session: session.id, incarnation: session.incarnation, text: text.into() }) {
+    match peer.call(Call::Enqueue {
+        session: session.id,
+        incarnation: session.incarnation,
+        text: text.into(),
+        attachments: Vec::new(),
+    }) {
         CallResult::Enqueued { id } => id,
         other => panic!("{other:?}"),
     }
@@ -219,8 +238,13 @@ fn queue_checks_incarnation_and_observer_rights() {
     let peer = connect(&daemon);
     let session = peer.spawn_program(&tmp(), Some(sh()), &[]);
     assert_eq!(
-        peer.error(Call::Enqueue { session: session.id, incarnation: session.incarnation + 1, text: "late".into() })
-            .code,
+        peer.error(Call::Enqueue {
+            session: session.id,
+            incarnation: session.incarnation + 1,
+            text: "late".into(),
+            attachments: Vec::new()
+        })
+        .code,
         ErrorCode::StaleIncarnation
     );
     assert!(matches!(
@@ -235,8 +259,13 @@ fn queue_checks_incarnation_and_observer_rights() {
         CallResult::Screen { .. }
     ));
     assert_eq!(
-        peer.error(Call::Enqueue { session: session.id, incarnation: session.incarnation, text: "look".into() })
-            .reason(),
+        peer.error(Call::Enqueue {
+            session: session.id,
+            incarnation: session.incarnation,
+            text: "look".into(),
+            attachments: Vec::new()
+        })
+        .reason(),
         Some(RefusedReason::Observer)
     );
 }

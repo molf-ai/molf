@@ -75,8 +75,12 @@ const EVENTS: &[(&str, bool)] = &[
     ("Notification", true),
     ("Elicitation", false),
     ("ElicitationResult", false),
-    ("Stop", false),
-    ("StopFailure", false),
+    // For the turn's effort (D362): 2.1.302 puts `effort` into the hooks
+    // of a turn — tool calls and its end — and not into `SessionStart` or
+    // `UserPromptSubmit`; the end of a turn is the one of those that always
+    // comes and carries no tool's input.
+    ("Stop", true),
+    ("StopFailure", true),
     ("SessionEnd", true),
 ];
 
@@ -93,6 +97,26 @@ pub(crate) fn prepare(runtime_dir: &Path, hook: &Path) -> std::io::Result<Inject
 }
 
 pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
+    let mut signals = signals(event, payload);
+    // Whichever hook carries it (see `EVENTS`), after what the hook says of
+    // the state: it is no state. A run that ends has no turn to run at.
+    if event != "SessionEnd" {
+        signals.extend(effort(payload));
+    }
+    signals
+}
+
+/// The turn's effort, as a hook carries it: `{"effort": {"level": "high"}}`
+/// (2.1.302; "the same shape as the status line's"). Only a word of a few
+/// lowercase letters is taken: it is shown, and a payload is no place to
+/// take text to show from.
+fn effort(payload: &Value) -> Option<Signal> {
+    let level = payload.get("effort")?.get("level")?.as_str()?;
+    let word = (1..=16).contains(&level.len()) && level.bytes().all(|b| b.is_ascii_lowercase());
+    word.then(|| Signal::Effort { level: level.to_string() })
+}
+
+fn signals(event: &str, payload: &Value) -> Vec<Signal> {
     match event {
         // Compaction restarts the "session" in the middle of a turn; the
         // agent did not go anywhere and is not idle.
@@ -277,9 +301,9 @@ mod tests {
     #[test]
     fn a_path_with_spaces_and_quotes_needs_no_quoting_in_exec_form() {
         let value = settings("/opt/my apps/it's \"molf\"/molf-hook");
-        let stop = &value["hooks"]["Stop"][0]["hooks"][0];
-        assert_eq!(stop["command"], "/opt/my apps/it's \"molf\"/molf-hook");
-        assert_eq!(stop["args"], json!(["claude", "Stop", "-"]));
+        let tool = &value["hooks"]["PreToolUse"][0]["hooks"][0];
+        assert_eq!(tool["command"], "/opt/my apps/it's \"molf\"/molf-hook");
+        assert_eq!(tool["args"], json!(["claude", "PreToolUse", "-"]));
         // And it survives the file: what Claude Code parses is what was meant.
         let back: Value = serde_json::from_str(&serde_json::to_string_pretty(&value).unwrap()).unwrap();
         assert_eq!(back, value);
@@ -344,6 +368,28 @@ mod tests {
             ]
         );
         assert_eq!(translate("SessionEnd", &json!({ "reason": "clear" })), vec![]);
+    }
+
+    /// D362: a turn's hooks carry its effort, in 2.1.302's shape; it comes
+    /// after what the hook says of the state, and only as a plain word.
+    #[test]
+    fn a_turns_hook_says_its_effort() {
+        let stop = json!({
+            "session_id": "5c1f",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false,
+            "effort": { "level": "xhigh" },
+        });
+        assert_eq!(translate("Stop", &stop), vec![Signal::Done, Signal::Effort { level: "xhigh".into() }]);
+        let asked = json!({ "tool_name": "Bash", "tool_input": {}, "effort": { "level": "high" } });
+        assert_eq!(translate("PermissionRequest", &asked).last(), Some(&Signal::Effort { level: "high".into() }));
+        assert_eq!(translate("Stop", &json!({ "stop_hook_active": false })), vec![Signal::Done], "a model without it");
+        for odd in [json!("high"), json!({ "level": "HIGH" }), json!({ "level": "very high" }), json!({ "level": "" })]
+        {
+            assert_eq!(translate("Stop", &json!({ "effort": odd })), vec![Signal::Done], "{odd}");
+        }
+        let end = json!({ "reason": "exit", "effort": { "level": "high" } });
+        assert_eq!(translate("SessionEnd", &end), vec![Signal::Ended], "a run that ends runs at nothing");
     }
 
     fn words(line: &str) -> Vec<String> {

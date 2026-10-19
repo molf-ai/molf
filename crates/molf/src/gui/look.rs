@@ -532,6 +532,54 @@ pub fn terminal_look(settings: &Settings, zoom: f32, surfaces: Surfaces, cx: &Ap
     }
 }
 
+// ── Chat ────────────────────────────────────────────────────────────────
+//
+// The chat's composer and the CLI's notices in it (D363): a surface raised
+// off the island, the theme's edge, the focus ring when the keyboard is in.
+
+/// The composer's corners: rounder than a panel, it is the one box on the
+/// chat that takes typing.
+pub const COMPOSER_RADIUS: f32 = 16.0;
+/// Lines the composer grows to before it scrolls.
+pub const COMPOSER_LINES: usize = 8;
+/// The send button, a circle of this size.
+pub const SEND_SIZE: f32 = 28.0;
+/// A radius larger than anything it rounds: a pill, a circle.
+pub const ROUND: f32 = 999.0;
+/// The pill of a command the person ran.
+pub const COMMAND_RADIUS: f32 = 8.0;
+
+/// The composer's fill: the popover surface (Tokyo Night #1f2335), a step
+/// off the island it sits on.
+pub fn composer_fill(theme: &Theme) -> Hsla {
+    theme.popover
+}
+
+/// The composer's edge: the theme's, or the focus ring with the keyboard in.
+pub fn composer_edge(theme: &Theme, focused: bool) -> Hsla {
+    if focused { Chrome::of(theme).focus_ring() } else { theme.border }
+}
+
+/// What the CLI said rather than the person or the agent: muted.
+pub fn notice_fg(theme: &Theme) -> Hsla {
+    theme.muted_foreground
+}
+
+/// A picture's tile above the composer's text (D361): big enough to tell
+/// one screenshot from another.
+pub const PICTURE_SIZE: f32 = 64.0;
+/// Its corners, and a sent picture's in its bubble.
+pub const PICTURE_RADIUS: f32 = 10.0;
+/// A sent picture in the person's bubble, on its longer side.
+pub const SENT_PICTURE: f32 = 120.0;
+
+/// Over a picture: under its label and its ✕, and over it while it is on
+/// its way — the background, mostly opaque, so white text reads on any
+/// picture.
+pub fn picture_scrim(theme: &Theme) -> Hsla {
+    theme.background.opacity(0.72)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

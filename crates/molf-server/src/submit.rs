@@ -12,32 +12,65 @@
 //! One queue per session, worked by one thread while it has messages, in
 //! the order they reached the daemon: a second message must neither paste
 //! between the first one's text and its Enter, nor overtake it.
+//!
+//! A message with files (D365) is pasted in pieces: its text up to a file,
+//! the file's path alone, the text on to the next. Claude Code 2.1.302
+//! makes a picture — its `[Image #N]` at the cursor — of a paste that is
+//! nothing but a picture's path; a path inside a longer paste stays text,
+//! and the paste's other lines are moved after the pictures and joined
+//! with line breaks. It reads the picture after the paste, and an Enter
+//! that arrives meanwhile is dropped, not kept: so after each path the
+//! daemon waits until a `[Image #N]` it had not shown before is on the
+//! screen, or `submit_picture` has passed.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use molf_proto::{CallError, CallResult, ErrorCode, RefusedReason};
+use molf_proto::{Attachment, CallError, CallResult, ErrorCode, RefusedReason};
 use molf_session::{InputError, Key, Session};
 
 /// How long the paste may take to reach the pty before the Enter goes in
 /// anyway: a program that stopped reading gets it queued behind the text,
 /// in order, as a person's Enter would be.
 const DRAIN_WAIT: Duration = Duration::from_secs(5);
+/// How often the screen is looked at for a picture's `[Image #N]`.
+const PICTURE_POLL: Duration = Duration::from_millis(20);
+/// After the `[Image #N]` is drawn: the frame is the program's state
+/// already, and a moment more lets its paste handling end.
+const PICTURE_SETTLE: Duration = Duration::from_millis(50);
 
 /// One message on its way, and who hears how it went.
 pub struct Job {
     pub session: Arc<Session>,
     pub text: String,
+    /// Files pasted where they stand in `text`, in order (`check`).
+    pub attachments: Vec<Attachment>,
     pub settle: Duration,
+    /// How long a pasted path may take to become a picture (D365).
+    pub picture_wait: Duration,
     /// Holds the hook state stable for each write, but never during settling.
     pub gate: Option<Gate>,
     pub answer: Box<dyn FnOnce(CallResult) + Send>,
 }
 
 pub type Gate = Box<dyn Fn(&mut dyn FnMut() -> Result<(), CallError>) -> Result<(), CallError> + Send>;
+
+/// Whether `attachments` can be pasted into `text`: each in it, on a
+/// character's edge, none before the one ahead of it, none without a path.
+pub fn check(text: &str, attachments: &[Attachment]) -> Result<(), CallError> {
+    let mut last = 0;
+    for attachment in attachments {
+        let at = attachment.at as usize;
+        if at < last || at > text.len() || !text.is_char_boundary(at) || attachment.path.is_empty() {
+            return Err(CallError::failed(format!("no place for an attachment at {at}")));
+        }
+        last = at;
+    }
+    Ok(())
+}
 
 /// A session's messages waiting for their turn.
 #[derive(Default)]
@@ -94,22 +127,104 @@ fn work(submits: &Mutex<Submits>) {
     }
 }
 
-/// The paste, its way into the pty, the pause, the Enter.
+/// The pastes — text, and each file where it stands — their way into the
+/// pty, the pause, the Enter. Every write rechecks a queued message's gate.
 fn deliver(job: &Job) -> Result<(), CallError> {
-    let (session, text, settle) = (&job.session, &job.text, job.settle);
-    let write = |mut action: Box<dyn FnMut() -> Result<(), CallError> + '_>| match &job.gate {
+    let Job { session, text, attachments, settle, picture_wait, .. } = job;
+    let mut from = 0;
+    for attachment in attachments {
+        let at = attachment.at as usize;
+        paste(job, &text.as_bytes()[from..at])?;
+        picture(job, attachment, *picture_wait)?;
+        from = at;
+    }
+    paste(job, &text.as_bytes()[from..])?;
+    if !text.is_empty() || !attachments.is_empty() {
+        std::thread::sleep(*settle);
+    }
+    write(job, || session.input_key(&Key::press("enter", 0)).map_err(refusal))
+}
+
+fn write(job: &Job, mut action: impl FnMut() -> Result<(), CallError>) -> Result<(), CallError> {
+    match &job.gate {
         Some(gate) => gate(&mut action),
         None => action(),
-    };
-    if !text.is_empty() {
-        write(Box::new(|| session.paste(text.as_bytes()).map_err(refusal)))?;
-        let deadline = Instant::now() + DRAIN_WAIT;
-        while session.queued_input_bytes() > 0 && session.is_alive() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        std::thread::sleep(settle);
     }
-    write(Box::new(|| session.input_key(&Key::press("enter", 0)).map_err(refusal)))
+}
+
+/// One paste, in the pty's input before this returns.
+fn paste(job: &Job, bytes: &[u8]) -> Result<(), CallError> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    let session = &job.session;
+    write(job, || session.paste(bytes).map_err(refusal))?;
+    let deadline = Instant::now() + DRAIN_WAIT;
+    while session.queued_input_bytes() > 0 && session.is_alive() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+
+/// A file's path, pasted alone, and the wait for the program to make a
+/// picture of it: a `[Image #N]` on the screen that was not there before.
+/// A program that never does — not Claude Code, a file it could not read —
+/// has the path as text, and the message goes on after `wait`.
+fn picture(job: &Job, attachment: &Attachment, wait: Duration) -> Result<(), CallError> {
+    let session = &job.session;
+    let before = pictures_shown(session);
+    paste(job, &path_bytes(attachment.path.as_path()))?;
+    let deadline = Instant::now() + wait;
+    while session.is_alive() && Instant::now() < deadline {
+        if pictures_shown(session).difference(&before).next().is_some() {
+            std::thread::sleep(PICTURE_SETTLE);
+            return Ok(());
+        }
+        std::thread::sleep(PICTURE_POLL);
+    }
+    tracing::debug!(path = %attachment.path.display(), "no new [Image #N] on the screen; going on");
+    Ok(())
+}
+
+/// The path as the program's own system spells it: its bytes on Unix.
+#[cfg(unix)]
+fn path_bytes(path: &std::path::Path) -> Vec<u8> {
+    std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).to_vec()
+}
+
+#[cfg(not(unix))]
+fn path_bytes(path: &std::path::Path) -> Vec<u8> {
+    path.to_string_lossy().into_owned().into_bytes()
+}
+
+/// The numbers of the `[Image #N]` on the screen's live rows — not where a
+/// viewer scrolled to: the prompt is at the bottom. A set, not a count: a
+/// picture of an earlier message scrolled off as the input grew is no
+/// picture taken.
+fn pictures_shown(session: &Session) -> BTreeSet<u32> {
+    let bar = session.scrollbar();
+    let cols = session.size().cols;
+    let (Some(last), Some(right)) = (bar.total.checked_sub(1), cols.checked_sub(1)) else { return BTreeSet::new() };
+    let first = bar.total.saturating_sub(bar.len);
+    session.read_text((first, 0), (last, right)).map(|text| picture_numbers(&text)).unwrap_or_default()
+}
+
+/// Every `N` of `[Image #N]` in `text`, as Claude Code writes them.
+fn picture_numbers(text: &str) -> BTreeSet<u32> {
+    const MARK: &str = "[Image #";
+    let mut found = BTreeSet::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(MARK) {
+        rest = &rest[start + MARK.len()..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0
+            && rest[digits..].starts_with(']')
+            && let Ok(number) = rest[..digits].parse()
+        {
+            found.insert(number);
+        }
+    }
+    found
 }
 
 /// The pause before the Enter: the base, and a little more for a long text,
@@ -129,6 +244,25 @@ fn refusal(error: InputError) -> CallError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pictures_on_a_screen_are_their_numbers() {
+        let screen = "> look at [Image #3] and [Image #12]\n  [Image #] [Image #x] [Pasted text #1]";
+        assert_eq!(picture_numbers(screen).into_iter().collect::<Vec<_>>(), [3, 12]);
+        assert!(picture_numbers("").is_empty());
+    }
+
+    #[test]
+    fn an_attachment_must_stand_in_its_text() {
+        let at = |at| Attachment { at, path: molf_proto::WirePath::from("/r/1.png") };
+        assert!(check("see it", &[at(0), at(4), at(6)]).is_ok());
+        assert!(check("", &[at(0)]).is_ok(), "a picture alone");
+        assert!(check("see", &[at(4)]).is_err(), "past the end");
+        assert!(check("see", &[at(2), at(1)]).is_err(), "out of order");
+        assert!(check("ёж", &[at(1)]).is_err(), "inside a character");
+        let nowhere = Attachment { at: 0, path: molf_proto::WirePath::default() };
+        assert!(check("x", &[nowhere]).is_err(), "no path");
+    }
 
     #[test]
     fn a_long_text_settles_longer_but_not_for_ever() {

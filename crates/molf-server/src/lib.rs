@@ -43,6 +43,7 @@ mod submit;
 pub mod timing;
 mod tracker;
 mod tray;
+mod uploads;
 mod worktrees;
 
 use std::sync::{

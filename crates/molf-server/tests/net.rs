@@ -668,6 +668,35 @@ fn a_phone_may_not_stop_the_daemon_or_take_the_seat() {
     live.ok(Call::SetTheme(Theme { fg: 0, bg: 0, ansi: [0; 16] }));
     let session = live.spawn(daemon.dirs.state.parent().unwrap());
     assert!(daemon.hub.has_session(session.id));
+    let CallResult::Uploaded { path } = live.call(Call::Upload(molf_proto::Upload {
+        session: session.id,
+        upload: 1,
+        name: "pic.png".into(),
+        size: 4,
+        offset: 0,
+        bytes: b"test".to_vec(),
+    })) else {
+        panic!("a paired phone may upload")
+    };
+    let CallResult::Enqueued { id } = live.call(Call::Enqueue {
+        session: session.id,
+        incarnation: session.incarnation,
+        text: "next".into(),
+        attachments: vec![molf_proto::Attachment { at: 0, path }],
+    }) else {
+        panic!("a paired phone may enqueue")
+    };
+    live.ok(Call::Dequeue { session: session.id, id });
+    // The service may be disabled, but the connection gate must admit it.
+    if let CallResult::Error(error) = live.call(Call::PrepareTranscribe) {
+        assert_ne!(error.reason(), Some(RefusedReason::LocalOnly));
+    }
+    live.ok(Call::Submit {
+        session: session.id,
+        incarnation: session.incarnation,
+        text: String::new(),
+        attachments: Vec::new(),
+    });
     live.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
 

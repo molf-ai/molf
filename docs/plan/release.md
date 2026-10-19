@@ -12,6 +12,7 @@
 | 2 | Релизная сборка Android | [android-release.md](android-release.md) | замеры и шаги с 2026-09-26; подпись — вопрос |
 | 3 | Приложение под iPhone | [ios.md](ios.md) | готовое приложение SwiftUI на ветке `resilient` (`apple/iOS`), см. ниже; D124 «iOS не планируется» пересмотрен (D291) |
 | 4 | Сборки Windows, macOS, Linux с установщиками | [desktop-release.md](desktop-release.md) | `windows-package` (zip), `molf.app` из Nix, таблица поставки в [server-builds.md](server-builds.md) |
+| 4а | Демон под менеджером служб (systemd `--user`, LaunchAgent) | [daemon-service.md](daemon-service.md) | решено 2026-10-20; вбирает прежний `server-service.md` |
 | 5 | Окна, раскладки и прочее переживают перезапуск | [restore.md](restore.md) | раскладка после перезапуска окна — есть (W12); после перезапуска демона или машины сессий нет (D216). Держатели сессий и `--resume` после перезагрузки сделаны на `resilient` |
 | 6 | Голосовой ввод: допилить, сделать универсальным | [voice-next.md](voice-next.md) | диктовка в терминал через демон, один провайдер — Gemini |
 
@@ -75,5 +76,5 @@
   `molf-ai/molf` их нет в плане.
 
 Сознательно не к релизу (на будущее в README): боковые панели, QUIC,
-iroh, служба сервера, обновление демона на месте, CLI и плагины,
+iroh, обновление демона на месте, CLI и плагины,
 keep-awake, WSL, домашний демон, `attention.md`.

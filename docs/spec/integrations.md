@@ -174,7 +174,8 @@ agents these services» (`integrations.agents`) и примечание: ток�
   paste.dev.su» (выделение читается тем же путём, что копирование, T6);
   меню нет, пока мышью владеет программа (T5), — правая кнопка её; с
   Shift меню открывается и там, как Shift и с левой кнопкой;
-- «…» у сообщения чата — Copy и «Publish to paste.dev.su»;
+- «…» у сообщения чата и правая кнопка на нём (D443) — Copy и «Publish
+  to paste.dev.su»;
 - «Share diff» в шапке панели изменений — «This file» (открытый) и «All
   changes» (`PasteSource::Diff`); дифф, который пришлось бы обрезать, не
   публикуется (`too_large`);

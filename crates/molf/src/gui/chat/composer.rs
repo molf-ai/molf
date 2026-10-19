@@ -532,6 +532,13 @@ impl ChatComposer {
         self.input.read(cx).focus_handle(cx)
     }
 
+    /// Text selected in the field itself: what ⌘C copies while the field
+    /// has the keyboard, before anything selected in the conversation
+    /// (D443).
+    pub fn has_selection(&self, cx: &App) -> bool {
+        self.input.read(cx).is_copyable()
+    }
+
     pub fn is_empty(&self, cx: &App) -> bool {
         self.input.read(cx).value().trim().is_empty()
     }

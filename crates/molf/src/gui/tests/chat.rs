@@ -916,3 +916,192 @@ fn the_working_line_keeps_to_the_composer_s_column(cx: &mut TestAppContext) {
     );
     assert!(stop.right() <= column.right(), "Stop {stop:?} within the column {column:?}");
 }
+
+/// What the clipboard holds as text; empty when nothing.
+fn clipboard(cx: &mut TestAppContext) -> String {
+    cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text())).unwrap_or_default()
+}
+
+fn set_clipboard(cx: &mut TestAppContext, text: &str) {
+    cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_string())));
+}
+
+/// A drag along the first line of `selector`, from just inside its left
+/// edge (plus `inset`, its padding) to just inside its right one.
+fn drag_along(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str, inset: f32) {
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("no element {selector}"));
+    let line = bounds.top() + px(inset) + px(8.);
+    drag(&mut vcx, point(bounds.left() + px(inset) + px(1.), line), point(bounds.right() - px(1.), line));
+}
+
+/// The chat's field takes the keyboard back, as a change of the layout
+/// gives it back.
+fn focus_field(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    VisualTestContext::from_window(window, cx).update(|window, cx| {
+        let view = shell::shell(cx).read(cx).view(SessionId::new(0, 1)).unwrap().clone();
+        let field = gpui_kit::Focusable::focus_handle(view.read(cx), cx);
+        window.focus(&field, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// D443: text in the chat is selected with the mouse and ⌘C (ctrl-c here)
+/// copies it — an answer, a bubble, a tool's output — whether the keyboard
+/// stayed where the press put it or went back to the field. A drag that
+/// leaves its message stays inside it.
+#[gpui_kit::test]
+fn text_in_the_chat_is_selected_and_copied(cx: &mut TestAppContext) {
+    use molf_proto::{ChatItem, ChatLive};
+    let (_, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    chat_update(
+        cx,
+        true,
+        0,
+        vec![
+            ChatItem::User { text: "make the build green".into(), images: 0 },
+            ChatItem::Assistant { text: "The build is green again".into() },
+            ChatItem::Tool { id: "t1".into(), name: "Bash".into(), summary: "cargo test".into(), detail: Vec::new() },
+            ChatItem::Result { id: "t1".into(), text: "test result: ok".into(), error: false },
+        ],
+        ChatLive::default(),
+    );
+    set_clipboard(cx, "before");
+
+    drag_along(cx, window, "chat-assistant-1", 0.);
+    assert_eq!(clipboard(cx), "before", "a selection alone copies nothing");
+    cx.simulate_keystrokes(window, "secondary-c");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx), "The build is green again");
+
+    // The field has the keyboard again and nothing of its own selected:
+    // the key still copies what is selected in the conversation.
+    set_clipboard(cx, "before");
+    focus_field(cx, window);
+    cx.simulate_keystrokes(window, "secondary-c");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx), "The build is green again", "copied from the field too");
+
+    // The person's own bubble, inside its padding.
+    drag_along(cx, window, "chat-user-0", 14.);
+    cx.simulate_keystrokes(window, "secondary-c");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx), "make the build green");
+
+    // A drag from the bubble down into the answer stays in the bubble.
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let bubble = vcx.debug_bounds("chat-user-0").unwrap();
+    let answer = vcx.debug_bounds("chat-assistant-1").unwrap();
+    let from = point(bubble.left() + px(15.), bubble.top() + px(16.));
+    drag(&mut vcx, from, point(answer.center().x, answer.top() + px(8.)));
+    set_clipboard(cx, "before");
+    cx.simulate_keystrokes(window, "secondary-c");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx), "make the build green", "nothing of the answer");
+
+    // A tool's output, opened.
+    press(cx, window, "chat-tool-2");
+    drag_along(cx, window, "chat-tool-output-2", 10.);
+    cx.simulate_keystrokes(window, "secondary-c");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx), "test result: ok");
+}
+
+/// D443: a click in an answer gives it the keyboard; ⌘A (ctrl-a here) then
+/// selects the whole of it, and ⌘C copies it as it reads.
+#[gpui_kit::test]
+fn select_all_in_an_answer_takes_all_of_it(cx: &mut TestAppContext) {
+    use molf_proto::{ChatItem, ChatLive};
+    let (_, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    chat_update(
+        cx,
+        true,
+        0,
+        vec![
+            ChatItem::User { text: "and the docs".into(), images: 0 },
+            ChatItem::Assistant { text: "**Done.** The docs say it now.".into() },
+        ],
+        ChatLive::default(),
+    );
+    press(cx, window, "chat-assistant-1");
+    cx.simulate_keystrokes(window, "secondary-a");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "secondary-c");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx), "Done. The docs say it now.");
+}
+
+/// D443: a right click on a message offers Copy, which takes the whole
+/// message — an answer as the Markdown it is; a code block's own button
+/// copies its code alone.
+#[gpui_kit::test]
+fn copy_in_a_message_s_menu_takes_all_of_it(cx: &mut TestAppContext) {
+    use molf_proto::{ChatItem, ChatLive};
+    let (_, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    let question = "where does it start?";
+    let answer = "In `main.rs`:\n\n```rust\nfn main() {}\n```";
+    chat_update(
+        cx,
+        true,
+        0,
+        vec![ChatItem::User { text: question.into(), images: 0 }, ChatItem::Assistant { text: answer.into() }],
+        ChatLive::default(),
+    );
+    for (message, text) in [("chat-assistant-1", answer), ("chat-user-0", question)] {
+        set_clipboard(cx, "before");
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        let at = center(&mut vcx, message);
+        vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes(window, "down enter");
+        cx.run_until_parked();
+        assert_eq!(clipboard(cx), text, "{message}");
+    }
+
+    set_clipboard(cx, "before");
+    press(cx, window, "chat-code-copy-1");
+    assert_eq!(clipboard(cx).trim_end(), "fn main() {}");
+}
+
+/// D443: with nothing selected the key keeps its meaning — nothing is
+/// copied, nothing is sent, the draft stays — and a selection in the field
+/// itself is still the field's to copy.
+#[gpui_kit::test]
+fn the_copy_key_without_a_selection_keeps_its_meaning(cx: &mut TestAppContext) {
+    use molf_proto::{ChatItem, ChatLive};
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    chat_update(
+        cx,
+        true,
+        0,
+        vec![ChatItem::User { text: "hello".into(), images: 0 }, ChatItem::Assistant { text: "Hi there".into() }],
+        ChatLive::default(),
+    );
+    set_clipboard(cx, "before");
+    cx.simulate_input(window, "half a thought");
+    cx.simulate_keystrokes(window, "secondary-c");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx), "before", "nothing selected: nothing copied");
+    assert!(submitted(&daemon).is_empty(), "and nothing sent");
+    assert_eq!(calls_of(&daemon, |call| matches!(call, Call::Enqueue { .. })), 0);
+
+    // A selection in the conversation, then a click into the field: the
+    // click lets it go, and the key is the field's again.
+    drag_along(cx, window, "chat-assistant-1", 0.);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let field = center(&mut vcx, "chat-composer");
+    vcx.simulate_click(field, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "secondary-c");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx), "before", "the click let the selection go");
+
+    cx.simulate_keystrokes(window, "secondary-a secondary-c");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx), "half a thought", "the field's own selection");
+    cx.simulate_keystrokes(window, "end enter");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon), ["half a thought"], "the draft was there all along");
+}

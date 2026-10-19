@@ -396,7 +396,10 @@ stderr не в UTF-8 читается до конца; предупрежден�
 демона с `abort_on_panic`). Каждый новый тест проверен и на откате своего
 исправления — падает. `cargo test -p molf-voice` теперь гоняет и
 `whisper`, и `gemini`. На opolelink и Mac зелёные `molf-voice`,
-`molf-settings`, `molf-server` `voice`, `ctl` (на Linux и сквозной).
+`molf-settings`, `molf-server` `voice`, `ctl` (на Linux и сквозной); на
+opolelink — весь `molf-server` и весь `molf` (слой 2 и ворота каталога;
+длинные пояснения на странице Dictation сдвигали строку устройства из
+окна теста — сказаны короче).
 Вживую на opolelink — временный демон этой сборки, Python из venv
 NeuroSima, речь `say -v Milena`: `unload_after_minutes`
 200000000000000000 и 9999999999999999999 — запись распознана, демон и

@@ -42,6 +42,7 @@ mod kept;
 mod login;
 mod net;
 mod ports;
+mod queue;
 mod sessions;
 mod settings;
 #[cfg(test)]

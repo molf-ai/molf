@@ -507,6 +507,38 @@ impl Core {
         self.inner.call(&host, Call::Rename { session: SessionId(session), name }, Notice::RenameRefused);
     }
 
+    /// Waits for the daemon's durable queue ID; call on a background dispatcher.
+    pub fn enqueue(&self, host: String, session: u64, text: String) -> Result<u64, CoreError> {
+        let call = self
+            .inner
+            .lists
+            .lock()
+            .sessions()
+            .enqueue(&Key::new(host.clone(), session), text)
+            .ok_or(CoreError::Unreachable)?;
+        let client = self.with_link_value(&host, HostLink::client).flatten().ok_or(CoreError::Unreachable)?;
+        match client.call_blocking(call, crate::host::CONNECT_TIMEOUT) {
+            CallResult::Enqueued { id } => Ok(id),
+            _ => Err(CoreError::Failed),
+        }
+    }
+
+    /// Waits for removal; a message already being delivered is refused.
+    pub fn dequeue(&self, host: String, session: u64, id: u64) -> Result<(), CoreError> {
+        let call = self
+            .inner
+            .lists
+            .lock()
+            .sessions()
+            .dequeue(&Key::new(host.clone(), session), id)
+            .ok_or(CoreError::Failed)?;
+        let client = self.with_link_value(&host, HostLink::client).flatten().ok_or(CoreError::Unreachable)?;
+        match client.call_blocking(call, crate::host::CONNECT_TIMEOUT) {
+            CallResult::Ok => Ok(()),
+            _ => Err(CoreError::Failed),
+        }
+    }
+
     /// Into the pinned section or out of it (D115): the row goes to the line
     /// between them — the end of the pinned, the start of the others — in
     /// the phone's order, and its daemon is told the flag. Not while the

@@ -1,6 +1,7 @@
 // Defaults of the daemon's settings (C2). Shipped inside the binary and never
 // read from disk. `daemon.json` overrides them key by key.
 {
+    "accounts": { "auto_switch_at": 95, "codex_auto_switch_at": 95 },
   // What this host is called in every window and on every phone; null is
   // its hostname. Not how ssh reaches it: that is the window's hosts.
   "name": null,

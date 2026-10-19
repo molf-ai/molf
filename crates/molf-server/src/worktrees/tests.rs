@@ -278,6 +278,8 @@ fn a_session_is_in_a_worktree_by_its_folder() {
         }),
         ports: None,
         port_details: None,
+        queued: Vec::new(),
+        last_reply: None,
     };
     let sessions = [
         info(1, "/g/app-x/src", Some("/g/app-x")),

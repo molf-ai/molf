@@ -206,6 +206,11 @@ impl AgentTrack {
         Changed { shown: self.agent != before, name, watch }
     }
 
+    pub fn accepts(&self, event: &HookEvent) -> bool {
+        !self.closed_runs.contains(&event.run)
+            && (matches!(event.signal, Signal::Started) || self.run.as_ref().is_none_or(|run| *run == event.run))
+    }
+
     /// The CLI whose run is current: its hooks are what we listen to, so the
     /// terminal title is its to set. `None` for an agent known only by its
     /// process name.

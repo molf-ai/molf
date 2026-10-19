@@ -42,6 +42,38 @@ pub struct HostAccounts {
     /// used up; `None` otherwise. Offered, never taken.
     pub suggestion: Option<AccountSuggestion>,
     pub moves: AccountMoves,
+    pub automatic: Option<AutomaticAccountSwitch>,
+    pub auto_switch_blocked: Option<AutoSwitchBlocked>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum UsageWindow {
+    FiveHour,
+    SevenDay,
+}
+
+impl From<molf_proto::UsageWindow> for UsageWindow {
+    fn from(window: molf_proto::UsageWindow) -> Self {
+        match window {
+            molf_proto::UsageWindow::FiveHour => Self::FiveHour,
+            molf_proto::UsageWindow::SevenDay => Self::SevenDay,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct AutomaticAccountSwitch {
+    pub from: String,
+    pub to: String,
+    pub window: UsageWindow,
+    pub percent: f32,
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct AutoSwitchBlocked {
+    pub window: UsageWindow,
+    pub percent: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -195,6 +227,17 @@ impl HostAccounts {
             })
             .collect();
         Some(Self {
+            automatic: accounts.automatic.as_ref().map(|reason| AutomaticAccountSwitch {
+                from: reason.from.as_path().to_string_lossy().into_owned(),
+                to: reason.to.as_path().to_string_lossy().into_owned(),
+                window: reason.window.into(),
+                percent: reason.percent,
+                at: reason.at,
+            }),
+            auto_switch_blocked: accounts
+                .auto_switch_blocked
+                .as_ref()
+                .map(|reason| AutoSwitchBlocked { window: reason.window.into(), percent: reason.percent }),
             provider,
             moves_sessions: rules::switch_moves_sessions(provider.into()),
             list: list.collect(),
@@ -299,12 +342,39 @@ mod tests {
     }
 
     #[test]
+    fn automatic_choices_and_blocked_reasons_are_exported_for_both_providers() {
+        let accounts = Accounts {
+            list: vec![account("/a", None, Some(report(NOW, 96.0, 20.0)))],
+            active: WirePath::from("/a"),
+            automatic: Some(molf_proto::AutomaticSwitch {
+                from: WirePath::from("/b"),
+                to: WirePath::from("/a"),
+                window: molf_proto::UsageWindow::SevenDay,
+                percent: 97.0,
+                at: NOW,
+            }),
+            auto_switch_blocked: Some(molf_proto::AutoSwitchBlocked {
+                window: molf_proto::UsageWindow::FiveHour,
+                percent: 96.0,
+            }),
+            ..Default::default()
+        };
+        for provider in [AccountProvider::Claude, AccountProvider::Codex] {
+            let shown = HostAccounts::new(&accounts, provider, NOW, |_| None).unwrap();
+            assert_eq!(shown.automatic.unwrap().from, "/b");
+            assert_eq!(shown.auto_switch_blocked.unwrap().window, UsageWindow::FiveHour);
+        }
+    }
+
+    #[test]
     fn the_accounts_are_read_with_their_limits_levels_and_age() {
         let mut fable = report(NOW - 60, 93.4, 41.0);
         fable.scoped.push(ScopedLimit { name: "Fable".into(), limit: limit(72.0) });
         let mut refused = account("/h/.claude-c", None, Some(report(NOW - 3600, 5.0, 5.0)));
         refused.usage.problem = Some(UsageProblem::Refused { status: 429 });
         let accounts = Accounts {
+            automatic: None,
+            auto_switch_blocked: None,
             list: vec![
                 account("/h/.claude", Some("main@example.com"), Some(fable)),
                 account("/h/.claude-b", None, Some(report(NOW - 11 * 60, 12.0, 30.0))),
@@ -338,6 +408,8 @@ mod tests {
     #[test]
     fn the_moves_are_counted_and_the_failed_named() {
         let accounts = Accounts {
+            automatic: None,
+            auto_switch_blocked: None,
             list: vec![account("/h/.claude", None, None)],
             active: WirePath::from("/h/.claude"),
             moves: vec![
@@ -369,7 +441,13 @@ mod tests {
         work.plan = Some("pro".into());
         let mut key = account("/h/.codex-key", None, None);
         key.usage.problem = Some(UsageProblem::ApiKey);
-        let accounts = Accounts { list: vec![key, work], active: WirePath::from("/h/.codex-work"), moves: Vec::new() };
+        let accounts = Accounts {
+            automatic: None,
+            auto_switch_blocked: None,
+            list: vec![key, work],
+            active: WirePath::from("/h/.codex-work"),
+            moves: Vec::new(),
+        };
         let shown = HostAccounts::new(&accounts, AccountProvider::Codex, NOW, |_| None).unwrap();
         assert_eq!((shown.provider, shown.moves_sessions), (AccountProvider::Codex, false));
         assert_eq!(shown.list[0].usage, UsageState::ApiKey);

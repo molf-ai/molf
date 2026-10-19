@@ -26,6 +26,8 @@ fn session() -> SessionInfo {
         repo: None,
         ports: None,
         port_details: None,
+        queued: Vec::new(),
+        last_reply: None,
     }
 }
 
@@ -340,6 +342,8 @@ fn a_pin_names_the_session_and_the_side() {
 fn accounts() -> Accounts {
     let limit = |percent, resets_at| Limit { percent, resets_at };
     Accounts {
+        automatic: None,
+        auto_switch_blocked: None,
         list: vec![
             Account {
                 dir: WirePath::from("/home/user/.claude"),
@@ -530,6 +534,8 @@ fn port_attribution_is_additive_in_both_encodings() {
         ListeningPort { port: 3000, detached: false },
         ListeningPort { port: 4000, detached: true },
     ]));
+    info.queued = vec![QueuedMessage { id: 42, preview: "next 🦀".into(), delivery_failed: false }];
+    info.last_reply = Some("Finished 🦀".into());
     for encoding in BOTH {
         let bytes = encoding.encode(&info).unwrap();
         let old: OldSession = encoding.decode(&bytes).unwrap();
@@ -542,7 +548,55 @@ fn port_attribution_is_additive_in_both_encodings() {
         let back: SessionInfo = encoding.decode(&encoding.encode(&legacy).unwrap()).unwrap();
         assert_eq!(back.ports(), [3000, 4000]);
         assert!(back.port_details.is_none());
+        assert_eq!(back.queued, info.queued);
+        assert_eq!(back.last_reply, info.last_reply);
         let detail: ListeningPort = encoding.decode(&encoding.encode(&json!({"port": 3000})).unwrap()).unwrap();
         assert!(!detail.detached);
+    }
+}
+
+#[test]
+fn queue_preview_and_automatic_switch_fields_are_additive_in_both_encodings() {
+    let mut old_session = serde_json::to_value(session()).unwrap();
+    old_session.as_object_mut().unwrap().remove("queued");
+    old_session.as_object_mut().unwrap().remove("last_reply");
+    let mut old_accounts = serde_json::to_value(accounts()).unwrap();
+    old_accounts.as_object_mut().unwrap().remove("automatic");
+    old_accounts.as_object_mut().unwrap().remove("auto_switch_blocked");
+    for encoding in BOTH {
+        let back: SessionInfo = encoding.decode(&encoding.encode(&old_session).unwrap()).unwrap();
+        assert!(back.queued.is_empty());
+        assert_eq!(back.last_reply, None);
+        let back: Accounts = encoding.decode(&encoding.encode(&old_accounts).unwrap()).unwrap();
+        assert!(back.automatic.is_none() && back.auto_switch_blocked.is_none());
+    }
+    let mut info = session();
+    info.queued = vec![QueuedMessage { id: 42, preview: "next 🦀".into(), delivery_failed: false }];
+    info.last_reply = Some("Finished 🦀".into());
+    for back in round_trip(&info) {
+        assert_eq!(back, info);
+    }
+    let mut state = accounts();
+    state.automatic = Some(AutomaticSwitch {
+        from: WirePath::from("/a"),
+        to: WirePath::from("/b"),
+        window: UsageWindow::SevenDay,
+        percent: 95.5,
+        at: 123,
+    });
+    state.auto_switch_blocked = Some(AutoSwitchBlocked { window: UsageWindow::FiveHour, percent: 98.0 });
+    for back in round_trip(&state) {
+        assert_eq!(back, state);
+    }
+    for call in [
+        Call::Enqueue { session: SessionId(7), incarnation: 2, text: "next\n🦀".into() },
+        Call::Dequeue { session: SessionId(7), id: 42 },
+    ] {
+        for back in round_trip(&call) {
+            assert_eq!(serde_json::to_value(back).unwrap(), serde_json::to_value(&call).unwrap());
+        }
+    }
+    for back in round_trip(&CallResult::Enqueued { id: 42 }) {
+        assert!(matches!(back, CallResult::Enqueued { id: 42 }));
     }
 }

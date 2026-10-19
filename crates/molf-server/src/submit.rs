@@ -32,8 +32,12 @@ pub struct Job {
     pub session: Arc<Session>,
     pub text: String,
     pub settle: Duration,
+    /// Holds the hook state stable for each write, but never during settling.
+    pub gate: Option<Gate>,
     pub answer: Box<dyn FnOnce(CallResult) + Send>,
 }
+
+pub type Gate = Box<dyn Fn(&mut dyn FnMut() -> Result<(), CallError>) -> Result<(), CallError> + Send>;
 
 /// A session's messages waiting for their turn.
 #[derive(Default)]
@@ -82,7 +86,7 @@ fn work(submits: &Mutex<Submits>) {
                 }
             }
         };
-        let result = match deliver(&job.session, &job.text, job.settle) {
+        let result = match deliver(&job) {
             Ok(()) => CallResult::Ok,
             Err(error) => CallResult::Error(error),
         };
@@ -91,16 +95,21 @@ fn work(submits: &Mutex<Submits>) {
 }
 
 /// The paste, its way into the pty, the pause, the Enter.
-fn deliver(session: &Session, text: &str, settle: Duration) -> Result<(), CallError> {
+fn deliver(job: &Job) -> Result<(), CallError> {
+    let (session, text, settle) = (&job.session, &job.text, job.settle);
+    let write = |mut action: Box<dyn FnMut() -> Result<(), CallError> + '_>| match &job.gate {
+        Some(gate) => gate(&mut action),
+        None => action(),
+    };
     if !text.is_empty() {
-        session.paste(text.as_bytes()).map_err(refusal)?;
+        write(Box::new(|| session.paste(text.as_bytes()).map_err(refusal)))?;
         let deadline = Instant::now() + DRAIN_WAIT;
         while session.queued_input_bytes() > 0 && session.is_alive() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }
         std::thread::sleep(settle);
     }
-    session.input_key(&Key::press("enter", 0)).map_err(refusal)
+    write(Box::new(|| session.input_key(&Key::press("enter", 0)).map_err(refusal)))
 }
 
 /// The pause before the Enter: the base, and a little more for a long text,

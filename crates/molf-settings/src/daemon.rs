@@ -21,6 +21,7 @@ pub struct DaemonSettings {
     pub tray: bool,
     pub terminal: TerminalService,
     pub agents: Agents,
+    pub accounts: Accounts,
     pub voice: Voice,
     pub net: Net,
     pub mobile: Mobile,
@@ -139,6 +140,14 @@ pub struct Agents {
     /// The agent's own name for the conversation renames the session as it
     /// changes, over the prompt's (D106).
     pub names_from_agent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Accounts {
+    /// Percent used in either window that triggers a switch; zero disables it.
+    pub auto_switch_at: crate::values::Percent,
+    /// Codex changes only which account new runs start on (D371).
+    pub codex_auto_switch_at: crate::values::Percent,
 }
 
 /// The speech service behind `Transcribe` (V6, D101): the daemon's, so that

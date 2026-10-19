@@ -22,11 +22,26 @@ impl Connection {
         entry.last_typist.store(self.client, Ordering::Release);
         entry.mark_active();
         let outbox = self.outbox.clone();
+        {
+            let mut meta = entry.meta.lock().unwrap();
+            if meta.agent.idle() {
+                meta.queue.awaiting_turn = true;
+            }
+        }
+        let hub = self.hub.clone();
+        let target = entry.clone();
         let job = submit::Job {
             session: live,
             settle: submit::settle(self.hub.timing.submit_settle, text.len()),
             text,
-            answer: Box::new(move |result| outbox.reply(id, result)),
+            gate: None,
+            answer: Box::new(move |result| {
+                if !matches!(result, CallResult::Ok) {
+                    target.meta.lock().unwrap().queue.awaiting_turn = false;
+                    hub.drain_queue(&target);
+                }
+                outbox.reply(id, result);
+            }),
         };
         submit::queue(&entry.submits, job);
         None

@@ -290,3 +290,15 @@ fn a_worktree_lies_beside_its_repository_with_a_session_in_it() {
     let next = home.ok(&["worktree", "new", "--repo", path.to_str().unwrap(), "--branch", "fix"]);
     assert_eq!(next["worktree"]["path"], home.path().join("shop-fix").to_str().unwrap());
 }
+
+#[test]
+fn send_queue_returns_an_id_and_lists_the_waiting_message() {
+    let home = home();
+    let session = home.ok(&["new", "--cwd", home.path().to_str().unwrap()]);
+    let id = session["id"].as_str().unwrap();
+    let queued = home.ok(&["send", id, "--queue", "--text", "next message"]);
+    assert!(queued["queued"].as_u64().is_some());
+    let shown = home.session(id);
+    assert_eq!(shown["queued"][0]["id"], queued["queued"]);
+    assert_eq!(shown["queued"][0]["preview"], "next message");
+}

@@ -425,3 +425,51 @@ fn port_scanning_requires_a_subscribed_window() {
     hub.remove_client(window);
     assert!(!hub.registry.lock().unwrap().has_port_viewers());
 }
+
+#[test]
+fn automatic_choice_is_published_for_both_providers_and_manual_choice_clears_its_reason() {
+    use molf_proto::{Account, Limit, Provider, Usage, UsageReport, WirePath};
+    let temp = tempfile::tempdir().unwrap();
+    let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    let hub = hub_with(dirs.clone());
+    let (client, messages) = client(&hub, None);
+    hub.subscribe(client, 1);
+    for provider in Provider::ALL {
+        let now = crate::accounts::automatic::now();
+        let main = temp.path().join(provider.folder());
+        let other = temp.path().join(format!("{}-other", provider.folder()));
+        let list = [(main.clone(), 95.0), (other.clone(), 10.0)]
+            .map(|(dir, percent)| Account {
+                dir: WirePath::new(dir),
+                email: None,
+                plan: None,
+                default: false,
+                usage: Usage {
+                    problem: None,
+                    report: Some(UsageReport {
+                        at: now,
+                        five_hour: Some(Limit { percent, resets_at: Some(now + 3600) }),
+                        seven_day: Some(Limit { percent: 20.0, resets_at: Some(now + 86400) }),
+                        scoped: Vec::new(),
+                    }),
+                },
+            })
+            .to_vec();
+        hub.publish_accounts(provider, list, Some((main.clone(), false)));
+        let shown = hub.accounts.side(provider).shown.lock().unwrap().clone();
+        assert_eq!(shown.active.as_path(), other);
+        assert_eq!(shown.automatic.as_ref().unwrap().from.as_path(), main);
+        assert!(shown.moves.is_empty());
+        assert_eq!(hub.accounts.side(provider).choice.read(), Some(other.clone()));
+        hub.set_account(provider, &other).unwrap();
+        assert!(hub.accounts.side(provider).shown.lock().unwrap().automatic.is_none());
+    }
+    let updates = messages.try_iter().collect::<Vec<_>>();
+    for provider in Provider::ALL {
+        assert!(updates.iter().any(|m| matches!(m, ServerMessage::Update(Update::StateChanged(change))
+            if change.accounts_of(provider).is_some_and(|a| a.automatic.is_some()))));
+    }
+    let next = hub_with(dirs);
+    assert_eq!(next.accounts.claude.automatic.lock().unwrap().history.cooldowns.len(), 1);
+    assert_eq!(next.accounts.codex.automatic.lock().unwrap().history.cooldowns.len(), 1);
+}

@@ -27,7 +27,7 @@ const VALUED: &[&str] = &[
     "--branch",
     "--base",
 ];
-const SWITCHES: &[&str] = &["--json", "--no-enter", "--type", "--help"];
+const SWITCHES: &[&str] = &["--json", "--no-enter", "--type", "--help", "--queue"];
 
 /// The size a session started from here gets until a window shows it: an
 /// agent's interface laid out for a terminal, not for a strip.
@@ -60,6 +60,7 @@ pub struct Ctl {
 pub enum Command {
     Help,
     Sessions,
+    Enqueue { id: String, text: Text },
     Screen { id: String, lines: Option<u16> },
     Send { id: String, text: Option<Text>, enter: bool, typed: bool, delay: Duration },
     New(NewSession),
@@ -205,6 +206,14 @@ pub fn parse(args: Vec<String>) -> Result<Ctl, Usage> {
         Some("screen") => {
             parsed.only(&["--lines"])?;
             Command::Screen { id: id(words.next())?, lines: parsed.number("--lines")? }
+        }
+        Some("send") if parsed.switch("--queue") => {
+            parsed.only(&["--text", "--queue"])?;
+            let text = match parsed.required("--text")?.as_str() {
+                "-" => Text::Stdin,
+                text => Text::Literal(text.to_owned()),
+            };
+            Command::Enqueue { id: id(words.next())?, text }
         }
         Some("send") => {
             parsed.only(&["--text", "--no-enter", "--type", "--delay-ms"])?;
@@ -398,5 +407,27 @@ mod tests {
         assert_eq!(parse_line("worktree new --repo /r"), Err(Usage::Missing("--branch")));
         assert_eq!(parse_line("worktree list"), Err(Usage::UnknownCommand("worktree list".into())));
         assert_eq!(parse_line("kill 3fa 4fb"), Err(Usage::Extra("4fb".into())));
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+    fn parse_words(words: &[&str]) -> Result<Ctl, Usage> {
+        parse(words.iter().map(|s| s.to_string()).collect())
+    }
+    #[test]
+    fn queue_accepts_text_and_stdin_but_no_immediate_input_flags() {
+        assert!(matches!(
+            parse_words(&["send", "abc", "--queue", "--text", "-"]).unwrap().command,
+            Command::Enqueue { text: Text::Stdin, .. }
+        ));
+        for flag in ["--no-enter", "--type"] {
+            assert_eq!(
+                parse_words(&["send", "abc", "--queue", "--text", "next", flag]),
+                Err(Usage::UnknownOption(flag.into()))
+            );
+        }
+        assert_eq!(parse_words(&["send", "abc", "--queue"]), Err(Usage::Missing("--text")));
     }
 }

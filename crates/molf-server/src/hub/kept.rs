@@ -95,6 +95,8 @@ impl Hub {
             };
             match self.bear(born, None) {
                 Ok(entry) => {
+                    entry.meta.lock().unwrap().queue = session.queue;
+                    self.changed(&entry);
                     tracing::info!(session = %entry.id, claude = session.claude.is_some(), "session restored");
                     if let Some((account, args)) = revival.typed {
                         let default = default_account.as_deref().is_some_and(|d| same_dir(d, &account));
@@ -163,7 +165,7 @@ impl Hub {
 /// never started.
 fn kept(entry: &Entry) -> Option<KeptSession> {
     let meta = entry.meta.lock().unwrap();
-    if !meta.lifecycle.is_running() {
+    if !meta.lifecycle.is_running() && meta.queue.items.is_empty() {
         return None;
     }
     // Claude Code's only, by name: a Codex conversation, should its hooks
@@ -185,5 +187,6 @@ fn kept(entry: &Entry) -> Option<KeptSession> {
         program: meta.program.clone(),
         args: meta.args.clone(),
         claude,
+        queue: meta.queue.clone(),
     })
 }

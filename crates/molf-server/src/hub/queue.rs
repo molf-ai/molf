@@ -1,0 +1,113 @@
+//! Hook-driven delivery through the same worker as Submit (D421).
+
+use super::Hub;
+use crate::{entry::Entry, submit};
+use molf_proto::{CallError, CallResult, ErrorCode, RefusedReason, SessionId};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+impl Hub {
+    pub fn enqueue(self: &Arc<Self>, session: SessionId, incarnation: u32, text: String) -> Result<u64, CallError> {
+        let entry = self.find(session)?;
+        let id = {
+            let mut meta = entry.meta.lock().unwrap();
+            let current = entry.incarnation();
+            if current != incarnation {
+                return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
+            }
+            meta.queue.enqueue(text)?
+        };
+        self.keep();
+        self.flush_kept();
+        self.changed(&entry);
+        self.drain_queue(&entry);
+        Ok(id)
+    }
+
+    pub fn dequeue(self: &Arc<Self>, session: SessionId, id: u64) -> Result<(), CallError> {
+        let entry = self.find(session)?;
+        entry.meta.lock().unwrap().queue.dequeue(id)?;
+        self.keep();
+        self.flush_kept();
+        self.changed(&entry);
+        self.drain_queue(&entry);
+        Ok(())
+    }
+
+    pub(crate) fn drain_queue(self: &Arc<Self>, entry: &Arc<Entry>) {
+        let Some(live) = entry.live().filter(|s| s.is_alive()) else { return };
+        let (message, run, incarnation) = {
+            let accounts = self.accounts.claude.shown.lock().unwrap();
+            let mut meta = entry.meta.lock().unwrap();
+            let idle = ready(&meta, &accounts, entry.id);
+            let Some(message) = meta.queue.claim(idle) else { return };
+            (message, meta.agent.run().map(str::to_owned), entry.incarnation())
+        };
+        let id = message.id;
+        let hub = self.clone();
+        let target = entry.clone();
+        let pasted = Arc::new(AtomicBool::new(false));
+        let partial = pasted.clone();
+        let guard_hub = self.clone();
+        let guard_entry = entry.clone();
+        let job = submit::Job {
+            session: live,
+            settle: submit::settle(self.timing.submit_settle, message.text.len()),
+            text: message.text,
+            gate: Some(Box::new(move |write| {
+                let accounts = guard_hub.accounts.claude.shown.lock().unwrap();
+                let meta = guard_entry.meta.lock().unwrap();
+                if guard_entry.incarnation() != incarnation
+                    || meta.agent.run() != run.as_deref()
+                    || !ready(&meta, &accounts, guard_entry.id)
+                {
+                    return Err(CallError::refused(RefusedReason::Busy));
+                }
+                write()?;
+                pasted.store(true, Ordering::Release);
+                Ok(())
+            })),
+            answer: Box::new(move |result| {
+                let delivered = matches!(result, CallResult::Ok);
+                {
+                    let mut meta = target.meta.lock().unwrap();
+                    meta.queue.in_flight = None;
+                    match result {
+                        CallResult::Ok => meta.queue.items.retain(|m| m.id != id),
+                        _ => {
+                            meta.queue.awaiting_turn = false;
+                            if let Some(message) = meta.queue.items.iter_mut().find(|m| m.id == id) {
+                                message.delivery_failed = partial.load(Ordering::Acquire);
+                            }
+                            tracing::warn!(session = %target.id, id, "queued message was not delivered");
+                        }
+                    }
+                }
+                hub.keep();
+                hub.flush_kept();
+                hub.changed(&target);
+                if delivered {
+                    hub.drain_queue(&target);
+                }
+            }),
+        };
+        submit::queue(&entry.submits, job);
+    }
+}
+
+fn ready(meta: &crate::entry::Meta, accounts: &molf_proto::Accounts, session: SessionId) -> bool {
+    if !meta.lifecycle.is_running() || !meta.agent.idle() || accounts.moves.iter().any(|m| m.session == session) {
+        return false;
+    }
+    // A switch publishes the new choice before arranging its moves. The
+    // hook thread must not start another turn on the old account in that gap.
+    if meta.agent.running() == Some(molf_agents::Agent::Claude) && !accounts.active.is_empty() {
+        return meta.agent.conversation().is_some_and(|c| {
+            crate::accounts::account_of(&c.transcript)
+                .is_none_or(|dir| crate::accounts::same_dir(dir, accounts.active.as_path()))
+        });
+    }
+    true
+}

@@ -90,6 +90,7 @@ pub fn run(args: Vec<String>) -> i32 {
         Command::Sessions => sessions(&dirs),
         Command::Screen { id, lines } => screen(&dirs, &id, lines),
         Command::Send { id, text, enter, typed, delay } => send(&dirs, &id, text, typed, enter, delay),
+        Command::Enqueue { id, text } => enqueue(&dirs, &id, text),
         Command::New(spec) => new(&dirs, &spec, None),
         Command::Wait { id, until, timeout, quiet } => wait::wait(&dirs, &id, until, timeout, quiet),
         Command::LastMessage { id, transcript, wait } => last_message(&dirs, &id, transcript, wait),
@@ -164,10 +165,12 @@ fn session_json(info: &SessionInfo, processes: &[SessionProcess]) -> Value {
         "cwd": info.cwd.display(),
         "git": checkout,
         "agent": info.agent.as_ref().map(agent_json),
+        "queued": info.queued,
+        "last_reply": info.last_reply,
         "running": info.lifecycle.is_running(),
         "failed": match &info.lifecycle {
             Lifecycle::Failed { reason } => Some(reason.clone()),
-            Lifecycle::Running => None,
+            Lifecycle::Running | Lifecycle::Ended => None,
         },
         "pinned": info.pinned,
         "cols": info.cols,
@@ -238,6 +241,21 @@ fn text_of(text: Option<Text>) -> Result<Vec<u8>, Failure> {
             Ok(bytes)
         }
     }
+}
+
+fn enqueue(dirs: &Dirs, id: &str, text: Text) -> Result<Answer, Failure> {
+    let text = String::from_utf8_lossy(&text_of(Some(text))?).into_owned();
+    let conn = Conn::open(dirs, false)?;
+    let result = conn.find(id).and_then(|info| {
+        match conn.call(Call::Enqueue { session: info.id, incarnation: info.incarnation, text }) {
+            CallResult::Enqueued { id } => {
+                Ok(Answer::ok(json!({"id": info.id.to_string(), "queued": id}), id.to_string()))
+            }
+            other => Err(conn::unexpected(other)),
+        }
+    });
+    conn.close();
+    result
 }
 
 fn send(

@@ -114,19 +114,101 @@ impl Hub {
     /// What the poller found of `provider`'s accounts: told to every
     /// subscriber that holds something else. `active` is the active
     /// account's directory and whether it is the default.
-    pub fn publish_accounts(&self, provider: Provider, list: Vec<Account>, active: Option<(PathBuf, bool)>) {
+    pub fn publish_accounts(self: &Arc<Self>, provider: Provider, list: Vec<Account>, active: Option<(PathBuf, bool)>) {
         let registry = self.registry.lock().unwrap();
         let mut shown = self.accounts.side(provider).shown.lock().unwrap();
         let mut next = molf_proto::Accounts {
             list,
             active: active.map(|(dir, _)| WirePath::new(dir)).unwrap_or_default(),
             moves: shown.moves.clone(),
+            automatic: shown.automatic.clone(),
+            auto_switch_blocked: shown.auto_switch_blocked.clone(),
         };
+        // A manual choice may have landed while the poller was fetching.
+        if let Some(chosen) = self.accounts.side(provider).choice.read()
+            && let Some(account) = next.list.iter().find(|a| same_dir(a.dir.as_path(), &chosen))
+        {
+            next.active = account.dir.clone();
+        }
         next.moves.retain(|m| registry.contains(m.session));
         if *shown != next {
             *shown = next.clone();
             registry.tell_changed(&StateChange::of_accounts(provider, next));
         }
+        drop(shown);
+        drop(registry);
+        self.auto_switch(provider, accounts::automatic::now());
+    }
+
+    pub fn automatic_usage_needed(&self, provider: Provider) -> bool {
+        self.auto_switch_at(provider) > 0.0
+            && self
+                .entries()
+                .iter()
+                .any(|entry| entry.meta.lock().unwrap().agent.running() == Some(accounts::agent(provider)))
+    }
+
+    fn auto_switch_at(&self, provider: Provider) -> f32 {
+        let config = self.config();
+        match provider {
+            Provider::Claude => config.accounts.auto_switch_at.get(),
+            Provider::Codex => config.accounts.codex_auto_switch_at.get(),
+        }
+    }
+
+    pub(super) fn auto_switch(self: &Arc<Self>, provider: Provider, now: u64) {
+        use accounts::automatic::{Cooldown, Decision, decide};
+        let threshold = self.auto_switch_at(provider);
+        let side = self.accounts.side(provider);
+        let mut policy = side.automatic.lock().unwrap();
+        if policy.writer.is_none() {
+            return;
+        }
+        let registry = self.registry.lock().unwrap();
+        let mut shown = side.shown.lock().unwrap();
+        let before = shown.clone();
+        let mut switched = false;
+        match decide(&shown, &policy.history.cooldowns, threshold, now) {
+            Decision::None => shown.auto_switch_blocked = None,
+            Decision::Blocked(reason) => shown.auto_switch_blocked = Some(reason),
+            Decision::Switch { reason, until } => {
+                policy.history.cooldowns.retain(|c| c.until > now && c.dir != reason.from);
+                policy.history.cooldowns.push(Cooldown { dir: reason.from.clone(), until });
+                // The exclusion reaches disk before the choice: a crash
+                // between the two must not reopen a just-exhausted account.
+                if !policy.save() {
+                    tracing::warn!(?provider, "automatic account switch skipped: history was not saved");
+                    return;
+                }
+                let to = reason.to.clone();
+                match choose(side, &mut shown, to.as_path(), Some(reason)) {
+                    Ok(()) => switched = true,
+                    Err(error) => {
+                        // The choice's persistent file may have changed
+                        // even if writing its runtime mirror failed.
+                        tracing::warn!(?provider, "automatic account switch failed: {error}");
+                    }
+                }
+            }
+        }
+        if *shown != before {
+            registry.tell_changed(&StateChange::of_accounts(provider, shown.clone()));
+        }
+        drop(shown);
+        drop(registry);
+        drop(policy);
+        if switched {
+            self.follow_account_choice(provider);
+        }
+    }
+
+    fn follow_account_choice(self: &Arc<Self>, provider: Provider) {
+        if provider == Provider::Claude {
+            for entry in self.entries() {
+                self.revisit_move(&entry, true);
+            }
+        }
+        self.accounts.wake.raise();
     }
 
     /// `SetAccount`: new runs of `provider` start on `dir` from now on.
@@ -137,25 +219,10 @@ impl Hub {
         {
             let registry = self.registry.lock().unwrap();
             let mut shown = side.shown.lock().unwrap();
-            let Some(account) = shown.list.iter().find(|a| same_dir(a.dir.as_path(), dir)) else {
-                return Err(CallError::new(ErrorCode::Missing).with_message("no such account here"));
-            };
-            let (dir, default) = (account.dir.clone(), account.default);
-            side.choice.write(dir.as_path(), default).map_err(|error| CallError::failed(error.to_string()))?;
-            tracing::info!(?provider, account = %dir.display(), "account chosen");
-            shown.active = dir;
-            // A new choice starts the moves over: what failed to reach the
-            // last account may reach this one. Not a move under way: its
-            // thread finishes it, and then looks where the choice is now.
-            shown.moves.retain(|m| m.state == MoveState::Moving);
+            choose(side, &mut shown, dir, None)?;
             registry.tell_changed(&StateChange::of_accounts(provider, shown.clone()));
         }
-        if provider == Provider::Claude {
-            for entry in self.entries() {
-                self.revisit_move(&entry, true);
-            }
-        }
-        self.accounts.wake.raise();
+        self.follow_account_choice(provider);
         Ok(())
     }
 
@@ -206,7 +273,8 @@ impl Hub {
     }
 
     /// What clients hold of one session's move; `None` takes it out.
-    fn set_move(&self, session: SessionId, state: Option<MoveState>) {
+    fn set_move(self: &Arc<Self>, session: SessionId, state: Option<MoveState>) {
+        let finished = state.is_none();
         let registry = self.registry.lock().unwrap();
         let mut shown = self.accounts.claude.shown.lock().unwrap();
         let before = shown.moves.clone();
@@ -216,6 +284,11 @@ impl Hub {
         }
         if shown.moves != before {
             registry.tell_changed(&StateChange { accounts: Some(shown.clone()), ..Default::default() });
+        }
+        drop(shown);
+        drop(registry);
+        if finished && let Ok(entry) = self.find(session) {
+            self.drain_queue(&entry);
         }
     }
 
@@ -374,4 +447,22 @@ fn wait(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn choose(
+    side: &accounts::Side,
+    shown: &mut molf_proto::Accounts,
+    dir: &Path,
+    automatic: Option<molf_proto::AutomaticSwitch>,
+) -> Result<(), CallError> {
+    let Some(account) = shown.list.iter().find(|a| same_dir(a.dir.as_path(), dir)) else {
+        return Err(CallError::new(ErrorCode::Missing).with_message("no such account here"));
+    };
+    side.choice.write(account.dir.as_path(), account.default).map_err(|error| CallError::failed(error.to_string()))?;
+    tracing::info!(account = %account.dir.display(), automatic = automatic.is_some(), "account chosen");
+    shown.active = account.dir.clone();
+    shown.automatic = automatic;
+    shown.auto_switch_blocked = None;
+    shown.moves.retain(|m| m.state == MoveState::Moving);
+    Ok(())
 }

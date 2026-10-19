@@ -500,6 +500,8 @@ fn row(id: u64, pinned: bool) -> SessionInfo {
         repo: None,
         ports: None,
         port_details: None,
+        queued: Vec::new(),
+        last_reply: None,
     }
 }
 

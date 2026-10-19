@@ -671,3 +671,21 @@ fn a_background_edit_settled_after_a_later_save_keeps_the_later_save() {
     assert_eq!(store.settings().terminal.font_size.get(), 22.0);
     assert_eq!(fs::read_to_string(&file).unwrap(), from_editor);
 }
+
+#[test]
+fn automatic_account_thresholds_default_to_95_and_validate_percent_ranges() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("daemon.json");
+    let store = Store::<DaemonSettings>::open(&file, Platform::Linux);
+    assert_eq!(store.settings().accounts.auto_switch_at.get(), 95.0);
+    assert_eq!(store.settings().accounts.codex_auto_switch_at.get(), 95.0);
+    fs::write(&file, r#"{"accounts":{"auto_switch_at":0,"codex_auto_switch_at":72.5}}"#).unwrap();
+    let store = Store::<DaemonSettings>::open(&file, Platform::Linux);
+    assert!(store.snapshot().problems.is_empty());
+    assert_eq!(store.settings().accounts.auto_switch_at.get(), 0.0);
+    assert_eq!(store.settings().accounts.codex_auto_switch_at.get(), 72.5);
+    fs::write(&file, r#"{"accounts":{"auto_switch_at":101,"codex_auto_switch_at":-1}}"#).unwrap();
+    let store = Store::<DaemonSettings>::open(&file, Platform::Linux);
+    assert_eq!(store.snapshot().problems.len(), 2);
+    assert_eq!(store.settings().accounts.auto_switch_at.get(), 95.0);
+}

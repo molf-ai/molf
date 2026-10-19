@@ -247,6 +247,8 @@ mod tests {
             repo: None,
             ports: None,
             port_details: None,
+            queued: Vec::new(),
+            last_reply: None,
         }
     }
 

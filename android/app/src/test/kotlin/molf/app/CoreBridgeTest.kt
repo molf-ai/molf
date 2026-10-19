@@ -822,6 +822,7 @@ private class ScriptedCore : CoreInterface {
     override fun chatDetach(host: String, session: ULong) { calls += "chatDetach $host $session" }
     override fun chat(host: String, session: ULong): molf.core.ChatSnapshot? = null
     override fun chatSend(host: String, session: ULong, text: String): ULong? = null
+    override fun chatRetry(host: String, session: ULong, pending: ULong): ULong? = null
     override fun chatForget(host: String, session: ULong, pending: ULong) {}
     override fun chatInterrupt(host: String, session: ULong) { calls += "chatInterrupt $host $session" }
     override fun chatAnswer(host: String, session: ULong, question: String, allow: Boolean) { calls += "chatAnswer $host $session $question $allow" }

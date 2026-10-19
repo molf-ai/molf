@@ -722,10 +722,11 @@ final class Model {
         chatChanged(ref)
     }
 
+    /// Send again: the core presses Enter on a message the agent did not
+    /// take before it types it anew (D448).
     func chatRetry(_ pending: ChatPending) {
         guard let ref = attachedChat else { return }
-        core.chatForget(host: ref.host, session: ref.session, pending: pending.id)
-        _ = core.chatSend(host: ref.host, session: ref.session, text: pending.text)
+        _ = core.chatRetry(host: ref.host, session: ref.session, pending: pending.id)
         chatChanged(ref)
     }
 

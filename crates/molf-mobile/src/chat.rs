@@ -136,7 +136,11 @@ pub enum ChatSendState {
     Sending,
     /// In the agent's input, not yet in its conversation.
     Delivered,
-    /// Refused; `chat_send` it again or `chat_forget` it.
+    /// Delivered, but the agent sat at its prompt and never took it in
+    /// (D448); `chat_retry` it or `chat_forget` it. Taken in late, it
+    /// leaves as a delivered one does.
+    NotTaken,
+    /// Refused; `chat_retry` it or `chat_forget` it.
     Refused,
 }
 
@@ -231,6 +235,7 @@ impl ChatSnapshot {
                     state: match pending.state {
                         Sending::Out => ChatSendState::Sending,
                         Sending::Delivered => ChatSendState::Delivered,
+                        Sending::NotTaken => ChatSendState::NotTaken,
                         Sending::Refused => ChatSendState::Refused,
                     },
                 })
@@ -335,7 +340,17 @@ impl Core {
         }
     }
 
-    /// A refused message put away.
+    /// Send again, a message refused or not taken: one not taken has Enter
+    /// pressed on what the agent's input holds first, and stays the message
+    /// it was, on its way again (D448); a refused one, or one that Enter did
+    /// not take, goes as a new message. The id it goes by now; `None` when
+    /// the chat is not attached or the message is not stopped on its way.
+    pub fn chat_retry(&self, host: String, session: u64, pending: u64) -> Option<u64> {
+        let incarnation = self.incarnation(&host, session);
+        self.with_link_value(&host, |link| link.chat_retry(SessionId(session), incarnation, pending))?
+    }
+
+    /// A refused message, or one not taken, put away.
     pub fn chat_forget(&self, host: String, session: u64, pending: u64) {
         self.with_link(&host, |link| link.chat_forget(SessionId(session), pending));
     }
@@ -358,5 +373,31 @@ impl Core {
     pub fn submit(&self, host: String, session: u64, text: String) {
         let incarnation = self.incarnation(&host, session);
         self.with_link(&host, |link| link.submit(SessionId(session), incarnation, text));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use molf_core::chat::TAKE_WITHIN;
+    use molf_proto::{AgentState, ChatLive};
+
+    use super::*;
+
+    #[test]
+    fn a_message_the_agent_did_not_take_is_shown_with_its_way_out() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, Vec::new(), ChatLive::default());
+        let now = Instant::now();
+        store.agent(Some(AgentState::Present), now);
+        let id = store.send("hello".into());
+        store.delivered(id, now);
+        assert_eq!(ChatSnapshot::of(&store).pending[0].state, ChatSendState::Delivered);
+        assert!(store.expire(now + TAKE_WITHIN));
+        assert_eq!(
+            ChatSnapshot::of(&store).pending,
+            [ChatPending { id, text: "hello".into(), state: ChatSendState::NotTaken }]
+        );
     }
 }

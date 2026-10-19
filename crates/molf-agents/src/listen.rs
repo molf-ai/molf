@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn what_means_nothing_is_nothing() {
-        assert_eq!(parse(message("PreCompact", "{}").as_bytes()), vec![]);
+        assert_eq!(parse(message("SubagentStop", "{}").as_bytes()), vec![]);
         let aider = r#"{"v":1,"agent":"aider","event":"Stop","session":7,"incarnation":2,"run":"41-9"}"#;
         assert_eq!(parse(format!("{aider}\n{{}}").as_bytes()), vec![]);
     }
@@ -423,7 +423,7 @@ mod tests {
         let bench = bench(CONNECTION_DEADLINE);
         bench.send("{\"secret prompt\": tru\n");
         bench.send("");
-        bench.send(&message("PreCompact", "{}"));
+        bench.send(&message("SubagentStop", "{}"));
         // A connection that ends in the middle of its header.
         bench.send("{\"v\":1,");
         // Served in order, so anything the rubbish had produced would come

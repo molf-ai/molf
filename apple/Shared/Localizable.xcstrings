@@ -641,6 +641,17 @@
         }
       }
     },
+    "chatNotTaken" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude didn't take this message"
+          }
+        }
+      }
+    },
     "chatRefused" : {
       "extractionState" : "manual",
       "localizations" : {

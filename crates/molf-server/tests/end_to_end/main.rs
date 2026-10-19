@@ -24,8 +24,8 @@
 //! with the home and temporary directories replaced and nothing else. The
 //! others are events molf asks for *without* their payload, so there was
 //! nothing to record; they follow the CLI's own schema and are here because a
-//! real CLI does send one and the hook has to swallow it. `SubagentStop` and
-//! `PreCompact` stand for events molf does not subscribe to.
+//! real CLI does send one and the hook has to swallow it. `SubagentStop`
+//! stands for an event molf does not subscribe to.
 
 use std::{
     ffi::OsString,
@@ -337,7 +337,7 @@ fn an_event_nobody_has_a_meaning_for_is_ignored_not_guessed() {
     let _one = one_at_a_time();
     let bench = bench();
     let launch = bench.launch("claude", &[]);
-    for (agent, event) in [("claude", "PreCompact"), ("claude", "stop"), ("aider", "Stop")] {
+    for (agent, event) in [("claude", "SubagentStop"), ("claude", "stop"), ("aider", "Stop")] {
         let mut command = Command::new(hook());
         command.args([agent, event]);
         run_hook(command, bench.agent_env(&launch), &serde_json::json!({}), 5);

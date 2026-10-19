@@ -567,6 +567,80 @@ fn a_message_whose_picture_failed_is_not_sent(cx: &mut TestAppContext) {
     assert!(has(cx, window, "chat-pending-1"), "the message stays, refused");
 }
 
+/// D448: a message the daemon put into the agent's input that the agent,
+/// at its prompt, never wrote down is said not taken after the grace — a
+/// turn holds the clock — and Send again presses Enter on what the input
+/// holds, then, not taken after that either, types it anew.
+#[gpui_kit::test]
+fn a_message_the_idle_agent_did_not_take_is_sent_again(cx: &mut TestAppContext) {
+    use molf_core::chat::TAKE_WITHIN;
+    use molf_proto::{AgentState, ChatItem, ChatLive};
+    let (daemon, window) = chat_shown(cx, AgentState::Present);
+    chat_update(cx, true, 0, Vec::new(), ChatLive::default());
+    cx.simulate_input(window, "are you there");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon), ["are you there"]);
+    let second = std::time::Duration::from_secs(1);
+    cx.executor().advance_clock(TAKE_WITHIN - second);
+    assert!(has(cx, window, "chat-pending-1") && !has(cx, window, "chat-retry-1"), "still waiting");
+
+    // A turn begins: it may be the one that takes it, and the clock stops.
+    claude(cx, AgentState::Working);
+    cx.executor().advance_clock(TAKE_WITHIN * 4);
+    assert!(!has(cx, window, "chat-retry-1"), "a busy agent may hold it until its turn ends");
+    claude(cx, AgentState::Done);
+    cx.executor().advance_clock(TAKE_WITHIN - second);
+    assert!(!has(cx, window, "chat-retry-1"), "counted from the end of the turn");
+    cx.executor().advance_clock(second);
+    assert!(has(cx, window, "chat-retry-1") && has(cx, window, "chat-dismiss-1"), "said not taken");
+
+    // Its text may be in the agent's input still: an Enter, nothing typed.
+    press(cx, window, "chat-retry-1");
+    assert_eq!(submitted(&daemon), ["are you there", ""], "Enter alone");
+    assert!(has(cx, window, "chat-pending-1") && !has(cx, window, "chat-retry-1"), "on its way again");
+    cx.executor().advance_clock(TAKE_WITHIN - second);
+    assert!(!has(cx, window, "chat-retry-1"), "a wait of its own");
+    cx.executor().advance_clock(second);
+    assert!(has(cx, window, "chat-retry-1"), "the Enter did not take it either");
+
+    press(cx, window, "chat-retry-1");
+    assert_eq!(submitted(&daemon), ["are you there", "", "are you there"], "typed anew");
+    assert!(!has(cx, window, "chat-pending-1") && has(cx, window, "chat-pending-2"));
+    assert!(!has(cx, window, "chat-retry-2"), "a new wait of its own");
+    chat_update(cx, false, 0, vec![ChatItem::User { text: "are you there".into(), images: 0 }], ChatLive::default());
+    assert!(!has(cx, window, "chat-pending-2"), "gone once the conversation shows it");
+}
+
+/// D448: no echo can come while the chat is let go — the terminal shown
+/// in its place, the link down — so nothing is counted meanwhile, and the
+/// count starts over when the chat is shown again.
+#[gpui_kit::test]
+fn a_chat_let_go_counts_nothing(cx: &mut TestAppContext) {
+    use molf_core::chat::TAKE_WITHIN;
+    use molf_proto::{AgentState, ChatLive};
+    let (daemon, window) = chat_shown(cx, AgentState::Done);
+    chat_update(cx, true, 0, Vec::new(), ChatLive::default());
+    cx.simulate_input(window, "while away");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon), ["while away"]);
+    let second = std::time::Duration::from_secs(1);
+    cx.executor().advance_clock(TAKE_WITHIN - second);
+
+    cx.simulate_keystrokes(window, "ctrl-shift-j");
+    cx.run_until_parked();
+    assert!(!has(cx, window, "chat"), "the terminal instead");
+    cx.executor().advance_clock(TAKE_WITHIN * 4);
+    cx.simulate_keystrokes(window, "ctrl-shift-j");
+    cx.run_until_parked();
+    assert!(has(cx, window, "chat-pending-1") && !has(cx, window, "chat-retry-1"), "nothing counted while away");
+    cx.executor().advance_clock(TAKE_WITHIN - second);
+    assert!(!has(cx, window, "chat-retry-1"), "counted from the return");
+    cx.executor().advance_clock(second);
+    assert!(has(cx, window, "chat-retry-1"));
+}
+
 fn microphone(cx: &mut TestAppContext) {
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, _| {

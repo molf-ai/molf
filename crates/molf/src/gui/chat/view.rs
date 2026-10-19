@@ -10,6 +10,10 @@
 //! the agent stays in its pty, so the terminal is one switch away and
 //! nothing here can leave it in a state it would not be in anyway. What
 //! this view holds is the client's copy (`molf_core::chat`) and what is open.
+//!
+//! Its text is selected with the mouse and copied with ⌘C (D443): the
+//! window's own selection (GPUI Kit's `TextSelection`); a drag stays inside
+//! the message it began in.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -17,16 +21,20 @@ use std::{
     sync::Arc,
 };
 
+use gpui_kit::base::{ElementExt as _, SelectableText, TextSelection, TextSelectionScopeId};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
+    clipboard::Clipboard,
+    input::Copy,
+    menu::{ContextMenuExt as _, PopupMenu},
     message_scroller::{MessageScroller, MessageScrollerState},
     spinner::Spinner,
     text::TextView,
 };
 use gpui_kit::{
-    AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, Hsla, Image, ObjectFit, Role,
-    SharedString, Subscription, WeakEntity, Window, div, img, prelude::*,
+    AnyElement, App, ClipboardItem, Context, ElementId, Entity, ExternalPaths, FocusHandle, Focusable, Hsla, Image,
+    MouseButton, ObjectFit, Role, SharedString, Subscription, WeakEntity, Window, div, img, prelude::*,
 };
 use molf_core::chat::{Applied, ChatStore, Sending};
 use molf_proto::{
@@ -129,6 +137,7 @@ enum Row {
         open: bool,
     },
     Note {
+        number: u64,
         note: NoteKind,
         text: SharedString,
     },
@@ -162,6 +171,51 @@ enum Row {
     Ask(ChatAsk),
 }
 
+/// The message a row shows, as far as selecting its text goes (D443): a
+/// drag stays inside the message it began in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    Item(u64),
+    Pending(u64),
+    Ask,
+}
+
+impl Owner {
+    /// Where the order of this message's pieces of plain text starts. The
+    /// window's selection orders every piece of text by a number; Markdown
+    /// answers number themselves 1, 2, 3… as they are painted, from a
+    /// counter the library keeps to itself. A message of several pieces —
+    /// a tool's input lines and its output — numbers them from a band of its
+    /// own, far above that counter and apart from every other message's, so
+    /// a selection between two of them takes in nothing of another message.
+    fn band(self) -> u64 {
+        const LINES: u32 = 20;
+        match self {
+            Owner::Item(number) => (1 << 32) + (number << LINES),
+            Owner::Pending(id) => (1 << 61) + (id << LINES),
+            Owner::Ask => 1 << 62,
+        }
+    }
+}
+
+impl Row {
+    fn owner(&self) -> Option<Owner> {
+        match self {
+            Row::Loading | Row::Empty => None,
+            Row::User { number, .. }
+            | Row::Assistant { number, .. }
+            | Row::Thinking { number, .. }
+            | Row::Tool { number, .. }
+            | Row::Note { number, .. }
+            | Row::Notice { number, .. }
+            | Row::Command { number, .. }
+            | Row::Output { number, .. } => Some(Owner::Item(*number)),
+            Row::Pending { id, .. } => Some(Owner::Pending(*id)),
+            Row::Ask(_) => Some(Owner::Ask),
+        }
+    }
+}
+
 pub struct ChatView {
     host: HostId,
     session: SessionId,
@@ -172,6 +226,12 @@ pub struct ChatView {
     /// Rows opened by the person, by tool id or thinking's number.
     opened: HashSet<SharedString>,
     rows: Rc<Vec<Row>>,
+    /// The message a press of the left button began in, until it is let go
+    /// (D443): meanwhile the text of every other row is parked in `parked`.
+    pressed: Option<Owner>,
+    /// A selection scope never made the window's: text in it cannot be
+    /// reached by a drag.
+    parked: TextSelectionScopeId,
     scroller: Entity<MessageScrollerState>,
     composer: Entity<ChatComposer>,
     attached: bool,
@@ -216,6 +276,8 @@ impl ChatView {
             refusals: Vec::new(),
             opened: HashSet::new(),
             rows,
+            pressed: None,
+            parked: TextSelectionScopeId::new(),
             scroller,
             composer,
             attached: false,
@@ -496,6 +558,43 @@ impl ChatView {
         }
     }
 
+    /// ⌘C (ctrl-c elsewhere) anywhere in the chat (D443): the text selected
+    /// in the conversation. The composer's field has the keyboard most of
+    /// the time, and its own copy would answer first and say nothing — so
+    /// this is heard on the way down, before it. A selection in the field
+    /// itself, while it has the keyboard, is the field's to copy; with
+    /// nothing selected the key goes on to whatever it meant before.
+    fn on_copy(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
+        let composer = self.composer.read(cx);
+        if composer.field_focus(cx).is_focused(window) && composer.has_selection(cx) {
+            return;
+        }
+        // Trimmed as the library's own copy trims it, so the same selection
+        // copies the same wherever the keyboard is.
+        let text = TextSelection::selected_text(window, cx).trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.stop_propagation();
+    }
+
+    /// A press of the left button in a row: until it is let go, the drag it
+    /// may start stays inside that message (D443).
+    fn press(&mut self, owner: Owner, cx: &mut Context<Self>) {
+        if self.pressed != Some(owner) {
+            self.pressed = Some(owner);
+            cx.notify();
+        }
+    }
+
+    /// The button let go, wherever: every row's text can be reached again.
+    fn release(&mut self, cx: &mut Context<Self>) {
+        if self.pressed.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// The answer to the question shown (D293).
     fn answer(&mut self, ask: String, allow: bool, cx: &mut Context<Self>) {
         let (host, session) = (self.host, self.session);
@@ -592,7 +691,7 @@ impl ChatView {
                             open: opened("notice"),
                         },
                         NoteKind::Error | NoteKind::Interrupted | NoteKind::Compacted => {
-                            Row::Note { note: *note, text: text.clone().into() }
+                            Row::Note { number, note: *note, text: text.clone().into() }
                         }
                     },
                 })
@@ -637,64 +736,7 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
         Row::Loading => quiet(t!("chat-loading"), theme),
         Row::Empty => quiet(t!("chat-empty"), theme),
         Row::User { number, text, images, thumbs } => {
-            let number = *number;
-            // A picture of the conversation's is not sent to the window: a
-            // tile says one was there, the text says where (`[Image #N]`) —
-            // unless this window sent it, and still has it (D361).
-            let tiles = match thumbs {
-                Some(thumbs) => Some(sent_pictures(&format!("chat-sent-picture-{number}"), thumbs, theme)),
-                None => (*images > 0).then(|| {
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(rems_from_px(4.))
-                        .children((1..=*images).map(|n| {
-                            div()
-                                .debug_selector(move || format!("chat-image-tile-{number}-{n}"))
-                                .size(rems_from_px(36.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(rems_from_px(8.))
-                                .bg(theme.muted)
-                                .child(
-                                    Icon::default().path("icons/image.svg").small().text_color(theme.muted_foreground),
-                                )
-                        }))
-                        .into_any_element()
-                }),
-            };
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(rems_from_px(4.))
-                .children(tiles)
-                .when(!text.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .justify_end()
-                            .items_start()
-                            .gap(rems_from_px(4.))
-                            .child(message_menu(view, number, text.clone(), None, cx))
-                            .child(
-                                div()
-                                    .debug_selector(move || format!("chat-user-{number}"))
-                                    .max_w(gpui_kit::relative(0.8))
-                                    .px(rems_from_px(12.))
-                                    .py(rems_from_px(8.))
-                                    .rounded(rems_from_px(12.))
-                                    .bg(theme.secondary)
-                                    .text_color(theme.secondary_foreground)
-                                    .child(text.clone()),
-                            ),
-                    )
-                })
-                .into_any_element()
+            user_row(*number, text, *images, thumbs.as_ref(), view, theme, cx)
         }
         Row::Notice { number, note, text, detail, open } => {
             notice_row(NoticeRow { number: *number, note: *note, text, detail, open: *open }, view, theme)
@@ -733,23 +775,7 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
                 .into_any_element()
         }
         Row::Output { number, text, open } => output_row(*number, text, *open, view, theme),
-        Row::Assistant { number, text } => {
-            let number = *number;
-            div()
-                .w_full()
-                .flex()
-                .items_start()
-                .gap(rems_from_px(4.))
-                .child(
-                    div()
-                        .debug_selector(move || format!("chat-assistant-{number}"))
-                        .flex_1()
-                        .min_w_0()
-                        .child(TextView::markdown(("chat-text", number as usize), text.clone()).selectable(true)),
-                )
-                .child(message_menu(view, number, text.clone(), Some(PasteKind::Markdown), cx))
-                .into_any_element()
-        }
+        Row::Assistant { number, text } => answer_row(*number, text, view, cx),
         Row::Thinking { number, text, open } => {
             let key: SharedString = format!("thinking-{number}").into();
             let header = fold(("chat-thinking", *number as usize), t!("chat-thinking"), *open, theme)
@@ -762,11 +788,9 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
                 .child(header)
                 .when(*open, |el| {
                     el.child(
-                        div()
-                            .pl(rems_from_px(20.))
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(TextView::markdown(("chat-thought", *number as usize), text.clone())),
+                        div().pl(rems_from_px(20.)).text_sm().text_color(theme.muted_foreground).child(
+                            TextView::markdown(("chat-thought", *number as usize), text.clone()).selectable(true),
+                        ),
                     )
                 })
                 .into_any_element()
@@ -775,7 +799,7 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
             let tool = ToolRow { number: *number, id, name, summary, detail, result, running: *running, open: *open };
             tool_row(tool, view, theme)
         }
-        Row::Note { note, text } => match note {
+        Row::Note { number, note, text } => match note {
             NoteKind::Error => div()
                 .flex()
                 .gap(rems_from_px(6.))
@@ -783,7 +807,11 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
                 .text_sm()
                 .text_color(theme.danger)
                 .child(gpui_kit::component::Icon::new(IconName::TriangleAlert).xsmall())
-                .child(div().flex_1().min_w_0().child(text.clone()))
+                .child(div().flex_1().min_w_0().child(selectable(
+                    ("chat-error", *number as usize),
+                    text.clone(),
+                    theme,
+                )))
                 .into_any_element(),
             NoteKind::Interrupted => quiet(t!("chat-interrupted"), theme),
             NoteKind::Compacted => quiet(t!("chat-compacted"), theme),
@@ -797,45 +825,170 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
     }
 }
 
-/// The "…" beside a message (D405): its text copied, or published through
-/// the session's host — offered only while that host has a paste service
-/// connected. An answer goes as Markdown, which it is.
-fn message_menu(
-    view: &WeakEntity<ChatView>,
+/// The person's message: its pictures over it, then its bubble on the right
+/// with the "…" beside it; the bubble's text selects (D443) and a right
+/// click on it opens the same menu.
+fn user_row(
     number: u64,
-    text: SharedString,
-    kind: Option<PasteKind>,
+    text: &SharedString,
+    images: u32,
+    thumbs: Option<&Thumbs>,
+    view: &WeakEntity<ChatView>,
+    theme: &Theme,
     cx: &App,
 ) -> AnyElement {
-    use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-    let host = view.upgrade().map(|view| view.read(cx).host);
-    let ready = host.is_some_and(|host| shell::shell(cx).read(cx).paste_ready(host));
-    Button::new(gpui_kit::ElementId::NamedInteger("chat-menu".into(), number))
-        .debug_selector(move || format!("chat-menu-{number}"))
-        .icon(IconName::Ellipsis)
-        .ghost()
-        .xsmall()
-        .tooltip(t!("chat-menu"))
-        .accessibility_label(t!("chat-menu"))
-        .dropdown_menu(move |menu, _, _| {
-            let copied = text.clone();
-            let menu = menu.item(PopupMenuItem::new(t!("chat-menu-copy")).on_click(move |_, _, cx| {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copied.to_string()))
-            }));
-            match host.filter(|_| ready) {
-                Some(host) => {
-                    let text = text.clone();
-                    menu.item(PopupMenuItem::new(t!("chat-menu-publish")).on_click(move |_, _, cx| {
-                        let content = text.to_string();
-                        shell::later(cx, move |shell, _| {
-                            shell.publish(host, molf_proto::PasteSource::Text { content }, None, kind)
-                        });
-                    }))
-                }
-                None => menu,
-            }
+    // A picture of the conversation's is not sent to the window: a tile
+    // says one was there, the text says where (`[Image #N]`) — unless this
+    // window sent it, and still has it (D361).
+    let tiles = match thumbs {
+        Some(thumbs) => Some(sent_pictures(&format!("chat-sent-picture-{number}"), thumbs, theme)),
+        None => (images > 0).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_end()
+                .gap(rems_from_px(4.))
+                .children((1..=images).map(|n| {
+                    div()
+                        .debug_selector(move || format!("chat-image-tile-{number}-{n}"))
+                        .size(rems_from_px(36.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(rems_from_px(8.))
+                        .bg(theme.muted)
+                        .child(Icon::default().path("icons/image.svg").small().text_color(theme.muted_foreground))
+                }))
+                .into_any_element()
+        }),
+    };
+    let menu = MessageMenu::new(view, text.clone(), None, cx);
+    let bubble_menu = menu.clone();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(rems_from_px(4.))
+        .children(tiles)
+        .when(!text.is_empty(), |el| {
+            el.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_end()
+                    .items_start()
+                    .gap(rems_from_px(4.))
+                    .child(menu.button(number))
+                    .child(
+                        div()
+                            .id(("chat-user", number as usize))
+                            .debug_selector(move || format!("chat-user-{number}"))
+                            .max_w(gpui_kit::relative(0.8))
+                            .px(rems_from_px(12.))
+                            .py(rems_from_px(8.))
+                            .rounded(rems_from_px(12.))
+                            .bg(theme.secondary)
+                            .text_color(theme.secondary_foreground)
+                            .child(selectable(("chat-user-text", number as usize), text.clone(), theme))
+                            .context_menu(move |menu, _, _| bubble_menu.items(menu)),
+                    ),
+            )
         })
         .into_any_element()
+}
+
+/// The agent's answer: Markdown that selects across its blocks (D443), a
+/// copy button in the corner of each code block, the "…" beside it and the
+/// same menu on a right click.
+fn answer_row(number: u64, text: &SharedString, view: &WeakEntity<ChatView>, cx: &App) -> AnyElement {
+    let menu = MessageMenu::new(view, text.clone(), Some(PasteKind::Markdown), cx);
+    let answer_menu = menu.clone();
+    let answer = TextView::markdown(("chat-text", number as usize), text.clone())
+        .selectable(true)
+        .code_block_actions(move |block, _, _| code_copy(number, block.code()));
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .gap(rems_from_px(4.))
+        .child(
+            div()
+                .id(("chat-assistant", number as usize))
+                .debug_selector(move || format!("chat-assistant-{number}"))
+                .flex_1()
+                .min_w_0()
+                .child(answer)
+                .context_menu(move |menu, _, _| answer_menu.items(menu)),
+        )
+        .child(menu.button(number))
+        .into_any_element()
+}
+
+/// What a message's menus offer — the "…" beside it (D405) and a right
+/// click on it (D443): its text copied whole, or published through the
+/// session's host, offered only while that host has a paste service
+/// connected. An answer goes as Markdown, which it is.
+#[derive(Clone)]
+struct MessageMenu {
+    text: SharedString,
+    kind: Option<PasteKind>,
+    /// The host it is published through, while that host can.
+    publish: Option<HostId>,
+}
+
+impl MessageMenu {
+    fn new(view: &WeakEntity<ChatView>, text: SharedString, kind: Option<PasteKind>, cx: &App) -> Self {
+        let host = view.upgrade().map(|view| view.read(cx).host);
+        let publish = host.filter(|host| shell::shell(cx).read(cx).paste_ready(*host));
+        Self { text, kind, publish }
+    }
+
+    fn items(&self, menu: PopupMenu) -> PopupMenu {
+        use gpui_kit::component::menu::PopupMenuItem;
+        let copied = self.text.clone();
+        let menu = menu.item(
+            PopupMenuItem::new(t!("chat-menu-copy"))
+                .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()))),
+        );
+        let Some(host) = self.publish else { return menu };
+        let (text, kind) = (self.text.clone(), self.kind);
+        menu.item(PopupMenuItem::new(t!("chat-menu-publish")).on_click(move |_, _, cx| {
+            let content = text.to_string();
+            shell::later(cx, move |shell, _| {
+                shell.publish(host, molf_proto::PasteSource::Text { content }, None, kind)
+            });
+        }))
+    }
+
+    /// The "…" beside the message.
+    fn button(self, number: u64) -> AnyElement {
+        use gpui_kit::component::menu::DropdownMenu as _;
+        Button::new(ElementId::NamedInteger("chat-menu".into(), number))
+            .debug_selector(move || format!("chat-menu-{number}"))
+            .icon(IconName::Ellipsis)
+            .ghost()
+            .xsmall()
+            .tooltip(t!("chat-menu"))
+            .accessibility_label(t!("chat-menu"))
+            .dropdown_menu(move |menu, _, _| self.items(menu))
+            .into_any_element()
+    }
+}
+
+/// Text the mouse selects and ⌘C copies (D443), in the look of what it is
+/// inside of: the same layout a plain string child gets, so nothing moves.
+fn selectable(id: impl Into<ElementId>, text: impl Into<SharedString>, theme: &Theme) -> SelectableText {
+    SelectableText::new(id, text).selection_color(theme.selection)
+}
+
+/// The button in a code block's corner (D443): the code alone, without the
+/// fences or the rest of the answer.
+fn code_copy(number: u64, code: SharedString) -> impl IntoElement + use<> {
+    let label = t!("chat-code-copy");
+    div()
+        .debug_selector(move || format!("chat-code-copy-{number}"))
+        .child(Clipboard::new("chat-code-copy").value(code).tooltip(label.clone()).accessibility_label(label))
 }
 
 /// What a tool row is drawn from.
@@ -882,11 +1035,13 @@ fn tool_row(tool: ToolRow, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyEle
         )
         .child(div().flex_none().text_xs().child(state))
         .on_click(toggle(view, id.clone()));
+    let band = Owner::Item(number).band();
     let body = open.then(|| {
         let output = result.as_ref().map(|(text, error)| {
             let shown: String = text.lines().take(OUTPUT_LINES).collect::<Vec<_>>().join("\n");
             let cut = text.lines().count() > OUTPUT_LINES;
             div()
+                .debug_selector(move || format!("chat-tool-output-{number}"))
                 .px(rems_from_px(10.))
                 .py(rems_from_px(6.))
                 .rounded(rems_from_px(6.))
@@ -894,7 +1049,11 @@ fn tool_row(tool: ToolRow, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyEle
                 .font_family(mono.clone())
                 .text_xs()
                 .text_color(if *error { theme.danger } else { theme.muted_foreground })
-                .child(shown)
+                // After the input's lines, as it is drawn.
+                .child(
+                    selectable(("chat-tool-output", number as usize), shown, theme)
+                        .document_order(band + detail.len() as u64),
+                )
                 .when(cut, |el| el.child("…"))
         });
         div()
@@ -902,7 +1061,7 @@ fn tool_row(tool: ToolRow, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyEle
             .flex()
             .flex_col()
             .gap(rems_from_px(4.))
-            .when(!detail.is_empty(), |el| el.child(lines(detail, theme)))
+            .when(!detail.is_empty(), |el| el.child(lines(&format!("chat-tool-line-{number}"), band, detail, theme)))
             .children(output)
     });
     div().flex().flex_col().gap(rems_from_px(4.)).child(header).children(body).into_any_element()
@@ -971,20 +1130,25 @@ fn notice_row(notice: NoticeRow, view: &WeakEntity<ChatView>, theme: &Theme) -> 
             .font_family(theme.mono_font_family.clone())
             .text_xs()
             .text_color(muted)
-            .child(detail.clone())
+            .child(selectable(("chat-notice-detail", number as usize), detail.clone(), theme))
     });
     div().flex().flex_col().gap(rems_from_px(4.)).child(line).children(body).into_any_element()
 }
 
 /// A command's output: its first line, muted and monospaced; longer, a
-/// chevron opens the rest.
+/// chevron opens the rest. Folded, the line is the button that opens it;
+/// open, the text is there to be read and selected (D443), and only the
+/// chevron folds it — a click to place a selection must not close it.
 fn output_row(number: u64, text: &SharedString, open: bool, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyElement {
     let muted = look::notice_fg(theme);
     let first = text.lines().next().unwrap_or_default().to_string();
     let longer = text.lines().nth(1).is_some();
     let hover = theme.secondary_hover;
     let shown: SharedString = if open || !longer { text.clone() } else { first.into() };
-    control_with_id(("chat-output", number as usize), Role::Button, shown.clone())
+    let key: SharedString = format!("output-{number}").into();
+    let chevron = Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).xsmall().flex_none();
+    let row = div()
+        .id(("chat-output", number as usize))
         .debug_selector(move || format!("chat-output-{number}"))
         .w_full()
         .flex()
@@ -997,16 +1161,33 @@ fn output_row(number: u64, text: &SharedString, open: bool, view: &WeakEntity<Ch
         .font_family(theme.mono_font_family.clone())
         .text_xs()
         .text_color(muted)
-        .child(div().flex_1().min_w_0().when(!open, |el| el.overflow_hidden().text_ellipsis()).child(shown))
-        .when(longer, |row| {
-            row.cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .child(
-                    Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).xsmall().flex_none(),
-                )
-                .on_click(toggle(view, format!("output-{number}").into()))
-        })
-        .into_any_element()
+        .child(div().flex_1().min_w_0().when(!open, |el| el.overflow_hidden().text_ellipsis()).child(selectable(
+            ("chat-output-text", number as usize),
+            shown.clone(),
+            theme,
+        )));
+    match (longer, open) {
+        (false, _) => row.into_any_element(),
+        (true, false) => row
+            .role(Role::Button)
+            .aria_label(shown)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(chevron)
+            .on_click(toggle(view, key))
+            .into_any_element(),
+        (true, true) => row
+            .child(
+                control_with_id(("chat-output-fold", number as usize), Role::Button, shown)
+                    .flex_none()
+                    .cursor_pointer()
+                    .rounded(rems_from_px(look::HOVER_RADIUS))
+                    .hover(move |s| s.bg(hover))
+                    .child(chevron)
+                    .on_click(toggle(view, key)),
+            )
+            .into_any_element(),
+    }
 }
 
 /// The pictures of a message sent from this window, over its bubble: each
@@ -1089,7 +1270,7 @@ fn pending_row(pending: PendingRow, view: &WeakEntity<ChatView>, theme: &Theme) 
                 .text_color(theme.secondary_foreground)
                 .opacity(if refused { 1.0 } else { 0.6 })
                 .when(refused, |el| el.border_1().border_color(theme.danger))
-                .child(text.clone()),
+                .child(selectable(("chat-pending-text", id as usize), text.clone(), theme)),
         )
         .child(
             div()
@@ -1218,13 +1399,15 @@ fn ask_card(ask: &ChatAsk, view: &WeakEntity<ChatView>, theme: &Theme, _: &mut A
                     .child(ask.summary.clone()),
             )
         })
-        .when(!ask.detail.is_empty(), |card| card.child(lines(&ask.detail, theme)))
+        .when(!ask.detail.is_empty(), |card| card.child(lines("chat-ask-line", Owner::Ask.band(), &ask.detail, theme)))
         .child(answers)
         .into_any_element()
 }
 
-/// A tool's input line by line: removed and added lines tinted.
-fn lines(lines: &[ChatLine], theme: &Theme) -> impl IntoElement + use<> {
+/// A tool's input line by line: removed and added lines tinted. Each line
+/// is a piece of text of its own, `id` and its index naming it, ordered
+/// from its message's `band` as drawn (D443).
+fn lines(id: &str, band: u64, lines: &[ChatLine], theme: &Theme) -> impl IntoElement + use<> {
     let colour = |mark: LineMark| -> (Hsla, Hsla) {
         match mark {
             LineMark::Added => (theme.success, theme.success.opacity(0.10)),
@@ -1239,7 +1422,7 @@ fn lines(lines: &[ChatLine], theme: &Theme) -> impl IntoElement + use<> {
         .font_family(theme.mono_font_family.clone())
         .text_xs()
         .overflow_hidden()
-        .children(lines.iter().map(|line| {
+        .children(lines.iter().enumerate().map(|(n, line)| {
             let (fg, bg) = colour(line.mark);
             // A mark, not words: the same glyphs a diff has in any language.
             let sign = match line.mark {
@@ -1247,7 +1430,13 @@ fn lines(lines: &[ChatLine], theme: &Theme) -> impl IntoElement + use<> {
                 LineMark::Removed => "- ",
                 LineMark::Context => "  ",
             };
-            div().px(rems_from_px(10.)).text_color(fg).bg(bg).whitespace_nowrap().child(format!("{sign}{}", line.text))
+            let text = selectable(
+                ElementId::NamedInteger(id.to_string().into(), n as u64),
+                format!("{sign}{}", line.text),
+                theme,
+            )
+            .document_order(band + n as u64);
+            div().px(rems_from_px(10.)).text_color(fg).bg(bg).whitespace_nowrap().child(text)
         }))
 }
 
@@ -1283,11 +1472,45 @@ fn toggle(
     key: SharedString,
 ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
     let view = view.clone();
-    move |_, _, cx| {
+    move |_, window, cx| {
+        // A press clears every selection before it, so one there now was
+        // made by this press: a drag across the text, not a click (D443).
+        if TextSelection::has_selection(window, cx) {
+            return;
+        }
         if let Some(view) = view.upgrade() {
             view.update(cx, |view, cx| view.toggle(key.clone(), cx));
         }
     }
+}
+
+/// A row of the message `owner`, whose text a drag reaches only from inside
+/// it (D443). The window has one selection, ordered by a number each piece
+/// of text reports (`Owner::band`): Markdown answers take theirs from the
+/// order they are painted in, which plain text cannot reach, so a drag from
+/// one message into another would light up messages that are not between
+/// them. One message at a time is never wrong. A press in a row says so to
+/// the view; until the button is let go, every other row's text is `parked`
+/// — in a selection scope the window never makes its own (GPUI Kit's root
+/// makes the plain one, or an open dialog's, the window's on every frame) —
+/// so the drag cannot reach it.
+fn one_message(
+    column: gpui_kit::Div,
+    owner: Owner,
+    parked: Option<TextSelectionScopeId>,
+    view: &WeakEntity<ChatView>,
+) -> AnyElement {
+    let view = view.clone();
+    column
+        .capture_any_mouse_down(move |event, _, cx| {
+            if event.button == MouseButton::Left
+                && let Some(view) = view.upgrade()
+            {
+                view.update(cx, |view, cx| view.press(owner, cx));
+            }
+        })
+        .text_selection_scope(parked.unwrap_or_default())
+        .into_any_element()
 }
 
 /// A line of the chat's own, centred and quiet.
@@ -1317,20 +1540,26 @@ impl Render for ChatView {
             .map(|agent| agent.state);
         let theme = cx.theme().clone();
         let rows = self.rows.clone();
+        let (pressed, parked) = (self.pressed, self.parked);
         let view = cx.entity().downgrade();
         let list_theme = theme.clone();
         let list =
             MessageScroller::new(("chat-list", self.session.0 as usize), self.scroller.clone(), move |ix, _, cx| {
-                let content = match rows.get(ix) {
+                let found = rows.get(ix);
+                let content = match found {
                     Some(found) => row(found, &view, &list_theme, cx),
                     None => div().into_any_element(),
                 };
                 // A reading column, as wide as text reads well and no wider.
-                div()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .child(div().w_full().max_w(rems_from_px(COLUMN)).min_w_0().child(content))
+                let column = div().w_full().max_w(rems_from_px(COLUMN)).min_w_0().child(content);
+                let column = match found.and_then(Row::owner) {
+                    Some(owner) => {
+                        let scope = pressed.filter(|pressed| *pressed != owner).map(|_| parked);
+                        one_message(column, owner, scope, &view)
+                    }
+                    None => column.into_any_element(),
+                };
+                div().w_full().flex().justify_center().child(column)
             })
             // Calmer than the list's own gap between rows.
             .with_row_style(gpui_kit::StyleRefinement::default().pb(rems_from_px(14.)))
@@ -1369,6 +1598,15 @@ impl Render for ChatView {
             .id(("chat", self.session.0 as usize))
             .debug_selector(|| "chat".to_string())
             .key_context("Chat")
+            .capture_action(cx.listener(Self::on_copy))
+            // On the way down, inside or out: a button inside the chat that
+            // takes the click must not keep the other messages parked.
+            .capture_any_mouse_up(cx.listener(|this, event: &gpui_kit::MouseUpEvent, _, cx| {
+                if event.button == MouseButton::Left {
+                    this.release(cx);
+                }
+            }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release(cx)))
             // Files dropped anywhere on the chat go to its composer (D361).
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 let paths = paths.paths().to_vec();

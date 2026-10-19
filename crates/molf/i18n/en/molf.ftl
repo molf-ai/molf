@@ -1501,6 +1501,7 @@ terminal-menu-publish = Publish to paste.dev.su
 chat-menu = More
 chat-menu-copy = Copy
 chat-menu-publish = Publish to paste.dev.su
+chat-code-copy = Copy code
 changes-share = Share diff
 changes-share-file = This file
 changes-share-all = All changes

@@ -47,22 +47,62 @@
     // Off until you say so: without true, the window's dictation key
     // (ctrl-q unless rebound) does nothing and the phone shows no microphone. Takes effect without a restart.
     "enabled": false,
-    // Which speech service turns a dictated recording into text. Only
-    // "gemini" so far. The microphone is the window's to choose.
+    // Which speech service turns a dictated recording into text: "gemini",
+    // Google's, with a key; or "whisper", a model that runs on this host,
+    // with no key and nothing sent anywhere. The microphone is the window's
+    // to choose.
     "provider": "gemini",
-    // "smart" drops fillers and self-corrections and formats numbers and
-    // dates; "verbatim" keeps every word as it was said.
+    // Gemini: "smart" drops fillers and self-corrections and formats
+    // numbers and dates; "verbatim" keeps every word as it was said.
     "mode": "smart",
-    // BCP-47 tags of the languages you speak, e.g. ["ru-RU", "en-US"], as a
-    // hint to the recogniser; empty detects the language by itself.
+    // Gemini: BCP-47 tags of the languages you speak, e.g. ["ru-RU",
+    // "en-US"], as a hint; empty detects the language by itself. Whisper
+    // takes one, below.
     "languages": [],
     // Words the recogniser should expect: names, tools, jargon. A hundred
-    // or so; a thousand at most.
+    // or so; a thousand at most. Both providers use them.
     "vocabulary": [],
     "gemini": {
       // null reads GEMINI_API_KEY from the daemon's environment instead.
       "api_key": null,
       "model": "gemini-3.5-transcribe"
+    },
+    "whisper": {
+      // The Python that runs faster-whisper on this host: a path, or a
+      // command with its arguments — "~/venvs/whisper/bin/python", or
+      // ["uv", "run", "--with", "faster-whisper", "python"]. null: python3
+      // on the daemon's PATH. To install: python3 -m pip install faster-whisper
+      "command": null,
+      // tiny, base, small, medium, large-v3, large-v3-turbo, or a Hugging
+      // Face repository or a folder of a CTranslate2 model. Downloaded on
+      // first use into ~/.cache/huggingface; large-v3-turbo is 1.6 GB.
+      // large-v3 (3 GB) hears languages other than English better —
+      // Russian with English words in it most of all — and on a GPU is
+      // still well under a second a phrase; on a processor it is several
+      // times slower than turbo.
+      "model": "large-v3-turbo",
+      // The language you speak, as whisper names it: "ru", "en"; a tag
+      // such as "ru-RU" is read as "ru". null detects it in each
+      // recording, which a short one can get wrong (Russian heard as
+      // Ukrainian): if you speak one language, name it. English words in
+      // Russian speech stay English either way.
+      "language": null,
+      // "auto" is the NVIDIA GPU when there is one, else the processor;
+      // "cuda" or "cpu" to choose.
+      "device": "auto",
+      // "auto" is float16 on the GPU and int8 on the processor; "int8_float16"
+      // takes less GPU memory, "float32" is for processors without int8.
+      "compute_type": "auto",
+      // What whisper reads before a recording: the spelling of words it
+      // should prefer and the punctuation to copy. Whisper reads it before
+      // the first 30 seconds only, so its terms, split at the commas, go
+      // with every 30 seconds as hints too, with the vocabulary above.
+      "prompt": "Claude, Claude Code, Codex, worktree, commit, push, merge, deploy, pull request, flof.",
+      // The model stays loaded between recordings, so a short one takes a
+      // second, and leaves memory after this many minutes without one; 0
+      // ends it after each recording. A recording under way keeps it
+      // whatever this says. null keeps it while the daemon runs.
+      "unload_after_minutes": 15
     }
   },
   "net": {

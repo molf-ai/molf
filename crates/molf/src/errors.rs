@@ -46,6 +46,24 @@ pub fn describe_on(error: &CallError, host: Option<&str>) -> String {
                 // The status is a code, not a count: shown as it is.
                 t!("voice-refused", status = status.to_string(), detail = message.as_str())
             }
+            // The local recogniser (D386): what to install or name, and
+            // where, with the host when there are several.
+            Some(VoiceFailure::NoPython { command, message }) => match host {
+                Some(host) => {
+                    t!("voice-no-python-on", host = host, command = command.as_str(), detail = message.as_str())
+                }
+                None => t!("voice-no-python", command = command.as_str(), detail = message.as_str()),
+            },
+            Some(VoiceFailure::NoWhisper { command, message }) => match host {
+                Some(host) => {
+                    t!("voice-no-whisper-on", host = host, command = command.as_str(), detail = message.as_str())
+                }
+                None => t!("voice-no-whisper", command = command.as_str(), detail = message.as_str()),
+            },
+            Some(VoiceFailure::NoModel { model, message }) => {
+                t!("voice-no-model", model = model.as_str(), detail = message.as_str())
+            }
+            Some(VoiceFailure::Recogniser { message }) => t!("voice-recogniser-failed", detail = message.as_str()),
             None => match host {
                 Some(host) => t!("error-failed-on", host = host),
                 None => t!("error-failed"),
@@ -100,6 +118,11 @@ pub fn describe_recording(failure: &Failure) -> String {
         Error::TooLong => t!("voice-too-long"),
         Error::Transport(detail) | Error::Convert(detail) => t!("voice-failed", detail = detail.as_str()),
         // The daemon's half, which the window never produces.
-        Error::NoApiKey | Error::Service { .. } => t!("error-failed"),
+        Error::NoApiKey
+        | Error::Service { .. }
+        | Error::NoPython { .. }
+        | Error::NoWhisper { .. }
+        | Error::NoModel { .. }
+        | Error::Recogniser(_) => t!("error-failed"),
     }
 }

@@ -322,8 +322,16 @@ No sound, Notification default, звуки системы — читаются, 
 путь мимо шимов любого molf, версия, что стало с адаптером; Refresh ищет
 заново); страница агента — путь и состояние, у Claude Code —
 `names_from_agent`. Dictation — выключатель, модель (выбор только из
-построенного: пока одна модель Google), её параметры — ключ API скрытым
-полем с Show, Smart/Verbatim, языки фишками — общий словарь фишками и
+построенного: модель Google и модели whisper на хосте — large-v3-turbo,
+large-v3, medium, small, base, tiny и своя из файла; выбор модели
+выбирает и `voice.provider`, D385), её параметры — у Google ключ API
+скрытым полем с Show, Smart/Verbatim, языки фишками; у whisper строка
+«Model on the host» с «Load now» под выбором модели
+(`PrepareTranscribe`: «loaded on the GPU (float16)» или что не так —
+фразой отказа диктовки, D387), Python (команда одной строкой: слово —
+программа, несколько — программа и аргументы, пусто — `null`), язык,
+Computes on (Auto/GPU/Processor), Precision (`compute_type` меню),
+Prompt; — общий словарь фишками и
 пробная запись: микрофон окна, `Transcribe`, текст и время ответа на
 странице; где выполняется диктовка, здесь не выбирается — строка
 ссылается на «Runs on» в Microphone (C17, D214). Devices (D220, было Remote access) — выключатель «Let paired

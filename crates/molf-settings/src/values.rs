@@ -236,6 +236,62 @@ impl JsonSchema for Program {
     }
 }
 
+/// A program and its arguments: `"python3"`, or `["uv", "run", "python"]`
+/// when one word is not enough. Never empty, and the program never blank: an
+/// empty one would be a second way of saying `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "CommandLineForm")]
+pub struct CommandLine(Vec<String>);
+
+/// The two ways of writing one: a string is the program alone.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CommandLineForm {
+    Program(String),
+    Words(Vec<String>),
+}
+
+impl CommandLine {
+    /// The program first, then its arguments.
+    pub fn words(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl TryFrom<CommandLineForm> for CommandLine {
+    type Error = &'static str;
+
+    fn try_from(form: CommandLineForm) -> Result<Self, &'static str> {
+        let words = match form {
+            CommandLineForm::Program(program) => vec![program],
+            CommandLineForm::Words(words) => words,
+        };
+        match words.first() {
+            Some(program) if !program.trim().is_empty() => Ok(CommandLine(words)),
+            _ => Err("an empty command; null is the default"),
+        }
+    }
+}
+
+impl JsonSchema for CommandLine {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "CommandLine".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "oneOf": [
+                { "type": "string", "minLength": 1 },
+                { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+            ]
+        })
+    }
+}
+
 #[allow(
     clippy::float_cmp,
     reason = "each value compared is exact by construction (a table, a file, a literal, an exact division): equality is the claim"
@@ -292,5 +348,15 @@ mod tests {
     fn a_program_has_a_name() {
         assert!(Program::deserialize(json!("")).is_err());
         assert_eq!(Program::deserialize(json!("/bin/zsh")).unwrap().as_str(), "/bin/zsh");
+    }
+
+    #[test]
+    fn a_command_line_is_a_program_or_a_list_that_starts_with_one() {
+        let words = |value: serde_json::Value| CommandLine::deserialize(value).map(|c| c.words().to_vec());
+        assert_eq!(words(json!("~/venv/bin/python")).unwrap(), ["~/venv/bin/python"]);
+        assert_eq!(words(json!(["uv", "run", "python"])).unwrap(), ["uv", "run", "python"]);
+        for bad in [json!(""), json!([]), json!([" "]), json!(["", "x"]), json!(7), json!([1])] {
+            assert!(words(bad.clone()).is_err(), "{bad}");
+        }
     }
 }

@@ -49,8 +49,8 @@ use crate::{
 /// Where exec form arrived (see above).
 pub(crate) const MINIMUM: Version = Version([2, 1, 139]);
 
-pub(crate) fn settings_file(runtime_dir: &Path) -> PathBuf {
-    runtime_dir.join("claude-hooks.json")
+pub(crate) fn settings_file(support_dir: &Path) -> PathBuf {
+    support_dir.join("claude-hooks.json")
 }
 
 /// Seconds Claude Code waits for a hook before giving up on it. `molf-hook`
@@ -80,8 +80,8 @@ const EVENTS: &[(&str, bool)] = &[
     ("SessionEnd", true),
 ];
 
-pub(crate) fn prepare(runtime_dir: &Path, hook: &Path) -> std::io::Result<Injection> {
-    let file = settings_file(runtime_dir);
+pub(crate) fn prepare(support_dir: &Path, hook: &Path) -> std::io::Result<Injection> {
+    let file = settings_file(support_dir);
     let text = serde_json::to_string_pretty(&settings(utf8(hook)?)).map_err(std::io::Error::other)?;
     molf_platform::install::write_if_changed(&file, text.as_bytes(), 0o644)?;
     Ok(Injection {

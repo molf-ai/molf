@@ -1,5 +1,5 @@
 //! `molf-hook <agent> <event> [payload-mode]` — what an agent CLI runs on each
-//! of its hook events. `molf-hook` is a link to `molf-server` in the runtime
+//! of its hook events. `molf-hook` is a link to `molf-server` in the support
 //! directory (`molf-hook.exe`, a hard link, on Windows), and `main` recognises
 //! the name; `molf-server hook …` is the same
 //! thing spelled out. It opens one connection to molf's hook socket, writes a

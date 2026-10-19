@@ -17,10 +17,11 @@
 //! `$SHELL -lc <command>`, the user's login shell, not `/bin/sh`. There is no
 //! exec form, and no quoting that fish, a POSIX shell and nushell all read
 //! alike, so the hook's path goes in unquoted and must not need quoting: an
-//! absolute path of plain characters, which the runtime directory is
-//! everywhere molf has run (`/run/user/<uid>/molf`, macOS's `$TMPDIR`). Any
-//! other path and the adapter is not installed, rather than handing the
-//! user's shell something it may read as another command. The command is then
+//! absolute path of plain characters, which the support directory is
+//! everywhere molf has run (`~/.local/share/molf`, macOS's
+//! `/var/folders/…/C/`). Any other path and the adapter is not installed,
+//! rather than handing the user's shell something it may read as another
+//! command. The command is then
 //! spelled for TOML, and the whole `-c` value for the shim's own `/bin/sh`
 //! (see `quote`).
 //!

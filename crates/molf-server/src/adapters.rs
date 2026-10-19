@@ -1,7 +1,7 @@
 //! Agent adapters on the machine where the pty is (DM15).
 //!
-//! The shims, the per-run hook settings and the hook socket live in the
-//! runtime directory and are the daemon's: a window cannot put a shim into the
+//! The shims and the hook settings live in the support directory, the hook
+//! socket in the runtime directory, and all of them are the daemon's: a window cannot put a shim into the
 //! PATH of a shell it does not run. What the rest of the daemon sees is a
 //! signal that has already been translated by the adapter.
 
@@ -45,7 +45,7 @@ pub fn install(
     // would never be answered.
     let then = Arc::new(Mutex::new(Some(then)));
     let told = then.clone();
-    let installed = molf_agents::install(&shim_dir, &dirs.runtime, &hook_bin, move |reports| {
+    let installed = molf_agents::install(&shim_dir, &dirs.support, &hook_bin, move |reports| {
         for report in &reports {
             match report.outcome {
                 Outcome::Attached { .. } => tracing::info!("{report}"),

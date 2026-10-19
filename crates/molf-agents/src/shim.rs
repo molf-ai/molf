@@ -28,7 +28,7 @@ pub(crate) struct Shim<'a> {
     pub(crate) name: &'a str,
     /// Words put in front of the user's own arguments when hooks are attached.
     pub(crate) inject: &'a [String],
-    /// A file the injected words point at. If it is gone — a wiped runtime
+    /// A file the injected words point at. If it is gone — a wiped support
     /// directory — the CLI would fail on it, so the shim runs it bare instead.
     pub(crate) needs_file: Option<&'a str>,
     /// Flags of the user's that the injected words would fight with, each

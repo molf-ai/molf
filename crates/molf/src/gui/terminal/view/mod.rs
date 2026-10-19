@@ -315,8 +315,8 @@ impl TerminalView {
         let restarted = info.incarnation != self.info.incarnation;
         self.info = info;
         if let Some((chat, _)) = &self.chat {
-            let state = self.info.agent.as_ref().map(|agent| agent.state);
-            chat.update(cx, |chat, cx| chat.set_state(state, cx));
+            let (state, queued) = agent_state(&self.info);
+            chat.update(cx, |chat, cx| chat.set_state(state, queued, cx));
         }
         if restarted {
             // Another process: what was selected and searched belonged to the
@@ -767,8 +767,8 @@ impl TerminalView {
                 None => {
                     let (host, session, client) = (self.host, self.session, self.client.clone());
                     let chat = cx.new(|cx| ChatView::new(host, session, client, window, cx));
-                    let state = self.info.agent.as_ref().map(|agent| agent.state);
-                    chat.update(cx, |chat, cx| chat.set_state(state, cx));
+                    let (state, queued) = agent_state(&self.info);
+                    chat.update(cx, |chat, cx| chat.set_state(state, queued, cx));
                     let subscription =
                         cx.subscribe_in(&chat, window, |this, _, event: &ChatEvent, window, cx| match event {
                             ChatEvent::ShowTerminal => this.show_chat(false, window, cx),
@@ -1212,6 +1212,15 @@ impl TerminalView {
                 .when_some(button, |el, button| el.child(div().flex_1()).child(button)),
         )
     }
+}
+
+/// What the chat needs of the session for its toolbar: the agent's state,
+/// and whether a queued message goes in at its next turn — the first in
+/// the queue, unless its delivery failed: then nothing goes until the
+/// person says (D421, D440).
+fn agent_state(info: &SessionInfo) -> (Option<molf_proto::AgentState>, bool) {
+    let queued = info.queued.first().is_some_and(|message| !message.delivery_failed);
+    (info.agent.as_ref().map(|agent| agent.state), queued)
 }
 
 /// Where a hovered link really goes: the text over an OSC 8 link is the

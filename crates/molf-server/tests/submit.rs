@@ -287,3 +287,190 @@ fn an_ended_pty_with_pending_messages_remains_in_the_session_list() {
     }));
     peer.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
+
+/// Claude Code's input line in small (2.1.303, D440): a paste goes into the
+/// line, drawn after `> ` with the cursor at its end, and the program takes
+/// it in for `$ARGV[2]` ms after its last byte. An Enter in that time is,
+/// by `$ARGV[1]`: `defer` — held and pressed by the program itself once the
+/// paste is in, as Claude Code does, a paste meanwhile joining the line;
+/// `late` — the same, and the paste drawn only once it is in, as a busy
+/// Claude Code draws it; `drop` — lost; `deaf` — every Enter lost, ever.
+/// What it takes is a line in the log `$ARGV[0]`: `paste …`, `held`,
+/// `dropped`, `message …`.
+const INPUT_LINE: &str = r#"
+use strict; use IO::Select; use Time::HiRes qw(time);
+my ($log, $mode, $hold) = @ARGV;
+open(my $out, '>>', $log) or die "log: $!";
+select((select($out), $| = 1)[0]); $| = 1;
+system('stty raw -echo');
+print "\e[?2004h";
+my $in = IO::Select->new(\*STDIN);
+my ($line, $buf, $busy, $held, $undrawn) = ('', '', 0, 0, 0);
+sub draw { print "\r\e[K> $line"; }
+sub send_line { print $out "message $line\n"; print "\r\n"; $line = ''; draw(); }
+draw();
+while (1) {
+    my $wait = ($held || $undrawn) ? $busy - time : undef;
+    $wait = 0 if defined $wait && $wait < 0;
+    if (!$in->can_read($wait)) {
+        if ($undrawn) { $undrawn = 0; draw(); }
+        if ($held) { $held = 0; send_line(); }
+        next;
+    }
+    sysread(STDIN, my $c, 1) or last;
+    if ($buf eq '' && $c ne "\e") {
+        next unless $c eq "\r";
+        if ($mode eq 'deaf' || ($mode eq 'drop' && time < $busy)) { print $out "dropped\n"; }
+        elsif (time < $busy) { $held = 1; print $out "held\n"; }
+        else { send_line(); }
+        next;
+    }
+    $buf .= $c;
+    next unless $buf =~ /\e\[201~\z/;
+    my ($paste) = $buf =~ /\A\e\[200~(.*)\e\[201~\z/s;
+    $buf = '';
+    $line .= $paste;
+    print $out "paste $paste\n";
+    if ($mode eq 'late') { $undrawn = 1; } else { draw(); }
+    $busy = time + $hold / 1000;
+}
+"#;
+
+/// The stand-in above in a session; an agent's run started in it when
+/// `agent`, as its hooks would say.
+fn input_line(daemon: &Daemon, peer: &Peer, log: &std::path::Path, mode: &str, agent: bool) -> SessionInfo {
+    let log = log.to_string_lossy();
+    let session = peer.spawn_program(&tmp(), Some("perl"), &["-e", INPUT_LINE, &log, mode, "300"]);
+    let mut screen = peer.attach(session.id);
+    assert!(peer.wait_for_text(session.id, &mut screen, ">"), "{}", text_of(&screen));
+    if agent {
+        daemon.hub.agent_event(HookEvent {
+            session: session.id.0,
+            incarnation: session.incarnation,
+            agent: molf_agents::Agent::Claude,
+            // No pid in it: a run whose process is watched would end at once.
+            run: "run".into(),
+            signal: Signal::Started,
+        });
+    }
+    session
+}
+
+/// The log's lines once `done` says they are all there.
+fn logged(log: &std::path::Path, done: impl Fn(&[String]) -> bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    until(|| {
+        lines = std::fs::read_to_string(log).unwrap_or_default().lines().map(str::to_string).collect();
+        done(&lines)
+    });
+    lines
+}
+
+fn messages(lines: &[String]) -> Vec<&str> {
+    lines.iter().filter_map(|line| line.strip_prefix("message ")).collect()
+}
+
+/// A message and a toolbar command right behind it, both on the wire
+/// before either is answered, into the stand-in in `mode`; what it logged
+/// once it sent two messages, or gave up.
+fn message_and_command(mode: &str) -> Vec<String> {
+    let daemon = start_timed(molf_server::Timing {
+        submit_settle: Duration::from_millis(30),
+        submit_confirm: Duration::from_secs(3),
+        ..Default::default()
+    });
+    let peer = connect(&daemon);
+    let temp = temp_dir("molf-s");
+    let log = temp.path().join("taken");
+    let session = input_line(&daemon, &peer, &log, mode, true);
+    let (answers, answered) = std::sync::mpsc::channel();
+    for text in ["one", "/model opus"] {
+        let answers = answers.clone();
+        let call = Call::Submit {
+            session: session.id,
+            incarnation: session.incarnation,
+            text: text.into(),
+            attachments: Vec::new(),
+        };
+        peer.client.request_with(call, move |result| drop(answers.send(result)));
+    }
+    for _ in 0..2 {
+        assert!(matches!(answered.recv_timeout(WAIT), Ok(CallResult::Ok)));
+    }
+    let lines = logged(&log, |lines| messages(lines).len() >= 2);
+    peer.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+    lines
+}
+
+/// D440: an agent that holds an Enter while it takes a paste in. The
+/// command waits until the message has left the input line, or the held
+/// Enter would send both as one — `one/model opus`.
+#[test]
+fn a_message_leaves_the_input_line_before_the_next_goes_in() {
+    let lines = message_and_command("defer");
+    assert_eq!(messages(&lines), ["one", "/model opus"], "{lines:?}");
+    assert!(lines.iter().any(|line| line == "held"), "the Enter came while the paste was taken in: {lines:?}");
+}
+
+/// D440: an agent too busy to draw the paste by the end of the settle —
+/// what a loaded host or the end of a long turn makes of Claude Code. The
+/// Enter waits until the paste is drawn, and so comes once it is in.
+#[test]
+fn the_enter_waits_for_a_busy_agent_to_draw_the_paste() {
+    let lines = message_and_command("late");
+    assert_eq!(messages(&lines), ["one", "/model opus"], "{lines:?}");
+    assert!(!lines.iter().any(|line| line == "held"), "no Enter came before the paste was in: {lines:?}");
+}
+
+/// An Enter the agent lost leaves the message in its line: it is pressed
+/// once more when the wait is over — and once only, however deaf the
+/// program is.
+#[test]
+fn an_enter_the_agent_lost_is_pressed_once_more_and_no_more() {
+    let wait = Duration::from_millis(500);
+    let daemon = start_timed(molf_server::Timing {
+        submit_settle: Duration::from_millis(30),
+        submit_confirm: wait,
+        ..Default::default()
+    });
+    let peer = connect(&daemon);
+    let temp = temp_dir("molf-s");
+
+    let lost = temp.path().join("lost");
+    let session = input_line(&daemon, &peer, &lost, "drop", true);
+    assert!(matches!(submit(&peer, &session, "again"), CallResult::Ok));
+    let lines = logged(&lost, |lines| !messages(lines).is_empty());
+    assert_eq!(lines, ["paste again", "dropped", "message again"]);
+    peer.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+
+    let deaf = temp.path().join("deaf");
+    let session = input_line(&daemon, &peer, &deaf, "deaf", true);
+    let started = std::time::Instant::now();
+    assert!(matches!(submit(&peer, &session, "nobody"), CallResult::Ok));
+    let took = started.elapsed();
+    assert!(took >= wait * 2 && took < wait * 2 + WAIT / 2, "{took:?}");
+    std::thread::sleep(wait);
+    assert_eq!(logged(&deaf, |_| true), ["paste nobody", "dropped", "dropped"], "one Enter more, never two");
+    peer.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+}
+
+/// A program that is no agent — a shell — is not watched: its message is
+/// answered once the Enter is in, and nothing is pressed for it again.
+#[test]
+fn a_program_that_is_no_agent_is_not_watched() {
+    let daemon = start_timed(molf_server::Timing {
+        submit_settle: Duration::from_millis(30),
+        submit_confirm: Duration::from_secs(5),
+        ..Default::default()
+    });
+    let peer = connect(&daemon);
+    let temp = temp_dir("molf-s");
+    let log = temp.path().join("taken");
+    let session = input_line(&daemon, &peer, &log, "deaf", false);
+    let started = std::time::Instant::now();
+    assert!(matches!(submit(&peer, &session, "ls"), CallResult::Ok));
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(logged(&log, |lines| lines.len() >= 2), ["paste ls", "dropped"]);
+    peer.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+}

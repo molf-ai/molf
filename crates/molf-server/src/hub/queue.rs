@@ -64,6 +64,9 @@ impl Hub {
             text: message.text,
             attachments: message.attachments,
             picture_wait: self.timing.submit_picture,
+            // Only an agent's turn drains the queue: its input line is
+            // watched until the message left it (D440).
+            confirm: Some(self.timing.submit_confirm),
             gate: Some(Box::new(move |write| {
                 let accounts = guard_hub.accounts.claude.shown.lock().unwrap();
                 let meta = guard_entry.meta.lock().unwrap();

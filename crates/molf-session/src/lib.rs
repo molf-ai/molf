@@ -554,6 +554,18 @@ impl Session {
         self.shared.term.lock().unwrap().read_text(start.into(), end.into())
     }
 
+    /// The text of the cursor's row up to the cursor, trailing blanks
+    /// dropped: what a program's input line shows of what was typed into it
+    /// (D440). `None` while the program hides its cursor. The cursor and
+    /// its row are read in one step under the engine lock: output between
+    /// the two would read another row than the one the cursor stood on.
+    pub fn text_before_cursor(&self) -> Option<String> {
+        let term = self.shared.term.lock().unwrap();
+        let at = term.cursor()?;
+        let Some(last) = at.col.checked_sub(1) else { return Some(String::new()) };
+        term.read_text(Pos { row: at.row, col: 0 }, Pos { row: at.row, col: last })
+    }
+
     /// [`read_text`](Self::read_text) for rows addressed at a known
     /// [`history_revision`](Self::history_revision). The check and the read
     /// are one step under the engine lock: comparing first and reading after

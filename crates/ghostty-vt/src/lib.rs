@@ -49,7 +49,10 @@ const OPT_DESKTOP_NOTIFICATION: c_int = 29;
 // GhosttyTerminalData
 const DATA_COLS: c_int = 1;
 const DATA_ROWS: c_int = 2;
+const DATA_CURSOR_X: c_int = 3;
+const DATA_CURSOR_Y: c_int = 4;
 const DATA_ACTIVE_SCREEN: c_int = 6;
+const DATA_CURSOR_VISIBLE: c_int = 7;
 const DATA_KITTY_KEYBOARD_FLAGS: c_int = 8;
 const DATA_MOUSE_TRACKING: c_int = 11;
 const DATA_COLOR_PALETTE_DEFAULT: c_int = 25;
@@ -468,6 +471,27 @@ impl Term {
             return Scrollbar::default();
         }
         Scrollbar { total: raw.total, offset: raw.offset, len: raw.len }
+    }
+
+    /// The cell the program's cursor stands on, in the row space of
+    /// [`Scrollbar`] wherever the viewport is; `None` while the program
+    /// hides it (DECTCEM). From the terminal and not a render state: three
+    /// numbers for a caller that wants nothing else of the picture — a
+    /// submitted message watched out of an agent's input line (D440).
+    pub fn cursor(&self) -> Option<Pos> {
+        let (mut col, mut row, mut visible) = (0u16, 0u16, false);
+        let read = unsafe {
+            ghostty_terminal_get(self.raw, DATA_CURSOR_VISIBLE, &mut visible as *mut bool as *mut c_void) == SUCCESS
+                && ghostty_terminal_get(self.raw, DATA_CURSOR_X, &mut col as *mut u16 as *mut c_void) == SUCCESS
+                && ghostty_terminal_get(self.raw, DATA_CURSOR_Y, &mut row as *mut u16 as *mut c_void) == SUCCESS
+        };
+        if !read || !visible {
+            return None;
+        }
+        // The engine counts the row within the active area: the screen's
+        // last rows, below any history.
+        let first = self.scrollbar().total.checked_sub(u64::from(self.size().1))?;
+        Some(Pos { row: first + u64::from(row), col })
     }
 }
 

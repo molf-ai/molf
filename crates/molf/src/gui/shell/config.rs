@@ -9,7 +9,7 @@ use std::{
 };
 
 use futures::StreamExt as _;
-use gpui_kit::{App, Context};
+use gpui_kit::{App, Context, component::ThemeMode};
 use molf_layout::{Place, WindowId};
 use molf_proto::Call;
 use molf_settings::{ApplyError, DaemonSettings, Edit, GuiSettings, Problem, Store, gui::Mode};
@@ -156,6 +156,9 @@ impl Shell {
     pub fn apply_appearance(&mut self, cx: &mut Context<Self>) {
         let appearance = cx.window_appearance();
         crate::gui::themes::apply(&self.settings().appearance, appearance, cx);
+        // A write of any key brings the whole appearance back: an open
+        // preview goes back over it (D442).
+        crate::gui::theme_picker::keep_preview(cx);
         self.refresh_theme(cx);
     }
 
@@ -190,6 +193,13 @@ impl Shell {
         };
         let (key, mode) = if mode.is_dark() { ("dark", Mode::Dark) } else { ("light", Mode::Light) };
         self.edit_settings(vec![Edit::set(&["appearance", key], name), Edit::set(&["appearance", "mode"], mode)], cx);
+    }
+
+    /// One slot, from its row in Settings (D442): the mode is the person's
+    /// and stays as it is, as with the list that row used to open.
+    pub fn set_theme(&mut self, mode: ThemeMode, name: &str, cx: &mut Context<Self>) {
+        let key = if mode.is_dark() { "dark" } else { "light" };
+        self.edit_settings(vec![Edit::set(&["appearance", key], name)], cx);
     }
 
     pub fn select_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {

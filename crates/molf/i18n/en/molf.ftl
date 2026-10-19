@@ -228,7 +228,6 @@ cmd-appearance-browse-themes = Select Theme…
 theme-picker-placeholder = Find a theme
 theme-picker-empty = No theme matches.
 theme-picker-current = Current
-settings-browse-themes = Browse themes…
 cmd-appearance-select-mode-system = Appearance: follow the system
 cmd-appearance-select-mode-light = Appearance: light
 cmd-appearance-select-mode-dark = Appearance: dark
@@ -904,6 +903,7 @@ keymap-refused = This binding was not accepted: { $detail }
 
 settings-title = Settings
 settings-close = Close settings
+settings-sections = All settings
 settings-group-app = This app
 settings-group-hosts = Hosts
 settings-add-host = Add a host…

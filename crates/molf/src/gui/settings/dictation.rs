@@ -364,6 +364,7 @@ impl SettingsView {
         let show_key = self.dictation.show_key;
         h_flex()
             .w(rems_from_px(300.))
+            .max_w_full()
             .gap_1()
             .child(div().flex_1().child(Input::new(&self.dictation.key).font_family(font.clone()).small()))
             .child(

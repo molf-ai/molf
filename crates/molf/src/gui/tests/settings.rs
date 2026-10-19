@@ -316,3 +316,128 @@ fn the_added_themes_load(cx: &mut TestAppContext) {
         assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
     }
 }
+
+fn settings_view(cx: &mut TestAppContext) -> gpui_kit::Entity<crate::gui::settings::SettingsView> {
+    cx.update(|cx| shell::shell(cx).read(cx).settings_window().expect("the settings window").1)
+}
+
+type Rect = gpui_kit::Bounds<gpui_kit::Pixels>;
+
+/// Every row the page drew: its number, its text and its control.
+fn drawn_rows(cx: &mut TestAppContext, settings: AnyWindowHandle) -> Vec<(usize, Rect, Rect)> {
+    cx.run_until_parked();
+    let rows = cx.update(|_| crate::gui::settings::rows_for_tests());
+    let mut vcx = VisualTestContext::from_window(settings, cx);
+    (0..rows)
+        .filter_map(|row| {
+            let text = vcx.debug_bounds(leak(format!("settings-row-{row}-text")))?;
+            let control = vcx.debug_bounds(leak(format!("settings-row-{row}-control")))?;
+            Some((row, text, control))
+        })
+        .collect()
+}
+
+/// D442: however narrow the window, a row keeps its control inside the page
+/// and its text readable — the control goes under the text where it would
+/// leave the text too little room beside it — and the keyboard's columns go
+/// under each command's name. Before, the text of a row was squeezed to a
+/// few letters and ran far down the page.
+#[gpui_kit::test]
+fn rows_keep_their_controls_inside_a_narrow_page(cx: &mut TestAppContext) {
+    use crate::gui::settings::{Agent, Section};
+    let window = start(cx, 1);
+    let settings = open_settings(cx, window, "nav-appearance");
+    let view = settings_view(cx);
+    // Microphone lists the real devices on a thread of its own, which layer
+    // 2 cannot have (voice.rs); its rows are the same widgets.
+    let sections = [
+        Section::Appearance,
+        Section::Terminal,
+        Section::Notifications,
+        Section::Keyboard,
+        Section::Host,
+        Section::Sessions,
+        Section::Agents,
+        Section::Agent(Agent::Claude),
+        Section::Accounts,
+        Section::Integrations,
+        Section::Dictation,
+        Section::Devices,
+        Section::Background,
+    ];
+    let mut checked = 0;
+    for width in [520., 380.] {
+        cx.simulate_window_resize(settings, gpui_kit::size(px(width), px(700.)));
+        cx.run_until_parked();
+        assert!(!has(cx, settings, "nav-appearance"), "the list of sections beside a page in {width}");
+        for section in sections {
+            cx.update(|cx| view.update(cx, |view, cx| view.go(section, cx)));
+            cx.run_until_parked();
+            let page = VisualTestContext::from_window(settings, cx).debug_bounds("settings-page").expect("the page");
+            assert!(page.right() <= px(width), "{section:?}: the page {page:?} in {width}");
+            for (row, text, control) in drawn_rows(cx, settings) {
+                assert!(
+                    control.left() >= page.left() && control.right() <= page.right(),
+                    "{section:?} in {width}: row {row}'s control {control:?} leaves the page {page:?}"
+                );
+                assert!(text.size.width >= px(120.), "{section:?} in {width}: row {row}'s text {text:?}");
+                checked += 1;
+            }
+        }
+        // The theme rows of Appearance: the control under the text.
+        cx.update(|cx| view.update(cx, |view, cx| view.go(Section::Appearance, cx)));
+        let rows = drawn_rows(cx, settings);
+        let (_, text, control) = rows[1];
+        assert!(control.top() >= text.bottom(), "the dark theme's control under its text in {width}");
+        assert!(control.left() <= text.left() + px(1.), "from the text's left edge in {width}");
+        cx.update(|cx| view.update(cx, |view, cx| view.go(Section::Keyboard, cx)));
+        cx.run_until_parked();
+        let name = VisualTestContext::from_window(settings, cx)
+            .debug_bounds("keys-name-workspace::NewTerminal")
+            .expect("the keyboard's first command");
+        assert!(name.size.width >= px(120.), "a command's name {name:?} in {width}");
+    }
+    assert!(checked > 40, "{checked} rows looked at");
+}
+
+/// D442: in a wide window the layout is as it was — the list of sections
+/// beside the page, every control of Appearance beside its text.
+#[gpui_kit::test]
+fn a_wide_window_keeps_controls_beside_the_text(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let settings = open_settings(cx, window, "nav-appearance");
+    cx.simulate_window_resize(settings, gpui_kit::size(px(1100.), px(760.)));
+    assert!(has(cx, settings, "nav-appearance"));
+    assert!(!has(cx, settings, "settings-sections-button"));
+    let rows = drawn_rows(cx, settings);
+    assert_eq!(rows.len(), 5, "Mode, the two themes, Zoom, Language");
+    for (row, text, control) in rows {
+        assert!(control.left() >= text.right(), "row {row}: control {control:?} beside text {text:?}");
+        assert!(control.top() < text.bottom() && control.bottom() > text.top(), "row {row}: on one line");
+        assert!(text.size.width >= px(200.), "row {row}: text {text:?}");
+    }
+}
+
+/// D442: in a narrow window the list of sections steps aside for the page
+/// and comes back in its place from "All settings"; a pick from it shows
+/// the page again, and a wide window has the list beside the page again.
+#[gpui_kit::test]
+fn a_narrow_window_shows_the_sections_from_a_button(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let settings = open_settings(cx, window, "nav-appearance");
+    assert!(!has(cx, settings, "settings-sections-button"));
+    cx.simulate_window_resize(settings, gpui_kit::size(px(520.), px(700.)));
+    cx.run_until_parked();
+    assert!(!has(cx, settings, "nav-terminal"));
+    assert!(has(cx, settings, "settings-page"));
+    press(cx, settings, "settings-sections-button");
+    assert!(has(cx, settings, "nav-terminal"));
+    assert!(!has(cx, settings, "settings-page"), "the list in the page's place");
+    press(cx, settings, "nav-terminal");
+    assert!(!has(cx, settings, "nav-terminal"));
+    assert!(has(cx, settings, "font-size-value"), "the Terminal page");
+    cx.simulate_window_resize(settings, gpui_kit::size(px(1100.), px(760.)));
+    cx.run_until_parked();
+    assert!(has(cx, settings, "nav-terminal"));
+    assert!(!has(cx, settings, "settings-sections-button"));
+}

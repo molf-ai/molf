@@ -40,6 +40,11 @@ use crate::gui::scale::rems_from_px;
 use crate::gui::{assets::Glyph, shell};
 use crate::t;
 
+/// The page width, pixels at 100 %, below which a command's keys and where
+/// they work go under its name (D442): the three columns are 376 wide, and
+/// beside them the name keeps about 160.
+const COLUMNS_BESIDE: f32 = 600.;
+
 pub struct State {
     search: Entity<InputState>,
     recording: Option<Recording>,
@@ -351,6 +356,9 @@ impl SettingsView {
             })
             .collect();
 
+        // The columns beside a command's name took all of a narrow page and
+        // left the name a few letters wide: there they go under it (D442).
+        let narrow = self.page_width < COLUMNS_BESIDE;
         let header = h_flex()
             .h(rems_from_px(32.))
             .px_4()
@@ -362,9 +370,11 @@ impl SettingsView {
             .border_b_1()
             .border_color(colors.border)
             .child(div().flex_1().child(t!("settings-keys-command")))
-            .child(div().w(rems_from_px(190.)).child(t!("settings-keys-keys")))
-            .child(div().w(rems_from_px(130.)).child(t!("settings-keys-works")))
-            .child(div().w(rems_from_px(56.)));
+            .when(!narrow, |this| {
+                this.child(div().w(rems_from_px(190.)).child(t!("settings-keys-keys")))
+                    .child(div().w(rems_from_px(130.)).child(t!("settings-keys-works")))
+                    .child(div().w(rems_from_px(56.)))
+            });
         let recording = self.keyboard.recording.as_ref().map(|r| r.row);
         let mut body = v_flex();
         for (position, (index, row, keys, changed)) in shown.into_iter().enumerate() {
@@ -401,26 +411,53 @@ impl SettingsView {
                         view.start_recording(index, window, cx);
                     }
                 }));
+            let cells = h_flex()
+                .gap_3()
+                .items_center()
+                .child(
+                    div()
+                        .map(|this| if narrow { this.flex_1().min_w_0() } else { this.w(rems_from_px(190.)) })
+                        .child(keys_cell),
+                )
+                .child(
+                    div()
+                        .map(|this| if narrow { this.flex_none() } else { this.w(rems_from_px(130.)) })
+                        .text_xs()
+                        .text_color(colors.description)
+                        .child(works),
+                )
+                .child(
+                    h_flex()
+                        .w(rems_from_px(56.))
+                        .flex_none()
+                        .justify_end()
+                        .children(reset)
+                        .child(div().debug_selector(move || format!("keys-change-{index}")).child(edit)),
+                );
+            let command = row.command;
             body = body.child(
-                h_flex()
+                div()
+                    .flex()
+                    .map(|this| {
+                        if narrow {
+                            this.flex_col().gap_1().py(rems_from_px(8.))
+                        } else {
+                            this.flex_row().gap_3().items_center()
+                        }
+                    })
                     .min_h(rems_from_px(36.))
                     .px_4()
-                    .gap_3()
-                    .items_center()
                     .text_sm()
                     .when(position > 0, |this| this.border_t_1().border_color(colors.line))
                     .when(is_recording, |this| this.bg(colors.accent.opacity(0.08)))
                     .debug_selector(move || format!("keys-row-{}", row.command))
-                    .child(div().flex_1().min_w_0().child(row.label.clone()))
-                    .child(div().w(rems_from_px(190.)).child(keys_cell))
-                    .child(div().w(rems_from_px(130.)).text_xs().text_color(colors.description).child(works))
                     .child(
-                        h_flex()
-                            .w(rems_from_px(56.))
-                            .justify_end()
-                            .children(reset)
-                            .child(div().debug_selector(move || format!("keys-change-{index}")).child(edit)),
-                    ),
+                        div()
+                            .when(!narrow, |this| this.flex_1().min_w_0())
+                            .debug_selector(move || format!("keys-name-{command}"))
+                            .child(row.label.clone()),
+                    )
+                    .child(cells),
             );
             if is_recording {
                 body = body.children(self.recording_note(&row.label, colors, cx));

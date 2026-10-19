@@ -55,7 +55,10 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<HexColor>,
     /// Its mark: a Lucide icon by its name on lucide.dev, `sparkles`,
-    /// `wand-sparkles`; absent, or a name not shipped, is the name's first
+    /// `wand-sparkles`; a website's favicon by its domain,
+    /// `favicon:goloveai.com`; or an image by its address,
+    /// `url:https://example.com/logo.png` — fetched once and kept. Absent, a
+    /// name not shipped, or an image not fetched (yet) is the name's first
     /// letter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
@@ -147,7 +150,8 @@ pub enum Cursor {
 pub struct Sidebar {
     pub side: Side,
     /// How many past conversations of an agent each project offers to
-    /// resume under its sessions (S13); 0 shows none.
+    /// resume under its sessions while no agent works in it (S13, D392:
+    /// its head's menu has them all); 0 shows none.
     pub conversations: u8,
     /// How many days of nothing committed or touched make a worktree whose
     /// branch is not merged old enough to clean up (D352); 0 offers only

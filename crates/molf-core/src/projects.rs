@@ -171,6 +171,99 @@ pub fn groups<'a, K: Copy, H: PartialEq + Ord + Clone + 'a>(
     all
 }
 
+/// A project's mark as `projects[].icon` writes it (S12, D393): a Lucide
+/// icon by its name, a website's favicon by its domain
+/// (`favicon:goloveai.com`), or an image by its address
+/// (`url:https://…/logo.png`). An image is drawn once the window has it;
+/// until then, and when it cannot be had, the name's first letter stands in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mark {
+    Lucide(String),
+    Favicon(String),
+    Url(String),
+}
+
+/// Where a favicon is asked for: the service Orca's favicons came from, which
+/// finds a site's icon however the site names it and answers a PNG of the
+/// size asked. A site's own `/favicon.ico` is often missing, or an ICO of
+/// many sizes, or named only in its HTML.
+const FAVICONS: &str = "https://www.google.com/s2/favicons?sz=64&domain=";
+
+impl Mark {
+    /// `icon` as the settings have it; `None` for an image whose domain or
+    /// address the window would not fetch — it shows the initial.
+    pub fn parse(icon: &str) -> Option<Mark> {
+        let icon = icon.trim();
+        if let Some(domain) = icon.strip_prefix("favicon:") {
+            return domain_of(domain).map(Mark::Favicon);
+        }
+        if let Some(url) = icon.strip_prefix("url:") {
+            return https(url).map(|url| Mark::Url(url.to_string()));
+        }
+        Some(Mark::Lucide(icon.to_string()))
+    }
+
+    /// What `projects[].icon` says for it.
+    pub fn setting(&self) -> String {
+        match self {
+            Mark::Lucide(name) => name.clone(),
+            Mark::Favicon(domain) => format!("favicon:{domain}"),
+            Mark::Url(url) => format!("url:{url}"),
+        }
+    }
+
+    /// The address of its image; `None` for an icon of the catalogue.
+    pub fn image(&self) -> Option<String> {
+        match self {
+            Mark::Lucide(_) => None,
+            Mark::Favicon(domain) => Some(format!("{FAVICONS}{domain}")),
+            Mark::Url(url) => Some(url.clone()),
+        }
+    }
+
+    /// An image of Orca's (`repoIcon.src`) as a mark: its favicon service's
+    /// address by the domain it asks about, any other `https` address as it
+    /// is. A `data:` image or plain `http` is none.
+    pub fn of_image(src: &str) -> Option<Mark> {
+        let src = src.trim();
+        let rest = https(src)?.strip_prefix("https://")?;
+        let (host, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let service = matches!(host, "www.google.com/s2/favicons" | "google.com/s2/favicons");
+        let domain = query.split('&').find_map(|pair| pair.strip_prefix("domain="));
+        match (service, domain.and_then(domain_of)) {
+            (true, Some(domain)) => Some(Mark::Favicon(domain)),
+            _ => Some(Mark::Url(src.to_string())),
+        }
+    }
+}
+
+/// A domain as a person may type it — `GoloveAI.com`, `https://goloveai.com/`,
+/// `www.goloveai.com/app` — reduced to its host, lower case; `None` for
+/// anything that is not one. Letters, digits, `-` and `.` only, so the
+/// address it goes into says nothing else.
+pub fn domain_of(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let typed = typed.strip_prefix("https://").or_else(|| typed.strip_prefix("http://")).unwrap_or(typed);
+    let host = typed.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    let host = host.trim_end_matches('.');
+    let labels_fine = host.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    });
+    (host.contains('.') && host.len() <= 253 && labels_fine).then(|| host.to_string())
+}
+
+/// `url` when it is an `https` address with a host, and nothing a shell or
+/// a command line would read as more than one word.
+pub fn https(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let plain = url.bytes().all(|b| b.is_ascii_graphic());
+    (plain && !host.is_empty() && url.len() <= 2048).then_some(url)
+}
+
 /// What a worktree is called under its project: its folder's name without
 /// the project's, as `golove-frontend-feed-sound` is `feed-sound` under
 /// `golove-frontend`; another name whole.
@@ -304,6 +397,36 @@ mod tests {
             shape(&groups),
             vec![(Kind::Repo(0, PathBuf::from("/g/api")), vec![(2, None), (1, Some("api-fix".into()))])]
         );
+    }
+
+    /// D393: a mark is a Lucide name, a favicon by its domain or an image by
+    /// its `https` address; Orca's favicon addresses become the domain.
+    #[test]
+    fn a_mark_is_an_icon_a_favicon_or_an_image() {
+        assert_eq!(Mark::parse("sparkles"), Some(Mark::Lucide("sparkles".into())));
+        let golove = Mark::parse("favicon:GoloveAI.com").unwrap();
+        assert_eq!(golove, Mark::Favicon("goloveai.com".into()));
+        assert_eq!(golove.setting(), "favicon:goloveai.com");
+        assert_eq!(golove.image().unwrap(), "https://www.google.com/s2/favicons?sz=64&domain=goloveai.com");
+        assert_eq!(Mark::parse("favicon:https://www.undress.app/x?y"), Some(Mark::Favicon("www.undress.app".into())));
+        assert_eq!(Mark::parse("favicon:not a domain"), None);
+        assert_eq!(Mark::parse("favicon:evil.com&sz=1"), None, "nothing but a host goes into the address");
+        assert_eq!(Mark::parse("favicon:localhost"), None, "a domain has a dot");
+        let logo = Mark::parse("url:https://example.com/logo.png").unwrap();
+        assert_eq!(logo.image().as_deref(), Some("https://example.com/logo.png"));
+        assert_eq!(Mark::parse("url:http://example.com/logo.png"), None, "https only");
+        assert_eq!(Mark::parse("url:https://example.com/a b.png"), None, "one word");
+        assert_eq!(Mark::Lucide("x".into()).image(), None);
+
+        let orca = "https://www.google.com/s2/favicons?domain=dreamaichat.com&sz=64";
+        assert_eq!(Mark::of_image(orca), Some(Mark::Favicon("dreamaichat.com".into())));
+        assert_eq!(
+            Mark::of_image("https://cdn.example.com/i.svg"),
+            Some(Mark::Url("https://cdn.example.com/i.svg".into()))
+        );
+        assert_eq!(Mark::of_image("data:image/png;base64,AAAA"), None);
+        assert_eq!(domain_of("goloveai.com."), Some("goloveai.com".into()));
+        assert_eq!(domain_of("-bad.com"), None);
     }
 
     #[test]

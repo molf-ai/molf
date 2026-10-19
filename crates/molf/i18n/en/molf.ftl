@@ -15,11 +15,15 @@ import-orca-not-found = No Orca data was found in { $path }.
 import-orca-unreadable = Orca’s data could not be read: { $detail }
 import-orca-added = Added { $name }: { $path } on { $host }.
 import-orca-added-here = Added { $name }: { $path } on this machine.
-import-orca-extended = { $name }: { $count ->
-    [one] one more folder added.
-   *[other] { $count } more folders added.
-}
 import-orca-kept = Already there: { $name }.
+# A project brought in line with Orca where the person did not change it here (D394).
+import-orca-renamed = Renamed { $old } to { $name }, as in Orca.
+import-orca-icon = { $name }: the mark { $icon }, as in Orca.
+import-orca-color = { $name }: the colour { $color }, as in Orca.
+# Each host of settings.json is read over ssh for its own Orca (D394).
+import-orca-reading-host = Reading Orca on { $host }…
+import-orca-none-on-host = { $host } has no Orca.
+import-orca-host-unreadable = Orca on { $host } could not be read: { $detail }
 import-orca-skipped-home = Left out { $path } on { $host }: a home folder would take every session there.
 import-orca-skipped-home-here = Left out { $path } on this machine: a home folder would take every session here.
 import-orca-skipped-host = Left out { $path }: Orca’s host { $host } has no name flof knows.
@@ -319,9 +323,39 @@ project-keep = Keep as project
 project-change-icon = Change icon…
 # Worktrees of tools — Claude Code's, ~/worktrees, locked ones — shown too (D332).
 project-show-all-worktrees = Show all worktrees
+# What a folder's agents are doing, as a screen reader says the glyphs beside
+# its name (D390).
+project-activity = Agents: { $waiting } waiting for you, { $working } working, { $done } finished
+# A project's past conversations, from its head's menu (D392).
+project-resume = Resume conversation
+# The worktrees of a project nobody works in, folded into one line (D391).
+worktrees-idle = { $count ->
+    [one] { $count } worktree
+   *[other] { $count } worktrees
+}
+worktrees-idle-about = Nobody works in { $names }.
+worktrees-idle-about-more = Nobody works in { $names } and { $more ->
+    [one] one more
+   *[other] { $more } more
+}.
+# What the host said of them (D351, D352), after the sentence above.
+worktrees-idle-merged = { $count ->
+    [one] One of them is merged.
+   *[other] { $count } of them are merged.
+}
+worktrees-idle-old = { $count ->
+    [one] One of them is old enough to clean up.
+   *[other] { $count } of them are old enough to clean up.
+}
 look-picker-title = Icon of { $project }
 look-picker-search = Search icons
-look-picker-about = Pick a colour, then an icon. A project without one shows a folder in a colour of its own.
+look-picker-about = Pick a colour, then an icon — or a website for its favicon, or an image by its address. A project without one shows a folder in a colour of its own.
+look-picker-favicon = Website favicon
+look-picker-favicon-placeholder = goloveai.com
+look-picker-favicon-bad = That is not a website’s domain, such as goloveai.com.
+look-picker-url = Image URL
+look-picker-url-placeholder = https://example.com/logo.png
+look-picker-url-bad = An image’s address starts with https://.
 look-picker-done = Done
 project-pick-placeholder = Which project?
 project-pick-none = There is no project yet.

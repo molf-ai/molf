@@ -379,6 +379,9 @@ fn every_worktree_of_a_project_is_listed_and_an_idle_one_starts_an_agent(cx: &mu
     // test's activation may have just used up).
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.ask_worktrees(None, true, cx)));
     cx.run_until_parked();
+    // Two idle ones now: folded into one line (D391), shown by a click.
+    assert!(has(cx, window, "worktrees-idle-0") && !has(cx, window, "worktree-late"));
+    press(cx, window, "worktrees-idle-0");
     assert!(has(cx, window, "worktree-late"), "made by hand meanwhile, found on the way back");
 }
 
@@ -512,6 +515,9 @@ fn old_worktrees_are_counted_and_cleaned_up_together(cx: &mut TestAppContext) {
         shell.stale_paths(&folder, false).len()
     });
     assert_eq!(stale, 3, "merged, and the two idle ones");
+    // Nobody works in any: one line until it is opened (D391).
+    assert!(has(cx, window, "worktrees-idle-0") && !has(cx, window, "worktree-done"));
+    press(cx, window, "worktrees-idle-0");
     assert!(has(cx, window, "worktree-stale-done") && !has(cx, window, "worktree-stale-new"));
 
     // The broom at rest is said; under the pointer the head's broom

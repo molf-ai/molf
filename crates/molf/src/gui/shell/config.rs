@@ -141,6 +141,8 @@ impl Shell {
         // Projects added or taken out (S13); nothing asked when they stayed.
         self.ask_conversations(None, false, cx);
         self.ask_worktrees(None, false, cx);
+        // A mark that is an image, fetched once (D393).
+        self.fetch_images(cx);
         cx.notify();
     }
 

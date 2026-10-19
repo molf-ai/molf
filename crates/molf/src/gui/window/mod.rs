@@ -169,6 +169,13 @@ pub struct WindowView {
 }
 
 impl WindowView {
+    /// The window's session list, for the tests to reach what only its
+    /// menus do.
+    #[cfg(test)]
+    pub(crate) fn list(&self) -> &gpui_kit::Entity<SessionList> {
+        &self.list
+    }
+
     pub fn new(id: WindowId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let shell = shell::shell(cx);
         let observe = cx.observe_in(&shell, window, |this: &mut Self, _, window, cx| {

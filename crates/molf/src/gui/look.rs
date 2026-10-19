@@ -402,6 +402,46 @@ impl AgentLook {
     }
 }
 
+/// What the agents of a folder are doing, counted (D390): the three states
+/// that want the person's eye, the order [`AgentLook`] ranks them in.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Activity {
+    pub needs_you: usize,
+    pub working: usize,
+    pub done: usize,
+}
+
+impl Activity {
+    pub fn of(looks: impl IntoIterator<Item = AgentLook>) -> Self {
+        looks.into_iter().fold(Self::default(), |mut activity, look| {
+            match look {
+                AgentLook::NeedsYou => activity.needs_you += 1,
+                AgentLook::Working => activity.working += 1,
+                AgentLook::Done => activity.done += 1,
+                AgentLook::Failed | AgentLook::Quiet | AgentLook::Shell => {}
+            }
+            activity
+        })
+    }
+
+    pub fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
+    /// Each state there is, strongest first, with how many.
+    pub fn parts(self) -> impl Iterator<Item = (AgentLook, usize)> {
+        [(AgentLook::NeedsYou, self.needs_you), (AgentLook::Working, self.working), (AgentLook::Done, self.done)]
+            .into_iter()
+            .filter(|(_, count)| *count > 0)
+    }
+}
+
+/// A head's glyph of a state, smaller than a row's: it sits beside a name
+/// of the label size.
+pub const ACTIVITY_GLYPH: f32 = 10.0;
+/// Between two of a head's glyphs.
+pub const ACTIVITY_GAP: f32 = 5.0;
+
 /// A relative time, short: "now", "4m", "2h", "3d".
 pub fn ago(elapsed: Duration) -> String {
     let minutes = elapsed.as_secs() / 60;
@@ -648,6 +688,18 @@ mod tests {
         let floor = |name, beside| name_floor_beside(name, beside).0;
         assert!(floor("agent-run-task", Some("5m")) > name_floor("agent-run-task").0, "the age on top of the floor");
         assert_eq!(floor("agent-run-task", None), name_floor("agent-run-task").0);
+    }
+
+    /// D390: a folder counts the agents that want the person's eye — those
+    /// waiting first — and nothing else.
+    #[test]
+    fn a_folder_counts_what_its_agents_are_doing() {
+        use AgentLook::*;
+        let activity = Activity::of([Working, Shell, Done, Working, Quiet, NeedsYou, Failed]);
+        assert_eq!(activity, Activity { needs_you: 1, working: 2, done: 1 });
+        assert_eq!(activity.parts().collect::<Vec<_>>(), [(NeedsYou, 1), (Working, 2), (Done, 1)]);
+        assert!(Activity::of([Shell, Quiet]).is_empty());
+        assert_eq!(Activity::of([Done]).parts().collect::<Vec<_>>(), [(Done, 1)]);
     }
 
     #[test]

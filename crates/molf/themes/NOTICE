@@ -5,3 +5,21 @@ Copyright 2024 - 2026 Longbridge, Apache License 2.0.
 Changed here: "Tokyo Night" in tokyonight.json carries the full token set of
 the Tokyo Night palette (folke/tokyonight.nvim), so every widget is drawn in
 it rather than in the library's fallbacks.
+
+Added by flof (D439), each from its theme's official palette, mapped onto
+the token set of tokyonight.json role by role (gen: see docs/log.md):
+
+- dracula.json — Dracula, https://draculatheme.com — MIT, Copyright (c) 2016 Dracula Theme
+- nord.json — Nord, https://www.nordtheme.com — MIT, Copyright (c) 2016 Sven Greb
+- onedark.json — One Dark, One Light (Atom One) — MIT, Copyright (c) 2014 GitHub Inc.;
+  One Dark's terminal colours from One Dark Pro — MIT, Copyright (c) 2016 Binaryify
+- rosepine.json — Rosé Pine, Moon, Dawn, https://rosepinetheme.com — MIT, Copyright (c) 2023 Rosé Pine
+- kanagawa.json — Kanagawa Wave, Dragon (rebelot/kanagawa.nvim) — MIT, Copyright (c) 2021 Tommaso Laurenzi
+- github.json — GitHub Dark, Light (Primer primitives) — MIT, Copyright (c) 2018 GitHub Inc.
+- nightowl.json — Night Owl (sdras/night-owl-vscode-theme) — MIT, Copyright (c) 2018 Sarah Drasner
+- palenight.json — Material Palenight (material-theme) — Apache License 2.0, Copyright (c) 2017 Mattia Astorino
+- synthwave84.json — SynthWave '84 (robb0wen/synthwave-vscode) — MIT, Copyright (c) 2019 Robb Owen
+- monokaipro.json — Monokai Pro — the colours as published by Monokai (Wimer Hazenberg)
+- nightfox.json — Nightfox (EdenEast/nightfox.nvim) — MIT, Copyright (c) 2021 EdenEast
+- tokyoday.json — Tokyo Day (folke/tokyonight.nvim) — Apache License 2.0, Copyright (c) Folke Lemaitre
+

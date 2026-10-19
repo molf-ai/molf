@@ -14,27 +14,40 @@ use molf_settings::gui::{Appearance, Mode};
 use crate::gui::scale;
 
 /// Every theme file from GPUI Kit — verbatim but for Tokyo Night, which
-/// carries its palette's whole token set (see `themes/NOTICE`).
-const EMBEDDED: &[(&str, &str)] = &[
+/// carries its palette's whole token set — and the popular themes flof adds
+/// from their official palettes (D439; see `themes/NOTICE`).
+pub(crate) const EMBEDDED: &[(&str, &str)] = &[
     ("adventure", include_str!("../../themes/adventure.json")),
     ("alduin", include_str!("../../themes/alduin.json")),
     ("asciinema", include_str!("../../themes/asciinema.json")),
     ("aurora", include_str!("../../themes/aurora.json")),
     ("ayu", include_str!("../../themes/ayu.json")),
     ("catppuccin", include_str!("../../themes/catppuccin.json")),
+    ("dracula", include_str!("../../themes/dracula.json")),
     ("everforest", include_str!("../../themes/everforest.json")),
     ("fahrenheit", include_str!("../../themes/fahrenheit.json")),
     ("flexoki", include_str!("../../themes/flexoki.json")),
+    ("github", include_str!("../../themes/github.json")),
     ("gruvbox", include_str!("../../themes/gruvbox.json")),
     ("harper", include_str!("../../themes/harper.json")),
     ("hybrid", include_str!("../../themes/hybrid.json")),
     ("jellybeans", include_str!("../../themes/jellybeans.json")),
+    ("kanagawa", include_str!("../../themes/kanagawa.json")),
     ("kibble", include_str!("../../themes/kibble.json")),
     ("macos-classic", include_str!("../../themes/macos-classic.json")),
     ("mellifluous", include_str!("../../themes/mellifluous.json")),
     ("molokai", include_str!("../../themes/molokai.json")),
+    ("monokaipro", include_str!("../../themes/monokaipro.json")),
+    ("nightfox", include_str!("../../themes/nightfox.json")),
+    ("nightowl", include_str!("../../themes/nightowl.json")),
+    ("nord", include_str!("../../themes/nord.json")),
+    ("onedark", include_str!("../../themes/onedark.json")),
+    ("palenight", include_str!("../../themes/palenight.json")),
+    ("rosepine", include_str!("../../themes/rosepine.json")),
     ("solarized", include_str!("../../themes/solarized.json")),
     ("spaceduck", include_str!("../../themes/spaceduck.json")),
+    ("synthwave84", include_str!("../../themes/synthwave84.json")),
+    ("tokyoday", include_str!("../../themes/tokyoday.json")),
     ("tokyonight", include_str!("../../themes/tokyonight.json")),
     ("twilight", include_str!("../../themes/twilight.json")),
 ];
@@ -99,4 +112,29 @@ pub fn apply(settings: &Appearance, appearance: WindowAppearance, cx: &mut App) 
         theme.radius = px(crate::gui::look::HOVER_RADIUS * zoom);
         theme.radius_lg = px(crate::gui::look::PANEL_RADIUS * zoom);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    /// D439: every theme file parses, no name is shipped twice, and every
+    /// terminal palette belongs to a theme the window ships.
+    #[test]
+    fn every_theme_file_parses_and_every_terminal_palette_has_its_theme() {
+        let mut names = HashSet::new();
+        for (file, json) in super::EMBEDDED {
+            let doc: serde_json::Value = serde_json::from_str(json).unwrap_or_else(|e| panic!("{file}: {e}"));
+            for theme in doc["themes"].as_array().unwrap_or_else(|| panic!("{file}: no themes")) {
+                let name = theme["name"].as_str().unwrap_or_else(|| panic!("{file}: a theme without a name"));
+                assert!(names.insert(name.to_string()), "{file}: {name} twice");
+            }
+        }
+        for name in ["Dracula", "Nord", "One Dark", "Rosé Pine", "Kanagawa Wave", "GitHub Dark", "Tokyo Day"] {
+            assert!(names.contains(name), "{name} is shipped");
+        }
+        for name in crate::gui::look::shipped_palettes() {
+            assert!(names.contains(name), "the terminal palette of {name} has its theme");
+        }
+    }
 }

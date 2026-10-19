@@ -286,3 +286,33 @@ fn a_refused_volume_write_restores_the_slider(cx: &mut TestAppContext) {
     assert_eq!(volume, 0.6);
     assert_eq!(shown, Some(volume));
 }
+
+/// D439: the added themes are in the registry the window picks from —
+/// none of their files failed to load.
+#[gpui_kit::test]
+fn the_added_themes_load(cx: &mut TestAppContext) {
+    let _window = start(cx, 1);
+    let names: Vec<String> =
+        cx.update(|cx| crate::gui::themes::available(cx).into_iter().map(|(name, _)| name.to_string()).collect());
+    for name in [
+        "Dracula",
+        "Nord",
+        "One Dark",
+        "One Light",
+        "Rosé Pine",
+        "Rosé Pine Moon",
+        "Rosé Pine Dawn",
+        "Kanagawa Wave",
+        "Kanagawa Dragon",
+        "GitHub Dark",
+        "GitHub Light",
+        "Night Owl",
+        "Material Palenight",
+        "SynthWave '84",
+        "Monokai Pro",
+        "Nightfox",
+        "Tokyo Day",
+    ] {
+        assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
+    }
+}

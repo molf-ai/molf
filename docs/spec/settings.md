@@ -239,7 +239,13 @@ GPUI Kit. Строка — имя команды и её клавиша; неч�
 непрозрачны. Меняется на странице Appearance (шаг 1 %) и правкой файла,
 применяется сразу ко всем окнам, окну настроек тоже: там список разделов
 на материале, страница — остров. Тема по умолчанию — Tokyo Night в тёмном
-режиме; шрифт интерфейса на macOS — системный (SF Pro), 13/12/11.
+режиме; шрифт интерфейса на macOS — системный (SF Pro), 13/12/11. Кроме тем
+GPUI Kit окно везёт популярные (D439): Dracula, Nord, One Dark и One Light,
+Rosé Pine (с Moon и Dawn), Kanagawa Wave и Dragon, GitHub Dark и Light,
+Night Owl, Material Palenight, SynthWave '84, Monokai Pro, Nightfox, Tokyo
+Day — каждая из официальной палитры, по ролям токенов Tokyo Night; у них и у
+Catppuccin, Gruvbox, Solarized, Ayu, Everforest и Tokyo Storm/Moon —
+собственные 16 цветов терминала из их портов (`THEME_PALETTES`).
 
 ## Окно настроек
 

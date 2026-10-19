@@ -1997,3 +1997,15 @@ opolelink — зелёный.
 в меню, Enter пишет имя в `projects` (D437). `cargo test -p molf` на
 opolelink — 351 прошли.
 
+## 2026-10-19 — Популярные темы (D439)
+
+Добавлены 17 тем в 12 файлах: Dracula, Nord, One Dark/Light, Rosé Pine
+(+ Moon, Dawn), Kanagawa Wave/Dragon, GitHub Dark/Light, Night Owl, Material
+Palenight, SynthWave '84, Monokai Pro, Nightfox, Tokyo Day. Генератор берёт
+«Tokyo Night» из `tokyonight.json` и меняет каждый её цвет на цвет той же
+роли из официальной палитры темы (27 цветов Tokyo Night — 17 ролей и
+оттенки наведения/нажатия); у новых и у Catppuccin, Gruvbox, Solarized, Ayu,
+Everforest, Tokyo Storm/Moon — свои 16 цветов терминала. Выбор с
+предпросмотром стрелками — отдельной работой (D438). `cargo test -p molf`
+на opolelink.
+

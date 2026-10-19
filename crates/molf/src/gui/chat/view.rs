@@ -65,6 +65,9 @@ const SHOWN: usize = 400;
 const OUTPUT_LINES: usize = 30;
 /// The widest the conversation's column gets, in pixels at 100%.
 const COLUMN: f32 = 760.;
+/// The space between two messages, in pixels at 100%: calmer than the
+/// list's own.
+const GAP: f32 = 14.;
 
 /// What the chat asks of the tab it is in.
 pub enum ChatEvent {
@@ -180,22 +183,17 @@ enum Owner {
     Ask,
 }
 
-impl Owner {
-    /// Where the order of this message's pieces of plain text starts. The
-    /// window's selection orders every piece of text by a number; Markdown
-    /// answers number themselves 1, 2, 3… as they are painted, from a
-    /// counter the library keeps to itself. A message of several pieces —
-    /// a tool's input lines and its output — numbers them from a band of its
-    /// own, far above that counter and apart from every other message's, so
-    /// a selection between two of them takes in nothing of another message.
-    fn band(self) -> u64 {
-        const LINES: u32 = 20;
-        match self {
-            Owner::Item(number) => (1 << 32) + (number << LINES),
-            Owner::Pending(id) => (1 << 61) + (id << LINES),
-            Owner::Ask => 1 << 62,
-        }
-    }
+/// Where a tool's input stands in the window's selection; its output is
+/// next (D443). The selection orders every piece of text by a number and
+/// takes in, between the two ends of a drag, the pieces numbered between
+/// theirs. Markdown answers number themselves 1, 2, 3… as they are painted;
+/// every other message is one piece, at 0. A press beside a tool's text —
+/// on its header — is anchored in the nearest text above it, a piece of an
+/// earlier message: the window resolves the press against the frame before
+/// the other messages are parked. That piece's number is below these, so a
+/// drag from there into the output takes in the input on its way.
+fn tool_order(number: u64) -> u64 {
+    (1 << 32) + 2 * number
 }
 
 impl Row {
@@ -226,9 +224,13 @@ pub struct ChatView {
     /// Rows opened by the person, by tool id or thinking's number.
     opened: HashSet<SharedString>,
     rows: Rc<Vec<Row>>,
-    /// The message a press of the left button began in, until it is let go
-    /// (D443): meanwhile the text of every other row is parked in `parked`.
-    pressed: Option<Owner>,
+    /// While the left button is down, the message it went down in — `None`
+    /// when it went down anywhere else in the window (D443): meanwhile the
+    /// text of every other row is parked in `parked`.
+    pressed: Option<Option<Owner>>,
+    /// Where the last press left a selection, until the next press or until
+    /// the selection is gone: the other rows stay parked meanwhile (D443).
+    held: Option<Option<Owner>>,
     /// A selection scope never made the window's: text in it cannot be
     /// reached by a drag.
     parked: TextSelectionScopeId,
@@ -277,6 +279,7 @@ impl ChatView {
             opened: HashSet::new(),
             rows,
             pressed: None,
+            held: None,
             parked: TextSelectionScopeId::new(),
             scroller,
             composer,
@@ -583,18 +586,39 @@ impl ChatView {
         cx.stop_propagation();
     }
 
-    /// A press of the left button in a row: until it is let go, the drag it
-    /// may start stays inside that message (D443).
-    fn press(&mut self, owner: Owner, cx: &mut Context<Self>) {
-        if self.pressed != Some(owner) {
-            self.pressed = Some(owner);
+    /// A press of the left button, in a message's row or (`None`) anywhere
+    /// else in the window: until it is let go, the drag it may start reaches
+    /// that message's text and nothing else — none at all from outside every
+    /// row (D443). The press lets go whatever was selected before.
+    fn press(&mut self, row: Option<Owner>, cx: &mut Context<Self>) {
+        if self.pressed != Some(row) || self.held.is_some() {
+            self.pressed = Some(row);
+            self.held = None;
             cx.notify();
         }
     }
 
-    /// The button let go, wherever: every row's text can be reached again.
-    fn release(&mut self, cx: &mut Context<Self>) {
-        if self.pressed.take().is_some() {
+    /// The button let go, wherever. A selection it left keeps the other
+    /// rows parked until the next press (D443): the window anchors a press
+    /// beside the text — a header, a padding, a gap — in the text above,
+    /// another message's, before the parking shows, and the selection is
+    /// what lies between the press and the pointer; with the other rows
+    /// back, their text the pointer went past outside the message would
+    /// light up. Without a selection every row's text can be reached again.
+    fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.pressed.take() {
+            self.held = TextSelection::has_selection(window, cx).then_some(row);
+            cx.notify();
+        }
+    }
+
+    /// The pointer moves over the chat: a selection held that is gone —
+    /// its message scrolled away, a press elsewhere let it go — parks
+    /// nothing any more, before a press here would find no text to anchor
+    /// in (D443).
+    fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.held.is_some() && !TextSelection::has_selection(window, cx) {
+            self.held = None;
             cx.notify();
         }
     }
@@ -791,10 +815,16 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
                 .gap(rems_from_px(4.))
                 .child(header)
                 .when(*open, |el| {
+                    let number = *number;
                     el.child(
-                        div().pl(rems_from_px(20.)).text_sm().text_color(theme.muted_foreground).child(
-                            TextView::markdown(("chat-thought", *number as usize), text.clone()).selectable(true),
-                        ),
+                        div()
+                            .debug_selector(move || format!("chat-thought-{number}"))
+                            .pl(rems_from_px(20.))
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(
+                                TextView::markdown(("chat-thought", number as usize), text.clone()).selectable(true),
+                            ),
                     )
                 })
                 .into_any_element()
@@ -1039,7 +1069,7 @@ fn tool_row(tool: ToolRow, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyEle
         )
         .child(div().flex_none().text_xs().child(state))
         .on_click(toggle(view, id.clone()));
-    let band = Owner::Item(number).band();
+    let order = tool_order(number);
     let body = open.then(|| {
         let output = result.as_ref().map(|(text, error)| {
             let shown: String = text.lines().take(OUTPUT_LINES).collect::<Vec<_>>().join("\n");
@@ -1053,11 +1083,8 @@ fn tool_row(tool: ToolRow, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyEle
                 .font_family(mono.clone())
                 .text_xs()
                 .text_color(if *error { theme.danger } else { theme.muted_foreground })
-                // After the input's lines, as it is drawn.
-                .child(
-                    selectable(("chat-tool-output", number as usize), shown, theme)
-                        .document_order(band + detail.len() as u64),
-                )
+                // After the input, as it is drawn.
+                .child(selectable(("chat-tool-output", number as usize), shown, theme).document_order(order + 1))
                 .when(cut, |el| el.child("…"))
         });
         div()
@@ -1065,7 +1092,9 @@ fn tool_row(tool: ToolRow, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyEle
             .flex()
             .flex_col()
             .gap(rems_from_px(4.))
-            .when(!detail.is_empty(), |el| el.child(lines(&format!("chat-tool-line-{number}"), band, detail, theme)))
+            .when(!detail.is_empty(), |el| {
+                el.child(lines(("chat-tool-input", number as usize).into(), order, detail, theme))
+            })
             .children(output)
     });
     div().flex().flex_col().gap(rems_from_px(4.)).child(header).children(body).into_any_element()
@@ -1403,15 +1432,20 @@ fn ask_card(ask: &ChatAsk, view: &WeakEntity<ChatView>, theme: &Theme, _: &mut A
                     .child(ask.summary.clone()),
             )
         })
-        .when(!ask.detail.is_empty(), |card| card.child(lines("chat-ask-line", Owner::Ask.band(), &ask.detail, theme)))
+        .when(!ask.detail.is_empty(), |card| card.child(lines("chat-ask-input".into(), 0, &ask.detail, theme)))
         .child(answers)
         .into_any_element()
 }
 
-/// A tool's input line by line: removed and added lines tinted. Each line
-/// is a piece of text of its own, `id` and its index naming it, ordered
-/// from its message's `band` as drawn (D443).
-fn lines(id: &str, band: u64, lines: &[ChatLine], theme: &Theme) -> impl IntoElement + use<> {
+/// A tool's input line by line: removed and added lines tinted. For the
+/// window's selection it is one piece of text, `order` its place (D443): a
+/// piece a line made every line a participant the selection walks again as
+/// each of them is painted, and an Edit has up to a hundred and twenty — a
+/// frame of a long chat cost near three times what it did before. The
+/// piece has one colour, a diff has three: its glyphs are transparent, and
+/// the lines the eye reads are drawn over it, in the same font and line
+/// height, so its highlight shows under them.
+fn lines(id: ElementId, order: u64, lines: &[ChatLine], theme: &Theme) -> impl IntoElement + use<> {
     let colour = |mark: LineMark| -> (Hsla, Hsla) {
         match mark {
             LineMark::Added => (theme.success, theme.success.opacity(0.10)),
@@ -1419,29 +1453,36 @@ fn lines(id: &str, band: u64, lines: &[ChatLine], theme: &Theme) -> impl IntoEle
             LineMark::Context => (theme.muted_foreground, gpui_kit::transparent_black()),
         }
     };
+    let shown = |line: &ChatLine| {
+        // A mark, not words: the same glyphs a diff has in any language.
+        let sign = match line.mark {
+            LineMark::Added => "+ ",
+            LineMark::Removed => "- ",
+            LineMark::Context => "  ",
+        };
+        format!("{sign}{}", line.text)
+    };
+    let text = lines.iter().map(shown).collect::<Vec<_>>().join("\n");
+    let unseen = gpui_kit::TextStyleRefinement { color: Some(gpui_kit::transparent_black()), ..Default::default() };
+    let pad = rems_from_px(4.);
     div()
-        .py(rems_from_px(4.))
+        .relative()
+        .py(pad)
         .rounded(rems_from_px(6.))
         .bg(theme.muted)
         .font_family(theme.mono_font_family.clone())
         .text_xs()
         .overflow_hidden()
-        .children(lines.iter().enumerate().map(|(n, line)| {
+        .child(
+            div()
+                .px(rems_from_px(10.))
+                .whitespace_nowrap()
+                .child(selectable(id, text, theme).document_order(order).text_style(unseen)),
+        )
+        .child(div().absolute().top(pad).left_0().right_0().children(lines.iter().map(|line| {
             let (fg, bg) = colour(line.mark);
-            // A mark, not words: the same glyphs a diff has in any language.
-            let sign = match line.mark {
-                LineMark::Added => "+ ",
-                LineMark::Removed => "- ",
-                LineMark::Context => "  ",
-            };
-            let text = selectable(
-                ElementId::NamedInteger(id.to_string().into(), n as u64),
-                format!("{sign}{}", line.text),
-                theme,
-            )
-            .document_order(band + n as u64);
-            div().px(rems_from_px(10.)).text_color(fg).bg(bg).whitespace_nowrap().child(text)
-        }))
+            div().px(rems_from_px(10.)).text_color(fg).bg(bg).whitespace_nowrap().child(shown(line))
+        })))
 }
 
 /// A row that opens and closes on a click: its chevron, then what it holds.
@@ -1476,10 +1517,13 @@ fn toggle(
     key: SharedString,
 ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
     let view = view.clone();
-    move |_, window, cx| {
+    move |event, window, cx| {
         // A press clears every selection before it, so one there now was
         // made by this press: a drag across the text, not a click (D443).
-        if TextSelection::has_selection(window, cx) {
+        // But the window's selection begins at any move of the pointer, and
+        // a click drifts a pixel or two between press and release: only a
+        // press that went further is a drag.
+        if dragged(event) && TextSelection::has_selection(window, cx) {
             return;
         }
         if let Some(view) = view.upgrade() {
@@ -1488,33 +1532,52 @@ fn toggle(
     }
 }
 
-/// A row of the message `owner`, whose text a drag reaches only from inside
-/// it (D443). The window has one selection, ordered by a number each piece
-/// of text reports (`Owner::band`): Markdown answers take theirs from the
-/// order they are painted in, which plain text cannot reach, so a drag from
-/// one message into another would light up messages that are not between
-/// them. One message at a time is never wrong. A press in a row says so to
-/// the view; until the button is let go, every other row's text is `parked`
-/// — in a selection scope the window never makes its own (GPUI Kit's root
-/// makes the plain one, or an open dialog's, the window's on every frame) —
-/// so the drag cannot reach it.
+/// Whether the pointer went further than a click drifts between press and
+/// release: the distance GPUI starts a drag at.
+fn dragged(event: &gpui_kit::ClickEvent) -> bool {
+    match event {
+        gpui_kit::ClickEvent::Mouse(click) => (click.up.position - click.down.position).magnitude() > 2.,
+        _ => false,
+    }
+}
+
+/// The row of the message `owner`, whose text a drag reaches only from
+/// inside it (D443). The window has one selection, ordered by a number each
+/// piece of text reports (`tool_order`): Markdown answers take theirs from
+/// the order they are painted in, which plain text cannot reach, so a drag
+/// from one message into another would take in pieces that are not between
+/// them, and leave out some that are. One message at a time is never wrong.
+/// A press in a row says so to the view; until the button is let go, every
+/// other row's text is `parked` — in a selection scope the window never
+/// makes its own (GPUI Kit's root makes the plain one, or an open dialog's,
+/// the window's on every frame) — so the pointer cannot reach it. The row
+/// is as wide as the list and holds half the gap to each neighbour, so a
+/// press anywhere between two messages is in one of them; a press outside
+/// every row parks them all.
+///
+/// The parking shows from the next frame, and the window anchors the press
+/// in the one before: beside the text — a header, a padding, a gap — the
+/// anchor is the nearest text above, maybe another message's. Plain text
+/// and Markdown alike select what lies between the press and the pointer,
+/// and only this message's text can be reached: during the drag by the
+/// parking, after it because the parking stays while its selection does
+/// (`ChatView::release`).
 fn one_message(
-    column: gpui_kit::Div,
+    row: gpui_kit::Div,
     owner: Owner,
     parked: Option<TextSelectionScopeId>,
     view: &WeakEntity<ChatView>,
 ) -> AnyElement {
     let view = view.clone();
-    column
-        .capture_any_mouse_down(move |event, _, cx| {
-            if event.button == MouseButton::Left
-                && let Some(view) = view.upgrade()
-            {
-                view.update(cx, |view, cx| view.press(owner, cx));
-            }
-        })
-        .text_selection_scope(parked.unwrap_or_default())
-        .into_any_element()
+    row.capture_any_mouse_down(move |event, _, cx| {
+        if event.button == MouseButton::Left
+            && let Some(view) = view.upgrade()
+        {
+            view.update(cx, |view, cx| view.press(Some(owner), cx));
+        }
+    })
+    .text_selection_scope(parked.unwrap_or_default())
+    .into_any_element()
 }
 
 /// A line of the chat's own, centred and quiet.
@@ -1544,9 +1607,10 @@ impl Render for ChatView {
             .map(|agent| agent.state);
         let theme = cx.theme().clone();
         let rows = self.rows.clone();
-        let (pressed, parked) = (self.pressed, self.parked);
+        let (reach, parked) = (self.pressed.or(self.held), self.parked);
         let view = cx.entity().downgrade();
         let list_theme = theme.clone();
+        let count = rows.len();
         let list =
             MessageScroller::new(("chat-list", self.session.0 as usize), self.scroller.clone(), move |ix, _, cx| {
                 let found = rows.get(ix);
@@ -1554,19 +1618,28 @@ impl Render for ChatView {
                     Some(found) => row(found, &view, &list_theme, cx),
                     None => div().into_any_element(),
                 };
-                // A reading column, as wide as text reads well and no wider.
-                let column = div().w_full().max_w(rems_from_px(COLUMN)).min_w_0().child(content);
-                let column = match found.and_then(Row::owner) {
+                // A reading column, as wide as text reads well and no wider,
+                // in a row as wide as the list: the margins beside it and
+                // half the gap to each neighbour are the message's own
+                // (`one_message`).
+                let row = div()
+                    .w_full()
+                    .px(rems_from_px(12.))
+                    .pt(rems_from_px(if ix > 0 { GAP / 2. } else { 0. }))
+                    .pb(rems_from_px(if ix + 1 < count { GAP / 2. } else { GAP }))
+                    .flex()
+                    .justify_center()
+                    .child(div().w_full().max_w(rems_from_px(COLUMN)).min_w_0().child(content));
+                match found.and_then(Row::owner) {
                     Some(owner) => {
-                        let scope = pressed.filter(|pressed| *pressed != owner).map(|_| parked);
-                        one_message(column, owner, scope, &view)
+                        let scope = reach.filter(|reach| *reach != Some(owner)).map(|_| parked);
+                        one_message(row, owner, scope, &view)
                     }
-                    None => column.into_any_element(),
-                };
-                div().w_full().flex().justify_center().child(column)
+                    None => row.into_any_element(),
+                }
             })
-            // Calmer than the list's own gap between rows.
-            .with_row_style(gpui_kit::StyleRefinement::default().pb(rems_from_px(14.)))
+            // The row draws the list's inset and the gap itself.
+            .with_row_style(gpui_kit::StyleRefinement::default().px(gpui_kit::px(0.)).pb(gpui_kit::px(0.)))
             .with_jump_button_label(t!("chat-jump-to-latest"))
             .with_bottom_fade(theme.background);
         let status = match state {
@@ -1610,14 +1683,29 @@ impl Render for ChatView {
             .debug_selector(|| "chat".to_string())
             .key_context("Chat")
             .capture_action(cx.listener(Self::on_copy))
-            // On the way down, inside or out: a button inside the chat that
-            // takes the click must not keep the other messages parked.
-            .capture_any_mouse_up(cx.listener(|this, event: &gpui_kit::MouseUpEvent, _, cx| {
+            // A press anywhere but in a message's row — the list's own edge,
+            // the composer, another pane — parks every message until it is
+            // let go: a drag from there selects nothing (D443). A row's own
+            // listener, inside this one, names its message after it.
+            .capture_any_mouse_down(cx.listener(|this, event: &gpui_kit::MouseDownEvent, _, cx| {
                 if event.button == MouseButton::Left {
-                    this.release(cx);
+                    this.press(None, cx);
                 }
             }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release(cx)))
+            .on_mouse_down_out(cx.listener(|this, event: &gpui_kit::MouseDownEvent, _, cx| {
+                if event.button == MouseButton::Left {
+                    this.press(None, cx);
+                }
+            }))
+            // On the way down, inside or out: a button inside the chat that
+            // takes the click must not leave its press in force.
+            .capture_any_mouse_up(cx.listener(|this, event: &gpui_kit::MouseUpEvent, window, cx| {
+                if event.button == MouseButton::Left {
+                    this.release(window, cx);
+                }
+            }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.release(window, cx)))
+            .on_mouse_move(cx.listener(|this, _: &gpui_kit::MouseMoveEvent, window, cx| this.moved(window, cx)))
             // Files dropped anywhere on the chat go to its composer (D361).
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 let paths = paths.paths().to_vec();

@@ -936,6 +936,13 @@ fn drag_along(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'stat
     drag(&mut vcx, point(bounds.left() + px(inset) + px(1.), line), point(bounds.right() - px(1.), line));
 }
 
+/// ⌘C (ctrl-c here), and what the clipboard holds after it.
+fn copied(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+    cx.simulate_keystrokes(window, "secondary-c");
+    cx.run_until_parked();
+    clipboard(cx)
+}
+
 /// The chat's field takes the keyboard back, as a change of the layout
 /// gives it back.
 fn focus_field(cx: &mut TestAppContext, window: AnyWindowHandle) {
@@ -1104,4 +1111,248 @@ fn the_copy_key_without_a_selection_keeps_its_meaning(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "end enter");
     cx.run_until_parked();
     assert_eq!(submitted(&daemon), ["half a thought"], "the draft was there all along");
+}
+
+/// A conversation for D443's drags: two exchanges, a `Bash` with its input
+/// and output, a thought, an answer, a bubble and an answer.
+fn drag_conversation(cx: &mut TestAppContext) {
+    use molf_proto::{ChatItem, ChatLine, ChatLive, LineMark};
+    chat_update(
+        cx,
+        true,
+        0,
+        vec![
+            ChatItem::User { text: "make the build green".into(), images: 0 },
+            ChatItem::Assistant { text: "The build is green again".into() },
+            ChatItem::User { text: "and the tests".into(), images: 0 },
+            ChatItem::Assistant { text: "They pass now".into() },
+            ChatItem::Tool {
+                id: "t1".into(),
+                name: "Bash".into(),
+                summary: "cargo test".into(),
+                detail: vec![ChatLine { mark: LineMark::Context, text: "cargo test --workspace".into() }],
+            },
+            ChatItem::Result { id: "t1".into(), text: "test result: ok".into(), error: false },
+            ChatItem::Thinking { text: "First thought here.\n\nSecond thought there.".into() },
+            ChatItem::Assistant { text: "Docs next".into() },
+            ChatItem::User { text: "and the docs".into(), images: 0 },
+            ChatItem::Assistant { text: "The docs say it now".into() },
+        ],
+        ChatLive::default(),
+    );
+}
+
+/// Press at the first point, move through the rest with the button down,
+/// let go at the last; the pointer comes to the first one before.
+fn drag_through(cx: &mut TestAppContext, window: AnyWindowHandle, points: &[Point<gpui_kit::Pixels>]) {
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let (first, last) = (points[0], points[points.len() - 1]);
+    vcx.simulate_mouse_move(first, None, Modifiers::default());
+    vcx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
+    for at in &points[1..] {
+        vcx.simulate_mouse_move(*at, Some(MouseButton::Left), Modifiers::default());
+    }
+    vcx.simulate_mouse_up(last, MouseButton::Left, Modifiers::default());
+    vcx.run_until_parked();
+}
+
+/// D443, after its review: a drag begun beside a message's text — on a
+/// tool's header, in a bubble's padding, on a thought's header — takes that
+/// message's text and nothing of the messages around it, the answers above
+/// and those it passes over below included. The window anchors such a press
+/// in the text above, another message's, before the others are parked; the
+/// selection is what lies between the press and the pointer, and the others
+/// stay parked while it is shown.
+#[gpui_kit::test]
+fn a_drag_begun_beside_the_text_stays_in_its_message(cx: &mut TestAppContext) {
+    let (_, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    drag_conversation(cx);
+    press(cx, window, "chat-tool-4");
+    press(cx, window, "Thinking");
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let header = vcx.debug_bounds("chat-tool-4").unwrap();
+    let output = vcx.debug_bounds("chat-tool-output-4").unwrap();
+    let bubble = vcx.debug_bounds("chat-user-8").unwrap();
+    let thinking = vcx.debug_bounds("Thinking").unwrap();
+    let thought = vcx.debug_bounds("chat-thought-6").unwrap();
+    let last = vcx.debug_bounds("chat-assistant-9").unwrap();
+    let far = point(last.left() + px(30.), last.top() + px(8.));
+
+    let from = point(header.left() + px(40.), header.center().y);
+    // Over the output's text, then to the end of its line or far below.
+    let over = point(output.left() + px(20.), output.top() + px(14.));
+    let end = point(output.right() - px(2.), output.top() + px(14.));
+    for (points, what) in
+        [(vec![from, over, end], "into the output"), (vec![from, over, far], "and on past the messages below")]
+    {
+        set_clipboard(cx, "before");
+        drag_through(cx, window, &points);
+        assert_eq!(copied(cx, window), "cargo test --workspace\ntest result: ok", "the tool's own text, {what}");
+    }
+
+    set_clipboard(cx, "before");
+    let padding = point(bubble.left() + px(14.), bubble.top() + px(3.));
+    drag_through(cx, window, &[padding, point(bubble.right() - px(13.), bubble.top() + px(16.)), far]);
+    assert_eq!(copied(cx, window), "and the docs", "the bubble alone");
+
+    // Into the thought's second paragraph and on: the whole thought.
+    set_clipboard(cx, "before");
+    let from = point(thinking.left() + px(40.), thinking.center().y);
+    let through = point(thought.left() + px(40.), thought.top() + px(8.));
+    let second = point(thought.left() + px(120.), thought.bottom() - px(10.));
+    drag_through(cx, window, &[from, through, second, far]);
+    let text = copied(cx, window);
+    assert!(text.starts_with("First thought here.\nSecond thought there."), "{text:?}");
+    assert!(!text.contains("tests") && !text.contains("Docs") && !text.contains("cargo"), "{text:?}");
+}
+
+/// D443, after its review: every point between two messages belongs to one
+/// of them. A drag from the gap just above an answer, or from the margin
+/// beside a bubble, takes that message, however far down it goes; one from
+/// the list's own edge, above every message, takes nothing.
+#[gpui_kit::test]
+fn a_drag_from_a_gap_or_a_margin_stays_in_one_message(cx: &mut TestAppContext) {
+    let (_, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    drag_conversation(cx);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let chat = vcx.debug_bounds("chat").unwrap();
+    let bubble = vcx.debug_bounds("chat-user-0").unwrap();
+    let answer = vcx.debug_bounds("chat-assistant-1").unwrap();
+    let last = vcx.debug_bounds("chat-assistant-9").unwrap();
+    let far = point(last.left() + px(30.), last.top() + px(8.));
+
+    set_clipboard(cx, "before");
+    let gap = point(answer.left() + px(2.), answer.top() - px(5.));
+    drag_through(cx, window, &[gap, point(answer.left() + px(20.), answer.top() + px(8.)), far]);
+    assert_eq!(copied(cx, window), "The build is green again", "the answer under the gap");
+
+    set_clipboard(cx, "before");
+    let margin = point(chat.left() + px(6.), bubble.top() + px(16.));
+    drag_through(cx, window, &[margin, point(bubble.left() + px(20.), bubble.top() + px(16.)), far]);
+    assert_eq!(copied(cx, window), "make the build green", "the bubble beside the margin");
+
+    set_clipboard(cx, "before");
+    let edge = point(bubble.left() + px(20.), chat.top() + px(3.));
+    drag_through(cx, window, &[edge, point(bubble.left() + px(20.), bubble.top() + px(16.)), far]);
+    assert_eq!(copied(cx, window), "before", "nothing from above every message");
+}
+
+/// D443, after its review: a click on a folded output that drifts a pixel
+/// between press and release still opens it; a drag across its text is a
+/// selection and leaves it folded.
+#[gpui_kit::test]
+fn a_click_that_drifts_a_pixel_still_opens_an_output(cx: &mut TestAppContext) {
+    use molf_proto::{ChatItem, ChatLive, NoteKind};
+    let (_, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    chat_update(
+        cx,
+        true,
+        0,
+        vec![
+            ChatItem::User { text: "/model sonnet".into(), images: 0 },
+            note(NoteKind::Output, "Set model to sonnet\nfor this session", ""),
+        ],
+        ChatLive::default(),
+    );
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let folded = vcx.debug_bounds("chat-output-1").unwrap();
+    drag_along(cx, window, "chat-output-1", 10.);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    assert_eq!(vcx.debug_bounds("chat-output-1").unwrap().size.height, folded.size.height, "a drag selects");
+
+    let at = folded.center();
+    vcx.simulate_mouse_move(at, None, Modifiers::default());
+    vcx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    vcx.simulate_mouse_move(at + point(px(1.), px(0.)), Some(MouseButton::Left), Modifiers::default());
+    vcx.simulate_mouse_up(at + point(px(1.), px(0.)), MouseButton::Left, Modifiers::default());
+    vcx.run_until_parked();
+    let open = vcx.debug_bounds("chat-output-1").unwrap();
+    assert!(open.size.height > folded.size.height, "the click opened it: {open:?}");
+}
+
+/// D443, after its review: what a frame of a long conversation costs with
+/// its text selectable — four hundred items, three open Edits of sixty
+/// lines on a tall screen — at rest, while a drag holds a selection in an
+/// answer, and while the last answer grows. The numbers are in D443. GPUI
+/// keeps the bounds a test finds elements by only with debug assertions:
+/// `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo test -p molf --release -- --ignored --nocapture bench_frames_of_a_long_chat`
+#[gpui_kit::test]
+#[ignore]
+fn bench_frames_of_a_long_chat(cx: &mut TestAppContext) {
+    use molf_proto::{ChatItem, ChatLine, ChatLive, LineMark};
+    use std::time::Instant;
+    let (_, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    VisualTestContext::from_window(window, cx).simulate_resize(gpui_kit::size(px(1600.), px(4000.)));
+    cx.run_until_parked();
+    let edit: Vec<ChatLine> = (0..60)
+        .map(|n| ChatLine {
+            mark: if n % 2 == 0 { LineMark::Removed } else { LineMark::Added },
+            text: format!("    let value_{n} = compute(&input, {n}).unwrap_or_default();"),
+        })
+        .collect();
+    let answer = |n: usize| {
+        format!(
+            "Answer {n}: the **build** fails in `main.rs`.\n\n- one reason\n- another\n\n```rust\nfn main() {{}}\n```"
+        )
+    };
+    let mut items = Vec::new();
+    for n in 0..100 {
+        items.push(ChatItem::User { text: format!("question {n}: why does the build fail?"), images: 0 });
+        items.push(ChatItem::Assistant { text: answer(n) });
+        items.push(ChatItem::Tool {
+            id: format!("t{n}"),
+            name: "Edit".into(),
+            summary: "src/main.rs".into(),
+            detail: edit.clone(),
+        });
+        items.push(ChatItem::Result { id: format!("t{n}"), text: "The file has been updated.".into(), error: false });
+    }
+    chat_update(cx, true, 0, items, ChatLive::default());
+    for number in [390, 394, 398] {
+        press(cx, window, leak(format!("chat-tool-{number}")));
+    }
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let frame = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            window.refresh();
+            let _ = window.draw(cx);
+        })
+    };
+    let runs = 30;
+    for _ in 0..3 {
+        frame(&mut vcx);
+    }
+    let started = Instant::now();
+    for _ in 0..runs {
+        frame(&mut vcx);
+    }
+    eprintln!("a frame at rest: {:?}", started.elapsed() / runs);
+
+    let text = vcx.debug_bounds("chat-assistant-397").unwrap();
+    let from = point(text.left() + px(2.), text.top() + px(8.));
+    vcx.simulate_mouse_move(from, None, Modifiers::default());
+    vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    let started = Instant::now();
+    for n in 0..runs {
+        let at = point(text.left() + px(20. + n as f32 * 10.), text.top() + px(30.));
+        vcx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::default());
+        frame(&mut vcx);
+    }
+    eprintln!("a step of a drag in an answer, and its frame: {:?}", started.elapsed() / runs);
+    let started = Instant::now();
+    for _ in 0..runs {
+        frame(&mut vcx);
+    }
+    eprintln!("a frame while it holds the selection: {:?}", started.elapsed() / runs);
+    vcx.simulate_mouse_up(point(text.right() - px(2.), text.top() + px(30.)), MouseButton::Left, Modifiers::default());
+
+    let started = Instant::now();
+    for n in 0..runs {
+        let growing =
+            ChatItem::Assistant { text: format!("{}\n\n{}", answer(400), "and more. ".repeat(n as usize + 1)) };
+        chat_update(cx, false, 400, vec![growing], ChatLive::default());
+        frame(&mut VisualTestContext::from_window(window, cx));
+    }
+    eprintln!("the last answer grows, and its frame: {:?}", started.elapsed() / runs);
 }

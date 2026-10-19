@@ -15,7 +15,7 @@ use molf_settings::{
 
 use super::{
     SettingsView, daemon_set, mono,
-    widgets::{self, Colors, card, choice, note, row, section, segmented, select, stepper, switch},
+    widgets::{self, Colors, card, choice, note, opener, row, section, segmented, select, stepper, switch},
     with_shell,
 };
 use crate::{
@@ -42,34 +42,19 @@ impl SettingsView {
     pub(super) fn appearance_page(&mut self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
         let appearance = shell.read(cx).settings().appearance.clone();
-        let themes = crate::gui::themes::available(cx);
-        let theme_select = |id: &'static str, dark: bool, current: String, cx: &App| {
-            let names: Vec<SharedString> = themes
-                .iter()
-                .filter(|(_, mode)| (*mode == ThemeMode::Dark) == dark)
-                .map(|(name, _)| name.clone())
-                .collect();
-            let shown = h_flex().gap_2().items_center().child(swatches(&current, colors, cx)).child(current.clone());
-            let choices = select(colors, id, 260., shown, move |mut menu, _, _| {
-                for name in &names {
-                    let key = if dark { "dark" } else { "light" };
-                    let picked = name.to_string();
-                    menu = menu.item(choice(name.clone(), *name == current.as_str(), move |_, cx| {
-                        let picked = picked.clone();
-                        with_shell(cx, move |shell, cx| {
-                            shell.edit_settings(vec![Edit::set(&["appearance", key], picked)], cx)
-                        })
-                    }));
-                }
-                menu
-            });
-            h_flex().gap_2().child(choices).child(
-                gpui_kit::component::button::Button::new(("browse-themes", usize::from(dark)))
-                    .debug_selector(move || format!("browse-{id}"))
-                    .label(t!("settings-browse-themes"))
-                    .small()
-                    .on_click(|_, window, cx| crate::gui::theme_picker::open(window, cx)),
-            )
+        // The slot's theme with its colours; a click opens the picker on
+        // that slot, whose arrows show each theme as they move (D442) — a
+        // plain menu showed nothing until a click had written it.
+        let theme_select = |id: &'static str, mode: ThemeMode, current: String, cx: &App| {
+            let shown = h_flex()
+                .min_w_0()
+                .gap_2()
+                .items_center()
+                .child(swatches(&current, colors, cx))
+                .child(div().min_w_0().overflow_hidden().text_ellipsis().child(current.clone()));
+            opener(colors, id, 260., shown, move |_, window, cx| crate::gui::theme_picker::open_slot(mode, window, cx))
+                .debug_selector(move || id.to_string())
+                .accessibility_label(current)
         };
         let mode = segmented(
             colors,
@@ -128,13 +113,13 @@ impl SettingsView {
                         colors,
                         t!("settings-dark-theme"),
                         Some(t!("settings-dark-theme-about").into()),
-                        theme_select("theme-dark", true, appearance.dark.clone(), cx),
+                        theme_select("theme-dark", ThemeMode::Dark, appearance.dark.clone(), cx),
                     ),
                     row(
                         colors,
                         t!("settings-light-theme"),
                         Some(t!("settings-light-theme-about").into()),
-                        theme_select("theme-light", false, appearance.light.clone(), cx),
+                        theme_select("theme-light", ThemeMode::Light, appearance.light.clone(), cx),
                     ),
                     row(colors, t!("settings-zoom"), Some(t!("settings-zoom-about").into()), zoom),
                 ],

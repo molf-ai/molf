@@ -168,7 +168,8 @@ impl SettingsView {
     ) -> AnyElement {
         self.follow_file(voice, window, cx);
         let state = &self.dictation.whisper;
-        let python = div().w(rems_from_px(300.)).child(Input::new(&state.python).font_family(font.clone()).small());
+        let python =
+            div().w(rems_from_px(300.)).max_w_full().child(Input::new(&state.python).font_family(font.clone()).small());
         let spoken = div().w(rems_from_px(120.)).child(Input::new(&state.spoken).font_family(font.clone()).small());
         let prompt = Input::new(&state.prompt).small();
         let device = segmented(

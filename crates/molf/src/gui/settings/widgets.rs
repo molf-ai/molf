@@ -105,22 +105,36 @@ pub fn note(colors: Colors, text: impl Into<SharedString>) -> gpui_kit::Div {
     div().px_1().text_xs().line_height(rems_from_px(17.)).text_color(colors.description).child(text.into())
 }
 
+/// What a row's text keeps beside its control, in pixels at 100 % (D442):
+/// where the control leaves less, it goes under the text. A select of 260
+/// stays beside the text down to a page of about 510, a switch always.
+const TEXT_BESIDE: f32 = 200.;
+
 /// A setting: what it is called and what it does on the left, how it is
-/// changed on the right.
+/// changed on the right — or, in a narrow window, under the text, from its
+/// left edge (D442). Each row decides by its own control, so a switch stays
+/// beside its text where a list already went under; and the control is never
+/// wider than the row, so nothing leaves the page.
 pub fn row(
     colors: Colors,
     label: impl IntoElement,
     description: Option<SharedString>,
     control: impl IntoElement,
 ) -> AnyElement {
+    let text = label_block(colors, label, description).flex_basis(rems_from_px(TEXT_BESIDE));
+    let control = div().flex_none().max_w_full().child(control);
+    #[cfg(test)]
+    let (text, control) = numbered(text, control);
     h_flex()
+        .flex_wrap()
         .min_h(rems_from_px(56.))
         .px_4()
         .py(rems_from_px(10.))
-        .gap_4()
+        .gap_x_4()
+        .gap_y(rems_from_px(10.))
         .items_center()
-        .child(label_block(colors, label, description))
-        .child(div().flex_none().child(control))
+        .child(text)
+        .child(control)
         .into_any_element()
 }
 
@@ -132,14 +146,50 @@ pub fn stacked_row(
     description: Option<SharedString>,
     body: impl IntoElement,
 ) -> AnyElement {
+    let text = label_block(colors, label, description);
+    let body = div().max_w_full().child(body);
+    #[cfg(test)]
+    let (text, body) = numbered(text, body);
     v_flex()
         .min_h(rems_from_px(56.))
         .px_4()
         .py(rems_from_px(10.))
         .gap(rems_from_px(10.))
-        .child(label_block(colors, label, description))
+        .child(text)
         .child(body)
         .into_any_element()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The rows of the page being built, numbered for the tests (D442):
+    /// a selector names one element, and every row has the same parts.
+    static ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A new page is being built: its rows count from zero.
+#[cfg(test)]
+pub fn start_rows() {
+    ROWS.with(|rows| rows.set(0));
+}
+
+/// How many rows the last page built.
+#[cfg(test)]
+pub fn rows_built() -> usize {
+    ROWS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+fn numbered(text: gpui_kit::Div, control: gpui_kit::Div) -> (gpui_kit::Div, gpui_kit::Div) {
+    let index = ROWS.with(|rows| {
+        let index = rows.get();
+        rows.set(index + 1);
+        index
+    });
+    (
+        text.debug_selector(move || format!("settings-row-{index}-text")),
+        control.debug_selector(move || format!("settings-row-{index}-control")),
+    )
 }
 
 fn label_block(colors: Colors, label: impl IntoElement, description: Option<SharedString>) -> gpui_kit::Div {
@@ -245,19 +295,40 @@ pub fn select_tall(
     current: impl IntoElement,
     menu: impl Fn(PopupMenu, &mut Window, &mut gpui_kit::Context<PopupMenu>) -> PopupMenu + 'static,
 ) -> impl IntoElement {
+    select_button(colors, id, width, height, current)
+        .dropdown_menu(move |popup, window, cx| menu(popup.max_h(scaled_px(420., window)).scrollable(true), window, cx))
+}
+
+/// A [`select`] whose list is a window of its own rather than a menu: the
+/// theme picker with its preview (D442).
+pub fn opener(
+    colors: Colors,
+    id: impl Into<ElementId>,
+    width: f32,
+    current: impl IntoElement,
+    open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    select_button(colors, id, width, 32., current).on_click(open)
+}
+
+/// The button of a [`select`]: the current choice, cut short when it is too
+/// long, and a chevron. As wide as asked where there is room, narrower in a
+/// narrow window (D442).
+fn select_button(
+    colors: Colors,
+    id: impl Into<ElementId>,
+    width: f32,
+    height: f32,
+    current: impl IntoElement,
+) -> Button {
     let content = h_flex()
-        .w(rems_from_px(width - 22.))
+        .flex_1()
+        .min_w_0()
         .gap_2()
         .items_center()
         .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(current))
         .child(Icon::new(Glyph::ChevronDown).size_3p5().text_color(colors.text));
-    Button::new(id)
-        .outline()
-        .small()
-        .w(rems_from_px(width))
-        .h(rems_from_px(height))
-        .child(content)
-        .dropdown_menu(move |popup, window, cx| menu(popup.max_h(scaled_px(420., window)).scrollable(true), window, cx))
+    Button::new(id).outline().small().w(rems_from_px(width)).max_w_full().h(rems_from_px(height)).child(content)
 }
 
 /// A menu entry with a mark when it is the current one.

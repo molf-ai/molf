@@ -168,23 +168,28 @@ fn typing_filters_fuzzily_and_an_empty_list_cannot_confirm(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn hover_previews_and_click_confirms_from_the_settings_button(cx: &mut TestAppContext) {
+fn hover_previews_and_click_confirms_from_the_settings_row(cx: &mut TestAppContext) {
     let window = start(cx, 1);
     let settings = open_settings(cx, window, "nav-appearance");
-    press(cx, settings, "browse-theme-dark");
+    press(cx, settings, "theme-dark");
     assert!(has(cx, settings, "theme-picker"));
     let mut vcx = VisualTestContext::from_window(settings, cx);
-    vcx.simulate_input("Ayu");
-    let at = center(&mut vcx, "theme-picker-row-Ayu Light");
+    vcx.simulate_input("Kanagawa");
+    vcx.run_until_parked();
+    assert_eq!(theme(cx).theme_name().as_ref(), "Kanagawa Dragon", "the first match is shown");
+    let mut vcx = VisualTestContext::from_window(settings, cx);
+    let at = center(&mut vcx, "theme-picker-row-Kanagawa Wave");
     vcx.simulate_mouse_move(at, None, Modifiers::default());
     vcx.run_until_parked();
-    assert_eq!(theme(cx).theme_name().as_ref(), "Ayu Light");
+    assert_eq!(theme(cx).theme_name().as_ref(), "Kanagawa Wave");
     let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
     assert!(!path.exists());
-    press(cx, settings, "theme-picker-row-Ayu Light");
+    press(cx, settings, "theme-picker-row-Kanagawa Wave");
     assert!(!dialog_open(cx, settings));
-    assert_eq!(theme(cx).theme_name().as_ref(), "Ayu Light");
-    assert!(std::fs::read_to_string(path).unwrap().contains("Ayu Light"));
+    assert_eq!(theme(cx).theme_name().as_ref(), "Kanagawa Wave");
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("\"dark\": \"Kanagawa Wave\""), "{text}");
+    assert!(!text.contains("\"mode\""), "the row's slot alone: {text}");
 }
 
 #[gpui_kit::test]
@@ -241,7 +246,7 @@ fn leaving_the_window_or_closing_it_restores_the_theme(cx: &mut TestAppContext) 
     assert_restored(cx, &original);
 
     press(cx, settings, "nav-appearance");
-    press(cx, settings, "browse-theme-light");
+    press(cx, settings, "theme-light");
     cx.simulate_keystrokes(settings, "down");
     assert_ne!(theme(cx).theme_name(), original.theme_name());
     VisualTestContext::from_window(settings, cx).update(|window, cx| crate::gui::settings::close_for_tests(window, cx));
@@ -262,4 +267,116 @@ fn reopening_keeps_a_single_preview_and_the_original_snapshot(cx: &mut TestAppCo
     cx.run_until_parked();
     assert!(!dialog_open(cx, window));
     assert_restored(cx, &original);
+}
+
+/// The window's material and the settings page's island as the settings
+/// window last drew them.
+fn drawn(cx: &mut TestAppContext) -> (gpui_kit::Hsla, gpui_kit::Hsla) {
+    cx.update(|cx| {
+        let (_, view) = shell::shell(cx).read(cx).settings_window().expect("the settings window");
+        view.read(cx).drawn_for_tests().expect("drawn")
+    })
+}
+
+fn terminal_look(cx: &mut TestAppContext) -> crate::gui::look::TerminalLook {
+    cx.update(|cx| shell::shell(cx).read(cx).view(SessionId::new(0, 1)).unwrap().read(cx).look_for_tests().clone())
+}
+
+/// D442: the arrows of the picker a Settings row opens repaint what is
+/// drawn — the settings window's own material and island, the terminal —
+/// and nothing that runs while it is open puts the settings' theme back:
+/// later frames, a write of another key, the file read again. Before, any
+/// write of `settings.json` applied the whole appearance under the preview.
+#[gpui_kit::test]
+fn the_preview_is_drawn_and_nothing_puts_the_settings_theme_back(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(SETTINGS));
+    let window = cx.windows()[0];
+    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    let settings = open_settings(cx, window, "nav-appearance");
+    VisualTestContext::from_window(settings, cx).update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let original = theme(cx);
+    let (before, look_before) = (drawn(cx), terminal_look(cx));
+    press(cx, settings, "theme-light");
+    cx.simulate_keystrokes(settings, "down");
+    cx.run_until_parked();
+    let previewed = theme(cx);
+    assert_ne!(previewed.theme_name(), original.theme_name());
+    let shown = drawn(cx);
+    assert_ne!(shown, before, "the settings window is drawn in the preview");
+    let expected = cx.update(|cx| {
+        let surfaces = crate::gui::look::Surfaces::new(&shell::shell(cx).read(cx).settings().window);
+        let chrome = crate::gui::look::Chrome::of(Theme::global(cx));
+        (surfaces.frame(&chrome), surfaces.island(&chrome))
+    });
+    assert_eq!(shown, expected);
+    let look = terminal_look(cx);
+    assert_ne!(look.colors, look_before.colors, "the terminal is drawn in the preview");
+
+    let still = |cx: &mut TestAppContext, after: &str| {
+        assert_eq!(theme(cx).theme_name(), previewed.theme_name(), "after {after}");
+        assert_eq!(theme(cx).colors, previewed.colors, "after {after}");
+        assert_eq!(drawn(cx), shown, "after {after}");
+        assert_eq!(terminal_look(cx).colors, look.colors, "after {after}");
+        assert!(has(cx, settings, "theme-picker"), "after {after}");
+    };
+    cx.run_until_parked();
+    still(cx, "later frames");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_volume(0.3, cx)));
+    cx.run_until_parked();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"volume\": 0.3"), "{text}");
+    still(cx, "a write of another key");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.apply_config(true, cx)));
+    cx.run_until_parked();
+    still(cx, "the file read again");
+
+    cx.simulate_keystrokes(settings, "escape");
+    cx.run_until_parked();
+    assert!(!dialog_open(cx, settings));
+    assert_eq!(theme(cx).theme_name(), original.theme_name());
+    assert_eq!(drawn(cx), before);
+    assert_eq!(terminal_look(cx), look_before);
+}
+
+/// D442: a row of Settings opens the picker on its own slot — that mode's
+/// themes only, the slot's theme shown at once though the other mode is on
+/// screen — and Enter writes that slot alone: the mode stays the person's,
+/// and the theme of the mode on screen comes back.
+#[gpui_kit::test]
+fn a_settings_row_picks_its_own_slot_and_leaves_the_mode(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(SETTINGS));
+    let window = cx.windows()[0];
+    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    let settings = open_settings(cx, window, "nav-appearance");
+    VisualTestContext::from_window(settings, cx).update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert_eq!(theme(cx).theme_name().as_ref(), "Flexoki Light");
+    press(cx, settings, "theme-dark");
+    assert!(has(cx, settings, "theme-picker-current"));
+    assert!(has(cx, settings, "theme-picker-row-Ayu Dark"));
+    assert!(!has(cx, settings, "theme-picker-row-Ayu Light"), "a light theme in the dark slot's list");
+    assert_eq!(theme(cx).theme_name().as_ref(), "Tokyo Night", "the highlighted slot is shown at once");
+    cx.simulate_keystrokes(settings, "down");
+    cx.run_until_parked();
+    let picked = theme(cx);
+    assert!(picked.is_dark());
+    assert_ne!(picked.theme_name().as_ref(), "Tokyo Night");
+    cx.simulate_keystrokes(settings, "enter");
+    cx.run_until_parked();
+    assert!(!dialog_open(cx, settings));
+    assert!(std::fs::read_to_string(&path).unwrap().contains("// Keep this comment"));
+    let appearance = cx.update(|cx| shell::shell(cx).read(cx).settings().appearance.clone());
+    assert_eq!(appearance.dark, picked.theme_name().as_ref());
+    assert_eq!(appearance.light, "Flexoki Light");
+    assert_eq!(appearance.mode, molf_settings::gui::Mode::System);
+    assert_eq!(theme(cx).theme_name().as_ref(), "Flexoki Light", "the desktop's mode shows its own theme");
+
+    // Escape from the dark slot's list gives the light theme back.
+    press(cx, settings, "theme-dark");
+    assert!(theme(cx).is_dark());
+    cx.simulate_keystrokes(settings, "escape");
+    cx.run_until_parked();
+    assert_eq!(theme(cx).theme_name().as_ref(), "Flexoki Light");
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).settings().appearance.clone()), appearance);
 }

@@ -154,6 +154,22 @@ impl Section {
 const WIDTH: f32 = 1100.;
 const HEIGHT: f32 = 760.;
 
+/// The window's least size (D442). Every page fits in 380 at 100 %: the
+/// list of sections steps aside, rows put their controls under the text.
+const MIN_WIDTH: f32 = 380.;
+const MIN_HEIGHT: f32 = 420.;
+
+/// Below this width — pixels at 100 %, so a zoom moves it — the list of
+/// sections gives way to the page and comes back from a button over it
+/// (D442): beside a page in a window this narrow it left no room to read.
+const COMPACT_BELOW: f32 = 600.;
+/// The list of sections beside the page.
+const SIDEBAR: f32 = 232.;
+/// An island narrower than this gives up the page's wide margins.
+const ROOMY: f32 = 600.;
+/// The page's column at its widest, margins included.
+const PAGE_MAX: f32 = 780.;
+
 /// Opens the settings window at `section`, or brings the open one forward
 /// and turns it there. Outside the shell's update: a window that opens
 /// draws at once, and its view reads the shell.
@@ -190,7 +206,7 @@ fn open_now(section: Option<Section>, host: Option<u16>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx))),
         app_id: Some("molf".to_string()),
-        window_min_size: Some(size(px(760.), px(480.))),
+        window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
         titlebar: Some(gpui_kit::TitlebarOptions {
             title: None,
             appears_transparent: cfg!(target_os = "macos"),
@@ -266,6 +282,16 @@ pub struct SettingsView {
     backdrop: Option<crate::gui::look::Surfaces>,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    /// The list of sections is shown in place of the page: a narrow window
+    /// has no room for both (D442).
+    nav_open: bool,
+    /// The width the page's rows have this frame, in pixels at 100 %: what
+    /// a page that lays out columns of its own goes by (D442).
+    page_width: f32,
+    /// The window's material and the page's island as last drawn: what the
+    /// tests see of a theme on screen (D442).
+    #[cfg(test)]
+    drawn: Option<(gpui_kit::Hsla, gpui_kit::Hsla)>,
     app: app::State,
     accounts: accounts::State,
     host: host::State,
@@ -299,6 +325,10 @@ impl SettingsView {
             backdrop: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            nav_open: false,
+            page_width: PAGE_MAX,
+            #[cfg(test)]
+            drawn: None,
             app: app::State::default(),
             accounts: accounts::State::new(window, cx, &mut subscriptions),
             host: host::State::new(window, cx, &mut subscriptions),
@@ -327,6 +357,12 @@ impl SettingsView {
     /// To another page. What a page asks the daemon for is asked when it is
     /// opened, not kept fresh behind the person's back.
     pub fn go(&mut self, section: Section, cx: &mut Context<Self>) {
+        // Picked from the list a narrow window shows instead of the page:
+        // the page comes back, even the one that was open.
+        if self.nav_open {
+            self.nav_open = false;
+            cx.notify();
+        }
         if self.section == section {
             return;
         }
@@ -353,7 +389,9 @@ impl SettingsView {
         self.keyboard.cancel_recording(cx);
     }
 
-    fn sidebar(&self, colors: Colors, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The list of sections: beside the page, or `alone` in its place in a
+    /// narrow window (D442), where it takes the window's width.
+    fn sidebar(&self, colors: Colors, alone: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let item = |section: Section, label: SharedString, icon: Option<Glyph>, cx: &mut Context<Self>| {
             let on = self.section == section;
             let sub = icon.is_none();
@@ -389,9 +427,13 @@ impl SettingsView {
                 .child(label)
         };
         v_flex()
-            .w(rems_from_px(232.))
+            .id("settings-sections")
+            .when(alone, |this| this.w_full())
+            .when(!alone, |this| this.w(rems_from_px(SIDEBAR)))
             .flex_none()
             .h_full()
+            // Many hosts, each open with its pages, outgrow a short window.
+            .overflow_y_scroll()
             .px_2()
             .py_3()
             .gap(rems_from_px(2.))
@@ -562,6 +604,7 @@ impl SettingsView {
             .child(
                 v_flex()
                     .flex_1()
+                    .min_w_0()
                     .gap_1()
                     .child(
                         div()
@@ -602,6 +645,50 @@ impl Focusable for SettingsView {
     }
 }
 
+impl SettingsView {
+    /// How the window is laid out at its width now (D442): whether the list
+    /// of sections steps aside, and the page's side margin. Pixels at 100 %,
+    /// so a zoomed window lays out as a smaller one would.
+    fn measure(&mut self, window: &Window) -> (bool, f32) {
+        let width =
+            f32::from(window.viewport_size().width) * crate::gui::scale::BASE_REM / f32::from(window.rem_size());
+        let compact = width < COMPACT_BELOW;
+        if !compact {
+            self.nav_open = false;
+        }
+        let inset = crate::gui::look::ISLAND_INSET;
+        let island = width - if compact { 2. * inset } else { SIDEBAR + inset };
+        let margin = if island < ROOMY { 20. } else { 40. };
+        // The island's edge is a pixel on each side.
+        self.page_width = (island - 2.).min(PAGE_MAX) - 2. * margin;
+        (compact, margin)
+    }
+
+    /// Over the page in a narrow window: the way back to the list of
+    /// sections, which has no room beside it (D442).
+    fn sections_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        div().flex().child(
+            Button::new("settings-sections-button")
+                .debug_selector(|| "settings-sections-button".into())
+                .label(t!("settings-sections"))
+                .ghost()
+                .small()
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |view, cx| {
+                        view.nav_open = true;
+                        cx.notify();
+                    })
+                }),
+        )
+    }
+
+    #[cfg(test)]
+    pub fn drawn_for_tests(&self) -> Option<(gpui_kit::Hsla, gpui_kit::Hsla)> {
+        self.drawn
+    }
+}
+
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = widgets::colors(cx);
@@ -611,8 +698,42 @@ impl Render for SettingsView {
         // on the window's material, the page an island beside it.
         let chrome = crate::gui::look::Chrome::of(theme);
         let (frame, island) = (surfaces.frame(&chrome), surfaces.island(&chrome));
+        #[cfg(test)]
+        {
+            self.drawn = Some((frame, island));
+        }
         let inset = rems_from_px(crate::gui::look::ISLAND_INSET);
-        let page = self.page(colors, window, cx);
+        let (compact, margin) = self.measure(window);
+        let sections = (!compact || self.nav_open).then(|| self.sidebar(colors, compact, cx).into_any_element());
+        let back = (compact && !self.nav_open).then(|| self.sections_button(cx));
+        #[cfg(test)]
+        widgets::start_rows();
+        let page = (!compact || !self.nav_open).then(|| self.page(colors, window, cx));
+        let page = page.map(|page| {
+            div().flex_1().min_w_0().h_full().pr(inset).pb(inset).when(compact, |this| this.pl(inset)).child(
+                div()
+                    .id("settings-page")
+                    .debug_selector(|| "settings-page".into())
+                    .size_full()
+                    .rounded(rems_from_px(crate::gui::look::ISLAND_RADIUS))
+                    .border_1()
+                    .border_color(chrome.edge)
+                    .bg(island)
+                    .shadow(crate::gui::look::island_shadow())
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        v_flex()
+                            .pt(rems_from_px(if compact { 20. } else { 28. }))
+                            .px(rems_from_px(margin))
+                            .pb(rems_from_px(40.))
+                            .max_w(rems_from_px(PAGE_MAX))
+                            .gap_6()
+                            .child(v_flex().gap_2().children(back).child(self.header(colors, cx)))
+                            .child(page),
+                    ),
+            )
+        });
         v_flex()
             .id("settings")
             .track_focus(&self.focus)
@@ -649,32 +770,7 @@ impl Render for SettingsView {
                             .on_click(|_, window, cx| close(window, cx)),
                     ),
             )
-            .child(
-                h_flex().flex_1().min_h_0().items_start().child(self.sidebar(colors, cx)).child(
-                    div().flex_1().min_w_0().h_full().pr(inset).pb(inset).child(
-                        div()
-                            .id("settings-page")
-                            .size_full()
-                            .rounded(rems_from_px(crate::gui::look::ISLAND_RADIUS))
-                            .border_1()
-                            .border_color(chrome.edge)
-                            .bg(island)
-                            .shadow(crate::gui::look::island_shadow())
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .child(
-                                v_flex()
-                                    .pt(rems_from_px(28.))
-                                    .px(rems_from_px(40.))
-                                    .pb(rems_from_px(40.))
-                                    .max_w(rems_from_px(780.))
-                                    .gap_6()
-                                    .child(self.header(colors, cx))
-                                    .child(page),
-                            ),
-                    ),
-                ),
-            )
+            .child(h_flex().flex_1().min_h_0().items_start().children(sections).children(page))
     }
 }
 
@@ -682,6 +778,13 @@ impl Render for SettingsView {
 #[cfg(test)]
 pub fn close_for_tests(window: &mut Window, cx: &mut App) {
     close(window, cx);
+}
+
+/// How many rows the page drawn last has; the text and the control of each
+/// are `settings-row-{n}-text` and `settings-row-{n}-control` (D442).
+#[cfg(test)]
+pub fn rows_for_tests() -> usize {
+    widgets::rows_built()
 }
 
 /// The keys of a command without arguments, as the Keyboard page shows them.

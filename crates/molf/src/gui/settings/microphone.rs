@@ -171,12 +171,12 @@ impl SettingsView {
         let meter = {
             let filled = state.shown;
             let segments = 32;
-            h_flex().w(rems_from_px(300.)).h(rems_from_px(10.)).gap(rems_from_px(2.)).children((0..segments).map(
-                move |index| {
+            h_flex().w(rems_from_px(300.)).max_w_full().h(rems_from_px(10.)).gap(rems_from_px(2.)).children(
+                (0..segments).map(move |index| {
                     let on = (index as f32 + 0.5) / segments as f32 <= filled;
                     div().flex_1().h_full().rounded(px(1.)).bg(if on { colors.success } else { colors.control })
-                },
-            ))
+                }),
+            )
         };
         let device_card = card(
             colors,

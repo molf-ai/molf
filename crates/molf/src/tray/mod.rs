@@ -1,15 +1,24 @@
-//! `molf --tray`: the icon that says the daemon runs (TR1–TR5).
+//! `molf --tray`: the icon that says the daemon runs (TR1–TR5), and what
+//! goes on in it (TR9–TR11): how many agents work and wait, and a menu of
+//! them that opens each one in the window.
 //!
 //! The daemon starts this process and it leaves the moment the daemon's socket
 //! closes, so there is no "stopped" state to draw: no daemon, no icon. It
-//! connects as a watcher and never starts a daemon (TR3). What the platform
-//! draws is in `linux.rs`, `macos.rs` and `windows.rs`; everything a person
-//! can do from the menu is here.
+//! connects as a watcher and never starts a daemon (TR3). What it knows is
+//! that daemon's list and accounts, `tray` of its daemon.json, and what the
+//! window process hands the daemon for it — the other hosts, the projects
+//! (D411). What the platform draws is in `linux.rs`, `macos.rs` and
+//! `windows.rs`, from `menu`; everything a person can do from the menu is
+//! here.
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+// The text beside the icon is macOS's alone, and Windows draws TR4's three
+// lines from the counts (D410).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod menu;
 #[cfg(windows)]
 mod windows;
 
@@ -19,13 +28,22 @@ use std::{
         Arc,
         mpsc::{Receiver, channel},
     },
+    time::{Duration, SystemTime},
 };
 
 use molf_client::{Client, Event};
 use molf_platform::Dirs;
-use molf_proto::{AgentState, Call, CallResult, ClientHello, Encoding, Role, SessionId, SessionInfo, Update};
+use molf_proto::{
+    Accounts, Call, CallResult, ClientHello, DaemonSettingsState, DaemonState, Encoding, InWindow, RefusedReason, Role,
+    SessionId, SessionInfo, SettingEdit, TrayFeed, Update,
+};
+use molf_settings::daemon::{Tray, TrayKey};
+use parking_lot::Mutex;
 
-/// What the icon and its menu show. Recomputed from the list on every change.
+pub use menu::View;
+
+/// What the Windows icon and its menu show: the old three lines (TR4).
+#[cfg(any(windows, test))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Summary {
     pub sessions: usize,
@@ -35,22 +53,11 @@ pub struct Summary {
     pub attention: bool,
 }
 
+#[cfg(any(windows, test))]
 impl Summary {
-    fn of<'a>(sessions: impl IntoIterator<Item = &'a SessionInfo>) -> Self {
-        let mut summary = Summary::default();
-        for session in sessions {
-            summary.sessions += 1;
-            let Some(agent) = &session.agent else { continue };
-            match (agent.state, agent.seen) {
-                (AgentState::Waiting, _) => {
-                    summary.waiting += 1;
-                    summary.attention = true;
-                }
-                (AgentState::Done, false) => summary.attention = true,
-                _ => {}
-            }
-        }
-        summary
+    pub fn of(view: &View) -> Self {
+        let counts = menu::Counts::of(view);
+        Summary { sessions: view.sessions, waiting: counts.needs_you, attention: counts.attention() }
     }
 }
 
@@ -58,6 +65,17 @@ impl Summary {
 pub struct Actions {
     client: Arc<Client>,
     dirs: Dirs,
+    /// What a click needs of what the tray last heard.
+    known: Mutex<Known>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Known {
+    /// `tray` of daemon.json, and the keys the file sets: "Hide" writes
+    /// into whichever spelling the file has (D413).
+    tray: Option<(Tray, Vec<String>)>,
+    /// The window process, from its feed.
+    window: Option<u32>,
 }
 
 impl Actions {
@@ -88,14 +106,49 @@ impl Actions {
     pub fn stop_daemon(&self) {
         self.client.send(Call::Shutdown);
     }
+
+    /// A row of the menu, or the settings: the window shows it (D412). With
+    /// no window process the daemon keeps the click and says so, and the
+    /// window started here takes it once it has the seat.
+    pub fn show(self: &Arc<Self>, what: InWindow) {
+        let actions = self.clone();
+        self.client.request_with(Call::ShowInWindow { what }, move |result| match result {
+            CallResult::Ok => {}
+            CallResult::Error(error) if error.reason() == Some(RefusedReason::NoGui) => actions.open_window(),
+            other => tracing::warn!("tray: the window was not asked to show it: {other:?}"),
+        });
+    }
+
+    /// "Hide from menu bar" (D413): `tray.visible` off in daemon.json,
+    /// written by the daemon, which then ends this process — the icon goes
+    /// with it. The settings window's switch brings it back.
+    pub fn hide(&self) {
+        let Some((tray, overridden)) = self.known.lock().tray.clone() else {
+            tracing::warn!("tray: daemon.json not heard yet; not hidden");
+            return;
+        };
+        let (path, value) = tray.edit(&overridden, TrayKey::Visible, false);
+        let edits = vec![SettingEdit { path, value: Some(value) }];
+        self.client.request_with(Call::EditDaemonSettings { edits }, |result| {
+            if let CallResult::Error(error) = result {
+                tracing::warn!("tray: not hidden: {error}");
+            }
+        });
+    }
+
+    /// The window process, as its last feed named it.
+    pub fn window(&self) -> Option<u32> {
+        self.known.lock().window
+    }
 }
 
 /// The tray's own list: the answer to `Subscribe`, then every change.
 /// Replies and updates come down one channel so that the answer is never
 /// taken in over a newer update (D93).
 enum Message {
-    Snapshot(Vec<SessionInfo>),
+    Snapshot(DaemonState),
     Update(Update),
+    Settings(DaemonSettingsState),
     Closed,
 }
 
@@ -128,46 +181,174 @@ pub fn run(dirs: Dirs) -> i32 {
             return 0;
         }
     };
-    // Of the daemon's state the tray shows only the list.
+    // The list and the accounts; what the window adds (D411); `tray` of
+    // daemon.json, for the counts and for "Hide" (D413).
+    let snapshot = sender.clone();
     client.request_with(Call::Subscribe, move |result| {
         if let CallResult::State(state) = result {
-            let _ = sender.send(Message::Snapshot(state.sessions));
+            let _ = snapshot.send(Message::Snapshot(state));
+        }
+    });
+    client.request_with(Call::WatchTrayFeed, |result| {
+        if let CallResult::Error(error) = result {
+            tracing::warn!("tray: no feed from the window: {error}");
+        }
+    });
+    client.request_with(Call::SubscribeDaemonSettings, move |result| {
+        if let CallResult::DaemonSettings(state) = result {
+            let _ = sender.send(Message::Settings(state));
         }
     });
 
-    let actions = Arc::new(Actions { client: client.clone(), dirs });
+    let actions = Arc::new(Actions { client: client.clone(), dirs, known: Mutex::new(Known::default()) });
     run_platform(actions, messages)
 }
 
-/// The list as the tray sees it, followed until the socket closes; `icon`
-/// is shown every change of the summary and closed at the end.
-fn follow(messages: Receiver<Message>, icon: Box<dyn Icon>) {
-    let mut order: Vec<SessionId> = Vec::new();
-    let mut sessions: HashMap<SessionId, SessionInfo> = HashMap::new();
-    let mut shown = None;
-    for message in messages {
+/// What the tray knows, kept from the daemon's word.
+#[derive(Debug, Default)]
+struct Watched {
+    order: Vec<SessionId>,
+    sessions: HashMap<SessionId, SessionInfo>,
+    /// Since when each session's agent has been in its state, for those
+    /// whose change the tray saw (as the window's list keeps it, D289).
+    since: HashMap<SessionId, SystemTime>,
+    /// What this daemon's host is called (D218).
+    name: String,
+    accounts: Option<Accounts>,
+    feed: TrayFeed,
+    tray: Option<(Tray, Vec<String>)>,
+}
+
+impl Watched {
+    fn take(&mut self, message: Message, now: SystemTime) {
         match message {
-            Message::Snapshot(list) => {
-                order = list.iter().map(|s| s.id).collect();
-                sessions = list.into_iter().map(|s| (s.id, s)).collect();
+            Message::Snapshot(state) => {
+                self.order = state.sessions.iter().map(|s| s.id).collect();
+                self.sessions = state.sessions.into_iter().map(|s| (s.id, s)).collect();
+                // Found so: nobody saw it begin.
+                self.since.clear();
+                self.name = state.name;
+                self.accounts = state.accounts;
             }
             Message::Update(Update::SessionAdded { session } | Update::SessionChanged { session }) => {
-                if !sessions.contains_key(&session.id) {
-                    order.push(session.id);
+                let before = self.sessions.get(&session.id).map(|s| s.agent.as_ref().map(|a| a.state));
+                if before.is_none() {
+                    self.order.push(session.id);
                 }
-                sessions.insert(session.id, session);
+                let state = session.agent.as_ref().map(|a| a.state);
+                if before != Some(state) {
+                    self.since.insert(session.id, now);
+                }
+                self.sessions.insert(session.id, session);
             }
             Message::Update(Update::SessionRemoved { session }) => {
-                sessions.remove(&session);
-                order.retain(|id| *id != session);
+                self.sessions.remove(&session);
+                self.since.remove(&session);
+                self.order.retain(|id| *id != session);
             }
-            Message::Update(_) => continue,
-            Message::Closed => break,
+            Message::Update(Update::StateChanged(change)) => {
+                if let Some(name) = change.name {
+                    self.name = name;
+                }
+                if let Some(accounts) = change.accounts {
+                    self.accounts = Some(accounts);
+                }
+            }
+            Message::Update(Update::TrayFeed(feed)) => self.feed = feed,
+            Message::Update(Update::DaemonSettings(state)) | Message::Settings(state) => self.take_settings(state),
+            Message::Update(_) | Message::Closed => {}
         }
-        let summary = Summary::of(order.iter().filter_map(|id| sessions.get(id)));
-        if shown != Some(summary) {
-            icon.show(summary);
-            shown = Some(summary);
+    }
+
+    /// `tray` of daemon.json, typed as the settings crate reads it.
+    fn take_settings(&mut self, state: DaemonSettingsState) {
+        match serde_json::from_value::<Tray>(state.values["tray"].clone()) {
+            Ok(tray) => self.tray = Some((tray, state.overridden)),
+            // One build with the daemon (D99): a shape this side cannot read
+            // is a defect, said in the log.
+            Err(error) => tracing::error!("tray: daemon.json's tray unreadable: {error}"),
+        }
+    }
+
+    fn known(&self) -> Known {
+        Known { tray: self.tray.clone(), window: self.feed.window }
+    }
+
+    /// The view of everything: this daemon's agents, each under the project
+    /// the window files it in or else its repository's folder; the other
+    /// hosts' as the window saw them; every host's limits.
+    fn view(&self) -> View {
+        let filed: HashMap<SessionId, &str> =
+            self.feed.here.iter().map(|filed| (filed.session, filed.project.as_str())).collect();
+        let mut agents = Vec::new();
+        for (id, info) in self.order.iter().filter_map(|id| Some((*id, self.sessions.get(id)?))) {
+            let Some(agent) = &info.agent else { continue };
+            let project = filed.get(&id).map(|project| project.to_string()).unwrap_or_else(|| repository(info));
+            agents.push(menu::Agent {
+                target: InWindow::Session { host: None, session: id },
+                host: None,
+                project,
+                name: info.name.clone(),
+                state: agent.state,
+                seen: agent.seen,
+                since: self.since.get(&id).copied(),
+            });
+        }
+        for host in &self.feed.hosts {
+            for far in &host.agents {
+                agents.push(menu::Agent {
+                    target: InWindow::Session { host: Some(host.key.clone()), session: far.session },
+                    host: Some(host.name.clone()),
+                    project: far.project.clone(),
+                    name: far.name.clone(),
+                    state: far.agent.state,
+                    seen: far.agent.seen,
+                    since: far.since.map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
+                });
+            }
+        }
+        let active =
+            self.accounts.as_ref().and_then(|accounts| accounts.list.iter().find(|a| a.dir == accounts.active));
+        let limits = active
+            .map(|account| (self.name.clone(), account))
+            .into_iter()
+            .chain(self.feed.hosts.iter().filter_map(|host| Some((host.name.clone(), host.account.as_ref()?))))
+            .filter_map(|(host, account)| Some(menu::Limits { host, report: account.usage.report.clone()? }))
+            .collect();
+        View {
+            sessions: self.order.len(),
+            agents,
+            limits,
+            counts: self.tray.as_ref().is_none_or(|(tray, _)| tray.counts()),
+        }
+    }
+}
+
+/// The folder of the repository a session is in, which is what the
+/// window's list files it under when no project of the person's holds it
+/// (S12); empty — "Other" — outside any.
+fn repository(info: &SessionInfo) -> String {
+    info.repo
+        .as_ref()
+        .and_then(|repo| repo.root.as_path().file_name().map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_default()
+}
+
+/// The list as the tray sees it, followed until the socket closes; `icon`
+/// is shown every change of the view and closed at the end.
+fn follow(messages: Receiver<Message>, icon: Box<dyn Icon>, actions: &Actions) {
+    let mut watched = Watched::default();
+    let mut shown: Option<View> = None;
+    for message in messages {
+        if let Message::Closed = message {
+            break;
+        }
+        watched.take(message, SystemTime::now());
+        *actions.known.lock() = watched.known();
+        let view = watched.view();
+        if shown.as_ref() != Some(&view) {
+            icon.show(Arc::new(view.clone()));
+            shown = Some(view);
         }
     }
     icon.close();
@@ -176,7 +357,7 @@ fn follow(messages: Receiver<Message>, icon: Box<dyn Icon>) {
 /// The platform's icon, as `follow` sees it. `show` may be called from a
 /// thread that is not the platform's; the icon gets it where it needs it.
 pub trait Icon: Send {
-    fn show(&self, summary: Summary);
+    fn show(&self, view: Arc<View>);
     fn close(self: Box<Self>);
 }
 
@@ -184,8 +365,8 @@ pub trait Icon: Send {
 /// right here.
 #[cfg(target_os = "linux")]
 fn run_platform(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
-    let Some(icon) = linux::show(actions) else { return 0 };
-    follow(messages, icon);
+    let Some(icon) = linux::show(actions.clone()) else { return 0 };
+    follow(messages, icon, &actions);
     0
 }
 
@@ -227,7 +408,10 @@ fn run_platform(_: Arc<Actions>, _: Receiver<Message>) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use molf_proto::{AgentInfo, WirePath};
+    use molf_proto::{
+        Account, AgentInfo, AgentState, FarAgent, FarHost, Filed, Limit, Repo, StateChange, Usage, UsageReport,
+        WirePath,
+    };
 
     use super::*;
 
@@ -235,7 +419,7 @@ mod tests {
         SessionInfo {
             id: SessionId(id),
             incarnation: 1,
-            name: String::new(),
+            name: format!("session {id}"),
             user_name: None,
             cwd: WirePath::new("/tmp"),
             title: String::new(),
@@ -252,20 +436,137 @@ mod tests {
         }
     }
 
+    fn state(sessions: Vec<SessionInfo>) -> DaemonState {
+        DaemonState { sessions, name: "macbook".into(), ..DaemonState::default() }
+    }
+
+    fn at(seconds: u64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
     #[test]
     fn attention_follows_the_strong_dots_of_the_list() {
-        let quiet = [
+        let summary = |sessions| {
+            let mut watched = Watched::default();
+            watched.take(Message::Snapshot(state(sessions)), at(0));
+            Summary::of(&watched.view())
+        };
+        let quiet = vec![
             session(1, None),
             session(2, Some((AgentState::Working, false))),
             session(3, Some((AgentState::Done, true))),
         ];
-        assert_eq!(Summary::of(&quiet), Summary { sessions: 3, waiting: 0, attention: false });
-
-        let unseen = [session(1, Some((AgentState::Done, false)))];
-        assert_eq!(Summary::of(&unseen), Summary { sessions: 1, waiting: 0, attention: true });
-
+        assert_eq!(summary(quiet), Summary { sessions: 3, waiting: 0, attention: false });
+        let unseen = vec![session(1, Some((AgentState::Done, false)))];
+        assert_eq!(summary(unseen), Summary { sessions: 1, waiting: 0, attention: true });
         // Waiting wants a look even after it was seen: it waits for the person.
-        let waiting = [session(1, Some((AgentState::Waiting, true))), session(2, Some((AgentState::Waiting, false)))];
-        assert_eq!(Summary::of(&waiting), Summary { sessions: 2, waiting: 2, attention: true });
+        let waiting =
+            vec![session(1, Some((AgentState::Waiting, true))), session(2, Some((AgentState::Waiting, false)))];
+        assert_eq!(summary(waiting), Summary { sessions: 2, waiting: 2, attention: true });
+    }
+
+    /// The clock of a row starts when the tray sees its state change, as
+    /// the list's does (D289): not at the snapshot, not on a rename.
+    #[test]
+    fn a_rows_age_starts_when_its_state_changes() {
+        let mut watched = Watched::default();
+        watched.take(Message::Snapshot(state(vec![session(1, Some((AgentState::Working, false)))])), at(10));
+        assert_eq!(watched.view().agents[0].since, None, "found so");
+        let mut renamed = session(1, Some((AgentState::Working, false)));
+        renamed.name = "fix the tests".into();
+        watched.take(Message::Update(Update::SessionChanged { session: renamed }), at(20));
+        assert_eq!(watched.view().agents[0].since, None, "a new name is no new state");
+        watched.take(
+            Message::Update(Update::SessionChanged { session: session(1, Some((AgentState::Waiting, false))) }),
+            at(30),
+        );
+        assert_eq!(watched.view().agents[0].since, Some(at(30)));
+        watched.take(Message::Update(Update::SessionAdded { session: session(2, None) }), at(40));
+        watched.take(
+            Message::Update(Update::SessionChanged { session: session(2, Some((AgentState::Working, false))) }),
+            at(50),
+        );
+        assert_eq!(watched.view().agents[1].since, Some(at(50)), "an agent that came is a change");
+        watched.take(Message::Update(Update::SessionRemoved { session: SessionId(1) }), at(60));
+        assert_eq!(watched.view().agents.len(), 1);
+        assert_eq!(watched.view().sessions, 1);
+    }
+
+    /// D411: this daemon's agents go under the window's project for them,
+    /// else their repository's folder; the other hosts' come from the
+    /// window's feed; each host with an answer about its account has
+    /// limits, and the counts follow `tray.counts`.
+    #[test]
+    fn the_view_joins_the_daemon_and_the_window() {
+        let mut watched = Watched::default();
+        let mut in_repo = session(2, Some((AgentState::Working, false)));
+        in_repo.repo = Some(Box::new(Repo {
+            root: WirePath::new("/home/me/api"),
+            worktree: WirePath::new("/home/me/api"),
+            branch: None,
+        }));
+        let sessions =
+            vec![session(1, Some((AgentState::Waiting, false))), in_repo, session(3, Some((AgentState::Done, false)))];
+        watched.take(Message::Snapshot(state(sessions)), at(0));
+        let limit = |percent| Some(Limit { percent, resets_at: None });
+        let account = |dir: &str| Account {
+            dir: WirePath::new(dir),
+            email: None,
+            plan: None,
+            default: true,
+            usage: Usage {
+                report: Some(UsageReport { at: 5, five_hour: limit(12.0), seven_day: limit(31.0), scoped: Vec::new() }),
+                problem: None,
+            },
+        };
+        let accounts =
+            Accounts { list: vec![account("/a"), account("/b")], active: WirePath::new("/b"), moves: Vec::new() };
+        watched.take(
+            Message::Update(Update::StateChanged(StateChange { accounts: Some(accounts), ..StateChange::default() })),
+            at(1),
+        );
+        let feed = TrayFeed {
+            here: vec![Filed { session: SessionId(1), project: "flof".into() }],
+            hosts: vec![FarHost {
+                key: "opolelink.local".into(),
+                name: "opolelink".into(),
+                agents: vec![FarAgent {
+                    session: SessionId(7),
+                    name: "migrate".into(),
+                    project: "db".into(),
+                    agent: AgentInfo { name: "claude".into(), state: AgentState::Waiting, what: None, seen: true },
+                    since: Some(100),
+                }],
+                account: None,
+            }],
+            window: Some(4242),
+        };
+        watched.take(Message::Update(Update::TrayFeed(feed)), at(2));
+        let view = watched.view();
+        let projects: Vec<(&str, Option<&str>)> =
+            view.agents.iter().map(|a| (a.project.as_str(), a.host.as_deref())).collect();
+        assert_eq!(projects, [("flof", None), ("api", None), ("", None), ("db", Some("opolelink"))]);
+        assert_eq!(view.agents[3].since, Some(at(100)));
+        assert_eq!(
+            view.agents[3].target,
+            InWindow::Session { host: Some("opolelink.local".into()), session: SessionId(7) }
+        );
+        assert_eq!(view.limits.len(), 1, "a host with no account has no limits");
+        assert_eq!(view.limits[0].host, "macbook");
+        assert!(view.counts, "on until daemon.json says");
+        assert_eq!(watched.known().window, Some(4242));
+
+        let settings = DaemonSettingsState {
+            values: serde_json::json!({ "tray": { "visible": true, "counts": false } }),
+            overridden: vec!["tray.counts".into()],
+        };
+        watched.take(Message::Settings(settings), at(3));
+        assert!(!watched.view().counts);
+        let settings =
+            DaemonSettingsState { values: serde_json::json!({ "tray": true }), overridden: vec!["tray".into()] };
+        watched.take(Message::Update(Update::DaemonSettings(settings)), at(4));
+        assert!(watched.view().counts, "the old switch has the counts on");
+        let (tray, overridden) = watched.known().tray.unwrap();
+        assert_eq!(tray.edit(&overridden, TrayKey::Visible, false).0, ["tray"], "hide replaces the switch");
     }
 }

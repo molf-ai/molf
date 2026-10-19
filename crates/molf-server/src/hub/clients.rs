@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use molf_proto::{CallError, CallResult, DaemonState, RefusedReason, SessionInfo, Update, WirePath};
+use molf_proto::{
+    CallError, CallResult, DaemonState, InWindow, RefusedReason, SessionInfo, TrayFeed, Update, WirePath,
+};
 
 use super::Hub;
 use crate::{
@@ -83,7 +85,41 @@ impl Hub {
         if registry.is_window_afar(client) {
             return Err(CallError::refused(RefusedReason::LocalOnly));
         }
-        registry.register_gui(client)
+        // A click in the tray that started this window process (D412).
+        if let Some(what) = registry.register_gui(client)? {
+            registry.send_to(client, Update::ShowInWindow { what });
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ the tray (D411, D412)
+
+    /// The tray is this machine's, and so is what it asks: a window afar
+    /// neither feeds it nor is shown its clicks.
+    fn this_machine(registry: &crate::registry::Registry, client: u64) -> Result<(), CallError> {
+        if registry.is_window_afar(client) {
+            return Err(CallError::refused(RefusedReason::LocalOnly));
+        }
+        Ok(())
+    }
+
+    pub fn feed_tray(&self, client: u64, feed: TrayFeed) -> Result<(), CallError> {
+        let mut registry = self.registry.lock().unwrap();
+        Self::this_machine(&registry, client)?;
+        registry.feed_tray(client, feed)
+    }
+
+    pub fn watch_tray_feed(&self, client: u64) -> Result<(), CallError> {
+        let mut registry = self.registry.lock().unwrap();
+        Self::this_machine(&registry, client)?;
+        registry.watch_tray_feed(client);
+        Ok(())
+    }
+
+    pub fn show_in_window(&self, client: u64, what: InWindow) -> Result<(), CallError> {
+        let mut registry = self.registry.lock().unwrap();
+        Self::this_machine(&registry, client)?;
+        registry.show_in_window(what)
     }
 
     /// Whether `client` looks without touching: somebody else holds the

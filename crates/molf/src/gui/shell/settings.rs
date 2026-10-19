@@ -20,6 +20,9 @@ use crate::{
 /// `daemon.json`, typed.
 pub struct DaemonView {
     pub settings: DaemonSettings,
+    /// The keys the file sets: an edit of `tray` goes into whichever
+    /// spelling the file has (D413).
+    pub overridden: Vec<String>,
 }
 
 impl Shell {
@@ -96,7 +99,7 @@ impl Shell {
         match serde_json::from_value::<DaemonSettings>(state.values) {
             Ok(settings) => {
                 let link = self.link_mut(host);
-                link.daemon_settings = Some(DaemonView { settings });
+                link.daemon_settings = Some(DaemonView { settings, overridden: state.overridden });
                 link.daemon_settings_revision += 1;
             }
             // One build with the daemon (D99): a shape this side cannot read

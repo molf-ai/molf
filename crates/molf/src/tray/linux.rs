@@ -2,8 +2,15 @@
 //! pure Rust on the `zbus` GPUI already brings. `tray-icon` was the other
 //! candidate: one API for both systems, but GTK and libappindicator on Linux
 //! for the sake of one icon, and a GTK main loop to keep turning.
+//!
+//! The menu is the macOS one (TR9, D410) as dbusmenu can say it: plain
+//! lines, no columns, no colours; a host shows no text beside the icon, so
+//! `tray.counts` is not a knob here and the dot of TR5 stays.
 
-use std::sync::{Arc, LazyLock};
+use std::{
+    sync::{Arc, LazyLock},
+    time::SystemTime,
+};
 
 use ksni::{
     MenuItem, Status, ToolTip, Tray,
@@ -11,7 +18,12 @@ use ksni::{
     menu::StandardItem,
 };
 
-use super::{Actions, Icon, Summary, dot};
+use molf_proto::InWindow;
+
+use super::{
+    Actions, Icon, View, dot,
+    menu::{self, Counts},
+};
 use crate::t;
 
 /// The application icon made small once (`crates/molf/assets/tray.png`, 64 px,
@@ -21,8 +33,14 @@ static PLAIN: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| vec![pixmap(false)]);
 static MARKED: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| vec![pixmap(true)]);
 
 struct Item {
-    summary: Summary,
+    view: Arc<View>,
     actions: Arc<Actions>,
+}
+
+impl Item {
+    fn attention(&self) -> bool {
+        Counts::of(&self.view).attention()
+    }
 }
 
 impl Tray for Item {
@@ -37,11 +55,11 @@ impl Tray for Item {
     /// `NeedsAttention` is what a host watches to swap in the attention icon;
     /// the plain icon carries the dot as well, for hosts that ignore it.
     fn status(&self) -> Status {
-        if self.summary.attention { Status::NeedsAttention } else { Status::Active }
+        if self.attention() { Status::NeedsAttention } else { Status::Active }
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        if self.summary.attention { MARKED.clone() } else { PLAIN.clone() }
+        if self.attention() { MARKED.clone() } else { PLAIN.clone() }
     }
 
     fn attention_icon_pixmap(&self) -> Vec<ksni::Icon> {
@@ -49,7 +67,9 @@ impl Tray for Item {
     }
 
     fn tool_tip(&self) -> ToolTip {
-        ToolTip { title: t!("tray-title"), description: sessions_line(self.summary), ..Default::default() }
+        let description = menu::bar_sentence(Counts::of(&self.view))
+            .unwrap_or_else(|| t!("tray-sessions", count = self.view.sessions));
+        ToolTip { title: t!("tray-title"), description, ..Default::default() }
     }
 
     /// A click on the icon itself is the thing done most: a window.
@@ -57,14 +77,48 @@ impl Tray for Item {
         self.actions.open_window();
     }
 
+    /// Made when the host asks for it, so the ages are of then.
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let mut items = vec![info(sessions_line(self.summary))];
-        if self.summary.waiting > 0 {
-            items.push(info(t!("tray-agents-waiting", count = self.summary.waiting)));
+        let built = menu::menu(&self.view, SystemTime::now());
+        let mut items = Vec::new();
+        for section in &built.sections {
+            items.push(info(section.kind.title()));
+            for group in &section.groups {
+                items.push(info(group.label.clone()));
+                for row in &group.rows {
+                    // The mark and the age are drawn, not said: put beside
+                    // the name here, as macOS puts them in columns.
+                    let label = match &row.age {
+                        Some(age) => format!("{} {} · {age}", section.kind.glyph(), row.title),
+                        None => format!("{} {}", section.kind.glyph(), row.title),
+                    };
+                    let target = row.target.clone();
+                    items.push(action(label, move |item| item.actions.show(target.clone())));
+                }
+            }
+            if section.more > 0 {
+                items.push(action(t!("tray-more", count = section.more), |item| item.actions.open_window()));
+            }
+        }
+        if built.sections.is_empty() {
+            items.push(info(t!("tray-quiet")));
+            items.push(info(t!("tray-sessions", count = built.sessions)));
+        }
+        if !built.limits.is_empty() {
+            items.push(MenuItem::Separator);
+            for limits in built.limits {
+                items.push(info(limits.text));
+                if let Some(stale) = limits.stale {
+                    items.push(info(stale));
+                }
+            }
         }
         items.push(MenuItem::Separator);
-        items.push(action(t!("tray-open-window"), |item| item.actions.open_window()));
-        items.push(action(t!("tray-stop-daemon"), |item| item.actions.stop_daemon()));
+        items.push(action(t!("tray-open"), |item| item.actions.open_window()));
+        items.push(action(t!("tray-settings"), |item| item.actions.show(InWindow::Settings)));
+        items.push(action(t!("tray-hide-tray"), |item| item.actions.hide()));
+        items.push(MenuItem::Separator);
+        items.push(action(t!("tray-quit"), |item| item.actions.stop_daemon()));
         items
     }
 
@@ -79,10 +133,6 @@ impl Tray for Item {
     fn watcher_online(&self) {
         tracing::info!("tray: StatusNotifierWatcher is back");
     }
-}
-
-fn sessions_line(summary: Summary) -> String {
-    t!("tray-sessions", count = summary.sessions)
 }
 
 /// A line of the menu that says, not does.
@@ -103,8 +153,8 @@ fn mnemonic_free(label: String) -> String {
 struct Shown(Handle<Item>);
 
 impl Icon for Shown {
-    fn show(&self, summary: Summary) {
-        self.0.update(|item| item.summary = summary);
+    fn show(&self, view: Arc<View>) {
+        self.0.update(|item| item.view = view);
     }
 
     fn close(self: Box<Self>) {
@@ -115,7 +165,8 @@ impl Icon for Shown {
 pub fn show(actions: Arc<Actions>) -> Option<Box<dyn Icon>> {
     // A missing watcher goes to `watcher_offline` instead of failing here: a
     // daemon started with the session may come up before the bar does.
-    match (Item { summary: Summary::default(), actions }).assume_sni_available(true).spawn() {
+    let view = Arc::new(View { counts: false, ..View::default() });
+    match (Item { view, actions }).assume_sni_available(true).spawn() {
         Ok(handle) => Some(Box::new(Shown(handle))),
         Err(error) => {
             tracing::warn!("tray: not shown: {error}");

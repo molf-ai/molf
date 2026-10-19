@@ -952,6 +952,9 @@ impl Worker {
             Update::DevicePaired { .. }
             | Update::PairingClosed { .. }
             | Update::OpenWindow { .. }
+            // The tray's are this machine's window's and its tray's (D411).
+            | Update::ShowInWindow { .. }
+            | Update::TrayFeed(_)
             | Update::Clipboard { .. }
             | Update::DaemonSettings(_)
             // The phone watches no repository (D300).

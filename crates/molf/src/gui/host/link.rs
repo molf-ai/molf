@@ -345,6 +345,10 @@ impl Shell {
     /// follows it.
     fn on_snapshot(&mut self, host: HostId, state: DaemonState, cx: &mut Context<Self>) {
         // The extra keys are a phone's; a window is never given them.
+        if host == LOCAL {
+            // A daemon newly reached has no feed for its tray (D411).
+            self.tray_forget_sent();
+        }
         let link = self.link_mut(host);
         link.problems = state.problems.clone();
         link.accounts = state.accounts.clone();

@@ -68,13 +68,23 @@ fn strip_required(node: &mut Value) {
 }
 
 /// The object schema that describes the section at `pointer`, following one
-/// `$ref` into `$defs` if the property is a reference.
+/// `$ref` into `$defs` if the property is a reference — or the reference
+/// among the forms of a section that takes a shorthand too (`"tray": true`,
+/// D413).
 fn resolve(schema: &Value, pointer: &str) -> Option<String> {
-    let node = schema.pointer(pointer)?;
-    match node.get("$ref").and_then(Value::as_str) {
-        Some(reference) => reference.strip_prefix('#').map(str::to_string),
-        None => Some(pointer.to_string()),
+    let mut pointer = pointer.to_string();
+    // A reference to the shorthand's enum, and from it to the section: two
+    // hops; the bound only keeps a cycle from hanging the start.
+    for _ in 0..4 {
+        let node = schema.pointer(&pointer)?;
+        let reference =
+            node.get("$ref").or_else(|| node.get("anyOf")?.as_array()?.iter().find_map(|form| form.get("$ref")));
+        match reference.and_then(Value::as_str) {
+            Some(reference) => pointer = reference.strip_prefix('#')?.to_string(),
+            None => return Some(pointer),
+        }
     }
+    Some(pointer)
 }
 
 fn remove_property(schema: &mut Value, key: &str) {
@@ -132,7 +142,10 @@ mod tests {
 
         let daemon = document_schema::<DaemonSettings>(Platform::Linux);
         assert_eq!(daemon["properties"]["idle_exit_seconds"]["default"], 1);
-        assert_eq!(daemon["properties"]["tray"]["default"], true);
+        assert_eq!(daemon["$defs"]["TraySection"]["properties"]["visible"]["default"], true);
+        assert!(daemon["$defs"]["TraySection"]["properties"].get("counts").is_none(), "not on Linux");
+        let mac = document_schema::<DaemonSettings>(Platform::MacOs);
+        assert_eq!(mac["$defs"]["TraySection"]["properties"]["counts"]["default"], true);
         assert_eq!(daemon["$defs"]["Agents"]["properties"]["names_from_prompt"]["default"], true);
         assert_eq!(daemon["$defs"]["Agents"]["properties"]["names_from_agent"]["default"], true);
     }

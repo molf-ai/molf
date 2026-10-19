@@ -230,6 +230,11 @@ impl Shell {
         if order {
             self.save(cx);
         }
+        // Whatever the table did, the tray hears it if it changed what the
+        // tray shows (D411), and a click that waited for this list is
+        // carried out (D412).
+        self.share_with_tray(cx);
+        self.show_waiting(cx);
         cx.notify();
     }
 

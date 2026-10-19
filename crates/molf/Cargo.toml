@@ -42,6 +42,10 @@ png = "0.18"
 # kind the agent cannot take (a TIFF off the Mac's clipboard) made a PNG.
 # The version and the decoders GPUI already builds.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+
+# A session's name cut for the tray's menu on a whole character as a person
+# counts them (D410); already in the lock through GPUI.
+unicode-segmentation = "1"
 # The paired phones' dates in the host's own time zone; GPUI builds it
 # with the clock already.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -68,6 +72,7 @@ dispatch2 = "0.3"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std", "NSString", "NSData", "NSObject", "NSGeometry", "NSThread", "NSArray", "NSURL",
+    "NSAttributedString", "NSDictionary", "NSRange",
 ] }
 # A note's sound played in this process (`NSSound`, `NSBeep`) and the
 # panel that picks a sound file (D380), beside the tray's.
@@ -76,6 +81,12 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSImage", "NSColor",
     "NSRunningApplication", "NSSound", "NSGraphics", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSWindow",
     "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
+    # The tray's widget (D410): counts as an attributed title, rows with a
+    # column of ages, the window brought forward by its process id.
+    "NSAttributedString", "NSFont", "NSFontDescriptor", "NSParagraphStyle", "NSText", "NSStringDrawing",
+    "NSCell", "libc",
+    # `MOLF_TRAY_SNAP`, the item drawn to a file in a debug build.
+    "NSBitmapImageRep", "NSImageRep",
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",

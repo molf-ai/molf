@@ -42,7 +42,7 @@ use windows_sys::Win32::{
     },
 };
 
-use super::{Actions, Icon, Message, Summary, dot, follow};
+use super::{Actions, Icon, Message, Summary, View, dot, follow};
 use crate::t;
 
 /// The shell's callback: a click, a key or the menu key on the icon.
@@ -112,14 +112,16 @@ pub fn run(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
     let (plain, marked) = (icon(false), icon(true));
     // SAFETY: a NUL-terminated name.
     let taskbar_created = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
+    let follower = actions.clone();
     STATE.with(|state| {
         *state.borrow_mut() = Some(State { actions, summary: Summary::default(), plain, marked, taskbar_created })
     });
     add(hwnd);
 
     let window = hwnd as usize;
-    let followed =
-        std::thread::Builder::new().name("tray-list".into()).spawn(move || follow(messages, Box::new(Handle(window))));
+    let followed = std::thread::Builder::new()
+        .name("tray-list".into())
+        .spawn(move || follow(messages, Box::new(Handle(window)), &follower));
     if let Err(error) = followed {
         tracing::warn!("tray: list thread not started: {error}");
         return 1;
@@ -150,7 +152,10 @@ pub fn run(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
 struct Handle(usize);
 
 impl Icon for Handle {
-    fn show(&self, summary: Summary) {
+    /// The Windows icon keeps TR4's three lines (D410): the summary of the
+    /// view is all it posts.
+    fn show(&self, view: Arc<View>) {
+        let summary = Summary::of(&view);
         let wparam = summary.sessions;
         let lparam = (summary.waiting.min(0x7fff_ffff) as isize) | if summary.attention { 1 << 31 } else { 0 };
         // SAFETY: a message to a window of this process.

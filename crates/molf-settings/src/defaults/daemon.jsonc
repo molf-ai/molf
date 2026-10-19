@@ -7,10 +7,19 @@
   "name": null,
   // How long the daemon stays up with no living terminal and no window.
   "idle_exit_seconds": 1,
-  // An icon in the system tray while the daemon runs: open a window, stop the
-  // daemon, see which agents wait. Takes effect without a restart. On Linux the
-  // icon needs a tray host (KDE, waybar, quickshell; GNOME with AppIndicator).
-  "tray": true,
+  // The icon in the menu bar (macOS) or the system tray while the daemon
+  // runs: which agents work, which wait for you, a click opens one. Takes
+  // effect without a restart. On Linux the icon needs a tray host (KDE,
+  // waybar, quickshell; GNOME with AppIndicator).
+  "tray": {
+    // false: no icon at all, which is what "Hide from menu bar" writes.
+    // Notifications are the window's and come either way.
+    "visible": true,
+    // macOS: beside the icon, how many agents work (◌), wait for you (●)
+    // and finished while you were away (✓). false: the icon alone, with a
+    // dot while one needs you.
+    "counts": true
+  },
   "terminal": {
     // null: the login shell from the password database. New sessions only.
     "shell": null,

@@ -16,7 +16,7 @@ impl Hub {
     }
 
     pub fn set_config(&self, config: DaemonSettings) {
-        self.tray.want(config.tray);
+        self.tray.want(config.tray.visible());
         self.net.configure(&config.net);
         // A model nobody will use is memory freed now, not when it would
         // have gone idle (D385). On a thread: a recording under way holds

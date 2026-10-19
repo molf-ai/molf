@@ -62,7 +62,8 @@
   "sidebar": { "side": "left", "conversations": 3, "stale_days": 14, "workspaces": "projects" },
   "ports": { "auto": false },
   "agent": { "notify": "done", "sounds": { "done": "Glass", "waiting": "Ping" }, "volume": 0.6,
-             "command": "claude" },
+             "command": "claude --dangerously-skip-permissions",
+             "codex_command": "codex --dangerously-bypass-approvals-and-sandbox" },
   "microphone": { "device": null },
   "voice": { "host": null },
   "hosts": [],
@@ -100,11 +101,17 @@
 системы по имени или путь к файлу, `agent.volume` — их громкость 0–1
 ([sessions.md](sessions.md) S11, D380; прежний `agent.sound` читается как
 оба — D381); `agent.command` — строка, которой flof
-запускает агента для человека: новый агент, новый worktree, возобновление
-разговора (с `--resume <id>`), набранная в оболочку нового терминала на
-хосте; пустая — обычный терминал (D318; у владельца —
-`"claude --dangerously-skip-permissions"`, как `agentDefaultArgs` его
-Orca); `microphone.device` — вход по имени, которое
+запускает агента для человека: «Claude Code» в меню `+`, новый агент,
+новый worktree, возобновление разговора (с `--resume <id>`), набранная в
+оболочку нового терминала на хосте; пустая — обычный терминал, и агента
+в меню `+` нет (D318); по умолчанию `"claude --dangerously-skip-permissions"`
+— Claude Code без вопросов перед инструментами (D445, как
+`agentDefaultArgs` Orca владельца; было `"claude"`);
+`agent.codex_command` — так же для «Codex» меню `+` и
+`workspace::NewCodex`, по умолчанию
+`"codex --dangerously-bypass-approvals-and-sandbox"`, пустая — Codex в
+меню нет (D445); обе строки правятся и на странице агента в окне
+настроек (C16); `microphone.device` — вход по имени, которое
 даёт звуковой стек, `null` — системный по умолчанию ([voice.md](voice.md)
 V3); `voice.host` — на каком хосте распознаётся диктовка, по имени
 хоста в окне, `null` — само ([voice.md](voice.md), [remote.md](remote.md)
@@ -157,7 +164,8 @@ S20, D331); `hosts` — другие хосты окна, по имени для
 Умолчания — в зоне `ctrl-shift-*` на Linux и `cmd-*` на macOS; исключения ради
 привычки GNOME Terminal и kitty — `ctrl-pageup/pagedown` и `alt-1..9`;
 ради клавиш Orca — `ctrl-alt-t` (новый агент) и `ctrl-alt-n` (новый
-worktree), на macOS `cmd-alt-t` и `cmd-n` (D319);
+worktree), на macOS `cmd-alt-t` и `cmd-n` (D319); Codex — клавиша агента
+с shift, `ctrl-shift-alt-t` и `cmd-alt-shift-t` (D445);
 по просьбе владельца — `ctrl-1..5` на строки списка сессий (D109, только
 Linux: на macOS `ctrl-цифра` занята Mission Control, там не привязаны);
 масштаб — `ctrl-=`, `ctrl-+`, `ctrl--`, `ctrl-0`, где его держат Ghostty,
@@ -362,8 +370,12 @@ No sound, Notification default, звуки системы — читаются, 
 вопросом, называющим, что работает. Agents — «Every agent» (`agents.track`,
 `agents.names_from_prompt`), найденные на `PATH` демона (`Agents { rescan }`:
 путь мимо шимов любого molf, версия, что стало с адаптером; Refresh ищет
-заново); страница агента — путь и состояние, у Claude Code —
-`names_from_agent`. Dictation — выключатель, модель (выбор только из
+заново); страница агента — путь, строка «Starts with» и состояние, у
+Claude Code — `names_from_agent`. «Starts with» — поле строки, которой
+окно запускает агента (`agent.command` у Claude Code,
+`agent.codex_command` у Codex, D445): это ключ `settings.json` окна, одна
+строка на все хосты, хотя страница — хоста; пишется по Enter и при уходе
+из поля, пустая — тоже значение. Dictation — выключатель, модель (выбор только из
 построенного: модель Google и модели whisper на хосте — large-v3-turbo,
 large-v3, medium, small, base, tiny и своя из файла; выбор модели
 выбирает и `voice.provider`, D385), её параметры — у Google ключ API
@@ -405,8 +417,9 @@ V9); `voice.host`: Automatic или хост
 под ней словами, что это значит сейчас. Другого места у этого выбора в
 окне нет.
 
-Предложение макета с пометкой «proposal» — выбор команды агента — не
-сделано: оно ждёт решения владельца. Размер интерфейса из того же макета
+Предложение макета с пометкой «proposal» — выбор команды агента —
+сделано по-своему: строка запуска на странице каждого агента (D445).
+Размер интерфейса из того же макета
 решён иначе, одним масштабом на всё (C18, D159): строка Zoom на
 Appearance. Проверка доверия
 Codex к хукам (плашка «has not trusted molf's hooks yet») не сделана:
@@ -532,6 +545,16 @@ Settings → хост → Accounts: по карточке Claude Code и Codex, 
 меняет оба порога, принимает 50 и 100, не отправляет 49, выключает через 0
 и возвращает 95; `account_threshold_edits_go_to_the_selected_host`
 меняет только devbox, оставляя настройку локального демона прежней.
+
+**Проверено для D445.** Слой 1: `the_agent_command_is_claude_skipping_permissions_unless_the_person_says_otherwise`
+и `the_codex_command_is_codex_without_approvals_unless_the_person_says_otherwise`
+— умолчания обеих строк в схеме и в настройках, пустая строка Codex —
+значение без проблем, значение не того типа — проблема и умолчание;
+таблицы W11 и `the_agent_and_worktree_keys_are_orca_s_and_nobody_else_s`
+в `molf-keymap` — клавиши Codex и что ими больше ничего не занято. Слой 2:
+`the_codex_page_edits_its_command_line` — поле на странице Codex
+показывает умолчание, набранное и Enter пишут `agent.codex_command` в
+`settings.json`. Вживую на Mac не проверялось.
 
 ## Из архива
 

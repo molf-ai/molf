@@ -88,11 +88,15 @@
     // How loud the named sounds and files play: 0 is silent, 1 is as loud as
     // the system's output is set.
     "volume": 0.6,
-    // What a new agent runs, typed into a new terminal on its host: the new
-    // agent key, a new worktree, a conversation resumed (with --resume <id>
-    // added). Flags go here too: "claude --dangerously-skip-permissions".
-    // Empty opens a plain terminal.
-    "command": "claude"
+    // What a new agent runs, typed into a new terminal on its host: "Claude
+    // Code" in the + menu, the new agent key, a new worktree, a conversation
+    // resumed (with --resume <id> added). Flags go here too; without
+    // --dangerously-skip-permissions Claude Code asks before every tool.
+    // Empty opens a plain terminal, and the + menu has no agent.
+    "command": "claude --dangerously-skip-permissions",
+    // What "Codex" in the + menu and the new Codex key run, the same way.
+    // Empty: no Codex in the menu.
+    "codex_command": "codex --dangerously-bypass-approvals-and-sandbox"
   },
   "microphone": {
     // The input dictation records from, by the name the sound system gives

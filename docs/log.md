@@ -9,6 +9,33 @@
 
 ## Записи
 
+- **2026-10-19** — `+` предлагает Claude Code, Codex или терминал (D445,
+  S5b). `+` полосы вкладок и `+` шапки проекта открывают у кнопки меню из
+  трёх пунктов с клавишами их команд; стрелки и Enter ходят по нему. Пункт
+  полосы — сама команда (`NewAgent`, новая `NewCodex`, `NewTerminal`), пункт
+  шапки — в папке проекта с переходом в его зону; пока меню открыто, кнопки
+  шапки держатся (иначе меню пропадало вместе с кнопкой, когда указатель
+  уходил на него). Новый ключ `agent.codex_command`
+  (`codex --dangerously-bypass-approvals-and-sandbox`), умолчание
+  `agent.command` — `claude --dangerously-skip-permissions`; пустая строка
+  убирает агента из меню, пустые обе — `+` снова сразу терминал. Клавиша
+  Codex — клавиша агента с shift: `cmd-alt-shift-t`, `ctrl-shift-alt-t`.
+  «New Codex here» в меню шапки и строки worktree, «New Codex on <хост>» на
+  пустом острове, поле «Starts with» на страницах Claude Code и Codex в окне
+  настроек. Проверено на Linux (opolelink): `cargo test -p molf -p
+  molf-server -p molf-proto -p molf-settings -p molf-keymap --no-fail-fast` —
+  955 прошли, 0 упали, 8 штатно пропущены (в двух других прогонах по
+  разу упали
+  `the_homes_accounts_are_told_and_the_choice_is_kept_where_the_shim_reads_it`
+  и `a_server_in_a_session_shows_its_port_until_it_stops_listening` в
+  `molf-server`, кода которых изменение не касается, — сервер нагружен
+  соседними сборками; повторы зелёные);
+  без удержания кнопок шапки `the_plus_of_a_project_starts_each_in_its_folder`
+  падает. `cargo clippy -p molf -p molf-server -p molf-settings -p
+  molf-keymap --all-targets` — новых предупреждений нет; `cargo fmt --check`
+  — чисто. Вживую — отдельный демон этой сборки: набранная строка Codex
+  дала сессии агента `codex`. Меню на Mac не нажималось.
+
 - **2026-10-19** — выбор темы с живым предпросмотром (D438, C12).
   «Select Theme…», `cmd-k cmd-t` на macOS / `ctrl-k ctrl-t` на остальных
   платформах и «Browse themes…» в Appearance открывают список всех тем

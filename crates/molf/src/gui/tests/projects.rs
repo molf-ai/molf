@@ -114,8 +114,9 @@ fn a_repository_is_a_project_of_its_own_until_it_is_kept(cx: &mut TestAppContext
     assert_eq!(listed(cx), vec![3, 2, 1], "and its sessions with it");
 }
 
-/// S12: "+" on a project's head opens a terminal in its folder, on its host,
-/// and the new session is filed under it.
+/// S12: "+" on a project's head — "Terminal", the last of its menu (D445)
+/// — opens a terminal in its folder, on its host, and the new session is
+/// filed under it.
 #[gpui_kit::test]
 fn the_plus_of_a_project_opens_a_terminal_in_its_folder(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
@@ -126,6 +127,8 @@ fn the_plus_of_a_project_opens_a_terminal_in_its_folder(cx: &mut TestAppContext)
     let plus = center(&mut vcx, "project-new-1");
     vcx.simulate_mouse_move(plus, None, Modifiers::default());
     vcx.simulate_click(plus, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "up enter");
     cx.run_until_parked();
     let spawned = daemon.0.calls.borrow().iter().rev().find_map(|call| match call {
         Call::Spawn(spawn) => Some(spawn.cwd.display()),
@@ -197,6 +200,9 @@ fn the_pointer_over_a_head_a_line_or_a_row_moves_nothing(cx: &mut TestAppContext
     let plus = center(&mut vcx, "project-new-0");
     vcx.simulate_mouse_move(plus, None, Modifiers::default());
     vcx.simulate_click(plus, Modifiers::default());
+    cx.run_until_parked();
+    // Its menu's last item: a terminal (D445).
+    cx.simulate_keystrokes(window, "up enter");
     cx.run_until_parked();
     let spawned = daemon.0.calls.borrow().iter().rev().find_map(|call| match call {
         Call::Spawn(spawn) => Some(spawn.cwd.display()),

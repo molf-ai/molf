@@ -469,29 +469,58 @@ fn edits_keep_comments_and_keys_nobody_here_knows() {
 /// D290: projects are read with what is optional left out, written back
 /// whole through the same edit, and come back equal — the comments around
 /// them kept.
-/// D318: the agent a new worktree and the new-agent key start is
-/// `claude`, unless the person's file says a command line of their own;
-/// the schema says the default to an editor.
+/// D318, D445: the agent a new worktree, the new-agent key and "Claude
+/// Code" in the "+" menu start is Claude Code that asks nothing before a
+/// tool, unless the person's file says a command line of their own; the
+/// schema says the default to an editor.
 #[test]
-fn the_agent_command_is_claude_unless_the_person_says_more() {
+fn the_agent_command_is_claude_skipping_permissions_unless_the_person_says_otherwise() {
+    const YOLO: &str = "claude --dangerously-skip-permissions";
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("settings.json");
     let store = Store::<GuiSettings>::open(&file, Platform::Linux);
-    assert_eq!(store.settings().agent.command, "claude");
+    assert_eq!(store.settings().agent.command, YOLO);
     let schema = molf_settings::schema::document_schema::<GuiSettings>(Platform::Linux);
-    assert_eq!(schema["$defs"]["Agent"]["properties"]["command"]["default"], "claude");
+    assert_eq!(schema["$defs"]["Agent"]["properties"]["command"]["default"], YOLO);
     assert_eq!(schema["$defs"]["Agent"]["properties"]["command"]["type"], "string");
 
-    fs::write(&file, r#"{ "agent": { "command": "claude --dangerously-skip-permissions" } }"#).unwrap();
+    fs::write(&file, r#"{ "agent": { "command": "claude" } }"#).unwrap();
     let store = Store::<GuiSettings>::open(&file, Platform::Linux);
     assert!(store.snapshot().problems.is_empty(), "{:?}", store.snapshot().problems);
-    assert_eq!(store.settings().agent.command, "claude --dangerously-skip-permissions");
+    assert_eq!(store.settings().agent.command, "claude", "the person's own line, with flags or without");
     assert_eq!(store.settings().agent.notify, gui::Notify::Done, "the rest of the section from the defaults");
 
     fs::write(&file, r#"{ "agent": { "command": ["claude"] } }"#).unwrap();
     let store = Store::<GuiSettings>::open(&file, Platform::Linux);
     assert_eq!(store.snapshot().problems.iter().filter_map(key).collect::<Vec<_>>(), ["agent.command"]);
-    assert_eq!(store.settings().agent.command, "claude", "a bad value keeps the default");
+    assert_eq!(store.settings().agent.command, YOLO, "a bad value keeps the default");
+}
+
+/// D445: "Codex" in the "+" menu runs `agent.codex_command`, by default
+/// Codex with neither approvals nor sandbox; empty is the person's way to
+/// take it out of the menu, and a value of the wrong type keeps the
+/// default.
+#[test]
+fn the_codex_command_is_codex_without_approvals_unless_the_person_says_otherwise() {
+    const YOLO: &str = "codex --dangerously-bypass-approvals-and-sandbox";
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert_eq!(store.settings().agent.codex_command, YOLO);
+    let schema = molf_settings::schema::document_schema::<GuiSettings>(Platform::Linux);
+    assert_eq!(schema["$defs"]["Agent"]["properties"]["codex_command"]["default"], YOLO);
+    assert_eq!(schema["$defs"]["Agent"]["properties"]["codex_command"]["type"], "string");
+
+    fs::write(&file, r#"{ "agent": { "codex_command": "" } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert!(store.snapshot().problems.is_empty(), "{:?}", store.snapshot().problems);
+    assert_eq!(store.settings().agent.codex_command, "");
+    assert_eq!(store.settings().agent.command, "claude --dangerously-skip-permissions", "the other line untouched");
+
+    fs::write(&file, r#"{ "agent": { "codex_command": 7 } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert_eq!(store.snapshot().problems.iter().filter_map(key).collect::<Vec<_>>(), ["agent.codex_command"]);
+    assert_eq!(store.settings().agent.codex_command, YOLO, "a bad value keeps the default");
 }
 
 /// D380: a sound for a finished turn and one for a question, Glass and

@@ -1,8 +1,9 @@
 //! A folder of the list (S12, D290): its head — the project's mark in its
 //! colour or its image (D393), its name, what its agents are doing (D390),
-//! how many sessions, and on hover the chevron that folds it and a "+" for a
-//! terminal in its folder — a line per worktree sessions work in, over its
-//! rows, the ones nobody works in folded into one line (D332, D391), and
+//! how many sessions, and on hover the chevron that folds it and a "+" for
+//! Claude Code, Codex or a terminal in its folder (D445) — a line per
+//! worktree sessions work in, over its rows, the ones nobody works in
+//! folded into one line (D332, D391), and
 //! under the rows, while no agent works there, the agents' past
 //! conversations it offers to resume (S13, D392).
 
@@ -16,7 +17,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
     input::Input,
-    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     tooltip::Tooltip,
 };
 use gpui_kit::{
@@ -33,6 +34,7 @@ use super::{Fold, Hovered, SessionList, Slot, menu_opened, nothing, tooltips_hel
 use crate::gui::{
     control::control_with_id,
     look::{self, Activity, AgentLook},
+    plus::Start,
     scale::rems_from_px,
     shell::{
         self, Dragged, Shell,
@@ -244,9 +246,10 @@ fn mark_box(tag: String, child: AnyElement) -> AnyElement {
 }
 
 impl SessionList {
-    /// The head of a folder (S12, W13). A click switches its workspace; "+" opens a
-    /// terminal in its folder on its host; a row dropped on it goes before
-    /// its first. "Other" has no mark of its own and no "+".
+    /// The head of a folder (S12, W13). A click switches its workspace; "+"
+    /// opens a menu of what to start in its folder on its host (D445); a row
+    /// dropped on it goes before its first. "Other" has no mark of its own
+    /// and no "+".
     ///
     /// Laid out the same with the pointer over it and without (D425): the
     /// chevron takes the mark's place, and the buttons lie over the head's
@@ -282,7 +285,7 @@ impl SessionList {
         // The raised colour, as every other item of the list (D350): the
         // text colour at half, as it was, washed the head out.
         let hover = chrome.hover();
-        let hovered = self.hovered.as_ref() == Some(&Hovered::Head(fold.clone()));
+        let hovered = self.head_hovered(&fold);
         let listed = self.all_worktrees.contains(&fold);
         // Old enough to clean up (D352): said at rest, a button on hover.
         let stale = if other { 0 } else { shell.stale_paths(folder, listed).len() };
@@ -490,9 +493,16 @@ impl SessionList {
         .into_any_element()
     }
 
+    /// Whether the head at `fold` is drawn as under the pointer: it is, or
+    /// its "+" menu is open (D445).
+    fn head_hovered(&self, fold: &Fold) -> bool {
+        self.hovered.as_ref() == Some(&Hovered::Head(fold.clone())) || self.plus_open.as_ref() == Some(fold)
+    }
+
     /// A head's buttons under the pointer: the clean-up when some of its
     /// worktrees are old (D352, where the broom stands at rest), an agent
-    /// and a plain terminal in its folder (D318). None for "Other".
+    /// in its folder (D318) and "+" — Claude Code, Codex or a terminal there
+    /// (D445). None for "Other".
     fn head_actions(
         &self,
         folder: &ListFolder,
@@ -545,20 +555,50 @@ impl SessionList {
             );
         }
         let space = folder.space();
-        let (slot, plus) = button(format!("project-new-{group}"), t!("project-new-terminal"));
-        buttons.push(
-            slot.child(plus.icon(IconName::Plus).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                cx.stop_propagation();
-                let root = root.clone();
-                let space = space.clone();
-                shell::later(cx, move |shell, cx| {
-                    shell.enter_space(here, Some(space), cx);
-                    shell.spawn_at(host, root, Place::Window(here), cx);
+        // What to start in the project's folder, from a menu at the button
+        // (D445); with no agent to offer, a terminal at once, as before.
+        if !crate::gui::plus::has_menu(shell) {
+            let (slot, plus) = button(format!("project-new-{group}"), t!("project-new-terminal"));
+            buttons.push(
+                slot.child(plus.icon(IconName::Plus).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let root = root.clone();
+                    let space = space.clone();
+                    shell::later(cx, move |shell, cx| {
+                        shell.enter_space(here, Some(space), cx);
+                        shell.spawn_at(host, root, Place::Window(here), cx);
+                    });
+                    this.keyboard_to_terminal(cx);
+                })))
+                .into_any_element(),
+            );
+            return buttons;
+        }
+        let (slot, plus) = button(format!("project-new-{group}"), t!("plus-new-here"));
+        let (list, fold) = (cx.entity().downgrade(), Fold::of(folder));
+        let plus = plus
+            .icon(IconName::Plus)
+            .tooltip(t!("plus-new-here"))
+            // The menu opens on the press; the head under it takes no click.
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .dropdown_menu(move |menu, _, cx| {
+                menu_opened(&list, cx);
+                plus_opened(&list, fold.clone(), cx);
+                let (root, space, list) = (root.clone(), space.clone(), list.clone());
+                // In the project's folder on its host, the window gone over
+                // to the project (D430) — not where the tab in front is, as
+                // the keys the items name would start it.
+                let pick: crate::gui::plus::Pick = Rc::new(move |start, cx| {
+                    let (root, space) = (root.clone(), space.clone());
+                    shell::later(cx, move |shell, cx| {
+                        shell.enter_space(here, Some(space), cx);
+                        shell.launch(start, host, root, Place::Window(here), cx);
+                    });
+                    let _ = list.update(cx, |this, cx| this.keyboard_to_terminal(cx));
                 });
-                this.keyboard_to_terminal(cx);
-            })))
-            .into_any_element(),
-        );
+                crate::gui::plus::menu(menu, shell::shell(cx).read(cx), Some(pick))
+            });
+        buttons.push(slot.child(plus).into_any_element());
         buttons
     }
 
@@ -696,7 +736,8 @@ impl SessionList {
             })
             .context_menu(move |menu, _, cx| {
                 menu_opened(&list, cx);
-                worktree_menu(menu, host, &path, removable, here, space.clone())
+                let codex = shell::shell(cx).read(cx).codex_command().is_some();
+                worktree_menu(menu, host, &path, removable, codex, here, space.clone())
             })
             .into_any_element()
     }
@@ -923,26 +964,64 @@ fn head_end(count: usize, stale: usize, group: usize, chrome: &look::Chrome) -> 
 /// How strongly the head's broom is tinted: there, not loud.
 const STALE_ALPHA: f32 = 0.8;
 
-/// A worktree line's menu (D317, D318): an agent in it, and — unless it is
-/// Claude Code's own and nobody works in it — its removal.
+/// The head at `fold` keeps its buttons while its "+" menu — `cx` — is
+/// open (D445): the pointer leaves the head for the menu, and the head's
+/// buttons would go, the menu's own among them, and the menu with it.
+fn plus_opened(list: &gpui_kit::WeakEntity<SessionList>, fold: Fold, cx: &mut Context<PopupMenu>) {
+    let _ = list.update(cx, |this, _| this.plus_open = Some(fold.clone()));
+    let closed = {
+        let list = list.clone();
+        move |cx: &mut gpui_kit::App| {
+            let _ = list.update(cx, |this, cx| {
+                if this.plus_open.as_ref() == Some(&fold) {
+                    this.plus_open = None;
+                    cx.notify();
+                }
+            });
+        }
+    };
+    let gone = closed.clone();
+    cx.subscribe_self(move |_, _: &gpui_kit::DismissEvent, cx| closed(cx)).detach();
+    cx.on_release(move |_, cx| gone(cx)).detach();
+}
+
+/// An item of a head's or a worktree line's menu that starts `start` in
+/// `path` on `host`, the window gone over to `space` (D318, D430, D445).
+fn start_item(
+    label: String,
+    start: Start,
+    host: HostId,
+    path: PathBuf,
+    here: molf_layout::WindowId,
+    space: Space,
+) -> PopupMenuItem {
+    PopupMenuItem::new(label).on_click(move |_, _, cx| {
+        let (path, space) = (path.clone(), space.clone());
+        shell::later(cx, move |shell, cx| {
+            shell.enter_space(here, Some(space), cx);
+            shell.launch(start, host, path, Place::Window(here), cx)
+        })
+    })
+}
+
+/// A worktree line's menu (D317, D318): an agent in it — Codex too while
+/// `agent.codex_command` says one (D445) — and, unless it is Claude Code's
+/// own and nobody works in it, its removal.
 fn worktree_menu(
     menu: PopupMenu,
     host: HostId,
     path: &Path,
     removable: bool,
+    codex: bool,
     here: molf_layout::WindowId,
     space: Space,
 ) -> PopupMenu {
-    let agent_path = path.to_path_buf();
-    let menu = menu.item(PopupMenuItem::new(t!("project-new-agent")).on_click(move |_, _, cx| {
-        let path = agent_path.clone();
-        let space = space.clone();
-        shell::later(cx, move |shell, cx| {
-            shell.enter_space(here, Some(space), cx);
-            let line = shell.agent_command();
-            shell.start_in(host, path, line, None, Place::Window(here), cx)
-        })
-    }));
+    let agent = start_item(t!("project-new-agent"), Start::Agent, host, path.to_path_buf(), here, space.clone());
+    let menu = menu.item(agent);
+    let menu = match codex {
+        true => menu.item(start_item(t!("project-new-codex"), Start::Codex, host, path.to_path_buf(), here, space)),
+        false => menu,
+    };
     if !removable {
         return menu;
     }
@@ -953,7 +1032,7 @@ fn worktree_menu(
     )
 }
 
-/// A folder head's menu: an agent, a worktree or a terminal there, a
+/// A folder head's menu: an agent, Codex, a worktree or a terminal there, a
 /// conversation of it resumed, its mark, another folder of it, out of the
 /// list — or, for a repository found by itself, kept as a project.
 fn folder_menu(
@@ -968,19 +1047,14 @@ fn folder_menu(
     let host = folder.host;
     let mut menu = menu;
     if let Some(root) = folder.root.clone() {
-        let agent_root = root.clone();
-        let agent_space = folder.space();
         let terminal_space = folder.space();
+        menu = menu.item(start_item(t!("project-new-agent"), Start::Agent, host, root.clone(), here, folder.space()));
+        // Beside the agent while `agent.codex_command` says one (D445).
+        if shell::shell(cx).read(cx).codex_command().is_some() {
+            menu =
+                menu.item(start_item(t!("project-new-codex"), Start::Codex, host, root.clone(), here, folder.space()));
+        }
         menu = menu
-            .item(PopupMenuItem::new(t!("project-new-agent")).on_click(move |_, _, cx| {
-                let root: PathBuf = agent_root.clone();
-                let space = agent_space.clone();
-                shell::later(cx, move |shell, cx| {
-                    shell.enter_space(here, Some(space), cx);
-                    let line = shell.agent_command();
-                    shell.start_in(host, root, line, None, Place::Window(here), cx)
-                })
-            }))
             .item(PopupMenuItem::new(t!("project-new-worktree")).on_click({
                 let root = root.clone();
                 move |_, window, cx| {

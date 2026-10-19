@@ -112,6 +112,7 @@ fn the_linux_layer_is_table_w11() {
         (None, "ctrl-shift-e", "workspace::SplitDown", None),
         (None, "ctrl-shift-n", "workspace::DetachTab", None),
         (None, "ctrl-alt-t", "workspace::NewAgent", None),
+        (None, "ctrl-shift-alt-t", "workspace::NewCodex", None),
         (None, "ctrl-alt-n", "workspace::NewWorktree", None),
         (None, "ctrl-pageup", "workspace::PreviousTab", None),
         (None, "ctrl-pagedown", "workspace::NextTab", None),
@@ -163,6 +164,7 @@ fn the_macos_layer_is_table_w11() {
     let mut table: Vec<Row> = vec![
         (None, "cmd-t", "workspace::NewTerminal", None),
         (None, "cmd-alt-t", "workspace::NewAgent", None),
+        (None, "cmd-alt-shift-t", "workspace::NewCodex", None),
         (None, "cmd-n", "workspace::NewWorktree", None),
         (None, "cmd-,", "settings::Open", None),
         (None, "cmd-w", "workspace::CloseTab", None),
@@ -211,17 +213,20 @@ fn the_macos_layer_is_table_w11() {
 /// D319: the new agent and the new worktree sit on Orca's keys, and each
 /// of those keystrokes means only that, in every context of every layer —
 /// "New window" (cmd-n elsewhere) has no key here, and DetachTab keeps
-/// cmd-shift-n / ctrl-shift-n.
+/// cmd-shift-n / ctrl-shift-n. D445: Codex is the agent's key with shift,
+/// and only that too.
 #[test]
 fn the_agent_and_worktree_keys_are_orca_s_and_nobody_else_s() {
     let expected = [
-        (Platform::MacOs, "cmd-alt-t", "cmd-n"),
-        (Platform::Linux, "ctrl-alt-t", "ctrl-alt-n"),
-        (Platform::Windows, "ctrl-alt-t", "ctrl-alt-n"),
+        (Platform::MacOs, "cmd-alt-t", "cmd-alt-shift-t", "cmd-n"),
+        (Platform::Linux, "ctrl-alt-t", "ctrl-shift-alt-t", "ctrl-alt-n"),
+        (Platform::Windows, "ctrl-alt-t", "ctrl-shift-alt-t", "ctrl-alt-n"),
     ];
-    for (platform, agent, worktree) in expected {
+    for (platform, agent, codex, worktree) in expected {
         let loaded = load(platform, None);
-        for (key, command) in [(agent, "workspace::NewAgent"), (worktree, "workspace::NewWorktree")] {
+        for (key, command) in
+            [(agent, "workspace::NewAgent"), (codex, "workspace::NewCodex"), (worktree, "workspace::NewWorktree")]
+        {
             let bound: Vec<&str> = loaded
                 .bindings
                 .iter()

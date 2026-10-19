@@ -133,6 +133,9 @@ pub struct SessionList {
     /// where the pointer is, not by what covers it, and a head's card came
     /// up over the head's own menu (D426).
     menu: Option<gpui_kit::EntityId>,
+    /// The head whose "+" menu is open (D445): it keeps its buttons while
+    /// the pointer is on the menu, or the menu would go with its button.
+    plus_open: Option<Fold>,
     /// How far the rows are scrolled. Kept here, not in the element's
     /// state: that is found by the ids of every element above it, and a
     /// switch of project (W13) puts the list in a group of a new id — the
@@ -195,6 +198,7 @@ impl SessionList {
             idle_open: HashSet::new(),
             hovered: None,
             menu: None,
+            plus_open: None,
             scroll: ScrollHandle::new(),
             _subscription: cx.observe(&shell, |_, _, cx| cx.notify()),
         }

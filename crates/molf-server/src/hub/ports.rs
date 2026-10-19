@@ -140,8 +140,8 @@ impl Hub {
     /// The × on a port's chip (D432): what listens on `port` among the
     /// session's processes stopped, then the ports looked at again, so its
     /// chip goes now rather than at the next look. Blocks for as long as
-    /// the server takes to leave, three seconds and a little at most: a
-    /// thread's.
+    /// the server takes to leave, the grace (three seconds) and a little
+    /// at most: a thread's.
     pub fn stop_port(&self, session: SessionId, port: u16) -> Result<(), CallError> {
         self.find(session)?;
         let entries = self.entries();
@@ -156,7 +156,7 @@ impl Hub {
                 program.into_iter().chain(agent)
             })
             .collect();
-        crate::ports::stop::stop(session, port, &roots(&entries), &spared)?;
+        crate::ports::stop::stop(session, port, &roots(&entries), &spared, self.timing.port_grace)?;
         // `/proc` and `lsof` read again: a shape not foreseen leaves the
         // chip to the next look, not the daemon (D343).
         contain("ports", || self.look_at_ports(true));

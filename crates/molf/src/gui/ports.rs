@@ -178,8 +178,9 @@ impl Shell {
 
     /// The × on a port's chip (D432): the session's host stops what
     /// listens there, and a forward of the port here goes with it. What
-    /// stopped nothing is said with the port; that nothing listens any
-    /// more is news, not a problem — the port is free, as asked.
+    /// stopped nothing is said with the port, and with the host when the
+    /// window has several (D434); that nothing listens any more is news,
+    /// not a problem — the port is free, as asked.
     pub fn stop_port(&mut self, session: Key, port: u16, _: &mut Context<Self>) {
         let host = session.host;
         if !self.connected_to(host) {
@@ -188,8 +189,17 @@ impl Shell {
         let call = Call::StopPort { session: wire(session), port };
         self.request(host, call, move |shell, result, cx| match result {
             CallResult::Error(error) => match error.port_failure() {
-                Some(failure @ PortFailure::NotListening) => shell.inform(describe_port(failure, port), cx),
-                Some(failure) => shell.notice(describe_port(failure, port), cx),
+                Some(failure) => {
+                    // Logged as `fail` logs a refusal (D217): the toast goes,
+                    // the log keeps it.
+                    tracing::warn!(host, port, ?failure, "port not stopped");
+                    let named = shell.daemon_named(host);
+                    let text = describe_port(failure, port, named.as_deref());
+                    match failure {
+                        PortFailure::NotListening => shell.inform(text, cx),
+                        _ => shell.notice(text, cx),
+                    }
+                }
                 None => shell.fail(host, &error, cx),
             },
             _ => shell.stop_forward(host, port, cx),

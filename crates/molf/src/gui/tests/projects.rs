@@ -483,10 +483,10 @@ fn a_project_marked_with_an_image_shows_it_once_it_is_fetched(cx: &mut TestAppCo
     assert_eq!(std::fs::read(kept).unwrap(), crate::gui::shell::images::tests::PIXEL, "kept in the state folder");
 }
 
-/// D431: a folded head keeps its mark — a favicon here — at rest, as an
-/// open one does; the chevron takes the mark's place, in the same box,
-/// only while the pointer is over the head, and the mark comes back when
-/// it leaves.
+/// D431: a folded head keeps its mark — a favicon here, the folder icon
+/// on "Other" — at rest, as an open one does; the chevron takes the mark's
+/// place, in the same box, only while the pointer is over the head, and
+/// the mark comes back when it leaves.
 #[gpui_kit::test]
 fn a_folded_head_keeps_its_mark_and_shows_the_chevron_only_under_the_pointer(cx: &mut TestAppContext) {
     let settings = r##"{ "projects": [ { "name": "web", "path": "/web", "icon": "favicon:ok.test" } ] }"##;
@@ -505,6 +505,7 @@ fn a_folded_head_keeps_its_mark_and_shows_the_chevron_only_under_the_pointer(cx:
     assert_eq!(chevron, open, "in the mark's own box");
     assert!(vcx.debug_bounds("project-mark-0").is_none(), "in place of the mark");
     // The head's click switches its workspace (D430); the chevron folds.
+    assert!(vcx.debug_bounds("session-2").is_some(), "open before the click");
     vcx.simulate_click(chevron.center(), Modifiers::default());
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("session-2").is_none(), "folded");
@@ -520,6 +521,27 @@ fn a_folded_head_keeps_its_mark_and_shows_the_chevron_only_under_the_pointer(cx:
     vcx.run_until_parked();
     assert_eq!(vcx.debug_bounds("project-chevron-0"), Some(open), "and the chevron again under the pointer");
     assert!(vcx.debug_bounds("project-mark-0").is_none());
+
+    // "Other", where the start's terminal in `/` is, the same with its
+    // folder icon.
+    vcx.simulate_mouse_move(away, None, Modifiers::default());
+    vcx.run_until_parked();
+    let other = vcx.debug_bounds("other-mark-0").expect("Other's folder icon at rest");
+    assert!(vcx.debug_bounds("other-chevron-0").is_none(), "no chevron at rest");
+    assert!(vcx.debug_bounds("session-1").is_some(), "Other open");
+    let head = center(&mut vcx, "other-0");
+    vcx.simulate_mouse_move(head, None, Modifiers::default());
+    vcx.run_until_parked();
+    let chevron = vcx.debug_bounds("other-chevron-0").expect("Other's chevron under the pointer");
+    assert_eq!(chevron, other, "in the icon's own box");
+    assert!(vcx.debug_bounds("other-mark-0").is_none(), "in place of the icon");
+    vcx.simulate_click(chevron.center(), Modifiers::default());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("session-1").is_none(), "Other folded");
+    vcx.simulate_mouse_move(away, None, Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(vcx.debug_bounds("other-mark-0"), Some(other), "folded, its icon at rest, where it was");
+    assert!(vcx.debug_bounds("other-chevron-0").is_none());
 }
 
 /// D393: "Change icon…" takes a website's domain for its favicon: Enter

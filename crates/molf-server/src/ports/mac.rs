@@ -29,10 +29,20 @@ const PICKED: (u16, u16) = (49152, 65535);
 /// spaces.
 const PS_COLUMNS: &str = "pid=,ppid=,pgid=,uid=,ruid=,comm=";
 
-/// `ps -A -o PS_COLUMNS`: only our user, each with its group and its
+/// A process as `ps` says it: with its program's name, and whether it is
+/// our user's — effective and real user both.
+pub(crate) struct Ps {
+    pub process: Process,
+    pub name: String,
+    pub ours: bool,
+}
+
+/// `ps -A -o PS_COLUMNS`: every process, each with its group and its
 /// program's name. No session: macOS's `ps` names a session by its kernel
-/// address, not by its leader.
-pub(crate) fn parse_ps(text: &str, uid: u32) -> Vec<(Process, String)> {
+/// address, not by its leader. Another user's are kept, marked: a group
+/// with one of them in it is not ours to signal whole (D432), as `sudo`
+/// in a job is not.
+pub(crate) fn parse_ps(text: &str, uid: u32) -> Vec<Ps> {
     /// The number at the start of `rest`, `rest` moved past it.
     fn number(rest: &mut &str) -> Option<u32> {
         let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
@@ -44,11 +54,10 @@ pub(crate) fn parse_ps(text: &str, uid: u32) -> Vec<(Process, String)> {
         .filter_map(|line| {
             let mut rest = line.trim_start();
             let (pid, ppid, group) = (number(&mut rest)?, number(&mut rest)?, number(&mut rest)?);
-            if number(&mut rest)? != uid || number(&mut rest)? != uid {
-                return None;
-            }
+            let (user, real) = (number(&mut rest)?, number(&mut rest)?);
             let name = rest.trim_end().rsplit('/').next().unwrap_or_default().to_string();
-            Some((Process { pid, ppid, session: None, group: Some(group) }, name))
+            let process = Process { pid, ppid, session: None, group: Some(group) };
+            Some(Ps { process, name, ours: user == uid && real == uid })
         })
         .collect()
 }
@@ -59,9 +68,9 @@ fn output(command: &mut Command) -> Option<Vec<u8>> {
     command.stdin(Stdio::null()).stderr(Stdio::null()).output().ok().map(|o| o.stdout)
 }
 
-/// The processes of `uid`, each with its program's name.
+/// Every process, each with its program's name and whether it is `uid`'s.
 #[cfg(unix)]
-fn processes(uid: u32) -> Vec<(Process, String)> {
+fn processes(uid: u32) -> Vec<Ps> {
     output(Command::new("/bin/ps").args(["-A", "-o", PS_COLUMNS]))
         .map(|ps| parse_ps(&String::from_utf8_lossy(&ps), uid))
         .unwrap_or_default()
@@ -135,7 +144,7 @@ pub(crate) fn parse_lsof(text: &str) -> Vec<(u32, u16)> {
 #[cfg(unix)]
 pub(crate) fn look(sessions: &[SessionRoot]) -> Found {
     let uid = super::uid();
-    let processes: Vec<Process> = processes(uid).into_iter().map(|(process, _)| process).collect();
+    let processes: Vec<Process> = processes(uid).into_iter().filter(|ps| ps.ours).map(|ps| ps.process).collect();
     let owners = super::owners(&processes, &super::leaders(sessions));
     if processes.is_empty() {
         return Found::new();
@@ -198,15 +207,24 @@ fn listening_on(port: u16, uid: u32, pids: Option<&[u32]>) -> Option<Vec<u32>> {
 /// the port's listeners that are the session's by ancestry, else by cwd;
 /// and of them and of the members of their process groups, whose each is
 /// and what each is called. The cwd of those no session's tree holds comes
-/// from one more `lsof`, as in [`look`].
+/// from one more `lsof`, as in [`look`]. A port of the kernel's picked
+/// range is nobody's, as the scan has it: no chip stands for it.
 #[cfg(unix)]
 pub(crate) fn holders(sessions: &[SessionRoot], session: SessionId, port: u16, uid: u32) -> Holders {
+    if (PICKED.0..=PICKED.1).contains(&port) {
+        return Holders::default();
+    }
     let Some(candidates) = listening_on(port, uid, None).filter(|found| !found.is_empty()) else {
         return Holders::default();
     };
     let named = processes(uid);
-    let processes: Vec<Process> = named.iter().map(|(process, _)| *process).collect();
-    let owners = super::owners(&processes, &super::leaders(sessions));
+    // Another user's processes stay in what `plan` sees, as `/proc` keeps
+    // them on Linux: a group with one in it is signalled member by member.
+    let processes: Vec<Process> = named.iter().map(|ps| ps.process).collect();
+    let ours: HashSet<u32> = named.iter().filter(|ps| ps.ours).map(|ps| ps.process.pid).collect();
+    // Owners as the scan finds them: by our user's processes only.
+    let our_processes: Vec<Process> = processes.iter().filter(|p| ours.contains(&p.pid)).copied().collect();
+    let owners = super::owners(&our_processes, &super::leaders(sessions));
     let groups: HashSet<u32> =
         processes.iter().filter(|p| candidates.contains(&p.pid)).filter_map(|p| p.group).collect();
     let mut near: Vec<u32> = processes
@@ -217,14 +235,18 @@ pub(crate) fn holders(sessions: &[SessionRoot], session: SessionId, port: u16, u
         .collect();
     near.sort_unstable();
     near.dedup();
-    let unowned: Vec<u32> = near.iter().copied().filter(|pid| !owners.contains_key(pid)).collect();
+    let unowned: Vec<u32> =
+        near.iter().copied().filter(|pid| ours.contains(pid) && !owners.contains_key(pid)).collect();
     let cwds = cwds(&unowned, uid);
-    let mine = |pid: &u32| match owners.get(pid) {
-        Some(owner) => *owner == session,
-        None => cwds.get(pid).and_then(|cwd| super::cwd_owner(cwd, sessions)) == Some(session),
+    let mine = |pid: &u32| {
+        ours.contains(pid)
+            && match owners.get(pid) {
+                Some(owner) => *owner == session,
+                None => cwds.get(pid).and_then(|cwd| super::cwd_owner(cwd, sessions)) == Some(session),
+            }
     };
     let listeners = candidates.into_iter().filter(|pid| mine(pid)).collect();
-    let names = named.into_iter().filter(|(process, _)| near.contains(&process.pid)).map(|(p, name)| (p.pid, name));
+    let names = named.into_iter().filter(|ps| near.contains(&ps.process.pid)).map(|ps| (ps.process.pid, ps.name));
     Holders {
         listeners,
         mine: near.iter().copied().filter(|pid| mine(pid)).collect(),
@@ -233,12 +255,13 @@ pub(crate) fn holders(sessions: &[SessionRoot], session: SessionId, port: u16, u
     }
 }
 
-/// Which of `pids` still hold a listening socket of `port`; all of them
-/// when `lsof` cannot say.
+/// Which of `pids` still hold a listening socket of `port`; `None` when
+/// `lsof` cannot say — not all of them, which would have SIGKILL sent on a
+/// guess.
 #[cfg(unix)]
-pub(crate) fn still(port: u16, pids: &[u32], uid: u32) -> Vec<u32> {
+pub(crate) fn still(port: u16, pids: &[u32], uid: u32) -> Option<Vec<u32>> {
     if pids.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    listening_on(port, uid, Some(pids)).unwrap_or_else(|| pids.to_vec())
+    listening_on(port, uid, Some(pids))
 }

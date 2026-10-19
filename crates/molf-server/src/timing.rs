@@ -53,6 +53,9 @@ pub struct Timing {
     /// the paste, and drops an Enter that comes meanwhile; the wait ends as
     /// soon as the picture is on the screen.
     pub submit_picture: Duration,
+    /// How long a server stopped from its port's chip has to let go of the
+    /// port after SIGTERM before what still holds it gets SIGKILL (D432).
+    pub port_grace: Duration,
 }
 
 impl Default for Timing {
@@ -65,6 +68,7 @@ impl Default for Timing {
             proc_poll: Duration::from_secs(2),
             submit_settle: Duration::from_millis(200),
             submit_picture: Duration::from_secs(5),
+            port_grace: Duration::from_secs(3),
         }
     }
 }
@@ -84,7 +88,7 @@ impl Timing {
     pub fn to_env(&self) -> String {
         let ms = |d: Duration| d.as_millis();
         format!(
-            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},submit_settle={},submit_picture={}",
+            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},submit_settle={},submit_picture={},port_grace={}",
             ms(self.net_handshake),
             ms(self.guest_wait),
             ms(self.login_shell),
@@ -92,6 +96,7 @@ impl Timing {
             ms(self.proc_poll),
             ms(self.submit_settle),
             ms(self.submit_picture),
+            ms(self.port_grace),
         )
     }
 
@@ -113,6 +118,7 @@ impl Timing {
                 "proc_poll" => &mut self.proc_poll,
                 "submit_settle" => &mut self.submit_settle,
                 "submit_picture" => &mut self.submit_picture,
+                "port_grace" => &mut self.port_grace,
                 _ => {
                     tracing::warn!("{ENV}: no wait called {name}");
                     continue;

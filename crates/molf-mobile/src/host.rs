@@ -75,6 +75,8 @@ pub(crate) struct HostModel {
     /// The host's Claude Code accounts as its daemon last said (D340);
     /// `None` before it has, or from a daemon that tells phones none.
     accounts: Option<molf_proto::Accounts>,
+    /// Its Codex accounts, likewise (D370).
+    codex_accounts: Option<molf_proto::Accounts>,
     /// Voice input on at the host (V8): off until the daemon says.
     voice: bool,
     /// The daemon's home, what session folders are shown from.
@@ -140,6 +142,7 @@ impl HostLink {
             client: None,
             extra_keys: None,
             accounts: None,
+            codex_accounts: None,
             voice: false,
             home: None,
             name: None,
@@ -225,8 +228,12 @@ impl HostLink {
         self.model.lock().extra_keys.clone()
     }
 
-    pub fn accounts(&self) -> Option<molf_proto::Accounts> {
-        self.model.lock().accounts.clone()
+    pub fn accounts(&self, provider: molf_proto::Provider) -> Option<molf_proto::Accounts> {
+        let model = self.model.lock();
+        match provider {
+            molf_proto::Provider::Claude => model.accounts.clone(),
+            molf_proto::Provider::Codex => model.codex_accounts.clone(),
+        }
     }
 
     /// This host as the rule of who carries out a service sees it
@@ -725,10 +732,12 @@ impl Worker {
                     name: Some(state.name.clone()),
                     extra_keys: state.extra_keys.clone(),
                     accounts: None,
+                    codex_accounts: None,
                 });
                 // Whole, unlike a change: a daemon from before D340 tells
                 // phones none, and what an earlier connection held goes.
-                self.take_accounts(state.accounts.clone());
+                self.take_accounts(molf_proto::Provider::Claude, state.accounts.clone());
+                self.take_accounts(molf_proto::Provider::Codex, state.codex_accounts.clone());
                 self.inner.synced(&self.host, state);
                 Ok(())
             }
@@ -747,7 +756,10 @@ impl Worker {
             self.inner.listener.hosts_changed();
         }
         if let Some(accounts) = change.accounts {
-            self.take_accounts(Some(accounts));
+            self.take_accounts(molf_proto::Provider::Claude, Some(accounts));
+        }
+        if let Some(accounts) = change.codex_accounts {
+            self.take_accounts(molf_proto::Provider::Codex, Some(accounts));
         }
         if change.voice.is_none() && change.extra_keys.is_none() {
             return;
@@ -764,13 +776,18 @@ impl Worker {
         self.inner.listener.settings_changed(self.host.clone());
     }
 
-    /// The host's accounts as its daemon says them now (D340), told to
-    /// the interface when they differ from what it held.
-    fn take_accounts(&self, accounts: Option<molf_proto::Accounts>) {
+    /// The host's accounts of one provider as its daemon says them now
+    /// (D340, D370), told to the interface when they differ from what it
+    /// held.
+    fn take_accounts(&self, provider: molf_proto::Provider, accounts: Option<molf_proto::Accounts>) {
         let changed = {
             let mut model = self.model.lock();
-            let changed = model.accounts != accounts;
-            model.accounts = accounts;
+            let held = match provider {
+                molf_proto::Provider::Claude => &mut model.accounts,
+                molf_proto::Provider::Codex => &mut model.codex_accounts,
+            };
+            let changed = *held != accounts;
+            *held = accounts;
             changed
         };
         if changed {

@@ -1,18 +1,41 @@
-//! A host's Claude Code accounts as the phone shows them (D295, D341):
-//! what its daemon last said, read into what the interface draws — names,
-//! the two limits and a model's week, how old or why missing, the account
-//! to offer, the sessions still moving. The rules are `molf_core::accounts`,
-//! the window's too; the words are the interface's.
+//! A host's agents' accounts as the phone shows them — Claude Code's (D295,
+//! D341) and Codex's (D370, D374): what its daemon last said, read into
+//! what the interface draws — names, plans, the two limits and a model's
+//! week, how old or why missing, the account to offer, the sessions still
+//! moving. The rules are `molf_core::accounts`, the window's too; the words
+//! are the interface's.
 //!
 //! Read-only but for one choice: `set_account` asks the daemon, which
-//! writes it down, moves the sessions and tells every window and phone.
+//! writes it down, moves Claude Code's sessions and tells every window and
+//! phone.
 
 use molf_core::accounts as rules;
-use molf_proto::{Accounts, ClaudeAccount, Limit, MoveFailure, MoveState, UsageProblem};
+use molf_proto::{Account, Accounts, Limit, MoveFailure, MoveState, Provider, UsageProblem};
+
+/// Whose accounts: the agent CLI (`molf_proto::Provider`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum AccountProvider {
+    Claude,
+    Codex,
+}
+
+impl From<AccountProvider> for Provider {
+    fn from(provider: AccountProvider) -> Self {
+        match provider {
+            AccountProvider::Claude => Provider::Claude,
+            AccountProvider::Codex => Provider::Codex,
+        }
+    }
+}
 
 /// What `Core::accounts` hands out.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct HostAccounts {
+    pub provider: AccountProvider,
+    /// Whether choosing another account moves the running sessions —
+    /// Claude Code's — or only new runs take it — Codex's (D371): what the
+    /// sheet's hint and its question say.
+    pub moves_sessions: bool,
     /// The default first, then by directory name.
     pub list: Vec<AccountInfo>,
     /// Another account with room, offered while the active one is all but
@@ -29,6 +52,8 @@ pub struct AccountInfo {
     /// not a label of ours.
     pub label: String,
     pub email: Option<String>,
+    /// The plan as the service names it (Codex's `pro`): data, not a label.
+    pub plan: Option<String>,
     /// `~/.claude`, what Claude Code uses with nothing chosen.
     pub default: bool,
     /// New and running Claude Code sessions on the host are on it.
@@ -84,8 +109,10 @@ pub enum UsageState {
     /// No login token on the host — never logged in there, or a macOS
     /// host, which keeps it in the Keychain.
     NoCredentials,
-    /// Unknown until Claude Code runs on the account again and renews it.
+    /// Unknown until the CLI runs on the account again and renews it.
     Expired,
+    /// Logged in with an API key: no plan limits to show (Codex, D370).
+    ApiKey,
     /// The service said no, with this status.
     Refused { status: u16 },
     /// The service did not answer.
@@ -139,7 +166,12 @@ impl HostAccounts {
     /// `accounts` as the daemon said them; `now` in seconds since the
     /// epoch, `name` a session's name by its id. `None` while there is no
     /// account to show.
-    pub fn new(accounts: &Accounts, now: u64, name: impl Fn(u64) -> Option<String>) -> Option<Self> {
+    pub fn new(
+        accounts: &Accounts,
+        provider: AccountProvider,
+        now: u64,
+        name: impl Fn(u64) -> Option<String>,
+    ) -> Option<Self> {
         if accounts.list.is_empty() {
             return None;
         }
@@ -163,6 +195,8 @@ impl HostAccounts {
             })
             .collect();
         Some(Self {
+            provider,
+            moves_sessions: rules::switch_moves_sessions(provider.into()),
             list: list.collect(),
             suggestion,
             moves: AccountMoves {
@@ -175,11 +209,12 @@ impl HostAccounts {
 }
 
 impl AccountInfo {
-    fn new(account: &ClaudeAccount, active: bool, now: u64) -> Self {
+    fn new(account: &Account, active: bool, now: u64) -> Self {
         let report = account.usage.report.as_ref();
         let usage = match &account.usage.problem {
             Some(UsageProblem::NoCredentials) => UsageState::NoCredentials,
             Some(UsageProblem::Expired) => UsageState::Expired,
+            Some(UsageProblem::ApiKey) => UsageState::ApiKey,
             Some(UsageProblem::Refused { status }) => UsageState::Refused { status: *status },
             Some(UsageProblem::Unreachable { .. }) => UsageState::Unreachable,
             None => match report {
@@ -194,6 +229,7 @@ impl AccountInfo {
             dir: account.dir.0.to_string_lossy().into_owned(),
             label: rules::label(account),
             email: account.email.clone(),
+            plan: account.plan.clone(),
             default: account.default,
             active,
             five_hour: report.and_then(|r| r.five_hour).map(UsageLimit::from),
@@ -248,10 +284,11 @@ mod tests {
         Limit { percent, resets_at: Some(NOW + 3600) }
     }
 
-    fn account(dir: &str, email: Option<&str>, report: Option<UsageReport>) -> ClaudeAccount {
-        ClaudeAccount {
+    fn account(dir: &str, email: Option<&str>, report: Option<UsageReport>) -> Account {
+        Account {
             dir: WirePath::from(dir),
             email: email.map(str::to_string),
+            plan: None,
             default: dir.ends_with(".claude"),
             usage: Usage { report, problem: None },
         }
@@ -277,7 +314,7 @@ mod tests {
             active: WirePath::from("/h/.claude"),
             moves: Vec::new(),
         };
-        let shown = HostAccounts::new(&accounts, NOW, |_| None).unwrap();
+        let shown = HostAccounts::new(&accounts, AccountProvider::Claude, NOW, |_| None).unwrap();
         let [main, second, third, fourth] = &shown.list[..] else { panic!("{shown:?}") };
         assert_eq!((main.label.as_str(), main.active, main.default), ("main@example.com", true, true));
         let five = main.five_hour.unwrap();
@@ -310,7 +347,9 @@ mod tests {
                 Move { session: SessionId(4), state: MoveState::Failed { why: MoveFailure::NoShell } },
             ],
         };
-        let shown = HostAccounts::new(&accounts, NOW, |id| (id == 4).then(|| "tmux".to_string())).unwrap();
+        let shown =
+            HostAccounts::new(&accounts, AccountProvider::Claude, NOW, |id| (id == 4).then(|| "tmux".to_string()))
+                .unwrap();
         assert_eq!(shown.moves.after_turn, 2);
         assert_eq!(shown.moves.moving, 1);
         assert_eq!(shown.moves.failed, [MoveFailed { session: 4, name: "tmux".into(), why: MoveWhy::NoShell }]);
@@ -319,6 +358,23 @@ mod tests {
 
     #[test]
     fn a_host_without_accounts_has_nothing_to_show() {
-        assert_eq!(HostAccounts::new(&Accounts::default(), NOW, |_| None), None);
+        assert_eq!(HostAccounts::new(&Accounts::default(), AccountProvider::Claude, NOW, |_| None), None);
+    }
+
+    /// D370, D371: Codex's accounts read alike, their plans carried, an API
+    /// key said as such — and a switch is said to move nothing.
+    #[test]
+    fn codex_accounts_say_their_plan_and_that_a_switch_moves_nothing() {
+        let mut work = account("/h/.codex-work", Some("work@example.com"), Some(report(NOW, 10.0, 20.0)));
+        work.plan = Some("pro".into());
+        let mut key = account("/h/.codex-key", None, None);
+        key.usage.problem = Some(UsageProblem::ApiKey);
+        let accounts = Accounts { list: vec![key, work], active: WirePath::from("/h/.codex-work"), moves: Vec::new() };
+        let shown = HostAccounts::new(&accounts, AccountProvider::Codex, NOW, |_| None).unwrap();
+        assert_eq!((shown.provider, shown.moves_sessions), (AccountProvider::Codex, false));
+        assert_eq!(shown.list[0].usage, UsageState::ApiKey);
+        assert_eq!((shown.list[1].plan.as_deref(), shown.list[1].active), (Some("pro"), true));
+        let claude = HostAccounts::new(&accounts, AccountProvider::Claude, NOW, |_| None).unwrap();
+        assert!(claude.moves_sessions);
     }
 }

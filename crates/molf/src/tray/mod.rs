@@ -409,7 +409,7 @@ fn run_platform(_: Arc<Actions>, _: Receiver<Message>) -> i32 {
 #[cfg(test)]
 mod tests {
     use molf_proto::{
-        AgentInfo, AgentState, ClaudeAccount, FarAgent, FarHost, Filed, Limit, Repo, StateChange, Usage, UsageReport,
+        Account, AgentInfo, AgentState, FarAgent, FarHost, Filed, Limit, Repo, StateChange, Usage, UsageReport,
         WirePath,
     };
 
@@ -506,9 +506,10 @@ mod tests {
             vec![session(1, Some((AgentState::Waiting, false))), in_repo, session(3, Some((AgentState::Done, false)))];
         watched.take(Message::Snapshot(state(sessions)), at(0));
         let limit = |percent| Some(Limit { percent, resets_at: None });
-        let account = |dir: &str| ClaudeAccount {
+        let account = |dir: &str| Account {
             dir: WirePath::new(dir),
             email: None,
+            plan: None,
             default: true,
             usage: Usage {
                 report: Some(UsageReport { at: 5, five_hour: limit(12.0), seven_day: limit(31.0), scoped: Vec::new() }),

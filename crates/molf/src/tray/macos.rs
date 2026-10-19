@@ -30,11 +30,10 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSAttributedStringNSStringDrawing,
-    NSBitmapImageFileType,
-    NSCellImagePosition, NSColor, NSFont, NSFontAttributeName, NSFontWeightRegular, NSFontWeightSemibold,
-    NSForegroundColorAttributeName, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSMutableParagraphStyle,
-    NSParagraphStyleAttributeName, NSRunningApplication, NSStatusBar, NSStatusBarButton, NSStatusItem, NSTextAlignment,
-    NSTextTab, NSVariableStatusItemLength,
+    NSBitmapImageFileType, NSCellImagePosition, NSColor, NSFont, NSFontAttributeName, NSFontWeightRegular,
+    NSFontWeightSemibold, NSForegroundColorAttributeName, NSImage, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSRunningApplication, NSStatusBar, NSStatusBarButton,
+    NSStatusItem, NSTextAlignment, NSTextTab, NSVariableStatusItemLength,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSData, NSDictionary, NSMutableAttributedString, NSPoint, NSRect, NSSize, NSString,

@@ -4645,6 +4645,7 @@ dependencies = [
 name = "molf"
 version = "0.1.0"
 dependencies = [
+ "block2 0.6.2",
  "chrono",
  "dispatch2",
  "embed-resource",
@@ -4802,6 +4803,7 @@ dependencies = [
 name = "molf-server"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "i18n-embed",
  "i18n-embed-fl",

@@ -36,6 +36,7 @@ impl Hub {
                 name: (was != now).then_some(now),
                 extra_keys: (current.mobile.extra_keys != config.mobile.extra_keys).then(|| extra_keys(&config)),
                 accounts: None,
+                codex_accounts: None,
             };
             *current = config;
             change

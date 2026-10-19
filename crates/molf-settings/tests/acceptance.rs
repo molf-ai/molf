@@ -435,6 +435,86 @@ fn the_agent_command_is_claude_unless_the_person_says_more() {
     assert_eq!(store.settings().agent.command, "claude", "a bad value keeps the default");
 }
 
+/// D380: a sound for a finished turn and one for a question, Glass and
+/// Ping unless the person says otherwise, at a volume of their own; a path
+/// that names no audio file, or a volume out of range, keeps the default.
+#[test]
+fn each_note_has_its_sound_and_the_sounds_a_volume() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    let store = Store::<GuiSettings>::open(&file, Platform::MacOs);
+    let agent = &store.settings().agent;
+    assert_eq!(agent.sounds.done, gui::Sound::Named("Glass".into()));
+    assert_eq!(agent.sounds.waiting, gui::Sound::Named("Ping".into()));
+    assert_eq!(agent.volume.get(), 0.6);
+    let schema = molf_settings::schema::document_schema::<GuiSettings>(Platform::MacOs);
+    assert_eq!(schema["$defs"]["Sounds"]["properties"]["done"]["default"], "Glass");
+    assert_eq!(schema["$defs"]["Agent"]["properties"]["volume"]["maximum"], 1);
+
+    fs::write(
+        &file,
+        r#"{ "agent": { "sounds": { "done": "~/Sounds/peon.wav", "waiting": "none" }, "volume": 0.25 } }"#,
+    )
+    .unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::MacOs);
+    assert!(store.snapshot().problems.is_empty(), "{:?}", store.snapshot().problems);
+    let agent = &store.settings().agent;
+    assert_eq!(agent.sounds.done, gui::Sound::File("~/Sounds/peon.wav".into()));
+    assert_eq!(agent.sounds.waiting, gui::Sound::None);
+    assert_eq!(agent.volume.get(), 0.25);
+
+    fs::write(&file, r#"{ "agent": { "sounds": { "done": "~/notes.txt", "waiting": "" }, "volume": 2 } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::MacOs);
+    let mut bad: Vec<&str> = store.snapshot().problems.iter().filter_map(key).collect();
+    bad.sort_unstable();
+    assert_eq!(bad, ["agent.sounds.done", "agent.sounds.waiting", "agent.volume"]);
+    let agent = &store.settings().agent;
+    assert_eq!(agent.sounds.done, gui::Sound::Named("Glass".into()), "the default stands");
+    assert_eq!(agent.volume.get(), 0.6);
+}
+
+/// D381: the one `agent.sound` of before is read as both sounds, so a
+/// person who silenced flof stays silenced; no problem is said, and a
+/// sound the file sets itself wins over the old key.
+#[test]
+fn the_old_single_sound_is_read_as_both() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    fs::write(&file, "{\n  \"agent\": { \"sound\": \"none\" }\n}").unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::MacOs);
+    assert!(store.snapshot().problems.is_empty(), "{:?}", store.snapshot().problems);
+    assert_eq!(store.settings().agent.sounds.done, gui::Sound::None);
+    assert_eq!(store.settings().agent.sounds.waiting, gui::Sound::None);
+    assert_eq!(store.snapshot().source_of("agent.sounds.waiting"), Source::User);
+
+    fs::write(&file, r#"{ "agent": { "sound": "system", "sounds": { "waiting": "Hero" } } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::MacOs);
+    assert!(store.snapshot().problems.is_empty(), "{:?}", store.snapshot().problems);
+    assert_eq!(store.settings().agent.sounds.done, gui::Sound::System);
+    assert_eq!(store.settings().agent.sounds.waiting, gui::Sound::Named("Hero".into()));
+
+    // The settings window takes the old key out as it writes the new ones,
+    // the comments around it kept.
+    fs::write(&file, "{\n  // quiet, please\n  \"agent\": { \"sound\": \"none\" }\n}\n").unwrap();
+    let mut store = Store::<GuiSettings>::open(&file, Platform::MacOs);
+    let revision = store.snapshot().revision;
+    store
+        .apply(
+            revision,
+            &[
+                Edit::remove(&["agent", "sound"]),
+                set("agent.sounds.done", json!("Hero")),
+                set("agent.sounds.waiting", json!("none")),
+            ],
+        )
+        .unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("\"sound\""), "{text}");
+    assert!(text.contains("// quiet, please"), "{text}");
+    assert_eq!(store.settings().agent.sounds.done, gui::Sound::Named("Hero".into()));
+    assert_eq!(store.settings().agent.sounds.waiting, gui::Sound::None);
+}
+
 #[test]
 fn projects_go_into_the_file_and_come_back_the_same() {
     let temp = tempfile::tempdir().unwrap();

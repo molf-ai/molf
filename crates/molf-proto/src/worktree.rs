@@ -170,6 +170,82 @@ pub struct RepoWorktrees {
     pub worktrees: Vec<Worktree>,
 }
 
+/// What a host knows of the worktrees of one repository (D351): the
+/// answer to `WorktreeFacts`, for the window's card on a worktree's line
+/// and its sheet of old worktrees to clean up. Every fact git did not give
+/// in time is `None`, and nothing unknown is taken as good news.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoFacts {
+    /// The repository's main checkout.
+    pub repo: WirePath,
+    /// What a branch is merged into to count as merged: the remote's
+    /// default branch (`origin/main`), else the main checkout's.
+    pub default: String,
+    /// The repository has a remote: without one, `unpushed` says nothing.
+    pub remotes: bool,
+    /// Those asked for, or every one, in git's order.
+    pub worktrees: Vec<WorktreeFacts>,
+}
+
+/// One worktree as its host sees it now (D351).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeFacts {
+    pub path: WirePath,
+    /// Its branch; none when its `HEAD` is detached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The main checkout, which is never cleaned up.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub main: bool,
+    /// When its last commit was made, in seconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub committed: Option<u64>,
+    /// That commit's subject: the person's words, data, not ours to
+    /// translate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    /// Its branch is in `default` or in the main checkout's branch: the
+    /// rule `WorktreeState::merged` has.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub merged: bool,
+    /// The branch it tracks, when it tracks one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<Upstream>,
+    /// Commits of it no remote has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpushed: Option<u32>,
+    /// Paths with changes not committed, untracked ones included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<u32>,
+    /// Sessions of this daemon working in it now.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sessions: u32,
+    /// When anything last touched it — a commit, a checkout, the index, a
+    /// conversation of Claude Code there — in seconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+    /// Its folder is gone: `git worktree prune` would forget it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub prunable: bool,
+}
+
+/// The branch a worktree's branch tracks, and how the two stand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Upstream {
+    /// `origin/feed-sound`.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ahead: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub behind: u32,
+    /// It is gone from the remote: often a branch merged by squash and
+    /// deleted there.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub gone: bool,
+}
+
 /// Why a worktree call did nothing, typed so the window picks its own
 /// words (PR8) — the answer `WorktreeRefused`. A result of its own rather
 /// than a field of `ErrorDetails`: every call's error would carry its room.
@@ -226,6 +302,10 @@ pub fn slug(name: &str) -> String {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    accounts::ClaudeAccount,
+    accounts::Account,
     session::{AgentInfo, SessionId},
 };
 
@@ -55,7 +55,7 @@ pub struct FarHost {
     /// The Claude Code account new runs there start on, as its daemon
     /// said; `None` when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub account: Option<ClaudeAccount>,
+    pub account: Option<Account>,
 }
 
 /// A session with an agent on another host.

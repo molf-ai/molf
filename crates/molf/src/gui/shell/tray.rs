@@ -13,7 +13,7 @@ use std::{
 };
 
 use gpui_kit::Context;
-use molf_proto::{Call, CallResult, FarAgent, FarHost, Filed, InWindow, TrayFeed};
+use molf_proto::{Call, CallResult, FarAgent, FarHost, Filed, InWindow, Provider, TrayFeed};
 
 use crate::gui::{
     shell::Shell,
@@ -97,7 +97,7 @@ impl Shell {
                 name: self.host_name(host),
                 agents: far.remove(&host).unwrap_or_default(),
                 account: self
-                    .accounts_of(host)
+                    .accounts_of(host, Provider::Claude)
                     .filter(|_| self.connected_to(host))
                     .and_then(|accounts| accounts.list.iter().find(|a| a.dir == accounts.active).cloned()),
             })

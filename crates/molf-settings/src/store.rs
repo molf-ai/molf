@@ -115,11 +115,13 @@ impl<T: Document> Store<T> {
     }
 
     fn accept(&mut self, user: &Value, text: &str) {
-        let settled = load::settle::<T>(&self.defaults, user, text, Some(&self.snapshot.values));
+        let mut user = user.clone();
+        T::migrate(&mut user);
+        let settled = load::settle::<T>(&self.defaults, &user, text, Some(&self.snapshot.values));
         self.settings = settled.typed;
         self.snapshot.values = settled.effective;
         self.snapshot.problems = settled.problems;
-        self.snapshot.overridden = tree::leaves(user).into_iter().filter(|key| key != "$schema").collect();
+        self.snapshot.overridden = tree::leaves(&user).into_iter().filter(|key| key != "$schema").collect();
     }
 
     /// Write edits made against the revision `expected` (S9, PR17).

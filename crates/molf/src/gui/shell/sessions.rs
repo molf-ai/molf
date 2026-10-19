@@ -8,7 +8,6 @@ use futures::StreamExt as _;
 use gpui_kit::{AppContext as _, Context, Entity};
 use molf_layout::Place;
 use molf_proto::{Call, CallResult, SessionInfo, Spawn, WirePath};
-use molf_settings::gui::Sound;
 
 use molf_core::{
     attention::Ask,
@@ -21,6 +20,7 @@ use crate::{
     gui::{
         notify::{self, Desktop},
         shell::Shell,
+        sound,
         table::{Change, HostId, Key, key, wire},
         terminal::{TerminalEvent, TerminalView},
     },
@@ -344,18 +344,26 @@ impl Shell {
     }
 
     /// One system notification per transition into "waiting" or "finished"
-    /// (S11). The mark in the list and on the tab stays whether or not the
-    /// desktop shows it.
+    /// (S11), and its sound (D380): the attention's word that a note is due
+    /// is the whole rule for both — wanted by `agent.notify`, not for the
+    /// session in front of the focused window. The mark in the list and on
+    /// the tab stays whether or not the desktop shows it.
     fn note(&mut self, session: Key, ask: Ask, cx: &mut Context<Self>) {
         let Some(info) = self.session(session) else { return };
+        let (title, folder) = (info.name.clone(), info.cwd.display_from(self.home_of(session.host)));
+        let agent = &self.settings().agent;
+        let (sound, volume) = (sound::chosen(&agent.sounds, ask).clone(), agent.volume.get());
+        // A sound of flof's own is played here, and the note is posted
+        // without the desktop's on top of it.
+        let sounds = self.sounds.ring(&sound, volume, cx.background_executor().now());
         let note = notify::Note {
-            title: info.name.clone(),
+            title,
             status: match ask {
                 Ask::Waiting => t!("notify-waiting"),
                 Ask::Done => t!("notify-done"),
             },
-            folder: info.cwd.display_from(self.home_of(session.host)),
-            quiet: self.settings().agent.sound == Sound::None,
+            folder,
+            quiet: !sounds,
         };
         if let Some(desktop) = &self.desktop {
             desktop.show(session, note, cx);

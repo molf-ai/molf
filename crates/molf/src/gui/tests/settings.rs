@@ -116,3 +116,87 @@ fn a_taken_key_asks_first(cx: &mut TestAppContext) {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("\"ctrl-shift-d\": \"workspace::NewTerminal\""), "{text}");
 }
+
+/// D380: a row per note with its sound and a ▶ that plays it through the
+/// shell's speaker at the chosen volume; the test note plays a finished
+/// turn's.
+#[gpui_kit::test]
+fn each_note_has_a_sound_row_with_a_play_button(cx: &mut TestAppContext) {
+    use crate::gui::sound::Played;
+    let window = start(cx, 1);
+    let (_folder, glass, ping) = sound_folder(cx);
+    let settings = open_settings(cx, window, "nav-notifications");
+    for part in ["sound-done", "sound-waiting", "sound-done-play", "sound-waiting-play", "sound-volume"] {
+        assert!(has(cx, settings, part), "no {part}");
+    }
+    assert!(!has(cx, settings, "sound-done-clear"), "a system sound has nothing to clear");
+
+    press(cx, settings, "sound-done-play");
+    press(cx, settings, "sound-waiting-play");
+    assert_eq!(played(cx), [Played::File(glass.clone(), 0.6), Played::File(ping, 0.6)]);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.test_notification(cx)));
+    assert_eq!(played(cx).last(), Some(&Played::File(glass, 0.6)), "at once, though a sound just played");
+}
+
+/// D380: a file of the person's shows its name and a × that gives the
+/// default back, taking the key out of `settings.json`.
+#[gpui_kit::test]
+fn a_sound_file_clears_back_to_the_default(cx: &mut TestAppContext) {
+    use molf_settings::gui::Sound;
+    launch_with_settings(cx, Daemon::default(), Some(r#"{ "agent": { "sounds": { "done": "/sounds/peon.wav" } } }"#));
+    let window = cx.windows()[0];
+    let settings = open_settings(cx, window, "nav-notifications");
+    assert!(has(cx, settings, "sound-done-clear"));
+    assert!(!has(cx, settings, "sound-waiting-clear"));
+    press(cx, settings, "sound-done-clear");
+    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("peon"), "{text}");
+    let done = cx.update(|cx| shell::shell(cx).read(cx).settings().agent.sounds.done.clone());
+    assert_eq!(done, Sound::Named("Glass".into()));
+    assert!(!has(cx, settings, "sound-done-clear"));
+}
+
+/// D381: the one `agent.sound` of before leaves the file when a sound is
+/// chosen, and the other note keeps the silence it was read as.
+#[gpui_kit::test]
+fn choosing_a_sound_takes_the_old_single_one_out(cx: &mut TestAppContext) {
+    use molf_core::attention::Ask;
+    use molf_settings::gui::Sound;
+    launch_with_settings(cx, Daemon::default(), Some("{\n  // quiet\n  \"agent\": { \"sound\": \"none\" }\n}\n"));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| shell.set_sound(Ask::Done, Some(Sound::Named("Hero".into())), cx))
+    });
+    cx.run_until_parked();
+    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("\"sound\""), "{text}");
+    assert!(text.contains("// quiet"), "{text}");
+    let sounds = cx.update(|cx| shell::shell(cx).read(cx).settings().agent.sounds.clone());
+    assert_eq!((sounds.done, sounds.waiting), (Sound::Named("Hero".into()), Sound::None));
+}
+
+/// D380: the volume is written when the slider is let go, and the next
+/// sound plays at it.
+#[gpui_kit::test]
+fn the_volume_slider_writes_when_let_go(cx: &mut TestAppContext) {
+    use crate::gui::sound::Played;
+    let window = start(cx, 1);
+    let (_folder, glass, _) = sound_folder(cx);
+    let settings = open_settings(cx, window, "nav-notifications");
+    let mut vcx = VisualTestContext::from_window(settings, cx);
+    vcx.run_until_parked();
+    let bounds = vcx.debug_bounds("sound-volume").expect("no slider");
+    let y = bounds.center().y;
+    let from = point(bounds.left() + bounds.size.width * 0.6, y);
+    let to = point(bounds.left() + bounds.size.width * 0.2, y);
+    drag(&mut vcx, from, to);
+    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(text.contains("\"volume\""), "{text}");
+    let volume = cx.update(|cx| shell::shell(cx).read(cx).settings().agent.volume.get());
+    assert!((0.1..=0.3).contains(&volume), "{volume}");
+    assert!(text.contains(&format!("\"volume\": {volume}")), "in hundredths: {text}");
+    press(cx, settings, "sound-done-play");
+    assert_eq!(played(cx), [Played::File(glass, volume)]);
+}

@@ -83,6 +83,14 @@ fn a_worktree_is_made_and_removed_with_the_sessions_in_it() {
         panic!("state")
     };
     assert_eq!(state.sessions, [session.id], "the session in it, not the one in the main checkout");
+    // What the window's card says of it (D351): asked of that one only.
+    let asked = Call::WorktreeFacts { folder: WirePath::new(&repo), paths: vec![made.path.clone()] };
+    let CallResult::WorktreeFacts(facts) = peer.call(asked) else { panic!("facts") };
+    assert_eq!((facts.repo.as_path(), facts.remotes), (repo.as_path(), false));
+    assert_eq!(facts.worktrees.len(), 1);
+    let worktree = &facts.worktrees[0];
+    assert_eq!((worktree.branch.as_deref(), worktree.sessions, worktree.changes), (Some("feat/sound"), 1, Some(1)));
+    assert_eq!((worktree.subject.as_deref(), worktree.unpushed), (Some("first"), None), "no remote, nothing to say");
     assert_eq!((state.changes, state.unpushed, state.merged), (1, None, true), "the .env is not ignored here");
 
     let refused = peer.call(Call::RemoveWorktree(RemoveWorktree { path: made.path.clone(), discard: false }));

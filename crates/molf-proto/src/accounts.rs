@@ -1,39 +1,99 @@
-//! The Claude Code accounts of a host (D295): which config directories it
-//! has, how much of each one's limits is used, which one new runs get, and
-//! which running sessions are still on their way to it.
+//! The agents' accounts of a host: Claude Code's (D295) and Codex's (D370)
+//! — which configuration directories it has, how much of each one's limits
+//! is used, which one new runs get, and, for Claude Code, which running
+//! sessions are still on their way to it.
 //!
 //! All of it is the host's daemon's: it reads the directories, asks the
 //! usage of each account with that account's own token — which never leaves
 //! the host — and moves the sessions. A window sends one call and shows what
 //! comes back, so two windows and a phone never disagree about it.
+//!
+//! The two providers have one shape and two places in the state
+//! (`DaemonState::accounts`, `DaemonState::codex_accounts`). What differs is
+//! what a switch does: a Claude Code session moves to the new account, a
+//! Codex session keeps the one it started on and only new runs take the
+//! choice (D371).
 
 use serde::{Deserialize, Serialize};
 
 use crate::{path::WirePath, session::SessionId};
 
-/// `DaemonState::accounts`, replaced whole by `StateChange::accounts`.
+/// Whose accounts: the agent CLI an account directory belongs to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    /// Claude Code: `~/.claude` and `~/.claude-<name>`, `CLAUDE_CONFIG_DIR`.
+    #[default]
+    Claude,
+    /// Codex: `~/.codex` and `~/.codex-<name>`, `CODEX_HOME` (D370).
+    Codex,
+}
+
+impl Provider {
+    pub const ALL: [Provider; 2] = [Provider::Claude, Provider::Codex];
+
+    /// The entry of the home folder the default account is: `.claude`;
+    /// another account is this, a dash and its name.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Provider::Claude => ".claude",
+            Provider::Codex => ".codex",
+        }
+    }
+}
+
+/// What may follow `.claude-` or `.codex-` in an account's folder: letters,
+/// digits, `-` and `_`, and not a backup — which is what people call a copy
+/// they keep (`.claude-bak`, `.codex-old-backup`); a dot (`.claude-x.bak`)
+/// is no account either. The daemon finds accounts by it, and a new
+/// account's name is checked against it on both ends (D372).
+pub fn account_name_ok(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && !lower.contains("bak")
+        && !lower.contains("backup")
+}
+
+/// The longest name `AddAccount` gives a new account: what the menu has
+/// room for. Accounts found on disk are taken whatever their length.
+pub const NEW_ACCOUNT_NAME_MAX: usize = 32;
+
+/// A name `AddAccount` takes: [`account_name_ok`], and short.
+pub fn new_account_name_ok(name: &str) -> bool {
+    account_name_ok(name) && name.len() <= NEW_ACCOUNT_NAME_MAX
+}
+
+/// `DaemonState::accounts` and `DaemonState::codex_accounts`, each replaced
+/// whole by its part of `StateChange`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Accounts {
     /// The default first, then by directory name.
-    pub list: Vec<ClaudeAccount>,
-    /// The `dir` of the account new Claude Code runs on this host start on.
-    /// Empty while the host has no account at all.
+    pub list: Vec<Account>,
+    /// The `dir` of the account new runs on this host start on. Empty while
+    /// the host has no account at all.
     pub active: WirePath,
     /// Claude Code sessions not on `active` yet, and where each one is.
-    /// Empty when every session is where it should be.
+    /// Empty when every session is where it should be — and always for
+    /// Codex, whose sessions are not moved (D371).
     pub moves: Vec<Move>,
 }
 
-/// One Claude Code configuration directory.
+/// One configuration directory of an agent CLI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ClaudeAccount {
-    /// The directory: what `CLAUDE_CONFIG_DIR` names, and the account's id
-    /// in calls.
+pub struct Account {
+    /// The directory: what `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names, and
+    /// the account's id in calls.
     pub dir: WirePath,
-    /// `oauthAccount.emailAddress` of the account's file, when it says one.
+    /// The account's address, when its files say one: Claude Code's
+    /// `oauthAccount.emailAddress`, the claims of Codex's login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    /// `~/.claude`: what Claude Code uses with no `CLAUDE_CONFIG_DIR` at all.
+    /// The service's word for the account's plan, as its login says it —
+    /// Codex's `chatgpt_plan_type`, `plus` or `pro`: data, not a label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    /// `~/.claude` or `~/.codex`: what the CLI uses with no variable at all.
     pub default: bool,
     pub usage: Usage,
 }
@@ -86,13 +146,16 @@ pub struct ScopedLimit {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UsageProblem {
-    /// No `.credentials.json` with a token: never logged in here, or a
-    /// macOS host, where Claude Code keeps it in the Keychain.
+    /// No login with a token: never logged in here, or a macOS host, where
+    /// Claude Code keeps it in the Keychain.
     NoCredentials,
-    /// The token's own expiry has passed. Claude Code renews it the next
-    /// time it runs on this account; the daemon never does — a renewal
-    /// would end Claude Code's own login.
+    /// The token's own expiry has passed. The CLI renews it the next time
+    /// it runs on this account; the daemon never does — a renewal would
+    /// end the CLI's own login.
     Expired,
+    /// Logged in with an API key, which is paid per request and has no
+    /// plan limits to show: Codex's `OPENAI_API_KEY` login (D370).
+    ApiKey,
     /// The service answered with this status: 401 for a token it no
     /// longer takes, 429 for too many questions.
     Refused { status: u16 },

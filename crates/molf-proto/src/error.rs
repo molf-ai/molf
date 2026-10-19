@@ -92,6 +92,15 @@ pub enum VoiceFailure {
     Transport { message: String },
     /// The service answered with a refusal: its HTTP status and its words.
     Refused { status: u16, message: String },
+    /// The local recogniser's Python could not be started (D386):
+    /// `command` as run, `message` what the system said.
+    NoPython { command: String, message: String },
+    /// That Python has no faster-whisper, or one that does not import.
+    NoWhisper { command: String, message: String },
+    /// The whisper model could not be downloaded or loaded.
+    NoModel { model: String, message: String },
+    /// The local recogniser failed at the recording, or stopped.
+    Recogniser { message: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

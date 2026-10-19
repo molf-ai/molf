@@ -30,7 +30,7 @@ const VALUED: &[&str] = &[
     "--base-url",
     "--kind",
 ];
-const SWITCHES: &[&str] = &["--json", "--no-enter", "--type", "--help"];
+const SWITCHES: &[&str] = &["--json", "--no-enter", "--type", "--help", "--prepare"];
 
 /// The size a session started from here gets until a window shows it: an
 /// agent's interface laid out for a terminal, not for a strip.
@@ -94,6 +94,10 @@ pub enum Command {
         branch: String,
         base: Option<String>,
         session: NewSession,
+    },
+    Transcribe {
+        file: Option<PathBuf>,
+        prepare: bool,
     },
     /// The host's integrations (D400).
     Integrations,
@@ -291,6 +295,18 @@ pub fn parse(args: Vec<String>) -> Result<Ctl, Usage> {
             parsed.only(&[])?;
             Command::Kill { id: id(words.next())? }
         }
+        // A recording into text by the daemon's speech service (D388): a
+        // file, `-` for standard input; `--prepare` loads the model first,
+        // and alone only that.
+        Some("transcribe") => {
+            parsed.only(&["--prepare"])?;
+            let prepare = parsed.switch("--prepare");
+            let file = words.next().map(PathBuf::from);
+            if file.is_none() && !prepare {
+                return Err(Usage::Missing("FILE"));
+            }
+            Command::Transcribe { file, prepare }
+        }
         Some("worktree") => match words.next() {
             Some("new") => {
                 parsed.only(&["--repo", "--branch", "--base", "--name", "--command", "--cols", "--rows"])?;
@@ -418,6 +434,12 @@ mod tests {
             Command::LastMessage { id: "3fa".into(), transcript: Some("/t.jsonl".into()), wait: Duration::ZERO }
         );
         assert_eq!(command("kill 3fa"), Command::Kill { id: "3fa".into() });
+        assert_eq!(
+            command("transcribe note.ogg --json"),
+            Command::Transcribe { file: Some("note.ogg".into()), prepare: false }
+        );
+        assert_eq!(command("transcribe -"), Command::Transcribe { file: Some("-".into()), prepare: false });
+        assert_eq!(command("transcribe --prepare"), Command::Transcribe { file: None, prepare: true });
         assert_eq!(command(""), Command::Help);
         assert_eq!(command("screen --help"), Command::Help);
     }
@@ -514,5 +536,8 @@ mod tests {
         assert_eq!(parse_line("worktree new --repo /r"), Err(Usage::Missing("--branch")));
         assert_eq!(parse_line("worktree list"), Err(Usage::UnknownCommand("worktree list".into())));
         assert_eq!(parse_line("kill 3fa 4fb"), Err(Usage::Extra("4fb".into())));
+        assert_eq!(parse_line("transcribe"), Err(Usage::Missing("FILE")));
+        assert_eq!(parse_line("transcribe a.wav b.wav"), Err(Usage::Extra("b.wav".into())));
+        assert_eq!(parse_line("send 3fa --prepare"), Err(Usage::UnknownOption("--prepare".into())));
     }
 }

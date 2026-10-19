@@ -178,6 +178,12 @@ impl Shell {
         let Some(host) = self.voice_host(Some(target.session.host)) else {
             return;
         };
+        // The hearer loads its model while the person speaks (D387). The
+        // answer is of no interest here: a failure is met again at the
+        // stop, and said then.
+        if self.connected_to(host) {
+            self.request(host, Call::PrepareTranscribe, |_, _, _| {});
+        }
         let generation = self.voice.generations + 1;
         self.voice.generations = generation;
         // The microphone may go away before anyone says "stop" (V3): its

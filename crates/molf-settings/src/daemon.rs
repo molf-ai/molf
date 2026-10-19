@@ -8,7 +8,10 @@ use molf_platform::Platform;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::{Document, values::Program};
+use crate::{
+    Document,
+    values::{CommandLine, Program},
+};
 
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct DaemonSettings {
@@ -164,17 +167,20 @@ pub struct Voice {
     pub mode: VoiceMode,
     /// BCP-47 tags of the languages spoken, as a hint; empty means detect.
     pub languages: Vec<String>,
-    /// Words the recogniser should expect: names, tools, jargon.
+    /// Words the recogniser should expect: names, tools, jargon. Gemini's
+    /// custom vocabulary, whisper's hotwords.
     pub vocabulary: Vec<String>,
     pub gemini: Gemini,
+    pub whisper: Whisper,
 }
 
-/// Which speech service turns the recording into text. One so far; the knob
-/// exists so that the second one is a value, not a file format change.
+/// Which speech service turns the recording into text: Google's, with a
+/// key, or a model on this host (D385).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum VoiceProvider {
     Gemini,
+    Whisper,
 }
 
 /// `Smart` drops fillers and self-corrections and formats numbers; `Verbatim`
@@ -191,6 +197,84 @@ pub struct Gemini {
     /// `null` reads `GEMINI_API_KEY` from the daemon's environment.
     pub api_key: Option<String>,
     pub model: String,
+}
+
+/// The local recogniser (D385): faster-whisper in a Python process the
+/// daemon starts, keeps loaded between recordings and ends when idle.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Whisper {
+    /// The Python that runs it, with arguments if need be; `None` is
+    /// `python3` on the daemon's PATH. A leading `~/` is the home.
+    pub command: Option<CommandLine>,
+    /// A faster-whisper model name, a Hugging Face repository, or a folder.
+    pub model: String,
+    /// The language spoken, as whisper names it (`"ru"`; the daemon reads
+    /// a tag such as `"ru-RU"` as its first part); `None` detects it in
+    /// each recording.
+    pub language: Option<String>,
+    pub device: WhisperDevice,
+    pub compute_type: WhisperCompute,
+    /// What whisper reads before a recording: spellings to prefer and
+    /// punctuation to copy. Its terms, split at commas, are hotwords as
+    /// well: whisper reads a prompt before the first 30 seconds only.
+    pub prompt: String,
+    /// Minutes without a recording before the model leaves memory; `0`
+    /// after each recording; `None` keeps it while the daemon runs. More
+    /// than a clock can count is `None` too.
+    pub unload_after_minutes: Option<u64>,
+}
+
+/// Where the model runs: `Auto` is the GPU when CTranslate2 sees one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum WhisperDevice {
+    Auto,
+    Cuda,
+    Cpu,
+}
+
+impl WhisperDevice {
+    /// As faster-whisper names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WhisperDevice::Auto => "auto",
+            WhisperDevice::Cuda => "cuda",
+            WhisperDevice::Cpu => "cpu",
+        }
+    }
+}
+
+/// CTranslate2's computation types; `Auto` is float16 on the GPU and int8
+/// on the processor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WhisperCompute {
+    Auto,
+    Float16,
+    Bfloat16,
+    Float32,
+    Int8Float16,
+    Int8Bfloat16,
+    Int8Float32,
+    Int8,
+    Int16,
+}
+
+impl WhisperCompute {
+    /// As CTranslate2 names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WhisperCompute::Auto => "auto",
+            WhisperCompute::Float16 => "float16",
+            WhisperCompute::Bfloat16 => "bfloat16",
+            WhisperCompute::Float32 => "float32",
+            WhisperCompute::Int8Float16 => "int8_float16",
+            WhisperCompute::Int8Bfloat16 => "int8_bfloat16",
+            WhisperCompute::Int8Float32 => "int8_float32",
+            WhisperCompute::Int8 => "int8",
+            WhisperCompute::Int16 => "int16",
+        }
+    }
 }
 
 impl Document for DaemonSettings {

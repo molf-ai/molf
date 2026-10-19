@@ -21,8 +21,8 @@
 //!                         of another build looks for it through ssh
 //!   molf-server ctl …     the daemon for scripts: sessions, screens, input,
 //!                         new sessions and worktrees, waits for an agent,
-//!                         its last message, integrations (`ctl/`),
-//!                         `--json` throughout
+//!                         its last message, a recording into text,
+//!                         integrations (`ctl/`), `--json` throughout
 //!   molf-server mcp       flof's MCP server on stdio, which agents start
 //!                         (`mcp/`, D403): the host's integrations as tools
 //!

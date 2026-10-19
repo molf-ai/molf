@@ -23,6 +23,7 @@ mod integrations;
 mod keyboard;
 mod microphone;
 mod sounds;
+mod whisper;
 mod widgets;
 
 use gpui_kit::component::{

@@ -1,7 +1,8 @@
 //! `molf-server ctl`: the daemon for scripts — list the sessions, read a
 //! screen, type into a session, start one, wait for its agent, read what the
-//! agent last said. Each command is one watcher connection to the daemon of
-//! this machine (`conn.rs`), made the way `status` makes its own.
+//! agent last said, turn a recording into text. Each command is one watcher
+//! connection to the daemon of this machine (`conn.rs`), made the way
+//! `status` makes its own.
 //!
 //! A command of `molf-server` rather than a program of its own: the file
 //! that runs the daemon is the file that goes to a server (RM1), and a
@@ -107,6 +108,7 @@ pub fn run(args: Vec<String>) -> i32 {
         }
         Command::IntegrationDisconnect { id } => integrations::disconnect(&dirs, &id),
         Command::IntegrationPublish { file, name, kind } => integrations::publish(&dirs, &file, name, kind),
+        Command::Transcribe { file, prepare } => transcribe(&dirs, file.as_deref(), prepare),
     };
     match answered {
         Ok(answer) => {
@@ -431,6 +433,106 @@ fn worktree_new(
         "new_branch": made.new_branch,
     });
     new(dirs, &session, Some(worktree))
+}
+
+/// How long a recording may take at the daemon: the first use of a
+/// whisper model downloads it, and the daemon gives that fifteen minutes.
+const TRANSCRIBE_ANSWER: Duration = Duration::from_secs(20 * 60);
+
+/// A recording into text by the daemon's speech service (D388): the same
+/// call and the same configuration as the window's dictation, the text on
+/// standard output and nowhere else. `prepare` first loads the model and
+/// says where it runs, which also tells the load from the recording.
+fn transcribe(dirs: &Dirs, file: Option<&Path>, prepare: bool) -> Result<Answer, Failure> {
+    let audio = file.map(read_audio).transpose()?;
+    let conn = Conn::open(dirs, false)?;
+    let answered = heard(&conn, audio, prepare);
+    conn.close();
+    answered
+}
+
+fn heard(conn: &Conn, audio: Option<Vec<u8>>, prepare: bool) -> Result<Answer, Failure> {
+    let mut value = json!({});
+    let mut said = String::new();
+    if prepare {
+        let started = std::time::Instant::now();
+        match conn.client.call_blocking(Call::PrepareTranscribe, TRANSCRIBE_ANSWER) {
+            CallResult::TranscribeReady { model, device, compute_type } => {
+                said = [Some(model.clone()), device.clone(), compute_type.clone()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                value["ready"] = json!({
+                    "model": model,
+                    "device": device,
+                    "compute_type": compute_type,
+                    "seconds": started.elapsed().as_secs_f64(),
+                });
+            }
+            other => return Err(voice_failure(other)),
+        }
+    }
+    if let Some(audio) = audio {
+        let (bytes, started) = (audio.len(), std::time::Instant::now());
+        match conn.client.call_blocking(Call::Transcribe { audio }, TRANSCRIBE_ANSWER) {
+            CallResult::Text { text } => {
+                value["text"] = json!(text);
+                value["bytes"] = json!(bytes);
+                value["seconds"] = json!(started.elapsed().as_secs_f64());
+                said = text;
+            }
+            other => return Err(voice_failure(other)),
+        }
+    }
+    Ok(Answer::ok(value, said))
+}
+
+/// The recording's bytes: a file, or standard input for `-`.
+fn read_audio(path: &Path) -> Result<Vec<u8>, Failure> {
+    if path == Path::new("-") {
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .read_to_end(&mut bytes)
+            .map_err(|error| Failure::new("stdin", 2, t!("ctl-stdin-unreadable", error = error.to_string())))?;
+        return Ok(bytes);
+    }
+    std::fs::read(path).map_err(|error| {
+        Failure::new(
+            "unreadable",
+            2,
+            t!("ctl-file-unreadable", path = path.display().to_string(), error = error.to_string()),
+        )
+    })
+}
+
+/// Why there is no text, in the words of this catalogue: the daemon's
+/// reason is typed (V6), and the details in it are a service's or a
+/// Python's, quoted.
+fn voice_failure(result: CallResult) -> Failure {
+    use molf_proto::VoiceFailure;
+    let CallResult::Error(error) = &result else { return conn::unexpected(result) };
+    let message = match error.voice_failure() {
+        None => return conn::refused(error),
+        Some(VoiceFailure::Disabled) => t!("ctl-voice-disabled"),
+        Some(VoiceFailure::NoApiKey) => t!("ctl-voice-no-api-key"),
+        Some(VoiceFailure::TooLong) => t!("ctl-voice-too-long"),
+        Some(VoiceFailure::Transport { message }) => t!("ctl-voice-unreachable", error = message.clone()),
+        Some(VoiceFailure::Refused { status, message }) => {
+            t!("ctl-voice-refused", status = status.to_string(), error = message.clone())
+        }
+        Some(VoiceFailure::NoPython { command, message }) => {
+            t!("ctl-voice-no-python", command = command.clone(), error = message.clone())
+        }
+        Some(VoiceFailure::NoWhisper { command, message }) => {
+            t!("ctl-voice-no-whisper", command = command.clone(), error = message.clone())
+        }
+        Some(VoiceFailure::NoModel { model, message }) => {
+            t!("ctl-voice-no-model", model = model.clone(), error = message.clone())
+        }
+        Some(VoiceFailure::Recogniser { message }) => t!("ctl-voice-recogniser", error = message.clone()),
+    };
+    Failure::new("voice", 2, message)
 }
 
 /// Why the daemon made no worktree, with the codes `worktree new` had

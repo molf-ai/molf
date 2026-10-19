@@ -352,14 +352,23 @@ pub enum Call {
     },
     // ---- speech
     /// Audio into text by the daemon's speech service (V6): a WAV — 16 kHz,
-    /// mono, 16-bit — and the answer is `Text`. The daemon holds the
-    /// provider and its key, so any client can ask; where the text goes is
-    /// the caller's business. Bytes, not a file: the recording is the
-    /// caller's, and the daemon may be on another machine one day.
+    /// mono, 16-bit, what the window records — or another container the
+    /// provider reads (`ctl transcribe`, D388), and the answer is `Text`.
+    /// The daemon holds the provider and its key, so any client can ask;
+    /// the text comes back to the caller and goes nowhere else — a
+    /// terminal, a message being written: the caller's business. Bytes,
+    /// not a file: the recording is the caller's, and the daemon may be on
+    /// another machine.
     Transcribe {
         #[serde(with = "serde_bytes")]
         audio: Vec<u8>,
     },
+    /// The speech service made ready for a `Transcribe` soon (D387): the
+    /// local recogniser loads its model now, while the person speaks,
+    /// rather than after. Answered once it is ready, with
+    /// `TranscribeReady`, or with the `VoiceFailure` a `Transcribe` would
+    /// meet. Free when it is ready already.
+    PrepareTranscribe,
     // ---- git (D300): the repository the session's folder is in, on its
     // host, asked in the session's environment
     /// What it looks like now: `GitStatus`.
@@ -649,6 +658,16 @@ pub enum CallResult {
     },
     Text {
         text: String,
+    },
+    /// The answer to `PrepareTranscribe` (D387): the model that will
+    /// listen; where it runs and with what numbers — `cuda` and `float16`
+    /// — for one on the daemon's machine, `None` for a service elsewhere.
+    TranscribeReady {
+        model: String,
+        #[serde(default)]
+        device: Option<String>,
+        #[serde(default)]
+        compute_type: Option<String>,
     },
     /// The answer to `OpenPairing`: the link as the QR carries it, and its
     /// parts for a dialog that shows them apart (MB4).

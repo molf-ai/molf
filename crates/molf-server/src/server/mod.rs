@@ -38,6 +38,7 @@ mod worktrees;
 use gate::{Gate, gate};
 use socket::handshake;
 pub use socket::listen;
+pub(crate) use voice::{whisper_outdated, whisper_settle};
 
 /// Screens an attachment may have sent and not yet had acknowledged (D144,
 /// D288). One was the first rule: across 200 ms of ping that is five

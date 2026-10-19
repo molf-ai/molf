@@ -8,7 +8,7 @@
 //! a tab or row being dragged, `group` the splits and groups, `sidebar` the
 //! session list on the window's material, `tab` one tab of a strip,
 //! `top_bar` what the window says of itself and the island's foot, `ask`
-//! `ssh`'s question.
+//! `ssh`'s question, `side` the panels at the island's right.
 //!
 //! The window is drawn as a sidebar and an island (D289): the session list
 //! straight on the window's material, the desktop blurred through it, and
@@ -27,6 +27,7 @@ use molf_layout::{Axis, Content, GroupId, Node, TabId, WindowId, Zone};
 
 use super::{
     look::{self, Surfaces},
+    preview::{Preview, PreviewEvent, PreviewPanel},
     sessions::SessionList,
     shell::{self, Dragged, Shell, ShellEvent},
 };
@@ -36,6 +37,7 @@ mod actions;
 mod ask;
 mod drag;
 mod group;
+pub(in crate::gui) mod side;
 mod sidebar;
 mod tab;
 mod top_bar;
@@ -168,6 +170,9 @@ pub struct WindowView {
     backdrop: Option<(Surfaces, f32)>,
     /// The Changes panel at the right edge, while open (D300).
     changes: Option<gpui_kit::Entity<crate::gui::changes::ChangesPanel>>,
+    /// A Markdown file a terminal named, at the right edge, while open
+    /// (D449); its Close is heard here.
+    preview: Option<(gpui_kit::Entity<PreviewPanel>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -177,6 +182,51 @@ impl WindowView {
     #[cfg(test)]
     pub(crate) fn list(&self) -> &gpui_kit::Entity<SessionList> {
         &self.list
+    }
+
+    /// The Markdown preview, while open.
+    #[cfg(test)]
+    pub(crate) fn preview(&self) -> Option<&gpui_kit::Entity<PreviewPanel>> {
+        self.preview.as_ref().map(|(panel, _)| panel)
+    }
+
+    /// A file asked for this window (D449): into the preview, opened for
+    /// it if it is closed. A file read again never comes here: it goes to
+    /// the panel that asked (`PreviewPanel::reload`).
+    fn show_preview(&mut self, shown: Preview, cx: &mut Context<Self>) {
+        match &self.preview {
+            Some((panel, _)) => panel.update(cx, |panel, cx| panel.show(shown, cx)),
+            None => {
+                let panel = cx.new(|_| PreviewPanel::new(shown));
+                let close = cx.subscribe(&panel, |this, _, event: &PreviewEvent, cx| match event {
+                    PreviewEvent::Close => {
+                        this.preview = None;
+                        let id = this.id;
+                        shell::later(cx, move |shell, _| shell.preview_closed(id));
+                        cx.notify();
+                    }
+                });
+                self.preview = Some((panel, close));
+                cx.notify();
+            }
+        }
+    }
+
+    /// A panel's left edge dragged to `left` of the island's right, the
+    /// island `island` wide (`side::dragged`).
+    fn drag_side(&mut self, which: side::Edge, island: f32, left: f32, cx: &mut Context<Self>) {
+        let preview = self.preview.as_ref().map(|(panel, _)| panel.clone());
+        let wanted = [
+            preview.as_ref().map(|panel| panel.read(cx).width()),
+            self.changes.as_ref().map(|panel| panel.read(cx).width()),
+        ];
+        let [preview_width, changes_width] = side::dragged(which, wanted, island, left);
+        if let (Some(panel), Some(width)) = (preview, preview_width) {
+            panel.update(cx, |panel, cx| panel.set_width(width, cx));
+        }
+        if let (Some(panel), Some(width)) = (self.changes.clone(), changes_width) {
+            panel.update(cx, |panel, cx| panel.set_width(width, cx));
+        }
     }
 
     pub fn new(id: WindowId, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -196,10 +246,17 @@ impl WindowView {
                 this.to_terminal = true;
                 this.refocus(window, cx);
             }
-            ShellEvent::FocusTerminal(_) | ShellEvent::PairingClosed { .. } => {}
+            ShellEvent::Preview(id, shown) if *id == this.id => this.show_preview(shown.clone(), cx),
+            ShellEvent::FocusTerminal(_) | ShellEvent::PairingClosed { .. } | ShellEvent::Preview(..) => {}
         });
         let activation = cx.observe_window_activation(window, move |this, window, cx| {
             if window.is_window_active() {
+                // Back from the browser or the editor: the file shown may
+                // have changed meanwhile (D449). Quietly — a file gone keeps
+                // what is shown.
+                if let Some(panel) = this.preview.as_ref().map(|(panel, _)| panel.clone()) {
+                    panel.update(cx, |panel, cx| panel.reload(true, cx));
+                }
                 let id = this.id;
                 shell::later(cx, move |shell, cx| {
                     shell.worktrees_on_return(cx);
@@ -244,6 +301,7 @@ impl WindowView {
             ask: None,
             backdrop: None,
             changes: None,
+            preview: None,
             _subscriptions: vec![observe, events, activation, bounds],
         }
     }
@@ -506,18 +564,28 @@ impl WindowView {
             .bg(frame.surfaces.island(&frame.chrome))
             .shadow(look::island_shadow())
             .overflow_hidden()
-            // The Changes panel, while open, at the island's right (D300).
-            // The groups give it room (D436): they are as wide as the
-            // island, and without a box that may shrink they pushed the
-            // panel past the island's edge, out of sight.
+            // The preview and the Changes panel, while open, at the
+            // island's right (D300, D449), in a box of their own that keeps
+            // to its share (`side`). The groups give them room (D436): they
+            // are as wide as the island, and without a box that may shrink
+            // they pushed the panels past the island's edge, out of sight.
             .child(
                 div()
+                    .id("island-row")
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
                     .flex()
+                    .on_drag_move(cx.listener(|this, event: &DragMoveEvent<side::Edge>, _, cx| {
+                        let which = *event.drag(cx);
+                        let left = f32::from(event.bounds.right() - event.event.position.x);
+                        this.drag_side(which, f32::from(event.bounds.size.width), left, cx);
+                    }))
                     .child(div().flex_1().min_w_0().h_full().overflow_hidden().child(content))
-                    .children(self.changes.clone()),
+                    .children(side::panels(
+                        self.preview.as_ref().map(|(panel, _)| panel.clone().into_any_element()),
+                        self.changes.clone().map(IntoElement::into_any_element),
+                    )),
             )
             .children(self.island_foot(shell, frame, cx))
             .into_any_element()

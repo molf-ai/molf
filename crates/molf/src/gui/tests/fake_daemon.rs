@@ -112,6 +112,14 @@ pub(super) struct StandIn {
     /// paste.dev.su as this host has it (D400): `None` is not connected.
     /// The stand-in speaks no HTTP: any token connects.
     pub(super) pastedev: RefCell<Option<molf_proto::IntegrationInfo>>,
+
+    /// The files `ReadFile` reads (D449), by absolute path; a relative
+    /// path is read in the session's folder, as the daemon reads it.
+    pub(super) files: RefCell<std::collections::HashMap<PathBuf, String>>,
+    /// Hold `ReadFile` replies: the daemon reads each on a thread of its
+    /// own, and they come back in any order, after the person moved on.
+    pub(super) hold_reads: std::cell::Cell<bool>,
+    pub(super) read_replies: RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>>,
 }
 
 impl StandIn {
@@ -148,6 +156,22 @@ impl StandIn {
 }
 
 impl StandIn {
+    /// `ReadFile` (D449): one of `files`, by the path the terminal showed.
+    fn read_file(&self, session: molf_proto::SessionId, path: &str) -> CallResult {
+        let Some(cwd) = self.sessions.borrow().iter().find(|s| s.id == session).map(|s| s.cwd.clone()) else {
+            return CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::NoSuchSession));
+        };
+        let path = cwd.as_path().join(path);
+        match self.files.borrow().get(&path) {
+            Some(text) => {
+                CallResult::File(molf_proto::FileText { path: molf_proto::WirePath::new(path), text: text.clone() })
+            }
+            None => {
+                CallResult::FileRefused(molf_proto::FileFailure::NotFound { path: molf_proto::WirePath::new(path) })
+            }
+        }
+    }
+
     /// The integrations as this daemon tells them.
     pub(super) fn integrations(&self) -> Vec<molf_proto::IntegrationInfo> {
         let none = molf_proto::IntegrationInfo {
@@ -636,6 +660,7 @@ impl Backend for Daemon {
         let held = self.0.hold_removals.get() && matches!(call, Call::RemoveWorktree(_));
         let transcribing = self.0.hold_transcription.get() && matches!(call, Call::Transcribe { .. });
         let uploading = self.0.hold_uploads.get() && matches!(call, Call::Upload(_));
+        let reading = self.0.hold_reads.get() && matches!(call, Call::ReadFile { .. });
         let (result, updates) = match call {
             call @ (Call::ListIntegrations
             | Call::ConnectIntegration { .. }
@@ -643,6 +668,10 @@ impl Backend for Daemon {
             | Call::PublishPaste { .. }) => {
                 self.0.calls.borrow_mut().push(call.clone());
                 self.0.integration(call)
+            }
+            Call::ReadFile { session, path } => {
+                self.0.calls.borrow_mut().push(Call::ReadFile { session, path: path.clone() });
+                (self.0.read_file(session, &path), Vec::new())
             }
             call => self.0.answer(call),
         };
@@ -657,6 +686,8 @@ impl Backend for Daemon {
             self.0.upload_replies.borrow_mut().push(Box::new(move || reply(result)));
         } else if held {
             self.0.removal_replies.borrow_mut().push_back(Box::new(move || reply(result)));
+        } else if reading {
+            self.0.read_replies.borrow_mut().push_back(Box::new(move || reply(result)));
         } else {
             reply(result);
         }

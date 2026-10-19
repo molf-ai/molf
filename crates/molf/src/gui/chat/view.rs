@@ -1009,13 +1009,26 @@ fn user_row(
 
 /// The agent's answer: Markdown that selects across its blocks (D443), a
 /// copy button in the corner of each code block, the "…" beside it and the
-/// same menu on a right click.
+/// same menu on a right click. A link in it goes where one in the session's
+/// terminal would (D449): an address to the browser, a Markdown file of the
+/// session's host into the window's preview, any other scheme nowhere.
 fn answer_row(number: u64, text: &SharedString, view: &WeakEntity<ChatView>, cx: &App) -> AnyElement {
     let menu = MessageMenu::new(view, text.clone(), Some(PasteKind::Markdown), cx);
     let answer_menu = menu.clone();
+    let session = view.upgrade().map(|view| {
+        let view = view.read(cx);
+        key(view.host, view.session)
+    });
     let answer = TextView::markdown(("chat-text", number as usize), text.clone())
         .selectable(true)
-        .code_block_actions(move |block, _, _| code_copy(number, block.code()));
+        .code_block_actions(move |block, _, _| code_copy(number, block.code()))
+        .on_link_click(move |url, event, _, cx| {
+            if let Some(session) = session
+                && crate::gui::preview::follows(event)
+            {
+                crate::gui::preview::follow_link(session, None, url, cx);
+            }
+        });
     div()
         .w_full()
         .flex()

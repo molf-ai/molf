@@ -22,6 +22,7 @@ mod conversations;
 mod convert;
 mod cwd;
 mod entry;
+mod files;
 mod git;
 mod hub;
 mod integrations;

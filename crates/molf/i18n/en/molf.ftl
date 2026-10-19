@@ -1435,6 +1435,16 @@ changes-error-timed-out = { $seconds ->
 changes-error-command-silent = { $program } failed and said nothing.
 changes-error-command = { $program } failed: { $detail }
 
+## The Markdown preview (D449): a file a terminal names, beside it
+
+preview-reload = Reload
+preview-close = Close preview
+preview-not-found = No file at { $path }.
+preview-not-a-file = { $path } is not a file.
+preview-too-large = { $path } is too large to show here.
+preview-not-text = { $path } is not text.
+preview-unreadable = { $path } could not be read: { $detail }
+
 ## Writing to an agent outside its terminal (D291)
 
 compose-placeholder = Write a message…

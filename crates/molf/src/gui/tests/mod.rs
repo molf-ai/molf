@@ -18,6 +18,7 @@ mod list;
 mod pairing;
 mod plus;
 mod ports;
+mod preview;
 mod projects;
 mod settings;
 mod terminal;

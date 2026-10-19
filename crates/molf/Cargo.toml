@@ -38,6 +38,10 @@ fluent-langneg = "0.13"
 
 # The tray icon's PNG, decoded once into the pixmap the host wants (TR1).
 png = "0.18"
+# A picture pasted into the chat (D361): its tile made small once, and a
+# kind the agent cannot take (a TIFF off the Mac's clipboard) made a PNG.
+# The version and the decoders GPUI already builds.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 # The paired phones' dates in the host's own time zone; GPUI builds it
 # with the clock already.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

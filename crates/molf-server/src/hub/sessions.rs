@@ -219,6 +219,7 @@ impl Hub {
         }
         drop(registry);
         entry.wake_watchers();
+        self.uploads.forget(id);
         // Closed by the person: it does not come back (D296).
         self.keep();
         self.consider_idle_exit();

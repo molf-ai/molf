@@ -30,8 +30,9 @@ pub(super) fn gate(peer: Option<Peer>, message: &ClientMessage) -> Gate {
 }
 
 /// The phone's list (spec/mobile.md MB5, the remote client's allow-list):
-/// sessions and what is done in them, its theme, dictation, and the
-/// host's Claude Code account (D340). Not the GUI seat, not the daemon's
+/// sessions and what is done in them — pictures for an agent among it
+/// (D364) — its theme, dictation, and the host's Claude Code account
+/// (D340). Not the GUI seat, not the daemon's
 /// end, not pairing and devices — those are the desk's.
 fn allowed_to_phones(call: &Call) -> bool {
     matches!(
@@ -48,6 +49,8 @@ fn allowed_to_phones(call: &Call) -> bool {
             | Call::Kill { .. }
             | Call::MarkSeen { .. }
             | Call::Submit { .. }
+            // A picture for the agent, taken with the phone (D364).
+            | Call::Upload(_)
             | Call::ChatAttach { .. }
             | Call::ChatDetach { .. }
             | Call::ChatAnswer { .. }

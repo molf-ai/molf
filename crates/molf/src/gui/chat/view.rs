@@ -11,7 +11,11 @@
 //! nothing here can leave it in a state it would not be in anyway. What
 //! this view holds is the client's copy (`molf_core::chat`) and what is open.
 
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
@@ -21,15 +25,19 @@ use gpui_kit::component::{
     text::TextView,
 };
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, Role, SharedString, Subscription, WeakEntity,
-    Window, div, prelude::*,
+    AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, Hsla, Image, ObjectFit, Role,
+    SharedString, Subscription, WeakEntity, Window, div, img, prelude::*,
 };
 use molf_core::chat::{Applied, ChatStore, Sending};
 use molf_proto::{
-    AgentState, Call, CallResult, ChatAsk, ChatItem, ChatLine, ChatLive, InputEvent, LineMark, NoteKind, SessionId,
+    AgentState, Attachment, Call, CallResult, ChatAsk, ChatItem, ChatLine, ChatLive, InputEvent, LineMark, NoteKind,
+    SessionId,
 };
 
-use super::composer::{ChatComposer, ComposerEvent};
+use super::{
+    composer::{ChatComposer, ComposerEvent, Outgoing},
+    pictures::{Picture, PictureEvent, Stage},
+};
 use crate::{
     gui::{
         control::control_with_id,
@@ -56,6 +64,34 @@ pub enum ChatEvent {
     ShowTerminal,
 }
 
+/// The small copies of a message's pictures, as sent from this window
+/// (D361): `None` for one not made yet. Equal when they are the same
+/// copies — a row is rebuilt often, and the pictures are not compared.
+#[derive(Clone, Default)]
+struct Thumbs(Rc<[Option<Arc<Image>>]>);
+
+impl PartialEq for Thumbs {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+            && self.0.iter().zip(other.0.iter()).all(|pair| match pair {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            })
+    }
+}
+
+/// A message of this window's on its way (D291, D361): what is typed into
+/// the agent, and the pictures pasted into it, which it waits for.
+struct Sent {
+    text: String,
+    pictures: Vec<(u32, Entity<Picture>)>,
+    /// Gone to the daemon — or refused for a picture that did not get
+    /// there.
+    out: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
 /// One row of the list, as drawn: built from the copy whenever it changes,
 /// so the list's renderer, which outlives this frame, owns what it draws.
 #[derive(Clone, PartialEq)]
@@ -67,6 +103,8 @@ enum Row {
         text: SharedString,
         /// Pictures that came with it: the text names them `[Image #N]`.
         images: u32,
+        /// Their small copies, when this window sent them.
+        thumbs: Option<Thumbs>,
     },
     Assistant {
         number: u64,
@@ -118,6 +156,7 @@ enum Row {
         text: SharedString,
         state: Sending,
         why: Option<SharedString>,
+        thumbs: Thumbs,
     },
     Ask(ChatAsk),
 }
@@ -138,6 +177,13 @@ pub struct ChatView {
     /// The agent's state, as its session says: in a turn, a tool without a
     /// result is running, not abandoned.
     state: Option<AgentState>,
+    /// This window's messages the conversation does not show yet, by their
+    /// pending id: what is sent again, and the pictures waited for.
+    sent: HashMap<u64, Sent>,
+    /// The pictures of messages sent from here that the conversation shows
+    /// now, by item number, with the item's text to make sure it is still
+    /// that message: the conversation keeps only a count of them.
+    sent_thumbs: HashMap<u64, (String, Thumbs)>,
     _subscription: Subscription,
 }
 
@@ -151,9 +197,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = cx.new(|cx| ChatComposer::new(window, cx));
+        let composer = cx.new(|cx| ChatComposer::new(host, session, window, cx));
         let subscription = cx.subscribe_in(&composer, window, |this, _, event: &ComposerEvent, _, cx| match event {
-            ComposerEvent::Send(text) => this.send(text.clone(), cx),
+            ComposerEvent::Send(outgoing) => this.send(outgoing.clone(), cx),
             ComposerEvent::Command(command) => this.command(command.clone(), cx),
             ComposerEvent::Interrupt => this.interrupt(cx),
             ComposerEvent::ShowTerminal => cx.emit(ChatEvent::ShowTerminal),
@@ -172,6 +218,8 @@ impl ChatView {
             composer,
             attached: false,
             state: None,
+            sent: HashMap::new(),
+            sent_thumbs: HashMap::new(),
             _subscription: subscription,
         }
     }
@@ -245,7 +293,9 @@ impl ChatView {
         if news {
             self.composer.update(cx, |composer, cx| composer.set_live(&live, cx));
         }
-        match self.store.apply(reset, first, items, live) {
+        let applied = self.store.apply(reset, first, items, live);
+        self.settled(cx);
+        match applied {
             Applied::Taken { changed: true } => self.rebuild(cx),
             Applied::Taken { changed: false } => {}
             Applied::Gap => {
@@ -261,13 +311,78 @@ impl ChatView {
         shell::later(cx, move |shell, cx| shell.call(host, Call::ChatDetach { session }, cx));
     }
 
+    /// Messages of this window the conversation has brought back: their
+    /// pictures' small copies stay, by the item each became.
+    fn settled(&mut self, cx: &App) {
+        for (id, number) in self.store.take_settled() {
+            let Some(sent) = self.sent.remove(&id) else { continue };
+            if sent.pictures.is_empty() {
+                continue;
+            }
+            let Some(ChatItem::User { text, .. }) =
+                number.checked_sub(self.store.first()).and_then(|i| self.store.items().get(i as usize))
+            else {
+                continue;
+            };
+            let thumbs = sent.pictures.iter().map(|(_, picture)| picture.read(cx).thumb()).collect();
+            self.sent_thumbs.insert(number, (text.clone(), Thumbs(thumbs)));
+        }
+    }
+
     // ------------------------------------------------------------ the person
 
-    /// A message, shown at once and sent whole (D291).
-    fn send(&mut self, text: String, cx: &mut Context<Self>) {
-        let id = self.store.send(text.clone());
+    /// A message, shown at once and sent whole (D291) — once its pictures
+    /// are on the agent's host (D361).
+    fn send(&mut self, outgoing: Outgoing, cx: &mut Context<Self>) {
+        let Outgoing { shown, text, pictures } = outgoing;
+        let id = self.store.send(shown);
+        let subscriptions = pictures
+            .iter()
+            .map(|(_, picture)| cx.subscribe(picture, |this, _, _: &PictureEvent, cx| this.pictures_moved(cx)))
+            .collect();
+        self.sent.insert(id, Sent { text, pictures, out: false, _subscriptions: subscriptions });
         self.rebuild(cx);
         self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+        self.submit(id, cx);
+    }
+
+    /// A picture moved on: a message whose pictures are all there now goes
+    /// out, and the tiles show what they are.
+    fn pictures_moved(&mut self, cx: &mut Context<Self>) {
+        let waiting: Vec<u64> = self.sent.iter().filter(|(_, sent)| !sent.out).map(|(id, _)| *id).collect();
+        for id in waiting {
+            self.submit(id, cx);
+        }
+        self.rebuild(cx);
+    }
+
+    /// The message `id` to the agent, if its pictures are all on the host;
+    /// refused with the reason of one that will not get there.
+    fn submit(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(sent) = self.sent.get(&id).filter(|sent| !sent.out) else { return };
+        let mut attachments = Vec::new();
+        let mut failed = None;
+        for (at, picture) in &sent.pictures {
+            match picture.read(cx).stage() {
+                Stage::Ready(path) => attachments.push(Attachment { at: *at, path: path.clone() }),
+                Stage::Failed(why) => {
+                    failed = Some(why.clone());
+                    break;
+                }
+                // On its way: the message goes when it is there.
+                Stage::Preparing | Stage::Sending { .. } => return,
+            }
+        }
+        let text = sent.text.clone();
+        if let Some(sent) = self.sent.get_mut(&id) {
+            sent.out = true;
+        }
+        if let Some(why) = failed {
+            self.store.refused(id);
+            self.refusals.push((id, why));
+            self.rebuild(cx);
+            return;
+        }
         let (host, session) = (self.host, self.session);
         let view = cx.entity().downgrade();
         shell::later(cx, move |shell, cx| {
@@ -279,7 +394,8 @@ impl ChatView {
                 refuse(&view, id, &error, cx);
                 return;
             }
-            shell.request(host, Call::Submit { session, incarnation, text }, move |_, result, cx| match result {
+            let call = Call::Submit { session, incarnation, text, attachments };
+            shell.request(host, call, move |_, result, cx| match result {
                 CallResult::Error(error) => refuse(&view, id, &error, cx),
                 _ => {
                     if let Some(view) = view.upgrade() {
@@ -301,7 +417,8 @@ impl ChatView {
         let (host, session) = (self.host, self.session);
         shell::later(cx, move |shell, _| {
             let Some(incarnation) = shell.session(key(host, session)).map(|info| info.incarnation) else { return };
-            shell.request(host, Call::Submit { session, incarnation, text }, move |shell, result, cx| {
+            let call = Call::Submit { session, incarnation, text, attachments: Vec::new() };
+            shell.request(host, call, move |shell, result, cx| {
                 if let CallResult::Error(error) = result {
                     shell.fail(host, &error, cx);
                 }
@@ -309,13 +426,26 @@ impl ChatView {
         });
     }
 
+    /// A refused message as a new one, its pictures that failed on their
+    /// way sent again.
     fn resend(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(text) = self.store.pending().iter().find(|p| p.id == id).map(|p| p.text.clone()) else { return };
+        let Some(shown) = self.store.pending().iter().find(|p| p.id == id).map(|p| p.text.clone()) else { return };
+        let sent = self.sent.remove(&id);
         self.forget(id, cx);
-        self.send(text, cx);
+        let outgoing = match sent {
+            Some(Sent { text, pictures, .. }) => {
+                for (_, picture) in &pictures {
+                    picture.update(cx, |picture, cx| picture.retry(cx));
+                }
+                Outgoing { shown, text, pictures }
+            }
+            None => Outgoing { text: shown.clone(), shown, pictures: Vec::new() },
+        };
+        self.send(outgoing, cx);
     }
 
     fn forget(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.sent.remove(&id);
         self.store.forget(id);
         self.refusals.retain(|(refused, _)| *refused != id);
         self.rebuild(cx);
@@ -349,7 +479,7 @@ impl ChatView {
     /// The rows anew from the copy; the list told which of them changed, so
     /// it measures those again and keeps its place.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let rows = self.rows();
+        let rows = self.rows(cx);
         let old = self.rows.clone();
         let same = old.iter().zip(rows.iter()).take_while(|(a, b)| a == b).count();
         self.rows = Rc::new(rows);
@@ -364,7 +494,7 @@ impl ChatView {
         cx.notify();
     }
 
-    fn rows(&self) -> Vec<Row> {
+    fn rows(&self, cx: &App) -> Vec<Row> {
         let items = self.store.items();
         let results: std::collections::HashMap<&str, (&str, bool)> = items
             .iter()
@@ -382,7 +512,16 @@ impl ChatView {
                 let number = self.store.first() + i as u64;
                 let opened = |kind: &str| self.opened.contains(&SharedString::from(format!("{kind}-{number}")));
                 Some(match item {
-                    ChatItem::User { text, images } => Row::User { number, text: text.clone().into(), images: *images },
+                    ChatItem::User { text, images } => Row::User {
+                        number,
+                        text: text.clone().into(),
+                        images: *images,
+                        thumbs: self
+                            .sent_thumbs
+                            .get(&number)
+                            .filter(|(said, thumbs)| said == text && thumbs.0.len() == *images as usize)
+                            .map(|(_, thumbs)| thumbs.clone()),
+                    },
                     ChatItem::Assistant { text } => Row::Assistant { number, text: text.clone().into() },
                     ChatItem::Thinking { text } => {
                         Row::Thinking { number, text: text.clone().into(), open: opened("thinking") }
@@ -429,6 +568,9 @@ impl ChatView {
             text: pending.text.clone().into(),
             state: pending.state,
             why: self.refusals.iter().find(|(id, _)| *id == pending.id).map(|(_, why)| why.clone()),
+            thumbs: self.sent.get(&pending.id).map_or_else(Thumbs::default, |sent| {
+                Thumbs(sent.pictures.iter().map(|(_, picture)| picture.read(cx).thumb()).collect())
+            }),
         }));
         if let Some(ask) = &self.store.live().ask {
             rows.push(Row::Ask(ask.clone()));
@@ -459,23 +601,35 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
     match row {
         Row::Loading => quiet(t!("chat-loading"), theme),
         Row::Empty => quiet(t!("chat-empty"), theme),
-        Row::User { number, text, images } => {
+        Row::User { number, text, images, thumbs } => {
             let number = *number;
-            // A picture of the conversation's is not sent to the window:
-            // a tile says one was there, the text says where (`[Image #N]`).
-            let tiles = (*images > 0).then(|| {
-                div().flex().flex_wrap().justify_end().gap(rems_from_px(4.)).children((1..=*images).map(|n| {
+            // A picture of the conversation's is not sent to the window: a
+            // tile says one was there, the text says where (`[Image #N]`) —
+            // unless this window sent it, and still has it (D361).
+            let tiles = match thumbs {
+                Some(thumbs) => Some(sent_pictures(&format!("chat-sent-picture-{number}"), thumbs, theme)),
+                None => (*images > 0).then(|| {
                     div()
-                        .debug_selector(move || format!("chat-image-tile-{number}-{n}"))
-                        .size(rems_from_px(36.))
                         .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(rems_from_px(8.))
-                        .bg(theme.muted)
-                        .child(Icon::default().path("icons/image.svg").small().text_color(theme.muted_foreground))
-                }))
-            });
+                        .flex_wrap()
+                        .justify_end()
+                        .gap(rems_from_px(4.))
+                        .children((1..=*images).map(|n| {
+                            div()
+                                .debug_selector(move || format!("chat-image-tile-{number}-{n}"))
+                                .size(rems_from_px(36.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(rems_from_px(8.))
+                                .bg(theme.muted)
+                                .child(
+                                    Icon::default().path("icons/image.svg").small().text_color(theme.muted_foreground),
+                                )
+                        }))
+                        .into_any_element()
+                }),
+            };
             div()
                 .w_full()
                 .flex()
@@ -583,7 +737,9 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
             // Drawn as rows of their own (`rows`).
             _ => div().into_any_element(),
         },
-        Row::Pending { id, text, state, why } => pending_row(*id, text, *state, why, view, theme),
+        Row::Pending { id, text, state, why, thumbs } => {
+            pending_row(PendingRow { id: *id, text, state: *state, why, thumbs }, view, theme)
+        }
         Row::Ask(ask) => ask_card(ask, view, theme, cx),
     }
 }
@@ -759,22 +915,67 @@ fn output_row(number: u64, text: &SharedString, open: bool, view: &WeakEntity<Ch
         .into_any_element()
 }
 
-/// A message of ours the conversation does not show yet: dimmed while on
-/// its way, with the reason and the way out when refused.
-fn pending_row(
+/// The pictures of a message sent from this window, over its bubble: each
+/// its small copy, as the composer's tile showed it (D361).
+fn sent_pictures(id: &str, thumbs: &Thumbs, theme: &Theme) -> AnyElement {
+    let id: SharedString = id.to_string().into();
+    div()
+        .flex()
+        .flex_wrap()
+        .justify_end()
+        .gap(rems_from_px(6.))
+        .children(thumbs.0.iter().enumerate().map(|(n, thumb)| {
+            let selector = format!("{id}-{}", n + 1);
+            let picture: AnyElement = match thumb {
+                Some(thumb) => img(thumb.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+                None => div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::default().path("icons/image.svg").small().text_color(theme.muted_foreground))
+                    .into_any_element(),
+            };
+            div()
+                .debug_selector(move || selector.clone())
+                .size(rems_from_px(look::SENT_PICTURE))
+                .rounded(rems_from_px(look::PICTURE_RADIUS))
+                .overflow_hidden()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.muted)
+                .child(picture)
+        }))
+        .into_any_element()
+}
+
+/// What a pending row is drawn from.
+struct PendingRow<'a> {
     id: u64,
-    text: &SharedString,
+    text: &'a SharedString,
     state: Sending,
-    why: &Option<SharedString>,
-    view: &WeakEntity<ChatView>,
-    theme: &Theme,
-) -> AnyElement {
+    why: &'a Option<SharedString>,
+    thumbs: &'a Thumbs,
+}
+
+/// A message of ours the conversation does not show yet: dimmed while on
+/// its way, with the reason and the way out when refused; its pictures
+/// over it.
+fn pending_row(pending: PendingRow, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyElement {
+    let PendingRow { id, text, state, why, thumbs } = pending;
+    let refused = state == Sending::Refused;
+    let pictures = (!thumbs.0.is_empty()).then(|| {
+        div().opacity(if refused { 1.0 } else { 0.6 }).child(sent_pictures(
+            &format!("chat-pending-picture-{id}"),
+            thumbs,
+            theme,
+        ))
+    });
     let status = match state {
         Sending::Out => t!("chat-sending"),
         Sending::Delivered => t!("chat-delivered"),
         Sending::Refused => t!("chat-not-sent"),
     };
-    let refused = state == Sending::Refused;
     let (retry, dismiss) = (view.clone(), view.clone());
     div()
         .w_full()
@@ -782,6 +983,7 @@ fn pending_row(
         .flex_col()
         .items_end()
         .gap(rems_from_px(4.))
+        .children(pictures)
         .child(
             div()
                 .debug_selector(move || format!("chat-pending-{id}"))
@@ -1073,6 +1275,11 @@ impl Render for ChatView {
             .id(("chat", self.session.0 as usize))
             .debug_selector(|| "chat".to_string())
             .key_context("Chat")
+            // Files dropped anywhere on the chat go to its composer (D361).
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                let paths = paths.paths().to_vec();
+                this.composer.update(cx, |composer, cx| composer.attach_files(paths, window, cx));
+            }))
             .size_full()
             .flex()
             .flex_col()

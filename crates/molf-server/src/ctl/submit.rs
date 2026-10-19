@@ -29,7 +29,7 @@ pub fn submit(
 ) -> Result<(), Failure> {
     if enter && !typed && !text.is_empty() {
         let text = String::from_utf8_lossy(text).into_owned();
-        conn.ok(Call::Submit { session: info.id, incarnation: info.incarnation, text })?;
+        conn.ok(Call::Submit { session: info.id, incarnation: info.incarnation, text, attachments: Vec::new() })?;
         return conn.delivered(info.id);
     }
     if !text.is_empty() {

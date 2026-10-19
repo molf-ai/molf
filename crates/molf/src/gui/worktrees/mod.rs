@@ -171,7 +171,7 @@ impl Shell {
                     shell.prompts.waiting.insert(key(host, id), waiting);
                 }
                 if let Some(text) = line {
-                    let call = Call::Submit { session: id, incarnation, text };
+                    let call = Call::Submit { session: id, incarnation, text, attachments: Vec::new() };
                     shell.request(host, call, move |shell, result, cx| {
                         if let CallResult::Error(error) = result {
                             shell.prompts.waiting.remove(&key(host, id));
@@ -238,8 +238,12 @@ impl Shell {
             }
             return;
         }
-        let call =
-            Call::Submit { session: wire(session), incarnation: waiting.incarnation, text: waiting.text.clone() };
+        let call = Call::Submit {
+            session: wire(session),
+            incarnation: waiting.incarnation,
+            text: waiting.text.clone(),
+            attachments: Vec::new(),
+        };
         let host = session.host;
         self.request(host, call, move |shell, result, cx| match result {
             CallResult::Error(error) if error.reason() == Some(molf_proto::RefusedReason::AgentAsking) => {

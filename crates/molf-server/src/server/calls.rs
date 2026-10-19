@@ -42,7 +42,10 @@ impl Connection {
             Call::SetPinned { session, pinned } => ok(hub.set_pinned(session, pinned)),
             Call::Kill { session, incarnation, if_idle } => self.kill(session, incarnation, if_idle),
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
-            Call::Submit { session, incarnation, text } => return self.submit(id, session, incarnation, text),
+            Call::Submit { session, incarnation, text, attachments } => {
+                return self.submit(id, session, incarnation, text, attachments);
+            }
+            Call::Upload(piece) => self.upload(piece),
 
             // The chat (D292, D293).
             Call::ChatAttach { session } => ok(hub.chat_attach(self.client, session)),

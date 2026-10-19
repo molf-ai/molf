@@ -440,7 +440,7 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 **Что можно удалённому клиенту** — белый список: `ListSessions`,
 `Subscribe`, `Spawn`, `Attach`/`Detach`/`Resize`,
 `Input`, `Scroll`, `ReadSelection`, `Kill`, `Rename`, `SetPinned`,
-`MarkSeen`, `Submit` (D291), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `SetAccount`/`RefreshUsage` (D340), `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
+`MarkSeen`, `Submit` (D291), `Upload` (D364), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `SetAccount`/`RefreshUsage` (D340), `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
 `Pair` от окна — `refused` `pairing_closed`. `Pair` от спаренного телефона
 при открытом окне — обычное спаривание (D130): телефон забыл хост, а
 хост его помнит, и код — достаточное доказательство; секрет тратится,
@@ -502,7 +502,15 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 человека, фоновая задача с исходом и раскрытием `detail`, слова CLI —
 D360), `chat_send` — сообщение целиком (`Submit`), видно в снимке сразу
 и уходит из ожидающих, когда разговор его принёс, `chat_forget`,
-`chat_interrupt` (Esc), `chat_answer`; `Listener::chat_changed`. Чат
+`chat_interrupt` (Esc), `chat_answer`; `Listener::chat_changed`. Картинки
+(D361, D364, D365): `chat_upload(host, session, name, bytes)` — блокирует,
+пока демон не ответил на последний кусок (кусками по 256 КиБ, один за
+другим), и отвечает `ChatUpload::Uploaded { path }`, `TooLarge` (больше
+20 МБ) или `Failed`; `chat_send_with_pictures(host, session, shown, text,
+pictures)` — сообщение, где `shown` — его вид в чате с `[Image #N]`, а
+`text` — то, что печатается агенту, с путём каждой картинки
+(`ChatPicture { at, path }`) перед байтом `at`. Интерфейса картинок на
+iPhone пока нет. Чат
 переподключается сам после новой связи и возврата из фона, отпускается
 при уходе в фон, как показы (MB7). Копия чата и правила ожидающих —
 `molf_core::chat`, те же, что у окна. Отдельно — `submit(host, session,

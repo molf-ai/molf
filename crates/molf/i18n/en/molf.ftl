@@ -1288,3 +1288,17 @@ chat-compact = Compact the conversation
 chat-clear = Clear the conversation
 chat-interrupt = Stop the turn
 chat-copy-path = Copy the conversation's path
+
+## Pictures sent with a message (D361)
+
+# The paperclip's tooltip, and the file panel's button.
+chat-attach = Attach pictures
+# A picture's tile above the text, and its token in the text.
+chat-picture = Image #{ $number }
+chat-picture-remove = Remove the picture
+chat-picture-unreadable = That is not a picture the window can read.
+chat-picture-too-large = A picture can be at most { $megabytes } MB.
+chat-picture-too-many = { $most ->
+    [one] One picture goes with a message.
+   *[other] At most { $most } pictures go with one message.
+}

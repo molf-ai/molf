@@ -26,6 +26,7 @@ use crate::{
     screen::ScreenDelta,
     session::{SessionId, SessionInfo, SessionMeta},
     settings::{DaemonSettingsState, InstalledAgent, NetStatus, SettingEdit},
+    upload::{Attachment, Upload},
     worktree::{
         MadeWorktree, NewWorktree, RemoveWorktree, RemovedWorktree, RepoFacts, RepoWorktrees, WorktreeBases,
         WorktreeFailure, WorktreeState,
@@ -232,11 +233,23 @@ pub enum Call {
     /// The answer comes after the Enter is queued. Refused with
     /// `agent_asking` while the session's agent waits for an answer: the
     /// Enter would answer it.
+    ///
+    /// `attachments` are files uploaded for the message (D365), each pasted
+    /// on its own where it stands in `text`: Claude Code makes a picture of
+    /// a pasted path only when the paste is the path alone.
     Submit {
         session: SessionId,
         incarnation: u32,
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
     },
+    /// A piece of a file for the session's program (D364): the answer to
+    /// the last one is `Uploaded`, to each before it `Ok`. Refused with
+    /// `too_large` past `UPLOAD_MAX`, with `stale` for a piece that is not
+    /// where the last one ended. Files the connection left unfinished are
+    /// removed with it; finished ones, with the session.
+    Upload(Upload),
     // ---- the chat (D292)
     /// Shows the session's agent as a chat: the reply is `Ok`, and
     /// `Update::Chat` follows with the conversation so far, then with each
@@ -619,6 +632,11 @@ pub enum CallResult {
     },
     Text {
         text: String,
+    },
+    /// The last piece of an `Upload` is in: where the file is on the
+    /// session's host.
+    Uploaded {
+        path: WirePath,
     },
     /// The answer to `OpenPairing`: the link as the QR carries it, and its
     /// parts for a dialog that shows them apart (MB4).

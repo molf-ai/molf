@@ -853,7 +853,7 @@ impl TerminalView {
         let (host, session, incarnation) = (self.host, self.session, self.info.incarnation);
         cx.emit(TerminalEvent::Typed);
         shell::later(cx, move |shell, _| {
-            let call = Call::Submit { session, incarnation, text: text.clone() };
+            let call = Call::Submit { session, incarnation, text: text.clone(), attachments: Vec::new() };
             shell.request(host, call, move |shell, result, cx| {
                 let CallResult::Error(error) = result else { return };
                 shell.fail(host, &error, cx);

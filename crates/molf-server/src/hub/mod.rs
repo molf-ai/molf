@@ -140,6 +140,10 @@ pub struct Hub {
     /// Writes `sessions.json` for the next daemon (D296); `None` until the
     /// daemon starts keeping, and when the file could not be cleared.
     keeper: Mutex<Option<molf_platform::persist::Writer>>,
+
+    /// The files clients handed to the sessions' programs (D364), each
+    /// session's gone with it.
+    pub uploads: crate::uploads::Uploads,
 }
 
 /// Everything the daemon's parts are, handed to [`Hub::new`] once, by
@@ -166,6 +170,7 @@ impl Hub {
                 net,
                 accounts: crate::accounts::Accounts::new(&dirs),
                 keeper: Mutex::new(None),
+                uploads: crate::uploads::Uploads::new(dirs.uploads_dir()),
                 run: new_run_id(),
                 started: Instant::now(),
                 timing,

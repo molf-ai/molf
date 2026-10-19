@@ -31,6 +31,7 @@ mod input;
 mod screen;
 mod socket;
 mod submit;
+mod upload;
 mod voice;
 mod worktrees;
 
@@ -104,6 +105,9 @@ struct Connection {
     /// The repositories this client watches (`GitWatch`, D300): their
     /// thread ends with the connection.
     git_watch: crate::git::watch::Watch,
+    /// Files this client began to upload and has not finished (D364), by
+    /// its own numbers: removed with the connection.
+    uploads: HashMap<u64, crate::uploads::Partial>,
 }
 
 /// How a connection ended, and as whom: a guest that paired ends as a
@@ -161,6 +165,7 @@ fn serve_opened<S: Transport>(
         guest_deadline: matches!(peer, Some(Peer::Guest(_))).then(|| Instant::now() + hub.timing.guest_wait),
         theme: None,
         git_watch: Default::default(),
+        uploads: HashMap::new(),
     };
     let ended = handshake(stream).and_then(|framed| {
         shaken();

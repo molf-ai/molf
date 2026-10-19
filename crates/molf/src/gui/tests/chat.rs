@@ -378,3 +378,101 @@ fn a_permission_is_answered_from_the_chat(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(answers, [("ask-7".to_string(), true)]);
 }
+
+/// The messages the daemon was asked to type, with their files.
+fn submitted_with(daemon: &Daemon) -> Vec<(String, Vec<molf_proto::Attachment>)> {
+    daemon
+        .0
+        .calls
+        .borrow()
+        .iter()
+        .filter_map(|call| match call {
+            Call::Submit { text, attachments, .. } => Some((text.clone(), attachments.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A picture on the clipboard, pasted into the chat's composer (⌘V).
+fn paste_picture(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let picture = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png.into_inner());
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&picture));
+    cx.dispatch_action(window, gpui_kit::component::input::Paste);
+    cx.run_until_parked();
+}
+
+fn uploads(daemon: &Daemon) -> usize {
+    calls_of(daemon, |call| matches!(call, Call::Upload(_)))
+}
+
+/// D361, D365: a pasted picture is a tile over the text and an `[Image #1]`
+/// where the cursor was; it is on the daemon's host before the message
+/// goes, and the message is typed with the file pasted where the token
+/// stood. Its bubble shows the picture, and still does once the
+/// conversation has the message under the agent's own number.
+#[gpui_kit::test]
+fn a_pasted_picture_is_a_tile_and_goes_where_it_stood(cx: &mut TestAppContext) {
+    use molf_proto::{ChatItem, ChatLive};
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    chat_update(cx, true, 0, Vec::new(), ChatLive::default());
+    cx.simulate_input(window, "look at ");
+    paste_picture(cx, window);
+    assert!(has(cx, window, "chat-picture-1"), "a tile over the text");
+    assert_eq!(uploads(&daemon), 1, "on its way at once");
+    cx.simulate_input(window, "please");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+
+    let sent = submitted_with(&daemon);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let (text, attachments) = &sent[0];
+    assert_eq!(text, "look at  please", "the token is out of the text");
+    assert_eq!(attachments.len(), 1);
+    assert_eq!(attachments[0].at, 8, "and its file goes where it stood");
+    assert!(attachments[0].path.display().starts_with("/r/uploads/1/"), "{:?}", attachments[0].path);
+    assert!(!has(cx, window, "chat-picture-1"), "the composer is empty again");
+    assert!(has(cx, window, "chat-pending-1") && has(cx, window, "chat-pending-picture-1-1"), "shown at once");
+
+    let back = ChatItem::User { text: "look at [Image #3] please".into(), images: 1 };
+    chat_update(cx, false, 0, vec![back], ChatLive::default());
+    assert!(!has(cx, window, "chat-pending-1"), "the conversation's own number is the same message");
+    assert!(has(cx, window, "chat-sent-picture-0-1"), "and its picture is still drawn");
+    assert!(!has(cx, window, "chat-image-tile-0-1"));
+}
+
+/// D361: the tile's ✕ takes the picture and its token out; Backspace over
+/// the token takes the tile. What is left goes as text alone.
+#[gpui_kit::test]
+fn a_picture_taken_out_is_not_sent(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    chat_update(cx, true, 0, Vec::new(), molf_proto::ChatLive::default());
+    paste_picture(cx, window);
+    press(cx, window, "chat-picture-remove-1");
+    assert!(!has(cx, window, "chat-picture-1"));
+    paste_picture(cx, window);
+    assert!(has(cx, window, "chat-picture-1"), "numbered from one again in an empty draft");
+    cx.simulate_keystrokes(window, "backspace backspace");
+    cx.run_until_parked();
+    assert!(!has(cx, window, "chat-pictures"), "the token deleted, its tile goes");
+    cx.simulate_input(window, "only words");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(submitted_with(&daemon), [("only words".to_string(), Vec::new())]);
+}
+
+/// D361: a picture that cannot reach the host keeps its message from going:
+/// the message is refused with why, and nothing is typed.
+#[gpui_kit::test]
+fn a_message_whose_picture_failed_is_not_sent(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    chat_update(cx, true, 0, Vec::new(), molf_proto::ChatLive::default());
+    daemon.0.refuse_upload.set(true);
+    paste_picture(cx, window);
+    cx.simulate_input(window, "see");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert!(submitted_with(&daemon).is_empty());
+    assert!(has(cx, window, "chat-pending-1"), "the message stays, refused");
+}

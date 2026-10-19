@@ -81,6 +81,8 @@ pub(super) struct StandIn {
     pub(super) forwards: std::sync::Arc<std::sync::Mutex<Vec<(u16, u16, bool)>>>,
     /// What `ssh -O forward` says when it refuses; `None` makes it.
     pub(super) refuse_forward: RefCell<Option<String>>,
+    /// Every `Upload` is refused, as a disk that is full would.
+    pub(super) refuse_upload: std::cell::Cell<bool>,
 }
 
 impl StandIn {
@@ -262,8 +264,22 @@ impl StandIn {
                 }),
                 Vec::new(),
             ),
+            Call::Upload(piece) => (self.upload(&piece), Vec::new()),
             _ => (CallResult::Ok, Vec::new()),
         }
+    }
+
+    /// A picture for the agent (D364): each piece taken, the last answered
+    /// with where the file is — or every one refused, as a full disk would.
+    fn upload(&self, piece: &molf_proto::Upload) -> CallResult {
+        if self.refuse_upload.get() {
+            return CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::TooLarge));
+        }
+        if piece.offset + (piece.bytes.len() as u64) < piece.size {
+            return CallResult::Ok;
+        }
+        let path = format!("/r/uploads/{}/{}.png", piece.session.0, piece.upload);
+        CallResult::Uploaded { path: molf_proto::WirePath::from(path.as_str()) }
     }
 
     /// Worktrees (D315, D317): made by name, removed with the sessions in

@@ -8,9 +8,35 @@
 use std::collections::HashMap;
 
 use molf_core::chat::{ChatStore, Sending};
-use molf_proto::{ChatItem, ChatLine, InputEvent, KeyAction, KeyInput, LineMark, NoteKind, SessionId};
+use molf_proto::{
+    Attachment, Call, CallResult, ChatItem, ChatLine, ErrorCode, InputEvent, KeyAction, KeyInput, LineMark, NoteKind,
+    SessionId, UPLOAD_MAX, UPLOAD_PIECE, Upload, WirePath,
+};
 
 use crate::api::Core;
+
+/// How long one piece of a picture may take to be answered: a phone on a
+/// slow network sends a quarter of a megabyte.
+const PIECE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A picture in a message (D365): where the daemon put it
+/// (`chat_upload`), pasted before the byte `at` of the message's text.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatPicture {
+    pub at: u32,
+    pub path: String,
+}
+
+/// What became of `chat_upload`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatUpload {
+    /// On the session's host at `path`: what `ChatPicture` names.
+    Uploaded { path: String },
+    /// More than the daemon takes (20 MB).
+    TooLarge,
+    /// Not there: no connection, the session gone, the host's disk.
+    Failed,
+}
 
 /// The chat as held now.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -246,8 +272,67 @@ impl Core {
     /// gone from it when the conversation brings it back. Its id names it
     /// in the snapshot; `None` when the chat is not attached.
     pub fn chat_send(&self, host: String, session: u64, text: String) -> Option<u64> {
+        self.chat_send_with_pictures(host, session, text.clone(), text, Vec::new())
+    }
+
+    /// A message with pictures (D361, D365): `shown` is what its pending
+    /// row says — the text with an `[Image #N]` for each picture — and
+    /// `text` what is typed into the agent, each picture's path pasted at
+    /// its `at`. The pictures are uploaded first (`chat_upload`).
+    pub fn chat_send_with_pictures(
+        &self,
+        host: String,
+        session: u64,
+        shown: String,
+        text: String,
+        pictures: Vec<ChatPicture>,
+    ) -> Option<u64> {
         let incarnation = self.incarnation(&host, session);
-        self.with_link_value(&host, |link| link.chat_send(SessionId(session), incarnation, text))?
+        let attachments = pictures
+            .into_iter()
+            .map(|picture| Attachment { at: picture.at, path: WirePath::from(picture.path.as_str()) })
+            .collect();
+        self.with_link_value(&host, |link| link.chat_send(SessionId(session), incarnation, shown, text, attachments))?
+    }
+
+    /// A picture for the session's agent, to the session's host (D364):
+    /// in pieces, one after the other. Blocks until the last is answered —
+    /// the interface calls it from a background thread, as it does
+    /// dictation.
+    pub fn chat_upload(&self, host: String, session: u64, name: String, bytes: Vec<u8>) -> ChatUpload {
+        if bytes.len() as u64 > UPLOAD_MAX {
+            return ChatUpload::TooLarge;
+        }
+        let Some(client) = self.with_link_value(&host, crate::host::HostLink::client).flatten() else {
+            return ChatUpload::Failed;
+        };
+        // The daemon's name for this upload among the connection's: a new
+        // one per call, as no two of them overlap on one phone's link
+        // unless the interface uploads two pictures at once.
+        static UPLOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let upload = UPLOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let size = bytes.len() as u64;
+        let mut offset = 0;
+        loop {
+            let end = (offset + UPLOAD_PIECE).min(bytes.len());
+            let piece = Upload {
+                session: SessionId(session),
+                upload,
+                name: name.clone(),
+                size,
+                offset: offset as u64,
+                bytes: bytes[offset..end].to_vec(),
+            };
+            match client.call_blocking(Call::Upload(piece), PIECE_WAIT) {
+                CallResult::Ok if end < bytes.len() => offset = end,
+                CallResult::Uploaded { path } => return ChatUpload::Uploaded { path: path.display() },
+                CallResult::Error(error) if error.code == ErrorCode::TooLarge => return ChatUpload::TooLarge,
+                other => {
+                    tracing::warn!(session, "a picture not uploaded: {other:?}");
+                    return ChatUpload::Failed;
+                }
+            }
+        }
     }
 
     /// A refused message put away.

@@ -47,6 +47,12 @@ pub struct Timing {
     /// break of the message instead of sending it. Longer for a long text
     /// (`submit::settle`).
     pub submit_settle: Duration,
+    /// How long the path of a file pasted into a submitted message may take
+    /// to become the agent's `[Image #N]` before the message goes on
+    /// without it (D365). Claude Code reads and scales the picture after
+    /// the paste, and drops an Enter that comes meanwhile; the wait ends as
+    /// soon as the picture is on the screen.
+    pub submit_picture: Duration,
 }
 
 impl Default for Timing {
@@ -58,6 +64,7 @@ impl Default for Timing {
             start: Duration::from_secs(10),
             proc_poll: Duration::from_secs(2),
             submit_settle: Duration::from_millis(200),
+            submit_picture: Duration::from_secs(5),
         }
     }
 }
@@ -77,13 +84,14 @@ impl Timing {
     pub fn to_env(&self) -> String {
         let ms = |d: Duration| d.as_millis();
         format!(
-            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},submit_settle={}",
+            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},submit_settle={},submit_picture={}",
             ms(self.net_handshake),
             ms(self.guest_wait),
             ms(self.login_shell),
             ms(self.start),
             ms(self.proc_poll),
             ms(self.submit_settle),
+            ms(self.submit_picture),
         )
     }
 
@@ -104,6 +112,7 @@ impl Timing {
                 "start" => &mut self.start,
                 "proc_poll" => &mut self.proc_poll,
                 "submit_settle" => &mut self.submit_settle,
+                "submit_picture" => &mut self.submit_picture,
                 _ => {
                     tracing::warn!("{ENV}: no wait called {name}");
                     continue;

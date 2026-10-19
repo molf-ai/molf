@@ -517,6 +517,21 @@ pub fn notice_fg(theme: &Theme) -> Hsla {
     theme.muted_foreground
 }
 
+/// A picture's tile above the composer's text (D361): big enough to tell
+/// one screenshot from another.
+pub const PICTURE_SIZE: f32 = 64.0;
+/// Its corners, and a sent picture's in its bubble.
+pub const PICTURE_RADIUS: f32 = 10.0;
+/// A sent picture in the person's bubble, on its longer side.
+pub const SENT_PICTURE: f32 = 120.0;
+
+/// Over a picture: under its label and its ✕, and over it while it is on
+/// its way — the background, mostly opaque, so white text reads on any
+/// picture.
+pub fn picture_scrim(theme: &Theme) -> Hsla {
+    theme.background.opacity(0.72)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

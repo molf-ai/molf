@@ -1507,6 +1507,71 @@ fn the_phone_shows_an_agent_as_a_chat_and_writes_to_it() {
     assert!(chat().is_none());
 }
 
+/// D364, D365 from the phone: a picture uploaded to the session's host,
+/// then a message with it — its path pasted alone where it stands, and the
+/// message going on once the "agent" (Claude Code's paste in small: a
+/// picture's path becomes `[Image #N]`) has drawn it.
+#[cfg(unix)]
+#[test]
+fn the_phone_sends_a_picture_with_a_message() {
+    use molf_mobile::{ChatPicture, ChatUpload};
+    const CLAUDE_LIKE: &str = r#"
+        system('stty raw -echo'); $| = 1; print "\e[?2004hready>"; my ($buf, $n) = ('', 0);
+        while (sysread(STDIN, my $c, 1)) {
+            if ($buf eq '' && $c ne "\e") { print($c eq "\r" ? '<enter>' : $c); next; }
+            $buf .= $c; next unless $buf =~ /\e\[201~\z/;
+            my ($paste) = $buf =~ /\A\e\[200~(.*)\e\[201~\z/s; $buf = '';
+            if ($paste =~ m{\A/\S+\.png\z}) { $n++; print "[Image #$n]"; } else { print $paste; }
+        }
+    "#;
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let session = match desk.call_blocking(
+        Call::Spawn(Spawn {
+            cwd: WirePath::new(daemon.dirs.state.parent().unwrap()),
+            program: Some("perl".into()),
+            args: vec!["-e".into(), CLAUDE_LIKE.into()],
+            cols: 80,
+            rows: 24,
+            name: Some("agent".into()),
+        }),
+        WAIT,
+    ) {
+        CallResult::Spawned { session } => session,
+        other => panic!("spawn: {other:?}"),
+    };
+    assert!(until(|| !names(&core, &host).is_empty()));
+    assert!(until(|| daemon_text(&desk, session.id).contains("ready>")));
+    core.chat_attach(host.clone(), session.id.0);
+
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    let ChatUpload::Uploaded { path } = core.chat_upload(host.clone(), session.id.0, "photo.png".into(), png.clone())
+    else {
+        panic!("not uploaded")
+    };
+    assert_eq!(std::fs::read(&path).unwrap(), png, "on the host, whole");
+    let too_big = vec![0; molf_proto::UPLOAD_MAX as usize + 1];
+    assert_eq!(core.chat_upload(host.clone(), session.id.0, "big.png".into(), too_big), ChatUpload::TooLarge);
+
+    let pictures = vec![ChatPicture { at: 5, path }];
+    let id = core.chat_send_with_pictures(
+        host.clone(),
+        session.id.0,
+        "look [Image #1] here".into(),
+        "look  here".into(),
+        pictures,
+    );
+    assert!(id.is_some());
+    assert!(
+        until(|| daemon_text(&desk, session.id).contains("look [Image #1] here<enter>")),
+        "{}",
+        daemon_text(&desk, session.id)
+    );
+}
+
 /// S12 on the phone: a group per repository the daemon named, a worktree's
 /// rows under its repository with the worktree's name and branch, the rest
 /// in one group with no project; a new shell opens in a group's folder.

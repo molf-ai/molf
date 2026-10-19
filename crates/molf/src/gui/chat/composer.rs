@@ -11,32 +11,51 @@
 //! changed part-way through: a choice made while the agent works or waits is
 //! held, shown as "now → next", and sent when the turn ends.
 //!
-//! Above the text there is room for what goes with a message — pictures,
-//! later (the chat's second part) — and the toolbar keeps a place for their
-//! button left of the send button.
+//! Pictures go with a message as Claude Code's own input box takes them
+//! (D361): pasted (⌘V), dropped on the chat or picked with the paperclip,
+//! each is a tile above the text — its picture, `Image #N`, a ✕ — and an
+//! `[Image #N]` in the text where the cursor was, one atomic token that
+//! goes as a whole. A picture is on its way to the agent's host from the
+//! moment it is attached (`pictures`); what is sent is the text with each
+//! token's picture pasted where it stands (D365).
+
+use std::path::PathBuf;
 
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, Theme,
     button::{Button, ButtonRounded, ButtonVariants as _},
-    input::{Escape, InputEvent, Textarea, TextareaState},
+    input::{Escape, InlineToken, InputEvent, InputToken, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    spinner::Spinner,
 };
 use gpui_kit::{
-    Anchor, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window,
-    div, prelude::*,
+    Anchor, App, ClickEvent, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, FocusHandle,
+    Focusable, ObjectFit, SharedString, Subscription, Window, div, img, prelude::*,
 };
 use molf_core::chat::models::{self, AUTO_EFFORT, DEFAULT_MODEL, EFFORTS, MODELS};
-use molf_proto::{AgentState, ChatLive, WirePath};
+use molf_proto::{AgentState, ChatLive, SessionId, UPLOAD_MAX, WirePath};
 
+use super::pictures::{self, Picture, PictureEvent, Stage};
 use crate::{
-    gui::{look, scale::rems_from_px},
+    gui::{look, scale::rems_from_px, shell, table::HostId},
     t,
 };
 
+/// A message as the composer hands it over (D361).
+#[derive(Clone)]
+pub struct Outgoing {
+    /// What its bubble says: the text, each picture its `[Image #N]`.
+    pub shown: String,
+    /// What is typed into the agent: the text without the tokens.
+    pub text: String,
+    /// Each picture, and the byte of `text` it is pasted before.
+    pub pictures: Vec<(u32, Entity<Picture>)>,
+}
+
 /// What the composer asks of the chat it is in.
 pub enum ComposerEvent {
-    /// The person sent this text; the box is empty again.
-    Send(String),
+    /// The person sent this; the box is empty again.
+    Send(Outgoing),
     /// A command of the toolbar's (`/model sonnet`, `/compact`): sent as
     /// typing would be, without a bubble of its own — the conversation shows
     /// it as a command when the agent has taken it.
@@ -100,7 +119,14 @@ fn ready(state: Option<AgentState>) -> bool {
 }
 
 pub struct ChatComposer {
+    host: HostId,
+    session: SessionId,
     input: Entity<TextareaState>,
+    /// The pictures of this draft, in the order attached — those whose
+    /// token the person deleted too, which an undo brings back. A tile is
+    /// drawn for each whose token is in the text (`shown`).
+    pictures: Vec<Entity<Picture>>,
+    picture_subscriptions: Vec<Subscription>,
     /// What the agent says it runs at.
     model: Option<String>,
     model_name: Option<String>,
@@ -115,7 +141,7 @@ pub struct ChatComposer {
 impl EventEmitter<ComposerEvent> for ChatComposer {}
 
 impl ChatComposer {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(host: HostId, session: SessionId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, look::COMPOSER_LINES)
@@ -129,7 +155,11 @@ impl ChatComposer {
             _ => {}
         });
         Self {
+            host,
+            session,
             input,
+            pictures: Vec::new(),
+            picture_subscriptions: Vec::new(),
             model: None,
             model_name: None,
             effort: None,
@@ -141,16 +171,203 @@ impl ChatComposer {
         }
     }
 
-    /// The text as it stands, sent if there is any.
+    /// The text and its pictures as they stand, sent if there is anything.
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = self.input.read(cx).value();
-        // Trailing line breaks are the Enter the person meant, not text.
-        let text = value.trim_end_matches(['\n', '\r']).to_string();
-        if text.trim().is_empty() {
-            return;
-        }
+        let Some(outgoing) = self.outgoing(cx) else { return };
         self.input.update(cx, |state, cx| state.set_value("", window, cx));
-        cx.emit(ComposerEvent::Send(text));
+        self.pictures.clear();
+        self.picture_subscriptions.clear();
+        cx.emit(ComposerEvent::Send(outgoing));
+        cx.notify();
+    }
+
+    /// The message as it would go now: each token whose picture this draft
+    /// has taken out of the text and noted where it stood; a token whose
+    /// picture is gone is left as its words.
+    fn outgoing(&self, cx: &App) -> Option<Outgoing> {
+        let content = self.input.read(cx).content();
+        let whole = content.text().as_ref();
+        // Trailing line breaks are the Enter the person meant, not text.
+        let shown = whole.trim_end_matches(['\n', '\r']);
+        if shown.trim().is_empty() {
+            return None;
+        }
+        let mut text = String::new();
+        let mut pictures = Vec::new();
+        let mut from = 0;
+        for span in content.tokens() {
+            let range = span.range();
+            let Some(picture) = self.picture_of(span.token().id(), cx) else { continue };
+            if range.start < from || range.end > shown.len() {
+                continue;
+            }
+            text.push_str(&shown[from..range.start]);
+            pictures.push((text.len() as u32, picture));
+            from = range.end;
+        }
+        text.push_str(&shown[from..]);
+        // A space typed after the last picture is no part of the message.
+        let end = text.trim_end().len();
+        text.truncate(end);
+        for (at, _) in &mut pictures {
+            *at = (*at).min(end as u32);
+        }
+        Some(Outgoing { shown: shown.to_string(), text, pictures })
+    }
+
+    fn picture_of(&self, token: &str, cx: &App) -> Option<Entity<Picture>> {
+        self.pictures.iter().find(|picture| picture.read(cx).token() == token).cloned()
+    }
+
+    /// The pictures whose tokens are in the text, in the text's order.
+    fn shown(&self, cx: &App) -> Vec<Entity<Picture>> {
+        let mut shown: Vec<Entity<Picture>> = Vec::new();
+        for span in self.input.read(cx).tokens() {
+            if let Some(picture) = self.picture_of(span.token().id(), cx)
+                && !shown.contains(&picture)
+            {
+                shown.push(picture);
+            }
+        }
+        shown
+    }
+
+    // ------------------------------------------------------------ pictures
+
+    /// A picture of `bytes` into the draft: a tile above the text, its
+    /// token at the cursor, and on its way to the agent's host at once.
+    pub fn attach(&mut self, name: String, bytes: Vec<u8>, window: &mut Window, cx: &mut Context<Self>) {
+        if !pictures::is_picture(&bytes) {
+            return say(t!("chat-picture-unreadable"), cx);
+        }
+        if bytes.len() as u64 > UPLOAD_MAX {
+            return say(t!("chat-picture-too-large", megabytes = (UPLOAD_MAX >> 20).to_string()), cx);
+        }
+        if self.shown(cx).len() >= pictures::MOST {
+            return say(t!("chat-picture-too-many", most = pictures::MOST), cx);
+        }
+        // Numbered from one in each draft; one deleted keeps its number for
+        // an undo to bring back.
+        let number = self.pictures.iter().map(|picture| picture.read(cx).number).max().unwrap_or(0) + 1;
+        let (host, session) = (self.host, self.session);
+        let picture = cx.new(|cx| Picture::new(host, session, number, name, bytes, cx));
+        self.picture_subscriptions.push(cx.subscribe(&picture, |_, _, _: &PictureEvent, cx| cx.notify()));
+        // Claude Code's own notation for a picture in a message: the
+        // agent's syntax, as in its input box, not a label of ours.
+        let token = InlineToken::new(picture.read(cx).token(), format!("[Image #{number}]"))
+            .with_label(t!("chat-picture", number = number.to_string()));
+        self.pictures.push(picture);
+        self.input.update(cx, |state, cx| {
+            if let Err(error) = state.replace_with_token(token, window, cx) {
+                tracing::warn!("a picture's token not put in: {error}");
+            }
+            state.insert(" ", window, cx);
+        });
+        // A picture dropped or picked: the words to go with it are next.
+        let field = self.field_focus(cx);
+        window.focus(&field, cx);
+        cx.notify();
+    }
+
+    /// What a paste holds: pictures, or files that are pictures, are
+    /// attached and the paste is taken; anything else is text for the box.
+    fn paste(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut taken = false;
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::Image(image) => {
+                    let name = format!("clipboard.{}", image.format.extension());
+                    self.attach(name, image.bytes.clone(), window, cx);
+                    taken = true;
+                }
+                // Files copied in the Finder: taken when one of them is
+                // named as a picture; a copied source file still pastes its
+                // name, as it did.
+                ClipboardEntry::ExternalPaths(paths)
+                    if paths.paths().iter().any(|path| pictures::named_as_picture(path)) =>
+                {
+                    self.attach_files(paths.paths().to_vec(), window, cx);
+                    taken = true;
+                }
+                _ => {}
+            }
+        }
+        taken
+    }
+
+    /// Files dropped or picked: each read off the main thread and, if it is
+    /// a picture, attached.
+    pub fn attach_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let read = cx.background_executor().spawn(async move {
+            paths
+                .into_iter()
+                .map(|path| {
+                    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                    // Its size first: a film dropped by mistake is not read.
+                    let bytes = match std::fs::metadata(&path) {
+                        Ok(meta) if meta.len() > UPLOAD_MAX => Err(Refusal::TooLarge),
+                        Ok(_) => std::fs::read(&path).map_err(|_| Refusal::Unreadable),
+                        Err(_) => Err(Refusal::Unreadable),
+                    };
+                    (name, bytes)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let files = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                for (name, bytes) in files {
+                    match bytes {
+                        Ok(bytes) => this.attach(name, bytes, window, cx),
+                        Err(Refusal::TooLarge) => {
+                            say(t!("chat-picture-too-large", megabytes = (UPLOAD_MAX >> 20).to_string()), cx);
+                        }
+                        Err(Refusal::Unreadable) => say(t!("chat-picture-unreadable"), cx),
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The system's file panel, for pictures to attach.
+    fn pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(t!("chat-attach").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| this.attach_files(paths, window, cx));
+        })
+        .detach();
+    }
+
+    /// A tile's ✕: its token out of the text, and the picture out of the
+    /// draft.
+    fn remove(&mut self, picture: &Entity<Picture>, window: &mut Window, cx: &mut Context<Self>) {
+        let token = picture.read(cx).token();
+        self.input.update(cx, |state, cx| {
+            let found = state.tokens().iter().find(|span| *span.token().id() == token).map(|span| span.range());
+            if let Some(mut range) = found {
+                // The space put in after it goes with it.
+                if state.value()[range.end..].starts_with(' ') {
+                    range.end += 1;
+                }
+                state.set_selected_range(range, cx);
+                state.replace("", window, cx);
+            }
+        });
+        if let Some(index) = self.pictures.iter().position(|kept| kept == picture) {
+            self.pictures.remove(index);
+            drop(self.picture_subscriptions.remove(index));
+        }
+        // Back to writing, wherever the click left the keyboard.
+        let field = self.field_focus(cx);
+        window.focus(&field, cx);
+        cx.notify();
     }
 
     pub fn field_focus(&self, cx: &App) -> FocusHandle {
@@ -372,6 +589,113 @@ impl ChatComposer {
     }
 }
 
+/// Why a file was not attached.
+enum Refusal {
+    TooLarge,
+    Unreadable,
+}
+
+/// Something to tell the person about a picture not attached: said as the
+/// window says news, and gone by itself.
+fn say(text: String, cx: &mut App) {
+    shell::later(cx, move |shell, cx| shell.inform(text, cx));
+}
+
+/// A picture's tile above the text: its small copy, `Image #N` over its
+/// foot, a ✕ in its corner; dimmed with a spinner while it is on its way,
+/// edged in the danger colour with the reason on hover when it failed.
+fn tile(
+    picture: &Entity<Picture>,
+    view: gpui_kit::WeakEntity<ChatComposer>,
+    theme: &Theme,
+    cx: &App,
+) -> gpui_kit::AnyElement {
+    let read = picture.read(cx);
+    let number = read.number;
+    let busy = matches!(read.stage(), Stage::Preparing | Stage::Sending { .. });
+    let failed = match read.stage() {
+        Stage::Failed(why) => Some(why.clone()),
+        _ => None,
+    };
+    let scrim = look::picture_scrim(theme);
+    let image: gpui_kit::AnyElement = match read.thumb() {
+        Some(thumb) => img(thumb).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+        None => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Icon::default().path("icons/image.svg").small().text_color(theme.muted_foreground))
+            .into_any_element(),
+    };
+    let picture = picture.clone();
+    div()
+        .id(("chat-picture", number as usize))
+        .debug_selector(move || format!("chat-picture-{number}"))
+        .relative()
+        .flex_none()
+        .size(rems_from_px(look::PICTURE_SIZE))
+        .rounded(rems_from_px(look::PICTURE_RADIUS))
+        .overflow_hidden()
+        .border_1()
+        .border_color(if failed.is_some() { theme.danger } else { theme.border })
+        .bg(theme.muted)
+        .child(image)
+        .when(busy, |tile| {
+            tile.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(scrim)
+                    .child(Spinner::new().small().color(theme.foreground)),
+            )
+        })
+        .when_some(failed, |tile, why| {
+            tile.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(scrim)
+                    .child(Icon::new(IconName::TriangleAlert).small().text_color(theme.danger)),
+            )
+            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(why.clone()).build(window, cx))
+        })
+        .child(
+            div()
+                .absolute()
+                .left(rems_from_px(4.))
+                .bottom(rems_from_px(4.))
+                .px(rems_from_px(5.))
+                .rounded(rems_from_px(4.))
+                .bg(scrim)
+                .text_color(theme.foreground)
+                .text_size(rems_from_px(10.))
+                .whitespace_nowrap()
+                .child(t!("chat-picture", number = number.to_string())),
+        )
+        .child(
+            div().absolute().top(rems_from_px(3.)).right(rems_from_px(3.)).child(
+                Button::new(("chat-picture-remove", number as usize))
+                    .debug_selector(move || format!("chat-picture-remove-{number}"))
+                    .icon(IconName::Close)
+                    .xsmall()
+                    .rounded(ButtonRounded::Size(gpui_kit::px(look::ROUND)))
+                    .bg(scrim)
+                    .tooltip(t!("chat-picture-remove"))
+                    .on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| this.remove(&picture, window, cx));
+                    }),
+            ),
+        )
+        .into_any_element()
+}
+
 /// An entry of the model or the effort menu, marked when it is the current
 /// one; `selector` names it for the window's tests.
 fn choice(selector: String, word: SharedString, checked: bool) -> PopupMenuItem {
@@ -454,7 +778,34 @@ impl Render for ChatComposer {
         let model = self.model_pill(cx);
         let effort = self.effort_pill(cx);
         let more = self.more_menu(cx);
+        let shown = self.shown(cx);
+        let view = cx.entity().downgrade();
+        let tiles = (!shown.is_empty()).then(|| {
+            let theme = cx.theme();
+            div()
+                .debug_selector(|| "chat-pictures".to_string())
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .gap(rems_from_px(8.))
+                .children(shown.iter().map(|picture| tile(picture, view.clone(), theme, cx)))
+        });
+        let pasting = cx.entity().downgrade();
+        let field = Textarea::new(&self.input)
+            .appearance(false)
+            .token(|token, _, _| InputToken::new(token).icon(Icon::default().path("icons/image.svg")))
+            .on_paste(move |item, window, cx| {
+                pasting.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false)
+            });
+        let attach = Button::new("chat-attach")
+            .debug_selector(|| "chat-attach".to_string())
+            .icon(Icon::default().path("icons/paperclip.svg"))
+            .ghost()
+            .xsmall()
+            .tooltip(t!("chat-attach"))
+            .on_click(cx.listener(|this, _, window, cx| this.pick(window, cx)));
         let theme = cx.theme();
+        let dropping = look::composer_edge(theme, true);
         let send = Button::new("chat-send")
             .debug_selector(|| "chat-send".to_string())
             .icon(IconName::ArrowUp)
@@ -481,7 +832,11 @@ impl Render for ChatComposer {
             .border_1()
             .border_color(look::composer_edge(theme, focused))
             .bg(look::composer_fill(theme))
-            .child(div().w_full().px(rems_from_px(2.)).child(Textarea::new(&self.input).appearance(false)))
+            // Files dragged over the chat land here (the chat takes the
+            // drop, D361): the edge says so.
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(dropping))
+            .children(tiles)
+            .child(div().w_full().px(rems_from_px(2.)).child(field))
             .child(
                 div()
                     .w_full()
@@ -502,6 +857,7 @@ impl Render for ChatComposer {
                             .child(effort),
                     )
                     .child(div().flex_none().child(more))
+                    .child(div().flex_none().child(attach))
                     .child(div().flex_none().child(send)),
             )
     }

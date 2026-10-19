@@ -180,7 +180,14 @@ fn a_small_window_keeps_the_panel_and_what_it_holds_inside(cx: &mut TestAppConte
     told(cx, 2, GitState::Repository(status));
     let mut vcx = VisualTestContext::from_window(window, cx);
     let panel = vcx.debug_bounds("changes-panel").expect("the panel is open");
+    let island = vcx.debug_bounds("island").expect("the island");
     assert!(panel.size.width <= px(width * 0.6), "it gives way: {panel:?} in a {width} window");
+    // In sight: the groups beside it shrink, they do not push it out (the
+    // owner's screen showed the panel open and nothing of it).
+    assert!(
+        panel.left() >= island.left() && panel.right() <= island.right(),
+        "the panel {panel:?} inside the island {island:?}"
+    );
     for part in ["changes-upstream", "changes-commit", "changes-commit-push"] {
         let bounds = vcx.debug_bounds(part).unwrap_or_else(|| panic!("{part} is drawn"));
         assert!(

@@ -15,6 +15,7 @@ use std::{
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
+    input::Input,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     tooltip::Tooltip,
 };
@@ -350,6 +351,10 @@ impl SessionList {
                     }
                 }));
         let name_selector = format!("project-name-{group}");
+        // "Other" has no name of its own to change.
+        let renaming = self.editing.as_ref().filter(|e| !other && e.renames(folder)).map(|e| e.input.clone());
+        let renamed = renaming.is_some();
+        let rename_folder = folder.clone();
         let end = head_end(folder.rows.len(), stale, group, &chrome);
         let list = cx.entity().downgrade();
         let held = list.clone();
@@ -388,8 +393,17 @@ impl SessionList {
                 })
             })
             .child(icon)
-            .child(
-                div()
+            .child(match renaming {
+                // Renamed in place, as a session is (D437): the library's
+                // smallest field fits the head's line.
+                Some(input) => div()
+                    .debug_selector(move || format!("project-rename-{group}"))
+                    .ml_2()
+                    .flex_1()
+                    .min_w(look::name_floor(&name))
+                    .child(Input::new(&input).xsmall().appearance(false))
+                    .into_any_element(),
+                None => div()
                     .debug_selector(move || name_selector.clone())
                     .ml_2()
                     .flex_shrink(1.)
@@ -400,8 +414,9 @@ impl SessionList {
                     .text_size(rems_from_px(look::TEXT_LABEL))
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(theme.foreground)
-                    .child(name),
-            )
+                    .child(name)
+                    .into_any_element(),
+            })
             .children(doing)
             // Another host's folders say whose they are, as its rows do
             // (D211).
@@ -426,7 +441,17 @@ impl SessionList {
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.hover(Hovered::Head(hover_fold.clone()), *hovered, cx)
             }))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                // The name's field takes its own clicks.
+                if renamed {
+                    return;
+                }
+                // A double click renames (D437), as on a session's row; the
+                // first click has switched already.
+                if event.click_count() == 2 && !other {
+                    this.start_folder_rename(rename_folder.clone(), window, cx);
+                    return;
+                }
                 let space = space.clone();
                 shell::later(cx, move |shell, cx| shell.enter_space(here, Some(space), cx));
                 this.keyboard_to_terminal(cx);
@@ -441,7 +466,7 @@ impl SessionList {
         let resumable = Rc::new(resumable);
         head.context_menu(move |menu, window, cx| {
             menu_opened(&list, cx);
-            let menu = folder_menu(menu, &menu_folder, &resumable, here, window, cx);
+            let menu = folder_menu(menu, &menu_folder, &resumable, here, list.clone(), window, cx);
             // A repository's worktrees, a tool's own too (D332): only
             // where the host listed any.
             if menu_folder.root.is_none() {
@@ -936,6 +961,7 @@ fn folder_menu(
     folder: &ListFolder,
     resumable: &Rc<Vec<Conversation>>,
     here: molf_layout::WindowId,
+    list: gpui_kit::WeakEntity<SessionList>,
     window: &mut gpui_kit::Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
@@ -990,6 +1016,11 @@ fn folder_menu(
             })
         });
     }
+    let renamed = folder.clone();
+    menu = menu.item(PopupMenuItem::new(t!("project-rename")).on_click(move |_, window, cx| {
+        let renamed = renamed.clone();
+        let _ = list.update(cx, |list, cx| list.start_folder_rename(renamed, window, cx));
+    }));
     let picked = folder.clone();
     menu = menu.item(
         PopupMenuItem::new(t!("project-change-icon"))

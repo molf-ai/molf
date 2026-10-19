@@ -195,6 +195,16 @@ fn center(cx: &mut VisualTestContext, selector: &'static str) -> Point<gpui_kit:
     cx.debug_bounds(selector).unwrap_or_else(|| panic!("no element {selector}")).center()
 }
 
+/// Two clicks at `at`, the second counted as a double click.
+fn double_click(cx: &mut VisualTestContext, at: Point<gpui_kit::Pixels>) {
+    for click_count in [1, 2] {
+        let (button, position, modifiers) = (MouseButton::Left, at, Modifiers::default());
+        cx.simulate_event(gpui_kit::MouseDownEvent { button, position, modifiers, click_count, first_mouse: false });
+        cx.simulate_event(gpui_kit::MouseUpEvent { button, position, modifiers, click_count });
+    }
+    cx.run_until_parked();
+}
+
 /// Press on `from`, move through a few points to `to`, release there.
 fn drag(cx: &mut VisualTestContext, from: Point<gpui_kit::Pixels>, to: Point<gpui_kit::Pixels>) {
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());

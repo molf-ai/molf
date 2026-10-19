@@ -506,7 +506,18 @@ impl WindowView {
             .shadow(look::island_shadow())
             .overflow_hidden()
             // The Changes panel, while open, at the island's right (D300).
-            .child(div().flex_1().min_h_0().min_w_0().flex().child(content).children(self.changes.clone()))
+            // The groups give it room (D436): they are as wide as the
+            // island, and without a box that may shrink they pushed the
+            // panel past the island's edge, out of sight.
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .child(div().flex_1().min_w_0().h_full().overflow_hidden().child(content))
+                    .children(self.changes.clone()),
+            )
             .children(self.island_foot(shell, frame, cx))
             .into_any_element()
     }

@@ -380,6 +380,32 @@ impl Shell {
         self.edit_settings(vec![Edit::set(&["projects"], list)], cx);
     }
 
+    /// A folder renamed in the list (D437), as a session is: its entry's
+    /// `name`; a repository no project holds yet becomes one under the new
+    /// name. A blank name, or the same one, changes nothing.
+    pub fn rename_project(&mut self, folder: &ListFolder, name: &str, cx: &mut Context<Self>) {
+        let name = name.trim();
+        if name.is_empty() || name == folder.name {
+            return;
+        }
+        let mut list = self.written_projects();
+        match &folder.project {
+            Some(project) => {
+                let Some(Value::Object(entry)) = list.get_mut(project.index) else { return };
+                if entry.get("path").and_then(Value::as_str) != Some(project.path.as_str()) {
+                    return;
+                }
+                entry.insert("name".into(), json!(name));
+            }
+            None => {
+                let Some(mut entry) = self.repo_entry(folder) else { return };
+                entry.insert("name".into(), json!(name));
+                list.push(Value::Object(entry));
+            }
+        }
+        self.edit_settings(vec![Edit::set(&["projects"], list)], cx);
+    }
+
     /// "Keep as project": a repository the list found by itself becomes an
     /// entry of `projects`, named and marked as it is shown.
     pub fn keep_repo(&mut self, folder: &ListFolder, cx: &mut Context<Self>) {

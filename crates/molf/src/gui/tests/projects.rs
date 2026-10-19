@@ -572,3 +572,34 @@ fn the_picker_takes_a_website_for_its_favicon(cx: &mut TestAppContext) {
     assert!(file.contains(r#""icon": "favicon:ok.test""#), "{file}");
     assert!(has(cx, window, "project-mark-0-image"), "and the head shows it");
 }
+
+/// D437: a project is renamed in place, as a session is: a double click on
+/// its head (or "Rename" in its menu), the new name, Enter — into its entry
+/// of `projects`. Escape leaves the name as it was.
+#[gpui_kit::test]
+fn a_project_is_renamed_in_place(cx: &mut TestAppContext) {
+    let window = start_in(cx, Daemon::default(), SETTINGS, &["/app/src"]);
+    let names = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell::shell(cx).read(cx).projects().into_iter().map(|p| p.name).collect::<Vec<_>>())
+    };
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let name = center(&mut vcx, "project-name-0");
+    double_click(&mut vcx, name);
+    assert!(has(cx, window, "project-rename-0"), "the name's field");
+    cx.simulate_input(window, "web app");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert!(!has(cx, window, "project-rename-0"), "the field is gone");
+    let file = cx.update(|cx| std::fs::read_to_string(shell::shell(cx).read(cx).dirs().settings_file())).unwrap();
+    assert!(file.contains(r#""name": "web app""#) && file.contains(r#""path": "/app""#), "{file}");
+    assert_eq!(names(cx)[0], "web app");
+
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let name = center(&mut vcx, "project-name-0");
+    double_click(&mut vcx, name);
+    cx.simulate_input(window, "never mind");
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    assert!(!has(cx, window, "project-rename-0"));
+    assert_eq!(names(cx)[0], "web app", "Escape changes nothing");
+}

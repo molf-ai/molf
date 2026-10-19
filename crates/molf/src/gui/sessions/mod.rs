@@ -73,10 +73,32 @@ pub fn confirm_close(session: Key, incarnation: u32, name: String, program: Stri
     });
 }
 
+/// What a name field in the list renames: a session, or a folder of the
+/// list — a project, or a repository that becomes one (D437).
+enum Renamed {
+    Session(Key),
+    Folder(crate::gui::shell::projects::ListFolder),
+}
+
 struct Editing {
-    session: Key,
+    target: Renamed,
     input: Entity<InputState>,
     _subscription: Subscription,
+}
+
+impl Editing {
+    fn session(&self) -> Option<Key> {
+        match self.target {
+            Renamed::Session(session) => Some(session),
+            Renamed::Folder(_) => None,
+        }
+    }
+
+    /// Whether this field renames `folder`: the same folder of the list,
+    /// known by where it is.
+    fn renames(&self, folder: &crate::gui::shell::projects::ListFolder) -> bool {
+        matches!(&self.target, Renamed::Folder(f) if f.host == folder.host && f.root == folder.root)
+    }
 }
 
 pub struct SessionList {
@@ -240,7 +262,34 @@ impl SessionList {
 
     fn start_rename(&mut self, session: Key, window: &mut Window, cx: &mut Context<Self>) {
         let Some(name) = shell::shell(cx).read(cx).session(session).map(|s| s.name.clone()) else { return };
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("session-name-placeholder")));
+        self.cursor = Some(session);
+        self.begin_rename(Renamed::Session(session), name, t!("session-name-placeholder"), window, cx);
+    }
+
+    /// A folder's name in place, as a session's (D437): double click on its
+    /// head, or "Rename" in its menu. "Other" has no name of its own.
+    fn start_folder_rename(
+        &mut self,
+        folder: crate::gui::shell::projects::ListFolder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if folder.root.is_none() {
+            return;
+        }
+        let name = folder.name.clone();
+        self.begin_rename(Renamed::Folder(folder), name, t!("project-name-placeholder"), window, cx);
+    }
+
+    fn begin_rename(
+        &mut self,
+        target: Renamed,
+        name: String,
+        placeholder: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         input.update(cx, |state, cx| {
             state.set_value(name, window, cx);
             state.select_all(window, cx);
@@ -250,8 +299,7 @@ impl SessionList {
             InputEvent::Blur => this.cancel_rename(cx),
             _ => {}
         });
-        self.cursor = Some(session);
-        self.editing = Some(Editing { session, input: input.clone(), _subscription: subscription });
+        self.editing = Some(Editing { target, input: input.clone(), _subscription: subscription });
         // The field exists on the next frame; it gets the keyboard then.
         window.defer(cx, move |window, cx| {
             let handle = input.read(cx).focus_handle(cx);
@@ -263,8 +311,10 @@ impl SessionList {
     fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editing) = self.editing.take() else { return };
         let value = editing.input.read(cx).value().to_string();
-        let session = editing.session;
-        shell::later(cx, move |shell, cx| shell.rename(session, Some(value), cx));
+        match editing.target {
+            Renamed::Session(session) => shell::later(cx, move |shell, cx| shell.rename(session, Some(value), cx)),
+            Renamed::Folder(folder) => shell::later(cx, move |shell, cx| shell.rename_project(&folder, &value, cx)),
+        }
         window.focus(&self.focus, cx);
         cx.notify();
     }

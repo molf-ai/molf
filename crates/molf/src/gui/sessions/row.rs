@@ -409,7 +409,7 @@ impl SessionList {
         let tag = tag(id);
         let away = !shell.connected_to(id.host);
         let name_floor = look::name_floor(&info.name);
-        let name: AnyElement = match self.editing.as_ref().filter(|e| e.session == id) {
+        let name: AnyElement = match self.editing.as_ref().filter(|e| e.session() == Some(id)) {
             // The library's smallest field is 20 px high: it fits the line.
             Some(editing) => div()
                 .debug_selector({

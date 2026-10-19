@@ -249,6 +249,9 @@ commands! {
         /// A new terminal running `agent.command` (D318) where the session
         /// in front works — the top of its worktree — on its host.
         NewAgent () needs [Daemon] => "cmd-workspace-new-agent";
+        /// The same with `agent.codex_command` (D445): "Codex" of the "+"
+        /// menu.
+        NewCodex () needs [Daemon] => "cmd-workspace-new-codex";
         /// The sheet for a new git worktree of a project, made on its host,
         /// with an agent in it (D315).
         NewWorktree () needs [Daemon] => "cmd-workspace-new-worktree";

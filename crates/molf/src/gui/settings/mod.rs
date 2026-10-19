@@ -630,7 +630,7 @@ impl SettingsView {
             Section::Sessions => self.sessions_page(colors, window, cx),
             Section::Agents => self.agents_page(colors, cx),
             Section::Accounts => self.accounts_page(colors, window, cx),
-            Section::Agent(agent) => self.agent_page(agent, colors, cx),
+            Section::Agent(agent) => self.agent_page(agent, colors, window, cx),
             Section::Integrations => self.integrations_page(colors, cx),
             Section::Dictation => self.dictation_page(colors, window, cx),
             Section::Devices => self.devices_page(colors, window, cx),

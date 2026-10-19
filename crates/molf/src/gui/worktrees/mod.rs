@@ -123,6 +123,12 @@ impl Shell {
         command_line(&self.settings().agent.command)
     }
 
+    /// `agent.codex_command` as a command line (D445); `None` when it is
+    /// empty.
+    pub fn codex_command(&self) -> Option<String> {
+        command_line(&self.settings().agent.codex_command)
+    }
+
     /// Where a new agent of `window` works (D318): the top of the worktree
     /// of the session in front — the folder Claude Code keys its
     /// conversations by — else that session's folder, on its host; from an
@@ -141,6 +147,14 @@ impl Shell {
     pub fn new_agent(&mut self, window: WindowId, cx: &mut Context<Self>) {
         let (host, folder) = self.agent_folder(window);
         let line = self.agent_command();
+        self.start_in(host, folder, line, None, Place::Window(window), cx);
+    }
+
+    /// `workspace::NewCodex` (D445): the same, with `agent.codex_command`
+    /// — "Codex" of the tab bar's "+".
+    pub fn new_codex(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        let (host, folder) = self.agent_folder(window);
+        let line = self.codex_command();
         self.start_in(host, folder, line, None, Place::Window(window), cx);
     }
 

@@ -113,6 +113,10 @@ impl WindowView {
         .on_action(
             cx.listener(|this, _: &ws_actions::NewAgent, _, cx| this.act(cx, |shell, id, cx| shell.new_agent(id, cx))),
         )
+        // The other agent of the "+" menu (D445).
+        .on_action(
+            cx.listener(|this, _: &ws_actions::NewCodex, _, cx| this.act(cx, |shell, id, cx| shell.new_codex(id, cx))),
+        )
         .on_action(cx.listener(|this, _: &ws_actions::NewWorktree, window, cx| {
             crate::gui::worktrees::sheet::open(this.id, window, cx)
         }))

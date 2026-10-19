@@ -256,9 +256,10 @@ impl WindowView {
         )
     }
 
-    /// The island with nothing on it (D289): three plain ways to start,
-    /// rather than the session list stretched across the window. A row or a
-    /// tab let go on it opens there.
+    /// The island with nothing on it (D289): plain ways to start — the
+    /// agents first, then a worktree and a terminal — rather than the
+    /// session list stretched across the window. A row or a tab let go on it
+    /// opens there.
     pub(super) fn empty_island(&self, shell: &Shell, frame: &Frame, cx: &Context<Self>) -> AnyElement {
         let chrome = frame.chrome;
         // The bar a group's tabs would stand in, with what the window says
@@ -321,6 +322,15 @@ impl WindowView {
                             t!("island-empty-new-agent", host = host.as_str()),
                             frame.new_agent_key.clone(),
                             Box::new(ws_actions::NewAgent),
+                        )
+                    }))
+                    // The other agent, as "+" offers it (D445).
+                    .children(shell.codex_command().map(|_| {
+                        action(
+                            "empty-new-codex",
+                            t!("island-empty-new-codex", host = host.as_str()),
+                            frame.new_codex_key.clone(),
+                            Box::new(ws_actions::NewCodex),
                         )
                     }))
                     .child(action(

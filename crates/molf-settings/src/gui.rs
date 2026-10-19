@@ -199,8 +199,13 @@ pub struct Agent {
     /// the person — a new agent, a new worktree, a conversation resumed
     /// (which adds `--resume <id>` to it) — typed into the shell of a new
     /// terminal on the host, so the shell's `PATH` finds it (D318). Empty
-    /// opens a plain terminal instead.
+    /// opens a plain terminal instead. By default Claude Code that asks
+    /// nothing before a tool (D445).
     pub command: String,
+    /// The command line of "Codex" in the "+" menu and of
+    /// `workspace::NewCodex`, typed the same way (D445). Empty takes Codex
+    /// out of the menu.
+    pub codex_command: String,
 }
 
 /// The sound of each note an agent's request makes (S11, D380): a turn

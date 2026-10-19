@@ -15,12 +15,14 @@ use gpui_kit::{
     Subscription, Window, div, prelude::*,
 };
 use molf_proto::{AgentHooks, AgentState, Call, CallResult, InstalledAgent, SettingEdit};
-use molf_settings::daemon::TrayKey;
+use molf_settings::{Edit, daemon::TrayKey};
 use serde_json::Value;
 
 use super::{
     Agent, Section, SettingsView, daemon_set, mono,
-    widgets::{Colors, card, choice, danger_button, letter, note, row, section, select, switch, tag, text_row},
+    widgets::{
+        Colors, card, choice, danger_button, letter, note, row, section, select, stacked_row, switch, tag, text_row,
+    },
     with_shell,
 };
 use crate::gui::scale::rems_from_px;
@@ -36,6 +38,11 @@ pub struct State {
     /// The agents as the daemon last said; `None` until it has.
     agents: Option<Vec<InstalledAgent>>,
     rescanning: bool,
+    /// What starts each agent for the person (D318, D445): `agent.command`
+    /// and `agent.codex_command` of the window's own `settings.json`, on the
+    /// agent's page beside what the daemon found of it.
+    claude_line: Entity<InputState>,
+    codex_line: Entity<InputState>,
 }
 
 impl State {
@@ -60,7 +67,19 @@ impl State {
         subscriptions.push(commit(&scrollback, |view, _, cx| view.commit_scrollback(cx))(cx, window));
         subscriptions.push(commit(&idle, |view, _, cx| view.commit_idle(cx))(cx, window));
         subscriptions.push(commit(&other_shell, |view, _, cx| view.commit_other_shell(cx))(cx, window));
-        Self { scrollback, idle, other_shell, other: false, agents: None, rescanning: false }
+        let claude_line = cx.new(|cx| InputState::new(window, cx));
+        let codex_line = cx.new(|cx| InputState::new(window, cx));
+        subscriptions.push(commit(&claude_line, |view, _, cx| view.commit_line(Agent::Claude, cx))(cx, window));
+        subscriptions.push(commit(&codex_line, |view, _, cx| view.commit_line(Agent::Codex, cx))(cx, window));
+        Self { scrollback, idle, other_shell, other: false, agents: None, rescanning: false, claude_line, codex_line }
+    }
+
+    /// The field of `agent`'s command line, and its key in `settings.json`.
+    fn line(&self, agent: Agent) -> (&Entity<InputState>, &'static str) {
+        match agent {
+            Agent::Claude => (&self.claude_line, "command"),
+            Agent::Codex => (&self.codex_line, "codex_command"),
+        }
     }
 
     pub fn ask_agents(&mut self, rescan: bool, cx: &mut Context<SettingsView>) {
@@ -85,6 +104,15 @@ fn number(input: &Entity<InputState>, cx: &App) -> Option<u64> {
     input.read(cx).value().trim().parse().ok()
 }
 
+/// What starts `agent` for the person now, as `settings.json` says.
+fn current_line(shell: &shell::Shell, agent: Agent) -> String {
+    let settings = &shell.settings().agent;
+    match agent {
+        Agent::Claude => settings.command.trim().to_string(),
+        Agent::Codex => settings.codex_command.trim().to_string(),
+    }
+}
+
 /// Puts `value` into a field unless the person is typing in it.
 fn show(input: &Entity<InputState>, value: String, window: &mut Window, cx: &mut Context<SettingsView>) {
     let focused = input.read(cx).focus_handle(cx).is_focused(window);
@@ -106,6 +134,23 @@ impl SettingsView {
         if let Some(seconds) = number(&self.daemon.idle, cx) {
             with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["idle_exit_seconds"], seconds)], cx));
         }
+    }
+
+    /// What the field of `agent`'s command line holds.
+    #[cfg(test)]
+    pub fn line_for_tests(&self, agent: Agent, cx: &App) -> String {
+        self.daemon.line(agent).0.read(cx).value().to_string()
+    }
+
+    /// An agent's command line as typed, into the window's `settings.json`
+    /// (D445): empty is the person's way to have that agent not offered.
+    fn commit_line(&mut self, agent: Agent, cx: &mut Context<Self>) {
+        let (input, key) = self.daemon.line(agent);
+        let typed = input.read(cx).value().trim().to_string();
+        if typed == current_line(shell::shell(cx).read(cx), agent) {
+            return;
+        }
+        with_shell(cx, move |shell, cx| shell.edit_settings(vec![Edit::set(&["agent", key], typed)], cx));
     }
 
     fn commit_other_shell(&mut self, cx: &mut Context<Self>) {
@@ -372,11 +417,32 @@ impl SettingsView {
         }
     }
 
-    pub(super) fn agent_page(&mut self, agent: Agent, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn agent_page(
+        &mut self,
+        agent: Agent,
+        colors: Colors,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return self.waiting(colors, cx) };
         let names_from_agent = daemon.settings.agents.names_from_agent;
         let font = mono(cx);
+        let (input, _) = self.daemon.line(agent);
+        let input = input.clone();
+        show(&input, current_line(shell.read(cx), agent), window, cx);
+        // The window's setting, not the host's: the same line on every
+        // host, as the "+" menu types it (D445).
+        let (line_about, selector) = match agent {
+            Agent::Claude => (t!("settings-claude-line-about"), "agent-line-claude"),
+            Agent::Codex => (t!("settings-codex-line-about"), "agent-line-codex"),
+        };
+        let line = stacked_row(
+            colors,
+            t!("settings-agent-line"),
+            Some(line_about.into()),
+            div().debug_selector(move || selector.into()).child(Input::new(&input).font_family(font.clone())),
+        );
         let info =
             self.daemon.agents.as_ref().and_then(|found| found.iter().find(|f| f.name == agent.command()).cloned());
         let (state, warn) = self.agent_state(agent, info.as_ref(), cx);
@@ -406,6 +472,7 @@ impl SettingsView {
                     Some(t!("settings-agent-command-about", command = agent.command()).into()),
                     path,
                 ),
+                line,
                 h_flex()
                     .min_h(rems_from_px(48.))
                     .px_4()

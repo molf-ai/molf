@@ -89,6 +89,7 @@ struct Sent {
     /// Gone to the daemon — or refused for a picture that did not get
     /// there.
     out: bool,
+    queued: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -253,6 +254,7 @@ impl ChatView {
     }
 
     pub fn detach(&mut self, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, _| composer.hidden());
         if !self.attached {
             return;
         }
@@ -340,7 +342,12 @@ impl ChatView {
             .iter()
             .map(|(_, picture)| cx.subscribe(picture, |this, _, _: &PictureEvent, cx| this.pictures_moved(cx)))
             .collect();
-        self.sent.insert(id, Sent { text, pictures, out: false, _subscriptions: subscriptions });
+        let queued = matches!(self.state, Some(AgentState::Working | AgentState::Waiting))
+            || shell::shell(cx)
+                .read(cx)
+                .session(key(self.host, self.session))
+                .is_some_and(|info| !info.queued.is_empty());
+        self.sent.insert(id, Sent { text, pictures, out: false, queued, _subscriptions: subscriptions });
         self.rebuild(cx);
         self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         self.submit(id, cx);
@@ -374,6 +381,7 @@ impl ChatView {
             }
         }
         let text = sent.text.clone();
+        let queued = sent.queued;
         if let Some(sent) = self.sent.get_mut(&id) {
             sent.out = true;
         }
@@ -394,9 +402,26 @@ impl ChatView {
                 refuse(&view, id, &error, cx);
                 return;
             }
-            let call = Call::Submit { session, incarnation, text, attachments };
+            let queued = queued
+                || shell.session(key(host, session)).is_some_and(|info| {
+                    !info.queued.is_empty()
+                        || info
+                            .agent
+                            .as_ref()
+                            .is_some_and(|agent| matches!(agent.state, AgentState::Working | AgentState::Waiting))
+                });
+            let call = if queued {
+                Call::Enqueue { session, incarnation, text, attachments }
+            } else {
+                Call::Submit { session, incarnation, text, attachments }
+            };
             shell.request(host, call, move |_, result, cx| match result {
                 CallResult::Error(error) => refuse(&view, id, &error, cx),
+                CallResult::Enqueued { .. } => {
+                    if let Some(view) = view.upgrade() {
+                        view.update(cx, |view, cx| view.forget(id, cx));
+                    }
+                }
                 _ => {
                     if let Some(view) = view.upgrade() {
                         view.update(cx, |view, cx| {

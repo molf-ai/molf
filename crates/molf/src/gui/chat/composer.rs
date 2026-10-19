@@ -5,7 +5,8 @@
 //! the agent's own input box is one look away.
 //!
 //! Text goes out as it did (D291): Enter sends it whole, Shift+Enter starts a
-//! new line, Esc in an empty box stops the agent. The model and the effort go
+//! new line, Esc in an empty box stops the agent. While dictating, Enter
+//! stops the recording and Esc cancels it; neither sends the draft (D429). The model and the effort go
 //! out the same way, as the commands Claude Code takes for them — `/model
 //! sonnet`, `/effort high` — typed for the person (D362). A turn is not
 //! changed part-way through: a choice made while the agent works or waits is
@@ -24,7 +25,7 @@ use std::path::PathBuf;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, Theme,
     button::{Button, ButtonRounded, ButtonVariants as _},
-    input::{Escape, InlineToken, InputEvent, InputToken, Textarea, TextareaState},
+    input::{Enter, Escape, InlineToken, InputEvent, InputToken, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     spinner::Spinner,
 };
@@ -33,7 +34,7 @@ use gpui_kit::{
     Focusable, ObjectFit, SharedString, Subscription, Window, div, img, prelude::*,
 };
 use molf_core::chat::models::{self, AUTO_EFFORT, DEFAULT_MODEL, EFFORTS, MODELS};
-use molf_proto::{AgentState, ChatLive, SessionId, UPLOAD_MAX, WirePath};
+use molf_proto::{AgentState, Call, ChatLive, SessionId, UPLOAD_MAX, WirePath};
 
 use super::pictures::{self, Picture, PictureEvent, Stage};
 use crate::{
@@ -133,9 +134,11 @@ pub struct ChatComposer {
     effort: Option<String>,
     transcript: Option<WirePath>,
     state: Option<AgentState>,
+    focus_prepared: bool,
+    focus_events: Option<(gpui_kit::AnyWindowHandle, [Subscription; 2])>,
     pub(crate) model_choice: Choice,
     pub(crate) effort_choice: Choice,
-    _subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<ComposerEvent> for ChatComposer {}
@@ -148,12 +151,12 @@ impl ChatComposer {
                 .submit_on_enter(true)
                 .placeholder(t!("chat-placeholder"))
         });
-        let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
-            InputEvent::PressEnter { shift: false, secondary: false } => this.send(window, cx),
+        let subscription = cx.subscribe_in(&input, window, |_, _, event: &InputEvent, _, cx| match event {
             // The send button follows the text.
             InputEvent::Change => cx.notify(),
             _ => {}
         });
+        let observe = cx.observe(&shell::shell(cx), |_, _, cx| cx.notify());
         Self {
             host,
             session,
@@ -165,20 +168,144 @@ impl ChatComposer {
             effort: None,
             transcript: None,
             state: None,
+            focus_prepared: false,
+            focus_events: None,
             model_choice: Choice::default(),
             effort_choice: Choice::default(),
-            _subscription: subscription,
+            _subscriptions: vec![subscription, observe],
         }
     }
 
     /// The text and its pictures as they stand, sent if there is anything.
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if shell::shell(cx).read(cx).dictation().is_some() {
+            shell::later(cx, |shell, cx| shell.stop_dictation(cx));
+            return;
+        }
         let Some(outgoing) = self.outgoing(cx) else { return };
         self.input.update(cx, |state, cx| state.set_value("", window, cx));
         self.pictures.clear();
         self.picture_subscriptions.clear();
         cx.emit(ComposerEvent::Send(outgoing));
         cx.notify();
+    }
+
+    pub fn hidden(&mut self) {
+        // Removing the field from the focus tree need not deliver a blur.
+        self.focus_prepared = false;
+    }
+
+    fn prepare_dictation(&mut self, cx: &mut Context<Self>) {
+        if self.focus_prepared {
+            return;
+        }
+        self.focus_prepared = true;
+        let host = self.host;
+        shell::later(cx, move |shell, _| {
+            if shell.voice_on(host) {
+                shell.request(host, Call::PrepareTranscribe, |_, _, _| {});
+            }
+        });
+    }
+
+    pub fn insert_dictated(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.replace(text.to_owned(), window, cx));
+        cx.notify();
+    }
+
+    fn dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = crate::gui::table::key(self.host, self.session);
+        let Some(incarnation) = shell::shell(cx).read(cx).session(session).map(|info| info.incarnation) else {
+            return;
+        };
+        let target = crate::gui::voice::Target {
+            session,
+            incarnation,
+            destination: crate::gui::voice::Destination::Composer(cx.weak_entity()),
+        };
+        self.field_focus(cx).focus(window, cx);
+        shell::later(cx, move |shell, cx| shell.toggle_dictation(target, cx));
+    }
+
+    fn microphone(&self, cx: &Context<Self>) -> Button {
+        let shell = shell::shell(cx).read(cx);
+        let phase = shell.dictation().map(|d| d.phase);
+        let recording = phase == Some(crate::gui::voice::Phase::Recording);
+        let transcribing = phase == Some(crate::gui::voice::Phase::Transcribing);
+        let enabled = shell.voice_on(self.host);
+        let label = if recording {
+            t!("chat-dictation-stop")
+        } else if transcribing {
+            t!("voice-transcribing")
+        } else if !shell.connected_to(self.host) {
+            shell.daemon_away(self.host)
+        } else if !enabled {
+            t!("chat-dictation-off")
+        } else {
+            t!("chat-dictate")
+        };
+        Button::new("chat-mic")
+            .debug_selector(|| "chat-mic".into())
+            .icon(crate::gui::assets::Glyph::Mic)
+            .ghost()
+            .xsmall()
+            .w(rems_from_px(look::SEND_SIZE))
+            .h(rems_from_px(look::SEND_SIZE))
+            .when(recording, |button| button.bg(cx.theme().danger.opacity(0.18)).text_color(cx.theme().danger))
+            .when(transcribing, |button| button.text_color(cx.theme().primary))
+            .disabled(transcribing || (!enabled && !recording))
+            .accessibility_label(label.clone())
+            .tooltip(label)
+            .on_click(cx.listener(|this, _, window, cx| this.dictate(window, cx)))
+    }
+
+    fn queue(&self, cx: &Context<Self>) -> Option<gpui_kit::Div> {
+        let session = crate::gui::table::key(self.host, self.session);
+        let shell = shell::shell(cx).read(cx);
+        let queued = &shell.session(session)?.queued;
+        if queued.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        Some(div().debug_selector(|| "chat-queue".into()).flex().flex_wrap().gap(rems_from_px(4.)).children(
+            queued.iter().map(|message| {
+                let (host, session, id) = (self.host, self.session, message.id);
+                let label = if message.delivery_failed { t!("chat-queue-failed") } else { t!("chat-queued") };
+                div()
+                    .id(("chat-queued", id))
+                    .debug_selector(move || format!("chat-queued-{id}"))
+                    .max_w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(theme.muted)
+                    .pl(rems_from_px(8.))
+                    .text_xs()
+                    .text_color(if message.delivery_failed { theme.danger } else { theme.muted_foreground })
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                    })
+                    .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(
+                        if message.preview.is_empty() { t!("chat-queued-attachment") } else { message.preview.clone() },
+                    ))
+                    .child(
+                        Button::new(("chat-dequeue", id))
+                            .debug_selector(move || format!("chat-dequeue-{id}"))
+                            .icon(IconName::Close)
+                            .ghost()
+                            .xsmall()
+                            .flex_none()
+                            .accessibility_label(t!("chat-dequeue"))
+                            .tooltip(t!("chat-dequeue"))
+                            .on_click(move |_, _, cx| {
+                                shell::later(cx, move |shell, cx| {
+                                    shell.call(host, Call::Dequeue { session, id }, cx);
+                                })
+                            }),
+                    )
+            }),
+        ))
     }
 
     /// The message as it would go now: each token whose picture this draft
@@ -444,7 +571,9 @@ impl ChatComposer {
     }
 
     fn on_escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
-        if self.is_empty(cx) {
+        if shell::shell(cx).read(cx).dictation().is_some() {
+            shell::later(cx, |shell, cx| shell.cancel_dictation(cx));
+        } else if self.is_empty(cx) {
             cx.emit(ComposerEvent::Interrupt);
         } else {
             cx.propagate();
@@ -774,7 +903,21 @@ impl Focusable for ChatComposer {
 impl Render for ChatComposer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.is_empty(cx);
-        let focused = self.focus_handle(cx).contains_focused(window, cx);
+        let focus = self.focus_handle(cx);
+        let handle = window.window_handle();
+        if self.focus_events.as_ref().is_none_or(|(owner, _)| *owner != handle) {
+            self.focus_prepared = false;
+            let entered = cx.on_focus(&focus, window, |this, _, cx| this.prepare_dictation(cx));
+            let left = cx.on_blur(&focus, window, |this, _, _| this.focus_prepared = false);
+            self.focus_events = Some((handle, [entered, left]));
+        }
+        let focused = focus.is_focused(window);
+        // A newly shown tab can focus the field before its first render.
+        if focused {
+            self.prepare_dictation(cx);
+        } else {
+            self.focus_prepared = false;
+        }
         let model = self.model_pill(cx);
         let effort = self.effort_pill(cx);
         let more = self.more_menu(cx);
@@ -804,6 +947,9 @@ impl Render for ChatComposer {
             .xsmall()
             .tooltip(t!("chat-attach"))
             .on_click(cx.listener(|this, _, window, cx| this.pick(window, cx)));
+        let microphone = self.microphone(cx);
+        let queue = self.queue(cx);
+        let send_label = if busy(self.state) || queue.is_some() { t!("chat-queue-send") } else { t!("compose-send") };
         let theme = cx.theme();
         let dropping = look::composer_edge(theme, true);
         let send = Button::new("chat-send")
@@ -815,11 +961,19 @@ impl Render for ChatComposer {
             .w(rems_from_px(look::SEND_SIZE))
             .h(rems_from_px(look::SEND_SIZE))
             .disabled(empty)
-            .tooltip(t!("compose-send"))
+            .accessibility_label(send_label.clone())
+            .tooltip(send_label)
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
         div()
             .debug_selector(|| "chat-composer".to_string())
             .key_context("ChatComposer")
+            .capture_action(cx.listener(|this, action: &Enter, window, cx| {
+                if !action.shift && !action.secondary {
+                    // Submit must leave a cursor in the middle of a draft untouched.
+                    cx.stop_propagation();
+                    this.send(window, cx);
+                }
+            }))
             .on_action(cx.listener(Self::on_escape))
             .w_full()
             .flex()
@@ -835,6 +989,7 @@ impl Render for ChatComposer {
             // Files dragged over the chat land here (the chat takes the
             // drop, D361): the edge says so.
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(dropping))
+            .children(queue)
             .children(tiles)
             .child(div().w_full().px(rems_from_px(2.)).child(field))
             .child(
@@ -858,6 +1013,7 @@ impl Render for ChatComposer {
                     )
                     .child(div().flex_none().child(more))
                     .child(div().flex_none().child(attach))
+                    .child(div().flex_none().child(microphone))
                     .child(div().flex_none().child(send)),
             )
     }

@@ -728,7 +728,7 @@ impl TerminalView {
         let target = self.running().then(|| voice::Target {
             session: key(self.host, self.session),
             incarnation: self.info.incarnation,
-            view: cx.weak_entity(),
+            destination: voice::Destination::Terminal(cx.weak_entity()),
         });
         shell::later(cx, move |shell, cx| match target {
             Some(target) => shell.toggle_dictation(target, cx),

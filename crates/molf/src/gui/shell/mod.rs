@@ -518,6 +518,12 @@ impl Shell {
             // each daemon says whether it recognises, and which one does is
             // chosen per dictation (D203). The extra keys are a phone's.
             Update::StateChanged(change) => {
+                if let Some(accounts) = change.codex_accounts {
+                    self.take_accounts(host, molf_proto::Provider::Codex, accounts, cx);
+                }
+                if let Some(accounts) = change.accounts {
+                    self.take_accounts(host, molf_proto::Provider::Claude, accounts, cx);
+                }
                 let link = self.link_mut(host);
                 if let Some(problems) = change.problems {
                     link.problems = problems;
@@ -527,12 +533,6 @@ impl Shell {
                 }
                 if let Some(name) = change.name {
                     link.machine.name = name;
-                }
-                if let Some(accounts) = change.codex_accounts {
-                    link.codex_accounts = Some(accounts);
-                }
-                if let Some(accounts) = change.accounts {
-                    link.accounts = Some(accounts);
                 }
                 if let Some(integrations) = change.integrations {
                     link.integrations = integrations;

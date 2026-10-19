@@ -53,6 +53,8 @@ pub(in crate::gui) struct Link {
     /// said; `None` while not connected.
     pub(in crate::gui) accounts: Option<molf_proto::Accounts>,
     pub(in crate::gui) codex_accounts: Option<molf_proto::Accounts>,
+    /// Survives disconnects and manual choices, so repeated state is quiet.
+    pub(in crate::gui) automatic_seen: [Option<molf_proto::AutomaticSwitch>; 2],
     /// Its integrations as its daemon last said (D400); empty while not
     /// connected.
     pub(in crate::gui) integrations: Vec<molf_proto::IntegrationInfo>,
@@ -112,6 +114,7 @@ impl Link {
             problems: Vec::new(),
             accounts: None,
             codex_accounts: None,
+            automatic_seen: [None, None],
             integrations: Vec::new(),
             daemon_settings: None,
             daemon_settings_revision: 0,
@@ -355,6 +358,12 @@ impl Shell {
         }
         let link = self.link_mut(host);
         link.problems = state.problems.clone();
+        // A snapshot's last switch is history, not a new notification.
+        for (index, accounts) in [&state.accounts, &state.codex_accounts].into_iter().enumerate() {
+            if let Some(event) = accounts.as_ref().and_then(|accounts| accounts.automatic.clone()) {
+                link.automatic_seen[index] = Some(event);
+            }
+        }
         link.accounts = state.accounts.clone();
         link.codex_accounts = state.codex_accounts.clone();
         link.integrations = state.integrations.clone().unwrap_or_default();

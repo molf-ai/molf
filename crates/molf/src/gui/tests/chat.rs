@@ -533,3 +533,237 @@ fn a_message_whose_picture_failed_is_not_sent(cx: &mut TestAppContext) {
     assert!(submitted_with(&daemon).is_empty());
     assert!(has(cx, window, "chat-pending-1"), "the message stays, refused");
 }
+
+fn microphone(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, _| {
+            shell.voice.open_with(|_, ended| {
+                let (recorder, feed) = molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended);
+                feed.push(&vec![1200; molf_voice::SAMPLE_RATE as usize]);
+                Ok(recorder)
+            });
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn chat_dictation_warms_on_focus_and_inserts_at_the_cursor_without_sending(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    microphone(cx);
+    assert_eq!(calls_of(&daemon, |call| matches!(call, Call::PrepareTranscribe)), 1);
+    chat_update(cx, true, 0, Vec::new(), molf_proto::ChatLive::default());
+    assert_eq!(calls_of(&daemon, |call| matches!(call, Call::PrepareTranscribe)), 1, "redraws do not warm again");
+    press(cx, window, "mode-terminal");
+    assert!(!has(cx, window, "chat"));
+    assert!(terminal_focused(window, 1, cx));
+    press(cx, window, "mode-chat");
+    assert!(has(cx, window, "chat"));
+    assert_eq!(calls_of(&daemon, |call| matches!(call, Call::PrepareTranscribe)), 2, "refocusing warms again");
+    *daemon.0.transcription.borrow_mut() = Some(CallResult::Text { text: "dictated ".into() });
+    cx.simulate_input(window, "before after");
+    cx.simulate_keystrokes(window, "left left left left left");
+    let bounds = VisualTestContext::from_window(window, cx).debug_bounds("chat-mic").unwrap();
+    press(cx, window, "chat-mic");
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).dictation().unwrap().is_recording()));
+    assert_eq!(VisualTestContext::from_window(window, cx).debug_bounds("chat-mic"), Some(bounds));
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert!(submitted(&daemon).is_empty(), "Enter stops, it never sends the draft");
+    assert_eq!(calls_of(&daemon, |call| matches!(call, Call::Transcribe { audio } if audio.starts_with(b"RIFF"))), 1);
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).dictation().is_none()));
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon), ["before dictated after"]);
+
+    press(cx, window, "chat-mic");
+    press(cx, window, "chat-mic");
+    assert_eq!(submitted(&daemon).len(), 1, "the second click only inserts");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon), ["before dictated after", "dictated"]);
+}
+
+#[gpui_kit::test]
+fn chat_escape_cancels_recording_and_late_recognition_without_losing_the_draft(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    microphone(cx);
+    cx.simulate_input(window, "keep this");
+    press(cx, window, "chat-mic");
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).dictation().is_none()));
+    assert_eq!(calls_of(&daemon, |call| matches!(call, Call::Transcribe { .. })), 0);
+    daemon.0.hold_transcription.set(true);
+    press(cx, window, "chat-mic");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(daemon.0.transcription_replies.borrow().len(), 1);
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    press(cx, window, "chat-mic");
+    daemon.0.transcription_replies.borrow_mut().pop().unwrap()();
+    cx.run_until_parked();
+    assert!(
+        cx.update(|cx| shell::shell(cx).read(cx).dictation().unwrap().is_recording()),
+        "the old reply cannot finish the new recording"
+    );
+    cx.simulate_keystrokes(window, "escape enter");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon), ["keep this"]);
+}
+
+#[gpui_kit::test]
+fn chat_dictation_failures_use_notices_and_leave_the_draft(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    microphone(cx);
+    *daemon.0.transcription.borrow_mut() =
+        Some(CallResult::Error(molf_proto::CallError::voice(molf_proto::VoiceFailure::Recogniser {
+            message: "test recogniser failure".into(),
+        })));
+    cx.simulate_input(window, "draft");
+    press(cx, window, "chat-mic");
+    press(cx, window, "chat-mic");
+    let said = cx.update(|cx| shell::shell(cx).read(cx).said.clone());
+    assert!(said.iter().any(|text| text.contains("test recogniser failure")), "{said:?}");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon), ["draft"]);
+}
+
+#[gpui_kit::test]
+fn chat_dictation_uses_its_session_host_even_with_a_voice_override(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    launch_with_settings(cx, daemon.clone(), Some(r#"{"hosts":["devbox"],"voice":{"host":"devbox"}}"#));
+    let window = cx.windows()[0];
+    claude(cx, molf_proto::AgentState::Present);
+    press(cx, window, "mode-chat");
+    microphone(cx);
+    press(cx, window, "chat-mic");
+    press(cx, window, "chat-mic");
+    assert!(calls_of(&daemon, |call| matches!(call, Call::PrepareTranscribe)) > 0);
+    assert_eq!(calls_of(&daemon, |call| matches!(call, Call::Transcribe { .. })), 1);
+    let other = Others::get(cx, "devbox");
+    assert_eq!(calls_of(&other, |call| matches!(call, Call::Transcribe { .. } | Call::PrepareTranscribe)), 0);
+}
+
+fn sync_session(cx: &mut TestAppContext, daemon: &Daemon) {
+    let info = cx.update(|cx| shell::shell(cx).read(cx).session(SessionId::new(0, 1)).unwrap().clone());
+    daemon.0.sessions.borrow_mut()[0] = info;
+}
+
+#[gpui_kit::test]
+fn working_chat_queues_messages_and_cancels_the_selected_pill(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Working);
+    sync_session(cx, &daemon);
+    cx.simulate_input(window, "next turn");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(
+        calls_of(
+            &daemon,
+            |call| matches!(call, Call::Enqueue { text, session, incarnation: 1, .. } if text == "next turn" && session.0 == 1)
+        ),
+        1
+    );
+    assert!(submitted(&daemon).is_empty());
+    assert!(has(cx, window, "chat-queued-1"));
+    assert!(!has(cx, window, "chat-pending-1"), "the daemon's pill replaces the local send");
+    cx.simulate_input(window, "one more");
+    press(cx, window, "chat-send");
+    assert!(has(cx, window, "chat-queued-2"));
+    press(cx, window, "chat-dequeue-1");
+    assert!(!has(cx, window, "chat-queued-1") && has(cx, window, "chat-queued-2"));
+    assert_eq!(calls_of(&daemon, |call| matches!(call, Call::Dequeue { session, id: 1 } if session.0 == 1)), 1);
+    change(cx, 1, |info| info.queued.clear());
+    assert!(!has(cx, window, "chat-queue"), "delivery news removes the pills");
+}
+
+#[gpui_kit::test]
+fn chat_queue_shows_other_clients_messages_and_keeps_refusals_retryable(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Waiting);
+    change(cx, 1, |info| {
+        info.queued.push(molf_proto::QueuedMessage { id: 42, preview: "from the phone".into(), delivery_failed: true })
+    });
+    assert!(has(cx, window, "chat-queued-42"));
+    sync_session(cx, &daemon);
+    daemon.0.refuse_queue.set(true);
+    cx.simulate_input(window, "keep for retry");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert!(submitted(&daemon).is_empty(), "permission waits are not free prompts");
+    assert!(has(cx, window, "chat-pending-1"), "a refusal keeps the text");
+    assert!(has(cx, window, "chat-queued-42"), "the existing queue stays");
+}
+
+#[gpui_kit::test]
+fn a_queued_picture_uses_the_same_attachment_offsets_as_submit(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Working);
+    sync_session(cx, &daemon);
+    cx.simulate_input(window, "look at ");
+    paste_picture(cx, window);
+    cx.simulate_input(window, "please");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    let calls = daemon.0.calls.borrow();
+    let queued = calls
+        .iter()
+        .find_map(|call| match call {
+            Call::Enqueue { text, attachments, .. } => Some((text, attachments)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(queued.0, "look at  please");
+    assert_eq!(queued.1.len(), 1);
+    assert_eq!(queued.1[0].at, 8);
+    assert!(queued.1[0].path.display().starts_with("/r/uploads/1/"));
+    assert!(has(cx, window, "chat-queued-1"));
+    assert!(submitted(&daemon).is_empty());
+}
+
+#[gpui_kit::test]
+fn chat_dictation_stays_with_its_composer_after_changing_tabs(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    microphone(cx);
+    cx.simulate_input(window, "original ");
+    press(cx, window, "chat-mic");
+    cx.simulate_keystrokes(window, "ctrl-shift-t");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).dictation().unwrap().target.session), SessionId::new(0, 1));
+    cx.simulate_keystrokes(window, "ctrl-q");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "alt-1");
+    cx.run_until_parked();
+    assert!(submitted(&daemon).is_empty());
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon), ["original dictated words"]);
+}
+
+#[gpui_kit::test]
+fn chat_does_not_prepare_or_record_when_its_host_has_voice_off(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    daemon.0.voice_off.set(true);
+    let window = start_with(cx, 1, daemon.clone());
+    claude(cx, molf_proto::AgentState::Present);
+    press(cx, window, "mode-chat");
+    microphone(cx);
+    press(cx, window, "chat-mic");
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).dictation().is_none()));
+    assert_eq!(calls_of(&daemon, |call| matches!(call, Call::PrepareTranscribe | Call::Transcribe { .. })), 0);
+}
+
+#[gpui_kit::test]
+fn chat_dictation_for_a_replaced_session_is_kept_in_the_clipboard(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    microphone(cx);
+    daemon.0.hold_transcription.set(true);
+    press(cx, window, "chat-mic");
+    press(cx, window, "chat-mic");
+    change(cx, 1, |info| info.incarnation += 1);
+    daemon.0.transcription_replies.borrow_mut().pop().unwrap()();
+    cx.run_until_parked();
+    let text = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(text.as_deref(), Some("dictated words"));
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).said.iter().any(|text| text.contains("clipboard"))));
+    assert!(submitted(&daemon).is_empty());
+}

@@ -14,6 +14,7 @@
 //! each host is an item of its own (D219), its pages what every window
 //! and every phone connected to it share.
 
+mod accounts;
 mod app;
 mod daemon;
 mod devices;
@@ -59,6 +60,7 @@ pub enum Section {
     Host,
     Sessions,
     Agents,
+    Accounts,
     Agent(Agent),
     /// The services the host is connected to (D400).
     Integrations,
@@ -118,6 +120,7 @@ impl Section {
             Section::Keyboard => Some(File::Keymap),
             Section::Host
             | Section::Sessions
+            | Section::Accounts
             | Section::Agents
             | Section::Agent(_)
             | Section::Integrations
@@ -137,6 +140,7 @@ impl Section {
             Section::Host => "host",
             Section::Sessions => "sessions",
             Section::Agents => "agents",
+            Section::Accounts => "accounts",
             Section::Agent(Agent::Claude) => "agent-claude",
             Section::Agent(Agent::Codex) => "agent-codex",
             Section::Integrations => "integrations",
@@ -263,6 +267,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     scroll: ScrollHandle,
     app: app::State,
+    accounts: accounts::State,
     host: host::State,
     daemon: daemon::State,
     dictation: dictation::State,
@@ -295,6 +300,7 @@ impl SettingsView {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             app: app::State::default(),
+            accounts: accounts::State::new(window, cx, &mut subscriptions),
             host: host::State::new(window, cx, &mut subscriptions),
             daemon: daemon::State::new(window, cx, &mut subscriptions),
             dictation: dictation::State::new(window, cx, &mut subscriptions),
@@ -461,6 +467,7 @@ impl SettingsView {
                     out.push(self.sub_item(Section::Agent(agent), agent.name().into(), colors, cx));
                 }
             }
+            out.push(self.sub_item(Section::Accounts, t!("settings-accounts").into(), colors, cx));
             out.push(self.sub_item(Section::Integrations, t!("settings-integrations").into(), colors, cx));
             out.push(self.sub_item(Section::Dictation, t!("settings-dictation").into(), colors, cx));
             out.push(self.sub_item(Section::Devices, t!("settings-devices").into(), colors, cx));
@@ -508,6 +515,7 @@ impl SettingsView {
             }
             Section::Sessions => (t!("settings-sessions"), t!("settings-sessions-about")),
             Section::Agents => (t!("settings-agents"), t!("settings-agents-about")),
+            Section::Accounts => (t!("settings-accounts"), t!("settings-accounts-about")),
             Section::Agent(agent) => (agent.name().to_string(), t!("settings-agent-about")),
             Section::Integrations => (t!("settings-integrations"), t!("settings-integrations-about")),
             Section::Dictation => (t!("settings-dictation"), t!("settings-dictation-about")),
@@ -578,6 +586,7 @@ impl SettingsView {
             Section::Host => self.host_page(colors, window, cx),
             Section::Sessions => self.sessions_page(colors, window, cx),
             Section::Agents => self.agents_page(colors, cx),
+            Section::Accounts => self.accounts_page(colors, window, cx),
             Section::Agent(agent) => self.agent_page(agent, colors, cx),
             Section::Integrations => self.integrations_page(colors, cx),
             Section::Dictation => self.dictation_page(colors, window, cx),

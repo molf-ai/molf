@@ -1500,3 +1500,23 @@ integration-refused = paste.dev.su refused ({ $status }): { $detail }
 integration-refused-bare = paste.dev.su refused with status { $status }.
 integration-unreachable = paste.dev.su could not be reached: { $detail }
 integration-unreadable = The answer could not be read: { $detail }
+
+# Chat dictation and the daemon's pending turns.
+chat-dictate = Dictate
+chat-dictation-stop = Stop dictation and insert text
+chat-dictation-off = Dictation is off on this host
+voice-composer-gone = The composer is gone. The dictated text was copied to the clipboard.
+chat-queue-send = Queue
+chat-queued = Queued for the next turn
+chat-queue-failed = Delivery stopped. Check the agent's input before removing and sending again.
+chat-queued-attachment = Attachment
+chat-dequeue = Remove queued message
+accounts-auto-switched = Switched to { $new }: { $old } reached { $percent }%
+accounts-auto-switched-on = Switched to { $new } on { $host }: { $old } reached { $percent }%
+settings-accounts = Accounts
+settings-accounts-about = Choose when this host switches accounts as usage reaches a limit.
+settings-account-auto = Switch automatically
+settings-account-auto-about = Switch when either usage window reaches the threshold.
+settings-account-threshold = Usage threshold
+settings-account-percent = %
+settings-account-threshold-invalid = Enter a whole number from 50 to 100.

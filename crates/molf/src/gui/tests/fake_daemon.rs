@@ -30,6 +30,11 @@ pub(super) struct StandIn {
     /// `voice.enabled` off in this daemon's json (V8); on by default here,
     /// so that the dictation tests have a key that does something.
     pub(super) voice_off: std::cell::Cell<bool>,
+    pub(super) transcription: RefCell<Option<CallResult>>,
+    pub(super) hold_transcription: std::cell::Cell<bool>,
+    pub(super) transcription_replies: RefCell<Vec<Box<dyn FnOnce()>>>,
+    pub(super) refuse_queue: std::cell::Cell<bool>,
+    next_queued: std::cell::Cell<u64>,
     /// `daemon.json`'s values as this daemon holds them (C13): the
     /// defaults until an edit arrives.
     pub(super) daemon_json: RefCell<Option<serde_json::Value>>,
@@ -266,6 +271,33 @@ impl StandIn {
             }
             Call::Agents { .. } => (CallResult::Agents { agents: Vec::new() }, Vec::new()),
             // Whisper on a GPU, whatever daemon.json says (D387).
+            Call::Transcribe { .. } => (
+                self.transcription.borrow().clone().unwrap_or(CallResult::Text { text: "dictated words".into() }),
+                Vec::new(),
+            ),
+            Call::Enqueue { session, incarnation, text, .. } => {
+                if self.refuse_queue.get() {
+                    return (
+                        CallResult::Error(molf_proto::CallError::refused(molf_proto::RefusedReason::QueueFull)),
+                        Vec::new(),
+                    );
+                }
+                let Some(info) = sessions.iter_mut().find(|info| info.id == session && info.incarnation == incarnation)
+                else {
+                    return (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::Missing)), Vec::new());
+                };
+                let id = self.next_queued.get() + 1;
+                self.next_queued.set(id);
+                info.queued.push(molf_proto::QueuedMessage { id, preview: text, delivery_failed: false });
+                (CallResult::Enqueued { id }, changed(info))
+            }
+            Call::Dequeue { session, id } => {
+                let Some(info) = sessions.iter_mut().find(|info| info.id == session) else {
+                    return (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::Missing)), Vec::new());
+                };
+                info.queued.retain(|message| message.id != id);
+                (CallResult::Ok, changed(info))
+            }
             Call::PrepareTranscribe => {
                 let model =
                     self.daemon_settings().values["voice"]["whisper"]["model"].as_str().unwrap_or("").to_string();
@@ -527,6 +559,7 @@ impl Backend for Daemon {
 
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
         let held = self.0.hold_removals.get() && matches!(call, Call::RemoveWorktree(_));
+        let transcribing = self.0.hold_transcription.get() && matches!(call, Call::Transcribe { .. });
         let (result, updates) = match call {
             call @ (Call::ListIntegrations
             | Call::ConnectIntegration { .. }
@@ -542,7 +575,9 @@ impl Backend for Daemon {
                 events.send(DriverEvent::Update(update));
             }
         }
-        if held {
+        if transcribing {
+            self.0.transcription_replies.borrow_mut().push(Box::new(move || reply(result)));
+        } else if held {
             self.0.removal_replies.borrow_mut().push_back(Box::new(move || reply(result)));
         } else {
             reply(result);

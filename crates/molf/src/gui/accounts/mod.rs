@@ -64,6 +64,47 @@ use crate::t;
 const QUIET: Duration = Duration::from_millis(500);
 
 impl Shell {
+    pub(in crate::gui) fn take_accounts(
+        &mut self,
+        host: HostId,
+        provider: Provider,
+        accounts: Accounts,
+        cx: &mut Context<Self>,
+    ) {
+        let index = match provider {
+            Provider::Claude => 0,
+            Provider::Codex => 1,
+        };
+        let link = self.link_mut(host);
+        let event =
+            accounts.automatic.as_ref().filter(|event| link.automatic_seen[index].as_ref() != Some(event)).cloned();
+        if let Some(event) = &event {
+            link.automatic_seen[index] = Some(event.clone());
+        }
+        let said = event.map(|event| {
+            let name = |dir: &molf_proto::WirePath| {
+                accounts
+                    .list
+                    .iter()
+                    .find(|account| &account.dir == dir)
+                    .map(label)
+                    .unwrap_or_else(|| dir.as_path().display().to_string())
+            };
+            let (old, new, percent) = (name(&event.from), name(&event.to), rounded(event.percent));
+            match self.far_name(host) {
+                None => t!("accounts-auto-switched", new = new, old = old, percent = percent),
+                Some(host) => t!("accounts-auto-switched-on", new = new, old = old, percent = percent, host = host),
+            }
+        });
+        match provider {
+            Provider::Claude => self.link_mut(host).accounts = Some(accounts),
+            Provider::Codex => self.link_mut(host).codex_accounts = Some(accounts),
+        }
+        if let Some(said) = said {
+            self.inform(said, cx);
+        }
+    }
+
     /// The host whose accounts this window shows: the one of the session
     /// in front, else the first host that has any.
     pub(in crate::gui) fn accounts_host(&self, window: WindowId) -> Option<HostId> {

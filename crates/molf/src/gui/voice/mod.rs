@@ -1,5 +1,5 @@
 //! Dictation in the window (V1–V5): one recording at a time, for the
-//! terminal it was started in, stopped or cancelled from anywhere.
+//! terminal or composer it was started in, stopped or cancelled from anywhere.
 //!
 //! The shell owns it because the recording outlives the focus: the person
 //! may switch tabs while speaking, and the second press of the key — in
@@ -56,12 +56,19 @@ pub enum Phase {
 pub struct Target {
     pub session: Key,
     pub incarnation: u32,
-    pub view: WeakEntity<TerminalView>,
+    pub destination: Destination,
+}
+
+/// The editor is captured at the start; a tab change must not redirect speech.
+#[derive(Clone)]
+pub enum Destination {
+    Terminal(WeakEntity<TerminalView>),
+    Composer(WeakEntity<super::chat::composer::ChatComposer>),
 }
 
 pub struct Dictation {
     pub phase: Phase,
-    /// The terminal the text goes to (V2).
+    /// The editor the text goes to (V2, D429).
     pub target: Target,
     /// Whose daemon recognises it (D203), chosen when it started.
     host: HostId,
@@ -142,6 +149,11 @@ impl Shell {
         self.voice_host(None).is_some()
     }
 
+    /// Chat dictation belongs to the session's host, even with a global override.
+    pub fn voice_on(&self, host: HostId) -> bool {
+        self.connected_to(host) && self.link(host).voice
+    }
+
     /// Why nobody would recognise now: the host chosen in "Runs on"
     /// (D214) out of reach or with dictation off there, or — chosen
     /// automatically — dictation off everywhere. `None` while some daemon
@@ -175,7 +187,11 @@ impl Shell {
         // nothing, and the palette has already said why. Chosen now, at the
         // start: a minute spoken into a recording nobody can send is a
         // minute lost.
-        let Some(host) = self.voice_host(Some(target.session.host)) else {
+        let hearer = match &target.destination {
+            Destination::Terminal(_) => self.voice_host(Some(target.session.host)),
+            Destination::Composer(_) => self.voice_on(target.session.host).then_some(target.session.host),
+        };
+        let Some(host) = hearer else {
             return;
         };
         // The hearer loads its model while the person speaks (D387). The
@@ -334,7 +350,25 @@ impl Shell {
     /// another process behind the same tab — is not it; the text is then
     /// kept in the clipboard rather than lost.
     fn insert_dictated(&mut self, target: Target, text: String, cx: &mut Context<Self>) {
-        let view = target.view.upgrade().filter(|view| view.read(cx).address() == (target.session, target.incarnation));
+        let terminal = match target.destination {
+            Destination::Terminal(view) => view,
+            Destination::Composer(view) => {
+                let current = self.session(target.session).is_some_and(|info| info.incarnation == target.incarnation);
+                let window = self.window_of_session(target.session).unwrap_or_else(|| self.active_window());
+                if let (Some(view), Some(handle)) = (view.upgrade().filter(|_| current), self.handle(window)) {
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            view.update(cx, |view, cx| view.insert_dictated(&text, window, cx));
+                        });
+                    });
+                } else {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    self.notice(t!("voice-composer-gone"), cx);
+                }
+                return;
+            }
+        };
+        let view = terminal.upgrade().filter(|view| view.read(cx).address() == (target.session, target.incarnation));
         // The paste asks its question in a window: the terminal's, or the
         // active one when its tab is hidden.
         let window = self.window_of_session(target.session).unwrap_or_else(|| self.active_window());
@@ -368,7 +402,10 @@ impl Dictation {
 
     /// Whether `view` is where the text goes.
     pub fn is_for(&self, view: gpui_kit::EntityId) -> bool {
-        self.target.view.entity_id() == view
+        match &self.target.destination {
+            Destination::Terminal(target) => target.entity_id() == view,
+            Destination::Composer(target) => target.entity_id() == view,
+        }
     }
 }
 

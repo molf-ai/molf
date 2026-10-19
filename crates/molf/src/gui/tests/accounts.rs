@@ -384,3 +384,108 @@ fn a_page_this_build_does_not_know_keeps_the_layout(cx: &mut TestAppContext) {
     assert_eq!(page(cx), Some(Provider::Claude));
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).said.clone()), Vec::<String>::new(), "nothing set aside");
 }
+
+fn automatic(accounts: &mut Accounts, at: u64) {
+    let from = accounts.active.clone();
+    let to = accounts.list.iter().find(|account| account.dir != from).unwrap().dir.clone();
+    accounts.active = to.clone();
+    accounts.automatic =
+        Some(molf_proto::AutomaticSwitch { from, to, window: molf_proto::UsageWindow::SevenDay, percent: 95.0, at });
+}
+
+#[gpui_kit::test]
+fn automatic_account_changes_are_toasted_once_per_provider_and_event(cx: &mut TestAppContext) {
+    let daemon = daemon_with_both(30.0);
+    let _window = start_with(cx, 1, daemon);
+    let publish = |cx: &mut TestAppContext, provider, accounts| {
+        cx.update(|cx| {
+            shell::shell(cx).update(cx, |shell, cx| {
+                shell.on_update(0, Update::StateChanged(molf_proto::StateChange::of_accounts(provider, accounts)), cx);
+            })
+        });
+        cx.run_until_parked();
+    };
+    let mut claude = claude_accounts(95.0);
+    automatic(&mut claude, 100);
+    publish(cx, Provider::Claude, claude.clone());
+    publish(cx, Provider::Claude, claude.clone());
+    let mut codex = codex_accounts(95.0);
+    automatic(&mut codex, 100);
+    publish(cx, Provider::Codex, codex.clone());
+    publish(cx, Provider::Codex, codex);
+    let said = cx.update(|cx| shell::shell(cx).read(cx).informed.clone());
+    assert_eq!(said.len(), 2, "usage refreshes must stay quiet: {said:?}");
+    assert_eq!(said[0], "Switched to second@example.com: main@example.com reached 95%");
+    assert_eq!(said[1], "Switched to work@example.com: me@example.com reached 95%");
+    automatic(&mut claude, 101);
+    publish(cx, Provider::Claude, claude);
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).informed.len()), 3);
+}
+
+#[gpui_kit::test]
+fn historical_automatic_account_changes_stay_quiet_on_connection(cx: &mut TestAppContext) {
+    let daemon = daemon_with_both(95.0);
+    automatic(daemon.0.accounts.borrow_mut().as_mut().unwrap(), 99);
+    start_with(cx, 1, daemon.clone());
+    let informed = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).informed.clone());
+    assert!(informed(cx).is_empty());
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.on_update(
+                0,
+                Update::StateChanged(molf_proto::StateChange::of_accounts(
+                    Provider::Claude,
+                    daemon.0.accounts.borrow().clone().unwrap(),
+                )),
+                cx,
+            );
+        })
+    });
+    cx.run_until_parked();
+    assert!(informed(cx).is_empty(), "the initial snapshot and its repeat are history");
+}
+
+#[gpui_kit::test]
+fn account_settings_edit_each_daemon_threshold_and_allow_turning_it_off(cx: &mut TestAppContext) {
+    let daemon = daemon_with_both(30.0);
+    let window = start_with(cx, 1, daemon.clone());
+    let settings = open_settings(cx, window, "nav-accounts");
+    let value = |key: &str| daemon.0.daemon_settings().values["accounts"][key].clone();
+    assert_eq!(value("auto_switch_at"), 95);
+    assert_eq!(value("codex_auto_switch_at"), 95);
+    for (selector, key, number) in [
+        ("account-threshold-claude", "auto_switch_at", "50"),
+        ("account-threshold-codex", "codex_auto_switch_at", "100"),
+    ] {
+        press(cx, settings, selector);
+        cx.simulate_keystrokes(settings, "ctrl-a");
+        cx.simulate_input(settings, number);
+        cx.simulate_keystrokes(settings, "enter");
+        cx.run_until_parked();
+        assert_eq!(value(key), number.parse::<u32>().unwrap());
+    }
+    press(cx, settings, "account-threshold-claude");
+    cx.simulate_keystrokes(settings, "ctrl-a");
+    cx.simulate_input(settings, "49");
+    cx.simulate_keystrokes(settings, "enter");
+    cx.run_until_parked();
+    assert_eq!(value("auto_switch_at"), 50, "out of range is not written");
+    press(cx, settings, "account-auto-claude");
+    assert_eq!(value("auto_switch_at"), 0);
+    assert_eq!(value("codex_auto_switch_at"), 100);
+    press(cx, settings, "account-auto-claude");
+    assert_eq!(value("auto_switch_at"), 95, "re-enabling restores the default");
+}
+
+#[gpui_kit::test]
+fn account_threshold_edits_go_to_the_selected_host(cx: &mut TestAppContext) {
+    let local = Daemon::default();
+    launch_with_settings(cx, local.clone(), Some(r#"{"hosts":["devbox"]}"#));
+    let remote = Others::get(cx, "devbox");
+    cx.update(|cx| crate::gui::settings::open_on(Some(crate::gui::settings::Section::Accounts), Some(1), cx));
+    cx.run_until_parked();
+    let settings = settings_window(cx);
+    press(cx, settings, "account-auto-codex");
+    assert_eq!(remote.0.daemon_settings().values["accounts"]["codex_auto_switch_at"], 0);
+    assert_eq!(local.0.daemon_settings().values["accounts"]["codex_auto_switch_at"], 95);
+}

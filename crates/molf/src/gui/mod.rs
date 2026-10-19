@@ -16,6 +16,7 @@ mod palette;
 mod picker;
 mod plus;
 mod ports;
+mod preview;
 mod problems;
 pub(crate) mod scale;
 mod sessions;

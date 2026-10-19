@@ -31,7 +31,7 @@ use gpui_kit::{
 };
 use molf_client::{
     Client, ScreenReplica, Scroller, View as ScrollView, grid,
-    links::{self, Link},
+    links::{self, Found, Target},
     overscan,
     search::{self, Match},
     selection::{self, Granularity, Selection, Side},
@@ -159,8 +159,9 @@ pub struct TerminalView {
     selecting: bool,
     /// Changes when absolute rows stop meaning what they meant (T6).
     history_revision: u64,
-    /// By absolute row.
-    hovered_link: Option<(u64, Link)>,
+    /// What a click would follow while the modifier is held: an address or
+    /// a Markdown file, by absolute row (T8, D449).
+    hovered_link: Option<Found>,
     /// The picture under the trackpad, ahead of the daemon's viewport by
     /// any fraction of a row (T7), and where it was last drawn from.
     scroller: Scroller,
@@ -295,6 +296,23 @@ impl TerminalView {
         self.mouse_reports.get()
     }
 
+    /// The middle of a cell of the screen as it was last drawn, in window
+    /// pixels: where a test clicks.
+    #[cfg(test)]
+    pub fn cell_center(&self, col: u16, row: u16) -> gpui_kit::Point<Pixels> {
+        let geometry = self.geometry.get();
+        gpui_kit::point(
+            geometry.origin.x + geometry.cell_width * (col as f32 + 0.5),
+            geometry.origin.y + geometry.line_height * (row as f32 + 0.5),
+        )
+    }
+
+    /// What a click with the modifier would follow now.
+    #[cfg(test)]
+    pub fn hovered(&self) -> Option<&Found> {
+        self.hovered_link.as_ref()
+    }
+
     fn client(&self, _: &App) -> Option<Arc<Client>> {
         self.client.get()
     }
@@ -391,7 +409,10 @@ impl TerminalView {
         // The pointer is over another row now, or the row under it holds
         // other text: the underline and the target would both be stale.
         let moved = self.replica.screen.scrollback.offset != offset;
-        if self.hovered_link.as_ref().is_some_and(|(row, _)| moved || changes.touches(*row, *row)) {
+        if self.hovered_link.as_ref().is_some_and(|found| {
+            let (first, last) = found.rows();
+            moved || changes.touches(first, last)
+        }) {
             self.hovered_link = None;
         }
         self.screen_changed();
@@ -1071,7 +1092,9 @@ impl Render for TerminalView {
             TerminalElement::new(cx.entity(), self.focus.clone(), snapshot, self.geometry.clone(), self.rows.clone());
         // Where a link really goes, shown while it is hovered: the text over
         // an OSC 8 link is the program's to choose and may say anything.
-        let target = self.hovered_link.as_ref().map(|(_, link)| SharedString::from(link.url.clone()));
+        let target = self.hovered_link.as_ref().map(|found| match &found.target {
+            Target::Url(url) | Target::Markdown(url) => SharedString::from(url.clone()),
+        });
 
         let compose = self.compose.as_ref().filter(|_| self.compose_open).map(|(compose, _)| {
             div()

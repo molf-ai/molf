@@ -83,6 +83,9 @@ pub enum ShellEvent {
     /// The pairing window closed (MB4): the dialog that shows the code
     /// says why.
     PairingClosed { id: u64, reason: PairingClosedReason },
+    /// A Markdown file read on its session's host, for this window's
+    /// preview (D449).
+    Preview(WindowId, crate::gui::preview::Preview),
 }
 
 /// How often news from the daemon's thread is taken in, at most: forty deltas

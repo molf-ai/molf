@@ -36,7 +36,7 @@ use gpui_kit::{
 };
 use molf_client::{
     grid::RowText,
-    links::Link,
+    links::Found,
     search::Match,
     selection::{Selection, Side},
 };
@@ -130,7 +130,7 @@ pub struct Snapshot {
     pub current_match: Option<Match>,
     /// The link under the pointer while the modifier is held (T8), by
     /// absolute row.
-    pub hovered_link: Option<(u64, Link)>,
+    pub hovered_link: Option<Found>,
     pub font_family: SharedString,
     pub font_size: f32,
     /// This tab has the keyboard: a filled cursor. Otherwise a hollow one.
@@ -373,8 +373,8 @@ pub struct Layout {
     rows: Vec<(u16, Rc<RowLayout>)>,
     overlays: Vec<(Bounds<Pixels>, Hsla)>,
     cursor: Option<Cursor>,
-    /// Drawn over the text: the hovered link's underline.
-    underline: Option<Bounds<Pixels>>,
+    /// Drawn over the text: the hovered link's underline, a piece per row.
+    underline: Vec<Bounds<Pixels>>,
 }
 
 struct Cursor {
@@ -626,14 +626,19 @@ impl Element for TerminalElement {
         // Selection and search marks go over the backgrounds, under the text.
         let width = snapshot.cols.max(cols);
         let overlays = overlays(snapshot, grid, drawn, width);
-        let underline = snapshot.hovered_link.as_ref().and_then(|(row, link)| {
-            let row = grid.visible(snapshot, *row, drawn)? as u16;
-            let under = grid.cell(link.from, row, link.to - link.from + 1);
-            Some(Bounds::new(
-                point(under.origin.x, under.origin.y + metrics.line_height - px(2.)),
-                size(under.size.width, px(1.)),
-            ))
-        });
+        // A link wrapped over rows is underlined on each of them.
+        let pieces = snapshot.hovered_link.as_ref().map_or(&[][..], |found| &found.pieces[..]);
+        let underline = pieces
+            .iter()
+            .filter_map(|piece| {
+                let row = grid.visible(snapshot, piece.row, drawn)? as u16;
+                let under = grid.cell(piece.from, row, piece.to - piece.from + 1);
+                Some(Bounds::new(
+                    point(under.origin.x, under.origin.y + metrics.line_height - px(2.)),
+                    size(under.size.width, px(1.)),
+                ))
+            })
+            .collect();
 
         let cursor = snapshot
             .cursor
@@ -710,8 +715,8 @@ impl Element for TerminalElement {
                     let _ = shaped.paint(at(*col, *row), metrics.line_height, TextAlign::Left, None, window, cx);
                 }
             }
-            if let Some(underline) = layout.underline {
-                window.paint_quad(fill(underline, fg));
+            for underline in &layout.underline {
+                window.paint_quad(fill(*underline, fg));
             }
             let Some(cursor) = &layout.cursor else { return };
             let paint = self.snapshot.cursor_color.unwrap_or(fg);

@@ -54,7 +54,7 @@
 экрана, список сессий, диктовка. Тесты — `crates/molf/src/gui/tests/`: `mod.rs` — запуск и общие
 помощники, `fake_daemon.rs` — подменный демон, остальные файлы — по
 подсистеме (`layout`, `list`, `link`, `hosts`, `settings`, `voice`,
-`pairing`, `attention`, `terminal`).
+`pairing`, `attention`, `terminal`, `preview`).
 Демон — подмена в памяти за трейтом `Backend`, а не настоящий демон в
 процессе (D93). Спайк раскладки показал, что тестовая платформа выражает drag
 между окнами ([windowing.md](windowing.md#спайк)); что не выразится — уходит

@@ -212,7 +212,36 @@ impl Connection {
             | Call::ConnectIntegration { .. }
             | Call::DisconnectIntegration { .. }
             | Call::PublishPaste { .. }) => return self.integration(id, call),
+            Call::ReadFile { session, path } => return self.read_file(id, session, path),
         })
+    }
+
+    /// A file a terminal names, for the window's panel (D449), read on a
+    /// thread of its own: a folder on a network mount may take its time,
+    /// and the connection's thread goes on carrying keystrokes meanwhile.
+    fn read_file(&self, id: u32, session: SessionId, path: String) -> Option<CallResult> {
+        let entry = match self.hub.find(session) {
+            Ok(entry) => entry,
+            Err(error) => return Some(CallResult::Error(error)),
+        };
+        // The folder as of the call, as the terminal showed the path.
+        let cwd = entry.meta.lock().unwrap().cwd.cwd().to_path_buf();
+        let home = self.hub.dirs.home.clone();
+        let outbox = self.outbox.clone();
+        let spawned = std::thread::Builder::new().name("read-file".into()).spawn(move || {
+            let result = match crate::files::read(&path, &cwd, home.as_deref()) {
+                Ok(text) => CallResult::File(text),
+                Err(failure) => {
+                    tracing::debug!(session = %session, ?failure, "file not read");
+                    CallResult::FileRefused(failure)
+                }
+            };
+            outbox.reply(id, result);
+        });
+        match spawned {
+            Ok(_) => None,
+            Err(error) => Some(CallResult::Error(CallError::failed(format!("no thread for the request: {error}")))),
+        }
     }
 
     /// A new theme answers wherever this client answered already (T11).

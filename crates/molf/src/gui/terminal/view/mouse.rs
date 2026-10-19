@@ -56,11 +56,17 @@ impl TerminalView {
         self.replica.line_at(pos.row)
     }
 
-    pub(super) fn link_at(&self, position: gpui_kit::Point<Pixels>, cx: &App) -> Option<(u64, Link)> {
+    /// What a click with the modifier at `position` follows (T8, D449): a
+    /// link, as far as it runs over wrapped rows, or a Markdown file's path.
+    pub(super) fn link_at(&self, position: gpui_kit::Point<Pixels>, cx: &App) -> Option<Found> {
         let at = self.position(position);
         let here = molf_platform::system::hostname();
-        let link = links::link_at(self.row_at(at)?, at.col, here)?;
-        self.opens_here(&link.url, cx).then_some((at.row, link))
+        let row_at = |row: u64| self.replica.line_at(row).map(|line| &line[..]);
+        let found = links::found_at(row_at, at, self.replica.screen.cols, here)?;
+        match &found.target {
+            Target::Url(url) if !self.opens_here(url, cx) => None,
+            _ => Some(found),
+        }
     }
 
     /// Whether a link of this session opens on this machine. A `file://`
@@ -70,9 +76,20 @@ impl TerminalView {
     /// else (T8, spec/remote.md RM7). The session's own host, never
     /// the one the settings window happens to be about.
     pub fn opens_here(&self, url: &str, cx: &App) -> bool {
-        let file = url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"));
-        !file
-            || crate::gui::shell::shell(cx).read(cx).machine_of(self.host).hostname == molf_platform::system::hostname()
+        crate::gui::shell::shell(cx).read(cx).opens_here(self.host, url)
+    }
+
+    /// Follows what a click with the modifier is on (T8, D449): an address
+    /// to the system — the browser the person chose — and a Markdown file
+    /// into this window's preview, read on the session's host.
+    fn follow(&mut self, target: Target, cx: &mut Context<Self>) {
+        match target {
+            Target::Url(url) => cx.open_url(&url),
+            Target::Markdown(path) => {
+                let session = key(self.host, self.session);
+                crate::gui::shell::later(cx, move |shell, _| shell.preview_file(session, path, false));
+            }
+        }
     }
 
     /// Whether this click belongs to the program: it asked for the mouse, and
@@ -110,6 +127,19 @@ impl TerminalView {
     pub(super) fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         let Some(button) = wire_button(event.button) else { return };
+        // With the modifier, a click on a link follows it; without, a click
+        // is a selection, or the program's (T8). Only what `links` allows is
+        // a link at all. Asked before the program's claim on the mouse:
+        // Claude Code asks for every click, and the link in its answer must
+        // still open — the modifier is the person's, not the program's
+        // (D449). Its release goes nowhere: the program never had the press.
+        if event.button == MouseButton::Left
+            && event.modifiers.secondary()
+            && let Some(found) = self.link_at(event.position, cx)
+        {
+            self.follow(found.target, cx);
+            return;
+        }
         if self.for_program(event.modifiers.shift) {
             if !self.held.contains(&button) {
                 self.held.push(button);
@@ -118,15 +148,6 @@ impl TerminalView {
         }
         match event.button {
             MouseButton::Left => {
-                // With the modifier, a click on a link opens it; without, a
-                // click is a selection (T8). Only what `links` allows is a
-                // link at all.
-                if event.modifiers.secondary()
-                    && let Some((_, link)) = self.link_at(event.position, cx)
-                {
-                    cx.open_url(&link.url);
-                    return;
-                }
                 let (at, side) = self.pointer(event.position);
                 let cols = self.cols();
                 let row = self.row_at(at).cloned();
@@ -159,6 +180,9 @@ impl TerminalView {
 
     pub(super) fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.for_program(event.modifiers.shift) {
+            // The underline and the hand show over a program with the mouse
+            // too: the click with the modifier is the terminal's (D449).
+            self.hover(event.position, event.modifiers.secondary(), cx);
             // A button pressed elsewhere — on the scrollbar, over the
             // switch — moves as a pointer with nothing held, for the program.
             let button = event

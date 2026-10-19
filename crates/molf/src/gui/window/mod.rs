@@ -27,6 +27,7 @@ use molf_layout::{Axis, Content, GroupId, Node, TabId, WindowId, Zone};
 
 use super::{
     look::{self, Surfaces},
+    preview::{Preview, PreviewEvent, PreviewPanel},
     sessions::SessionList,
     shell::{self, Dragged, Shell, ShellEvent},
 };
@@ -168,6 +169,9 @@ pub struct WindowView {
     backdrop: Option<(Surfaces, f32)>,
     /// The Changes panel at the right edge, while open (D300).
     changes: Option<gpui_kit::Entity<crate::gui::changes::ChangesPanel>>,
+    /// A Markdown file a terminal named, at the right edge, while open
+    /// (D449); its Close is heard here.
+    preview: Option<(gpui_kit::Entity<PreviewPanel>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -177,6 +181,31 @@ impl WindowView {
     #[cfg(test)]
     pub(crate) fn list(&self) -> &gpui_kit::Entity<SessionList> {
         &self.list
+    }
+
+    /// The Markdown preview, while open.
+    #[cfg(test)]
+    pub(crate) fn preview(&self) -> Option<&gpui_kit::Entity<PreviewPanel>> {
+        self.preview.as_ref().map(|(panel, _)| panel)
+    }
+
+    /// A file read for this window (D449): into the preview, opened for it
+    /// if it is closed.
+    fn show_preview(&mut self, shown: Preview, cx: &mut Context<Self>) {
+        match &self.preview {
+            Some((panel, _)) => panel.update(cx, |panel, cx| panel.show(shown, cx)),
+            None => {
+                let panel = cx.new(|_| PreviewPanel::new(shown));
+                let close = cx.subscribe(&panel, |this, _, event: &PreviewEvent, cx| match event {
+                    PreviewEvent::Close => {
+                        this.preview = None;
+                        cx.notify();
+                    }
+                });
+                self.preview = Some((panel, close));
+                cx.notify();
+            }
+        }
     }
 
     pub fn new(id: WindowId, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -196,10 +225,17 @@ impl WindowView {
                 this.to_terminal = true;
                 this.refocus(window, cx);
             }
-            ShellEvent::FocusTerminal(_) | ShellEvent::PairingClosed { .. } => {}
+            ShellEvent::Preview(id, shown) if *id == this.id => this.show_preview(shown.clone(), cx),
+            ShellEvent::FocusTerminal(_) | ShellEvent::PairingClosed { .. } | ShellEvent::Preview(..) => {}
         });
         let activation = cx.observe_window_activation(window, move |this, window, cx| {
             if window.is_window_active() {
+                // Back from the browser or the editor: the file shown may
+                // have changed meanwhile (D449). Quietly — a file gone keeps
+                // what is shown.
+                if let Some(panel) = this.preview.as_ref().map(|(panel, _)| panel.clone()) {
+                    panel.update(cx, |panel, cx| panel.reload(true, cx));
+                }
                 let id = this.id;
                 shell::later(cx, move |shell, cx| {
                     shell.worktrees_on_return(cx);
@@ -244,6 +280,7 @@ impl WindowView {
             ask: None,
             backdrop: None,
             changes: None,
+            preview: None,
             _subscriptions: vec![observe, events, activation, bounds],
         }
     }
@@ -517,6 +554,7 @@ impl WindowView {
                     .min_w_0()
                     .flex()
                     .child(div().flex_1().min_w_0().h_full().overflow_hidden().child(content))
+                    .children(self.preview.as_ref().map(|(panel, _)| panel.clone()))
                     .children(self.changes.clone()),
             )
             .children(self.island_foot(shell, frame, cx))

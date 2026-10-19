@@ -20,6 +20,7 @@ use crate::{
     chat::{ChatItem, ChatLive},
     conversation::{ConversationFailure, DeletedConversation, WhichConversation},
     error::CallError,
+    file::{FileFailure, FileText},
     git::{GitDiff, GitState},
     input::Input,
     integrations::{IntegrationInfo, PasteKind, PasteSource, Secret},
@@ -494,6 +495,16 @@ pub enum Call {
     GitSuggest {
         session: SessionId,
     },
+    // ---- files (D449)
+    /// The text of the file at `path` on the session's host, read as the
+    /// daemon's user: `path` as a terminal shows it — relative to the
+    /// session's folder, absolute, or `~/…`. Answered by `File`, or by
+    /// `FileRefused` for anything but a UTF-8 file of at most
+    /// `READ_FILE_MAX` bytes. Windows only: a phone has no panel for it.
+    ReadFile {
+        session: SessionId,
+        path: String,
+    },
     // ---- agents' accounts: Claude Code (D295), Codex (D370); windows and
     // paired phones (D340)
     /// Asks every account's usage now rather than at the next look: a
@@ -820,6 +831,10 @@ pub enum CallResult {
     Published {
         url: String,
     },
+    /// The text `ReadFile` read (D449).
+    File(FileText),
+    /// A `ReadFile` that read nothing, and why.
+    FileRefused(FileFailure),
     Error(CallError),
 }
 

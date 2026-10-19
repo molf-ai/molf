@@ -783,3 +783,34 @@ fn the_tray_feed_and_what_a_click_shows_round_trip() {
         assert!(encoding.decode::<InWindow>(&bytes).is_err());
     }
 }
+
+/// D449: a file asked for by the path a terminal shows, its text back with
+/// where it was, and a refusal that says why in data, not words.
+#[test]
+fn reading_a_file_is_a_call_and_its_refusal_is_typed() {
+    let call = Call::ReadFile { session: SessionId(7), path: "docs/readme.md".into() };
+    assert_eq!(
+        serde_json::to_value(&call).unwrap(),
+        json!({"call": "read_file", "session": 7, "path": "docs/readme.md"})
+    );
+    for back in round_trip(&call) {
+        assert_eq!(serde_json::to_value(back).unwrap(), serde_json::to_value(&call).unwrap());
+    }
+    let text = FileText { path: WirePath::from("/srv/app/docs/readme.md"), text: "# Read me\n".into() };
+    for back in round_trip(&CallResult::File(text.clone())) {
+        assert!(matches!(back, CallResult::File(back) if back == text));
+    }
+    let path = WirePath::from("/srv/app/docs");
+    for failure in [
+        FileFailure::NotFound { path: path.clone() },
+        FileFailure::NotAFile { path: path.clone() },
+        FileFailure::TooLarge { path: path.clone(), size: READ_FILE_MAX + 1 },
+        FileFailure::NotText { path: path.clone() },
+        FileFailure::Unreadable { path: path.clone(), said: "Permission denied (os error 13)".into() },
+    ] {
+        assert_eq!(failure.path(), &path);
+        for back in round_trip(&CallResult::FileRefused(failure.clone())) {
+            assert!(matches!(back, CallResult::FileRefused(f) if f == failure));
+        }
+    }
+}

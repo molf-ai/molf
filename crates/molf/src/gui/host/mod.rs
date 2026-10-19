@@ -71,6 +71,17 @@ impl Shell {
         self.links.get(&host).map_or(&GONE, |link| &link.machine)
     }
 
+    /// Whether a link of a session of `host` opens on this machine. A
+    /// `file://` address is a file of the session's machine: opened here
+    /// only when that machine is this one, since a daemon elsewhere writes
+    /// paths of its own disk, and whatever lies at the same path here is
+    /// something else (T8, spec/remote.md RM7). Whether the scheme may be
+    /// opened at all is `molf_client::links::may_open`'s to say.
+    pub fn opens_here(&self, host: HostId, url: &str) -> bool {
+        let file = url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"));
+        !file || self.machine_of(host).hostname == molf_platform::system::hostname()
+    }
+
     /// A daemon's home — what `~` means in its sessions' folders. Not the
     /// window's own: the two differ for a daemon on another machine.
     pub fn home_of(&self, host: HostId) -> Option<&Path> {

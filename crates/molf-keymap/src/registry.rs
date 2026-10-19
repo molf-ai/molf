@@ -380,6 +380,8 @@ commands! {
     }
 
     appearance {
+        /// Browse every theme with an in-memory preview until confirmed.
+        BrowseThemes () => "cmd-appearance-browse-themes";
         /// The palette lists one entry per built-in theme; the window knows them.
         SelectTheme { name: String } => "cmd-appearance-select-theme";
         /// Three commands rather than one with a slot: a word is never put

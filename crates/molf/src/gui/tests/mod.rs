@@ -19,6 +19,7 @@ mod ports;
 mod projects;
 mod settings;
 mod terminal;
+mod themes;
 mod tray;
 mod voice;
 mod workspaces;

@@ -271,7 +271,10 @@ impl WindowView {
 
     /// Appearance, settings and files, phones, quitting, and a drag's Escape.
     fn app_actions(&self, root: Root, cx: &mut Context<Self>) -> Root {
-        root.on_action(cx.listener(|this, action: &appearance::SelectTheme, _, cx| {
+        root.on_action(
+            cx.listener(|_, _: &appearance::BrowseThemes, window, cx| crate::gui::theme_picker::open(window, cx)),
+        )
+        .on_action(cx.listener(|this, action: &appearance::SelectTheme, _, cx| {
             let name = action.name.clone();
             this.act(cx, move |shell, _, cx| shell.select_theme(&name, cx))
         }))

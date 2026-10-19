@@ -50,7 +50,7 @@ impl SettingsView {
                 .map(|(name, _)| name.clone())
                 .collect();
             let shown = h_flex().gap_2().items_center().child(swatches(&current, colors, cx)).child(current.clone());
-            select(colors, id, 260., shown, move |mut menu, _, _| {
+            let choices = select(colors, id, 260., shown, move |mut menu, _, _| {
                 for name in &names {
                     let key = if dark { "dark" } else { "light" };
                     let picked = name.to_string();
@@ -62,7 +62,14 @@ impl SettingsView {
                     }));
                 }
                 menu
-            })
+            });
+            h_flex().gap_2().child(choices).child(
+                gpui_kit::component::button::Button::new(("browse-themes", usize::from(dark)))
+                    .debug_selector(move || format!("browse-{id}"))
+                    .label(t!("settings-browse-themes"))
+                    .small()
+                    .on_click(|_, window, cx| crate::gui::theme_picker::open(window, cx)),
+            )
         };
         let mode = segmented(
             colors,

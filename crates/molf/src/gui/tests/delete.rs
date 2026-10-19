@@ -25,11 +25,6 @@ fn conversation(id: &str, cwd: &str) -> molf_proto::Conversation {
     }
 }
 
-fn settings_text(cx: &mut TestAppContext) -> String {
-    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
-    std::fs::read_to_string(path).unwrap_or_default()
-}
-
 fn calls(daemon: &Daemon) -> Vec<Call> {
     daemon.0.calls.borrow().clone()
 }

@@ -60,7 +60,13 @@ ctrl+буквы (решено 2026-09-26, D125). На macOS Option печата�
 **T5. Выделение и буфер обмена** (архив T6). Мышью по ячейкам, двойной клик —
 слово, тройной — строка, `shift`+клик расширяет. `ctrl-shift-c` / `ctrl-shift-v`
 (`cmd-c` / `cmd-v`). Вставка с переводом строки спрашивает подтверждение
-(`terminal.confirm_multiline_paste`). Primary selection на Linux.
+(`terminal.confirm_multiline_paste`): Cancel или Paste, Enter — Paste;
+галочка «Don't ask again» с Paste (кнопкой или Enter) пишет
+`terminal.confirm_multiline_paste: false`, и дальше вставка идёт без
+вопроса; вернуть — «Ask before pasting several lines» на странице Terminal
+окна настроек (D450). Вопрос один на все пути вставки — клавиша, Paste в
+меню, средняя кнопка, диктовка (V4), — и галочка с ним. Primary selection
+на Linux.
 `terminal.copy_on_select` — законченное выделение уходит в буфер обмена
 сразу, тем же путём, что `Copy` (через демон, если выделение шире экрана). Выделение за
 пределами экрана читается у демона `ReadSelection` по ревизии истории. На
@@ -211,7 +217,7 @@ OSC 7 (cwd) и OSC 133 (границы приглашения). `terminal.shell_
 | `palette` | settings.json | `null` — из темы |
 | `cursor` | settings.json | `"block"` |
 | `bell` | settings.json | `"visual"` |
-| `confirm_multiline_paste` | settings.json | `true` |
+| `confirm_multiline_paste` | settings.json | `true` (T5, D450) |
 | `confirm_close` | settings.json | `true` ([sessions.md](sessions.md) S3a) |
 | `confirm_stop` | settings.json | `true` ([sessions.md](sessions.md) S2, D444) |
 | `copy_on_select` | settings.json | `false` |
@@ -229,7 +235,9 @@ OSC 7 (cwd) и OSC 133 (границы приглашения). `terminal.shell_
    история цела.
 2. `echo привет мир`, `ls` с кириллическими именами — ширина ячеек верна.
 3. Двойной клик по слову, `ctrl-shift-c`, `ctrl-shift-v` — слово вставлено;
-   три строки — подтверждение; в `vim` вставка не ломает отступы.
+   три строки — подтверждение; в `vim` вставка не ломает отступы; в
+   вопросе «Don't ask again» и Paste — следующие три строки вставлены без
+   вопроса, переключатель «Ask before pasting several lines» вернул его.
 4. `seq 1 200000`, колесо вверх — история листается, полоса тянется мышью,
    клавиша возвращает вниз; трекпад двигает картинку плавно, без шага в
    строку, и отпущенный встаёт на целую строку.
@@ -374,6 +382,17 @@ Enter для его версии на сервере.
 сборками): 93×58 — `x` 6,0 мс на кадр, `⣿` 8,9, `┼` 6,4, `█` 4,5; поиск
 вида 120×40 `⣿` — 0,2 мс (`bench_looks`). Не проверено: дробная прокрутка
 трекпадом вживую, экран 1×, Linux и Windows.
+
+Вопрос вставки (D450, 2026-10-20, агентом). Слой 2 — `gui::tests::paste`:
+две строки `ctrl-shift-v` — вопрос, до ответа ничего не ушло; галочка и
+Paste — вставлено, в `settings.json` `"confirm_multiline_paste": false`,
+следующие две строки ушли без вопроса; переключатель «Ask before pasting
+several lines» на странице Terminal вернул `true` и вопрос. Enter —
+Paste: без галочки ключ не тронут, с галочкой выключен; Cancel с
+отмеченной галочкой ничего не вставил и не выключил; одна строка с
+переводом строки в конце не спрашивает. Вопросы остановки на общем
+`gui::ask` — прежние `gui::tests::delete`, зелёные. Вживую — не
+проверено, в «Ждут владельца».
 
 ## Из архива
 

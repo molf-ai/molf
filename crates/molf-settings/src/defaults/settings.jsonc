@@ -34,10 +34,12 @@
     "cursor": "block",
     // "visual" flashes the pane border and marks the tab; "none" does nothing.
     "bell": "visual",
-    // Ask before pasting text that contains a line break.
+    // Ask before pasting text that contains a line break; false pastes at
+    // once. "Don't ask again" in the question sets this.
     "confirm_multiline_paste": true,
     // Ask before closing the tab of a terminal a program still runs in;
-    // false closes it and the program ends.
+    // false closes it and the program ends. "Don't ask again" in the
+    // question sets this.
     "confirm_close": true,
     // Ask before Stop in the session list ends a session an agent runs in;
     // false stops it at once. "Don't ask again" in the question sets this.

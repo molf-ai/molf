@@ -828,10 +828,11 @@ stop-confirm-title = Stop the session?
 stop-confirm-body = An agent is running in “{ $name }”. Stopping the session ends it too.
 stop-confirm-ok = Stop
 # The second way out of the stop questions (D444): the session stops and
-# Claude Code's conversation in it goes to the host's trash; and the box
-# that turns the question off.
+# Claude Code's conversation in it goes to the host's trash.
 stop-confirm-delete = Stop and delete
-stop-confirm-dont-ask = Don’t ask again
+# The box under a question that turns it off with the answer that goes
+# ahead: the stop questions (D444), the paste of several lines (D450).
+dialog-dont-ask = Don’t ask again
 dialog-cancel = Cancel
 paste-confirm-title = Paste several lines?
 paste-confirm-body = { $lines ->

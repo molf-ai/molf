@@ -425,6 +425,42 @@ fn conversations_wait_while_an_agent_works_in_the_project(cx: &mut TestAppContex
     assert!(has(cx, window, "conversation-c1"), "and back once it has gone");
 }
 
+/// D433: a session's row is one line laid out as the conversation's line
+/// under it — the same height, its glyph in the column of their icon, its
+/// name where their titles start, its ports on that line before its age —
+/// and the conversation, which nothing runs, is the one dimmed.
+#[gpui_kit::test]
+fn a_row_is_one_line_laid_out_as_a_conversation_s(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.conversations.borrow_mut() = vec![molf_proto::Conversation {
+        agent: "claude".into(),
+        id: "c1".into(),
+        cwd: molf_proto::WirePath::from("/app"),
+        title: "talk c1".into(),
+        modified: 10,
+        config_dir: None,
+    }];
+    let settings = r#"{ "projects": [ { "name": "app", "path": "/app" } ] }"#;
+    let window = start_in(cx, daemon, settings, &["/app"]);
+    change(cx, 2, |info| info.ports = Some(Box::new(vec![3000])));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    let mut at = |selector: &'static str| vcx.debug_bounds(selector).unwrap_or_else(|| panic!("no {selector}"));
+    let (row, line) = (at("session-2"), at("conversation-c1"));
+    assert_eq!(row.size.height, line.size.height, "one line, as a conversation's");
+    assert_eq!(row.size.height, px(crate::gui::look::ROW_HEIGHT));
+    assert!(row.top() < line.top(), "the row over the conversations");
+    let (glyph, icon) = (at("session-glyph-2"), at("conversation-icon-c1"));
+    assert!((glyph.center().x - icon.center().x).abs() < px(0.5), "one column: {glyph:?}, {icon:?}");
+    let (name, title) = (at("session-name-2"), at("conversation-title-c1"));
+    assert!((name.left() - title.left()).abs() < px(0.5), "the texts start together: {name:?}, {title:?}");
+    let (port, age) = (at("port-2-3000"), at("session-age-2"));
+    assert!(port.top() >= row.top() && port.bottom() <= row.bottom(), "the port on the line: {port:?}");
+    assert!(name.right() <= port.left() && port.right() <= age.left(), "name, port, age: {port:?}, {age:?}");
+    at("conversation-dimmed-c1");
+    assert!(vcx.debug_bounds("session-dimmed-2").is_none(), "a session running here is not dimmed");
+}
+
 /// D393: a mark that is a favicon or an image is fetched once into the
 /// state folder and drawn there; one that cannot be had shows the
 /// project's initial, as one still on its way does.
@@ -468,7 +504,8 @@ fn a_folded_head_keeps_its_mark_and_shows_the_chevron_only_under_the_pointer(cx:
     let chevron = vcx.debug_bounds("project-chevron-0").expect("the chevron under the pointer");
     assert_eq!(chevron, open, "in the mark's own box");
     assert!(vcx.debug_bounds("project-mark-0").is_none(), "in place of the mark");
-    vcx.simulate_click(head, Modifiers::default());
+    // The head's click switches its workspace (D430); the chevron folds.
+    vcx.simulate_click(chevron.center(), Modifiers::default());
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("session-2").is_none(), "folded");
     assert_eq!(vcx.debug_bounds("project-chevron-0"), Some(chevron), "still the chevron while the pointer stays");

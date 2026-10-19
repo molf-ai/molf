@@ -12,6 +12,14 @@ fn the_list_renames_and_hands_the_keyboard_back(cx: &mut TestAppContext) {
     assert!(!terminal_focused(window, 2, cx), "the list has the keyboard");
     cx.simulate_keystrokes(window, "up");
     cx.simulate_keystrokes(window, "f2");
+    {
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.run_until_parked();
+        let row = vcx.debug_bounds("session-1").unwrap();
+        let field = vcx.debug_bounds("session-rename-1").expect("the name's field");
+        assert_eq!(row.size.height, px(crate::gui::look::ROW_HEIGHT), "the row stays one line (D433)");
+        assert!(field.top() >= row.top() && field.bottom() <= row.bottom(), "the field fits it: {field:?}");
+    }
     cx.simulate_input(window, "build");
     cx.simulate_keystrokes(window, "enter");
     let name = cx.update(|cx| shell::shell(cx).read(cx).sessions()[0].1.name.clone());
@@ -36,8 +44,9 @@ fn a_hidden_session_comes_back_from_the_list(cx: &mut TestAppContext) {
     assert!(terminal_focused(window, 2, cx));
 }
 
-/// The whereabouts belongs below the name: a hidden agent keeps its name
-/// beside its age, and Stop stays inside a 190–200 pt row on hover.
+/// D433: a hidden agent's row is one line, dimmed, its whereabouts in its
+/// tooltip; it keeps its name beside its age, and Stop stays inside a
+/// 190–200 pt row on hover, which moves nothing.
 #[gpui_kit::test]
 fn a_hidden_agent_keeps_its_name_and_stop_inside_a_narrow_row(cx: &mut TestAppContext) {
     let window = start(cx, 2);
@@ -57,15 +66,71 @@ fn a_hidden_agent_keeps_its_name_and_stop_inside_a_narrow_row(cx: &mut TestAppCo
     vcx.run_until_parked();
     let row = vcx.debug_bounds("session-2").unwrap();
     let name = vcx.debug_bounds("session-name-2").unwrap();
-    let elsewhere = vcx.debug_bounds("session-elsewhere").unwrap();
+    let age = vcx.debug_bounds("session-age-2").expect("its age");
     assert!(row.size.width >= px(180.) && row.size.width <= px(200.), "{row:?}");
+    assert_eq!(row.size.height, px(crate::gui::look::ROW_HEIGHT), "one line");
     assert!(name.size.width >= px(90.), "more than three letters beside the age: {name:?}");
-    assert!(elsewhere.top() >= name.bottom() && elsewhere.right() <= row.right(), "below the name: {elsewhere:?}");
+    assert!(age.left() >= name.right() && age.right() <= row.right(), "the age after it: {age:?}");
+    assert!(vcx.debug_bounds("session-dimmed-2").is_some(), "open nowhere: dimmed");
     vcx.simulate_mouse_move(row.center(), None, Modifiers::default());
     vcx.run_until_parked();
     let stop = vcx.debug_bounds("stop-2").unwrap();
     assert!(stop.left() >= row.left() && stop.right() <= row.right(), "the entire button: {stop:?}");
+    assert!(stop.top() >= row.top() && stop.bottom() <= row.bottom(), "on the one line: {stop:?}");
     assert_eq!(vcx.debug_bounds("session-name-2"), Some(name), "hover moves no text");
+    assert_eq!(vcx.debug_bounds("session-2"), Some(row), "nor the row");
+    vcx.executor().advance_clock(std::time::Duration::from_secs(1));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("session-tip-facts-2").is_some(), "where it is: in the tooltip");
+    assert_eq!(vcx.debug_bounds("session-2"), Some(row), "the tooltip moves nothing either");
+}
+
+/// D433: the row's tooltip says what its one line has no room for — the
+/// folder, and the start of what the agent last said, wrapped at the
+/// tooltip's width — and nothing more for a session here, on this machine.
+#[gpui_kit::test]
+fn a_row_s_tooltip_says_its_folder_and_what_the_agent_last_said(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    change(cx, 2, |info| {
+        info.agent = Some(molf_proto::AgentInfo {
+            name: "claude".into(),
+            state: molf_proto::AgentState::Done,
+            what: None,
+            seen: true,
+        });
+        info.last_reply = Some(format!("All the tests pass. {}", "Nothing else changed here. ".repeat(12)));
+    });
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let row = center(&mut vcx, "session-2");
+    assert!(vcx.debug_bounds("session-tip-card-2").is_none(), "nothing before the pointer comes");
+    vcx.simulate_mouse_move(row, None, Modifiers::default());
+    vcx.executor().advance_clock(std::time::Duration::from_secs(1));
+    vcx.run_until_parked();
+    let card = vcx.debug_bounds("session-tip-card-2").expect("the tooltip under the pointer");
+    assert!(vcx.debug_bounds("session-tip-folder-2").is_some(), "the folder");
+    assert!(vcx.debug_bounds("session-tip-facts-2").is_none(), "here, on this machine: nothing to add");
+    let reply = vcx.debug_bounds("session-tip-reply-2").expect("what the agent last said");
+    assert!(reply.size.width > px(200.) && reply.right() <= card.right(), "lines, not a word each: {reply:?}");
+}
+
+/// D433: an agent waiting for the person says so where its age would be,
+/// in the colour of it, on the row's one line; once it works again the age
+/// is back.
+#[gpui_kit::test]
+fn needs_you_takes_the_place_of_the_age(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    let agent = |state| Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen: false });
+    assert!(has(cx, window, "session-age-1"));
+    change(cx, 1, |info| info.agent = agent(molf_proto::AgentState::Waiting));
+    assert!(!has(cx, window, "session-age-1"), "the age gives its place");
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    let row = vcx.debug_bounds("session-1").unwrap();
+    let needs = vcx.debug_bounds("session-needs-you-1").expect("needs you, said");
+    assert!(needs.top() >= row.top() && needs.bottom() <= row.bottom() && needs.right() <= row.right(), "{needs:?}");
+    assert_eq!(row.size.height, px(crate::gui::look::ROW_HEIGHT), "still one line");
+    change(cx, 1, |info| info.agent = agent(molf_proto::AgentState::Working));
+    assert!(has(cx, window, "session-age-1") && !has(cx, window, "session-needs-you-1"));
 }
 
 /// D115: closing the tab of an unpinned session with a program running asks

@@ -1,10 +1,13 @@
-//! One row of the list (S1): a session's name and folder, its agent's
-//! state, where it is open, and what a click, a drag and a right click do to
-//! it. Two lines, the state's glyph before them (D289).
+//! One row of the list (S1): a session's name, its agent's state, its
+//! ports and how long it has been as it is, and what a click, a drag and a
+//! right click do to it. One line, laid out as a past conversation's under
+//! its project (D433); its folder, its host, where it is open and what its
+//! agent last said are in its tooltip.
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
+    h_flex,
     input::Input,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     tooltip::Tooltip,
@@ -39,6 +42,26 @@ const PORT_GLYPH: f32 = 10.;
 /// The group a port's chip is to its × (D432): every chip names it, and
 /// GPUI asks the innermost one being drawn.
 const PORT_CHIP: &str = "port-chip";
+
+/// The slot the state's glyph stands in — the dictation dot takes it for
+/// the seconds it lasts (V5) — wider than the glyph, so neither moves the
+/// name; centred on the column of a conversation's icon (D433).
+const SLOT: f32 = 16.;
+/// From the slot to the name: the name starts where a conversation's
+/// title does.
+const SLOT_GAP: f32 = look::LINE_GAP - (SLOT - look::LINE_ICON) / 2.;
+/// The pixel of border every row keeps for the keyboard's ring.
+const RING: f32 = 1.;
+
+/// How much of an agent's last reply a row's tooltip shows (D433): a few
+/// lines at its width. The daemon sends its first line, which can be a
+/// whole paragraph (D423).
+const REPLY_CHARS: usize = 240;
+const REPLY_LINES: usize = 5;
+/// A tooltip with a reply in it is this wide, and none is wider: GPUI lays
+/// a tooltip out at its least width, which would wrap a reply after every
+/// word.
+const TIP_WIDTH: f32 = 300.;
 
 /// What a dragged row shows under the cursor.
 struct RowGhost(SharedString);
@@ -96,6 +119,106 @@ fn tag(id: Key) -> String {
     if id.host == LOCAL { format!("{}", id.id) } else { format!("{}-{}", id.host, id.id) }
 }
 
+/// What a row's tooltip says (D433): what its one line has no room for.
+/// The second line it replaced said the folder's tail, the host, where the
+/// session is and "offline"; the tooltip has room for the whole folder and
+/// for what the agent last said.
+#[derive(Clone, Debug, PartialEq)]
+struct RowTip {
+    /// The folder, from `~`.
+    folder: String,
+    /// The host when it is another one, where the session is when it is not
+    /// here, "offline" while its host is away: one line.
+    facts: Vec<String>,
+    /// The terminal's title, when it says something the folder and the
+    /// name do not (S1, S4).
+    title: Option<String>,
+    /// The start of the agent's last reply (D423).
+    reply: Option<String>,
+}
+
+impl RowTip {
+    /// `folder` is the session's folder as its host has it from `~`;
+    /// `host`, its host's name when that is not this machine.
+    fn new(info: &SessionInfo, folder: String, host: Option<String>, place: Away, away: bool) -> Self {
+        let mut facts: Vec<String> = host.into_iter().collect();
+        match (place.other, place.hidden) {
+            (Some(number), _) => facts.push(t!("session-in-window", n = number)),
+            (None, true) => facts.push(t!("session-not-open")),
+            (None, false) => {}
+        }
+        if away {
+            facts.push(t!("session-offline"));
+        }
+        // A shell's title is often its folder again, and an agent's its
+        // name with the agent's mark before it (S4).
+        let title = Some(info.title.trim())
+            .filter(|title| !title.is_empty() && *title != folder && !title.contains(info.name.as_str()))
+            .map(String::from);
+        let reply = info.last_reply.as_deref().and_then(excerpt);
+        Self { folder, facts, title, reply }
+    }
+
+    /// The tooltip's content, in the library's tooltip; `tag` names its
+    /// parts for the tests.
+    fn view(&self, tag: &str, cx: &App) -> AnyElement {
+        let chrome = look::Chrome::of(cx.theme());
+        let selector = |part: &str| {
+            let selector = format!("session-tip-{part}-{tag}");
+            move || selector
+        };
+        v_flex()
+            .debug_selector(selector("card"))
+            .max_w(rems_from_px(TIP_WIDTH))
+            .when(self.reply.is_some(), |tip| tip.min_w(rems_from_px(TIP_WIDTH)))
+            .gap(rems_from_px(2.))
+            .child(
+                div()
+                    .debug_selector(selector("folder"))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    // A folder's end is what tells two checkouts apart.
+                    .text_ellipsis_start()
+                    .child(SharedString::from(self.folder.clone())),
+            )
+            .when(!self.facts.is_empty(), |tip| {
+                tip.child(
+                    div()
+                        .debug_selector(selector("facts"))
+                        .whitespace_nowrap()
+                        .child(SharedString::from(self.facts.join(" · "))),
+                )
+            })
+            .when_some(self.title.clone(), |tip, title| {
+                tip.child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().child(SharedString::from(title)))
+            })
+            .when_some(self.reply.clone(), |tip, reply| {
+                tip.child(
+                    div()
+                        .debug_selector(selector("reply"))
+                        .text_color(chrome.secondary)
+                        .line_clamp(REPLY_LINES)
+                        .text_ellipsis()
+                        .child(SharedString::from(reply)),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+/// An agent's last reply as a tooltip shows it: its words on one line,
+/// cut after [`REPLY_CHARS`] characters. `None` for nothing to say.
+fn excerpt(reply: &str) -> Option<String> {
+    let words = reply.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.is_empty() {
+        return None;
+    }
+    Some(match words.char_indices().nth(REPLY_CHARS) {
+        Some((at, _)) => format!("{}…", words[..at].trim_end()),
+        None => words,
+    })
+}
+
 impl SessionList {
     pub(super) fn row(&self, row: Row, focused: bool, shell: &Shell, cx: &Context<Self>) -> AnyElement {
         let Row { key: id, index, group, next, info, place } = row;
@@ -111,18 +234,14 @@ impl SessionList {
         let foreign = away_from_here.foreign();
         let at_cursor = focused && self.cursor == Some(id);
         let label: SharedString = info.name.clone().into();
-        // Away: the rows stay where they were, faded, and say so; the
-        // terminal says it once more with what to do (D211).
+        // Away: the rows stay where they were, faded, and the tooltip says
+        // so; the terminal says it once more with what to do (D211).
         let away = !shell.connected_to(id.host);
-        let cwd = info.cwd.display_from(shell.home_of(id.host));
-        // The folder is on the row itself; the tooltip adds the terminal's
-        // title, and only when it says something else — a shell's title is
-        // often its folder again.
-        let tooltip: Option<SharedString> =
-            (!info.title.is_empty() && info.title != cwd).then(|| info.title.clone().into());
+        let folder = info.cwd.display_from(shell.home_of(id.host));
+        let tip = RowTip::new(info, folder, shell.far_name(id.host), away_from_here, away);
         let chrome = look::Chrome::of(theme);
         let state = AgentLook::of(info);
-        let glyph = state.glyph(&chrome, 14., format!("row-glyph-{tag}"));
+        let glyph = state.glyph(&chrome, look::LINE_ICON, format!("row-glyph-{tag}"));
         // Where dictated text will go (V5), as on its tab: in the agent's
         // place for the few seconds it lasts.
         let dictating = shell
@@ -146,12 +265,13 @@ impl SessionList {
         let list = cx.entity().downgrade();
         let held = list.clone();
         let selector = format!("session-{tag}");
+        let (slot, dimmed, tip_tag) = (format!("session-glyph-{tag}"), format!("session-dimmed-{tag}"), tag.clone());
         let row = control_with_id(SharedString::from(selector.clone()), Role::ListItem, label.clone())
             .debug_selector(move || selector.clone())
             .group("row")
             .relative()
             .h(rems_from_px(look::ROW_HEIGHT))
-            .pl(rems_from_px(8.))
+            .pl(rems_from_px(look::LINE_INSET - (SLOT - look::LINE_ICON) / 2. - RING))
             .pr(rems_from_px(4.))
             .flex()
             .items_center()
@@ -159,7 +279,7 @@ impl SessionList {
             // Kept even unmarked, so the keyboard's ring moves nothing.
             .border_1()
             .border_color(gpui_kit::transparent_black())
-            .text_size(rems_from_px(look::TEXT_BODY))
+            .text_size(rems_from_px(look::TEXT_SMALL))
             .text_color(chrome.text)
             // The session in front here: the raised fill, no edge (D289).
             .map(|s| if active { s.bg(chrome.raised) } else { s.hover(move |s| s.bg(hover)) })
@@ -171,11 +291,12 @@ impl SessionList {
             .when(next != Some(index + 1) && self.drop_index == Some(Slot { index: index + 1, group }), |s| {
                 s.border_b_2().border_color(theme.drop_target)
             })
-            .when_some(tooltip, |row, tooltip| {
-                row.tooltip(move |window, cx| match super::tooltips_held(&held, cx) {
-                    true => super::nothing(cx),
-                    false => Tooltip::new(tooltip.clone()).build(window, cx),
-                })
+            .tooltip(move |window, cx| match super::tooltips_held(&held, cx) {
+                true => super::nothing(cx),
+                false => {
+                    let (tip, tag) = (tip.clone(), tip_tag.clone());
+                    Tooltip::element(move |_, cx| tip.view(&tag, cx)).build(window, cx)
+                }
             })
             .child(
                 div()
@@ -184,19 +305,27 @@ impl SessionList {
                     .h_full()
                     .flex()
                     .items_center()
-                    .gap(rems_from_px(10.))
+                    .gap(rems_from_px(SLOT_GAP))
                     // Open elsewhere or nowhere: dimmed, not gone (S1, W3,
                     // P15 in the archive). Every window has the same list;
                     // its own sessions stand out in it. What the row says
                     // is dimmed, not the row: its fill under the pointer is
                     // every item's (D350).
-                    .when(foreign && !away, |s| s.opacity(look::DIMMED))
+                    .when(foreign && !away, |s| s.opacity(look::DIMMED).debug_selector(move || dimmed))
                     .when(away, |s| s.opacity(look::AWAY))
-                    .child(div().w(rems_from_px(16.)).flex_none().flex().justify_center().map(|slot| match dictating {
-                        Some(dictating) => slot.child(dictating),
-                        None => slot.child(glyph),
-                    }))
-                    .child(self.row_text(id, info, &cwd, away, away_from_here, state, shell, cx))
+                    .child(
+                        div()
+                            .debug_selector(move || slot)
+                            .w(rems_from_px(SLOT))
+                            .flex_none()
+                            .flex()
+                            .justify_center()
+                            .map(|slot| match dictating {
+                                Some(dictating) => slot.child(dictating),
+                                None => slot.child(glyph),
+                            }),
+                    )
+                    .child(self.row_text(id, info, away, state, shell, cx))
                     // Lines changed in its repository, while a Changes
                     // panel is open (D300).
                     .children(crate::gui::changes::badge(id, cx)),
@@ -248,34 +377,42 @@ impl SessionList {
             .into_any_element()
     }
 
-    /// Two lines (D289): the name — or the field renaming it — with how long
-    /// its agent has been as it is, and under it the folder's tail, the
-    /// host when it is another one (D211) and where the session is when not
-    /// here; an agent waiting for the person says that instead of the
-    /// folder, in the colour of it. Where it is stood at the row's end and
-    /// cut a narrow row's name to three letters (D425): under the name the
-    /// folder gives way to it instead.
-    #[allow(clippy::too_many_arguments, reason = "a row's parts, each read once")]
+    /// The one line (D433): the name — or the field renaming it — then the
+    /// ports the session listens on, then how long its agent has been as it
+    /// is; an agent waiting for the person says that instead, in the colour
+    /// of it. The name gives way first, down to its floor (D333, D425),
+    /// then the ports; what stands at the end never does. Where the
+    /// session is, its folder and its host went to the tooltip with the
+    /// second line (D289): it cut a narrow row's name to three letters.
     fn row_text(
         &self,
         id: Key,
         info: &SessionInfo,
-        cwd: &str,
         away: bool,
-        place: Away,
         state: AgentLook,
         shell: &Shell,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let chrome = look::Chrome::of(cx.theme());
+        let tag = tag(id);
+        let name_floor = look::name_floor(&info.name);
         let name: AnyElement = match self.editing.as_ref().filter(|e| e.session == id) {
-            Some(editing) => Input::new(&editing.input).xsmall().appearance(false).into_any_element(),
+            // The library's smallest field is 20 px high: it fits the line.
+            Some(editing) => div()
+                .debug_selector({
+                    let selector = format!("session-rename-{tag}");
+                    move || selector
+                })
+                .flex_1()
+                .min_w(name_floor)
+                .child(Input::new(&editing.input).xsmall().appearance(false))
+                .into_any_element(),
             None => {
-                let selector = format!("session-name-{}", tag(id));
+                let selector = format!("session-name-{tag}");
                 div()
                     .debug_selector(move || selector.clone())
                     .flex_1()
-                    .min_w_0()
+                    .min_w(name_floor)
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
@@ -283,62 +420,37 @@ impl SessionList {
                     .into_any_element()
             }
         };
-        let small = rems_from_px(look::TEXT_SMALL);
-        let ago = shell.since(id).map(|at| look::ago(at.elapsed()));
-        // The name keeps its floor beside how long, not the two together:
-        // the floor was the column's and the age took part of it.
-        let floor = look::name_floor_beside(&info.name, ago.as_deref());
-        let since = ago.map(|ago| {
-            div()
-                .debug_selector(move || format!("session-age-{}", tag(id)))
-                .flex_none()
-                .text_size(small)
-                .text_color(chrome.muted)
-                .child(SharedString::from(ago))
-        });
-        let host = shell.far_name(id.host).filter(|_| shell.remote_hosts() > 1);
+        // Waiting for the person is said where the age would be: the glyph
+        // says it too, in a shape, and the word in its colour is what the
+        // eye finds (D289). A host away has nothing current to say.
+        let end = match (away, state) {
+            (false, AgentLook::NeedsYou) => {
+                Some((t!("agent-state-needs-you"), chrome.needs_you, format!("session-needs-you-{tag}")))
+            }
+            _ => shell.since(id).map(|at| (look::ago(at.elapsed()), chrome.muted, format!("session-age-{tag}"))),
+        };
+        // The line keeps the name's floor beside what stands at its end, and
+        // the gap before the ports: the ports go to nothing, their gap
+        // stays.
+        let mut floor = look::name_floor_beside(&info.name, end.as_ref().map(|(text, ..)| text.as_str()));
         let ports = if away { Vec::new() } else { self.port_chips(id, info, shell, cx) };
-        // Where the session is when it is not here: another window, or none.
-        let elsewhere: Option<SharedString> = match (place.other, place.hidden) {
-            (Some(number), _) => Some(t!("session-in-window", n = number).into()),
-            (None, true) => Some(t!("session-not-open").into()),
-            _ => None,
-        };
-        let under: AnyElement = match (away, state) {
-            (true, _) => div().child(SharedString::from(t!("session-offline"))).into_any_element(),
-            (false, AgentLook::NeedsYou) => div()
-                .text_color(chrome.needs_you)
-                .child(SharedString::from(t!("agent-state-needs-you")))
-                .into_any_element(),
-            (false, _) => div()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(SharedString::from(look::folder_tail(cwd)))
-                .into_any_element(),
-        };
-        v_flex()
+        if !ports.is_empty() {
+            floor += rems_from_px(look::NAME_GAP);
+        }
+        let end = end.map(|(text, color, selector)| {
+            div().debug_selector(move || selector).flex_none().text_color(color).child(SharedString::from(text))
+        });
+        h_flex()
             .flex_1()
-            // What stands at the row's end — a badge of changed lines — is
+            // What stands after the line — a badge of changed lines — is
             // cut before the name goes below its floor.
             .min_w(floor)
-            .gap(px(2.))
-            .child(gpui_kit::component::h_flex().gap(rems_from_px(8.)).items_center().child(name).children(since))
-            .child(
-                gpui_kit::component::h_flex()
-                    .gap(rems_from_px(8.))
-                    .text_size(small)
-                    .text_color(chrome.muted)
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(under)
-                    .children(ports)
-                    .children(host.map(|host| div().flex_none().child(SharedString::from(host))))
-                    .children(
-                        elsewhere
-                            .map(|label| div().debug_selector(|| "session-elsewhere".into()).flex_none().child(label)),
-                    ),
-            )
+            .gap(rems_from_px(look::NAME_GAP))
+            .child(name)
+            .when(!ports.is_empty(), |line| {
+                line.child(h_flex().min_w_0().overflow_hidden().gap(rems_from_px(2.)).children(ports))
+            })
+            .children(end)
     }
 
     /// The ports the session listens on (D330), lowest first, a few of
@@ -531,4 +643,79 @@ fn row_menu(menu: PopupMenu, id: Key, here: molf_layout::WindowId, foreign: bool
         );
     }
     menu.separator().item(PopupMenuItem::new(t!("session-stop")).action(Box::new(Stop)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(title: &str, reply: Option<&str>) -> SessionInfo {
+        SessionInfo {
+            id: molf_proto::SessionId(1),
+            incarnation: 1,
+            name: "Fix the tests".into(),
+            user_name: None,
+            cwd: molf_proto::WirePath::new("/home/me/src/flof"),
+            title: title.into(),
+            cols: 80,
+            rows: 24,
+            lifecycle: molf_proto::Lifecycle::Running,
+            agent: None,
+            pinned: false,
+            repo: None,
+            ports: None,
+            port_details: None,
+            queued: Vec::new(),
+            last_reply: reply.map(String::from),
+        }
+    }
+
+    const HERE: Away = Away { hidden: false, other: None };
+
+    /// D433: what the second line said is in the tooltip — the whole
+    /// folder, the host, where the session is, "offline" — and with it the
+    /// start of what the agent last said, on one line, cut short.
+    #[test]
+    fn the_tooltip_says_what_the_line_has_no_room_for() {
+        let reply = format!("All  green.\n\n{}", "word ".repeat(80));
+        let tip = RowTip::new(
+            &info("", Some(&reply)),
+            "~/src/flof".into(),
+            Some("opolelink".into()),
+            Away { hidden: false, other: Some(2) },
+            true,
+        );
+        assert_eq!(tip.folder, "~/src/flof");
+        assert_eq!(tip.facts, ["opolelink".to_string(), t!("session-in-window", n = 2), t!("session-offline")]);
+        let said = tip.reply.expect("the last reply");
+        assert!(said.starts_with("All green. word word"), "{said}");
+        assert!(said.ends_with('…') && said.chars().count() <= REPLY_CHARS + 1, "{said}");
+
+        let hidden = RowTip::new(&info("", None), "/srv".into(), None, Away { hidden: true, other: None }, false);
+        assert_eq!(hidden.facts, [t!("session-not-open")]);
+        assert_eq!(hidden.reply, None);
+        let here = RowTip::new(&info("", Some(" \n ")), "/srv".into(), None, HERE, false);
+        assert!(here.facts.is_empty() && here.reply.is_none(), "{here:?}");
+    }
+
+    /// S1, S4: the terminal's title, only when it says something the folder
+    /// and the name do not.
+    #[test]
+    fn the_tooltip_keeps_a_title_that_says_something_else() {
+        let tip = |title: &str| RowTip::new(&info(title, None), "~/src/flof".into(), None, HERE, false).title;
+        assert_eq!(tip("vim notes.md"), Some("vim notes.md".into()));
+        assert_eq!(tip("~/src/flof"), None, "the folder again");
+        assert_eq!(tip("✳ Fix the tests"), None, "the name again");
+        assert_eq!(tip(""), None);
+    }
+
+    #[test]
+    fn a_reply_is_one_line_and_cut_short() {
+        assert_eq!(excerpt("Done."), Some("Done.".into()));
+        assert_eq!(excerpt("  a\tb \n c "), Some("a b c".into()));
+        assert_eq!(excerpt(""), None);
+        let long = "я".repeat(REPLY_CHARS + 10);
+        let cut = excerpt(&long).unwrap();
+        assert_eq!(cut.chars().count(), REPLY_CHARS + 1, "the characters and the ellipsis");
+    }
 }

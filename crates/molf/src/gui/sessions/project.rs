@@ -46,6 +46,10 @@ use crate::t;
 /// from the catalogue behind the library's icons (`assets`).
 pub(crate) const RESUME: &str = "icons/message-square-text.svg";
 
+/// The hover group of a conversation's line: what it says comes whole
+/// under the pointer (D433).
+const CONVERSATION: &str = "conversation";
+
 /// The mark of a worktree's line: Lucide's `git-branch`.
 pub(crate) const BRANCH: &str = "icons/git-branch.svg";
 
@@ -746,7 +750,10 @@ impl SessionList {
 
     /// The conversations the folder at `group` offers to resume (S13), at
     /// most `sidebar.conversations` of them, newest first: a line each, its
-    /// title; a click resumes it in a new terminal of this window.
+    /// title; a click resumes it in a new terminal of this window. A
+    /// session's row is laid out as one of them (D433): the same height,
+    /// its glyph in the column of their icon, its name where their title
+    /// starts.
     pub(super) fn conversations(
         &self,
         folders: &[ListFolder],
@@ -766,39 +773,67 @@ impl SessionList {
             .into_iter()
             .take(limit)
             .map(|conversation| {
-                let selector = format!("conversation-{}", conversation.id);
+                let id = conversation.id.clone();
+                let selector = format!("conversation-{id}");
+                let (dimmed, icon, title) = (
+                    format!("conversation-dimmed-{id}"),
+                    format!("conversation-icon-{id}"),
+                    format!("conversation-title-{id}"),
+                );
                 let tooltip: SharedString = conversation.cwd.display_from(shell.home_of(host)).into();
                 let resumed: Conversation = conversation.clone();
                 let space = folders[group].space();
                 let held = list.clone();
                 control_with_id(SharedString::from(selector.clone()), Role::Button, conversation.title.clone())
                     .debug_selector(move || selector.clone())
+                    .group(CONVERSATION)
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .h(rems_from_px(24.))
+                    .h(rems_from_px(look::ROW_HEIGHT))
                     .flex_none()
-                    .pl(rems_from_px(26.))
+                    .pl(rems_from_px(look::LINE_INSET))
                     .pr_1()
                     .rounded(rems_from_px(look::LIST_RADIUS))
                     .text_size(rems_from_px(look::TEXT_SMALL))
-                    // Secondary, not muted: Tokyo Night's muted colour is its
-                    // comment grey, unreadable over a light window behind.
-                    .text_color(chrome.secondary)
+                    .text_color(chrome.muted)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .tooltip(move |window, cx| match tooltips_held(&held, cx) {
                         true => nothing(cx),
                         false => Tooltip::new(tooltip.clone()).build(window, cx),
                     })
-                    .child(Icon::default().path(RESUME).size(rems_from_px(12.)).flex_none())
                     .child(
                         div()
+                            .debug_selector(move || dimmed)
+                            .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(SharedString::from(conversation.title.clone())),
+                            .flex()
+                            .items_center()
+                            .gap(rems_from_px(look::LINE_GAP))
+                            // Nothing runs in it until it is resumed: grey and
+                            // dimmed, as a worktree nobody works in, beside
+                            // the running sessions' rows at full (D433);
+                            // whole under the pointer, which moves nothing.
+                            // The window is opaque unless the file says
+                            // otherwise (D425): over a light desktop behind a
+                            // see-through one, this grey is faint.
+                            .opacity(look::DIMMED)
+                            .group_hover(CONVERSATION, |s| s.opacity(1.))
+                            .child(
+                                div()
+                                    .debug_selector(move || icon)
+                                    .flex_none()
+                                    .child(Icon::default().path(RESUME).size(rems_from_px(look::LINE_ICON))),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(move || title)
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(conversation.title.clone())),
+                            ),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         let resumed = resumed.clone();

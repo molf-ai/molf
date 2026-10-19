@@ -367,7 +367,10 @@ mod tests {
         // In another window, that window does it.
         let _ = layout.op(&sessions, |ws| ws.move_tab(tab_one, Place::NewWindow { bounds: None }).unwrap());
         let other = layout.model().find_tab(tab_one).unwrap().0;
-        assert_eq!(reveal(&layout, one, window, project("/a")), Reveal { window: other, switch: None, then: Then::Select(tab_one) });
+        assert_eq!(
+            reveal(&layout, one, window, project("/a")),
+            Reveal { window: other, switch: None, then: Then::Select(tab_one) }
+        );
     }
 
     /// D123: a tab let go in a gap goes into the group there, and its row

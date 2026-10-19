@@ -34,9 +34,17 @@ pub const TAB_HEIGHT: f32 = 28.0;
 pub const TAB_RADIUS: f32 = 8.0;
 /// The line at the foot of the island: host, folder, agent, round trip.
 pub const STATUS_HEIGHT: f32 = 24.0;
-/// A row of the session list: two lines.
-pub const ROW_HEIGHT: f32 = 44.0;
+/// A row of the session list, and a past conversation's line under its
+/// project: one line each, alike (D433). Two lines (D289) made a running
+/// terminal twice the height of everything around it.
+pub const ROW_HEIGHT: f32 = 24.0;
 pub const ROW_RADIUS: f32 = 8.0;
+/// Where a line under a folder's head puts its icon — a conversation's, a
+/// worktree's — and so the column a session's glyph is centred on (D433).
+pub const LINE_INSET: f32 = 26.0;
+/// That icon, and the gap from it to what the line says.
+pub const LINE_ICON: f32 = 12.0;
+pub const LINE_GAP: f32 = 8.0;
 /// The sidebar's content stands this far from its edges.
 pub const SIDEBAR_PAD: f32 = 10.0;
 /// The search pill at the top of the sidebar.
@@ -91,7 +99,7 @@ pub fn name_floor_beside(name: &str, beside: Option<&str>) -> gpui_kit::Rems {
 }
 
 /// Between a row's name and what stands beside it on its line.
-const NAME_GAP: f32 = 8.0;
+pub const NAME_GAP: f32 = 8.0;
 
 /// How far the fill under an item's hover buttons fades in before them.
 pub const FADE: f32 = 16.0;
@@ -145,9 +153,9 @@ pub const MATERIAL_SHARE: f32 = 0.78;
 /// A hovered row or tab: the raised colour at this alpha.
 pub const HOVER_ALPHA: f32 = 0.5;
 /// What an item of the list says when it is not this window's — a session
-/// open elsewhere or nowhere, a worktree nobody works in: at this opacity.
-/// Its content, never the item: the item's fill under the pointer stays
-/// every item's (D350, D425).
+/// open elsewhere or nowhere, a worktree nobody works in, a conversation
+/// nothing runs (D433): at this opacity. Its content, never the item: the
+/// item's fill under the pointer stays every item's (D350, D425).
 pub const DIMMED: f32 = 0.6;
 /// A session of a host that is away: dimmer still.
 pub const AWAY: f32 = 0.45;

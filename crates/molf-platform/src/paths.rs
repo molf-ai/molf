@@ -19,7 +19,7 @@ const STATE_FLAG: &str = "--state-dir";
 const RUNTIME_FLAG: &str = "--runtime-dir";
 const SUPPORT_FLAG: &str = "--support-dir";
 
-/// The three directories of one molf installation.
+/// The directories of one molf installation.
 #[derive(Clone, Debug)]
 pub struct Dirs {
     /// `settings.json`, `keymap.json`, `daemon.json`, `schemas/`.
@@ -244,9 +244,7 @@ fn resolve_with(platform: Platform, env: &Env, args: &[String]) -> Dirs {
     // A runtime directory given by hand without a support one — a test, a
     // portable install — keeps everything of the daemon's together and
     // touches nothing of the person's.
-    let support = flag(args, SUPPORT_FLAG)
-        .or_else(|| chosen.clone())
-        .unwrap_or_else(|| default_support(platform, env));
+    let support = flag(args, SUPPORT_FLAG).or_else(|| chosen.clone()).unwrap_or_else(|| default_support(platform, env));
     let runtime = chosen.unwrap_or_else(|| default_runtime(platform, env));
     let config = flag(args, CONFIG_FLAG).unwrap_or_else(|| default_config(platform, env, &runtime));
     let state = flag(args, STATE_FLAG).unwrap_or_else(|| default_state(platform, env, &runtime));
@@ -419,13 +417,12 @@ mod tests {
         assert_eq!(dirs.shell_dir(), PathBuf::from("/home/ada/.local/share/molf/shell"));
         assert_eq!(dirs.home, Some(PathBuf::from("/home/ada")));
 
-        let custom =
-            Env {
-                xdg_config_home: Some(PathBuf::from("/cfg")),
-                xdg_state_home: Some(PathBuf::from("/st")),
-                xdg_data_home: Some(PathBuf::from("/data")),
-                ..env()
-            };
+        let custom = Env {
+            xdg_config_home: Some(PathBuf::from("/cfg")),
+            xdg_state_home: Some(PathBuf::from("/st")),
+            xdg_data_home: Some(PathBuf::from("/data")),
+            ..env()
+        };
         let dirs = resolve_with(Platform::Linux, &custom, &[]);
         assert_eq!(dirs.support, PathBuf::from("/data/molf"));
         assert_eq!(dirs.config, PathBuf::from("/cfg/molf"));

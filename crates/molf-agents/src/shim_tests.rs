@@ -22,9 +22,10 @@ struct World {
 }
 
 /// A directory layout with spaces and a quote in it, because that is where
-/// quoting goes wrong and nowhere else. Except for the runtime directory: the
-/// Codex adapter refuses one that is not plain (see `quote`), and
-/// `a_runtime_dir_that_needs_quoting_keeps_codex_out_and_claude_in` is where that is tried.
+/// quoting goes wrong and nowhere else. Except for the runtime directory,
+/// which holds the hook's link: the Codex adapter refuses one that is not
+/// plain (see `quote`), and `a_link_dir_that_needs_quoting_keeps_codex_out_and_claude_in`
+/// is where that is tried.
 fn world() -> World {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().join("it's a home");
@@ -54,7 +55,8 @@ fn stand_in(dir: &Path, name: &str, version_line: &str) {
 
 fn install_and_wait(shims: &Path, runtime: &Path, hook: &Path, real: &Path) -> Vec<Report> {
     let (sender, reports) = std::sync::mpsc::channel();
-    install_with_path(shims, runtime, runtime, hook, real.into(), move |reports| sender.send(reports).unwrap()).unwrap();
+    install_with_path(shims, runtime, runtime, hook, real.into(), move |reports| sender.send(reports).unwrap())
+        .unwrap();
     reports.recv().unwrap()
 }
 
@@ -425,8 +427,37 @@ fn a_late_check_of_an_earlier_install_leaves_the_later_ones_shim() {
     assert!(world.shims.join("claude").exists(), "the later install's shim stays");
 }
 
+/// macOS's layout (D294): the support files under `Application Support`,
+/// the hook's link beside the sockets. Codex keeps its hooks, and Claude
+/// Code is handed the settings file with the space in its path.
 #[test]
-fn a_runtime_dir_that_needs_quoting_keeps_codex_out_and_claude_in() {
+fn support_files_with_a_space_beside_a_plain_link_keep_both_agents() {
+    let world = world();
+    stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
+    stand_in(&world.real, "codex", "codex-cli 0.155.0");
+    let support = world.shims.parent().unwrap().join("Application Support");
+    let (sender, reports) = std::sync::mpsc::channel();
+    let hook = Path::new("/opt/molf/bin/molf-hook");
+    install_with_path(&world.shims, &support, &world.runtime, hook, world.real.clone().into(), move |reports| {
+        sender.send(reports).unwrap()
+    })
+    .unwrap();
+    let reports = reports.recv().unwrap();
+
+    assert!(matches!(outcome(&reports, Agent::Codex), Outcome::Attached { .. }), "{reports:?}");
+    assert!(matches!(outcome(&reports, Agent::Claude), Outcome::Attached { .. }), "{reports:?}");
+    assert_eq!(fs::read_link(world.runtime.join("molf-hook")).unwrap(), hook);
+    assert!(!support.join("molf-hook").exists());
+    let settings = support.join("claude-hooks.json");
+    assert!(settings.exists());
+    assert!(fs::read_to_string(&settings).unwrap().contains(&*world.runtime.join("molf-hook").to_string_lossy()));
+
+    world.run("claude", &world.path(&[&world.shims, &world.real]), true, &[]);
+    assert_eq!(world.reported("claude")[2..4], ["[--settings]".to_string(), format!("[{}]", settings.display())]);
+}
+
+#[test]
+fn a_link_dir_that_needs_quoting_keeps_codex_out_and_claude_in() {
     let world = world();
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
     stand_in(&world.real, "codex", "codex-cli 0.155.0");

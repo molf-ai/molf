@@ -54,6 +54,9 @@ pub struct Launcher {
     shim_dir: PathBuf,
     hooks_socket: PathBuf,
     ssh_agent_link: PathBuf,
+    /// One writer of the scripts at a time: two shells starting together
+    /// would share the temporary file `write_if_changed` names by pid.
+    writing: Mutex<()>,
     /// Where the desktop is, as this machine's window last said (D208);
     /// `None` until a window has.
     desktop: Mutex<Option<Vec<(String, String)>>>,
@@ -68,6 +71,7 @@ impl Launcher {
             shim_dir: dirs.shim_dir(),
             hooks_socket: dirs.hooks_socket(),
             ssh_agent_link: dirs.ssh_agent_link(),
+            writing: Mutex::new(()),
             desktop: Mutex::new(None),
         };
         launcher.scripts_ready();
@@ -81,6 +85,7 @@ impl Launcher {
     /// none of the person's files. Four small reads per shell; when even a
     /// write fails, the shell starts without integration rather than broken.
     fn scripts_ready(&self) -> bool {
+        let _writing = self.writing.lock().unwrap();
         write_scripts(&self.shell_dir).map_err(|e| tracing::warn!("shell integration not installed: {e}")).is_ok()
     }
 

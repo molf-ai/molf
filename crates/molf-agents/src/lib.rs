@@ -48,6 +48,7 @@ pub use listen::{ListenerHandle, listen};
 use molf_platform::install;
 
 pub use adapter::Agent;
+pub use shim::is_shim;
 use version::Version;
 
 /// What an agent's hook said, in molf's terms.
@@ -302,11 +303,6 @@ pub fn uninstall(shim_dir: &Path, support_dir: &Path, link_dir: &Path) -> io::Re
 fn remove(agent: Agent, shim_path: &Path, support_dir: &Path) -> io::Result<()> {
     shim::remove(shim_path)?;
     agent.file(support_dir).map_or(Ok(()), |file| install::remove_if_present(&file))
-}
-
-/// Whether the program at `path` is a molf shim (`shim::is_shim`).
-pub fn is_shim(path: &Path) -> bool {
-    shim::is_shim(path)
 }
 
 /// The first executable of that name on `path` that is not our own shim — the

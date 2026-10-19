@@ -25,7 +25,7 @@ use molf_core::{
     projects::{Kind, Mark, worktree_name},
     worktrees::{Verdict, Why},
 };
-use molf_layout::Place;
+use molf_layout::{Place, Space};
 use molf_proto::Conversation;
 
 use super::{Fold, Hovered, SessionList, Slot, menu_opened, nothing, tooltips_held};
@@ -180,7 +180,7 @@ fn activity(activity: Activity, chrome: &look::Chrome, tag: &str) -> Option<AnyE
 
 /// Whose an "Other" folder is, as far as its name has to say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mine {
+pub(crate) enum Mine {
     /// The window has no other host: "Other" is unambiguous.
     Alone,
     /// This machine's, beside another host's.
@@ -190,7 +190,7 @@ enum Mine {
 }
 
 impl Mine {
-    fn of(local: bool, remote_hosts: usize) -> Mine {
+    pub(crate) fn of(local: bool, remote_hosts: usize) -> Mine {
         match (local, remote_hosts) {
             (true, 0) => Mine::Alone,
             (true, _) => Mine::Here,
@@ -205,7 +205,7 @@ impl Mine {
 /// for it, and another host's keeps "Other" — with several, its host's
 /// name beside it tells them apart, as on its rows. `mac`: which word this
 /// machine goes by.
-fn other_name(mine: Mine, mac: bool) -> String {
+pub(crate) fn other_name(mine: Mine, mac: bool) -> String {
     match mine {
         Mine::Here if mac => t!("sessions-section-this-mac"),
         Mine::Here => t!("sessions-section-this-computer"),
@@ -224,7 +224,7 @@ fn chevron(folded: bool, color: Hsla) -> AnyElement {
 }
 
 impl SessionList {
-    /// The head of a folder (S12). A click folds it here; "+" opens a
+    /// The head of a folder (S12, W13). A click switches its workspace; "+" opens a
     /// terminal in its folder on its host; a row dropped on it goes before
     /// its first. "Other" has no mark of its own and no "+".
     ///
@@ -256,6 +256,8 @@ impl SessionList {
         } else {
             folder.name.clone().into()
         };
+        let space = folder.space();
+        let current = shell.workspaces_on() && shell.model().window(here).and_then(|w| w.space()) == Some(&space);
         let chrome = look::Chrome::of(theme);
         // The raised colour, as every other item of the list (D350): the
         // text colour at half, as it was, washed the head out.
@@ -302,7 +304,33 @@ impl SessionList {
         } else {
             Activity::default()
         };
+        let attention = (doing.needs_you > 0 && (!current || folded)).then(|| {
+            let selector = format!("project-attention-{group}");
+            control_with_id(SharedString::from(selector.clone()), Role::Status, t!("project-needs-you"))
+                .debug_selector(move || selector.clone())
+                .absolute()
+                .bottom_0()
+                .right_0()
+                .size(rems_from_px(5.))
+                .rounded_full()
+                .bg(chrome.needs_you)
+        });
         let doing = activity(doing, &chrome, &format!("{selector}-activity"));
+        let icon =
+            control_with_id(SharedString::from(format!("project-fold-{group}")), Role::Button, t!("project-fold"))
+                .debug_selector(move || format!("project-fold-{group}"))
+                .relative()
+                .size(rems_from_px(14.))
+                .flex_none()
+                .child(icon)
+                .children(attention)
+                .on_click(cx.listener({
+                    let fold = fold.clone();
+                    move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_fold(fold.clone(), cx);
+                    }
+                }));
         let name_selector = format!("project-name-{group}");
         let end = head_end(folder.rows.len(), stale, group, &chrome);
         let list = cx.entity().downgrade();
@@ -322,6 +350,7 @@ impl SessionList {
             .overflow_hidden()
             .rounded(rems_from_px(look::LIST_RADIUS))
             .cursor_pointer()
+            .when(current, |s| s.bg(chrome.raised))
             .hover(move |s| s.bg(hover))
             .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
             .when_some(tooltip, |head, tooltip| {
@@ -379,7 +408,11 @@ impl SessionList {
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.hover(Hovered::Head(hover_fold.clone()), *hovered, cx)
             }))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_fold(fold.clone(), cx)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let space = space.clone();
+                shell::later(cx, move |shell, cx| shell.enter_space(here, Some(space), cx));
+                this.keyboard_to_terminal(cx);
+            }))
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| this.track_drop(event, target, cx)),
             )
@@ -450,12 +483,15 @@ impl SessionList {
         if shell.agent_command().is_some() {
             let (slot, agent) = button(format!("project-agent-{group}"), t!("project-new-agent"));
             let root = root.clone();
+            let space = folder.space();
             buttons.push(
                 slot.child(agent.icon(Icon::default().path(AGENT)).on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         let root = root.clone();
+                        let space = space.clone();
                         shell::later(cx, move |shell, cx| {
+                            shell.enter_space(here, Some(space), cx);
                             let line = shell.agent_command();
                             shell.start_in(host, root, line, None, Place::Window(here), cx)
                         });
@@ -465,12 +501,17 @@ impl SessionList {
                 .into_any_element(),
             );
         }
+        let space = folder.space();
         let (slot, plus) = button(format!("project-new-{group}"), t!("project-new-terminal"));
         buttons.push(
             slot.child(plus.icon(IconName::Plus).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 let root = root.clone();
-                shell::later(cx, move |shell, cx| shell.spawn_at(host, root, Place::Window(here), cx));
+                let space = space.clone();
+                shell::later(cx, move |shell, cx| {
+                    shell.enter_space(here, Some(space), cx);
+                    shell.spawn_at(host, root, Place::Window(here), cx);
+                });
                 this.keyboard_to_terminal(cx);
             })))
             .into_any_element(),
@@ -505,11 +546,15 @@ impl SessionList {
         let removable = crate::gui::worktrees::remove::removable(worktree, line.sessions);
         let hovered = self.hovered.as_ref() == Some(&Hovered::Line(host, path.clone()));
         let connected = shell.connected_to(host);
+        let space = folder.space();
         let start = {
+            let space = space.clone();
             let path = path.clone();
             move |cx: &mut gpui_kit::App| {
                 let path = path.clone();
+                let space = space.clone();
                 shell::later(cx, move |shell, cx| {
+                    shell.enter_space(here, Some(space), cx);
                     let line = shell.agent_command();
                     shell.start_in(host, path, line, None, Place::Window(here), cx)
                 })
@@ -608,7 +653,7 @@ impl SessionList {
             })
             .context_menu(move |menu, _, cx| {
                 menu_opened(&list, cx);
-                worktree_menu(menu, host, &path, removable, here)
+                worktree_menu(menu, host, &path, removable, here, space.clone())
             })
             .into_any_element()
     }
@@ -710,6 +755,7 @@ impl SessionList {
                 let selector = format!("conversation-{}", conversation.id);
                 let tooltip: SharedString = conversation.cwd.display_from(shell.home_of(host)).into();
                 let resumed: Conversation = conversation.clone();
+                let space = folders[group].space();
                 let held = list.clone();
                 control_with_id(SharedString::from(selector.clone()), Role::Button, conversation.title.clone())
                     .debug_selector(move || selector.clone())
@@ -742,7 +788,11 @@ impl SessionList {
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         let resumed = resumed.clone();
-                        shell::later(cx, move |shell, cx| shell.resume(host, &resumed, Place::Window(here), cx));
+                        let space = space.clone();
+                        shell::later(cx, move |shell, cx| {
+                            shell.enter_space(here, Some(space), cx);
+                            shell.resume(host, &resumed, Place::Window(here), cx);
+                        });
                         this.keyboard_to_terminal(cx);
                     }))
                     .into_any_element()
@@ -809,11 +859,14 @@ fn worktree_menu(
     path: &Path,
     removable: bool,
     here: molf_layout::WindowId,
+    space: Space,
 ) -> PopupMenu {
     let agent_path = path.to_path_buf();
     let menu = menu.item(PopupMenuItem::new(t!("project-new-agent")).on_click(move |_, _, cx| {
         let path = agent_path.clone();
+        let space = space.clone();
         shell::later(cx, move |shell, cx| {
+            shell.enter_space(here, Some(space), cx);
             let line = shell.agent_command();
             shell.start_in(host, path, line, None, Place::Window(here), cx)
         })
@@ -843,10 +896,14 @@ fn folder_menu(
     let mut menu = menu;
     if let Some(root) = folder.root.clone() {
         let agent_root = root.clone();
+        let agent_space = folder.space();
+        let terminal_space = folder.space();
         menu = menu
             .item(PopupMenuItem::new(t!("project-new-agent")).on_click(move |_, _, cx| {
                 let root: PathBuf = agent_root.clone();
+                let space = agent_space.clone();
                 shell::later(cx, move |shell, cx| {
+                    shell.enter_space(here, Some(space), cx);
                     let line = shell.agent_command();
                     shell.start_in(host, root, line, None, Place::Window(here), cx)
                 })
@@ -859,19 +916,29 @@ fn folder_menu(
             }))
             .item(PopupMenuItem::new(t!("project-new-terminal")).on_click(move |_, _, cx| {
                 let root: PathBuf = root.clone();
-                shell::later(cx, move |shell, cx| shell.spawn_at(host, root, Place::Window(here), cx))
+                let space = terminal_space.clone();
+                shell::later(cx, move |shell, cx| {
+                    shell.enter_space(here, Some(space), cx);
+                    shell.spawn_at(host, root, Place::Window(here), cx);
+                })
             }));
     }
     // Every conversation it offers, those the list leaves out while an
     // agent works there too (D392).
     if !resumable.is_empty() {
         let resumable = resumable.clone();
+        let space = folder.space();
         menu = menu.submenu(t!("project-resume"), window, cx, move |menu, _, _| {
             resumable.iter().fold(menu, |menu, conversation| {
                 let resumed = conversation.clone();
+                let space = space.clone();
                 menu.item(PopupMenuItem::new(menu_title(&conversation.title)).on_click(move |_, _, cx| {
                     let resumed = resumed.clone();
-                    shell::later(cx, move |shell, cx| shell.resume(host, &resumed, Place::Window(here), cx))
+                    let space = space.clone();
+                    shell::later(cx, move |shell, cx| {
+                        shell.enter_space(here, Some(space), cx);
+                        shell.resume(host, &resumed, Place::Window(here), cx);
+                    })
                 }))
             })
         });

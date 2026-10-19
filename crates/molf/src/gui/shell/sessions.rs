@@ -91,6 +91,7 @@ impl Shell {
         if !self.connected_to(host) {
             return;
         }
+        let place = self.spawn_place(place);
         let request = Spawn { cwd: WirePath::new(cwd), program, args, cols: 80, rows: 24, name: None };
         // Answered in its place among the updates: a session that ends at
         // once is removed after it was shown, never shown after it was
@@ -106,7 +107,7 @@ impl Shell {
         &mut self,
         host: HostId,
         info: SessionInfo,
-        place: Place,
+        target: super::spaces::SpawnPlace,
         cx: &mut Context<Self>,
     ) {
         let id = key(host, info.id);
@@ -122,7 +123,15 @@ impl Shell {
         // The place was chosen when the terminal was asked for; the group may
         // be gone by the time it arrives, and then it goes where the person
         // is now.
-        let place = self.layout.model().still_valid(place);
+        if self.workspaces_on()
+            && let Some((window, space)) = target.workspace
+            && self.model().window(window).is_some_and(|w| w.space() != space.as_ref())
+        {
+            self.ensure_view(id, cx);
+            self.apply(cx, |ws| ws.open_in(id, window, space)).ok();
+            return;
+        }
+        let place = self.layout.model().still_valid(target.place);
         self.show_at(id, place, cx);
     }
 
@@ -194,6 +203,7 @@ impl Shell {
             }
             _ => {}
         }
+        self.sort_spaces(cx);
         self.carry_out_table(changes, cx);
     }
 

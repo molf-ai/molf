@@ -33,7 +33,7 @@ fn listed(cx: &mut TestAppContext) -> Vec<u64> {
 
 /// S12: a session goes under the project whose folder or worktree holds its
 /// folder, the rest under "Other"; an empty project still has its head;
-/// a click on a head folds its rows away here, and `ctrl-1..5` counts the
+/// a click on a head's chevron folds its rows away here, and `ctrl-1..5` counts the
 /// rows as the list shows them.
 #[gpui_kit::test]
 fn sessions_are_filed_under_the_project_that_holds_their_folder(cx: &mut TestAppContext) {
@@ -44,10 +44,10 @@ fn sessions_are_filed_under_the_project_that_holds_their_folder(cx: &mut TestApp
     assert!(has(cx, window, "worktree-fix"), "a worktree's rows under its own line");
     assert_eq!(listed(cx), vec![2, 3, 1, 4], "the project's rows, then the others, each in the person's order");
 
-    press(cx, window, "project-0");
+    press(cx, window, "project-fold-0");
     assert!(!has(cx, window, "session-2"), "folded");
     assert!(has(cx, window, "session-4"), "only that project");
-    press(cx, window, "project-0");
+    press(cx, window, "project-fold-0");
     assert!(has(cx, window, "session-2"), "and open again");
 
     cx.dispatch_action(window, molf_keymap::actions::sessions::ShowNth(1));
@@ -291,7 +291,7 @@ fn a_head_says_what_its_agents_are_doing_folded_or_not(cx: &mut TestAppContext) 
     assert!(has(cx, window, "other-0-activity-done"), "Other says it too");
     assert!(!has(cx, window, "project-1-activity"), "an empty project says nothing");
 
-    press(cx, window, "project-0");
+    press(cx, window, "project-fold-0");
     assert!(!has(cx, window, "session-2"), "folded");
     assert!(has(cx, window, "project-0-activity-working-2"), "and still says what goes on inside");
     assert!(has(cx, window, "project-0-activity-waiting"));

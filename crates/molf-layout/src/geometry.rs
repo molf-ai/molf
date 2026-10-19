@@ -43,8 +43,10 @@ impl Side {
 /// The edge of a window the session list is shown at. The list is a column
 /// the height of the window, so only the two vertical edges are places for it;
 /// `Side` would let the caller ask for a list along the top.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ListEdge {
+    #[default]
     Left,
     Right,
 }

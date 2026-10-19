@@ -612,6 +612,7 @@ impl Shell {
         if !self.connected_to(host) {
             return;
         }
+        let place = self.spawn_place(place);
         let cwd = conversation.cwd.clone();
         let request = Spawn { cwd, program: None, args: Vec::new(), cols: 80, rows: 24, name: None };
         self.request(host, Call::Spawn(request), move |shell, result, cx| match result {

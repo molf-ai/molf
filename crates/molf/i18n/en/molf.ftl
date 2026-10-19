@@ -148,6 +148,8 @@ terminal-screen = Terminal
 
 window-title = flof
 window-title-numbered = flof — { $n }
+window-title-project = { $project } — flof
+window-title-project-numbered = { $project } — flof { $n }
 window-badge = Window { $n }
 
 cmd-workspace-new-terminal = New terminal
@@ -180,6 +182,9 @@ cmd-workspace-toggle-changes = Show or hide changes
 cmd-workspace-focus-sidebar = Go to the session list
 cmd-workspace-command-palette = Command palette
 cmd-workspace-switch-session = Switch session
+cmd-workspace-switch-project = Switch project…
+cmd-workspace-next-project = Next project
+cmd-workspace-previous-project = Previous project
 cmd-workspace-new-window = New window
 cmd-workspace-quit = Quit
 cmd-workspace-quit-and-stop-sessions = Quit and stop all sessions
@@ -1520,3 +1525,11 @@ settings-account-auto-about = Switch when either usage window reaches the thresh
 settings-account-threshold = Usage threshold
 settings-account-percent = %
 settings-account-threshold-invalid = Enter a whole number from 50 to 100.
+
+# Per-project workspaces (W13).
+project-switch-placeholder = Which project?
+project-switch-none = No matching projects
+project-switch-open-here = { $host } · open here
+project-switch-unsorted = Unsorted
+project-fold = Fold or unfold project
+project-needs-you = An agent here is waiting for you

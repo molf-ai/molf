@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
 };
 
-use molf_layout::{GroupId, ListEdge, Place, SessionId as Key, Tab, WindowId, Workspace};
+use molf_layout::{GroupId, ListEdge, Place, SessionId as Key, Space, Tab, WindowId, Workspace};
 use serde::{Deserialize, Serialize};
 
 use crate::{order::Order, sessions::Sessions};
@@ -152,6 +152,8 @@ impl Layout {
                 )));
                 let mut layout = saved.layout;
                 layout.renumber_sessions(|s| renumber(&s));
+                // A project's tabs are kept by its host's number too (W13).
+                layout.renumber_spaces(|host| numbers.get(&host).copied());
                 // A host whose list is in keeps only the tabs of
                 // sessions it has; one not heard from yet keeps them until
                 // its list comes.
@@ -274,6 +276,16 @@ impl Layout {
         Some((moving, if after { rank + 1 } else { rank }, pinned))
     }
 
+    /// The terminals not sorted into a project yet, into the one their
+    /// folder is in now (W13): `space_of` says it, `None` while a session's
+    /// host has not said where it is. Cheap when there is nothing to sort.
+    pub fn sort(&mut self, sessions: &Sessions<Key>, space_of: impl Fn(Key) -> Option<Space>) -> Outcome {
+        if !self.model.has_unsorted() {
+            return Outcome { layout: false, active: false };
+        }
+        self.op(sessions, |ws| ws.sort_spaces(space_of)).1
+    }
+
     /// Where a window is now: no change of any layout, so no window is
     /// told. Whether it moved.
     pub fn set_bounds(&mut self, window: WindowId, bounds: molf_layout::Bounds) -> bool {
@@ -381,6 +393,37 @@ mod tests {
         let effects = layout.listed(2, &s, PathBuf::from("/start"));
         assert_eq!(effects, [Effect::Changed { layout: true }]);
         assert!(!layout.model().sessions().contains(&Key::new(2, 8)));
+    }
+
+    /// W13: a project's tabs come back under its host's number of this
+    /// run; the project of a host this run does not have is no project —
+    /// its tabs of other hosts wait unsorted.
+    #[test]
+    fn spaces_are_renumbered_with_their_hosts() {
+        let far = |host| Some(Space { host, root: Some("/srv/app".into()) });
+        let mut saved = Layout::default();
+        let window = saved.model().windows()[0].id;
+        let mut both = sessions(LOCAL, &[1, 2]);
+        both.apply(Event::Listed(5, vec![info(7)]));
+        let _ = saved.op(&both, |ws| {
+            ws.open(Key::new(LOCAL, 1), Place::Window(window)).unwrap();
+            ws.sort_spaces(|_| Some(Space { host: LOCAL, root: None }));
+            ws.open_in(Key::new(5, 7), window, far(5)).unwrap();
+            ws.open_in(Key::new(LOCAL, 2), window, far(6)).unwrap();
+        });
+        let hosts = BTreeMap::from([(5, "devbox".to_string()), (6, "gone".to_string())]);
+        let file = saved.saved(hosts, Order::default());
+
+        let mut layout = Layout::default();
+        let mut s = sessions(LOCAL, &[1, 2]);
+        let numbers = HashMap::from([("devbox".to_string(), 2)]);
+        layout.restore(Some(file), &numbers, &mut s, launch(), ListEdge::Left);
+        let w = &layout.model().windows()[0];
+        let parked: Vec<_> = w.parked().iter().map(|p| p.space.clone()).collect();
+        assert!(parked.contains(&far(2)), "devbox's project under its new number: {parked:?}");
+        assert!(parked.contains(&None), "a gone host's project: its tab unsorted");
+        assert!(layout.model().has_unsorted());
+        layout.model().check().unwrap();
     }
 
     /// `molf DIR`: with nothing to come back to its terminal is the one

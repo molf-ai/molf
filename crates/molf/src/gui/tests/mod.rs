@@ -21,6 +21,7 @@ mod settings;
 mod terminal;
 mod tray;
 mod voice;
+mod workspaces;
 mod worktrees;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};

@@ -22,6 +22,24 @@ use crate::gui::{
 };
 use crate::t;
 
+pub(crate) fn window_title(shell: &Shell, window: WindowId) -> String {
+    let model = shell.model().window(window);
+    let numbered = shell.model().windows().len() > 1;
+    let number = model.map_or(1, |w| w.number);
+    match model.and_then(|w| w.space()) {
+        Some(space) => {
+            let name = shell.space_name(space);
+            if numbered {
+                t!("window-title-project-numbered", project = name, n = number)
+            } else {
+                t!("window-title-project", project = name)
+            }
+        }
+        None if numbered => t!("window-title-numbered", n = number),
+        None => t!("window-title"),
+    }
+}
+
 impl WindowView {
     /// The sidebar toggle and, with two windows or more, which one this is.
     /// `in_sidebar`: at the top of the sidebar, which always has the toggle;
@@ -156,7 +174,7 @@ impl WindowView {
     /// terminal, the host a new one would open on.
     pub(super) fn island_foot(&self, shell: &Shell, frame: &Frame, _cx: &App) -> Option<AnyElement> {
         let chrome = frame.chrome;
-        shell.model().window(self.id)?;
+        let model = shell.model().window(self.id)?;
         let front = shell.front_of(self.id);
         // Without a terminal, the host the empty island offers one on.
         let host = front.map_or_else(|| shell.new_terminal_at(self.id, None).0, |key| key.host);
@@ -164,6 +182,22 @@ impl WindowView {
         let reached = shell.connected_to(host);
         let small = rems_from_px(look::TEXT_SMALL);
         let segment = || h_flex().flex_none().gap(rems_from_px(5.)).items_center().min_w_0();
+        let project = model.space().filter(|space| space.root.is_some() || shell.hosts().len() > 1).map(|space| {
+            let name = shell.space_name(space);
+            let folder = shell.space_folder(space);
+            segment()
+                .debug_selector(|| "foot-project".into())
+                .children(folder.as_ref().map(|folder| {
+                    crate::gui::sessions::project::mark(
+                        &folder.icon,
+                        folder.color,
+                        &name,
+                        shell.image_of(&folder.icon),
+                        "foot-project-mark",
+                    )
+                }))
+                .child(SharedString::from(name))
+        });
         let host_segment = segment()
             .debug_selector(|| "foot-host".into())
             .child(div().flex_none().size(rems_from_px(6.)).rounded_full().bg(if reached {
@@ -212,6 +246,7 @@ impl WindowView {
                 .items_center()
                 .text_size(small)
                 .text_color(chrome.muted)
+                .children(project)
                 .child(host_segment)
                 .children(folder)
                 .children(agent)

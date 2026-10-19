@@ -143,6 +143,7 @@ impl Shell {
         self.ask_worktrees(None, false, cx);
         // A mark that is an image, fetched once (D393).
         self.fetch_images(cx);
+        self.sort_spaces(cx);
 
         // A project renamed is a name in the tray (D411).
         self.share_with_tray(cx);

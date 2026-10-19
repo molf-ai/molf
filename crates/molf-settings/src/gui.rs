@@ -158,6 +158,18 @@ pub struct Sidebar {
     /// merged ones, asks the hosts nothing ahead of a look, and shows no
     /// "N old" on a project's head.
     pub stale_days: u16,
+    /// What a window shows of the sessions (W13): `projects` — the tabs
+    /// of one folder of the list at a time, each with its own splits, a
+    /// click on a project's head or row going to it; `off` — every tab in
+    /// one tree, as before.
+    pub workspaces: Workspaces,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Workspaces {
+    Projects,
+    Off,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]

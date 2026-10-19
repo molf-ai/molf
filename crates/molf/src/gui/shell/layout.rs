@@ -152,7 +152,21 @@ impl Shell {
     /// changed nothing (a session with no tab gone, a tab selected again) is
     /// not news for the windows.
     pub fn apply<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Workspace) -> R) -> R {
-        let (result, outcome) = self.layout.core.op(self.table.sessions(), f);
+        let (result, mut outcome) = self.layout.core.op(self.table.sessions(), f);
+        let sorted = if self.workspaces_on() {
+            if self.model().has_unsorted() {
+                let spaces = self.spaces();
+                self.layout.core.sort(self.table.sessions(), |key| spaces.get(&key).cloned())
+            } else {
+                molf_core::layout::Outcome { layout: false, active: false }
+            }
+        } else if self.model().windows().iter().any(|w| w.space().is_some() || !w.parked().is_empty()) {
+            self.layout.core.op(self.table.sessions(), |ws| ws.merge_spaces()).1
+        } else {
+            molf_core::layout::Outcome { layout: false, active: false }
+        };
+        outcome.layout |= sorted.layout;
+        outcome.active |= sorted.active;
         // Another window in front is no change of any layout, but it is of
         // what the person looks at: recency and "seen" follow it (S6, S10).
         if outcome.layout || outcome.active {
@@ -367,7 +381,8 @@ impl Shell {
         // host it has, rather than this machine, which with a remote host
         // configured is mostly the client.
         let on = on.or_else(|| {
-            let empty = self.layout.model().selected_session(window).is_none();
+            let empty = self.layout.model().selected_session(window).is_none()
+                && self.model().window(window).is_none_or(|w| w.space().is_none());
             empty.then(|| self.hosts().into_iter().find(|host| *host != LOCAL)).flatten()
         });
         window::new_terminal(&self.layout.core, self.table.sessions(), window, on, home)
@@ -385,19 +400,28 @@ impl Shell {
         .ok();
     }
 
-    /// Bring a session into view (S2): select it where it is open; a hidden
-    /// one opens in the active group of `window`. Either way the window that
-    /// holds it then comes to the front — a click on a notification comes
-    /// from outside molf, and a session shown behind other windows is not
-    /// shown.
+    /// Show the session in its sidebar folder's space (S2, W13), moving
+    /// its existing tab there. Another window that owns it is raised; a
+    /// hidden session opens here. Notifications use this same path.
     pub fn reveal(&mut self, session: Key, window: WindowId, cx: &mut Context<Self>) {
         let id = session;
-        match self.layout.model().tab_of(id) {
-            Some(tab) => {
-                self.apply(cx, |ws| ws.select(tab)).ok();
+        let reveal = window::reveal(&self.layout.core, session, window, self.space_of(session));
+        self.ensure_view(session, cx);
+        let front = self.front_of(reveal.window).and_then(|key| self.model().tab_of(key));
+        self.apply(cx, |ws| -> Result<(), molf_layout::Error> {
+            if let Some(space) = reveal.switch {
+                if let Some(tab) = front {
+                    ws.select(tab)?;
+                }
+                ws.switch_space(reveal.window, space)?;
             }
-            None => self.show_at(session, Place::Window(window), cx),
-        }
+            match reveal.then {
+                window::Then::Select(tab) => ws.select(tab),
+                window::Then::Move(tab) => ws.move_tab(tab, Place::Window(reveal.window)),
+                window::Then::Open => ws.open(session, Place::Window(reveal.window)).map(|_| ()),
+            }
+        })
+        .ok();
         if let Some((window, _)) = self.layout.model().tab_of(id).and_then(|tab| self.layout.model().find_tab(tab))
             && let Some(handle) = self.handle(window)
         {
@@ -450,6 +474,7 @@ impl Shell {
         for tab in self.layout.model().sessions() {
             self.ensure_view(tab, cx);
         }
+        self.sort_spaces(cx);
         self.carry_out_layout(effects, cx);
     }
 
@@ -465,6 +490,7 @@ impl Shell {
     /// views learn from the incarnations in the snapshot (PR7).
     pub(in crate::gui) fn reconcile_after_reconnect(&mut self, host: HostId, cx: &mut Context<Self>) {
         let effects = self.layout.core.listed(host, self.table.sessions(), self.launch.start_dir.clone());
+        self.sort_spaces(cx);
         let table = &self.table;
         self.views.retain(|id, _| id.host != host || table.contains(*id));
         self.carry_out_layout(effects, cx);

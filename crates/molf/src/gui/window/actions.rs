@@ -77,6 +77,25 @@ impl WindowView {
         );
     }
 
+    fn switch_project(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id;
+        let choices = shell::shell(cx).read(cx).project_choices(id);
+        if choices.is_empty() {
+            return;
+        }
+        crate::gui::picker::open(
+            choices,
+            t!("project-switch-placeholder"),
+            t!("project-switch-none"),
+            move |value, cx| {
+                let Ok(space) = serde_json::from_str(&value) else { return };
+                shell::later(cx, move |shell, cx| shell.enter_space(id, space, cx));
+            },
+            window,
+            cx,
+        );
+    }
+
     /// Every command of the window, on its root.
     pub(super) fn register_actions(&self, root: Root, cx: &mut Context<Self>) -> Root {
         let root = self.layout_actions(root, cx);
@@ -237,6 +256,13 @@ impl WindowView {
         }))
         .on_action(cx.listener(|this, _: &ws_actions::CommandPalette, window, cx| {
             crate::gui::palette::open(this.id, this.root_focus.clone(), window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &ws_actions::SwitchProject, window, cx| this.switch_project(window, cx)))
+        .on_action(cx.listener(|this, _: &ws_actions::NextProject, _, cx| {
+            this.act(cx, |shell, id, cx| shell.switch_project(id, 1, cx))
+        }))
+        .on_action(cx.listener(|this, _: &ws_actions::PreviousProject, _, cx| {
+            this.act(cx, |shell, id, cx| shell.switch_project(id, -1, cx))
         }))
         .on_action(cx.listener(|this, _: &ws_actions::SwitchSession, window, cx| {
             crate::gui::switcher::open(this.id, window, cx)

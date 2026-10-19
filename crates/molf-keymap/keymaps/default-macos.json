@@ -29,6 +29,9 @@
         "cmd-shift-]": "workspace::NextTab",
         "cmd-shift-left": "workspace::MoveTabLeft",
         "cmd-shift-right": "workspace::MoveTabRight",
+        // The project before and after, Orca's neighbouring worktree (W13).
+        "cmd-shift-up": "workspace::PreviousProject",
+        "cmd-shift-down": "workspace::NextProject",
         "cmd-1": ["workspace::ActivateTab", 1],
         "cmd-2": ["workspace::ActivateTab", 2],
         "cmd-3": ["workspace::ActivateTab", 3],

@@ -23,6 +23,7 @@ pub(crate) mod projects;
 mod rtt;
 mod sessions;
 pub(crate) mod settings;
+pub(crate) mod spaces;
 mod tray;
 
 use std::{

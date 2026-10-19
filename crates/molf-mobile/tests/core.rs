@@ -31,8 +31,8 @@ struct Daemon {
 }
 
 /// The network on, and `extra` — more members of the object — as written.
-/// On Windows the shell is Git Bash's `sh`: the tests type POSIX into it,
-/// and the default there is PowerShell.
+/// The tests type POSIX: `/bin/sh` on Unix, Git Bash's `sh` on Windows.
+/// A user's prompt can wrap the command a test expects to find on one row.
 fn daemon_json_with(config: &Path, port: u16, extra: &str) {
     daemon_json_terminal(config, port, &[], extra);
 }
@@ -40,8 +40,9 @@ fn daemon_json_with(config: &Path, port: u16, extra: &str) {
 /// As [`daemon_json_with`], with members of `terminal` besides the shell.
 fn daemon_json_terminal(config: &Path, port: u16, terminal: &[String], extra: &str) {
     std::fs::create_dir_all(config).unwrap();
-    #[allow(unused_mut)]
     let mut terminal = terminal.to_vec();
+    #[cfg(unix)]
+    terminal.push(r#""shell": "/bin/sh""#.to_string());
     #[cfg(windows)]
     {
         let root =
@@ -1006,9 +1007,9 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     core.attach(host.clone(), id, 20, 8);
     assert!(until(|| core.screen(host.clone(), id).is_some_and(|s| s.cols == 20)));
 
+    // Submit keeps setup commands and their Enter together (D291).
     // A line of 41 characters on a screen of 20: three rows, one line.
-    core.paste(host.clone(), id, "printf 'first-%030d-last\\n' 7".into());
-    core.key(host.clone(), id, "enter".into(), 0, None);
+    core.submit(host.clone(), id, "printf 'first-%030d-last\\n' 7".into());
     assert!(until(|| find_row(&core, &host, id, "07-las").is_some()), "{}", screen_text(&core, &host, id));
     let (first_row, _) = find_row(&core, &host, id, "first-00").unwrap();
     // 20, 20 and the last `t`.
@@ -1038,8 +1039,7 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
 
     // History: the start is chosen while scrolled back, the end after
     // coming down, far from the rows the phone holds around its screen.
-    core.paste(host.clone(), id, "seq 1 60; echo seq-done".into());
-    core.key(host.clone(), id, "enter".into(), 0, None);
+    core.submit(host.clone(), id, "seq 1 60; echo seq-done".into());
     assert!(until(|| screen_text(&core, &host, id).contains("\nseq-done")), "{}", screen_text(&core, &host, id));
     for _ in 0..8 {
         core.scroll(host.clone(), id, -8.0, 0, 0);
@@ -1075,10 +1075,18 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     // other text than it shows. The prompt row is the one the next command
     // is typed on — from the desk here, which is not the phone's typing and
     // does not end a selection by itself.
-    // The row typed on is found by what was typed on it, whatever the
-    // shell's prompt looks like and however many rows it takes.
+    // Find the typed word without assuming the prompt's column width.
     desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo x".into() });
-    let (prompt, at) = until_some(|| find_row(&core, &host, id, "echo x"));
+    let mut typed = None;
+    assert!(
+        until(|| {
+            typed = find_row(&core, &host, id, "echo x");
+            typed.is_some()
+        }),
+        "typed command was not found on one row; phone screen:\n{}",
+        screen_text(&core, &host, id)
+    );
+    let (prompt, at) = typed.unwrap();
     core.select_word(host.clone(), id, f32::from(at) + 0.2, prompt).expect("a word");
     assert!(core.selection(host.clone(), id).is_some());
     desk.input(session.id, session.incarnation, InputEvent::Text { text: "y".into() });
@@ -1091,19 +1099,36 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
 
     // A selection on rows nobody writes to survives output below it; a
     // cleared history renumbers every row and drops it.
-    core.key(host.clone(), id, "enter".into(), 0, None);
     core.select_word(host.clone(), id, 0.2, three + 20).expect("a word");
-    core.paste(host.clone(), id, "echo more".into());
     core.key(host.clone(), id, "enter".into(), 0, None);
-    assert!(until(|| screen_text(&core, &host, id).contains("\nmore")));
     assert!(core.selection(host.clone(), id).is_none(), "typing on the phone ended it");
+    // Immediate paste + Enter can echo ahead of the previous command's
+    // prompt, leaving its output as "$ more" instead of a row of its own.
+    core.submit(host.clone(), id, "echo more".into());
+    assert!(
+        until(|| screen_text(&core, &host, id).contains("\nmore")),
+        "phone screen:\n{}\nnotices: {:?}",
+        screen_text(&core, &host, id),
+        noted.notices.lock().unwrap()
+    );
     core.select_word(host.clone(), id, 0.2, three + 20).expect("a word");
     desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo again\r".into() });
-    assert!(until(|| screen_text(&core, &host, id).contains("\nagain")));
+    assert!(until(|| screen_text(&core, &host, id).contains("\nagain")), "{}", screen_text(&core, &host, id));
     assert!(core.selection(host.clone(), id).is_some(), "output below it leaves it be");
-    core.paste(host.clone(), id, "clear".into());
-    core.key(host.clone(), id, "enter".into(), 0, None);
-    assert!(until(|| core.selection(host.clone(), id).is_none()), "a cleared history drops it");
+    // The desk clears history: phone input would drop the selection before
+    // clear ran, so it could not prove that renumbered history drops it.
+    assert!(matches!(
+        desk.call_blocking(
+            Call::Submit { session: session.id, incarnation: session.incarnation, text: "clear".into() },
+            WAIT,
+        ),
+        CallResult::Ok
+    ));
+    assert!(
+        until(|| core.selection(host.clone(), id).is_none()),
+        "a cleared history drops it; phone screen:\n{}",
+        screen_text(&core, &host, id)
+    );
     assert!(noted.notices.lock().unwrap().is_empty(), "{:?}", noted.notices.lock().unwrap());
 }
 

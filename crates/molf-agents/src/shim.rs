@@ -78,6 +78,19 @@ pub(crate) fn write(path: &Path, shim: &Shim, hook_bin: &Path) -> io::Result<()>
     }
 }
 
+/// Whether the program at `path` is a shim of some molf — this one's or
+/// another's, whose terminal this daemon was started from. By what the shim
+/// says of itself, not by where it lies: a shim directory has no other mark.
+pub(crate) fn is_shim(path: &Path) -> bool {
+    #[cfg(unix)]
+    let (file, head) = (path.to_path_buf(), TEMPLATE.lines().take(2).collect::<Vec<_>>().join("\n"));
+    #[cfg(windows)]
+    let (file, head) = (config_path(path), "molf-shim ".to_string());
+    let mut start = vec![0; head.len()];
+    std::fs::File::open(file).and_then(|mut file| io::Read::read_exact(&mut file, &mut start)).is_ok()
+        && start == head.as_bytes()
+}
+
 /// Everything `write` put at `path`.
 pub(crate) fn remove(path: &Path) -> io::Result<()> {
     install::remove_if_present(path)?;
@@ -233,6 +246,20 @@ exec "$real" "$@"
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shim_is_known_by_what_it_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("claude");
+        let shim_text = script(&Shim { name: "claude", inject: &[], needs_file: None, stand_aside: &[] });
+        std::fs::write(&shim, shim_text).unwrap();
+        assert!(is_shim(&shim));
+        let real = dir.path().join("real");
+        std::fs::write(&real, "#!/bin/sh\nexec node cli.js \"$@\"\n").unwrap();
+        assert!(!is_shim(&real));
+        assert!(!is_shim(&dir.path().join("missing")));
+    }
 
     #[test]
     fn the_windows_shim_reads_lines() {

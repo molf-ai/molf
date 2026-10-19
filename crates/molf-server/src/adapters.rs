@@ -1,7 +1,8 @@
 //! Agent adapters on the machine where the pty is (DM15).
 //!
 //! The shims and the hook settings live in the support directory, the hook
-//! socket in the runtime directory, and all of them are the daemon's: a window cannot put a shim into the
+//! socket and the link to the hook in the runtime directory, and all of them
+//! are the daemon's: a window cannot put a shim into the
 //! PATH of a shell it does not run. What the rest of the daemon sees is a
 //! signal that has already been translated by the adapter.
 
@@ -45,7 +46,7 @@ pub fn install(
     // would never be answered.
     let then = Arc::new(Mutex::new(Some(then)));
     let told = then.clone();
-    let installed = molf_agents::install(&shim_dir, &dirs.support, &hook_bin, move |reports| {
+    let installed = molf_agents::install(&shim_dir, &dirs.support, &dirs.runtime, &hook_bin, move |reports| {
         for report in &reports {
             match report.outcome {
                 Outcome::Attached { .. } => tracing::info!("{report}"),
@@ -101,14 +102,13 @@ fn installed(report: &Report, shims: &Path) -> InstalledAgent {
 }
 
 /// The CLI on the daemon's `PATH`, past molf's own shims — this daemon's,
-/// and another molf's when this one was started from a terminal of it:
-/// a shim directory sits next to the `molf-hook` link of its runtime.
+/// and another molf's when this one was started from a terminal of it.
 fn on_path(agent: Agent, shims: &Path) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    let hook = format!("molf-hook{}", std::env::consts::EXE_SUFFIX);
     std::env::split_paths(&path)
-        .filter(|dir| dir != shims && !dir.parent().is_some_and(|runtime| runtime.join(&hook).exists()))
-        .find_map(|dir| molf_platform::system::program_in(&dir, agent.name()))
+        .filter(|dir| dir != shims)
+        .filter_map(|dir| molf_platform::system::program_in(&dir, agent.name()))
+        .find(|program| !molf_agents::is_shim(program))
 }
 
 /// Listens for hooks until the returned listener is shut down, which also

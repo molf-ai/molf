@@ -150,17 +150,22 @@ impl std::fmt::Display for Report {
     }
 }
 
-/// The name of the link to `molf-hook` inside `support_dir`. Hooks name this
+/// The name of the link to `molf-hook` inside `link_dir`. Not beside the
+/// shims: Codex's hook is a shell string for any `$SHELL`, and no quoting
+/// reads alike in all of them — nushell takes a quoted word for a value, not
+/// a command (D90) — so the link wants a directory with a plain path, which
+/// `Application Support` is not. Hooks name this
 /// path and not the binary's real one, so that a hook's definition — which
 /// Codex hashes to remember that the user trusted it — survives an update that
 /// moves the binary. On Windows it is a hard link (a symlink needs Developer
 /// Mode), or a copy where the two are on different volumes.
-fn hook_link(support_dir: &Path) -> PathBuf {
-    support_dir.join(format!("molf-hook{}", std::env::consts::EXE_SUFFIX))
+fn hook_link(link_dir: &Path) -> PathBuf {
+    link_dir.join(format!("molf-hook{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Writes a shim per CLI into `shim_dir` and the adapters' own files into
-/// `support_dir`, then returns at once. Idempotent, and touches only files
+/// Writes a shim per CLI into `shim_dir`, the adapters' own files into
+/// `support_dir` and the link to the hook into `link_dir`, then returns at
+/// once. Idempotent, and touches only files
 /// whose content would change — a shim may be executing while this runs.
 ///
 /// Which CLI is too old for its adapter is found out afterwards, on a thread
@@ -175,10 +180,11 @@ fn hook_link(support_dir: &Path) -> PathBuf {
 pub fn install(
     shim_dir: &Path,
     support_dir: &Path,
+    link_dir: &Path,
     hook_bin: &Path,
     detected: impl FnOnce(Vec<Report>) + Send + 'static,
 ) -> io::Result<()> {
-    install_with_path(shim_dir, support_dir, hook_bin, std::env::var_os("PATH").unwrap_or_default(), detected)
+    install_with_path(shim_dir, support_dir, link_dir, hook_bin, std::env::var_os("PATH").unwrap_or_default(), detected)
 }
 
 /// [`install`], looking for the CLIs on `path` instead of this process's
@@ -187,13 +193,15 @@ pub fn install(
 pub fn install_with_path(
     shim_dir: &Path,
     support_dir: &Path,
+    link_dir: &Path,
     hook_bin: &Path,
     path: OsString,
     detected: impl FnOnce(Vec<Report>) + Send + 'static,
 ) -> io::Result<()> {
     std::fs::create_dir_all(shim_dir)?;
     std::fs::create_dir_all(support_dir)?;
-    let hook = hook_link(support_dir);
+    std::fs::create_dir_all(link_dir)?;
+    let hook = hook_link(link_dir);
     install::link_if_changed(&hook, &std::path::absolute(hook_bin)?)?;
 
     let (attached, generation) = {
@@ -284,16 +292,21 @@ fn check(agent: Agent, shim_dir: &Path, support_dir: &Path, path: &OsStr, genera
 /// Removes everything [`install`] wrote. Running agents are not disturbed:
 /// they hold their hooks in argv and keep reporting to the socket while it
 /// lives.
-pub fn uninstall(shim_dir: &Path, support_dir: &Path) -> io::Result<()> {
+pub fn uninstall(shim_dir: &Path, support_dir: &Path, link_dir: &Path) -> io::Result<()> {
     for agent in Agent::ALL {
         remove(agent, &shim_path(agent, shim_dir), support_dir)?;
     }
-    install::remove_if_present(&hook_link(support_dir))
+    install::remove_if_present(&hook_link(link_dir))
 }
 
 fn remove(agent: Agent, shim_path: &Path, support_dir: &Path) -> io::Result<()> {
     shim::remove(shim_path)?;
     agent.file(support_dir).map_or(Ok(()), |file| install::remove_if_present(&file))
+}
+
+/// Whether the program at `path` is a molf shim (`shim::is_shim`).
+pub fn is_shim(path: &Path) -> bool {
+    shim::is_shim(path)
 }
 
 /// The first executable of that name on `path` that is not our own shim — the

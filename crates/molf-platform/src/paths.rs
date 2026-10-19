@@ -55,9 +55,6 @@ struct Env {
     /// macOS's per-user temporary directory, from `confstr` rather than
     /// `$TMPDIR`: the same answer whatever the environment of the process.
     darwin_temp: Option<PathBuf>,
-    /// macOS's per-user cache directory, `/var/folders/…/C/`, likewise from
-    /// `confstr`: the system never empties it by age, only in a safe boot.
-    darwin_cache: Option<PathBuf>,
     /// Windows' `FOLDERID_RoamingAppData` and `FOLDERID_LocalAppData`, from
     /// the shell rather than `%APPDATA%`: the same answer whatever the
     /// environment of the process (D207).
@@ -82,8 +79,7 @@ impl Env {
             xdg_config_home: absolute("XDG_CONFIG_HOME"),
             xdg_state_home: absolute("XDG_STATE_HOME"),
             xdg_data_home: absolute("XDG_DATA_HOME"),
-            darwin_temp: darwin_user_dir(DarwinDir::Temp).or_else(|| absolute("TMPDIR")),
-            darwin_cache: darwin_user_dir(DarwinDir::Cache),
+            darwin_temp: darwin_user_temp_dir().or_else(|| absolute("TMPDIR")),
             roaming: None,
             local: None,
             // SAFETY: getuid has no preconditions and cannot fail.
@@ -310,10 +306,9 @@ fn default_runtime(platform: Platform, env: &Env) -> PathBuf {
 }
 
 /// Where the daemon writes what its sessions read, kept for as long as the
-/// person keeps the machine. The path must not need quoting: Codex's hook is
-/// a shell string (`molf-agents`, codex.rs), so not `Application Support`.
-/// Nothing from the environment matters for finding the daemon here — only
-/// the daemon reads this, and hands the paths to what it starts.
+/// person keeps the machine: each system's place for an application's own
+/// files. Nothing from the environment matters for finding the daemon here —
+/// only the daemon reads this, and hands the paths to what it starts.
 fn default_support(platform: Platform, env: &Env) -> PathBuf {
     match platform {
         // Where mise keeps its shims; `~/.cache` is emptied by cleaners
@@ -323,10 +318,10 @@ fn default_support(platform: Platform, env: &Env) -> PathBuf {
             (None, Some(home)) => home.join(".local").join("share").join("molf"),
             (None, None) => default_runtime(platform, env),
         },
-        // As kitty keeps its sockets: `C/`, not `T/`, which `dirhelper`
-        // empties of plain files unread for three days.
-        Platform::MacOs => match &env.darwin_cache {
-            Some(cache) => cache.join(format!("molf-{}", env.uid)),
+        // Beside the settings, as Orca keeps its shell wrappers; a space in
+        // the path is no trouble (`molf-agents`, quote.rs).
+        Platform::MacOs => match &env.home {
+            Some(home) => home.join("Library").join("Application Support").join("molf"),
             None => default_runtime(platform, env),
         },
         // Already out of `%TEMP%`.
@@ -334,25 +329,15 @@ fn default_support(platform: Platform, env: &Env) -> PathBuf {
     }
 }
 
-#[cfg(unix)]
-enum DarwinDir {
-    Temp,
-    Cache,
-}
-
-/// `confstr(_CS_DARWIN_USER_TEMP_DIR)` and its cache sibling: the
-/// `/var/folders/…/` launchd gives the user, which `$TMPDIR` names in a GUI
-/// session but need not in every other one.
+/// `confstr(_CS_DARWIN_USER_TEMP_DIR)`: the `/var/folders/…/T/` launchd
+/// gives the user, which `$TMPDIR` names in a GUI session but need not in
+/// every other one.
 #[cfg(target_os = "macos")]
-fn darwin_user_dir(which: DarwinDir) -> Option<PathBuf> {
+fn darwin_user_temp_dir() -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
-    let name = match which {
-        DarwinDir::Temp => libc::_CS_DARWIN_USER_TEMP_DIR,
-        DarwinDir::Cache => libc::_CS_DARWIN_USER_CACHE_DIR,
-    };
     let mut buf = vec![0u8; libc::PATH_MAX as usize];
     // SAFETY: the buffer and its length are ours; confstr writes at most that.
-    let len = unsafe { libc::confstr(name, buf.as_mut_ptr().cast(), buf.len()) };
+    let len = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr().cast(), buf.len()) };
     if len == 0 || len > buf.len() {
         return None;
     }
@@ -361,7 +346,7 @@ fn darwin_user_dir(which: DarwinDir) -> Option<PathBuf> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn darwin_user_dir(_: DarwinDir) -> Option<PathBuf> {
+fn darwin_user_temp_dir() -> Option<PathBuf> {
     None
 }
 
@@ -406,7 +391,6 @@ mod tests {
             xdg_state_home: None,
             xdg_data_home: None,
             darwin_temp: Some(PathBuf::from("/var/folders/xy/T")),
-            darwin_cache: Some(PathBuf::from("/var/folders/xy/C")),
             roaming: Some(PathBuf::from("C:\\Users\\ada\\AppData\\Roaming")),
             local: Some(PathBuf::from("C:\\Users\\ada\\AppData\\Local")),
             uid: 1000,
@@ -455,7 +439,7 @@ mod tests {
         assert_eq!(dirs.config, PathBuf::from("/home/ada/Library/Application Support/molf"));
         assert_eq!(dirs.state, PathBuf::from("/home/ada/Library/Application Support/molf/state"));
         assert_eq!(dirs.runtime, PathBuf::from("/var/folders/xy/T/molf-1000"));
-        assert_eq!(dirs.support, PathBuf::from("/var/folders/xy/C/molf-1000"), "C/ is not emptied by age, T/ is");
+        assert_eq!(dirs.support, PathBuf::from("/home/ada/Library/Application Support/molf"), "not T/: dirhelper");
         assert_eq!(
             daemon_log_with(Platform::MacOs, &env(), &dirs.state),
             PathBuf::from("/home/ada/Library/Logs/molf/daemon.log"),

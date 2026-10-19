@@ -54,7 +54,7 @@ fn stand_in(dir: &Path, name: &str, version_line: &str) {
 
 fn install_and_wait(shims: &Path, runtime: &Path, hook: &Path, real: &Path) -> Vec<Report> {
     let (sender, reports) = std::sync::mpsc::channel();
-    install_with_path(shims, runtime, hook, real.into(), move |reports| sender.send(reports).unwrap()).unwrap();
+    install_with_path(shims, runtime, runtime, hook, real.into(), move |reports| sender.send(reports).unwrap()).unwrap();
     reports.recv().unwrap()
 }
 
@@ -370,6 +370,7 @@ fn a_cli_that_hangs_on_its_version_holds_nothing_up() {
     install_with_path(
         &world.shims,
         &world.runtime,
+        &world.runtime,
         Path::new("/opt/molf/bin/molf-hook"),
         world.real.clone().into(),
         move |reports| sender.send(reports).unwrap(),
@@ -401,6 +402,7 @@ fn a_late_check_of_an_earlier_install_leaves_the_later_ones_shim() {
     let (sender, first) = std::sync::mpsc::channel();
     install_with_path(
         &world.shims,
+        &world.runtime,
         &world.runtime,
         Path::new("/opt/molf/bin/molf-hook"),
         world.real.clone().into(),
@@ -497,8 +499,8 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     assert_eq!(fs::read_link(&link).unwrap(), Path::new("/nix/store/new/bin/molf-hook"));
     assert_eq!(files.iter().map(identity).collect::<Vec<_>>(), before[..3]);
 
-    uninstall(&world.shims, &world.runtime).unwrap();
+    uninstall(&world.shims, &world.runtime, &world.runtime).unwrap();
     assert_eq!(fs::read_dir(&world.shims).unwrap().count(), 0);
     assert_eq!(fs::read_dir(&world.runtime).unwrap().count(), 0);
-    uninstall(&world.shims, &world.runtime).unwrap();
+    uninstall(&world.shims, &world.runtime, &world.runtime).unwrap();
 }

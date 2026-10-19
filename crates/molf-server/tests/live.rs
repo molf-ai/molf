@@ -69,7 +69,7 @@ fn live() -> Live {
     // Waited for: a CLI too old for its adapter loses its shim only once its
     // version is known.
     let (sender, reports) = mpsc::channel();
-    molf_agents::install(&shims, &runtime, Path::new(SERVER), move |reports| sender.send(reports).unwrap()).unwrap();
+    molf_agents::install(&shims, &runtime, &runtime, Path::new(SERVER), move |reports| sender.send(reports).unwrap()).unwrap();
     for report in reports.recv().unwrap() {
         println!("{report}");
     }

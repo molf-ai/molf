@@ -22,7 +22,7 @@
 команды живут в `molf-server` (`status`, `stop`, `pair`, `devices`), а
 `molf` передаёт их ему `exec`-ом с теми же каталогами: на сервере без окна
 телефон спаривается так же. Хуки агентов
-зовут `molf-hook` — ссылку на `molf-server` в каталоге поддержки; сервер узнаёт
+зовут `molf-hook` — ссылку на `molf-server` в runtime-каталоге; сервер узнаёт
 своё имя и работает хуком, ничего больше не делая (`molf-server hook …` —
 то же). Отдельным бинарником хук был ради быстрого старта; статический
 сервер стартует быстрее прежнего хука: 0,64 мс против 0,86 мс (hyperfine,
@@ -239,8 +239,8 @@ jiffy.
 | `settings.json`, `keymap.json`, `daemon.json`, `schemas/` | `$XDG_CONFIG_HOME/molf/` | `~/Library/Application Support/molf/` |
 | `windows.json` — раскладка | `$XDG_STATE_HOME/molf/` | `~/Library/Application Support/molf/state/` |
 | журнал демона | `$XDG_STATE_HOME/molf/daemon.log` | `~/Library/Logs/molf/daemon.log` |
-| сокет и замок демона, сокет хуков — runtime-каталог | `/tmp/molf-<uid>/` | `/var/folders/…/T/molf-<uid>/` (`confstr`) |
-| скрипты интеграции оболочки, шимы, `claude-hooks.json`, ссылка `molf-hook` — каталог поддержки (D292) | `$XDG_DATA_HOME/molf/` (`~/.local/share/molf/`) | `/var/folders/…/C/molf-<uid>/` (`confstr`) |
+| сокет и замок демона, сокет хуков, ссылка `molf-hook` — runtime-каталог | `/tmp/molf-<uid>/` | `/var/folders/…/T/molf-<uid>/` (`confstr`) |
+| скрипты интеграции оболочки, шимы, `claude-hooks.json` — каталог поддержки (D292, D294) | `$XDG_DATA_HOME/molf/` (`~/.local/share/molf/`) | `~/Library/Application Support/molf/`, рядом с настройками |
 
 Сокеты — только в runtime-каталоге: путь unix-сокета ограничен ~108 байтами,
 длиннее 103 — демон отказывается с путём в ошибке. Каталог не зависит от
@@ -253,8 +253,9 @@ jiffy.
 может написать заново. Не во временном каталоге (D292): уборщики временных
 каталогов не трогают сокеты и файлы под flock, но забирают обычные файлы,
 которые давно не писали, — `dirhelper` macOS через три дня, `tmpreaper` на
-Linux. Путь без пробелов: хук Codex — строка для оболочки (S7), поэтому не
-`Application Support`. Скрипты интеграции проверяются перед каждой
+Linux. Ссылка `molf-hook` остаётся в runtime-каталоге: её путь стоит в
+хуке Codex без кавычек (S7), а в `Application Support` пробел; ссылки
+уборщики не трогают, и демон ставит её при каждом старте. Скрипты интеграции проверяются перед каждой
 оболочкой и дописываются, если пропали (T13). Флаг — `--support-dir`;
 `--runtime-dir` без него забирает и этот каталог: тест не трогает файлов
 человека. На Windows оба —

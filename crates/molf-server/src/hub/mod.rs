@@ -141,6 +141,11 @@ pub struct Hub {
     /// daemon starts keeping, and when the file could not be cleared.
     keeper: Mutex<Option<molf_platform::persist::Writer>>,
 
+    // voice
+    /// The local recogniser, loaded between recordings (D385): one for
+    /// every client, which take turns at it.
+    whisper: Arc<molf_voice::whisper::Warm>,
+
     /// The files clients handed to the sessions' programs (D364), each
     /// session's gone with it.
     pub uploads: crate::uploads::Uploads,
@@ -171,6 +176,7 @@ impl Hub {
                 accounts: crate::accounts::Accounts::new(&dirs),
                 keeper: Mutex::new(None),
                 uploads: crate::uploads::Uploads::new(dirs.uploads_dir()),
+                whisper: molf_voice::whisper::Warm::new(),
                 run: new_run_id(),
                 started: Instant::now(),
                 timing,
@@ -198,6 +204,11 @@ impl Hub {
     /// Runs `job` on the clock's thread after `delay`.
     pub fn after(&self, delay: Duration, job: impl FnOnce() + Send + 'static) {
         self.clock.after(delay, job);
+    }
+
+    /// The local recogniser (D385).
+    pub fn whisper(&self) -> &Arc<molf_voice::whisper::Warm> {
+        &self.whisper
     }
 
     pub fn broadcast(&self, update: Update) {

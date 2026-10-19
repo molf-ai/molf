@@ -258,3 +258,61 @@ fn the_reason_dictation_cannot_start_names_the_chosen_host(cx: &mut TestAppConte
     });
     assert_eq!(why(cx), Some(NoHearer::Nowhere));
 }
+
+/// D387: the press that opens the microphone also asks the host that will
+/// hear to get ready, so a model that has to load does so while the person
+/// speaks.
+#[gpui_kit::test]
+fn the_hearer_is_asked_to_get_ready_when_the_recording_starts(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    launch(cx, daemon.clone());
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            // No microphone here: a recording nobody feeds stays open.
+            shell.voice.open_with(|_, ended| Ok(molf_voice::Recorder::fed(molf_voice::SAMPLE_RATE, ended).0));
+            let window = shell.model().windows()[0].id;
+            shell.spawn_at(crate::gui::table::LOCAL, PathBuf::from("/"), Place::Window(window), cx);
+        })
+    });
+    cx.run_until_parked();
+    let asked =
+        |daemon: &Daemon| daemon.0.calls.borrow().iter().filter(|call| matches!(call, Call::PrepareTranscribe)).count();
+    assert_eq!(asked(&daemon), 0);
+    let window = cx.windows()[0];
+    cx.simulate_keystrokes(window, "alt-1");
+    cx.simulate_keystrokes(window, "ctrl-q");
+    cx.run_until_parked();
+    assert_eq!(asked(&daemon), 1, "asked once, at the start");
+    // Ended here, not by the teardown (see above).
+    window
+        .update(cx, |_, window, cx| window.dispatch_action(Box::new(molf_keymap::actions::voice::Cancel), cx))
+        .unwrap();
+    cx.run_until_parked();
+}
+
+/// D385, D387: with whisper as the host's provider the Dictation page has
+/// whisper's own options instead of Google's key — where it computes goes
+/// into that host's daemon.json — and "Load now" says where the model runs.
+#[gpui_kit::test]
+fn whisper_has_its_own_options_and_says_where_it_runs(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let mut json = molf_settings::document::defaults::<molf_settings::DaemonSettings>(molf_platform::Platform::Linux);
+    json["voice"]["enabled"] = serde_json::json!(true);
+    json["voice"]["provider"] = serde_json::json!("whisper");
+    *daemon.0.daemon_json.borrow_mut() = Some(json);
+    launch(cx, daemon.clone());
+    cx.update(|cx| crate::gui::settings::open_on(Some(crate::gui::settings::Section::Dictation), None, cx));
+    cx.run_until_parked();
+    let settings = *cx.windows().last().unwrap();
+    assert!(has(cx, settings, "whisper-device-0"), "where it computes");
+    assert!(!has(cx, settings, "show-key"), "no Google key for a model on the host");
+    assert!(has(cx, settings, "whisper-unchecked"));
+
+    press(cx, settings, "whisper-device-2");
+    let json = daemon.0.daemon_json.borrow().clone().unwrap();
+    assert_eq!(json["voice"]["whisper"]["device"], serde_json::json!("cpu"));
+
+    press(cx, settings, "whisper-check");
+    assert!(has(cx, settings, "whisper-ready"), "the host said where it runs");
+    assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::PrepareTranscribe)));
+}

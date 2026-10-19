@@ -171,6 +171,11 @@ impl InProcess {
         self.hub.agent_event(event);
     }
 
+    /// The local recogniser's process while its model is loaded (D385).
+    pub fn whisper_pid(&self) -> Option<u32> {
+        self.hub.whisper().pid()
+    }
+
     /// Whether the daemon has decided to leave and closed what it owns.
     pub fn has_left(&self) -> bool {
         self.left.load(Ordering::Acquire)

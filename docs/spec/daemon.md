@@ -351,7 +351,8 @@ VNC и mosh). `Ack` подтверждает и все экраны до сво�
 | `Scroll` / `Search` / `SearchClose` / `ReadSelection` | история на стороне демона |
 | `RegisterGui` / `OpenWindow { request_id, cwd? }` / `WindowOpened` | один процесс окна, A4 |
 | `Shutdown` | DM4 |
-| `Transcribe { audio }` | WAV в текст сервисом демона, ответ `Text` — **новый**, [voice.md](voice.md) V6, D101 |
+| `Transcribe { audio }` | запись (WAV окна или другой контейнер) в текст сервисом демона — Gemini или whisper на хосте; ответ `Text` тому, кто спросил, и больше никуда — **новый**, [voice.md](voice.md) V6, V10, D101, D385 |
+| `PrepareTranscribe` | сервис готовится к записи: whisper грузит модель, пока человек говорит; ответ `TranscribeReady { model, device?, compute_type? }` или отказ, который встретил бы `Transcribe` — **новый**, V6, D387; телефону разрешён |
 | `ConnectionStats` | очередь исходящих этого соединения — ради теста медленного клиента; в архиве не было, принят (D125) |
 | `OpenPairing` / `Pair { secret, name }` / `ListDevices` / `RevokeDevice { fingerprint }` | спаривание телефона и список устройств — **новые**, [mobile.md](mobile.md) MB4 |
 | `SubscribeDaemonSettings` / `EditDaemonSettings { edits }` | значения `daemon.json` сейчас и каждое изменение после — окну настроек; правки, которые пишет демон, единственный писатель своего файла (удаление ключа — умолчание) — **новые**, [settings.md](settings.md) C14, D155 |

@@ -74,6 +74,8 @@ ctl-usage =
       kill ID                           end a session
       worktree new --repo DIR --branch NAME [--base REF] [--name NAME] [--command CMD]
                                         add a git worktree beside the repository, start a session in it
+      transcribe FILE [--prepare]       a recording into text by the daemon's dictation ("-" reads standard input);
+                                        --prepare loads the model first and says where it runs
 
     ID is a session's id as "sessions" lists it, or a beginning of it no other id shares.
     With --json every command prints one JSON object, failures included.
@@ -99,3 +101,13 @@ ctl-worktree-exists = { $path } already exists.
 ctl-git-failed = git failed: { $error }
 ctl-not-a-repository = { $path } is not in a git repository.
 ctl-bad-branch = “{ $branch }” is not a name git takes for a branch.
+ctl-file-unreadable = { $path } could not be read: { $error }
+ctl-voice-disabled = Dictation is off on this host: set “voice.enabled” to true in daemon.json.
+ctl-voice-no-api-key = Dictation needs a Gemini API key: set “voice.gemini.api_key” in daemon.json, or GEMINI_API_KEY in the daemon’s environment.
+ctl-voice-too-long = The recording is too long to send. Seven minutes is the most.
+ctl-voice-unreachable = The speech service could not be reached: { $error }
+ctl-voice-refused = The speech service refused ({ $status }): { $error }
+ctl-voice-no-python = Python could not be started for the local recogniser ({ $command }): { $error }. Install Python 3, or name one in “voice.whisper.command” in daemon.json.
+ctl-voice-no-whisper = { $command } has no faster-whisper ({ $error }). Install it with “{ $command } -m pip install faster-whisper”, or name another Python in “voice.whisper.command”.
+ctl-voice-no-model = The whisper model { $model } could not be loaded: { $error }
+ctl-voice-recogniser = The local recogniser failed: { $error }

@@ -409,7 +409,9 @@ TLS; это «Not connected» с попытками. Pair again — новое �
 s16le, моно, 16 кГц, чанками по 100 мс в ядро (`dictation_feed`);
 отладочная сборка берёт запись из `files/dictation.raw` приложения, если
 он есть. WAV собирает ядро; потолок 14 МиБ — лишнее отбрасывается на
-входе. Адрес берётся при старте (V2); `Transcribe { audio }` на хосте
+входе. Адрес берётся при старте (V2), и тому хосту, что будет слушать,
+сразу уходит `PrepareTranscribe` (D387) — whisper грузит модель, пока
+человек говорит; `Transcribe { audio }` на хосте
 сессии, текст — одним `Paste` в сессию начала записи (V4; вопрос про
 несколько строк — дело демона и окна, на телефоне его нет). Сессия
 исчезла — текст в буфер обмена телефона и сообщение; пустой результат —
@@ -440,7 +442,7 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 **Что можно удалённому клиенту** — белый список: `ListSessions`,
 `Subscribe`, `Spawn`, `Attach`/`Detach`/`Resize`,
 `Input`, `Scroll`, `ReadSelection`, `Kill`, `Rename`, `SetPinned`,
-`MarkSeen`, `Submit` (D291), `Upload` (D364), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `SetAccount`/`RefreshUsage` (D340), `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
+`MarkSeen`, `Submit` (D291), `Upload` (D364), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `PrepareTranscribe` (D387), `SetAccount`/`RefreshUsage` (D340), `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
 `Pair` от окна — `refused` `pairing_closed`. `Pair` от спаренного телефона
 при открытом окне — обычное спаривание (D130): телефон забыл хост, а
 хост его помнит, и код — достаточное доказательство; секрет тратится,

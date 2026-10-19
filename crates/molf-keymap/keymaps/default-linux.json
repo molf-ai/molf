@@ -27,6 +27,10 @@
         "ctrl-pagedown": "workspace::NextTab",
         "ctrl-shift-pageup": "workspace::MoveTabLeft",
         "ctrl-shift-pagedown": "workspace::MoveTabRight",
+        // The project before and after (W13): ctrl-alt-up/down are GNOME's
+        // workspaces, ctrl-shift-arrows the panes.
+        "ctrl-alt-pageup": "workspace::PreviousProject",
+        "ctrl-alt-pagedown": "workspace::NextProject",
         "alt-1": ["workspace::ActivateTab", 1],
         "alt-2": ["workspace::ActivateTab", 2],
         "alt-3": ["workspace::ActivateTab", 3],

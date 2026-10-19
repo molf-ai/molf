@@ -2,11 +2,18 @@
 //!
 //! ```text
 //! Workspace
-//! └─ Window { id, number, bounds, list_share, root, active_group }
+//! └─ Window { id, number, bounds, list_share, root, active_group,
+//!    │        space, parked: [Parked { space, root, active_group }] }
 //!    └─ Node = Split { axis, children: [(Node, ratio)] }   // N-ary, ≥ 2 children
 //!            | Group { tabs: [Tab], selected }
 //!                      Tab { id, content: Session(id) | SessionList }
 //! ```
+//!
+//! A window draws one tree, that of its space on view; the trees of its
+//! other spaces are parked beside it (W13). Readers say which they mean:
+//! what is drawn — the groups, the active tab, the places a tab can be put —
+//! is the tree on view; what is owned — which sessions have a tab, whether a
+//! window has any, the ids — is every tree.
 //!
 //! Every change is a method of [`Workspace`] that leaves the invariants of W2
 //! intact — [`Workspace::check`] states them, and the tests run random
@@ -138,6 +145,11 @@ pub enum Invalid {
         window: WindowId,
         bounds: Bounds,
     },
+    /// A space on view in the window is parked in it too, or two parked
+    /// trees have one space.
+    SpaceTwice(WindowId),
+    /// A parked tree with no terminal, or with the session list in it.
+    Parked(WindowId),
 }
 
 impl std::fmt::Display for Invalid {
@@ -169,6 +181,10 @@ impl std::fmt::Display for Invalid {
             Invalid::Bounds { window, bounds } => {
                 write!(f, "{window:?} has bounds {bounds:?}: not finite, or of no size")
             }
+            Invalid::SpaceTwice(window) => write!(f, "{window:?} keeps one space in two trees"),
+            Invalid::Parked(window) => {
+                write!(f, "{window:?} parks a tree with no terminal, or with the session list")
+            }
         }
     }
 }
@@ -197,6 +213,39 @@ fn list_share() -> f32 {
     LIST_SHARE
 }
 
+/// A set of tabs a window shows one at a time (W13): a folder of the
+/// session list on a host — a project or a repository by its root, or the
+/// host's "Other" (`root: None`). The model knows nothing of projects:
+/// which session belongs where is the window's to say, and a tab stays in
+/// the space it was filed in whatever its session does since.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+pub struct Space {
+    pub host: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+}
+
+/// A space of a window that is not on view, as it was left: its tree, its
+/// active group, every selection in it. `space: None` holds the tabs not
+/// sorted into a space yet (W13).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Parked {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<Space>,
+    root: Node,
+    active_group: GroupId,
+}
+
+impl Parked {
+    pub fn root(&self) -> &Node {
+        &self.root
+    }
+
+    fn tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.root.groups().flat_map(|g| g.tabs().iter())
+    }
+}
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Window {
     pub id: WindowId,
@@ -213,11 +262,75 @@ pub struct Window {
     pub list_share: f32,
     root: Node,
     active_group: GroupId,
+    /// The space on view (W13); `None` — not sorted into one: a layout
+    /// written before spaces, a window before its first terminal's folder
+    /// is known, every window with `sidebar.workspaces` off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    space: Option<Space>,
+    /// The window's other spaces that have tabs, each as it was left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parked: Vec<Parked>,
 }
 
 impl Window {
+    fn new(id: WindowId, number: u32, bounds: Option<Bounds>, group: Group) -> Self {
+        Window {
+            id,
+            number,
+            bounds,
+            list_share: LIST_SHARE,
+            active_group: group.id,
+            root: Node::Group(group),
+            space: None,
+            parked: Vec::new(),
+        }
+    }
+
     pub fn root(&self) -> &Node {
         &self.root
+    }
+
+    /// The space on view (W13); `None` when the window is not sorted.
+    pub fn space(&self) -> Option<&Space> {
+        self.space.as_ref()
+    }
+
+    /// The window's spaces not on view, as they were left.
+    pub fn parked(&self) -> &[Parked] {
+        &self.parked
+    }
+
+    /// The tree on view, then the parked ones.
+    fn trees(&self) -> impl Iterator<Item = &Node> {
+        std::iter::once(&self.root).chain(self.parked.iter().map(|p| &p.root))
+    }
+
+    /// Every tab the window owns, in the tree on view or a parked one.
+    pub fn all_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.trees().flat_map(|tree| tree.groups().flat_map(|g| g.tabs().iter()))
+    }
+
+    /// The space of the tree that holds `tab`: `None` when the window has
+    /// no such tab, `Some(None)` for an unsorted tree.
+    pub fn space_of_tab(&self, tab: TabId) -> Option<Option<&Space>> {
+        if self.root.group_of_tab(tab).is_some() {
+            return Some(self.space.as_ref());
+        }
+        self.parked.iter().find(|p| p.root.group_of_tab(tab).is_some()).map(|p| p.space.as_ref())
+    }
+
+    /// A group of any of the window's trees.
+    fn group_anywhere(&self, id: GroupId) -> Option<&Group> {
+        self.trees().find_map(|tree| tree.group(id))
+    }
+
+    /// The terminal the window is about: the selected tab of the active
+    /// group, or of the first group of terminals when the list is active.
+    fn front_terminal(&self) -> Option<SessionId> {
+        self.active()
+            .selected()
+            .and_then(Tab::session)
+            .or_else(|| self.groups().filter(|g| !g.only_list()).find_map(|g| g.selected()?.session()))
     }
 
     pub fn active_group(&self) -> GroupId {
@@ -238,12 +351,15 @@ impl Window {
         self.root.groups()
     }
 
+    /// The tabs on view.
     pub fn tabs(&self) -> impl Iterator<Item = &Tab> {
         self.groups().flat_map(|g| g.tabs().iter())
     }
 
+    /// No tab in any of its trees: a window with a project on view that has
+    /// none, and tabs in another, is not empty (W13).
     pub fn is_empty(&self) -> bool {
-        self.tabs().next().is_none()
+        self.all_tabs().next().is_none()
     }
 
     /// The tab of this window's session list, if it is shown.
@@ -251,9 +367,10 @@ impl Window {
         self.tabs().find(|t| t.is_list()).map(|t| t.id)
     }
 
-    /// How many terminals the window shows; the list is not one.
+    /// How many terminals the window has, on view or parked; the list is not
+    /// one.
     pub fn terminals(&self) -> usize {
-        self.tabs().filter(|t| t.session().is_some()).count()
+        self.all_tabs().filter(|t| t.session().is_some()).count()
     }
 
     /// Every group's place in the unit square. Neighbours for keyboard focus
@@ -273,6 +390,8 @@ impl Window {
             && self.list_share.to_bits() == other.list_share.to_bits()
             && self.root == other.root
             && self.active_group == other.active_group
+            && self.space == other.space
+            && self.parked == other.parked
     }
 
     /// The group next to `from` on `side`, by geometry rather than tree order
@@ -289,6 +408,9 @@ impl Window {
 struct Taken {
     tab: Tab,
     orphaned: Option<WindowId>,
+    /// The space of the tree it was in: a tab carried into a window of its
+    /// own brings it (W13).
+    space: Option<Space>,
 }
 
 /// Where a tab came from when it was carried into a window of its own, so that
@@ -356,14 +478,7 @@ impl Workspace {
         let mut ws = Self { windows: Vec::new(), active_window: WindowId(0), next_id: 1, revision: 0 };
         let group = Group::new(GroupId(ws.alloc()));
         let id = WindowId(ws.alloc());
-        ws.windows.push(Window {
-            id,
-            number: 1,
-            bounds: None,
-            list_share: LIST_SHARE,
-            active_group: group.id,
-            root: Node::Group(group),
-        });
+        ws.windows.push(Window::new(id, 1, None, group));
         ws.active_window = id;
         ws
     }
@@ -428,19 +543,24 @@ impl Workspace {
         Ok(())
     }
 
-    /// The window and group that show `tab`.
+    /// The window and group that hold `tab`, in the tree on view or a
+    /// parked one.
     pub fn find_tab(&self, tab: TabId) -> Option<(WindowId, GroupId)> {
-        self.windows.iter().find_map(|w| w.root.group_of_tab(tab).map(|g| (w.id, g)))
+        self.windows.iter().find_map(|w| w.trees().find_map(|tree| tree.group_of_tab(tab)).map(|g| (w.id, g)))
+    }
+
+    /// The window that holds `tab`, on view or parked.
+    fn window_of_tab(&self, tab: TabId) -> Option<WindowId> {
+        self.windows.iter().find(|w| w.all_tabs().any(|t| t.id == tab)).map(|w| w.id)
     }
 
     pub fn tab(&self, tab: TabId) -> Option<&Tab> {
-        let (window, group) = self.find_tab(tab)?;
-        self.window(window)?.group(group)?.tabs().iter().find(|t| t.id == tab)
+        self.windows.iter().flat_map(|w| w.all_tabs()).find(|t| t.id == tab)
     }
 
-    /// The tab that shows `session`, if one does.
+    /// The tab that shows `session`, if one does, on view or parked.
     pub fn tab_of(&self, session: SessionId) -> Option<TabId> {
-        self.windows.iter().flat_map(|w| w.tabs()).find(|t| t.session() == Some(session)).map(|t| t.id)
+        self.windows.iter().flat_map(|w| w.all_tabs()).find(|t| t.session() == Some(session)).map(|t| t.id)
     }
 
     /// The window a tab of `session` is in, or `None` when it is hidden.
@@ -449,10 +569,11 @@ impl Workspace {
     }
 
     fn window_showing(&self, session: SessionId) -> Option<&Window> {
-        self.windows.iter().find(|w| w.tabs().any(|t| t.session() == Some(session)))
+        self.windows.iter().find(|w| w.all_tabs().any(|t| t.session() == Some(session)))
     }
 
-    /// Where `session` is shown, as the window `here` sees it.
+    /// Where `session` is shown, as the window `here` sees it; a tab in a
+    /// space not on view is here, and not selected.
     pub fn whereabouts(&self, session: SessionId, here: WindowId) -> Whereabouts {
         match self.window_showing(session) {
             None => Whereabouts::Hidden,
@@ -466,8 +587,8 @@ impl Workspace {
         self.windows.iter().find(|w| w.number == number)
     }
 
-    /// The first of `sessions` that has a tab in `window`: with the sessions
-    /// newest first, the tab last looked at there.
+    /// The first of `sessions` that has a tab on view in `window`: with the
+    /// sessions newest first, the tab last looked at there.
     pub fn first_shown_in(&self, window: WindowId, sessions: impl IntoIterator<Item = SessionId>) -> Option<TabId> {
         let w = self.window(window)?;
         sessions.into_iter().find_map(|s| w.tabs().find(|t| t.session() == Some(s)).map(|t| t.id))
@@ -494,9 +615,18 @@ impl Workspace {
         self.selected_session(self.active_window)
     }
 
-    /// Every session that has a tab, in window and tree order.
+    /// Every session that has a tab, on view or parked, in window and tree
+    /// order.
     pub fn sessions(&self) -> Vec<SessionId> {
-        self.windows.iter().flat_map(|w| w.tabs()).filter_map(Tab::session).collect()
+        self.windows.iter().flat_map(|w| w.all_tabs()).filter_map(Tab::session).collect()
+    }
+
+    /// Whether a window holds terminals not sorted into a space (W13): its
+    /// tree on view while it has none, or the parked tree of those.
+    pub fn has_unsorted(&self) -> bool {
+        self.windows.iter().any(|w| {
+            (w.space.is_none() && w.tabs().any(|t| t.session().is_some())) || w.parked.iter().any(|p| p.space.is_none())
+        })
     }
 
     // ── Tabs ────────────────────────────────────────────────────────────
@@ -534,7 +664,8 @@ impl Workspace {
             {
                 return Err(Error::AlreadyShown(existing));
             }
-            let lone = ws.window(from_window).and_then(|w| w.group(from_group)).is_some_and(|g| g.tabs().len() == 1);
+            let lone =
+                ws.window(from_window).and_then(|w| w.group_anywhere(from_group)).is_some_and(|g| g.tabs().len() == 1);
             match place {
                 Place::Group { group, index } if group == from_group => {
                     let window = ws.window_mut(from_window)?;
@@ -575,9 +706,15 @@ impl Workspace {
                 }
                 _ => None,
             };
-            let Taken { tab: mut moving, orphaned } = ws.take(tab).expect("found above");
+            let Taken { tab: mut moving, orphaned, space } = ws.take(tab).expect("found above");
             moving.origin = origin;
             ws.put(moving, place);
+            // Carried into a window of its own, a tab brings its space (W13):
+            // a project's terminal torn off is that project's window.
+            if let Place::NewWindow { .. } = place {
+                let to = ws.active_window;
+                ws.window_mut(to).expect("just made").space = space;
+            }
             if let Some((list, edge, share)) = carried_list {
                 let to = ws.active_window;
                 let list = ws.take(list).expect("the list is in its window").tab;
@@ -600,7 +737,7 @@ impl Workspace {
                 ws.hide_list(window)?;
                 return Ok(Content::SessionList);
             }
-            let Taken { tab: taken, orphaned } = ws.take(tab).ok_or(Error::NoSuchTab(tab))?;
+            let Taken { tab: taken, orphaned, .. } = ws.take(tab).ok_or(Error::NoSuchTab(tab))?;
             ws.tidy(orphaned);
             Ok(taken.content)
         })
@@ -724,6 +861,9 @@ impl Workspace {
         self.change(|ws| {
             for window in &mut ws.windows {
                 window.root.visit_groups_mut(&mut |group| group.sort_by_rank(&rank));
+                for parked in &mut window.parked {
+                    parked.root.visit_groups_mut(&mut |group| group.sort_by_rank(&rank));
+                }
             }
         })
     }
@@ -739,9 +879,16 @@ impl Workspace {
     }
 
     /// Select `tab` in its group, make the group active and its window the
-    /// active one.
+    /// active one. A tab in a space not on view brings its space (W13).
     pub fn select(&mut self, tab: TabId) -> Result<(), Error> {
         self.change(|ws| {
+            let window = ws.window_of_tab(tab).ok_or(Error::NoSuchTab(tab))?;
+            let space = ws.window(window).and_then(|w| w.space_of_tab(tab)).map(|space| space.cloned());
+            if let Some(space) = space
+                && ws.window(window).is_some_and(|w| w.space != space)
+            {
+                ws.switch_space(window, space)?;
+            }
             let (window, group) = ws.find_tab(tab).ok_or(Error::NoSuchTab(tab))?;
             let w = ws.window_mut(window)?;
             w.root.group_mut(group).expect("found above").select(tab);
@@ -830,8 +977,9 @@ impl Workspace {
             if terminal && ws.reattach_target(window).is_some() {
                 return ws.reattach(window);
             }
-            // A terminal stays behind, or the window would only move.
-            let stays = w.tabs().any(|t| t.id != tab && t.session().is_some());
+            // A terminal stays behind, or the window would only move — one
+            // parked in another space too (W13).
+            let stays = w.all_tabs().any(|t| t.id != tab && t.session().is_some());
             if stays {
                 return ws.move_tab(tab, Place::NewWindow { bounds });
             }
@@ -848,7 +996,7 @@ impl Workspace {
         self.change(|ws| {
             let Some(target) = ws.reattach_target(window) else { return Ok(()) };
             let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
-            let Some(tab) = w.tabs().find(|t| t.session().is_some()).map(|t| t.id) else { return Ok(()) };
+            let Some(tab) = w.all_tabs().find(|t| t.session().is_some()).map(|t| t.id) else { return Ok(()) };
             ws.move_tab(tab, target)
         })
     }
@@ -863,7 +1011,7 @@ impl Workspace {
         if w.terminals() != 1 {
             return None;
         }
-        let tab = w.tabs().find(|t| t.session().is_some())?;
+        let tab = w.all_tabs().find(|t| t.session().is_some())?;
         match tab.origin {
             Some(origin)
                 if origin.window != window
@@ -872,6 +1020,205 @@ impl Workspace {
                 Some(Place::Group { group: origin.group, index: None })
             }
             _ => self.windows.iter().filter(|w| w.id != window).min_by_key(|w| w.id).map(|w| Place::Window(w.id)),
+        }
+    }
+
+    // ── Spaces (W13) ────────────────────────────────────────────────────
+
+    /// `window` shows the tree of `to`, as it was left, or an empty island
+    /// when it has none; the tree on view is parked as it is, unless it is
+    /// left with no tab. The session list belongs to the window, not to a
+    /// space: it comes back at the edge it stood at, as wide as it was —
+    /// one that stood in a group of terminals comes back at its edge.
+    /// Already on `to`, the window only becomes the active one.
+    pub fn switch_space(&mut self, window: WindowId, to: Option<Space>) -> Result<(), Error> {
+        self.change(|ws| {
+            let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
+            if w.space == to {
+                ws.active_window = window;
+                return Ok(());
+            }
+            // Out as `hide_list` takes it, its width kept when it stood the
+            // full height of the window at an edge.
+            let list = match w.list_tab() {
+                Some(tab) => {
+                    let edge = ws.list_edge(window);
+                    let group = w.root.group_of_tab(tab).expect("the tab is in this window");
+                    let rect = w.rects().into_iter().find(|(g, _)| *g == group).map(|(_, r)| r);
+                    if let Some(rect) = rect.filter(|r| r.h > 0.999 && r.w < 0.999) {
+                        ws.window_mut(window)?.list_share = rect.w;
+                    }
+                    Some((ws.take(tab).expect("the list is in this window").tab, edge))
+                }
+                None => None,
+            };
+            let fresh = GroupId(ws.alloc());
+            let w = ws.window_mut(window)?;
+            let (root, active) = match w.parked.iter().position(|p| p.space == to) {
+                Some(i) => {
+                    let parked = w.parked.remove(i);
+                    (parked.root, parked.active_group)
+                }
+                None => (Node::Group(Group::new(fresh)), fresh),
+            };
+            let old_root = std::mem::replace(&mut w.root, root);
+            let old_active = std::mem::replace(&mut w.active_group, active);
+            let old_space = std::mem::replace(&mut w.space, to);
+            if old_root.groups().any(|g| !g.tabs().is_empty()) {
+                w.parked.push(Parked { space: old_space, root: old_root, active_group: old_active });
+            }
+            if let Some((list, edge)) = list {
+                ws.place_list(window, list, edge);
+            }
+            ws.active_window = window;
+            Ok(())
+        })
+    }
+
+    /// Show `session` in `window`'s tree of `space`: on view, as `open` at
+    /// the window does; parked, in the active group of that tree — made
+    /// when there is none — and selected there, quietly: neither the space
+    /// on view nor the active window changes. A terminal asked for in a
+    /// project arrives in it after the person went to another (W13).
+    pub fn open_in(&mut self, session: SessionId, window: WindowId, space: Option<Space>) -> Result<TabId, Error> {
+        self.change(|ws| {
+            if let Some(existing) = ws.tab_of(session) {
+                return Err(Error::AlreadyShown(existing));
+            }
+            let w = ws.window(window).ok_or(Error::NoSuchWindow(window))?;
+            if w.space == space {
+                return ws.open(session, Place::Window(window));
+            }
+            let tab = Tab { id: TabId(ws.alloc()), content: Content::Session(session), origin: None };
+            let id = tab.id;
+            ws.park(window, space, tab, true);
+            Ok(id)
+        })
+    }
+
+    /// Every window's terminals that are not sorted into a space yet, into
+    /// the space `space_of` says each session's folder is (W13). A window
+    /// with none on view takes the space of its terminal in front, else of
+    /// the first it knows: that tree keeps its splits, the others' tabs go
+    /// to their spaces, one group each in the order they stood, and those
+    /// `space_of` does not know yet wait apart until it does. A tab once
+    /// sorted is never sorted again: membership stays where it was put.
+    pub fn sort_spaces(&mut self, space_of: impl Fn(SessionId) -> Option<Space>) {
+        self.change(|ws| {
+            let active = ws.active_window;
+            let ids: Vec<WindowId> = ws.windows.iter().map(|w| w.id).collect();
+            for window in ids {
+                ws.sort_window(window, &space_of);
+            }
+            ws.active_window = active;
+        })
+    }
+
+    fn sort_window(&mut self, window: WindowId, space_of: &impl Fn(SessionId) -> Option<Space>) {
+        let w = self.window(window).expect("listed");
+        if w.space.is_none() {
+            let terminals: Vec<SessionId> = w.tabs().filter_map(Tab::session).collect();
+            let own = w.front_terminal().and_then(space_of).or_else(|| terminals.iter().copied().find_map(space_of));
+            if let Some(own) = own {
+                let leaving: Vec<(TabId, Option<Space>)> = w
+                    .tabs()
+                    .filter_map(|t| Some((t.id, space_of(t.session()?))))
+                    .filter(|(_, space)| space.as_ref() != Some(&own))
+                    .collect();
+                let w = self.window_mut(window).expect("listed");
+                w.space = Some(own.clone());
+                // A tree of its own space parked meanwhile joins it.
+                if let Some(i) = w.parked.iter().position(|p| p.space.as_ref() == Some(&own)) {
+                    let parked = w.parked.remove(i);
+                    for tab in parked.root.into_tabs() {
+                        self.append_live(window, tab);
+                    }
+                }
+                for (tab, space) in leaving {
+                    let taken = self.take(tab).expect("on view here").tab;
+                    self.file(window, space, taken);
+                }
+            }
+        }
+        let w = self.window(window).expect("listed");
+        let known: Vec<(TabId, Space)> = w
+            .parked
+            .iter()
+            .filter(|p| p.space.is_none())
+            .flat_map(|p| p.tabs())
+            .filter_map(|t| Some((t.id, space_of(t.session()?)?)))
+            .collect();
+        for (tab, space) in known {
+            let taken = self.take(tab).expect("parked here").tab;
+            self.file(window, Some(space), taken);
+        }
+    }
+
+    /// `sidebar.workspaces` off: every window's tabs on view in one tree,
+    /// the parked ones at the end of a group of terminals there.
+    pub fn merge_spaces(&mut self) {
+        self.change(|ws| {
+            let active = ws.active_window;
+            let ids: Vec<WindowId> = ws.windows.iter().map(|w| w.id).collect();
+            for window in ids {
+                let w = ws.window_mut(window).expect("listed");
+                w.space = None;
+                for parked in std::mem::take(&mut w.parked) {
+                    for tab in parked.root.into_tabs() {
+                        ws.append_live(window, tab);
+                    }
+                }
+            }
+            ws.active_window = active;
+        })
+    }
+
+    /// `tab`, in no tree, into `window`'s tree of `space`: on view or
+    /// parked, at the end of its active group, not selected.
+    fn file(&mut self, window: WindowId, space: Option<Space>, tab: Tab) {
+        if self.window(window).is_some_and(|w| w.space == space) {
+            self.append_live(window, tab);
+        } else {
+            self.park(window, space, tab, false);
+        }
+    }
+
+    /// `tab` at the end of a group of terminals on view in `window`: the
+    /// active group unless it is the list's alone, else the first group of
+    /// terminals; with none, beside the list, as a new terminal goes.
+    fn append_live(&mut self, window: WindowId, tab: Tab) {
+        let w = self.window_mut(window).expect("validated");
+        let group = match w.active().only_list() {
+            false => Some(w.active_group),
+            true => w.groups().find(|g| !g.only_list()).map(|g| g.id),
+        };
+        match group {
+            Some(group) => w.root.group_mut(group).expect("found").append(tab),
+            None => {
+                let active = self.active_window;
+                self.put(tab, Place::Window(window));
+                self.active_window = active;
+            }
+        }
+    }
+
+    /// `tab` into the parked tree of `space` in `window`, made of one group
+    /// when there is none; selected there with `select`.
+    fn park(&mut self, window: WindowId, space: Option<Space>, tab: Tab, select: bool) {
+        let fresh = GroupId(self.alloc());
+        let w = self.window_mut(window).expect("validated");
+        let i = match w.parked.iter().position(|p| p.space == space) {
+            Some(i) => i,
+            None => {
+                w.parked.push(Parked { space, root: Node::Group(Group::new(fresh)), active_group: fresh });
+                w.parked.len() - 1
+            }
+        };
+        let parked = &mut w.parked[i];
+        let group = parked.root.group_mut(parked.active_group).expect("the active group is in its tree");
+        match select {
+            true => group.insert(tab, None),
+            false => group.append(tab),
         }
     }
 
@@ -889,7 +1236,8 @@ impl Workspace {
             if ws.active_window == window {
                 ws.active_window = ws.windows.last().expect("another window").id;
             }
-            Ok(closed.tabs().filter_map(Tab::session).collect())
+            // Every space's tabs are hidden with it (W9, W13).
+            Ok(closed.all_tabs().filter_map(Tab::session).collect())
         })
     }
 
@@ -960,6 +1308,36 @@ impl Workspace {
         self.change(|ws| {
             for window in &mut ws.windows {
                 window.root.visit_groups_mut(&mut |group| group.rename_sessions(&rename));
+                for parked in &mut window.parked {
+                    parked.root.visit_groups_mut(&mut |group| group.rename_sessions(&rename));
+                }
+            }
+        })
+    }
+
+    /// The spaces under their hosts' new names, as the sessions are
+    /// (`renumber_sessions`, W12, W13): a space of a host `rename` has no
+    /// name for is no space any more — its tabs, those of other hosts put
+    /// there by hand, become unsorted.
+    pub fn renumber_spaces(&mut self, rename: impl Fn(u16) -> Option<u16>) {
+        let rekey = |space: Option<Space>| space.and_then(|s| Some(Space { host: rename(s.host)?, root: s.root }));
+        self.change(|ws| {
+            let ids: Vec<WindowId> = ws.windows.iter().map(|w| w.id).collect();
+            for window in ids {
+                let w = ws.window_mut(window).expect("listed");
+                w.space = rekey(w.space.take());
+                for parked in std::mem::take(&mut w.parked) {
+                    let space = rekey(parked.space.clone());
+                    let w = ws.window_mut(window).expect("listed");
+                    if w.space != space && w.parked.iter().all(|p| p.space != space) {
+                        w.parked.push(Parked { space, ..parked });
+                        continue;
+                    }
+                    // Two trees under one space now: the second joins the first.
+                    for tab in parked.root.into_tabs() {
+                        ws.file(window, space.clone(), tab);
+                    }
+                }
             }
         })
     }
@@ -969,6 +1347,10 @@ impl Workspace {
         for w in &self.windows {
             max = max.max(w.id.0).max(w.active_group.0);
             w.root.visit_ids(&mut |id| max = max.max(id));
+            for parked in &w.parked {
+                max = max.max(parked.active_group.0);
+                parked.root.visit_ids(&mut |id| max = max.max(id));
+            }
         }
         max
     }
@@ -1013,7 +1395,24 @@ impl Workspace {
             if w.tabs().filter(|t| t.is_list()).count() > 1 {
                 return Err(Invalid::TwoLists(w.id));
             }
-            for session in w.tabs().filter_map(Tab::session) {
+            // Every space once in a window: the one on view, then each
+            // parked; a parked tree has a terminal and never the list,
+            // which stays with the tree on view (W13).
+            let mut spaces = vec![w.space.as_ref()];
+            for parked in &w.parked {
+                if spaces.contains(&parked.space.as_ref()) {
+                    return Err(Invalid::SpaceTwice(w.id));
+                }
+                spaces.push(parked.space.as_ref());
+                parked.root.check(None, true, &mut ids)?;
+                if parked.root.group(parked.active_group).is_none() {
+                    return Err(Invalid::NoActiveGroup { window: w.id, group: parked.active_group });
+                }
+                if parked.tabs().next().is_none() || parked.tabs().any(Tab::is_list) {
+                    return Err(Invalid::Parked(w.id));
+                }
+            }
+            for session in w.all_tabs().filter_map(Tab::session) {
                 if !sessions.insert(session) {
                     return Err(Invalid::ShownTwice(session));
                 }
@@ -1108,14 +1507,7 @@ impl Workspace {
                 let number = (1..).find(|n| !taken(*n)).expect("a free number");
                 // The new window starts without its session list (W8).
                 let bounds = bounds.filter(Bounds::is_usable);
-                self.windows.push(Window {
-                    id: wid,
-                    number,
-                    bounds,
-                    list_share: LIST_SHARE,
-                    root: Node::Group(group),
-                    active_group: gid,
-                });
+                self.windows.push(Window::new(wid, number, bounds, group));
                 self.active_window = wid;
             }
         }
@@ -1146,38 +1538,27 @@ impl Workspace {
         }
     }
 
-    /// Take a tab out of the layout. A group left empty leaves the tree.
+    /// Take a tab out of the layout. A group left empty leaves the tree; a
+    /// parked tree left with nothing leaves the window (W13). The window's
+    /// tree on view keeps its only group, empty: whether the window goes is
+    /// decided by `tidy` once the tab has arrived where it is going.
     fn take(&mut self, tab: TabId) -> Option<Taken> {
-        let (window, group) = self.find_tab(tab)?;
+        let window = self.window_of_tab(tab)?;
         let w = self.window_mut(window).ok()?;
-        let g = w.root.group_mut(group)?;
-        let taken = g.remove(tab)?;
-        let emptied = g.tabs().is_empty();
+        let (taken, space) = if w.root.group_of_tab(tab).is_some() {
+            let (taken, _) = w.root.take_tab(&mut w.active_group, tab)?;
+            (taken, w.space.clone())
+        } else {
+            let i = w.parked.iter().position(|p| p.root.group_of_tab(tab).is_some())?;
+            let parked = &mut w.parked[i];
+            let (taken, emptied) = parked.root.take_tab(&mut parked.active_group, tab)?;
+            let space = parked.space.clone();
+            if emptied {
+                w.parked.remove(i);
+            }
+            (taken, space)
+        };
         let orphaned = (taken.session().is_some() && w.terminals() == 0).then_some(window);
-        let taken = Taken { tab: taken, orphaned };
-        if !emptied {
-            return Some(taken);
-        }
-        if matches!(w.root, Node::Group(_)) {
-            // The window's only group is empty; whether the window goes is
-            // decided by `tidy` once the tab has arrived where it is going.
-            return Some(taken);
-        }
-        // Where the groups stood before the tree changed: the focus goes by that.
-        let rects = (w.active_group == group).then(|| w.rects());
-        w.root.remove_group(group);
-        w.root.normalize();
-        if let Some(rects) = rects {
-            // The group nearest to the one that went takes the focus: that is
-            // the one that grew into its place.
-            let gone = rects.iter().find(|(g, _)| *g == group).map(|(_, r)| r.center()).expect("it was there");
-            w.active_group = rects
-                .iter()
-                .filter(|(g, _)| w.root.group(*g).is_some())
-                .min_by(|(_, a), (_, b)| a.center().distance(gone).total_cmp(&b.center().distance(gone)))
-                .map(|(g, _)| *g)
-                .expect("a split has another group");
-        }
-        Some(taken)
+        Some(Taken { tab: taken, orphaned, space })
     }
 }

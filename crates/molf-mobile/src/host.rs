@@ -303,6 +303,44 @@ impl HostLink {
             let id = model.chats.get_mut(&session)?.store.send(shown);
             (id, model.serving())
         };
+        self.submit_chat(client, session, incarnation, id, text, attachments);
+        Some(id)
+    }
+
+    /// Send again (D448): a message the agent did not take has Enter
+    /// pressed on what its input holds — a `Submit` with no text, answered
+    /// as the message's own — before it is typed anew; a refused one, or
+    /// one that Enter did not take, goes as a new message. The id it goes
+    /// by now.
+    pub fn chat_retry(&self, session: SessionId, incarnation: Option<u32>, id: u64) -> Option<u64> {
+        let (again, client) = {
+            let mut model = self.model.lock();
+            let again = model.chats.get_mut(&session)?.store.again(id)?;
+            (again, model.serving())
+        };
+        match again {
+            molf_core::chat::Again::Enter => {
+                self.submit_chat(client, session, incarnation, id, String::new(), Vec::new());
+                Some(id)
+            }
+            molf_core::chat::Again::Anew(text) => {
+                self.chat_forget(session, id);
+                self.chat_send(session, incarnation, text.clone(), text, Vec::new())
+            }
+        }
+    }
+
+    /// The chat's message `id` to the daemon; its answer, or "not
+    /// connected", to the host's thread.
+    fn submit_chat(
+        &self,
+        client: Option<Arc<Client>>,
+        session: SessionId,
+        incarnation: Option<u32>,
+        id: u64,
+        text: String,
+        attachments: Vec<molf_proto::Attachment>,
+    ) {
         let to_worker = self.to_worker.clone();
         match (client, incarnation) {
             (Some(client), Some(incarnation)) => {
@@ -315,7 +353,6 @@ impl HostLink {
                 let _ = to_worker.send(Msg::ChatSent(session, id, refused));
             }
         }
-        Some(id)
     }
 
     pub fn chat_forget(&self, session: SessionId, id: u64) {
@@ -524,6 +561,39 @@ enum Due {
     Chat,
 }
 
+/// One look at the chats against their agents at `now` (D448): each told
+/// what its session's agent does — nothing while the link does not serve
+/// or the chat is let go for the background, as the conversation could not
+/// show a message meanwhile — and its messages whose time at an idle prompt
+/// ran out said not taken. The chats that changed, and the next deadline.
+fn follow(
+    chats: &mut HashMap<SessionId, Chat>,
+    states: &[(SessionId, Option<molf_proto::AgentState>)],
+    serving: bool,
+    now: Instant,
+) -> (Vec<SessionId>, Option<Instant>) {
+    let mut expired = Vec::new();
+    let mut next: Option<Instant> = None;
+    for (session, state) in states {
+        let Some(chat) = chats.get_mut(session) else { continue };
+        let heard = serving && !chat.detached;
+        chat.store.agent(state.filter(|_| heard), now);
+        if chat.store.expire(now) {
+            expired.push(*session);
+        }
+        next = next.into_iter().chain(chat.store.deadline()).min();
+    }
+    (expired, next)
+}
+
+/// The chats' one timer, at `next`, in place of the one before.
+fn rearm(timers: &mut Vec<(Instant, Due)>, next: Option<Instant>) {
+    timers.retain(|(_, due)| !matches!(due, Due::Chat));
+    if let Some(at) = next {
+        timers.push((at, Due::Chat));
+    }
+}
+
 struct Worker {
     fingerprint: Fingerprint,
     host: String,
@@ -559,7 +629,7 @@ impl Worker {
                 match due {
                     Due::Link(timer) => self.link(common::Event::Fired(timer, SystemTime::now()).into()),
                     Due::Grace(trip) => self.link(Event::GraceOver(trip)),
-                    Due::Chat => self.follow_chats(),
+                    Due::Chat => self.follow_chats(now),
                 }
             }
         }
@@ -578,25 +648,13 @@ impl Worker {
             Msg::Client(attempt, ClientEvent::Closed { intended }) if current(&self.model, attempt) => {
                 tracing::info!(host = %self.fingerprint.short(), "connection lost");
                 self.model.lock().client = None;
+                // No echo comes over a lost link: the chats stop counting.
+                self.follow_chats(Instant::now());
                 self.link(common::Event::Closed { attempt, intended, at: SystemTime::now() }.into());
             }
             Msg::Synced(attempt, result) if current(&self.model, attempt) => self.synced(attempt, result),
             Msg::Attached(attempt, session, result) if current(&self.model, attempt) => self.attached(session, result),
-            Msg::ChatSent(session, id, result) => {
-                {
-                    let mut model = self.model.lock();
-                    let Some(chat) = model.chats.get_mut(&session) else { return };
-                    match result {
-                        CallResult::Error(error) => {
-                            tracing::info!(session = session.0, "chat message refused: {error}");
-                            chat.store.refused(id);
-                        }
-                        _ => chat.store.delivered(id, Instant::now()),
-                    }
-                }
-                self.follow_chats();
-                self.inner.listener.chat_changed(self.host.clone(), session.0);
-            }
+            Msg::ChatSent(session, id, result) => self.chat_sent(session, id, result, Instant::now()),
             Msg::Answered(CallResult::Error(error)) => {
                 tracing::info!("refused: {error}");
                 self.inner.listener.notice(self.host.clone(), Notice::refused(&error, Notice::InputRejected));
@@ -607,13 +665,28 @@ impl Worker {
         }
     }
 
-    /// The chats' messages in the agent's input against their agent
-    /// (D448), as the window does it: each chat told what its session's
-    /// agent does now, the messages whose time at an idle prompt ran out
-    /// said not taken, and the next deadline waited for. The list and this
-    /// host's model are never held together (`Inner::lists`).
-    fn follow_chats(&mut self) {
-        let now = Instant::now();
+    /// What the daemon answered to the chat's message `id`, at `now`.
+    fn chat_sent(&mut self, session: SessionId, id: u64, result: CallResult, now: Instant) {
+        {
+            let mut model = self.model.lock();
+            let Some(chat) = model.chats.get_mut(&session) else { return };
+            match result {
+                CallResult::Error(error) => {
+                    tracing::info!(session = session.0, "chat message refused: {error}");
+                    chat.store.refused(id);
+                }
+                _ => chat.store.delivered(id, now),
+            }
+        }
+        self.follow_chats(now);
+        self.inner.listener.chat_changed(self.host.clone(), session.0);
+    }
+
+    /// The chats' messages in the agent's input against their agent at
+    /// `now` (D448), as the window does it (`follow`), and the next
+    /// deadline waited for. The list and this host's model are never held
+    /// together (`Inner::lists`).
+    fn follow_chats(&mut self, now: Instant) {
         let sessions: Vec<SessionId> = self.model.lock().chats.keys().copied().collect();
         let states: Vec<(SessionId, Option<molf_proto::AgentState>)> = {
             let lists = self.inner.lists.lock();
@@ -627,22 +700,10 @@ impl Worker {
         };
         let (expired, next) = {
             let mut model = self.model.lock();
-            let mut expired = Vec::new();
-            let mut next: Option<Instant> = None;
-            for (session, state) in states {
-                let Some(chat) = model.chats.get_mut(&session) else { continue };
-                chat.store.agent(state, now);
-                if chat.store.expire(now) {
-                    expired.push(session);
-                }
-                next = next.into_iter().chain(chat.store.deadline()).min();
-            }
-            (expired, next)
+            let serving = model.serving().is_some();
+            follow(&mut model.chats, &states, serving, now)
         };
-        self.timers.retain(|(_, due)| !matches!(due, Due::Chat));
-        if let Some(at) = next {
-            self.timers.push((at, Due::Chat));
-        }
+        rearm(&mut self.timers, next);
         for session in expired {
             self.inner.listener.chat_changed(self.host.clone(), session.0);
         }
@@ -701,9 +762,17 @@ impl Worker {
             Effect::Link(common::Effect::Changed) => {
                 let online = self.model.lock().link.connected();
                 self.inner.online(&self.host, online);
+                // The link serves or stops serving: the chats' clocks with it.
+                self.follow_chats(Instant::now());
             }
-            Effect::Resume { whole } => self.resume(whole),
-            Effect::Detach => self.detach(),
+            Effect::Resume { whole } => {
+                self.resume(whole);
+                self.follow_chats(Instant::now());
+            }
+            Effect::Detach => {
+                self.detach();
+                self.follow_chats(Instant::now());
+            }
             Effect::Grace(trip, wait) => self.timers.push((Instant::now() + wait, Due::Grace(trip))),
         }
     }
@@ -793,7 +862,7 @@ impl Worker {
                 self.take_accounts(molf_proto::Provider::Claude, state.accounts.clone());
                 self.take_accounts(molf_proto::Provider::Codex, state.codex_accounts.clone());
                 self.inner.synced(&self.host, state);
-                self.follow_chats();
+                self.follow_chats(Instant::now());
                 Ok(())
             }
             CallResult::Error(error) => Err(Some(error)),
@@ -995,7 +1064,7 @@ impl Worker {
                 }
                 self.inner.updated(&self.host, update);
                 // An agent that began or ended a turn moves the chats' clocks.
-                self.follow_chats();
+                self.follow_chats(Instant::now());
             }
             Update::DevicePaired { .. }
             | Update::PairingClosed { .. }
@@ -1090,4 +1159,85 @@ pub fn connect_first(
         }
     }
     Err(failure)
+}
+
+#[cfg(test)]
+mod tests {
+    use molf_core::chat::TAKE_WITHIN;
+    use molf_proto::{AgentState, ChatLive};
+
+    use super::*;
+
+    const SESSION: SessionId = SessionId(1);
+
+    /// A chat of session 1 with one message the daemon put into the agent's
+    /// input at `at`.
+    fn chats_with_one_delivered(at: Instant) -> HashMap<SessionId, Chat> {
+        let mut chat = Chat::default();
+        chat.store.apply(true, 0, Vec::new(), ChatLive::default());
+        let id = chat.store.send("hello".into());
+        chat.store.delivered(id, at);
+        HashMap::from([(SESSION, chat)])
+    }
+
+    fn chat_timers(timers: &[(Instant, Due)]) -> Vec<Instant> {
+        timers.iter().filter(|(_, due)| matches!(due, Due::Chat)).map(|(at, _)| *at).collect()
+    }
+
+    /// D448: what the phone's host thread does at each look — the agent
+    /// at its prompt counts a delivered message, its deadline is waited
+    /// for, and when it is past the chat changed.
+    #[test]
+    fn an_idle_agent_has_a_message_said_not_taken_at_its_deadline() {
+        let start = Instant::now();
+        let mut chats = chats_with_one_delivered(start);
+        let idle = [(SESSION, Some(AgentState::Present))];
+        assert_eq!(follow(&mut chats, &idle, true, start), (vec![], Some(start + TAKE_WITHIN)));
+        let second = Duration::from_secs(1);
+        assert_eq!(follow(&mut chats, &idle, true, start + TAKE_WITHIN - second), (vec![], Some(start + TAKE_WITHIN)));
+        assert_eq!(follow(&mut chats, &idle, true, start + TAKE_WITHIN), (vec![SESSION], None));
+        assert_eq!(follow(&mut chats, &idle, true, start + TAKE_WITHIN * 2), (vec![], None), "said once");
+    }
+
+    #[test]
+    fn a_busy_agent_has_no_deadline() {
+        let start = Instant::now();
+        let mut chats = chats_with_one_delivered(start);
+        for state in [Some(AgentState::Working), Some(AgentState::Waiting), Some(AgentState::Unknown), None] {
+            assert_eq!(follow(&mut chats, &[(SESSION, state)], true, start), (vec![], None), "{state:?}");
+        }
+        // The turn over: counted from then.
+        let done = start + TAKE_WITHIN * 3;
+        let at_prompt = [(SESSION, Some(AgentState::Done))];
+        assert_eq!(follow(&mut chats, &at_prompt, true, done), (vec![], Some(done + TAKE_WITHIN)));
+    }
+
+    /// No echo can come while the link does not serve or the chat is let
+    /// go for the background: nothing is counted, and the count starts over
+    /// when it can come again.
+    #[test]
+    fn a_chat_that_cannot_hear_counts_nothing() {
+        let start = Instant::now();
+        let mut chats = chats_with_one_delivered(start);
+        let idle = [(SESSION, Some(AgentState::Done))];
+        assert!(follow(&mut chats, &idle, true, start).1.is_some());
+        assert_eq!(follow(&mut chats, &idle, false, start + TAKE_WITHIN), (vec![], None), "the link down");
+        let back = start + TAKE_WITHIN * 2;
+        assert_eq!(follow(&mut chats, &idle, true, back), (vec![], Some(back + TAKE_WITHIN)), "counted anew");
+        chats.get_mut(&SESSION).unwrap().detached = true;
+        assert_eq!(follow(&mut chats, &idle, true, back + TAKE_WITHIN), (vec![], None), "in the background");
+    }
+
+    #[test]
+    fn the_chats_timer_is_replaced_not_added() {
+        let start = Instant::now();
+        let mut timers = vec![(start, Due::Grace(7))];
+        rearm(&mut timers, Some(start + TAKE_WITHIN));
+        rearm(&mut timers, Some(start + TAKE_WITHIN * 2));
+        assert_eq!(chat_timers(&timers), [start + TAKE_WITHIN * 2]);
+        assert!(timers.iter().any(|(_, due)| matches!(due, Due::Grace(7))), "the others stay");
+        rearm(&mut timers, None);
+        assert!(chat_timers(&timers).is_empty());
+        assert_eq!(timers.len(), 1);
+    }
 }

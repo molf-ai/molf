@@ -137,10 +137,10 @@ pub enum ChatSendState {
     /// In the agent's input, not yet in its conversation.
     Delivered,
     /// Delivered, but the agent sat at its prompt and never took it in
-    /// (D448); `chat_send` it again or `chat_forget` it. Taken in late, it
+    /// (D448); `chat_retry` it or `chat_forget` it. Taken in late, it
     /// leaves as a delivered one does.
     NotTaken,
-    /// Refused; `chat_send` it again or `chat_forget` it.
+    /// Refused; `chat_retry` it or `chat_forget` it.
     Refused,
 }
 
@@ -338,6 +338,16 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// Send again, a message refused or not taken: one not taken has Enter
+    /// pressed on what the agent's input holds first, and stays the message
+    /// it was, on its way again (D448); a refused one, or one that Enter did
+    /// not take, goes as a new message. The id it goes by now; `None` when
+    /// the chat is not attached or the message is not stopped on its way.
+    pub fn chat_retry(&self, host: String, session: u64, pending: u64) -> Option<u64> {
+        let incarnation = self.incarnation(&host, session);
+        self.with_link_value(&host, |link| link.chat_retry(SessionId(session), incarnation, pending))?
     }
 
     /// A refused message, or one not taken, put away.

@@ -36,7 +36,7 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, ElementId, Entity, ExternalPaths, FocusHandle, Focusable, Hsla, Image,
     MouseButton, ObjectFit, Role, SharedString, Subscription, WeakEntity, Window, div, img, prelude::*,
 };
-use molf_core::chat::{Applied, ChatStore, Sending};
+use molf_core::chat::{Again, Applied, ChatStore, Sending};
 use molf_proto::{
     AgentState, Attachment, Call, CallResult, ChatAsk, ChatItem, ChatLine, ChatLive, InputEvent, LineMark, NoteKind,
     PasteKind, SessionId,
@@ -309,6 +309,7 @@ impl ChatView {
         }
         self.attached = true;
         self.store.reattached();
+        self.follow_agent(cx);
         self.rebuild(cx);
         let (host, session) = (self.host, self.session);
         let view = cx.entity().downgrade();
@@ -317,7 +318,10 @@ impl ChatView {
                 let CallResult::Error(error) = result else { return };
                 shell.fail(host, &error, cx);
                 if let Some(view) = view.upgrade() {
-                    view.update(cx, |view, _| view.attached = false);
+                    view.update(cx, |view, cx| {
+                        view.attached = false;
+                        view.follow_agent(cx);
+                    });
                 }
             });
         });
@@ -329,6 +333,7 @@ impl ChatView {
             return;
         }
         self.attached = false;
+        self.follow_agent(cx);
         let (host, session) = (self.host, self.session);
         shell::later(cx, move |shell, cx| shell.call(host, Call::ChatDetach { session }, cx));
     }
@@ -343,12 +348,21 @@ impl ChatView {
         }
         let was_working = self.working();
         self.state = state;
-        // The executor's clock: the tests' moves when they say.
-        self.store.agent(state, cx.background_executor().now());
-        self.watch_taking(cx);
+        self.follow_agent(cx);
         if self.working() != was_working {
             self.rebuild(cx);
         }
+    }
+
+    /// The agent as the not-taken clock hears of it (D448): only while the
+    /// chat is attached can the conversation show a message, so a chat let
+    /// go — the terminal shown instead, the link down — counts nothing, and
+    /// its count starts over once it is attached again.
+    fn follow_agent(&mut self, cx: &mut Context<Self>) {
+        let state = if self.attached { self.state } else { None };
+        // The executor's clock: the tests' moves when they say.
+        self.store.agent(state, cx.background_executor().now());
+        self.watch_taking(cx);
     }
 
     /// Wakes at the next delivered message's deadline, the agent staying
@@ -377,6 +391,7 @@ impl ChatView {
     /// The link went and came back: whatever was attached is attached anew.
     pub fn connection_changed(&mut self, connected: bool, cx: &mut Context<Self>) {
         let was = std::mem::replace(&mut self.attached, false);
+        self.follow_agent(cx);
         if connected && was {
             self.attach(cx);
         }
@@ -517,23 +532,7 @@ impl ChatView {
             } else {
                 Call::Submit { session, incarnation, text, attachments }
             };
-            shell.request(host, call, move |_, result, cx| match result {
-                CallResult::Error(error) => refuse(&view, id, &error, cx),
-                CallResult::Enqueued { .. } => {
-                    if let Some(view) = view.upgrade() {
-                        view.update(cx, |view, cx| view.forget(id, cx));
-                    }
-                }
-                _ => {
-                    if let Some(view) = view.upgrade() {
-                        view.update(cx, |view, cx| {
-                            view.store.delivered(id, cx.background_executor().now());
-                            view.watch_taking(cx);
-                            view.rebuild(cx);
-                        });
-                    }
-                }
-            });
+            shell.request(host, call, move |_, result, cx| answered(&view, id, result, cx));
         });
     }
 
@@ -557,10 +556,13 @@ impl ChatView {
         });
     }
 
-    /// A refused message, or one the agent did not take (D448), as a new
-    /// one, its pictures that failed on their way sent again.
+    /// Send again: a message the agent did not take has Enter pressed on
+    /// what its input holds first (D448); a refused one, or one that Enter
+    /// did not take, goes as a new one, its pictures that failed on their
+    /// way sent again.
     fn resend(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(shown) = self.store.pending().iter().find(|p| p.id == id).map(|p| p.text.clone()) else { return };
+        let Some(again) = self.store.again(id) else { return };
+        let Again::Anew(shown) = again else { return self.press_again(id, cx) };
         let sent = self.sent.remove(&id);
         self.forget(id, cx);
         let outgoing = match sent {
@@ -573,6 +575,27 @@ impl ChatView {
             None => Outgoing { text: shown.clone(), shown, pictures: Vec::new() },
         };
         self.send(outgoing, cx);
+    }
+
+    /// Enter on the agent's input for a message it did not take (D448): a
+    /// `Submit` with no text, never queued — it is no message of its own —
+    /// and answered as the message's own, its bubble on its way meanwhile.
+    fn press_again(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.refusals.retain(|(refused, _)| *refused != id);
+        self.rebuild(cx);
+        let (host, session) = (self.host, self.session);
+        let view = cx.entity().downgrade();
+        shell::later(cx, move |shell, cx| {
+            let Some(incarnation) = shell.session(key(host, session)).map(|info| info.incarnation) else {
+                return;
+            };
+            if !shell.connected_to(host) {
+                refuse(&view, id, &molf_proto::CallError::failed("not connected"), cx);
+                return;
+            }
+            let call = Call::Submit { session, incarnation, text: String::new(), attachments: Vec::new() };
+            shell.request(host, call, move |_, result, cx| answered(&view, id, result, cx));
+        });
     }
 
     fn forget(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -771,12 +794,37 @@ impl ChatView {
     }
 }
 
-/// A message the daemon refused: said under its bubble.
+/// What the daemon answered to the message `id`: refused, queued behind
+/// the agent's turn (D421) — the queue shows it from then — or in the
+/// agent's input, where its wait to be taken begins (D448).
+fn answered(view: &WeakEntity<ChatView>, id: u64, result: CallResult, cx: &mut App) {
+    match result {
+        CallResult::Error(error) => refuse(view, id, &error, cx),
+        CallResult::Enqueued { .. } => {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| view.forget(id, cx));
+            }
+        }
+        _ => {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.store.delivered(id, cx.background_executor().now());
+                    view.watch_taking(cx);
+                    view.rebuild(cx);
+                });
+            }
+        }
+    }
+}
+
+/// A message the daemon refused: said under its bubble, in place of what
+/// was said of it before.
 fn refuse(view: &WeakEntity<ChatView>, id: u64, error: &molf_proto::CallError, cx: &mut App) {
     let why: SharedString = crate::errors::describe(error).into();
     if let Some(view) = view.upgrade() {
         view.update(cx, |view, cx| {
             view.store.refused(id);
+            view.refusals.retain(|(refused, _)| *refused != id);
             view.refusals.push((id, why));
             view.rebuild(cx);
         });

@@ -27,6 +27,14 @@
 //! the first thing that does). And between approving a permission request and
 //! the tool finishing there is no event either.
 //!
+//! **A compaction the person asked for** (`/compact`, D448) is no turn: no
+//! `UserPromptSubmit`, no `Stop`, and it may take a minute and more, with
+//! what is typed meanwhile queued behind it. `PreCompact` and `PostCompact`
+//! with `trigger: "manual"` say it is running and over (both in 2.1.77 and
+//! 2.1.303); an automatic one runs inside a turn, or ahead of one in the
+//! background, and says nothing of the agent. One that fails or is stopped
+//! with Esc has no `PostCompact`, and stays "working" as a stopped turn does.
+//!
 //! **Where a conversation's name comes from.** Claude Code puts it into the
 //! terminal title as `<glyph> <name>`: `✳` at rest, `◐`/`◑` in turn while it
 //! works. The name is the person's `/rename` if there is one, else the one
@@ -75,6 +83,9 @@ const EVENTS: &[(&str, bool)] = &[
     ("Notification", true),
     ("Elicitation", false),
     ("ElicitationResult", false),
+    // For their `trigger`: only the person's own compaction is a state.
+    ("PreCompact", true),
+    ("PostCompact", true),
     // For the turn's effort (D362): 2.1.302 puts `effort` into the hooks
     // of a turn — tool calls and its end — and not into `SessionStart` or
     // `UserPromptSubmit`; the end of a turn is the one of those that always
@@ -134,6 +145,10 @@ fn signals(event: &str, payload: &Value) -> Vec<Signal> {
             vec![Signal::Waiting { what: tool.clone() }, Signal::Asked { tool, input }]
         }
         "Elicitation" => vec![Signal::Waiting { what: "elicitation".into() }],
+        // The person's compaction: busy with no turn, and at the prompt
+        // again after (see the module's comment).
+        "PreCompact" if text(payload, "trigger") == "manual" => vec![Signal::Working],
+        "PostCompact" if text(payload, "trigger") == "manual" => vec![Signal::Idle],
         "Notification" => match text(payload, "notification_type") {
             // The same dialog as `PermissionRequest`, announced a few
             // seconds later if nobody answered; harmless as a repeat, and
@@ -333,13 +348,31 @@ mod tests {
 
     #[test]
     fn states_that_have_no_event_are_not_invented() {
-        for event in ["SubagentStop", "PreCompact", "TaskCompleted", "MessageDisplay", "", "stop"] {
+        for event in ["SubagentStop", "PreCompact", "PostCompact", "TaskCompleted", "MessageDisplay", "", "stop"] {
             assert_eq!(translate(event, &Value::Null), vec![], "{event}");
         }
         for kind in ["auth_success", "agent_needs_input", "agent_completed", "host_use_exit"] {
             assert_eq!(translate("Notification", &json!({ "notification_type": kind })), vec![], "{kind}");
         }
         assert_eq!(translate("SessionStart", &json!({ "source": "compact" })), vec![]);
+    }
+
+    /// D448: the person's `/compact` runs with no turn's hooks; its own two
+    /// say it is busy and done. An automatic one is inside a turn or ahead
+    /// of one in the background, and says nothing.
+    #[test]
+    fn a_compaction_asked_for_is_work_and_its_end_the_prompt() {
+        let manual = json!({ "trigger": "manual", "custom_instructions": null });
+        assert_eq!(translate("PreCompact", &manual), vec![Signal::Working]);
+        let done = json!({ "trigger": "manual", "compact_summary": "what was said" });
+        assert_eq!(translate("PostCompact", &done), vec![Signal::Idle]);
+        for event in ["PreCompact", "PostCompact"] {
+            assert_eq!(translate(event, &json!({ "trigger": "auto" })), vec![], "{event}");
+        }
+        let value = settings("/x/molf-hook");
+        for event in ["PreCompact", "PostCompact"] {
+            assert_eq!(value["hooks"][event][0]["hooks"][0]["args"], json!(["claude", event]), "with its payload");
+        }
     }
 
     /// D292: the transcript is where the hook says, in any configuration

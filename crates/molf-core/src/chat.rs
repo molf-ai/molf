@@ -10,9 +10,11 @@
 //! One the daemon put into the agent's input that the agent, at its prompt
 //! all the while, does not write down within `TAKE_WITHIN` is said not
 //! taken (D448): its Enter was lost, and nothing else would ever end the
-//! wait. The time is the client's to give — `delivered`, `agent`,
-//! `expire` — so the rule is the same in the window and on the phone, and a
-//! test moves the clock.
+//! wait. Sent again, it first has Enter pressed on what the agent's input
+//! holds, and is typed anew only if that does not take it either (`again`).
+//! The time is the client's to give — `delivered`, `agent`, `expire` — so
+//! the rule is the same in the window and on the phone, and a test moves the
+//! clock.
 
 pub mod models;
 
@@ -46,8 +48,8 @@ pub enum Sending {
     /// busy, or the message is queued behind its turn.
     Delivered,
     /// Delivered, but the agent sat at its prompt for `TAKE_WITHIN` and
-    /// never wrote it down (D448): the person may send it again. Written
-    /// down late, it still leaves as a delivered one does.
+    /// never wrote it down (D448): the person may send it again (`again`).
+    /// Written down late, it still leaves as a delivered one does.
     NotTaken,
     /// Refused: it never reached the agent, and the person may send it
     /// again.
@@ -61,6 +63,36 @@ pub struct Pending {
     pub state: Sending,
     /// When the daemon put it into the agent's input.
     delivered: Option<Instant>,
+    /// Said not taken once, and sent again as an Enter on what the agent's
+    /// input holds (D448): not taken after that, it is typed anew.
+    pressed: bool,
+}
+
+/// What sending again does with a message stopped on its way (D448).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Again {
+    /// Enter on the agent's input, which may hold the message still — both
+    /// of the daemon's Enters lost, or a turn the person stopped gave it
+    /// back: a `Submit` with no text, its answer told to `delivered` or
+    /// `refused` as the message's own. Typed anew, it would be added to what
+    /// is there and go as one message with it.
+    Enter,
+    /// Typed anew as a new message: the client forgets this one and sends
+    /// the text — a refused message never reached the agent, and one the
+    /// Enter did not take is not in its input.
+    Anew(String),
+}
+
+impl Pending {
+    /// When it was delivered, if it is counted against the agent at its
+    /// prompt (D448). A command (`/compact`) or a shell command run in the
+    /// agent (`!cargo build`) is not: the agent's program writes it down
+    /// when it is done, and runs it with no hook of a turn — at a prompt
+    /// that looks idle all the while.
+    fn counted(&self) -> Option<Instant> {
+        let command = matches!(self.text.trim_start().chars().next(), Some('/' | '!'));
+        self.delivered.filter(|_| self.state == Sending::Delivered && !command)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -158,7 +190,7 @@ impl ChatStore {
     /// `refused`.
     pub fn send(&mut self, text: String) -> u64 {
         self.next += 1;
-        self.pending.push(Pending { id: self.next, text, state: Sending::Out, delivered: None });
+        self.pending.push(Pending { id: self.next, text, state: Sending::Out, delivered: None, pressed: false });
         self.revision += 1;
         self.next
     }
@@ -181,7 +213,10 @@ impl ChatStore {
     /// prompt — a turn done, or none begun — is counted against a delivered
     /// message (D448): a busy one may hold it until its turn ends, and a
     /// turn starts the count over, as it may be the turn that takes it. An
-    /// agent known only by its process says nothing either way.
+    /// agent known only by its process says nothing either way; nor does
+    /// one the client cannot hear from — the chat let go, the link down —
+    /// as the conversation could not show the message meanwhile: the client
+    /// says `None` then, and the count starts over when it hears again.
     pub fn agent(&mut self, state: Option<AgentState>, now: Instant) {
         let idle = matches!(state, Some(AgentState::Present | AgentState::Done));
         match (idle, self.idle) {
@@ -195,12 +230,7 @@ impl ChatStore {
     /// agent staying as it is: when to `expire` next.
     pub fn deadline(&self) -> Option<Instant> {
         let idle = self.idle?;
-        self.pending
-            .iter()
-            .filter(|pending| pending.state == Sending::Delivered)
-            .filter_map(|pending| pending.delivered)
-            .map(|delivered| delivered.max(idle) + TAKE_WITHIN)
-            .min()
+        self.pending.iter().filter_map(Pending::counted).map(|delivered| delivered.max(idle) + TAKE_WITHIN).min()
     }
 
     /// Delivered messages whose time with the agent idle ran out by `now`,
@@ -209,9 +239,7 @@ impl ChatStore {
         let Some(idle) = self.idle else { return false };
         let mut expired = false;
         for pending in &mut self.pending {
-            if pending.state == Sending::Delivered
-                && pending.delivered.is_some_and(|delivered| delivered.max(idle) + TAKE_WITHIN <= now)
-            {
+            if pending.counted().is_some_and(|delivered| delivered.max(idle) + TAKE_WITHIN <= now) {
                 pending.state = Sending::NotTaken;
                 expired = true;
             }
@@ -222,9 +250,34 @@ impl ChatStore {
         expired
     }
 
-    /// The daemon refused it.
+    /// Send again (D448): a message not taken has Enter pressed on the
+    /// agent's input first, and is on its way again until the daemon
+    /// answers; one refused, or not taken after that Enter, is typed anew.
+    /// `None` for a message that is not stopped on its way.
+    pub fn again(&mut self, id: u64) -> Option<Again> {
+        let pending = self.pending.iter_mut().find(|pending| pending.id == id)?;
+        match pending.state {
+            Sending::NotTaken if !pending.pressed => {
+                pending.pressed = true;
+                pending.state = Sending::Out;
+                self.revision += 1;
+                Some(Again::Enter)
+            }
+            Sending::NotTaken | Sending::Refused => Some(Again::Anew(pending.text.clone())),
+            Sending::Out | Sending::Delivered => None,
+        }
+    }
+
+    /// The daemon refused it. An Enter pressed again that was refused
+    /// leaves the message as it was, not taken with its Enter still to
+    /// press: its text may be in the agent's input all the same (D448).
     pub fn refused(&mut self, id: u64) {
-        self.mark(id, Sending::Refused);
+        let pressed = self
+            .pending
+            .iter_mut()
+            .find(|pending| pending.id == id)
+            .is_some_and(|pending| std::mem::take(&mut pending.pressed));
+        self.mark(id, if pressed { Sending::NotTaken } else { Sending::Refused });
     }
 
     /// A refused message, or one not taken, the person put away or sent
@@ -393,23 +446,87 @@ mod tests {
     }
 
     #[test]
-    fn a_message_not_taken_is_sent_again_as_a_new_one() {
+    fn a_message_not_taken_is_entered_first_and_typed_anew_only_after() {
         let mut store = ChatStore::default();
         store.apply(true, 0, vec![], ChatLive::default());
         store.agent(Some(AgentState::Done), at(0));
         let id = store.send("again".into());
         store.delivered(id, at(0));
         assert!(store.expire(at(15)));
-        // What the window and the phone do on Send again.
-        let text = store.pending()[0].text.clone();
-        store.forget(id);
-        let again = store.send(text);
+        // Send again: an Enter on what the agent's input holds, the same
+        // message on its way again, with a clock of its own.
+        assert_eq!(store.again(id), Some(Again::Enter));
         assert_eq!(states(&store), [Sending::Out]);
-        store.delivered(again, at(20));
-        assert_eq!(store.deadline(), Some(at(20) + TAKE_WITHIN), "a clock of its own");
+        assert_eq!(store.again(id), None, "on its way, it is not sent again");
+        store.delivered(id, at(20));
+        assert_eq!(store.deadline(), Some(at(20) + TAKE_WITHIN));
+        // Not taken after the Enter either: it is not in the input, and
+        // goes anew — what the window and the phone do with the text.
+        assert!(store.expire(at(35)));
+        assert_eq!(store.again(id), Some(Again::Anew("again".into())));
+        store.forget(id);
+        let anew = store.send("again".into());
+        store.delivered(anew, at(40));
         store.apply(false, 0, vec![user("again")], ChatLive::default());
         assert!(store.pending().is_empty());
-        assert_eq!(store.take_settled(), [(again, 0)]);
+        assert_eq!(store.take_settled(), [(anew, 0)]);
+    }
+
+    #[test]
+    fn an_enter_refused_leaves_the_message_with_its_enter_still_to_press() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![], ChatLive::default());
+        store.agent(Some(AgentState::Present), at(0));
+        let id = store.send("asking".into());
+        store.delivered(id, at(0));
+        assert!(store.expire(at(15)));
+        assert_eq!(store.again(id), Some(Again::Enter));
+        // The agent asks for a permission meanwhile: the daemon refuses the
+        // Enter, and the text may still be in the agent's input.
+        store.refused(id);
+        assert_eq!(states(&store), [Sending::NotTaken]);
+        assert_eq!(store.again(id), Some(Again::Enter), "the Enter is tried again, nothing is typed");
+        // A message refused outright never reached the agent: typed anew.
+        let refused = store.send("too soon".into());
+        store.refused(refused);
+        assert_eq!(store.again(refused), Some(Again::Anew("too soon".into())));
+    }
+
+    #[test]
+    fn a_command_is_never_said_not_taken() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![], ChatLive::default());
+        store.agent(Some(AgentState::Done), at(0));
+        let compact = store.send("/compact".into());
+        let shell = store.send(" !cargo build".into());
+        let message = store.send("and then this".into());
+        for id in [compact, shell, message] {
+            store.delivered(id, at(0));
+        }
+        assert_eq!(store.deadline(), Some(at(0) + TAKE_WITHIN), "only the message is due");
+        assert!(store.expire(at(60)));
+        assert_eq!(states(&store), [Sending::Delivered, Sending::Delivered, Sending::NotTaken]);
+        assert_eq!(store.deadline(), None);
+        store.apply(false, 0, vec![command("/compact")], ChatLive::default());
+        assert_eq!(states(&store), [Sending::Delivered, Sending::NotTaken], "and it leaves once done");
+    }
+
+    #[test]
+    fn nothing_is_counted_while_the_chat_cannot_hear() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![], ChatLive::default());
+        store.agent(Some(AgentState::Present), at(0));
+        let id = store.send("over a bad link".into());
+        store.delivered(id, at(0));
+        // The link drops, or the chat is let go: no echo could come.
+        store.agent(None, at(10));
+        assert_eq!(store.deadline(), None);
+        assert!(!store.expire(at(100)));
+        // Heard from again: the count starts from zero.
+        store.agent(Some(AgentState::Present), at(100));
+        assert_eq!(store.deadline(), Some(at(100) + TAKE_WITHIN));
+        assert!(!store.expire(at(114)));
+        assert!(store.expire(at(115)));
     }
 
     #[test]

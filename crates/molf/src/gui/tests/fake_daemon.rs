@@ -151,6 +151,7 @@ impl StandIn {
                     pinned: false,
                     repo: None,
                     ports: None,
+                    port_details: None,
                 };
                 if self.exit_at_once.get() {
                     return (CallResult::Spawned { session: info }, Vec::new());
@@ -237,6 +238,7 @@ impl StandIn {
                     pinned: false,
                     repo: None,
                     ports: None,
+                    port_details: None,
                 };
                 sessions.push(info.clone());
                 (CallResult::Spawned { session: info.clone() }, vec![Update::SessionAdded { session: info }])

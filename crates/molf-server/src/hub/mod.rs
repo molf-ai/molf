@@ -106,8 +106,8 @@ pub struct Hub {
     proc_poll_armed: AtomicBool,
     /// Whether a look at the ports is already coming (`ports`, D330).
     ports_armed: AtomicBool,
-    /// Whether the look of a while later, while some session listens, is
-    /// coming.
+    /// Whether the periodic look for listeners, including detached ones,
+    /// is coming or running.
     ports_recheck: AtomicBool,
     /// What the last look at the ports saw.
     ports: Mutex<crate::ports::Ports>,

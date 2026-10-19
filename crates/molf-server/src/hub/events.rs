@@ -29,6 +29,7 @@ impl Hub {
             // The hot path: every chunk a program prints. No lock but the
             // pump's flag.
             Event::Output => {
+                entry.mark_active();
                 entry.dirty.store(true, Ordering::Release);
                 entry.activity.store(true, Ordering::Release);
                 self.request_pump();

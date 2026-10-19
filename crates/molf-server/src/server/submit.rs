@@ -20,6 +20,7 @@ impl Connection {
         // terminal is no showing of the screen, and the size stays with
         // whoever showed it last (MB3).
         entry.last_typist.store(self.client, Ordering::Release);
+        entry.mark_active();
         let outbox = self.outbox.clone();
         let job = submit::Job {
             session: live,

@@ -89,6 +89,18 @@ pub struct SessionInfo {
     /// grows with it ([`ports`](Self::ports) reads it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Box<Vec<u16>>>,
+    /// Attribution of the same ports (D420). Kept separate so older windows
+    /// can still read the numeric `ports` list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_details: Option<Box<Vec<ListeningPort>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListeningPort {
+    pub port: u16,
+    /// Found by cwd after ancestry and kernel session found no owner.
+    #[serde(default)]
+    pub detached: bool,
 }
 
 impl SessionInfo {

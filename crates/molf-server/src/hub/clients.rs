@@ -50,7 +50,7 @@ impl Hub {
     /// lock, so a change is either in the answer or told after it. Read
     /// before, a change in between reached every subscriber but this one,
     /// which then held the old value until the next change.
-    pub fn subscribe(&self, client: u64, reply_id: u32) {
+    pub fn subscribe(self: &Arc<Self>, client: u64, reply_id: u32) {
         let mut registry = self.registry.lock().unwrap();
         let config = self.config();
         let state = DaemonState {
@@ -67,6 +67,7 @@ impl Hub {
         // A window or a phone may be the first to watch: the usage is asked
         // now.
         self.accounts.wake.raise();
+        self.arm_periodic_ports();
     }
 
     pub fn snapshot(&self) -> Vec<SessionInfo> {

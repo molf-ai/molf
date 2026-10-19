@@ -64,6 +64,9 @@ i18n-embed-fl = "0.10"
 rust-embed = "8"
 once_cell = "1"
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 # Windows: what the tests ask of a socket and a pipe.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = [

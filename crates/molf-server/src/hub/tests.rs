@@ -399,3 +399,29 @@ fn a_chat_whose_reading_panicked_is_read_no_further_and_the_tail_goes_on() {
     assert!(!entry.chat.is_poisoned());
     assert!(entry.chat.lock().unwrap().read_from().is_none(), "read no further");
 }
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn port_scanning_requires_a_subscribed_window() {
+    use std::sync::atomic::Ordering;
+    let temp = tempfile::tempdir().unwrap();
+    let hub = hub(&temp);
+    let (window, _to_window) = client(&hub, None);
+    hub.arm_ports();
+    hub.arm_periodic_ports();
+    assert!(!hub.ports_armed.load(Ordering::Acquire));
+    assert!(!hub.ports_recheck.load(Ordering::Acquire));
+    let (tray, _to_tray) = client(&hub, None);
+    hub.client_watches(tray);
+    hub.subscribe(tray, 1);
+    let fingerprint = molf_tls::Fingerprint::parse(&"ab".repeat(32)).unwrap();
+    let (phone, _to_phone) = client(&hub, Some(Peer::Device(fingerprint)));
+    hub.subscribe(phone, 1);
+    assert!(!hub.ports_recheck.load(Ordering::Acquire), "neither tray nor phone needs port chips");
+    hub.subscribe(window, 1);
+    assert!(hub.ports_recheck.load(Ordering::Acquire));
+    hub.arm_periodic_ports();
+    assert!(hub.ports_recheck.load(Ordering::Acquire), "only one periodic timer is armed");
+    hub.remove_client(window);
+    assert!(!hub.registry.lock().unwrap().has_port_viewers());
+}

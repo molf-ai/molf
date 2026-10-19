@@ -128,6 +128,7 @@ mod tests {
             pinned: false,
             repo: None,
             ports: None,
+            port_details: None,
         }
     }
 

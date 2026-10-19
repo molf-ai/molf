@@ -25,6 +25,7 @@ fn session() -> SessionInfo {
         pinned: false,
         repo: None,
         ports: None,
+        port_details: None,
     }
 }
 
@@ -512,4 +513,36 @@ fn the_facts_of_worktrees_round_trip_and_say_only_what_is_known() {
     let one = json!({"call": "worktree_facts", "folder": "/a", "paths": ["/a-x"]});
     let Call::WorktreeFacts { paths, .. } = serde_json::from_value(one).unwrap() else { panic!("shape changed") };
     assert_eq!(paths, [WirePath::from("/a-x")]);
+}
+
+#[test]
+fn port_attribution_is_additive_in_both_encodings() {
+    // The fields an older window reads remain numeric; unknown fields are
+    // ignored by serde's named maps in both wire encodings.
+    #[derive(serde::Deserialize)]
+    struct OldSession {
+        id: SessionId,
+        ports: Option<Box<Vec<u16>>>,
+    }
+    let mut info = session();
+    info.ports = Some(Box::new(vec![3000, 4000]));
+    info.port_details = Some(Box::new(vec![
+        ListeningPort { port: 3000, detached: false },
+        ListeningPort { port: 4000, detached: true },
+    ]));
+    for encoding in BOTH {
+        let bytes = encoding.encode(&info).unwrap();
+        let old: OldSession = encoding.decode(&bytes).unwrap();
+        assert_eq!(old.id, info.id);
+        assert_eq!(old.ports, info.ports);
+        assert_eq!(encoding.decode::<SessionInfo>(&bytes).unwrap(), info);
+
+        let mut legacy = serde_json::to_value(&info).unwrap();
+        legacy.as_object_mut().unwrap().remove("port_details");
+        let back: SessionInfo = encoding.decode(&encoding.encode(&legacy).unwrap()).unwrap();
+        assert_eq!(back.ports(), [3000, 4000]);
+        assert!(back.port_details.is_none());
+        let detail: ListeningPort = encoding.decode(&encoding.encode(&json!({"port": 3000})).unwrap()).unwrap();
+        assert!(!detail.detached);
+    }
 }

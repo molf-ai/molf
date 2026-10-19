@@ -25,6 +25,7 @@ impl Hub {
 
     /// The person typed into the session: see `AgentTrack::typed`.
     pub fn typed_into(&self, entry: &Entry) {
+        entry.mark_active();
         if entry.meta.lock().unwrap().agent.typed() {
             self.changed(entry);
             // Answered in the terminal: the chat's question is over too.

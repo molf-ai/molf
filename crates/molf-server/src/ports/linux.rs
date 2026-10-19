@@ -6,11 +6,12 @@
 use std::{
     collections::HashMap,
     net::{Ipv4Addr, Ipv6Addr},
+    path::Path,
 };
 
-use molf_proto::SessionId;
+use molf_proto::ListeningPort;
 
-use super::{Found, Process};
+use super::{Found, Process, SessionRoot};
 
 /// `/proc/net/tcp`'s number for a listening socket.
 const LISTEN: &str = "0A";
@@ -89,20 +90,23 @@ pub(crate) fn parse_range(text: &str) -> Option<(u16, u16)> {
 
 /// Every listening socket reachable through loopback, IPv4 and IPv6.
 #[cfg(target_os = "linux")]
-pub(crate) fn listening() -> HashMap<u64, u16> {
+pub(crate) fn listening(root: &Path) -> HashMap<u64, u16> {
     let mut all = HashMap::new();
-    for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
-        if let Ok(text) = std::fs::read_to_string(file) {
+    for file in ["net/tcp", "net/tcp6"] {
+        if let Ok(text) = std::fs::read_to_string(root.join(file)) {
             all.extend(parse_net(&text));
         }
     }
+    let picked =
+        std::fs::read_to_string(root.join("sys/net/ipv4/ip_local_port_range")).ok().and_then(|t| parse_range(&t));
+    all.retain(|_, port| picked.is_none_or(|(low, high)| !(low..=high).contains(port)));
     all
 }
 
 /// Every process, as `/proc` lists them now.
 #[cfg(target_os = "linux")]
-pub(crate) fn processes() -> Vec<Process> {
-    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+pub(crate) fn processes(root: &Path) -> Vec<Process> {
+    let Ok(dir) = std::fs::read_dir(root) else { return Vec::new() };
     dir.filter_map(Result::ok)
         .filter(|entry| entry.file_name().to_str().is_some_and(|name| name.bytes().all(|b| b.is_ascii_digit())))
         // Gone between the listing and the read: nobody's port.
@@ -111,19 +115,39 @@ pub(crate) fn processes() -> Vec<Process> {
         .collect()
 }
 
-/// The ports each session's processes hold among their descriptors.
+/// Reject unreadable credentials and processes that changed identity, even
+/// if the daemon happens to have permission to read their descriptors.
+pub(crate) fn same_user(status: &str, uid: u32) -> bool {
+    let Some(ids) = status.lines().find_map(|line| line.strip_prefix("Uid:")) else { return false };
+    let ids: Vec<_> = ids.split_whitespace().collect();
+    ids.len() == 4 && ids.iter().all(|id| id.parse::<u32>() == Ok(uid))
+}
+
+/// Only plausible owners have their descriptors walked. In particular,
+/// unrelated processes outside the session folders cost no fd scan.
 #[cfg(target_os = "linux")]
-pub(crate) fn attribute(owners: &HashMap<u32, SessionId>, listening: &HashMap<u64, u16>) -> Found {
-    let mut found: HashMap<SessionId, Vec<u16>> = HashMap::new();
-    for (pid, session) in owners {
-        let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { continue };
+pub(crate) fn attribute(root: &Path, sessions: &[SessionRoot], listening: &HashMap<u64, u16>, uid: u32) -> Found {
+    let processes = processes(root);
+    let owners = super::owners(&processes, &super::leaders(sessions));
+    let mut found = Found::new();
+    for process in processes {
+        let dir = root.join(process.pid.to_string());
+        let Ok(status) = std::fs::read_to_string(dir.join("status")) else { continue };
+        if !same_user(&status, uid) {
+            continue;
+        }
+        let owner = owners.get(&process.pid).map(|id| (*id, false)).or_else(|| {
+            let cwd = std::fs::read_link(dir.join("cwd")).ok()?;
+            Some((super::cwd_owner(&cwd, sessions)?, true))
+        });
+        let Some((session, detached)) = owner else { continue };
+        let Ok(fds) = std::fs::read_dir(dir.join("fd")) else { continue };
         for fd in fds.filter_map(Result::ok) {
             let Ok(link) = std::fs::read_link(fd.path()) else { continue };
             if let Some(port) = link.to_str().and_then(socket_inode).and_then(|inode| listening.get(&inode)) {
-                found.entry(*session).or_default().push(*port);
+                found.entry(session).or_default().push(ListeningPort { port: *port, detached });
             }
         }
     }
-    let picked = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").ok().and_then(|t| parse_range(&t));
-    super::tidy(found, picked)
+    super::tidy(found, None)
 }

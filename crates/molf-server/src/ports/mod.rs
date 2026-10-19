@@ -4,14 +4,13 @@
 //! On Linux from `/proc` (`linux`): the listening sockets of
 //! `/proc/net/tcp` and `tcp6` by inode, and the processes of each session
 //! holding one of those inodes among their descriptors. On macOS from `ps`
-//! and `lsof` (`mac`), asked about the sessions' processes only. Elsewhere
-//! none.
+//! and `lsof` (`mac`). Elsewhere none.
 //!
 //! A process is a session's when the session's program is among its
 //! ancestors, or — on Linux — when it is still in the session's kernel
 //! session: a server started with `&` and left behind by its shell is
-//! reparented, not moved. One that left with `setsid` (a daemon of its own,
-//! pm2) is nobody's.
+//! reparented, not moved. An otherwise unowned listener of the same user
+//! falls back to the most specific session cwd (D420).
 //!
 //! Only ports reachable through loopback count — bound to `127.0.0.1`,
 //! `::1` or every address — since `localhost` is what a browser and a
@@ -22,12 +21,41 @@
 mod linux;
 mod mac;
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+};
 
-use molf_proto::SessionId;
+use molf_proto::{ListeningPort, SessionId};
 
 /// Each session's ports, lowest first; a session without any is left out.
-pub type Found = HashMap<SessionId, Vec<u16>>;
+pub type Found = HashMap<SessionId, Vec<ListeningPort>>;
+
+pub struct SessionRoot {
+    pub id: SessionId,
+    pub pid: Option<u32>,
+    pub cwd: PathBuf,
+    pub active: u64,
+}
+
+/// Paths compare by components: `/work/app` must not claim `/work/apple`.
+pub(crate) fn cwd_owner(cwd: &Path, sessions: &[SessionRoot]) -> Option<SessionId> {
+    sessions
+        .iter()
+        .filter(|s| s.cwd.is_absolute() && cwd.starts_with(&s.cwd))
+        .max_by_key(|s| (s.cwd.components().count(), s.active, s.id))
+        .map(|s| s.id)
+}
+
+fn leaders(sessions: &[SessionRoot]) -> Vec<(SessionId, u32)> {
+    sessions.iter().filter_map(|s| Some((s.id, s.pid?))).collect()
+}
+
+#[cfg(unix)]
+fn uid() -> u32 {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    unsafe { libc::getuid() }
+}
 
 /// A process as the tree is built from: its id, its parent's, and the
 /// kernel session it is in (none where the system does not say).
@@ -48,32 +76,36 @@ pub struct Ports {
 }
 
 impl Ports {
-    /// The ports of each session of `leaders` — its id and its program's
-    /// pid. `None`: nothing opened or closed a port since the last look,
-    /// and what that look found stands.
+    /// Output can reuse an unchanged socket table. The periodic refresh
+    /// must also notice reparenting, cwd changes and activity ties without
+    /// a socket opening or closing.
     #[cfg(target_os = "linux")]
-    pub fn look(&mut self, leaders: &[(SessionId, u32)]) -> Option<Found> {
-        let listening = linux::listening();
+    pub fn look(&mut self, sessions: &[SessionRoot], refresh: bool) -> Option<Found> {
+        self.look_in(Path::new("/proc"), sessions, refresh, uid())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn look_in(&mut self, root: &Path, sessions: &[SessionRoot], refresh: bool, uid: u32) -> Option<Found> {
+        let listening = linux::listening(root);
         let mut inodes: Vec<u64> = listening.keys().copied().collect();
         inodes.sort_unstable();
-        if self.last.as_ref() == Some(&inodes) {
+        if !refresh && self.last.as_ref() == Some(&inodes) {
             return None;
         }
         self.last = Some(inodes);
         if listening.is_empty() {
             return Some(Found::new());
         }
-        let owners = owners(&linux::processes(), leaders);
-        Some(linux::attribute(&owners, &listening))
+        Some(linux::attribute(root, sessions, &listening, uid))
     }
 
     #[cfg(target_os = "macos")]
-    pub fn look(&mut self, leaders: &[(SessionId, u32)]) -> Option<Found> {
-        Some(mac::look(leaders))
+    pub fn look(&mut self, sessions: &[SessionRoot], _refresh: bool) -> Option<Found> {
+        Some(mac::look(sessions))
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    pub fn look(&mut self, _leaders: &[(SessionId, u32)]) -> Option<Found> {
+    pub fn look(&mut self, _sessions: &[SessionRoot], _refresh: bool) -> Option<Found> {
         None
     }
 }
@@ -109,13 +141,14 @@ pub(crate) fn owners(processes: &[Process], leaders: &[(SessionId, u32)]) -> Has
 
 /// Ports gathered per session: sorted, each once, the kernel's own range
 /// left out.
-pub(crate) fn tidy(found: HashMap<SessionId, Vec<u16>>, picked: Option<(u16, u16)>) -> Found {
+pub(crate) fn tidy(found: Found, picked: Option<(u16, u16)>) -> Found {
     found
         .into_iter()
         .filter_map(|(session, mut ports)| {
-            ports.retain(|port| picked.is_none_or(|(low, high)| !(low..=high).contains(port)));
-            ports.sort_unstable();
-            ports.dedup();
+            ports.retain(|p| picked.is_none_or(|(low, high)| !(low..=high).contains(&p.port)));
+            // A directly owned socket on the same port is stronger evidence.
+            ports.sort_unstable_by_key(|p| (p.port, p.detached));
+            ports.dedup_by_key(|p| p.port);
             (!ports.is_empty()).then_some((session, ports))
         })
         .collect()

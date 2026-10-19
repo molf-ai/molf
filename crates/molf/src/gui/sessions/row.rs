@@ -1,7 +1,7 @@
 //! One row of the list (S1): a session's name, its agent's state, its
 //! ports and how long it has been as it is, and what a click, a drag and a
 //! right click do to it. One line, laid out as a past conversation's under
-//! its project (D430); its folder, its host, where it is open and what its
+//! its project (D433); its folder, its host, where it is open and what its
 //! agent last said are in its tooltip.
 
 use gpui_kit::component::{
@@ -38,7 +38,7 @@ const OPEN: &str = "icons/arrow-up-right.svg";
 
 /// The slot the state's glyph stands in — the dictation dot takes it for
 /// the seconds it lasts (V5) — wider than the glyph, so neither moves the
-/// name; centred on the column of a conversation's icon (D430).
+/// name; centred on the column of a conversation's icon (D433).
 const SLOT: f32 = 16.;
 /// From the slot to the name: the name starts where a conversation's
 /// title does.
@@ -46,7 +46,7 @@ const SLOT_GAP: f32 = look::LINE_GAP - (SLOT - look::LINE_ICON) / 2.;
 /// The pixel of border every row keeps for the keyboard's ring.
 const RING: f32 = 1.;
 
-/// How much of an agent's last reply a row's tooltip shows (D430): a few
+/// How much of an agent's last reply a row's tooltip shows (D433): a few
 /// lines at its width. The daemon sends its first line, which can be a
 /// whole paragraph (D423).
 const REPLY_CHARS: usize = 240;
@@ -112,7 +112,7 @@ fn tag(id: Key) -> String {
     if id.host == LOCAL { format!("{}", id.id) } else { format!("{}-{}", id.host, id.id) }
 }
 
-/// What a row's tooltip says (D430): what its one line has no room for.
+/// What a row's tooltip says (D433): what its one line has no room for.
 /// The second line it replaced said the folder's tail, the host, where the
 /// session is and "offline"; the tooltip has room for the whole folder and
 /// for what the agent last said.
@@ -370,7 +370,7 @@ impl SessionList {
             .into_any_element()
     }
 
-    /// The one line (D430): the name — or the field renaming it — then the
+    /// The one line (D433): the name — or the field renaming it — then the
     /// ports the session listens on, then how long its agent has been as it
     /// is; an agent waiting for the person says that instead, in the colour
     /// of it. The name gives way first, down to its floor (D333, D425),
@@ -616,7 +616,7 @@ mod tests {
 
     const HERE: Away = Away { hidden: false, other: None };
 
-    /// D430: what the second line said is in the tooltip — the whole
+    /// D433: what the second line said is in the tooltip — the whole
     /// folder, the host, where the session is, "offline" — and with it the
     /// start of what the agent last said, on one line, cut short.
     #[test]

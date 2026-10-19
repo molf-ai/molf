@@ -17,7 +17,7 @@ fn the_list_renames_and_hands_the_keyboard_back(cx: &mut TestAppContext) {
         vcx.run_until_parked();
         let row = vcx.debug_bounds("session-1").unwrap();
         let field = vcx.debug_bounds("session-rename-1").expect("the name's field");
-        assert_eq!(row.size.height, px(crate::gui::look::ROW_HEIGHT), "the row stays one line (D430)");
+        assert_eq!(row.size.height, px(crate::gui::look::ROW_HEIGHT), "the row stays one line (D433)");
         assert!(field.top() >= row.top() && field.bottom() <= row.bottom(), "the field fits it: {field:?}");
     }
     cx.simulate_input(window, "build");
@@ -44,7 +44,7 @@ fn a_hidden_session_comes_back_from_the_list(cx: &mut TestAppContext) {
     assert!(terminal_focused(window, 2, cx));
 }
 
-/// D430: a hidden agent's row is one line, dimmed, its whereabouts in its
+/// D433: a hidden agent's row is one line, dimmed, its whereabouts in its
 /// tooltip; it keeps its name beside its age, and Stop stays inside a
 /// 190–200 pt row on hover, which moves nothing.
 #[gpui_kit::test]
@@ -85,7 +85,7 @@ fn a_hidden_agent_keeps_its_name_and_stop_inside_a_narrow_row(cx: &mut TestAppCo
     assert_eq!(vcx.debug_bounds("session-2"), Some(row), "the tooltip moves nothing either");
 }
 
-/// D430: the row's tooltip says what its one line has no room for — the
+/// D433: the row's tooltip says what its one line has no room for — the
 /// folder, and the start of what the agent last said, wrapped at the
 /// tooltip's width — and nothing more for a session here, on this machine.
 #[gpui_kit::test]
@@ -113,7 +113,7 @@ fn a_row_s_tooltip_says_its_folder_and_what_the_agent_last_said(cx: &mut TestApp
     assert!(reply.size.width > px(200.) && reply.right() <= card.right(), "lines, not a word each: {reply:?}");
 }
 
-/// D430: an agent waiting for the person says so where its age would be,
+/// D433: an agent waiting for the person says so where its age would be,
 /// in the colour of it, on the row's one line; once it works again the age
 /// is back.
 #[gpui_kit::test]

@@ -414,7 +414,7 @@ fn conversations_wait_while_an_agent_works_in_the_project(cx: &mut TestAppContex
     assert!(has(cx, window, "conversation-c1"), "and back once it has gone");
 }
 
-/// D430: a session's row is one line laid out as the conversation's line
+/// D433: a session's row is one line laid out as the conversation's line
 /// under it — the same height, its glyph in the column of their icon, its
 /// name where their titles start, its ports on that line before its age —
 /// and the conversation, which nothing runs, is the one dimmed.

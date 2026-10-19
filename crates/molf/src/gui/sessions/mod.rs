@@ -6,7 +6,7 @@
 //! One list for every host (D211), as folders (S12, D290): the person's
 //! projects, the repositories none of them holds, "Other" of each host;
 //! sessions inside, a worktree's under its own line. A session of another
-//! host names it in its row's tooltip (D430); this machine's name none. What
+//! host names it in its row's tooltip (D433); this machine's name none. What
 //! keeps a host from being served is one line at the foot of the list,
 //! only while it does: a word, and a click for what to do about it —
 //! infrastructure stays out of sight while all is well.
@@ -484,7 +484,7 @@ impl SessionList {
     /// The foot of the list: a line per host that cannot be served as
     /// it is (D211) — a word, and on a click what it is and what to do.
     /// A host that is merely away with its rows in the list has none:
-    /// its rows fade, and their tooltips say "offline" (D430).
+    /// its rows fade, and their tooltips say "offline" (D433).
     fn foot(&self, shell: &Shell, cx: &Context<Self>) -> Option<AnyElement> {
         let lines: Vec<AnyElement> = shell
             .hosts()

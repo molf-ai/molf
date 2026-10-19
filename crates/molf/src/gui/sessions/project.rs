@@ -47,7 +47,7 @@ use crate::t;
 pub(crate) const RESUME: &str = "icons/message-square-text.svg";
 
 /// The hover group of a conversation's line: what it says comes whole
-/// under the pointer (D430).
+/// under the pointer (D433).
 const CONVERSATION: &str = "conversation";
 
 /// The mark of a worktree's line: Lucide's `git-branch`.
@@ -692,7 +692,7 @@ impl SessionList {
     /// The conversations the folder at `group` offers to resume (S13), at
     /// most `sidebar.conversations` of them, newest first: a line each, its
     /// title; a click resumes it in a new terminal of this window. A
-    /// session's row is laid out as one of them (D430): the same height,
+    /// session's row is laid out as one of them (D433): the same height,
     /// its glyph in the column of their icon, its name where their title
     /// starts.
     pub(super) fn conversations(
@@ -752,7 +752,7 @@ impl SessionList {
                             .gap(rems_from_px(look::LINE_GAP))
                             // Nothing runs in it until it is resumed: grey and
                             // dimmed, as a worktree nobody works in, beside
-                            // the running sessions' rows at full (D430);
+                            // the running sessions' rows at full (D433);
                             // whole under the pointer, which moves nothing.
                             // The window is opaque unless the file says
                             // otherwise (D425): over a light desktop behind a

@@ -11,7 +11,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Global, Pixels, Point,
-    SharedString, WeakEntity, Window, component::IndexPath, div, prelude::*,
+    ScrollWheelEvent, SharedString, WeakEntity, Window, component::IndexPath, div, prelude::*,
 };
 
 use super::{
@@ -33,8 +33,8 @@ struct Picker {
     rows: Vec<(SharedString, ThemeMode, Vec<char>)>,
     visible: Vec<usize>,
     query: SharedString,
-    /// Where the pointer was as the picker opened, until it moves or a key
-    /// is pressed (D442).
+    /// Where the pointer was as the picker opened, until it moves, a scroll
+    /// comes or a key is pressed (D442).
     resting: Option<Point<Pixels>>,
 }
 
@@ -208,7 +208,8 @@ impl Picker {
     /// has not moved — a click on a Settings row leaves it right there — and
     /// GPUI hovers the row that appeared beneath it (D442). Previewing that
     /// row showed a theme nobody pointed at, and the arrows started from it.
-    /// A key or a move of the pointer ends this; hover counts from then on.
+    /// A key, a move of the pointer or a scroll ends this; hover counts from
+    /// then on.
     fn under_resting_pointer(&mut self, window: &Window) -> bool {
         if window.last_input_was_keyboard() || self.resting != Some(window.mouse_position()) {
             self.resting = None;
@@ -308,6 +309,11 @@ impl Render for Picker {
             .id("theme-picker")
             .debug_selector(|| "theme-picker".to_owned())
             .track_focus(&self.focus)
+            // A two-finger scroll leaves the pointer where it rests, and GPUI
+            // hovers each row the list slides under it. Still resting, every
+            // one put the highlight back on the shown theme, and the
+            // highlight scrolled the list back to the top.
+            .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, _| this.resting = None))
             .key_context("CommandPalette")
             // Command normally clears a nonempty query on Escape. A preview
             // must instead roll back and close on the very first Escape.

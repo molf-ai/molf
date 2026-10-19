@@ -2,7 +2,7 @@
 //! settings file, including dismissal paths that skip dialog callbacks.
 
 use gpui_kit::{
-    Focusable as _,
+    Focusable as _, ScrollDelta, ScrollWheelEvent, TouchPhase,
     component::{Theme, ThemeMode, WindowExt as _},
 };
 
@@ -379,4 +379,54 @@ fn a_settings_row_picks_its_own_slot_and_leaves_the_mode(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(theme(cx).theme_name().as_ref(), "Flexoki Light");
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).settings().appearance.clone()), appearance);
+}
+
+/// D442: the list a Settings row opens scrolls under the pointer the click
+/// left on it. A scroll ends the resting pointer as a move does, and the row
+/// it brings under the pointer is shown. Before, each such row came back to
+/// the resting guard, which put the highlight on the slot's theme again and
+/// scrolled the list back to the top.
+#[gpui_kit::test]
+fn the_slot_list_scrolls_under_the_pointer_the_click_left(cx: &mut TestAppContext) {
+    launch_with_settings(cx, Daemon::default(), Some(SETTINGS));
+    let window = cx.windows()[0];
+    let settings = open_settings(cx, window, "nav-appearance");
+    VisualTestContext::from_window(settings, cx).update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    press(cx, settings, "theme-dark");
+    assert_eq!(theme(cx).theme_name().as_ref(), "Tokyo Night");
+    let mut vcx = VisualTestContext::from_window(settings, cx);
+    let at = vcx.update(|window, _| window.mouse_position());
+    let first = vcx.debug_bounds("theme-picker-row-Tokyo Night").expect("the slot's theme first");
+    let picker = vcx.debug_bounds("theme-picker").expect("the picker");
+    assert!(picker.contains(&at), "the click left the pointer {at:?} over the list {picker:?}");
+
+    let scroll = |touch_phase, y: f32| ScrollWheelEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(y))),
+        modifiers: Modifiers::default(),
+        touch_phase,
+    };
+    for (phase, y) in
+        [(TouchPhase::Started, 0.), (TouchPhase::Moved, -120.), (TouchPhase::Moved, -120.), (TouchPhase::Ended, 0.)]
+    {
+        vcx.simulate_event(scroll(phase, y));
+    }
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(settings, cx);
+    if let Some(now) = vcx.debug_bounds("theme-picker-row-Tokyo Night") {
+        assert!(now.top() <= first.top() - px(200.), "the list scrolled: its first row from {first:?} to {now:?}");
+    }
+    let shown = theme(cx);
+    assert!(shown.is_dark(), "a theme of the slot");
+    assert_ne!(shown.theme_name().as_ref(), "Tokyo Night", "the row the scroll brought under the pointer");
+    let row = vcx
+        .debug_bounds(leak(format!("theme-picker-row-{}", shown.theme_name())))
+        .expect("the shown theme's row in sight");
+    assert!((row.center().y - at.y).abs() < row.size.height, "{row:?} under the pointer {at:?}");
+
+    cx.simulate_keystrokes(settings, "escape");
+    cx.run_until_parked();
+    assert!(!dialog_open(cx, settings));
+    assert_eq!(theme(cx).theme_name().as_ref(), "Flexoki Light");
 }

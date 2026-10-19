@@ -362,6 +362,8 @@ port-open = Open localhost:{ $port } in the browser
 port-forward-open = Forward { $port } here and open it in the browser
 port-forwarding = Forwarding { $port }…
 port-forwarded = Forwarded to localhost:{ $local }. Click to open it.
+# Its own number was taken on this machine (D447).
+port-forwarded-elsewhere = Port { $port } is taken on this machine: forwarded to localhost:{ $local } instead. Click to open it.
 port-stop-forwarding = Stop forwarding { $port }
 port-no-free = No port near { $port } is free on this machine to forward it to.
 port-forward-failed = Port { $port } could not be forwarded: { $reason }
@@ -1060,6 +1062,8 @@ settings-confirm-close = Ask before closing a running terminal
 settings-confirm-close-about = When a program still runs in it. Off: the tab closes and the program stops.
 settings-confirm-stop = Ask before stopping an agent
 settings-confirm-stop-about = Stop in the session list, when an agent runs in the session. Off: it stops at once.
+settings-ports-auto = Forward other hosts’ ports
+settings-ports-auto-about = A server a session on another host starts opens at localhost here at once, on its own port when that is free. Off: its port is forwarded at the first click in the session list.
 settings-option-as-alt = Option as Alt
 settings-option-as-alt-about = Off: Option types special characters, such as å. Otherwise the Option keys you pick reach programs as Alt, in new sessions.
 settings-option-off = Off

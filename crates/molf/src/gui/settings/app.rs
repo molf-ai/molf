@@ -134,6 +134,7 @@ impl SettingsView {
     pub(super) fn terminal_page(&mut self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
         let terminal = shell.read(cx).settings().terminal.clone();
+        let ports_auto = shell.read(cx).settings().ports.auto;
         let font = mono(cx);
         let size = terminal.font_size.get();
 
@@ -212,6 +213,16 @@ impl SettingsView {
                 t!("settings-confirm-stop"),
                 Some(t!("settings-confirm-stop-about").into()),
                 toggle("confirm-stop", "confirm_stop", t!("settings-confirm-stop"), terminal.confirm_stop),
+            ),
+            // The session list's other knob (D447), beside its Stop: what
+            // a dev server on another host is at here.
+            row(
+                colors,
+                t!("settings-ports-auto"),
+                Some(t!("settings-ports-auto-about").into()),
+                switch("ports-auto", t!("settings-ports-auto"), ports_auto, |on, _, cx| {
+                    with_shell(cx, move |shell, cx| shell.edit_settings(vec![Edit::set(&["ports", "auto"], on)], cx))
+                }),
             ),
         ];
         behavior.extend(self.option_as_alt(colors, cx));

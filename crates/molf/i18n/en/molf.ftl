@@ -224,6 +224,11 @@ cmd-voice-dictate = Start or stop dictation
 cmd-voice-cancel = Cancel dictation
 
 cmd-appearance-select-theme = Theme: { $name }
+cmd-appearance-browse-themes = Select Theme…
+theme-picker-placeholder = Find a theme
+theme-picker-empty = No theme matches.
+theme-picker-current = Current
+settings-browse-themes = Browse themes…
 cmd-appearance-select-mode-system = Appearance: follow the system
 cmd-appearance-select-mode-light = Appearance: light
 cmd-appearance-select-mode-dark = Appearance: dark

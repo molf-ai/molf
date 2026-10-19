@@ -53,6 +53,7 @@
         "cmd-alt-shift-right": ["workspace::MoveTabToPane", { "dir": "right" }],
 
         "cmd-shift-p": "workspace::CommandPalette",
+        "cmd-k cmd-t": "appearance::BrowseThemes",
         // ⌘P finds a session, as it finds a file elsewhere.
         "cmd-p": "workspace::SwitchSession",
         "cmd-b": "workspace::FocusSidebar",

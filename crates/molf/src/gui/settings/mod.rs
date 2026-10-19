@@ -617,6 +617,9 @@ impl Render for SettingsView {
             .id("settings")
             .track_focus(&self.focus)
             .key_context("Settings")
+            .on_action(|_: &molf_keymap::actions::appearance::BrowseThemes, window, cx| {
+                crate::gui::theme_picker::open(window, cx)
+            })
             .size_full()
             .bg(frame)
             .text_color(colors.text)

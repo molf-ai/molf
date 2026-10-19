@@ -62,6 +62,7 @@
 
         // Where Ghostty and VS Code keep the palette.
         "ctrl-shift-p": "workspace::CommandPalette",
+        "ctrl-k ctrl-t": "appearance::BrowseThemes",
         "ctrl-shift-space": "workspace::SwitchSession",
         "ctrl-shift-b": "workspace::FocusSidebar",
         // The Changes panel (D300): G for git, as in VS Code's source control.

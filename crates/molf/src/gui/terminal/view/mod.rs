@@ -333,6 +333,11 @@ impl TerminalView {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(in crate::gui) fn look_for_tests(&self) -> &TerminalLook {
+        &self.look
+    }
+
     /// A bell flashes the frame; the dot on a tab nobody is looking at is the
     /// shell's to keep, as only it knows who looks (S10, T10).
     pub fn apply_meta(&mut self, meta: &SessionMeta, cx: &mut Context<Self>) {

@@ -156,6 +156,12 @@ impl Shell {
     pub fn apply_appearance(&mut self, cx: &mut Context<Self>) {
         let appearance = cx.window_appearance();
         crate::gui::themes::apply(&self.settings().appearance, appearance, cx);
+        self.refresh_theme(cx);
+    }
+
+    /// A preview already installed the global theme. Repaint the existing
+    /// terminal entities without re-reading settings or loading fonts.
+    pub(in crate::gui) fn refresh_theme(&mut self, cx: &mut Context<Self>) {
         let look = self.look(cx);
         for (view, _) in self.views.values() {
             view.update(cx, |view, cx| view.set_look(look.clone(), cx));

@@ -21,6 +21,7 @@ fn conversation(id: &str, cwd: &str) -> molf_proto::Conversation {
         title: format!("talk {id}"),
         modified: 10,
         config_dir: None,
+        repo: None,
     }
 }
 

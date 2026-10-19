@@ -23,6 +23,8 @@ fn spelled(folder: &Path) -> String {
 /// A transcript of conversation `id` that ran in `folder`, under the
 /// configuration directory `config` of `home`.
 fn transcript(home: &Path, config: &str, folder: &Path, id: &str) -> PathBuf {
+    // The folder is there: the list leaves out a gone folder's (D446).
+    std::fs::create_dir_all(folder).unwrap();
     let dir = home.join(config).join("projects").join(spelled(folder));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{id}.jsonl"));

@@ -47,6 +47,11 @@ pub enum Need {
     Daemon,
     /// Voice input turned on in the daemon's settings (V8).
     Voice,
+    /// A paste service connected on the host the command acts on (D400).
+    /// The palette does not list a command that needs it while none is,
+    /// rather than dimming it: an integration not wanted is not a reason
+    /// to see its commands.
+    Paste,
 }
 
 /// The catalogue key of a command's name.
@@ -391,6 +396,12 @@ commands! {
 
     keymap {
         OpenFile () => "cmd-keymap-open-file";
+    }
+
+    integrations {
+        /// The clipboard's text published on paste.dev.su through the host
+        /// of the tab in front; the page's address replaces it (D405).
+        PublishClipboard () needs [Paste] => "cmd-integrations-publish-clipboard";
     }
 
     daemon {

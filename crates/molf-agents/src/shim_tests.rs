@@ -598,6 +598,69 @@ fn whoever_chose_last_on_the_way_wins_the_account() {
     assert_eq!(world.account(false, &[("CLAUDE_CONFIG_DIR", "/mine")]), ["config=/mine", "chosen=unset"]);
 }
 
+/// D404: flof's MCP server is added while the daemon keeps its file, in
+/// front of what the person typed, as one `--mcp-config=` word — a prompt
+/// after it stays a prompt.
+#[test]
+fn claude_gets_the_mcp_server_only_while_its_file_is_there() {
+    let world = world();
+    stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
+    world.install();
+    let path = world.path(&[&world.shims, &world.real]);
+    let settings = format!("[{}]", world.runtime.join("claude-hooks.json").display());
+    let config = format!("[--mcp-config={}]", crate::mcp::mcp_file(&world.runtime).display());
+
+    world.run("claude", &path, true, &["fix the bug"]);
+    assert_eq!(world.reported("claude")[2..], ["[--settings]", settings.as_str(), "[fix the bug]"], "no file");
+
+    crate::mcp::enable(&world.runtime).unwrap();
+    world.run("claude", &path, true, &["fix the bug"]);
+    assert_eq!(world.reported("claude")[2..], ["[--settings]", settings.as_str(), config.as_str(), "[fix the bug]"]);
+
+    // With the person's own `--settings` the hooks stand aside; the server
+    // does not.
+    world.run("claude", &path, true, &["--settings", "{}"]);
+    assert_eq!(world.reported("claude")[2..], [config.as_str(), "[--settings]", "[{}]"]);
+
+    // "Only my servers": nothing of ours.
+    for strict in ["--strict-mcp-config", "--strict-mcp-config=true"] {
+        world.run("claude", &path, true, &[strict, "--mcp-config", "mine.json"]);
+        assert!(!world.reported("claude").contains(&config), "{strict}");
+    }
+    // …unless it is a prompt's word.
+    world.run("claude", &path, true, &["--", "--strict-mcp-config"]);
+    assert!(world.reported("claude").contains(&config));
+
+    // Outside molf, nothing at all.
+    world.run("claude", &path, false, &["x"]);
+    assert_eq!(world.reported("claude")[2..], ["[x]"]);
+
+    crate::mcp::disable(&world.runtime).unwrap();
+    world.run("claude", &path, true, &["x"]);
+    assert!(!world.reported("claude").contains(&config), "the file gone, the server gone");
+}
+
+#[test]
+fn codex_gets_the_mcp_server_as_overrides_while_its_file_is_there() {
+    let world = world();
+    stand_in(&world.real, "codex", "codex-cli 0.163.0");
+    world.install();
+    let path = world.path(&[&world.shims, &world.real]);
+    world.run("codex", &path, true, &["exec", "hi"]);
+    assert!(!world.reported("codex").iter().any(|word| word.contains("mcp_servers")));
+
+    crate::mcp::enable(&world.runtime).unwrap();
+    world.run("codex", &path, true, &["exec", "hi"]);
+    let report = world.reported("codex");
+    let ours: Vec<&String> = report.iter().filter(|word| word.starts_with("[mcp_servers.flof.")).collect();
+    assert_eq!(ours.len(), 3, "{report:?}");
+    let at = report.iter().position(|word| word == "[exec]").unwrap();
+    assert!(report.iter().position(|word| word.starts_with("[mcp_servers.")).unwrap() < at, "before the person's");
+    assert_eq!(report[at..], ["[exec]", "[hi]"]);
+    let runtime = world.runtime.display();
+    assert!(report.contains(&format!("[mcp_servers.flof.args=[\"mcp\",\"--runtime-dir\",\"{runtime}\"]]")));
+}
+
 /// D370: Codex's shim reads its own file into `CODEX_HOME`, by the same
 /// rules as Claude Code's — and the two choices never mix.
 #[test]

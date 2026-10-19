@@ -145,6 +145,10 @@ impl Actions {
 /// The tray's own list: the answer to `Subscribe`, then every change.
 /// Replies and updates come down one channel so that the answer is never
 /// taken in over a newer update (D93).
+#[allow(
+    clippy::large_enum_variant,
+    reason = "an `Update` passes through once, by value; boxing it costs an allocation"
+)]
 enum Message {
     Snapshot(DaemonState),
     Update(Update),

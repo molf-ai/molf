@@ -534,6 +534,9 @@ impl Shell {
                 if let Some(accounts) = change.accounts {
                     link.accounts = Some(accounts);
                 }
+                if let Some(integrations) = change.integrations {
+                    link.integrations = integrations;
+                }
                 // The host's name and its account are the tray's too (D411).
                 self.share_with_tray(cx);
                 cx.notify();

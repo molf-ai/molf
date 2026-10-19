@@ -29,6 +29,10 @@ pub fn describe_on(error: &CallError, host: Option<&str>) -> String {
             Some(host) => t!("error-unsupported-on", host = host),
             None => t!("error-unsupported"),
         },
+        // An integration says why in its own terms (D400).
+        ErrorCode::Failed if error.integration_failure().is_some() => {
+            describe_integration(error.integration_failure().expect("checked"), host)
+        }
         // `Transcribe` says why in its own terms (V6); the details in slots
         // are the service's words, quoted, not ours to translate.
         ErrorCode::Failed => match error.voice_failure() {
@@ -91,6 +95,33 @@ pub fn describe_on(error: &CallError, host: Option<&str>) -> String {
         // Whether it happened is not known. Said as such: not as a success,
         // and not as something to try again.
         ErrorCode::Unknown => t!("error-unknown"),
+    }
+}
+
+/// Why an integration call did nothing (D400). The service's and the
+/// transport's words go into slots quoted; a status is a code, shown as it
+/// is.
+pub fn describe_integration(failure: &molf_proto::IntegrationFailure, host: Option<&str>) -> String {
+    use molf_proto::IntegrationFailure as F;
+    match failure {
+        F::UnknownIntegration => t!("integration-unknown"),
+        F::NotConnected => match host {
+            Some(host) => t!("integration-not-connected-on", host = host),
+            None => t!("integration-not-connected"),
+        },
+        F::BadToken => t!("integration-bad-token"),
+        F::BadBaseUrl => t!("integration-bad-base-url"),
+        F::Empty => t!("integration-empty"),
+        F::TooLarge { limit } => t!("integration-too-large", limit = limit.to_string()),
+        F::Refused { status: 401, .. } => t!("integration-unauthorized"),
+        F::Refused { status: 403, .. } => t!("integration-forbidden"),
+        F::Refused { status: 429, .. } => t!("integration-rate-limited"),
+        F::Refused { status, message: Some(message), .. } => {
+            t!("integration-refused", status = status.to_string(), detail = message.as_str())
+        }
+        F::Refused { status, message: None, .. } => t!("integration-refused-bare", status = status.to_string()),
+        F::Unreachable { detail } => t!("integration-unreachable", detail = detail.as_str()),
+        F::Unreadable { detail } => t!("integration-unreadable", detail = detail.as_str()),
     }
 }
 

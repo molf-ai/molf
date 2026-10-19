@@ -1,8 +1,8 @@
 # What molf-server says to a person on the command line. The daemon itself
 # says nothing to anyone: it answers in codes (L3).
 
-server-unknown-command = Unknown command: { $command }. The commands are daemon, proxy, status, stop, pair, devices, ctl, hook and version.
-server-no-command = molf-server is started by molf. The commands are daemon, proxy, status, stop, pair, devices, ctl, hook and version.
+server-unknown-command = Unknown command: { $command }. The commands are daemon, proxy, status, stop, pair, devices, ctl, mcp, hook and version.
+server-no-command = molf-server is started by molf. The commands are daemon, proxy, status, stop, pair, devices, ctl, mcp, hook and version.
 server-revoke-alone = --revoke goes with devices.
 server-unknown-option = Unknown option: { $option }
 server-missing-value = { $option } needs a value.
@@ -75,6 +75,12 @@ ctl-usage =
       kill ID                           end a session
       worktree new --repo DIR --branch NAME [--base REF] [--name NAME] [--command CMD]
                                         add a git worktree beside the repository, start a session in it
+      integrations [list]               what this host is connected to
+      integrations connect ID --token-file FILE [--base-url URL]
+                                        connect ID (pastedev) with the token in FILE ("-" reads standard input)
+      integrations disconnect ID        forget ID's token
+      integrations publish [FILE] [--name NAME] [--kind code|markdown|html]
+                                        publish FILE ("-" or none reads standard input) and print its address
       transcribe FILE [--prepare]       a recording into text by the daemon's dictation ("-" reads standard input);
                                         --prepare loads the model first and says where it runs
 
@@ -112,3 +118,41 @@ ctl-voice-no-python = Python could not be started for the local recogniser ({ $c
 ctl-voice-no-whisper = { $command } has no faster-whisper ({ $error }). Install it with “{ $command } -m pip install faster-whisper”, or name another Python in “voice.whisper.command”.
 ctl-voice-no-model = The whisper model { $model } could not be loaded: { $error }
 ctl-voice-recogniser = The local recogniser failed: { $error }
+ctl-missing-integration = Which integration? Give its id: pastedev.
+ctl-bad-kind = --kind takes code, markdown or html, not { $value }.
+ctl-file-not-text = { $path } is not text.
+
+## Integrations (D400): ctl, and what the MCP server tells an agent
+
+integration-unknown = There is no integration of that name here. The one there is: pastedev.
+integration-not-connected = paste.dev.su is not connected on this host. Connect it in flof under Settings, Integrations, or with "molf-server ctl integrations connect pastedev --token-file -".
+integration-bad-token = That is not a token: it is empty, or has spaces or line breaks in it.
+integration-bad-base-url = The address must start with https:// — plain http:// only to this machine.
+integration-empty = There is nothing to publish.
+integration-too-large = That is more than paste.dev.su takes: { $limit } bytes at most. Nothing was sent.
+integration-unauthorized = paste.dev.su did not accept the token. Connect again with a new one.
+integration-rate-limited = paste.dev.su says too many requests. Try again in a minute.
+integration-refused = paste.dev.su refused ({ $status }): { $message }
+integration-refused-bare = paste.dev.su refused with status { $status }.
+integration-unreachable = paste.dev.su could not be reached: { $detail }
+integration-unreadable = The answer could not be read: { $detail }
+
+## flof's MCP server: what an agent and its client read
+
+mcp-instructions = Tools of the integrations connected in flof on this host. paste.dev.su publishes text as a public page and returns its address; publish only what the person asked to share, never secrets.
+mcp-paste-publish-title = Publish to paste.dev.su
+mcp-paste-publish-about = Publish text on paste.dev.su as a public page and return its URL. Use it when the person asks to share something as a link: a report, a log, a diff, a snippet of code. The page is public: never publish secrets, tokens or private data.
+mcp-paste-publish-file-title = Publish a file to paste.dev.su
+mcp-paste-publish-file-about = Publish a text file on paste.dev.su as a public page and return its URL, without reading it into the conversation first. The type follows the file's extension unless kind says otherwise. The page is public: never publish secrets, tokens or private data.
+mcp-content-about = The text to publish, at most 1 MiB.
+mcp-name-about = A name for the page, such as a file name. Optional.
+mcp-file-name-about = A name for the page. The file's own name if left out.
+mcp-path-about = The file to publish: absolute, or relative to the folder the agent runs in.
+mcp-kind-about = How the page shows the text: code (the default), markdown or html.
+mcp-url-about = The address of the published page.
+mcp-no-arguments = The tool takes its arguments as an object.
+mcp-missing = { $field } is required.
+mcp-not-text = { $field } must be a string.
+mcp-bad-kind = kind takes code, markdown or html, not { $kind }.
+mcp-file-unreadable = { $path } could not be read: { $error }
+mcp-file-not-text = { $path } is not text: paste.dev.su publishes text only.

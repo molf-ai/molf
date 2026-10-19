@@ -234,10 +234,16 @@ pub(crate) fn resume_args(argv: &[String], settings: &Path, id: &str) -> Result<
         None => &[][..],
     };
     let mut carried = vec!["--resume".to_string(), id.to_string()];
+    // The shim's own MCP word (D404) comes back with the next launch; carried
+    // too, the server would be there twice.
+    let server = settings.parent().map(|runtime| format!("--mcp-config={}", crate::mcp::mcp_file(runtime).display()));
     let mut words = theirs.iter().peekable();
     while let Some(word) = words.next() {
         if word == "--" {
             break;
+        }
+        if Some(word) == server.as_ref() {
+            continue;
         }
         if print(word) {
             return Err(Unresumable::NotInteractive);
@@ -444,6 +450,19 @@ mod tests {
         let mut expected = words("--resume i --append-system-prompt");
         expected.push("be brief".into());
         assert_eq!(resume_args(&argv, settings, "i").unwrap(), expected);
+    }
+
+    #[test]
+    fn the_shims_mcp_word_is_not_carried_and_the_persons_is() {
+        let settings = Path::new("/run/molf/claude-hooks.json");
+        let argv = words(
+            "claude --settings /run/molf/claude-hooks.json --mcp-config=/run/molf/mcp.json
+             --mcp-config=/home/u/mine.json --model opus",
+        );
+        assert_eq!(
+            resume_args(&argv, settings, "i").unwrap(),
+            words("--resume i --mcp-config=/home/u/mine.json --model opus")
+        );
     }
 
     #[test]

@@ -97,6 +97,7 @@ fn an_agent_is_shown_as_a_chat_and_written_to_from_it(cx: &mut TestAppContext) {
     );
     assert!(has(cx, window, "chat-user-0"));
     assert!(has(cx, window, "chat-assistant-1"));
+    assert!(has(cx, window, "chat-menu-0") && has(cx, window, "chat-menu-1"));
 
     cx.simulate_input(window, "and the tests");
     cx.simulate_keystrokes(window, "enter");
@@ -260,6 +261,8 @@ fn what_the_cli_says_for_the_person_is_no_bubble_of_theirs(cx: &mut TestAppConte
         assert!(has(cx, window, leak(row.into())), "{row}");
     }
     assert!(has(cx, window, "chat-user-5") && has(cx, window, "chat-image-tile-5-1"), "a picture's tile");
+    assert!(has(cx, window, "chat-menu-0") && has(cx, window, "chat-menu-5"), "messages keep their menus");
+    assert!(!has(cx, window, "chat-menu-2"), "a command notice is not a message to publish");
 
     // The task opens for its result, the output for the rest of it.
     let mut vcx = VisualTestContext::from_window(window, cx);
@@ -271,6 +274,60 @@ fn what_the_cli_says_for_the_person_is_no_bubble_of_theirs(cx: &mut TestAppConte
     let output = vcx.debug_bounds("chat-output-3").unwrap();
     assert!(output.size.height > row.size.height, "the output's two lines: {output:?}");
     assert_eq!(row.size.height, closed, "the line itself stays one line; its result opens under it");
+}
+
+/// D361, D405: publishing a message keeps its image markers; an agent's
+/// answer keeps its Markdown. Both menus use the session's fake daemon.
+#[gpui_kit::test]
+fn messages_with_pictures_and_agent_answers_can_be_published(cx: &mut TestAppContext) {
+    use molf_proto::{AgentState, ChatItem, ChatLive, IntegrationInfo, PASTEDEV, PasteKind, PasteSource};
+    let daemon = Daemon::default();
+    *daemon.0.pastedev.borrow_mut() = Some(IntegrationInfo {
+        id: PASTEDEV.into(),
+        connected: true,
+        account: Some("tester".into()),
+        base_url: Some("http://127.0.0.1:1".into()),
+        unverified: false,
+        problem: None,
+    });
+    let window = start_with(cx, 1, daemon.clone());
+    claude(cx, AgentState::Present);
+    cx.simulate_keystrokes(window, "ctrl-shift-j");
+    cx.run_until_parked();
+    let question = "look at [Image #1]";
+    let answer = "The fix is in `main.rs`.";
+    chat_update(
+        cx,
+        true,
+        0,
+        vec![ChatItem::User { text: question.into(), images: 1 }, ChatItem::Assistant { text: answer.into() }],
+        ChatLive::default(),
+    );
+    assert!(has(cx, window, "chat-image-tile-0-1"));
+    for menu in ["chat-menu-0", "chat-menu-1"] {
+        press(cx, window, menu);
+        cx.simulate_keystrokes(window, "down down enter");
+        cx.run_until_parked();
+    }
+    let published: Vec<_> = daemon
+        .0
+        .calls
+        .borrow()
+        .iter()
+        .filter_map(|call| match call {
+            Call::PublishPaste { source, kind, .. } => Some((source.clone(), *kind)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        published,
+        [
+            (PasteSource::Text { content: question.into() }, None),
+            (PasteSource::Text { content: answer.into() }, Some(PasteKind::Markdown)),
+        ]
+    );
+    let clipboard = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(clipboard.as_deref(), Some("http://127.0.0.1:1/c/abc"));
 }
 
 /// The composer's commands, as the daemon was asked to type them.

@@ -25,7 +25,8 @@
 
 mod args;
 mod claude;
-mod conn;
+pub(crate) mod conn;
+pub(crate) mod integrations;
 mod screen;
 mod submit;
 mod wait;
@@ -71,6 +72,11 @@ impl Failure {
     pub fn new(code: &'static str, exit: i32, message: String) -> Self {
         Self { code, exit, message }
     }
+
+    /// The sentence a person reads.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
 }
 
 /// `args` are what follows `ctl`.
@@ -97,6 +103,12 @@ pub fn run(args: Vec<String>) -> i32 {
         Command::LastMessage { id, transcript, wait } => last_message(&dirs, &id, transcript, wait),
         Command::Kill { id } => kill(&dirs, &id),
         Command::WorktreeNew { repo, branch, base, session } => worktree_new(&dirs, &repo, &branch, base, session),
+        Command::Integrations => integrations::list(&dirs),
+        Command::IntegrationConnect { id, token_file, base_url } => {
+            integrations::connect(&dirs, &id, &token_file, base_url)
+        }
+        Command::IntegrationDisconnect { id } => integrations::disconnect(&dirs, &id),
+        Command::IntegrationPublish { file, name, kind } => integrations::publish(&dirs, &file, name, kind),
         Command::Transcribe { file, prepare } => transcribe(&dirs, file.as_deref(), prepare),
     };
     match answered {
@@ -129,6 +141,8 @@ fn usage_text(usage: &Usage) -> String {
         Usage::BadNumber { option, value } => t!("ctl-bad-number", option = option.clone(), value = value.clone()),
         Usage::BadUntil(value) => t!("ctl-bad-until", value = value.clone()),
         Usage::Extra(argument) => t!("ctl-extra-argument", argument = argument.clone()),
+        Usage::MissingIntegration => t!("ctl-missing-integration"),
+        Usage::BadKind(value) => t!("ctl-bad-kind", value = value.clone()),
     }
 }
 

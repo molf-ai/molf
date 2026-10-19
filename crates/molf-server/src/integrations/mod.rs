@@ -1,0 +1,124 @@
+//! The services this host is connected to (D400): their tokens on disk
+//! (`store`, D401), the requests made with them (`pastedev`, D402), and what
+//! clients are told — never the token.
+//!
+//! The hub's side — connecting, publishing, telling every subscriber — is
+//! `hub/integrations.rs`; the calls on a connection are
+//! `server/integrations.rs`; the agents' way in is `molf-server mcp`.
+
+pub mod pastedev;
+pub mod store;
+#[cfg(test)]
+mod tests;
+
+use std::{collections::BTreeMap, sync::Mutex};
+
+use molf_platform::Dirs;
+use molf_proto::{IntegrationFailure, IntegrationInfo, PASTEDEV};
+
+use self::store::{Store, Stored, Token};
+
+/// Every integration this build knows, in the order a page lists them.
+pub const KNOWN: &[&str] = &[PASTEDEV];
+
+/// What the daemon holds of one connected integration.
+struct Entry {
+    stored: Stored,
+    /// The last use went wrong in a way the person should hear of.
+    problem: Option<IntegrationFailure>,
+}
+
+pub struct Integrations {
+    pub store: Store,
+    entries: Mutex<BTreeMap<&'static str, Entry>>,
+    /// Connecting and disconnecting one at a time, file and state together.
+    pub(crate) writing: Mutex<()>,
+}
+
+/// A kept integration as the checks of a new one would take it: a file
+/// edited by hand to `http://` elsewhere, or to a token no header holds, is
+/// not used — the token would go out in the clear, or break the request.
+fn usable(id: &str, stored: Stored) -> Option<Stored> {
+    let token = Token::parse(stored.token.expose()).ok();
+    let base = store::base_url(Some(&stored.base_url), pastedev::BASE).ok();
+    match (token, base) {
+        (Some(token), Some(base_url)) => Some(Stored { token, base_url, ..stored }),
+        _ => {
+            tracing::warn!(integration = id, "the kept token or its address does not pass the checks: not used");
+            None
+        }
+    }
+}
+
+/// One of [`KNOWN`], as the static name.
+pub fn known(id: &str) -> Result<&'static str, IntegrationFailure> {
+    KNOWN.iter().copied().find(|known| *known == id).ok_or(IntegrationFailure::UnknownIntegration)
+}
+
+impl Integrations {
+    /// What is kept on disk, as the last daemon left it.
+    pub fn new(dirs: &Dirs) -> Integrations {
+        let store = Store::new(&dirs.state);
+        let entries = KNOWN
+            .iter()
+            .filter_map(|id| Some((*id, Entry { stored: usable(id, store.load(id)?)?, problem: None })))
+            .collect();
+        Integrations { store, entries: Mutex::new(entries), writing: Mutex::new(()) }
+    }
+
+    /// Every known integration as a client is told it.
+    pub fn list(&self) -> Vec<IntegrationInfo> {
+        let entries = self.entries.lock().unwrap();
+        KNOWN
+            .iter()
+            .map(|id| match entries.get(id) {
+                Some(entry) => IntegrationInfo {
+                    id: id.to_string(),
+                    connected: true,
+                    account: entry.stored.account.clone(),
+                    base_url: Some(entry.stored.base_url.clone()),
+                    unverified: !entry.stored.verified,
+                    problem: entry.problem.clone(),
+                },
+                None => IntegrationInfo {
+                    id: id.to_string(),
+                    connected: false,
+                    account: None,
+                    base_url: None,
+                    unverified: false,
+                    problem: None,
+                },
+            })
+            .collect()
+    }
+
+    pub fn any_connected(&self) -> bool {
+        !self.entries.lock().unwrap().is_empty()
+    }
+
+    /// The token and the address of `id`, for one request.
+    pub fn credentials(&self, id: &'static str) -> Option<(Token, String)> {
+        self.entries.lock().unwrap().get(id).map(|entry| (entry.stored.token.clone(), entry.stored.base_url.clone()))
+    }
+
+    pub(crate) fn put(&self, id: &'static str, stored: Stored) {
+        self.entries.lock().unwrap().insert(id, Entry { stored, problem: None });
+    }
+
+    pub(crate) fn forget(&self, id: &'static str) -> bool {
+        self.entries.lock().unwrap().remove(id).is_some()
+    }
+
+    /// Whether this changed what clients are told. Only for the token in
+    /// use still: one replaced meanwhile is not the one that failed.
+    pub(crate) fn set_problem(&self, id: &'static str, token: &Token, problem: Option<IntegrationFailure>) -> bool {
+        let mut entries = self.entries.lock().unwrap();
+        match entries.get_mut(id) {
+            Some(entry) if entry.stored.token == *token && entry.problem != problem => {
+                entry.problem = problem;
+                true
+            }
+            _ => false,
+        }
+    }
+}

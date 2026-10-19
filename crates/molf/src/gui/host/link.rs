@@ -53,6 +53,9 @@ pub(in crate::gui) struct Link {
     /// said; `None` while not connected.
     pub(in crate::gui) accounts: Option<molf_proto::Accounts>,
     pub(in crate::gui) codex_accounts: Option<molf_proto::Accounts>,
+    /// Its integrations as its daemon last said (D400); empty while not
+    /// connected.
+    pub(in crate::gui) integrations: Vec<molf_proto::IntegrationInfo>,
     /// `daemon.json` as the daemon last said it (C13). Asked for when the
     /// settings window first opens on this connection, and kept up to date
     /// by the daemon from then on.
@@ -109,6 +112,7 @@ impl Link {
             problems: Vec::new(),
             accounts: None,
             codex_accounts: None,
+            integrations: Vec::new(),
             daemon_settings: None,
             daemon_settings_revision: 0,
             settings_asked: false,
@@ -353,6 +357,7 @@ impl Shell {
         link.problems = state.problems.clone();
         link.accounts = state.accounts.clone();
         link.codex_accounts = state.codex_accounts.clone();
+        link.integrations = state.integrations.clone().unwrap_or_default();
         link.voice = state.voice;
         link.machine.name = state.name.clone();
         // Online before the list goes in: what the list says to tell its
@@ -398,6 +403,7 @@ impl Shell {
         link.problems.clear();
         link.accounts = None;
         link.codex_accounts = None;
+        link.integrations.clear();
         link.settings_asked = false;
         for (_, (view, _)) in self.views.iter().filter(|(k, _)| k.host == host) {
             view.update(cx, |view, cx| view.connection_changed(false, cx));

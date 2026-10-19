@@ -135,5 +135,12 @@
       ["ESC", "/", { "key": "-", "popup": "|" }, "HOME", "UP", "END", "PGUP"],
       ["TAB", "CTRL", "ALT", "LEFT", "DOWN", "RIGHT", "PGDN"]
     ]
+  },
+  "integrations": {
+    // Claude Code and Codex started in this host's terminals get flof's MCP
+    // server while an integration such as paste.dev.su is connected: one
+    // tool per service, the token kept by the daemon. Your own MCP servers
+    // stay as they are. false: agents get none. New agent runs only.
+    "agents": true
   }
 }

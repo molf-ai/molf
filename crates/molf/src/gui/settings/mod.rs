@@ -19,6 +19,7 @@ mod daemon;
 mod devices;
 mod dictation;
 mod host;
+mod integrations;
 mod keyboard;
 mod microphone;
 mod sounds;
@@ -59,6 +60,8 @@ pub enum Section {
     Sessions,
     Agents,
     Agent(Agent),
+    /// The services the host is connected to (D400).
+    Integrations,
     Dictation,
     Devices,
     Background,
@@ -117,6 +120,7 @@ impl Section {
             | Section::Sessions
             | Section::Agents
             | Section::Agent(_)
+            | Section::Integrations
             | Section::Dictation
             | Section::Devices
             | Section::Background => Some(File::Daemon),
@@ -135,6 +139,7 @@ impl Section {
             Section::Agents => "agents",
             Section::Agent(Agent::Claude) => "agent-claude",
             Section::Agent(Agent::Codex) => "agent-codex",
+            Section::Integrations => "integrations",
             Section::Dictation => "dictation",
             Section::Devices => "devices",
             Section::Background => "background",
@@ -456,6 +461,7 @@ impl SettingsView {
                     out.push(self.sub_item(Section::Agent(agent), agent.name().into(), colors, cx));
                 }
             }
+            out.push(self.sub_item(Section::Integrations, t!("settings-integrations").into(), colors, cx));
             out.push(self.sub_item(Section::Dictation, t!("settings-dictation").into(), colors, cx));
             out.push(self.sub_item(Section::Devices, t!("settings-devices").into(), colors, cx));
             out.push(self.sub_item(Section::Background, t!("settings-background").into(), colors, cx));
@@ -503,6 +509,7 @@ impl SettingsView {
             Section::Sessions => (t!("settings-sessions"), t!("settings-sessions-about")),
             Section::Agents => (t!("settings-agents"), t!("settings-agents-about")),
             Section::Agent(agent) => (agent.name().to_string(), t!("settings-agent-about")),
+            Section::Integrations => (t!("settings-integrations"), t!("settings-integrations-about")),
             Section::Dictation => (t!("settings-dictation"), t!("settings-dictation-about")),
             Section::Devices => (t!("settings-devices"), t!("settings-devices-about")),
             Section::Background => (t!("settings-background"), t!("settings-background-about")),
@@ -572,6 +579,7 @@ impl SettingsView {
             Section::Sessions => self.sessions_page(colors, window, cx),
             Section::Agents => self.agents_page(colors, cx),
             Section::Agent(agent) => self.agent_page(agent, colors, cx),
+            Section::Integrations => self.integrations_page(colors, cx),
             Section::Dictation => self.dictation_page(colors, window, cx),
             Section::Devices => self.devices_page(colors, window, cx),
             Section::Background => self.background_page(colors, window, cx),

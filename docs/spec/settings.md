@@ -126,7 +126,10 @@ S20, D331); `hosts` — другие хосты окна, по имени для
 `ssh` ([remote.md](remote.md) RM4, D201); `name` в `daemon.json` — как
 этот хост называется во всех окнах и на телефонах, `null` — имя
 машины в ОС ([remote.md](remote.md) RM7a, D218); `agents.track: false` — новые сессии без шимов агентов, агент
-работает как обычная программа ([sessions.md](sessions.md)). Секция
+работает как обычная программа ([sessions.md](sessions.md));
+`integrations.agents: false` — агенты хоста не получают MCP-сервер flof,
+токены интеграций остаются ([integrations.md](integrations.md) IN12, D404).
+Токенов в `daemon.json` нет: они у демона в каталоге состояния (D401). Секция
 `sessions` из первой версии стала `agents` (D155): совместимости нет, в
 старом файле она — неизвестный ключ.
 
@@ -191,8 +194,10 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 
 **C11. Палитра** (архив K12). `ctrl-shift-p` / `cmd-shift-p`; `Command` из
 GPUI Kit. Строка — имя команды и её клавиша; нечёткий поиск по имени и
-идентификатору; недоступная команда приглушена с причиной. `Enter` выполняет,
-`Esc` сначала чистит запрос.
+идентификатору; недоступная команда приглушена с причиной — кроме команд
+интеграции, которой у хоста нет: их нет в списке совсем (`Need::Paste`,
+[integrations.md](integrations.md) IN14). `Enter` выполняет, `Esc` сначала
+чистит запрос.
 
 **C12. Темы** (архив T12, F7 архива). 36 тем GPUI Kit в бинарнике;
 выбираются на странице Appearance окна настроек и командами палитры
@@ -251,7 +256,8 @@ Microphone. **Hosts** (D219) — каждый хост отдельным пун
 только у «Action needed»); выбранный раскрывается страницами
 своего `daemon.json`, общими для всех окон и телефонов этого хоста:
 Sessions, Agents (под ним, пока он открыт, Claude Code и Codex),
-Dictation, Devices, Background. Последний пункт группы — «Add a
+Integrations ([integrations.md](integrations.md) IN13, D405), Dictation,
+Devices, Background. Последний пункт группы — «Add a
 host…». Страница самого хоста — вид одной строкой с точкой
 («Connected», «Not connected since 14:02», «Action needed»), под ним
 причина той же фразой, что в поповере внизу списка («molf can't reach

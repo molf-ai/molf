@@ -22,6 +22,7 @@ use gpui_kit::component::{
     dialog::DialogButtonProps,
     h_flex,
     input::{Input, InputEvent as FieldEvent, InputState},
+    menu::ContextMenuExt as _,
 };
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent,
@@ -71,6 +72,46 @@ use crate::{
     },
     t,
 };
+
+/// An entry of the terminal's own menu (D405).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::gui) enum MenuItem {
+    Copy,
+    Paste,
+    Publish,
+}
+
+/// The right click's menu, built when it opens: empty — not shown — while
+/// the program has the mouse, so the click stays the program's.
+fn terminal_menu(
+    view: &gpui_kit::WeakEntity<TerminalView>,
+    menu: gpui_kit::component::menu::PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<gpui_kit::component::menu::PopupMenu>,
+) -> gpui_kit::component::menu::PopupMenu {
+    use gpui_kit::component::menu::PopupMenuItem;
+    let Some(view) = view.upgrade() else { return menu };
+    let (items, selected) = {
+        let terminal = view.read(cx);
+        (terminal.menu_items(window.modifiers().shift, cx), terminal.has_selection())
+    };
+    items.into_iter().fold(menu, |menu, item| {
+        let view = view.clone();
+        let entry = match item {
+            MenuItem::Copy => PopupMenuItem::new(t!("terminal-menu-copy"))
+                .disabled(!selected)
+                .on_click(move |_, _, cx| view.update(cx, |view, cx| view.copy_selection(cx))),
+            MenuItem::Paste => PopupMenuItem::new(t!("terminal-menu-paste")).on_click(move |_, window, cx| {
+                let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
+                view.update(cx, |view, cx| view.paste_text(text, window, cx));
+            }),
+            MenuItem::Publish => PopupMenuItem::new(t!("terminal-menu-publish"))
+                .disabled(!selected)
+                .on_click(move |_, _, cx| view.update(cx, |view, cx| view.publish_selection(cx))),
+        };
+        menu.item(entry)
+    })
+}
 
 /// Rows a notch of the wheel moves, the way terminals do.
 const WHEEL_ROWS: f32 = 3.0;
@@ -574,10 +615,42 @@ impl TerminalView {
     /// The selection into the clipboard: `Copy`, and the end of a selection
     /// with `terminal.copy_on_select`.
     fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        self.read_selection(cx, |text, cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
+    }
+
+    /// The selection published through the session's host (D405): its
+    /// text read the way a copy reads it.
+    fn publish_selection(&mut self, cx: &mut Context<Self>) {
+        let host = self.host;
+        self.read_selection(cx, move |content, cx| {
+            shell::later(cx, move |shell, _| shell.publish(host, molf_proto::PasteSource::Text { content }, None, None))
+        });
+    }
+
+    fn has_selection(&self) -> bool {
+        self.selection.as_ref().is_some_and(|selection| !selection.is_empty())
+    }
+
+    /// What the terminal's menu offers (D405): nothing while the program
+    /// has the mouse — the right button is its — and Publish only while
+    /// the session's host has a paste service connected.
+    pub(in crate::gui) fn menu_items(&self, shift: bool, cx: &App) -> Vec<MenuItem> {
+        if self.for_program(shift) {
+            return Vec::new();
+        }
+        let mut items = vec![MenuItem::Copy, MenuItem::Paste];
+        if shell::shell(cx).read(cx).paste_ready(self.host) {
+            items.push(MenuItem::Publish);
+        }
+        items
+    }
+
+    /// The selection's text, whole, handed to `then`.
+    fn read_selection(&mut self, cx: &mut Context<Self>, then: impl FnOnce(String, &mut Context<Self>) + 'static) {
         let Some(selection) = self.selection.clone().filter(|s| !s.is_empty()) else { return };
         let client = self.client(cx);
         let Some(client) = client else {
-            cx.write_to_clipboard(ClipboardItem::new_string(self.selected_on_screen(&selection)));
+            then(self.selected_on_screen(&selection), cx);
             return;
         };
         // The daemon reads the rows themselves, so a soft-wrapped line comes
@@ -593,7 +666,7 @@ impl TerminalView {
         cx.spawn(async move |this, cx| {
             let result = reply.await;
             let _ = this.update(cx, |_, cx| match result {
-                Ok(CallResult::Text { text }) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                Ok(CallResult::Text { text }) => then(text, cx),
                 // The history moved under the selection. Nothing is copied
                 // rather than something else, and the person is told why.
                 Ok(CallResult::Error(error)) => cx.emit(TerminalEvent::Problem(crate::errors::describe(&error))),
@@ -1074,7 +1147,11 @@ impl Render for TerminalView {
                     // Only says where a link goes: clicks pass through it.
                     .children(target.map(|url| link_target(url, popover, popover_text, border)))
                     .children(thumb.map(|(start, length)| self.scrollbar(start, length, bar_color, cx)))
-                    .children(self.mode_switch(true, cx)),
+                    .children(self.mode_switch(true, cx))
+                    .context_menu({
+                        let view = cx.entity().downgrade();
+                        move |menu, window, cx| terminal_menu(&view, menu, window, cx)
+                    }),
             )
             .children(compose)
             .children(self.status_line(cx))

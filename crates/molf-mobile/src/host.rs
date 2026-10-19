@@ -741,6 +741,7 @@ impl Worker {
                     name: Some(state.name.clone()),
                     extra_keys: state.extra_keys.clone(),
                     accounts: None,
+                    integrations: None,
                     codex_accounts: None,
                 });
                 // Whole, unlike a change: a daemon from before D340 tells

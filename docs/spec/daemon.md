@@ -277,7 +277,9 @@ MB5: слушатели на названных в `net.listen` интерфей
 получает ответом `DaemonState { sessions, problems, voice, name,
 extra_keys }`: список сессий, проблемы демона, включён ли голос (V8), имя
 хоста (D218) и ряды клавиш телефона (MB6) — эти только спаренному
-телефону, остальным поле пусто. Снимок собирается под замком реестра, и
+телефону, остальным поле пусто. Ещё в нём аккаунты (D295, D370) и
+интеграции хоста — `integrations`, их состояние без токена
+([integrations.md](integrations.md) IN1, D400). Снимок собирается под замком реестра, и
 под тем же замком демон пишет новые настройки и рассылает их изменение:
 значение либо уже в ответе, либо придёт после него — старое последним не
 бывает. Дальше сессии меняются своими дельтами (`SessionAdded`,
@@ -366,6 +368,7 @@ VNC и mosh). `Ack` подтверждает и все экраны до сво�
 | `WorktreeState { path }` / `RemoveWorktree { path, discard }` | что удаление потеряет — незакоммиченное, незапушенное (`None` без remote), смёржена ли ветка, сессии демона в папке, основная ли копия; удаление — сессии остановлены, `git worktree remove` (`--force` только с `discard`), ветка — только смёрженная. Ответ удаления несёт ветку и коммит для undo — **новые**, S19, D317 |
 | `SetAccount { dir, provider }` / `RefreshUsage` | аккаунт новых запусков Claude Code или Codex на хосте и расход всех аккаунтов сейчас ([sessions.md](sessions.md) S12–S14, S21, D295, D370); Claude Code переносит работающие сессии, Codex — нет (D371). Телефону разрешены (D340) |
 | `AddAccount { provider, name, cols, rows }` | новый аккаунт: каталог `~/.claude-<имя>` или `~/.codex-<имя>` (0700), терминал в домашнем каталоге с набранным входом; ответ `Spawned`, аккаунт — в `codex_accounts`/`accounts`, когда вход записан. Имя — `new_account_name_ok`; каталог со входом — отказ — **новый**, S23, D372; телефону не открыт |
+| `ListIntegrations` / `ConnectIntegration { id, token, base_url? }` / `DisconnectIntegration { id }` / `PublishPaste { source, name?, kind? }` | интеграции хоста: список, подключение (демон проверяет токен у сервиса и хранит его у себя, `0600`), отключение, публикация текста или диффа сессии; ответы `Integrations { list }` и `Published { url }`, отказ — `ErrorDetails.integration`. Токен в ответах не бывает — **новые**, [integrations.md](integrations.md), D400–D402; телефону — только список и публикация |
 | `Worktrees { folders }` | `git worktree list --porcelain` репозитория каждой папки: ответ `Worktrees { repos }` — по записи на папку в репозитории (`folder` как спрошен, основная копия, worktree: путь, ветка, `locked`, `prunable`; голый репозиторий своей записи не даёт). Демон ничего не кэширует и не наблюдает — окно спрашивает само — **новый**, [sessions.md](sessions.md) S12, D332; телефону не открыт |
 | `WorktreeFacts { folder, paths? }` | что хост знает о worktree репозитория `folder` — тех, что в `paths`, или всех: ответ `WorktreeFacts { repo, default, remotes, worktrees }`, у каждого — ветка, основная ли копия, время и тема последнего коммита, смёржена ли (правило S19), удалённая ветка (`ahead`, `behind`, `gone`), незапушенное, незакоммиченное, сессии демона в нём, когда его трогали (последний коммит, `logs/HEAD`, `index`, разговор Claude Code), `locked`, `prunable`. Один `for-each-ref` и `branch --merged` на репозиторий, `status` и `rev-list` на worktree, по четыре сразу; у каждого git — 5 с, у вызова — 20 с, не успевшее — `None`. Окно спрашивает, когда человек смотрит (S12, S21) — **новый**, D351; телефону не открыт |
 
@@ -422,7 +425,9 @@ macOS и живое окно не проверены.
 тех пор, как его нет, D216); `voice` — при смене `voice.enabled`
 ([voice.md](voice.md) V8); `name` — при смене `name` в `daemon.json`
 (D218); `extra_keys` — спаренным телефонам при перечтении
-([mobile.md](mobile.md) MB6); `DevicePaired`, `PairingClosed { reason }`
+([mobile.md](mobile.md) MB6); `integrations` — при подключении,
+отключении и отказе сервиса принять токен
+([integrations.md](integrations.md) IN1, IN9); `DevicePaired`, `PairingClosed { reason }`
 — [mobile.md](mobile.md); `DaemonSettings` —
 значения `daemon.json` подписанным на них, при каждом перечтении и правке
 ([settings.md](settings.md) C14). Вызовы окна настроек — только по

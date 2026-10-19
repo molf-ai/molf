@@ -843,3 +843,37 @@ fn a_tilde_is_the_daemons_home_which_a_phone_cannot_know() {
     assert_eq!(live.client.hello.machine.home.as_ref().map(|h| h.as_path()), Some(home.as_path()));
     live.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
+
+/// D400, MB5: a paired phone sees what the host is connected to and may
+/// publish through it — it can already type into every shell there — but
+/// a token is connected and forgotten at the desk only.
+#[test]
+fn a_phone_publishes_through_the_hosts_integrations_and_connects_none() {
+    let service = common::paste::start();
+    let daemon = start_remote();
+    listening(&daemon);
+    let desk = connect(&daemon);
+    let (live, result) = pair(&open_pairing(&desk), &phone(), "Pixel");
+    assert!(matches!(result, CallResult::Ok));
+
+    let connect = |peer: &Peer| {
+        peer.call(Call::ConnectIntegration {
+            id: PASTEDEV.into(),
+            token: Secret::new(common::paste::TOKEN),
+            base_url: Some(service.base.clone()),
+        })
+    };
+    let CallResult::Error(error) = connect(&live) else { panic!("a phone connected an integration") };
+    assert_eq!(error.reason(), Some(RefusedReason::LocalOnly));
+    let error = live.error(Call::DisconnectIntegration { id: PASTEDEV.into() });
+    assert_eq!(error.reason(), Some(RefusedReason::LocalOnly));
+    assert!(service.heard().is_empty(), "nothing the phone sent reached the service");
+
+    assert!(matches!(connect(&desk), CallResult::Integrations { .. }));
+    let state = subscribe(&live);
+    assert!(state.integrations.is_some_and(|list| list[0].connected));
+    assert!(matches!(live.call(Call::ListIntegrations), CallResult::Integrations { .. }));
+    let publish =
+        Call::PublishPaste { source: PasteSource::Text { content: "from the phone".into() }, name: None, kind: None };
+    assert!(matches!(live.call(publish), CallResult::Published { .. }));
+}

@@ -32,6 +32,7 @@ mod claude;
 mod codex;
 pub mod hook;
 mod listen;
+pub mod mcp;
 mod quote;
 mod shim;
 mod version;
@@ -213,6 +214,10 @@ pub fn install_with_path(
     std::fs::create_dir_all(runtime_dir)?;
     let hook = hook_link(runtime_dir);
     install::link_if_changed(&hook, &std::path::absolute(hook_bin)?)?;
+    // What agents start flof's MCP server by (D404). Not on Windows, whose
+    // shim adds no server yet and where the link would be a copy.
+    #[cfg(unix)]
+    install::link_if_changed(&mcp::server_link(runtime_dir), &std::path::absolute(hook_bin)?)?;
 
     let (attached, generation) = {
         let mut generations = GENERATIONS.lock().unwrap();
@@ -272,6 +277,10 @@ fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path, hook_b
         let injection = agent.prepare(runtime_dir, hook)?;
         let needs_file = agent.file(runtime_dir);
         let account_file = account_file(runtime_dir, agent);
+        // A runtime directory no word can spell leaves the server out, not
+        // the hooks.
+        let server = agent.mcp(runtime_dir).ok();
+        let mcp_file = mcp::mcp_file(runtime_dir);
         let shim = shim::Shim {
             name: agent.name(),
             inject: &injection.words,
@@ -281,6 +290,11 @@ fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path, hook_b
                 file: adapter::utf8(&account_file)?,
                 variable: agent.account_variable(),
                 carrier: agent.account_carrier(),
+            }),
+            mcp: server.as_ref().zip(adapter::utf8(&mcp_file).ok()).map(|(server, file)| shim::Mcp {
+                file,
+                words: &server.words,
+                stand_aside: server.stand_aside,
             }),
         };
         shim::write(&shim_path, &shim, hook_bin)
@@ -320,6 +334,8 @@ pub fn uninstall(shim_dir: &Path, runtime_dir: &Path) -> io::Result<()> {
     for agent in Agent::ALL {
         remove(agent, &shim_path(agent, shim_dir), runtime_dir)?;
     }
+    #[cfg(unix)]
+    install::remove_if_present(&mcp::server_link(runtime_dir))?;
     install::remove_if_present(&hook_link(runtime_dir))
 }
 

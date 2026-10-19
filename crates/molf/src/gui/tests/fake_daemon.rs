@@ -87,6 +87,10 @@ pub(super) struct StandIn {
     pub(super) refuse_forward: RefCell<Option<String>>,
     /// Every `Upload` is refused, as a disk that is full would.
     pub(super) refuse_upload: std::cell::Cell<bool>,
+
+    /// paste.dev.su as this host has it (D400): `None` is not connected.
+    /// The stand-in speaks no HTTP: any token connects.
+    pub(super) pastedev: RefCell<Option<molf_proto::IntegrationInfo>>,
 }
 
 impl StandIn {
@@ -123,6 +127,52 @@ impl StandIn {
 }
 
 impl StandIn {
+    /// The integrations as this daemon tells them.
+    pub(super) fn integrations(&self) -> Vec<molf_proto::IntegrationInfo> {
+        let none = molf_proto::IntegrationInfo {
+            id: molf_proto::PASTEDEV.into(),
+            connected: false,
+            account: None,
+            base_url: None,
+            unverified: false,
+            problem: None,
+        };
+        vec![self.pastedev.borrow().clone().unwrap_or(none)]
+    }
+
+    /// What an integration call does here, and the change it tells.
+    fn integration(&self, call: Call) -> (CallResult, Vec<Update>) {
+        let told = |list: Vec<molf_proto::IntegrationInfo>| {
+            let change = molf_proto::StateChange { integrations: Some(list.clone()), ..Default::default() };
+            (CallResult::Integrations { list }, vec![Update::StateChanged(change)])
+        };
+        match call {
+            Call::ConnectIntegration { base_url, .. } => {
+                *self.pastedev.borrow_mut() = Some(molf_proto::IntegrationInfo {
+                    id: molf_proto::PASTEDEV.into(),
+                    connected: true,
+                    account: Some("tester".into()),
+                    base_url: Some(base_url.unwrap_or_else(|| "https://paste.dev.su".into())),
+                    unverified: false,
+                    problem: None,
+                });
+                told(self.integrations())
+            }
+            Call::DisconnectIntegration { .. } => {
+                *self.pastedev.borrow_mut() = None;
+                told(self.integrations())
+            }
+            Call::PublishPaste { .. } if self.pastedev.borrow().is_some() => {
+                (CallResult::Published { url: "http://127.0.0.1:1/c/abc".into() }, Vec::new())
+            }
+            Call::PublishPaste { .. } => (
+                CallResult::Error(molf_proto::CallError::integration(molf_proto::IntegrationFailure::NotConnected)),
+                Vec::new(),
+            ),
+            _ => (CallResult::Integrations { list: self.integrations() }, Vec::new()),
+        }
+    }
+
     pub(super) fn answer(&self, call: Call) -> (CallResult, Vec<Update>) {
         let mut sessions = self.sessions.borrow_mut();
         let changed = |info: &SessionInfo| vec![Update::SessionChanged { session: info.clone() }];
@@ -135,6 +185,7 @@ impl StandIn {
                     voice: !self.voice_off.get(),
                     name: self.machine().name,
                     accounts: self.accounts.borrow().clone(),
+                    integrations: Some(self.integrations()),
                     codex_accounts: self.codex_accounts.borrow().clone(),
                     ..Default::default()
                 };
@@ -476,7 +527,16 @@ impl Backend for Daemon {
 
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
         let held = self.0.hold_removals.get() && matches!(call, Call::RemoveWorktree(_));
-        let (result, updates) = self.0.answer(call);
+        let (result, updates) = match call {
+            call @ (Call::ListIntegrations
+            | Call::ConnectIntegration { .. }
+            | Call::DisconnectIntegration { .. }
+            | Call::PublishPaste { .. }) => {
+                self.0.calls.borrow_mut().push(call.clone());
+                self.0.integration(call)
+            }
+            call => self.0.answer(call),
+        };
         if let Some(events) = self.0.events.borrow().as_ref() {
             for update in updates {
                 events.send(DriverEvent::Update(update));

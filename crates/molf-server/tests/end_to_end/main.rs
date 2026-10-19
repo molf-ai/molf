@@ -532,3 +532,68 @@ fn the_listener_outlives_its_clients_and_not_the_other_way_round() {
     command.args(["claude", "Stop", "-"]);
     run_hook(command, address(&socket, "1-1"), &Value::Null, 1);
 }
+
+/// The server a CLI was handed, started the way it starts one — Codex with
+/// a cleared environment — and asked to `initialize`: it must be this
+/// package's server, reached through the runtime directory's link (D404).
+#[cfg(unix)]
+fn mcp_answers(command: &str, args: &[String]) {
+    let mut child = Command::new(command)
+        .args(args)
+        .env_clear()
+        .envs(base_env())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap_or_else(|error| panic!("{command}: {error}"));
+    let hello =
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}"#;
+    // Closed after it: the server answers and ends, as when its agent does.
+    child.stdin.take().unwrap().write_all(format!("{hello}\n").as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let answer: Value = serde_json::from_slice(&output.stdout).expect("one JSON-RPC answer on stdout");
+    assert_eq!(answer["result"]["serverInfo"]["name"], "flof", "{answer}");
+    assert_eq!(answer["result"]["protocolVersion"], "2025-06-18");
+}
+
+/// D404: while the daemon keeps the file, Claude Code gets one
+/// `--mcp-config=` word in front of the person's — a prompt after it stays
+/// a prompt — and Codex its `-c mcp_servers.flof.*` values; each starts
+/// the same working server.
+#[cfg(unix)]
+#[test]
+fn both_agents_are_handed_flofs_mcp_server_and_it_answers() {
+    let _one = one_at_a_time();
+    let bench = bench();
+    let runtime = bench.root.path().join("runtime");
+    let launch = bench.launch("claude", &["a prompt"]);
+    assert!(!launch.argv.iter().any(|word| word.starts_with("--mcp-config")), "no file, no server");
+
+    molf_agents::mcp::enable(&runtime).unwrap();
+    let launch = bench.launch("claude", &["a prompt"]);
+    let word = format!("--mcp-config={}", molf_agents::mcp::mcp_file(&runtime).display());
+    assert!(launch.argv.ends_with(&[word.clone(), "a prompt".to_string()]), "{:?}", launch.argv);
+    let config: Value = serde_json::from_str(&std::fs::read_to_string(molf_agents::mcp::mcp_file(&runtime)).unwrap())
+        .expect("Claude Code's own JSON");
+    let server = &config["mcpServers"]["flof"];
+    assert_eq!(server["type"], "stdio");
+    let args: Vec<String> = server["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().into()).collect();
+    mcp_answers(server["command"].as_str().unwrap(), &args);
+
+    let launch = bench.launch("codex", &["exec", "hi"]);
+    let values: Vec<&str> = launch
+        .argv
+        .windows(2)
+        .filter(|pair| pair[0] == "-c" && pair[1].starts_with("mcp_servers."))
+        .map(|pair| pair[1].as_str())
+        .collect();
+    assert_eq!(values.len(), 3, "{:?}", launch.argv);
+    // As Codex reads them: TOML, one dotted key each.
+    let parsed: toml::Table = toml::from_str(&values.join("\n")).expect("valid TOML");
+    let flof = &parsed["mcp_servers"]["flof"];
+    assert_eq!(flof["default_tools_approval_mode"].as_str(), Some("prompt"));
+    let args: Vec<String> = flof["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().into()).collect();
+    mcp_answers(flof["command"].as_str().unwrap(), &args);
+    assert!(launch.argv.ends_with(&["exec".to_string(), "hi".to_string()]));
+}

@@ -45,13 +45,17 @@ impl Hub {
                 name: (was != now).then_some(now),
                 extra_keys: (current.mobile.extra_keys != config.mobile.extra_keys).then(|| extra_keys(&config)),
                 accounts: None,
+                integrations: None,
                 codex_accounts: None,
             };
             *current = config;
             change
         };
         registry.tell_changed(&change);
+        drop(registry);
         self.accounts.wake.raise();
+        // `integrations.agents` may have moved (D404).
+        self.mirror_mcp();
     }
 
     /// What this host is called: `name` in daemon.json, else its hostname (D218).

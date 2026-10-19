@@ -21,8 +21,10 @@
 //!                         of another build looks for it through ssh
 //!   molf-server ctl …     the daemon for scripts: sessions, screens, input,
 //!                         new sessions and worktrees, waits for an agent,
-//!                         its last message, a recording into text (`ctl/`),
-//!                         `--json` throughout
+//!                         its last message, a recording into text,
+//!                         integrations (`ctl/`), `--json` throughout
+//!   molf-server mcp       flof's MCP server on stdio, which agents start
+//!                         (`mcp/`, D403): the host's integrations as tools
 //!
 //! `molf --status` and its kin run these. Every command but `hook`,
 //! `version` and `wire` takes `--config-dir`, `--state-dir` and `--runtime-dir`, as
@@ -36,6 +38,7 @@ mod cli;
 mod ctl;
 mod i18n;
 mod login;
+mod mcp;
 mod proxy;
 
 use std::path::Path;
@@ -98,6 +101,12 @@ fn main() {
         "ctl" => {
             logging::init(logging::Role::Window);
             std::process::exit(ctl::run(args.collect()));
+        }
+        "mcp" => {
+            let (dirs, _) = options(args.collect(), false);
+            // Standard error: standard output is the protocol's alone.
+            logging::init(logging::Role::Window);
+            std::process::exit(mcp::run(dirs));
         }
         "status" | "stop" | "pair" | "devices" => {
             let mut rest: Vec<String> = args.collect();

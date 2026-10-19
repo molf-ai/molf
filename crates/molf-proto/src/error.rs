@@ -124,6 +124,9 @@ pub struct ErrorDetails {
     /// line cannot be read. Data, shown quoted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<Box<str>>,
+    /// For `failed` from an integration call (D400); boxed as `git` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration: Option<Box<crate::integrations::IntegrationFailure>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +194,18 @@ impl CallError {
 
     pub fn git_failure(&self) -> Option<&crate::git::GitFailure> {
         self.details.as_ref().and_then(|d| d.git.as_deref())
+    }
+
+    pub fn integration(failure: crate::integrations::IntegrationFailure) -> Self {
+        Self {
+            code: ErrorCode::Failed,
+            details: Some(ErrorDetails { integration: Some(Box::new(failure)), ..Default::default() }),
+            message: None,
+        }
+    }
+
+    pub fn integration_failure(&self) -> Option<&crate::integrations::IntegrationFailure> {
+        self.details.as_ref().and_then(|d| d.integration.as_deref())
     }
 
     pub fn reason(&self) -> Option<RefusedReason> {

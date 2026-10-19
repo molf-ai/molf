@@ -33,6 +33,7 @@ fn screen(cx: &mut TestAppContext, generation: u64, rows: Vec<Line>, mouse: bool
         scrollback: None,
         history_revision: None,
         mouse: Some(mouse),
+        bracketed_paste: None,
     };
     let update = Update::Screen { delta };
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(crate::gui::table::LOCAL, update, cx)));

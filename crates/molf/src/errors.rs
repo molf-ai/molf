@@ -126,7 +126,7 @@ pub fn describe_integration(failure: &molf_proto::IntegrationFailure, host: Opti
 }
 
 /// Why the server on `port` was not stopped (D432), naming `host` when the
-/// window has several (D258, D434). What the system said goes into a
+/// window has several (D258, D435). What the system said goes into a
 /// slot, quoted.
 pub fn describe_port(failure: &molf_proto::PortFailure, port: u16, host: Option<&str>) -> String {
     use molf_proto::PortFailure as F;

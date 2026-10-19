@@ -196,7 +196,7 @@ fn stopping_a_port_stops_the_session_s_server_and_nothing_else() {
     }
 }
 
-/// D432, D434: a server deaf to SIGTERM gets SIGKILL once the grace is
+/// D432, D435: a server deaf to SIGTERM gets SIGKILL once the grace is
 /// over; one that lets go of its port on SIGTERM and runs on is not
 /// killed — SIGKILL goes only to a process that still holds the port.
 #[cfg(target_os = "linux")]

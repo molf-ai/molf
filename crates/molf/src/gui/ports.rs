@@ -179,7 +179,7 @@ impl Shell {
     /// The × on a port's chip (D432): the session's host stops what
     /// listens there, and a forward of the port here goes with it. What
     /// stopped nothing is said with the port, and with the host when the
-    /// window has several (D434); that nothing listens any more is news,
+    /// window has several (D435); that nothing listens any more is news,
     /// not a problem — the port is free, as asked.
     pub fn stop_port(&mut self, session: Key, port: u16, _: &mut Context<Self>) {
         let host = session.host;

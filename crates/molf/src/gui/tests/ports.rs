@@ -157,7 +157,7 @@ fn a_stopped_port_s_forward_goes_with_it(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "port-1-1-5173"));
 }
 
-/// D434: with two hosts in the window, what another host's daemon would
+/// D435: with two hosts in the window, what another host's daemon would
 /// not stop is said with that host's name.
 #[gpui_kit::test]
 fn another_host_s_refusal_names_the_host(cx: &mut TestAppContext) {

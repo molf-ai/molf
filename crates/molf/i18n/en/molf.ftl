@@ -351,7 +351,7 @@ port-stop-forwarding = Stop forwarding { $port }
 port-no-free = No port near { $port } is free on this machine to forward it to.
 port-forward-failed = Port { $port } could not be forwarded: { $reason }
 # The × on a port's chip (D432): stops what listens there on the session's host.
-# The "-on" forms name the host, when the window has several (D258, D434).
+# The "-on" forms name the host, when the window has several (D258, D435).
 port-stop = Stop the server on port { $port }
 port-stop-not-listening = Nothing of this session listens on port { $port } any more.
 port-stop-not-listening-on = Nothing of this session listens on port { $port } on { $host } any more.

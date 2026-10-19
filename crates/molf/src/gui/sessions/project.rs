@@ -213,14 +213,29 @@ fn other_name(mine: Mine, mac: bool) -> String {
     }
 }
 
-/// Folded or open, in the mark's place (D350): on hover, and on a folded
-/// head always — in the project's colour then, which the mark it stands for
-/// was in.
-fn chevron(folded: bool, color: Hsla) -> AnyElement {
+/// Folded or open, in the mark's place while the pointer is over the head
+/// (D350, D429) — folded, in the project's colour, which the mark it
+/// stands for is in. `tag` names it for the tests.
+fn chevron(folded: bool, color: Hsla, tag: String) -> AnyElement {
     let icon = Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown })
         .size(rems_from_px(12.))
         .text_color(color);
-    div().size(rems_from_px(14.)).flex_none().flex().items_center().justify_center().child(icon).into_any_element()
+    mark_box(tag, icon.into_any_element())
+}
+
+/// Where a head's mark stands, and its chevron under the pointer: one box
+/// of the mark's size, so that nothing beside it moves as one gives way to
+/// the other. `tag` names it for the tests.
+fn mark_box(tag: String, child: AnyElement) -> AnyElement {
+    div()
+        .debug_selector(move || tag.clone())
+        .size(rems_from_px(MARK))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(child)
+        .into_any_element()
 }
 
 impl SessionList {
@@ -276,24 +291,23 @@ impl SessionList {
         let card = folder.root.clone().filter(|_| repo).map(|root| (root, folder.name.clone()));
         let menu_folder = folder.clone();
         let tint = if other { theme.muted_foreground } else { color(folder.color) };
+        // The mark at rest, folded or open (D429): folded heads standing as
+        // a column of chevrons hid every project's icon and favicon, the
+        // one thing that tells them apart at a glance. Whether a folder is
+        // folded, its missing rows say; the chevron comes with the pointer.
+        let (mark_tag, chevron_tag) = match other {
+            true => (format!("other-mark-{host}"), format!("other-chevron-{host}")),
+            false => (format!("project-mark-{group}"), format!("project-chevron-{group}")),
+        };
         let icon = if hovered {
-            chevron(folded, if folded { tint } else { theme.muted_foreground })
-        } else if folded {
-            chevron(true, tint)
+            chevron(folded, if folded { tint } else { theme.muted_foreground }, chevron_tag)
         } else if other {
-            Icon::new(IconName::Folder)
-                .text_color(theme.muted_foreground)
-                .size(rems_from_px(14.))
-                .flex_none()
-                .into_any_element()
+            let folder = Icon::new(IconName::Folder).text_color(theme.muted_foreground).size(rems_from_px(MARK));
+            mark_box(mark_tag, folder.into_any_element())
         } else {
-            mark(
-                &folder.icon,
-                folder.color,
-                &folder.name,
-                shell.image_of(&folder.icon),
-                &format!("project-mark-{group}"),
-            )
+            let image = shell.image_of(&folder.icon);
+            let drawn = mark(&folder.icon, folder.color, &folder.name, image, &mark_tag);
+            mark_box(mark_tag, drawn)
         };
         // What its agents are doing, folded or not (D390); a host away has
         // nothing current to say.

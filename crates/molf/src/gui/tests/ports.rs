@@ -1,7 +1,8 @@
 //! A session's ports on its row (D330, D331): this machine's open in the
 //! browser at once; another host's are forwarded over its `ssh` first —
 //! to the same port here when it is free — and asked again when the link
-//! comes back, and let go of when stopped or no longer listened on.
+//! comes back, and let go of when stopped or no longer listened on. The ×
+//! that takes the arrow's place under the pointer stops the server (D430).
 
 use std::time::Duration;
 
@@ -54,6 +55,105 @@ fn a_port_of_this_machine_opens_in_the_browser(cx: &mut TestAppContext) {
     press(cx, window, "port-1-3000");
     assert_eq!(cx.opened_url().as_deref(), Some("http://localhost:3000"));
     assert!(forwards(&daemon).is_empty(), "nothing to forward from this machine");
+}
+
+/// D430: under the pointer a chip's arrow gives its box to a ×, nothing of
+/// the chip moving; the × asks the session's host to stop the server and
+/// opens no browser, and the chip goes with the port. A click on the number
+/// still opens the browser.
+#[gpui_kit::test]
+fn the_cross_on_a_port_stops_its_server_in_the_arrow_s_place(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_with(cx, 1, daemon.clone());
+    let listening = || Some(Box::new(vec![3000, 5173]));
+    for info in daemon.0.sessions.borrow_mut().iter_mut().filter(|info| info.id.0 == 1) {
+        info.ports = listening();
+    }
+    change(cx, 1, |info| info.ports = listening());
+    let away = point(px(1.), px(1.));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_mouse_move(away, None, Modifiers::default());
+    vcx.run_until_parked();
+    let chip = vcx.debug_bounds("port-1-3000").expect("the chip");
+    let glyph = vcx.debug_bounds("port-glyph-1-3000").expect("the arrow's box");
+    assert!(vcx.debug_bounds("port-stop-1-3000").is_none(), "no × at rest");
+
+    vcx.simulate_mouse_move(chip.center(), None, Modifiers::default());
+    vcx.run_until_parked();
+    let stop = vcx.debug_bounds("port-stop-1-3000").expect("the × under the pointer");
+    assert_eq!(stop, glyph, "in the arrow's own box");
+    assert_eq!(vcx.debug_bounds("port-1-3000"), Some(chip), "the chip neither grew nor moved");
+    assert_eq!(vcx.debug_bounds("port-glyph-1-3000"), Some(glyph));
+    assert!(vcx.debug_bounds("port-stop-1-5173").is_none(), "only the chip under the pointer");
+
+    vcx.simulate_mouse_move(stop.center(), None, Modifiers::default());
+    vcx.simulate_click(stop.center(), Modifiers::default());
+    cx.run_until_parked();
+    let asked = daemon
+        .0
+        .calls
+        .borrow()
+        .iter()
+        .any(|call| matches!(call, Call::StopPort { session: molf_proto::SessionId(1), port: 3000 }));
+    assert!(asked, "the host is asked to stop it");
+    assert_eq!(cx.opened_url(), None, "no browser");
+    assert!(!has(cx, window, "port-1-3000"), "the chip goes with the port");
+    assert!(has(cx, window, "session-1"), "the session stays");
+
+    press(cx, window, "port-1-5173");
+    assert_eq!(cx.opened_url().as_deref(), Some("http://localhost:5173"), "the number still opens the browser");
+    let stops = daemon.0.calls.borrow().iter().filter(|call| matches!(call, Call::StopPort { .. })).count();
+    assert_eq!(stops, 1);
+}
+
+/// D430: what stopped nothing is said with the port — nothing listening any
+/// more as news, the session's own program as a problem that stays — and
+/// the chip stays as the host has it.
+#[gpui_kit::test]
+fn a_port_that_could_not_be_stopped_is_said(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_with(cx, 1, daemon.clone());
+    change(cx, 1, |info| info.ports = Some(Box::new(vec![8000])));
+    let stop = |cx: &mut TestAppContext, port| {
+        cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_port(SessionId::new(0, 1), port, cx)));
+        cx.run_until_parked();
+    };
+    stop(cx, 4000);
+    let informed = cx.update(|cx| shell::shell(cx).read(cx).informed.clone());
+    assert_eq!(informed.last(), Some(&crate::t!("port-stop-not-listening", port = "4000")));
+
+    *daemon.0.refuse_stop.borrow_mut() = Some(molf_proto::PortFailure::OwnProcess);
+    stop(cx, 8000);
+    let said = cx.update(|cx| shell::shell(cx).read(cx).said.clone());
+    assert_eq!(said.last(), Some(&crate::t!("port-stop-own", port = "8000")));
+    assert!(has(cx, window, "port-1-8000"), "the chip stays");
+    assert_eq!(
+        crate::errors::describe_port(
+            &molf_proto::PortFailure::Signal { message: "Operation not permitted".into() },
+            80
+        ),
+        crate::t!("port-stop-refused", port = "80", detail = "Operation not permitted"),
+        "the system's words, quoted"
+    );
+}
+
+/// D430: a port of another host forwarded here is let go of here once its
+/// server there is stopped.
+#[gpui_kit::test]
+fn a_stopped_port_s_forward_goes_with_it(cx: &mut TestAppContext) {
+    let (host, window, devbox) = devbox_listening(cx, &[5173]);
+    for info in devbox.0.sessions.borrow_mut().iter_mut() {
+        info.ports = Some(Box::new(vec![5173]));
+    }
+    press(cx, window, "port-1-1-5173");
+    assert_eq!(forwarding(cx, host, 5173), Some(Forwarding::Open(5173)));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_port(SessionId::new(host, 1), 5173, cx)));
+    cx.run_until_parked();
+    let asked = devbox.0.calls.borrow().iter().any(|call| matches!(call, Call::StopPort { port: 5173, .. }));
+    assert!(asked, "asked of the host the server runs on");
+    assert_eq!(forwarding(cx, host, 5173), None);
+    assert_eq!(forwards(&devbox).last(), Some(&(5173, 5173, true)), "the forward cancelled");
+    assert!(!has(cx, window, "port-1-1-5173"));
 }
 
 #[gpui_kit::test]

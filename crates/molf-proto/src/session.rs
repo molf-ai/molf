@@ -111,6 +111,24 @@ pub struct ListeningPort {
     pub detached: bool,
 }
 
+/// Why `StopPort` stopped nothing, or not all of it (D430). Typed, so the
+/// window picks its own words; what the system said is quoted as it said
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum PortFailure {
+    /// Nothing of the session listens on the port now: it stopped
+    /// meanwhile, or what listens is another session's or nobody's.
+    NotListening,
+    /// What listens is the session's own program, its agent, the daemon or
+    /// something they run under: stopping it is stopping the session.
+    OwnProcess,
+    /// The system refused the signal: its words.
+    Signal { message: String },
+    /// Still listening after SIGKILL.
+    Survived,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedMessage {
     pub id: u64,

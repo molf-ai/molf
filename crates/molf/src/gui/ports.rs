@@ -10,6 +10,9 @@
 //! before — or until the window goes. A link that comes back asks for
 //! every forward of its host again: a new master has none, and the old
 //! one, still there, answers an identical forward with success.
+//!
+//! The × on a port's chip asks the session's host to stop what listens
+//! there (D430), and lets the forward go with it.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -18,12 +21,14 @@ use std::{
 };
 
 use gpui_kit::Context;
+use molf_proto::{Call, CallResult, PortFailure};
 
 use crate::{
+    errors::describe_port,
     gui::{
         host::{driver::Failure, status::Describe as _},
         shell::Shell,
-        table::HostId,
+        table::{HostId, Key, wire},
     },
     t,
 };
@@ -169,6 +174,26 @@ impl Shell {
                 }
             })
             .detach();
+    }
+
+    /// The × on a port's chip (D430): the session's host stops what
+    /// listens there, and a forward of the port here goes with it. What
+    /// stopped nothing is said with the port; that nothing listens any
+    /// more is news, not a problem — the port is free, as asked.
+    pub fn stop_port(&mut self, session: Key, port: u16, _: &mut Context<Self>) {
+        let host = session.host;
+        if !self.connected_to(host) {
+            return;
+        }
+        let call = Call::StopPort { session: wire(session), port };
+        self.request(host, call, move |shell, result, cx| match result {
+            CallResult::Error(error) => match error.port_failure() {
+                Some(failure @ PortFailure::NotListening) => shell.inform(describe_port(failure, port), cx),
+                Some(failure) => shell.notice(describe_port(failure, port), cx),
+                None => shell.fail(host, &error, cx),
+            },
+            _ => shell.stop_forward(host, port, cx),
+        });
     }
 
     /// A link that came back: every forward of its host asked again, the

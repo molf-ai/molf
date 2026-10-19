@@ -225,6 +225,19 @@ pub enum Call {
     MarkSeen {
         session: SessionId,
     },
+    /// Stops what listens on `port` among the session's processes (D430):
+    /// the × on the port's chip. Who listens is found afresh, as the ports
+    /// of `SessionInfo` are (D330, D420); its process group is signalled
+    /// when the whole group is the session's and holds nothing that must
+    /// live, the listener alone otherwise — SIGTERM, then SIGKILL to what
+    /// still listens three seconds on. Answered once the port is let go
+    /// of; refused with `ErrorDetails::port` when nothing of the session
+    /// listens there or what does is the session's own program, its agent
+    /// or what they run under.
+    StopPort {
+        session: SessionId,
+        port: u16,
+    },
     /// A message typed somewhere else than the terminal — a field under it,
     /// the chat, a phone — into the program as one whole (D291): the daemon
     /// pastes `text` (bracketed when the program asked) and then presses

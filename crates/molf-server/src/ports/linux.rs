@@ -4,14 +4,14 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::{Ipv4Addr, Ipv6Addr},
     path::Path,
 };
 
-use molf_proto::ListeningPort;
+use molf_proto::{ListeningPort, SessionId};
 
-use super::{Found, Process, SessionRoot};
+use super::{Found, Process, SessionRoot, stop::Holders};
 
 /// `/proc/net/tcp`'s number for a listening socket.
 const LISTEN: &str = "0A";
@@ -61,17 +61,18 @@ fn reachable(hex: &str) -> bool {
     }
 }
 
-/// `/proc/<pid>/stat`: its id, its parent's and its session. The name in
-/// parentheses may hold spaces and parentheses of its own; what follows the
-/// last `)` is plain.
+/// `/proc/<pid>/stat`: its id, its parent's, its group and its session.
+/// The name in parentheses may hold spaces and parentheses of its own; what
+/// follows the last `)` is plain.
 pub(crate) fn parse_stat(text: &str) -> Option<Process> {
     let (head, rest) = text.rsplit_once(')')?;
     let pid = head.split_once('(')?.0.trim().parse().ok()?;
     // state, ppid, pgrp, session
     let fields: Vec<&str> = rest.split_whitespace().take(4).collect();
     let ppid = fields.get(1)?.parse().ok()?;
+    let group = fields.get(2)?.parse().ok();
     let session = fields.get(3)?.parse().ok();
-    Some(Process { pid, ppid, session })
+    Some(Process { pid, ppid, session, group })
 }
 
 /// The inode of a descriptor that is a socket: `socket:[123]`.
@@ -131,23 +132,93 @@ pub(crate) fn attribute(root: &Path, sessions: &[SessionRoot], listening: &HashM
     let owners = super::owners(&processes, &super::leaders(sessions));
     let mut found = Found::new();
     for process in processes {
-        let dir = root.join(process.pid.to_string());
-        let Ok(status) = std::fs::read_to_string(dir.join("status")) else { continue };
-        if !same_user(&status, uid) {
-            continue;
-        }
-        let owner = owners.get(&process.pid).map(|id| (*id, false)).or_else(|| {
-            let cwd = std::fs::read_link(dir.join("cwd")).ok()?;
-            Some((super::cwd_owner(&cwd, sessions)?, true))
-        });
-        let Some((session, detached)) = owner else { continue };
-        let Ok(fds) = std::fs::read_dir(dir.join("fd")) else { continue };
-        for fd in fds.filter_map(Result::ok) {
-            let Ok(link) = std::fs::read_link(fd.path()) else { continue };
-            if let Some(port) = link.to_str().and_then(socket_inode).and_then(|inode| listening.get(&inode)) {
+        let Some((session, detached)) = owner(root, process.pid, &owners, sessions, uid) else { continue };
+        for inode in sockets(root, process.pid) {
+            if let Some(port) = listening.get(&inode) {
                 found.entry(session).or_default().push(ListeningPort { port: *port, detached });
             }
         }
     }
     super::tidy(found, None)
+}
+
+/// Whose `pid` is: the session its ancestry or kernel session names
+/// (`owners`), else the one its cwd falls in (D420) — `true` then. None for
+/// a process of another user, or of nobody.
+#[cfg(target_os = "linux")]
+fn owner(
+    root: &Path,
+    pid: u32,
+    owners: &HashMap<u32, SessionId>,
+    sessions: &[SessionRoot],
+    uid: u32,
+) -> Option<(SessionId, bool)> {
+    let dir = root.join(pid.to_string());
+    let status = std::fs::read_to_string(dir.join("status")).ok()?;
+    if !same_user(&status, uid) {
+        return None;
+    }
+    owners.get(&pid).map(|id| (*id, false)).or_else(|| {
+        let cwd = std::fs::read_link(dir.join("cwd")).ok()?;
+        Some((super::cwd_owner(&cwd, sessions)?, true))
+    })
+}
+
+/// The socket inodes among `pid`'s descriptors; none for a process gone.
+#[cfg(target_os = "linux")]
+fn sockets(root: &Path, pid: u32) -> Vec<u64> {
+    let Ok(fds) = std::fs::read_dir(root.join(pid.to_string()).join("fd")) else { return Vec::new() };
+    fds.filter_map(Result::ok)
+        .filter_map(|fd| std::fs::read_link(fd.path()).ok())
+        .filter_map(|link| link.to_str().and_then(socket_inode))
+        .collect()
+}
+
+/// The listening sockets of `port`, by inode, as the scan counts them.
+#[cfg(target_os = "linux")]
+fn inodes_of(root: &Path, port: u16) -> HashSet<u64> {
+    listening(root).into_iter().filter(|(_, at)| *at == port).map(|(inode, _)| inode).collect()
+}
+
+/// Who holds `port` for `session` now (D430), by the scan's own rule: the
+/// session's processes with one of the port's sockets among their
+/// descriptors; and of them and of the members of their process groups,
+/// whose each is and what each is called.
+#[cfg(target_os = "linux")]
+pub(crate) fn holders(root: &Path, sessions: &[SessionRoot], session: SessionId, port: u16, uid: u32) -> Holders {
+    let inodes = inodes_of(root, port);
+    if inodes.is_empty() {
+        return Holders::default();
+    }
+    let processes = processes(root);
+    let owners = super::owners(&processes, &super::leaders(sessions));
+    let mine = |pid: u32| owner(root, pid, &owners, sessions, uid).is_some_and(|(owner, _)| owner == session);
+    let listeners: Vec<u32> = processes
+        .iter()
+        .map(|process| process.pid)
+        .filter(|pid| mine(*pid) && sockets(root, *pid).iter().any(|inode| inodes.contains(inode)))
+        .collect();
+    let groups: HashSet<u32> =
+        processes.iter().filter(|p| listeners.contains(&p.pid)).filter_map(|p| p.group).collect();
+    let near: Vec<u32> = processes
+        .iter()
+        .filter(|p| listeners.contains(&p.pid) || p.group.is_some_and(|group| groups.contains(&group)))
+        .map(|p| p.pid)
+        .collect();
+    let names = near
+        .iter()
+        .filter_map(|pid| {
+            let name = std::fs::read_to_string(root.join(pid.to_string()).join("comm")).ok()?;
+            Some((*pid, name.trim().to_string()))
+        })
+        .collect();
+    let mine = near.iter().copied().filter(|pid| mine(*pid)).collect();
+    Holders { processes, listeners, mine, names }
+}
+
+/// Which of `pids` still hold a listening socket of `port`.
+#[cfg(target_os = "linux")]
+pub(crate) fn still(root: &Path, port: u16, pids: &[u32]) -> Vec<u32> {
+    let inodes = inodes_of(root, port);
+    pids.iter().copied().filter(|pid| sockets(root, *pid).iter().any(|inode| inodes.contains(inode))).collect()
 }

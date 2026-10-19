@@ -17,9 +17,12 @@
 //! forward reach them by; and none of the kernel's own range for ports it
 //! picks: a server bound to port 0 (an MCP server, a test, an OAuth
 //! callback) is nobody's address to type.
+//!
+//! What listens on one of them is stopped by the same rule (`stop`, D430).
 
 mod linux;
 mod mac;
+pub(crate) mod stop;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -57,13 +60,15 @@ fn uid() -> u32 {
     unsafe { libc::getuid() }
 }
 
-/// A process as the tree is built from: its id, its parent's, and the
-/// kernel session it is in (none where the system does not say).
+/// A process as the tree is built from: its id, its parent's, the kernel
+/// session it is in (none where the system does not say), and its process
+/// group — what stopping a port signals whole when it may (D430).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Process {
     pub pid: u32,
     pub ppid: u32,
     pub session: Option<u32>,
+    pub group: Option<u32>,
 }
 
 /// What the last look saw, so that the next one stops early when nothing

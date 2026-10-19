@@ -265,14 +265,15 @@ impl ChatView {
     }
 
     /// What the agent does now, from the session's list entry: `None` when
-    /// none is there.
-    pub fn set_state(&mut self, state: Option<AgentState>, cx: &mut Context<Self>) {
+    /// none is there; `queued` when the daemon's queue has a message that
+    /// goes in at its next turn by itself (D440).
+    pub fn set_state(&mut self, state: Option<AgentState>, queued: bool, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, cx| composer.set_state(state, queued, cx));
         if self.state == state {
             return;
         }
         let was_working = self.working();
         self.state = state;
-        self.composer.update(cx, |composer, cx| composer.set_state(state, cx));
         if self.working() != was_working {
             self.rebuild(cx);
         }

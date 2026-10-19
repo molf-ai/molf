@@ -4,10 +4,11 @@
 //! Text with Enter is the daemon's own `Submit` (D291): it pastes, waits
 //! for the pty to take it and for the program to settle, then presses Enter
 //! itself, so neither a slow link nor this process's timing can split the
-//! two — Claude Code reads an Enter in the same read as the end of a paste
-//! as part of the paste. Without Enter, or typed, it is plain input: a paste
-//! the engine wraps in bracketed-paste marks when the program asked for
-//! them, or keystrokes.
+//! two — Claude Code holds an Enter that comes while it still takes a paste
+//! in, and a paste that follows joins the first (D440); the daemon waits
+//! for an agent to take each message. Without Enter, or typed, it is plain
+//! input: a paste the engine wraps in bracketed-paste marks when the
+//! program asked for them, or keystrokes.
 //!
 //! `typed` sends the text as keystrokes instead of a paste: what a menu
 //! acts on — a permission prompt takes the digit of its choice as a key, and

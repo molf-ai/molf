@@ -122,7 +122,10 @@ mod layout {
             ("GhosttyClipboardWriteResult", "UNSUPPORTED", CLIPBOARD_WRITE_UNSUPPORTED),
             ("GhosttyTerminalData", "COLS", DATA_COLS),
             ("GhosttyTerminalData", "ROWS", DATA_ROWS),
+            ("GhosttyTerminalData", "CURSOR_X", DATA_CURSOR_X),
+            ("GhosttyTerminalData", "CURSOR_Y", DATA_CURSOR_Y),
             ("GhosttyTerminalData", "ACTIVE_SCREEN", DATA_ACTIVE_SCREEN),
+            ("GhosttyTerminalData", "CURSOR_VISIBLE", DATA_CURSOR_VISIBLE),
             ("GhosttyTerminalData", "KITTY_KEYBOARD_FLAGS", DATA_KITTY_KEYBOARD_FLAGS),
             ("GhosttyTerminalData", "SCROLLBAR", DATA_SCROLLBAR),
             ("GhosttyTerminalData", "MOUSE_TRACKING", DATA_MOUSE_TRACKING),
@@ -672,6 +675,27 @@ mod grid_access {
         for n in 1..=count {
             term.feed(format!("line {n}\r\n").as_bytes());
         }
+    }
+
+    /// The cursor in the rows text is read in, below a history too, and
+    /// nowhere while the program hides it.
+    #[test]
+    fn the_cursor_stands_in_scrollbar_rows() {
+        let mut term = Term::new(40, 10, 1000);
+        term.feed(b"> hello");
+        assert_eq!(term.cursor(), Some(Pos { row: 0, col: 7 }));
+        numbered(&mut term, 30);
+        term.feed(b"> again");
+        let at = term.cursor().unwrap();
+        assert_eq!(at, Pos { row: scrollback_rows(&term) + 9, col: 7 });
+        assert_eq!(
+            term.read_text(Pos { row: at.row, col: 0 }, Pos { row: at.row, col: at.col - 1 }).as_deref(),
+            Some("> again")
+        );
+        term.feed(b"\x1b[?25l");
+        assert_eq!(term.cursor(), None, "hidden");
+        term.feed(b"\x1b[?25h\x1b[3;5H");
+        assert_eq!(term.cursor(), Some(Pos { row: scrollback_rows(&term) + 2, col: 4 }));
     }
 
     #[test]

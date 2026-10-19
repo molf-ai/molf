@@ -359,6 +359,39 @@ fn a_model_from_the_menu_is_typed_now_or_when_the_turn_ends(cx: &mut TestAppCont
     assert_eq!(submitted_commands(&daemon), ["/model sonnet", "/model haiku"], "typed when it ended");
 }
 
+/// D440: a choice held through a turn waits, too, for the daemon's queued
+/// message that goes in as the turn ends — typed in the same instant, the
+/// command could join it. A message whose delivery failed goes nowhere by
+/// itself and holds nothing.
+#[gpui_kit::test]
+fn a_held_model_waits_for_the_queued_message(cx: &mut TestAppContext) {
+    use molf_proto::{AgentState, QueuedMessage};
+    let (daemon, window) = chat_shown(cx, AgentState::Working);
+    chat_update(cx, true, 0, Vec::new(), molf_proto::ChatLive::default());
+    let queue = |cx: &mut TestAppContext, failed: Option<bool>| {
+        change(cx, 1, |info| {
+            info.queued = failed
+                .map(|delivery_failed| QueuedMessage { id: 1, preview: "hello".into(), delivery_failed })
+                .into_iter()
+                .collect();
+        })
+    };
+    press(cx, window, "chat-model-pill");
+    press(cx, window, "chat-model-haiku");
+    queue(cx, Some(false));
+    claude(cx, AgentState::Done);
+    assert!(submitted_commands(&daemon).is_empty(), "the queued message goes first");
+    queue(cx, None);
+    assert_eq!(submitted_commands(&daemon), ["/model haiku"], "and the choice once it went");
+
+    queue(cx, Some(false));
+    press(cx, window, "chat-model-pill");
+    press(cx, window, "chat-model-sonnet");
+    assert_eq!(submitted_commands(&daemon).len(), 1, "picked at the prompt, with a message about to go: held");
+    queue(cx, Some(true));
+    assert_eq!(submitted_commands(&daemon), ["/model haiku", "/model sonnet"], "a failed one holds nothing");
+}
+
 /// D362: the effort menu types `/effort <level>`; the pill says what the
 /// agent's hooks said.
 #[gpui_kit::test]

@@ -32,12 +32,13 @@ impl Connection {
         entry.last_typist.store(self.client, Ordering::Release);
         entry.mark_active();
         let outbox = self.outbox.clone();
-        {
+        let agent = {
             let mut meta = entry.meta.lock().unwrap();
             if meta.agent.idle() {
                 meta.queue.awaiting_turn = true;
             }
-        }
+            meta.agent.run().is_some()
+        };
         let hub = self.hub.clone();
         let target = entry.clone();
         let job = submit::Job {
@@ -47,6 +48,9 @@ impl Connection {
             text,
             attachments,
             gate: None,
+            // An agent's input line is watched until the message left it
+            // (D440): a toolbar command right behind it must not join it.
+            confirm: agent.then_some(self.hub.timing.submit_confirm),
             answer: Box::new(move |result| {
                 if !matches!(result, CallResult::Ok) {
                     target.meta.lock().unwrap().queue.awaiting_turn = false;

@@ -10,7 +10,10 @@
 //! out the same way, as the commands Claude Code takes for them — `/model
 //! sonnet`, `/effort high` — typed for the person (D362). A turn is not
 //! changed part-way through: a choice made while the agent works or waits is
-//! held, shown as "now → next", and sent when the turn ends.
+//! held, shown as "now → next", and sent when the turn ends — and after the
+//! messages of the daemon's queue (D421), which go in at that very moment:
+//! a command typed into the agent in the same instant as one of them could
+//! join it (D440).
 //!
 //! Pictures go with a message as Claude Code's own input box takes them
 //! (D361): pasted (⌘V), dropped on the chat or picked with the paperclip,
@@ -119,6 +122,12 @@ fn ready(state: Option<AgentState>) -> bool {
     matches!(state, Some(AgentState::Present | AgentState::Done))
 }
 
+/// At its prompt, and no queued message about to go in (D440): a command
+/// typed now goes in alone.
+fn free(state: Option<AgentState>, queued: bool) -> bool {
+    ready(state) && !queued
+}
+
 pub struct ChatComposer {
     host: HostId,
     session: SessionId,
@@ -134,6 +143,9 @@ pub struct ChatComposer {
     effort: Option<String>,
     transcript: Option<WirePath>,
     state: Option<AgentState>,
+    /// The daemon's queue has a message for the agent's next turn that will
+    /// go in by itself — not one that failed and waits for the person.
+    queued: bool,
     focus_prepared: bool,
     focus_events: Option<(gpui_kit::AnyWindowHandle, [Subscription; 2])>,
     pub(crate) model_choice: Choice,
@@ -168,6 +180,7 @@ impl ChatComposer {
             effort: None,
             transcript: None,
             state: None,
+            queued: false,
             focus_prepared: false,
             focus_events: None,
             model_choice: Choice::default(),
@@ -534,16 +547,20 @@ impl ChatComposer {
         cx.notify();
     }
 
-    /// Where the agent stands, from its session: a turn begun or ended, and
-    /// the choices held for its end sent now.
-    pub fn set_state(&mut self, state: Option<AgentState>, cx: &mut Context<Self>) {
-        if self.state == state {
+    /// Where the agent stands, from its session: a turn begun or ended,
+    /// whether a queued message goes in next, and the choices held for
+    /// their end sent once neither stands in the way.
+    pub fn set_state(&mut self, state: Option<AgentState>, queued: bool, cx: &mut Context<Self>) {
+        if self.state == state && self.queued == queued {
             return;
         }
+        if self.state != state {
+            self.model_choice.turned(busy(state));
+            self.effort_choice.turned(busy(state));
+        }
         self.state = state;
-        self.model_choice.turned(busy(state));
-        self.effort_choice.turned(busy(state));
-        if ready(state) {
+        self.queued = queued;
+        if free(state, queued) {
             if let Some(alias) = self.model_choice.held.take() {
                 self.send_model(alias, cx);
             }
@@ -554,9 +571,9 @@ impl ChatComposer {
         cx.notify();
     }
 
-    /// A model from the menu: now, or when the turn ends.
+    /// A model from the menu: now, or when the turn and the queue are done.
     pub fn pick_model(&mut self, alias: String, cx: &mut Context<Self>) {
-        if ready(self.state) {
+        if free(self.state, self.queued) {
             self.model_choice.held = None;
             self.send_model(alias, cx);
         } else {
@@ -565,9 +582,9 @@ impl ChatComposer {
         cx.notify();
     }
 
-    /// An effort from the menu: now, or when the turn ends.
+    /// An effort from the menu: now, or when the turn and the queue are done.
     pub fn pick_effort(&mut self, level: String, cx: &mut Context<Self>) {
-        if ready(self.state) {
+        if free(self.state, self.queued) {
             self.effort_choice.held = None;
             self.send_effort(level, cx);
         } else {
@@ -681,7 +698,7 @@ impl ChatComposer {
 
     fn more_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity().downgrade();
-        let at_prompt = ready(self.state);
+        let at_prompt = free(self.state, self.queued);
         let working = self.state == Some(AgentState::Working);
         let transcript = self.transcript.clone();
         Button::new("chat-more")
@@ -1074,5 +1091,14 @@ mod tests {
             assert!(!ready(state), "{state:?}");
         }
         assert!(busy(Some(AgentState::Working)) && busy(Some(AgentState::Waiting)));
+    }
+
+    /// D440: a queued message about to go in holds a command back as a
+    /// turn does — the two typed in the same instant could become one.
+    #[test]
+    fn a_queued_message_goes_in_before_a_command() {
+        assert!(free(Some(AgentState::Done), false));
+        assert!(!free(Some(AgentState::Done), true));
+        assert!(!free(Some(AgentState::Working), false));
     }
 }

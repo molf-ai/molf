@@ -1224,3 +1224,18 @@ Support/molf` на Mac, а ссылка для хуков Codex — рядом �
 `molf-platform`, `molf-agents`, `molf-server`; на ноутбуке — нет
 (`ssh laptop` не ответил).
 
+
+## 2026-10-20 — релизная сборка Android
+
+Шаг 2 к релизу (D295). `assembleRelease` собирает ядро с `--release` под
+одну `arm64-v8a`, AGP срезает отладочную информацию, как только знает
+`ndkVersion` (раньше писал «Unable to strip»), R8 ужимает dex с 23–29 до
+3,3 МБ. APK — 11,2 МБ вместо 298 МБ debug; подпись — ключом из
+переменных окружения. Первый вариант читал версию NDK из самого NDK и
+гонял живые сценарии на релизе с временным ключом — владелец попросил
+сделать как принято, это убрано. Проверено: `assembleRelease`,
+`assembleDebug`, `lintDebug`; временная сборка под x86_64 прошла на
+эмуляторе `hosts`, `sessions`, `terminal`, `manage`. JVM-тест
+`ScreensTest.homeRowHeldAtTheEdgeScrolls` падает («landed at 12») — и на
+`HEAD` до этих правок, не разобран.
+

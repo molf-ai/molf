@@ -524,9 +524,19 @@ Compose через `AndroidView`. Домашний экран — два экр�
 `adb`; готовые бинарники Google на NixOS не запускаются, эмулятору нужен
 KVM; `rust-toolchain.toml` держит цели `aarch64-linux-android`
 и `x86_64-linux-android`. `android/` — один модуль Gradle: задачи
-`cargoNdk` (обе ABI в `app/build/rust/jniLibs`) и `uniffiBindings`
-(Kotlin в `app/build/rust/kotlin`, пакет `molf.core`) идут перед каждой
-сборкой. Compose BOM 2025.10.01 и core-ktx 1.17 — последние, собранные
+`cargoNdkDebug` (обе ABI, debug-профиль ядра), `cargoNdkRelease` (одна
+`arm64-v8a`, `--release`) и `uniffiBindings` (Kotlin в
+`app/build/rust/kotlin`, пакет `molf.core`) идут перед сборкой своего типа.
+`ndkVersion` — тот NDK, что во flake: по нему AGP срезает отладочную
+информацию из `.so`, неурезанная копия остаётся в
+`app/build/intermediates/merged_native_libs`. Релиз (`gradle
+:app:assembleRelease`, D295) — APK только под `arm64-v8a` (`abiFilters`
+режет и библиотеку JNA), R8 с ужатием ресурсов и правилами
+`proguard-rules.pro` для JNA и `molf.core`; ключ подписи — из переменных
+`MOLF_ANDROID_KEYSTORE`, `…_KEYSTORE_PASSWORD`, `…_KEY_ALIAS`,
+`…_KEY_PASSWORD`, без них APK собирается неподписанным. Размер
+2026-10-20: 11,2 МБ (ядро 6,7 МБ, dex 3,3 МБ) против 298 МБ debug
+2026-09-26. Compose BOM 2025.10.01 и core-ktx 1.17 — последние, собранные
 под SDK 36; более новые просят compileSdk 37, а платформа 37 в nixpkgs
 пока только превью (D127). Строки — `res/values/strings.xml`, Lint с
 `HardcodedText`, `UnusedResources`, `MissingTranslation` как ошибками.

@@ -14,21 +14,30 @@ val cargoTarget: File = System.getenv("CARGO_TARGET_DIR")?.let { File(it) }?.let
 } ?: workspace.resolve("target")
 val rustOut = layout.buildDirectory.dir("rust")
 
-// The core for the phone (arm64-v8a) and the emulator (x86_64). cargo-ndk
-// finds the NDK through ANDROID_NDK_HOME, which the dev shell sets.
-val cargoNdk by tasks.registering(Exec::class) {
-    group = "rust"
-    description = "Builds libmolf_mobile.so for Android with cargo-ndk"
-    workingDir = workspace
-    val out = rustOut.map { it.dir("jniLibs") }
-    outputs.dir(out)
-    // cargo decides what is fresh; Gradle must not cache over it.
-    outputs.upToDateWhen { false }
-    commandLine(
-        "cargo", "ndk", "--platform", "28", "-t", "arm64-v8a", "-t", "x86_64",
-        "-o", out.get().asFile.path, "build", "-p", "molf-mobile",
-    )
-}
+// The core per build type. Debug carries both ABIs — the phone
+// (arm64-v8a) and the emulator (x86_64) — and the debug profile; release is
+// what goes onto a phone: arm64-v8a only, the release profile. cargo-ndk finds
+// the NDK through ANDROID_NDK_HOME, which the dev shell sets.
+fun cargoNdk(buildType: String, release: Boolean, abis: List<String>) =
+    tasks.register<Exec>("cargoNdk${buildType.replaceFirstChar { it.uppercase() }}") {
+        group = "rust"
+        description = "Builds libmolf_mobile.so ($buildType) for Android with cargo-ndk"
+        workingDir = workspace
+        val out = rustOut.map { it.dir("jniLibs/$buildType") }
+        outputs.dir(out)
+        // cargo decides what is fresh; Gradle must not cache over it.
+        outputs.upToDateWhen { false }
+        commandLine(
+            listOf("cargo", "ndk", "--platform", "28") +
+                abis.flatMap { listOf("-t", it) } +
+                listOf("-o", out.get().asFile.path, "build", "-p", "molf-mobile") +
+                (if (release) listOf("--release") else emptyList()),
+        )
+    }
+
+val releaseAbis = listOf("arm64-v8a")
+val cargoNdkDebug = cargoNdk("debug", release = false, abis = listOf("arm64-v8a", "x86_64"))
+val cargoNdkRelease = cargoNdk("release", release = true, abis = releaseAbis)
 
 // The same core for the machine that runs the JVM tests (layer 2), and the
 // library the bindings generator reads the interface from.
@@ -63,6 +72,25 @@ android {
     // What the flake composes (flake.nix, `android`): the SDK directory is
     // read-only, so AGP must not want another.
     buildToolsVersion = "36.0.0"
+    // The NDK the flake composes (nix/shell.nix). AGP strips the debug
+    // information out of the .so only when it knows the NDK; without it the
+    // release core carried it into the APK ("Unable to strip").
+    ndkVersion = "29.0.14206865"
+
+    // The release key is the owner's and never enters the repository: its
+    // path and passwords come from the environment. Without them the release
+    // APK is built unsigned, which Android will not install.
+    val keystore = System.getenv("MOLF_ANDROID_KEYSTORE")
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("MOLF_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("MOLF_ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("MOLF_ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
 
     defaultConfig {
         applicationId = "molf.app"
@@ -74,7 +102,13 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // JNA's AAR carries its native library for every ABI; the phone
+            // needs one.
+            ndk { abiFilters += releaseAbis }
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -92,7 +126,12 @@ android {
     sourceSets {
         getByName("main") {
             java.srcDir(rustOut.map { it.dir("kotlin") })
-            jniLibs.srcDir(rustOut.map { it.dir("jniLibs") })
+        }
+        getByName("debug") {
+            jniLibs.srcDir(rustOut.map { it.dir("jniLibs/debug") })
+        }
+        getByName("release") {
+            jniLibs.srcDir(rustOut.map { it.dir("jniLibs/release") })
         }
     }
 
@@ -119,7 +158,11 @@ kotlin {
 }
 
 tasks.named("preBuild") {
-    dependsOn(cargoNdk, uniffiBindings)
+    dependsOn(uniffiBindings)
+}
+afterEvaluate {
+    tasks.named("preDebugBuild") { dependsOn(cargoNdkDebug) }
+    tasks.named("preReleaseBuild") { dependsOn(cargoNdkRelease) }
 }
 
 // The JVM tests load the host library through JNA (layer 2).

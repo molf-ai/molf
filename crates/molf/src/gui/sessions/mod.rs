@@ -22,8 +22,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, Context, DragMoveEvent, Entity, FocusHandle, Focusable, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, DragMoveEvent, Entity, FocusHandle, Focusable, ScrollHandle, SharedString, Subscription,
+    Window, div, prelude::*, px,
 };
 use molf_keymap::actions::sessions::*;
 
@@ -111,6 +111,11 @@ pub struct SessionList {
     /// where the pointer is, not by what covers it, and a head's card came
     /// up over the head's own menu (D426).
     menu: Option<gpui_kit::EntityId>,
+    /// How far the rows are scrolled. Kept here, not in the element's
+    /// state: that is found by the ids of every element above it, and a
+    /// switch of project (W13) puts the list in a group of a new id — the
+    /// rows would jump to the top under the head just clicked.
+    scroll: ScrollHandle,
     _subscription: Subscription,
 }
 
@@ -168,6 +173,7 @@ impl SessionList {
             idle_open: HashSet::new(),
             hovered: None,
             menu: None,
+            scroll: ScrollHandle::new(),
             _subscription: cx.observe(&shell, |_, _, cx| cx.notify()),
         }
     }
@@ -643,7 +649,17 @@ impl Render for SessionList {
                 this.cancel_rename(cx);
                 this.keyboard_to_terminal(cx);
             }))
-            .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().p_1().gap(rems_from_px(2.)).children(rows))
+            .child(
+                v_flex()
+                    .id("session-rows")
+                    .debug_selector(|| "session-rows".into())
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .p_1()
+                    .gap(rems_from_px(2.))
+                    .children(rows),
+            )
             .children(foot)
             .child(self.accounts.clone())
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {

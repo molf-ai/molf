@@ -692,7 +692,13 @@ impl Workspace {
                     return Ok(());
                 }
                 Place::Edge { group, .. } if group == from_group && lone => return Ok(()),
-                Place::Window(window) if window == from_window => {
+                // A tab parked in this window is not on view: it goes the
+                // generic way below, whose `put(Place::Window)` gives the list
+                // standing alone its own width beside the first terminal. The
+                // shortcut would split the list and the terminal half and half.
+                Place::Window(window)
+                    if window == from_window && ws.window(window).is_some_and(|w| w.group(from_group).is_some()) =>
+                {
                     let active = ws.window(window).expect("validated").active_group;
                     if active == from_group {
                         return Ok(());
@@ -1142,11 +1148,13 @@ impl Workspace {
 
     /// Every window's terminals that are not sorted into a space yet, into
     /// the space `space_of` says each session's folder is (W13). A window
-    /// with none on view takes the space of its terminal in front, else of
-    /// the first it knows: that tree keeps its splits, the others' tabs go
-    /// to their spaces, one group each in the order they stood, and those
-    /// `space_of` does not know yet wait apart until it does. A tab once
-    /// sorted is never sorted again: membership stays where it was put.
+    /// with none on view takes the space of its terminal in front — and
+    /// waits, unsorted, while that one's folder is not known; with no
+    /// terminal in front, of the first it knows. That tree keeps its splits,
+    /// the others' tabs go to their spaces, one group each in the order they
+    /// stood, and those `space_of` does not know yet wait apart until it
+    /// does. A tab once sorted is never sorted again: membership stays where
+    /// it was put.
     pub fn sort_spaces(&mut self, space_of: impl Fn(SessionId) -> Option<Space>) {
         self.change(|ws| {
             let active = ws.active_window;
@@ -1162,7 +1170,14 @@ impl Workspace {
         let w = self.window(window).expect("listed");
         if w.space.is_none() {
             let terminals: Vec<SessionId> = w.tabs().filter_map(Tab::session).collect();
-            let own = w.front_terminal().and_then(space_of).or_else(|| terminals.iter().copied().find_map(space_of));
+            // The terminal in front decides. While its folder is not known
+            // (its host has not listed yet) the tree waits whole: another
+            // terminal's project would take the view and carry the front one
+            // and its splits off into parked trees, a group each.
+            let own = match w.front_terminal() {
+                Some(front) => space_of(front),
+                None => terminals.iter().copied().find_map(space_of),
+            };
             if let Some(own) = own {
                 let leaving: Vec<(TabId, Option<Space>)> = w
                     .tabs()

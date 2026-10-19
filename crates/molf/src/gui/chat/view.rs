@@ -12,7 +12,7 @@
 //! this view holds is the client's copy (`molf_core::chat`) and what is open.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
     sync::Arc,
 };
@@ -179,8 +179,9 @@ pub struct ChatView {
     /// result is running, not abandoned.
     state: Option<AgentState>,
     /// This window's messages the conversation does not show yet, by their
-    /// pending id: what is sent again, and the pictures waited for.
-    sent: HashMap<u64, Sent>,
+    /// pending id: what is sent again, and the pictures waited for. In the
+    /// order they were sent, which is the order they go out in.
+    sent: BTreeMap<u64, Sent>,
     /// The pictures of messages sent from here that the conversation shows
     /// now, by item number, with the item's text to make sure it is still
     /// that message: the conversation keeps only a count of them.
@@ -219,7 +220,7 @@ impl ChatView {
             composer,
             attached: false,
             state: None,
-            sent: HashMap::new(),
+            sent: BTreeMap::new(),
             sent_thumbs: HashMap::new(),
             _subscription: subscription,
         }
@@ -354,7 +355,8 @@ impl ChatView {
     }
 
     /// A picture moved on: a message whose pictures are all there now goes
-    /// out, and the tiles show what they are.
+    /// out, with those after it that waited for it, and the tiles show what
+    /// they are.
     fn pictures_moved(&mut self, cx: &mut Context<Self>) {
         let waiting: Vec<u64> = self.sent.iter().filter(|(_, sent)| !sent.out).map(|(id, _)| *id).collect();
         for id in waiting {
@@ -363,10 +365,18 @@ impl ChatView {
         self.rebuild(cx);
     }
 
-    /// The message `id` to the agent, if its pictures are all on the host;
-    /// refused with the reason of one that will not get there.
+    /// The message `id` to the agent, if its pictures are all on the host
+    /// and every message sent before it has gone; refused with the reason of
+    /// one that will not get there.
     fn submit(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(sent) = self.sent.get(&id).filter(|sent| !sent.out) else { return };
+        // First in, first out (D429): a message typed after one whose
+        // picture is still on its way would overtake it — into the daemon's
+        // queue, or into a turn of its own — and the agent would read them
+        // the other way round.
+        if self.sent.range(..id).any(|(_, earlier)| !earlier.out) {
+            return;
+        }
         let mut attachments = Vec::new();
         let mut failed = None;
         for (at, picture) in &sent.pictures {

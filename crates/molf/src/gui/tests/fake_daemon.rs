@@ -96,6 +96,11 @@ pub(super) struct StandIn {
     /// stops a port the session lists.
     pub(super) refuse_stop: RefCell<Option<molf_proto::PortFailure>>,
 
+    /// Hold `Upload` replies: a picture still on its way to a far host
+    /// while the person writes on.
+    pub(super) hold_uploads: std::cell::Cell<bool>,
+    pub(super) upload_replies: RefCell<Vec<Box<dyn FnOnce()>>>,
+
     /// paste.dev.su as this host has it (D400): `None` is not connected.
     /// The stand-in speaks no HTTP: any token connects.
     pub(super) pastedev: RefCell<Option<molf_proto::IntegrationInfo>>,
@@ -579,6 +584,7 @@ impl Backend for Daemon {
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
         let held = self.0.hold_removals.get() && matches!(call, Call::RemoveWorktree(_));
         let transcribing = self.0.hold_transcription.get() && matches!(call, Call::Transcribe { .. });
+        let uploading = self.0.hold_uploads.get() && matches!(call, Call::Upload(_));
         let (result, updates) = match call {
             call @ (Call::ListIntegrations
             | Call::ConnectIntegration { .. }
@@ -596,6 +602,8 @@ impl Backend for Daemon {
         }
         if transcribing {
             self.0.transcription_replies.borrow_mut().push(Box::new(move || reply(result)));
+        } else if uploading {
+            self.0.upload_replies.borrow_mut().push(Box::new(move || reply(result)));
         } else if held {
             self.0.removal_replies.borrow_mut().push_back(Box::new(move || reply(result)));
         } else {

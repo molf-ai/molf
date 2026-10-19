@@ -178,7 +178,10 @@ impl ChatComposer {
 
     /// The text and its pictures as they stand, sent if there is anything.
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if shell::shell(cx).read(cx).dictation().is_some() {
+        // Enter stops this field's own dictation (D429), and waits while its
+        // text is on the way. Another editor's is none of this draft's
+        // business: a terminal's Enter goes to its program all the same.
+        if self.dictation_here(cx) {
             shell::later(cx, |shell, cx| shell.stop_dictation(cx));
             return;
         }
@@ -227,13 +230,28 @@ impl ChatComposer {
         shell::later(cx, move |shell, cx| shell.toggle_dictation(target, cx));
     }
 
+    /// Whether the dictation going on, if any, is for this field.
+    fn dictation_here(&self, cx: &Context<Self>) -> bool {
+        let me = cx.entity_id();
+        shell::shell(cx).read(cx).dictation().is_some_and(|d| d.is_for(me))
+    }
+
     fn microphone(&self, cx: &Context<Self>) -> Button {
         let shell = shell::shell(cx).read(cx);
-        let phase = shell.dictation().map(|d| d.phase);
+        let dictation = shell.dictation();
+        let phase = dictation.map(|d| d.phase);
         let recording = phase == Some(crate::gui::voice::Phase::Recording);
         let transcribing = phase == Some(crate::gui::voice::Phase::Transcribing);
+        // In colour only where the text will go (V5). Elsewhere the button
+        // still stops the one recording there is (V2), and says where that
+        // recording's text goes.
+        let here = self.dictation_here(cx);
+        let to_terminal =
+            dictation.is_some_and(|d| matches!(d.target.destination, crate::gui::voice::Destination::Terminal(_)));
         let enabled = shell.voice_on(self.host);
-        let label = if recording {
+        let label = if recording && to_terminal {
+            t!("voice-stop")
+        } else if recording {
             t!("chat-dictation-stop")
         } else if transcribing {
             t!("voice-transcribing")
@@ -251,8 +269,8 @@ impl ChatComposer {
             .xsmall()
             .w(rems_from_px(look::SEND_SIZE))
             .h(rems_from_px(look::SEND_SIZE))
-            .when(recording, |button| button.bg(cx.theme().danger.opacity(0.18)).text_color(cx.theme().danger))
-            .when(transcribing, |button| button.text_color(cx.theme().primary))
+            .when(recording && here, |button| button.bg(cx.theme().danger.opacity(0.18)).text_color(cx.theme().danger))
+            .when(transcribing && here, |button| button.text_color(cx.theme().primary))
             .disabled(transcribing || (!enabled && !recording))
             .accessibility_label(label.clone())
             .tooltip(label)
@@ -571,7 +589,13 @@ impl ChatComposer {
     }
 
     fn on_escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
-        if shell::shell(cx).read(cx).dictation().is_some() {
+        // Its own dictation is thrown away, recording or on its way (D429);
+        // another editor's only while the microphone is open, as from every
+        // terminal (V5). Text already on its way to a terminal is not this
+        // field's to drop, and Esc is the agent's interrupt then.
+        let discard =
+            shell::shell(cx).read(cx).dictation().is_some_and(|d| d.is_recording()) || self.dictation_here(cx);
+        if discard {
             shell::later(cx, |shell, cx| shell.cancel_dictation(cx));
         } else if self.is_empty(cx) {
             cx.emit(ComposerEvent::Interrupt);

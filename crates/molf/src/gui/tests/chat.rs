@@ -767,3 +767,99 @@ fn chat_dictation_for_a_replaced_session_is_kept_in_the_clipboard(cx: &mut TestA
     assert!(cx.update(|cx| shell::shell(cx).read(cx).said.iter().any(|text| text.contains("clipboard"))));
     assert!(submitted(&daemon).is_empty());
 }
+
+/// D429, V5: a dictation for another editor is not this composer's. Enter
+/// sends its draft whatever that one is doing; Esc throws that one away
+/// only while the microphone is open, as from every terminal, and while its
+/// text is on the way Esc is the agent's interrupt, not the end of the text.
+#[gpui_kit::test]
+fn chat_keys_leave_a_terminals_dictation_alone(cx: &mut TestAppContext) {
+    use crate::gui::voice::Phase;
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Present);
+    microphone(cx);
+    let dictation = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell::shell(cx).read(cx).dictation().map(|d| (d.phase, d.target.session)))
+    };
+    let terminal = SessionId::new(0, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-t");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "ctrl-q");
+    cx.run_until_parked();
+    assert_eq!(dictation(cx), Some((Phase::Recording, terminal)));
+
+    cx.simulate_keystrokes(window, "alt-1");
+    cx.run_until_parked();
+    assert!(has(cx, window, "chat"));
+    cx.simulate_input(window, "while it records");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon), ["while it records"], "Enter sends this draft");
+    assert_eq!(dictation(cx), Some((Phase::Recording, terminal)), "and the terminal's recording goes on");
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    assert_eq!(dictation(cx), None, "Esc discards an open microphone from anywhere");
+
+    daemon.0.hold_transcription.set(true);
+    cx.simulate_keystrokes(window, "alt-2");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "ctrl-q");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "ctrl-q");
+    cx.run_until_parked();
+    assert_eq!(dictation(cx), Some((Phase::Transcribing, terminal)));
+    cx.simulate_keystrokes(window, "alt-1");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    assert_eq!(dictation(cx), Some((Phase::Transcribing, terminal)), "the terminal's text is still coming");
+    cx.simulate_input(window, "while it transcribes");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon), ["while it records", "while it transcribes"]);
+    let reply = daemon.0.transcription_replies.borrow_mut().pop().unwrap();
+    reply();
+    cx.run_until_parked();
+    assert_eq!(dictation(cx), None);
+    let said = cx.update(|cx| shell::shell(cx).read(cx).said.clone());
+    assert!(!said.iter().any(|text| text.contains("clipboard")), "the text reached its terminal: {said:?}");
+}
+
+/// D429: the queue is first in, first out from the composer on. A message
+/// written after one whose picture is still on its way to the host waits
+/// for it, rather than reaching the agent first.
+#[gpui_kit::test]
+fn a_message_waits_for_the_picture_of_the_one_before_it(cx: &mut TestAppContext) {
+    let (daemon, window) = chat_shown(cx, molf_proto::AgentState::Working);
+    sync_session(cx, &daemon);
+    daemon.0.hold_uploads.set(true);
+    let enqueued = |daemon: &Daemon| -> Vec<String> {
+        daemon
+            .0
+            .calls
+            .borrow()
+            .iter()
+            .filter_map(|call| match call {
+                Call::Enqueue { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    cx.simulate_input(window, "look at ");
+    paste_picture(cx, window);
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    cx.simulate_input(window, "and fix the header");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(uploads(&daemon), 1);
+    assert!(enqueued(&daemon).is_empty(), "the second waits for the first: {:?}", enqueued(&daemon));
+    assert!(has(cx, window, "chat-pending-1") && has(cx, window, "chat-pending-2"), "both shown meanwhile");
+
+    let reply = daemon.0.upload_replies.borrow_mut().pop().unwrap();
+    reply();
+    cx.run_until_parked();
+    let texts = enqueued(&daemon);
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert_eq!(texts[0].trim_end(), "look at", "the first first");
+    assert_eq!(texts[1], "and fix the header");
+}

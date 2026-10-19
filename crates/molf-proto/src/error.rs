@@ -48,7 +48,7 @@ pub enum RefusedReason {
     Observer,
     SessionRunning,
     /// `Kill` with `if_idle`: a program other than a shell at its prompt is
-    /// in the foreground; `details.program` names it.
+    /// in the foreground.
     ProgramRunning,
     ShuttingDown,
     /// A call only a window of the daemon's own machine may make: one not
@@ -104,10 +104,6 @@ pub struct ErrorDetails {
     pub expected: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actual: Option<u64>,
-    /// For `program_running`: its command line, or its name when the command
-    /// line cannot be read. Data, shown quoted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub program: Option<Box<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

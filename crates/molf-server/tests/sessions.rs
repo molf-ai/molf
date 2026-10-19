@@ -172,10 +172,10 @@ fn kill_removes_the_session_and_says_so() {
     );
 }
 
-/// D115: closing the tab of an unpinned session asks the daemon to end it
-/// only if nothing but a shell at its prompt would go.
+/// D289: closing a tab asks the daemon to end its session only if nothing
+/// but a shell at its prompt would go.
 #[test]
-fn kill_if_idle_spares_a_running_program_and_names_it() {
+fn kill_if_idle_spares_a_running_program() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::Subscribe);
@@ -183,7 +183,6 @@ fn kill_if_idle_spares_a_running_program_and_names_it() {
         assert_eq!(error.code, ErrorCode::Refused, "{error:?}");
         let details = error.details.unwrap_or_default();
         assert_eq!(details.reason, Some(RefusedReason::ProgramRunning));
-        details.program.unwrap_or_default().into_string()
     };
 
     // An interactive shell has job control: what it runs is a group of its own.
@@ -199,12 +198,12 @@ fn kill_if_idle_spares_a_running_program_and_names_it() {
     // Asked too early the answer is "idle", and the session would go: the
     // shell is given time to start the program.
     std::thread::sleep(std::time::Duration::from_secs(1));
-    assert_eq!(busy(peer.error(Call::Kill { session: shell.id, incarnation: 1, if_idle: true })), typed);
+    busy(peer.error(Call::Kill { session: shell.id, incarnation: 1, if_idle: true }));
     assert!(listed(&peer).contains(&shell.id), "refused, and alive");
 
     // A session started with a program that is no shell is that program.
     let program = peer.spawn_program(&common::tmp(), Some(&common::tool("sleep")), &["30"]);
-    assert_eq!(busy(peer.error(Call::Kill { session: program.id, incarnation: 1, if_idle: true })), "sleep 30");
+    busy(peer.error(Call::Kill { session: program.id, incarnation: 1, if_idle: true }));
 
     // A shell at its prompt goes without a question.
     let idle = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]);

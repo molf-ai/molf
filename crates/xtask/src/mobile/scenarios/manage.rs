@@ -3,8 +3,8 @@ use std::{path::Path, time::Duration};
 use super::pair_fresh;
 use crate::mobile::{daemon::Daemon, emulator::Emulator};
 
-/// MB-4: a session started on the phone shows up in the window; rename,
-/// pin and reset name from the actions sheet; Stop asks when an agent
+/// MB-4: a session started on the phone shows up in the window; rename
+/// and reset name from the actions sheet; Stop asks when an agent
 /// lives in the session — the stand-in `claude` of the live tests — and
 /// goes without a question otherwise.
 pub(crate) fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String> {
@@ -44,11 +44,7 @@ pub(crate) fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Resul
     })?;
     emulator.wait_for_text(&renamed)?;
 
-    // Pin, then the automatic name back.
-    emulator.tap_row_menu(&renamed)?;
-    emulator.tap_tag("action-pin")?;
-    desk.wait_for_sessions("pinned", |list| list[0].pinned)?;
-    emulator.wait_for_text("Pinned")?;
+    // The automatic name back.
     emulator.tap_row_menu(&renamed)?;
     emulator.tap_tag("action-reset-name")?;
     desk.wait_for_sessions("the automatic name", |list| list[0].user_name.is_none())?;
@@ -84,29 +80,22 @@ pub(crate) fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Resul
     let _ = plain;
 
     // Two shells with names of their own — two rows called after the same
-    // home folder are one row to a finder — and the first, pinned, is
-    // held and carried below the second: it lands last, and loose (S3,
-    // D115, D149).
+    // home folder are one row to a finder — and the first is held and
+    // carried below the second: it lands last (S3, D149).
     let first = desk.spawn(&daemon.folder(), Some("alpha"))?;
     let second = desk.spawn(&daemon.folder(), Some("beta"))?;
     emulator.wait_for_text("beta")?;
-    emulator.tap_row_menu("alpha")?;
-    emulator.tap_tag("action-pin")?;
-    desk.wait_for_sessions("alpha pinned", |list| list[0].id == first.id && list[0].pinned)?;
-    emulator.wait_for_text("Pinned")?;
     emulator.drag_row("alpha", "beta", &out.join("session-held.png"))?;
-    // The daemon keeps the flag, in creation order (D233); where the row
-    // stands is the phone's, read off its screen.
-    desk.wait_for_sessions("the first loose", |list| {
-        list.len() == 2 && list.iter().any(|s| s.id == first.id && !s.pinned)
-    })?;
-    emulator.wait_for_no_text("Pinned")?;
+    // The daemon lists in creation order (D233); where the row stands is
+    // the phone's, read off its screen. Its own order outlives the
+    // gesture's frame, so the place is read once the list settles.
+    std::thread::sleep(Duration::from_secs(1));
     let (_, above) = emulator.find("beta", false)?;
     let (_, below) = emulator.find("alpha", false)?;
     if below <= above {
         return Err(format!("the first is not below the second on the phone: {below} vs {above}"));
     }
-    let _ = &second;
+    let _ = (&first, &second);
     emulator.screenshot(&out.join("sessions-reordered.png"))?;
     // The row let go opened nothing.
     if emulator.has_tag("TerminalView")? {

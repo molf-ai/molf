@@ -26,9 +26,6 @@ pub struct Meta {
     pub cols: u16,
     pub rows: u16,
     pub agent: AgentTrack,
-    /// See `SessionInfo::pinned`. Written only with the registry held: it
-    /// decides the session's side of the list.
-    pub pinned: bool,
     /// What a program here is told its colours are when it asks (T11): the
     /// theme of `Entry::theme_of`. Kept so that a restart of the process
     /// starts in it; not written down.
@@ -267,7 +264,6 @@ impl Entry {
             rows: meta.rows,
             lifecycle: meta.lifecycle.clone(),
             agent: meta.agent.info().cloned(),
-            pinned: meta.pinned,
         }
     }
 }

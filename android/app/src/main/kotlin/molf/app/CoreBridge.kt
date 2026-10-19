@@ -122,7 +122,7 @@ class CoreBridge(
     /// moment apart ran on two threads, and under load the second reached
     /// the daemon first ("ehco" for "echo", seen on the emulator).
     private val pty: CoroutineScope = PtyScope,
-    /// Renames, pins, moves, stops and forgets go down a lane of their
+    /// Renames, moves, stops and forgets go down a lane of their
     /// own, in order: on the shared pool a rename and its reset a moment
     /// apart could reach the daemon the other way round. Not the pty's:
     /// a keystroke does not wait behind them.
@@ -432,14 +432,10 @@ class CoreBridge(
         control.launch { core.rename(host, id, name) }
     }
 
-    fun setPinned(host: String, id: ULong, pinned: Boolean) {
-        control.launch { core.setPinned(host, id, pinned) }
-    }
-
-    /// A row dragged to `index` of its host's list, into the section
-    /// `pinned` names (S3, D115). The list shows the daemon's answer.
-    fun reorder(host: String, id: ULong, index: Int, pinned: Boolean) {
-        control.launch { core.reorder(host, id, index.toUInt(), pinned) }
+    /// A row dragged to `index` of its host's list (S3). The order is the
+    /// phone's own (D210): the list shows it at once.
+    fun reorder(host: String, id: ULong, index: Int) {
+        control.launch { core.reorder(host, id, index.toUInt()) }
     }
 
     /// Stop, as the core answers it (S2): a question first when an agent

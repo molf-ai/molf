@@ -250,9 +250,9 @@ commands! {
         /// Another host out of the window: its name leaves `hosts`,
         /// its sessions run on there (D211).
         DisconnectHost () => "cmd-workspace-disconnect-host";
-        /// Close the active tab: a pinned session's is hidden and lives on in
-        /// the list; any other session ends, with a question when a program
-        /// is running in it (D115).
+        /// Close the active tab: its session ends when only a shell at its
+        /// prompt goes with it; with a program running, the tab hides and
+        /// the session lives on in the list (D289).
         CloseTab () needs [Tab] => "cmd-workspace-close-tab";
         CancelDrag () in "Dragging", hidden => "cmd-workspace-cancel-drag";
         SplitRight () needs [Daemon] => "cmd-workspace-split-right";
@@ -303,9 +303,6 @@ commands! {
         ResetName () in "SessionList", hidden => "cmd-sessions-reset-name";
         OpenInNewWindow () in "SessionList", hidden => "cmd-sessions-open-in-new-window";
         Stop () in "SessionList", hidden => "cmd-sessions-stop";
-        /// The row under the list's cursor, or else the active tab's session
-        /// (D115). No key by default: the menu and the palette.
-        TogglePin () needs [Terminal] => "cmd-sessions-toggle-pin";
         LeaveList () in "SessionList", hidden => "cmd-sessions-leave-list";
     }
 

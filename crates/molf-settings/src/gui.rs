@@ -60,9 +60,6 @@ pub struct TerminalLook {
     pub font_family: String,
     pub font_size: PositiveF32,
     pub confirm_multiline_paste: bool,
-    /// Closing the tab of a terminal a program still runs in asks first
-    /// (D115); off, the tab closes and the program ends.
-    pub confirm_close: bool,
     /// A selection goes to the clipboard the moment it is made.
     pub copy_on_select: bool,
     /// A program may put text on the clipboard (OSC 52) — how opencode,

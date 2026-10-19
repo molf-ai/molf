@@ -40,70 +40,29 @@ fn a_tab_dropped_on_another_tab_reorders(cx: &mut TestAppContext) {
     assert_eq!(sessions(cx), vec![3, 1, 2], "the row moved with the tab");
 }
 
-/// D123: the strip is the list laid on its side. Across the line a tab
-/// changes section — by a drop before a pinned tab, by a keyboard step past
-/// a neighbour of the other section, by a drop on the line itself — and a
-/// row dropped on a tab lands where the tab is, in the list and the strip.
+/// D123: the strip is the list laid on its side: a row dropped on a tab
+/// lands where the tab is, in the list and the strip.
 #[gpui_kit::test]
-fn a_tab_crossing_the_line_changes_section(cx: &mut TestAppContext) {
+fn a_row_dropped_on_a_tab_lands_where_the_tab_is(cx: &mut TestAppContext) {
     let window = start(cx, 3);
-    pin(cx, 1);
-    assert_eq!((pinned(cx), order(&model(cx))), (vec![1], vec![1, 2, 3]));
-
-    // Dropped before the pinned tab: pinned, first.
     let ws = model(cx);
-    let (first, third) = (tab_selector(&ws, 1), tab_selector(&ws, 3));
+    let first = tab_selector(&ws, 1);
     let mut vcx = VisualTestContext::from_window(window, cx);
-    let (from, to) = (center(&mut vcx, third), center(&mut vcx, first));
+    let (from, to) = (center(&mut vcx, "session-3"), center(&mut vcx, first));
     drag(&mut vcx, from, to);
-    assert_eq!((pinned(cx), sessions(cx)), (vec![3, 1], vec![3, 1, 2]));
+    assert_eq!(sessions(cx), vec![3, 1, 2]);
     assert_eq!(order(&model(cx)), vec![3, 1, 2]);
-
-    // The moved tab is the selected one. A step right passes its pinned
-    // neighbour; the next only crosses the line, first of the others; then
-    // past the last of them, and the end holds. Back the same way: the
-    // line is a step, last of the pinned, then past the pinned neighbour.
-    cx.simulate_keystrokes(window, "ctrl-shift-pagedown");
-    assert_eq!((pinned(cx), sessions(cx)), (vec![1, 3], vec![1, 3, 2]));
-    cx.simulate_keystrokes(window, "ctrl-shift-pagedown");
-    assert_eq!((pinned(cx), sessions(cx)), (vec![1], vec![1, 3, 2]));
-    cx.simulate_keystrokes(window, "ctrl-shift-pagedown");
-    assert_eq!(sessions(cx), vec![1, 2, 3], "past the last unpinned tab");
-    cx.simulate_keystrokes(window, "ctrl-shift-pagedown");
-    assert_eq!(sessions(cx), vec![1, 2, 3], "and stops at the end");
-    cx.simulate_keystrokes(window, "ctrl-shift-pageup");
-    assert_eq!((pinned(cx), sessions(cx)), (vec![1], vec![1, 3, 2]));
-    cx.simulate_keystrokes(window, "ctrl-shift-pageup");
-    assert_eq!((pinned(cx), sessions(cx)), (vec![1, 3], vec![1, 3, 2]));
-    cx.simulate_keystrokes(window, "ctrl-shift-pageup");
-    assert_eq!((pinned(cx), sessions(cx)), (vec![3, 1], vec![3, 1, 2]));
-    assert_eq!(order(&model(cx)), vec![3, 1, 2]);
-
-    // Dropped on the line: pinned, last among the pinned.
-    let ws = model(cx);
-    let second = tab_selector(&ws, 2);
-    let line = leak(format!("line-{}", ws.windows()[0].active_group().0));
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let (from, to) = (center(&mut vcx, second), center(&mut vcx, line));
-    drag(&mut vcx, from, to);
-    assert_eq!((pinned(cx), sessions(cx)), (vec![3, 1, 2], vec![3, 1, 2]));
-
-    // A row dropped on a tab: where the tab is, in both.
-    let ws = model(cx);
-    let third = tab_selector(&ws, 3);
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let (from, to) = (center(&mut vcx, "session-2"), center(&mut vcx, third));
-    drag(&mut vcx, from, to);
-    assert_eq!(sessions(cx), vec![2, 3, 1]);
-    assert_eq!(order(&model(cx)), vec![2, 3, 1]);
     assert_eq!(terminal_groups(&model(cx), 0), 1, "no split on the way");
 }
 
-/// Acceptance 6: next round the strip, `alt-3`, moving the tab, the cross
-/// hides the tab and the session stays.
+/// Acceptance 6: next round the strip, `alt-3`, moving the tab; the cross
+/// hides the tab of a session a program runs in and ends one at its prompt
+/// (D289).
 #[gpui_kit::test]
 fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
-    let window = start(cx, 4);
+    let daemon = Daemon::default();
+    let window = start_with(cx, 4, daemon.clone());
+    daemon.0.busy.borrow_mut().insert(2);
     let selected = |cx: &mut TestAppContext| {
         let ws = model(cx);
         ws.windows()[0].active().selected().unwrap().session().unwrap().id
@@ -121,22 +80,19 @@ fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "alt-9");
     assert_eq!(selected(cx), 3, "nine is the last tab");
 
-    // Pinned, its tab leads the strip and its button only hides it.
-    pin(cx, 2);
-    assert_eq!(order(&model(cx)), vec![2, 1, 4, 3]);
-    assert_eq!(sessions(cx), vec![2, 1, 4, 3]);
+    // A program runs in 2: its cross only hides the tab.
     let ws = model(cx);
     let close = leak(format!("close-{}", ws.tab_of(SessionId::new(0, 2)).unwrap().0));
     let mut vcx = VisualTestContext::from_window(window, cx);
     let at = center(&mut vcx, close);
     vcx.simulate_click(at, Modifiers::default());
     cx.run_until_parked();
-    assert_eq!(order(&model(cx)), vec![1, 4, 3], "the dash hides the tab");
+    assert_eq!(order(&model(cx)), vec![1, 4, 3], "the cross hides the tab");
     assert!(sessions(cx).contains(&2), "and the session lives on");
 
     cx.simulate_keystrokes(window, "ctrl-shift-w");
     assert_eq!(terminal_tabs(&model(cx), 0), 2);
-    assert!(!sessions(cx).contains(&3), "an unpinned session at its prompt ends with its tab");
+    assert!(!sessions(cx).contains(&3), "a session at its prompt ends with its tab");
 }
 
 /// Acceptance 7: three groups `[[a / b] | c]`; right from the bottom left
@@ -205,7 +161,7 @@ fn the_macos_defaults_drive_the_same_actions(cx: &mut TestAppContext) {
     assert_eq!(order(&ws)[1], shown.id, "cmd-2: the second tab of the group");
     cx.simulate_keystrokes(window, "cmd-w");
     assert_eq!(terminal_tabs(&model(cx), 0), 3, "cmd-w: the tab closed");
-    assert!(!sessions(cx).contains(&shown.id), "and the unpinned session at its prompt ended (D115)");
+    assert!(!sessions(cx).contains(&shown.id), "and the session at its prompt ended (D289)");
 }
 
 /// D159: the zoom keys are edits of `appearance.zoom`, and the window follows
@@ -418,8 +374,9 @@ fn closing_a_window_twice_does_not_quit(cx: &mut TestAppContext) {
 /// empty, and keyboard focus is not left on a hidden terminal.
 #[gpui_kit::test]
 fn hiding_the_last_tab_leaves_the_window_empty(cx: &mut TestAppContext) {
-    let window = start(cx, 1);
-    pin(cx, 1);
+    let daemon = Daemon::default();
+    let window = start_with(cx, 1, daemon.clone());
+    daemon.0.busy.borrow_mut().insert(1);
     cx.simulate_keystrokes(window, "ctrl-shift-w");
     cx.run_until_parked();
     let ws = model(cx);

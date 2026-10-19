@@ -220,25 +220,17 @@ impl Layout {
     }
 
     /// The place in the list a gap of a strip stands for (D123), before
-    /// anything moves: the session, its index once it is taken out, and its
-    /// section — that of the tab it was dropped before, in that tab's
-    /// section; after the last tab, in its section; on the line, last among
-    /// the pinned. `None` when there is nothing to move against — the
-    /// list's tab, a tab dropped on itself, a strip with no other session.
-    pub fn slot(
-        &self,
-        moving: Key,
-        group: GroupId,
-        index: usize,
-        on_line: bool,
-        sessions: &Sessions<Key>,
-    ) -> Option<(Key, usize, bool)> {
+    /// anything moves: the session and its index once it is taken out —
+    /// before the tab it was dropped before, or after the last tab. `None`
+    /// when there is nothing to move against — the list's tab, a tab
+    /// dropped on itself, a strip with no other session.
+    pub fn slot(&self, moving: Key, group: GroupId, index: usize, sessions: &Sessions<Key>) -> Option<(Key, usize)> {
         if !sessions.contains(&moving) {
             return None;
         }
         let tabs = self.model.windows().iter().find_map(|w| w.group(group))?.tabs();
         let index = index.min(tabs.len());
-        if !on_line && tabs.get(index).and_then(Tab::session) == Some(moving) {
+        if tabs.get(index).and_then(Tab::session) == Some(moving) {
             return None;
         }
         let others = |range: &[Tab]| -> Vec<Key> {
@@ -248,18 +240,14 @@ impl Layout {
             Some(right) => (*right, false),
             None => (*others(&tabs[..index]).last()?, true),
         };
-        let pinned = on_line || sessions.get(&neighbour)?.pinned;
         let at = rank_without(sessions, moving, neighbour)?;
-        Some((moving, if after { at + 1 } else { at }, pinned))
+        Some((moving, if after { at + 1 } else { at }))
     }
 
     /// `MoveTabLeft` / `MoveTabRight` (D123): the selected tab of `window`
     /// steps past its neighbour in the strip, which is a step past it in
-    /// the list. The line between the sections is a step of its own: a
-    /// neighbour on the other side of it is not passed, the tab only
-    /// crosses the line and stands at that end of the other section. At
-    /// the end of the strip it stays.
-    pub fn shift(&self, window: WindowId, delta: isize, sessions: &Sessions<Key>) -> Option<(Key, usize, bool)> {
+    /// the list. At the end of the strip it stays.
+    pub fn shift(&self, window: WindowId, delta: isize, sessions: &Sessions<Key>) -> Option<(Key, usize)> {
         let group = self.model.window(window)?.active();
         let tabs = group.tabs();
         let at = group.selected_index();
@@ -267,11 +255,8 @@ impl Layout {
         let mine = |tab: &Tab| tab.session().filter(|s| sessions.contains(s));
         let neighbour =
             if delta > 0 { tabs[at + 1..].iter().find_map(mine) } else { tabs[..at].iter().rev().find_map(mine) }?;
-        let (from, to) = (sessions.get(&moving)?, sessions.get(&neighbour)?);
-        let (pinned, same_side) = (to.pinned, from.pinned == to.pinned);
         let rank = rank_without(sessions, moving, neighbour)?;
-        let after = (delta > 0) == same_side;
-        Some((moving, if after { rank + 1 } else { rank }, pinned))
+        Some((moving, if delta > 0 { rank + 1 } else { rank }))
     }
 
     /// Where a window is now: no change of any layout, so no window is
@@ -313,7 +298,6 @@ mod tests {
             rows: 24,
             lifecycle: Lifecycle::Running,
             agent: None,
-            pinned: false,
         }
     }
 
@@ -438,8 +422,8 @@ mod tests {
         let k = |id| Key::new(LOCAL, id);
         // The list's tab is first in the strip: the first session tab is at 1.
         let first = tabs - 3;
-        assert_eq!(layout.slot(k(3), group, first, false, &s), Some((k(3), 0, false)));
-        assert_eq!(layout.slot(k(1), group, tabs, false, &s), Some((k(1), 2, false)));
-        assert_eq!(layout.slot(k(1), group, first, false, &s), None, "dropped on itself");
+        assert_eq!(layout.slot(k(3), group, first, &s), Some((k(3), 0)));
+        assert_eq!(layout.slot(k(1), group, tabs, &s), Some((k(1), 2)));
+        assert_eq!(layout.slot(k(1), group, first, &s), None, "dropped on itself");
     }
 }

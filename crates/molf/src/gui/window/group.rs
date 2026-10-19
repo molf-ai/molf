@@ -142,34 +142,9 @@ impl WindowView {
             .border_color(theme.border)
             .drag_over::<Dragged>(move |style, _, _, cx| style.bg(cx.theme().drop_target))
             .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
-                this.drop_on_strip(gid, tab_count, false, drag, window, cx)
+                this.drop_on_strip(gid, tab_count, drag, window, cx)
             }))
-            .children(group.tabs().iter().enumerate().flat_map(|(i, tab)| {
-                // A line where the pinned sessions' tabs end and the others
-                // begin (D115); the list's tab stands with the pinned ones
-                // but draws no line of its own. Dropped on the line, a tab
-                // is pinned and last among them (D123).
-                let pinned =
-                    |tab: &molf_layout::Tab| tab.session().and_then(|s| shell.session(s)).is_some_and(|s| s.pinned);
-                let boundary = i > 0 && !pinned(tab) && tab.session().is_some() && pinned(&group.tabs()[i - 1]);
-                let line = boundary.then(|| {
-                    div()
-                        .debug_selector(move || format!("line-{}", gid.0))
-                        .flex_none()
-                        .h_full()
-                        .px_1()
-                        .flex()
-                        .items_center()
-                        .drag_over::<Dragged>(|style, _, _, cx| style.bg(cx.theme().drop_target))
-                        .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
-                            cx.stop_propagation();
-                            this.drop_on_strip(gid, i, true, drag, window, cx)
-                        }))
-                        .child(div().w(px(1.)).h(rems_from_px(STRIP / 2.)).bg(theme.border))
-                        .into_any_element()
-                });
-                line.into_iter().chain(std::iter::once(self.tab(&strip_of, i, tab, cx)))
-            }))
+            .children(group.tabs().iter().enumerate().map(|(i, tab)| self.tab(&strip_of, i, tab, cx)))
             // `+` above the list is a new terminal, as `NewTerminal` from
             // here (S2): it goes beside the list, not into its group.
             .when(group.tabs().iter().any(|t| t.is_list()), |strip| {

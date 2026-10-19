@@ -1,5 +1,5 @@
-//! What clients ask of a session: start it, end it, name it, pin it, size
-//! it, colour it (DM6, DM8, D115).
+//! What clients ask of a session: start it, end it, name it, size it,
+//! colour it (DM6, DM8, D289).
 
 use std::{
     path::{Path, PathBuf},
@@ -144,22 +144,15 @@ impl Hub {
         }
     }
 
-    /// `Kill` with `if_idle` (D115): refused while something other than a
-    /// shell at its prompt is in the foreground, naming it.
+    /// `Kill` with `if_idle` (D289): refused while something other than a
+    /// shell at its prompt is in the foreground.
     pub fn refuse_if_busy(&self, id: SessionId, incarnation: u32) -> Result<(), CallError> {
         let entry = self.find(id)?;
         let current = entry.incarnation();
         if current != incarnation {
             return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
         }
-        match self.running_program(&entry) {
-            Some(program) => {
-                let mut error = CallError::refused(RefusedReason::ProgramRunning);
-                error.details.get_or_insert_default().program = Some(program.into());
-                Err(error)
-            }
-            None => Ok(()),
-        }
+        if self.runs_a_program(&entry) { Err(CallError::refused(RefusedReason::ProgramRunning)) } else { Ok(()) }
     }
 
     pub fn kill(self: &Arc<Self>, id: SessionId, incarnation: u32) -> Result<(), CallError> {
@@ -190,28 +183,14 @@ impl Hub {
         Ok(())
     }
 
-    /// What closing the tab of this session would end besides a shell at
-    /// its prompt (D115): the foreground group when it is not the session's
-    /// own, or the session's own program when that is not a shell. A pty
-    /// that no longer says who owns it has nothing left to lose.
-    fn running_program(&self, entry: &Entry) -> Option<String> {
-        let foreground = entry.live()?.foreground()?;
+    /// Whether closing the tab of this session would end more than a shell
+    /// at its prompt (D289): the foreground group is not the session's own,
+    /// or the session's own program is not a shell. A pty that no longer
+    /// says who owns it has nothing left to lose.
+    fn runs_a_program(&self, entry: &Entry) -> bool {
+        let Some(foreground) = entry.live().and_then(|live| live.foreground()) else { return false };
         let shell = is_shell(&foreground.comm, self.config().terminal.shell.as_ref().map(|shell| shell.as_str()));
-        (!(foreground.leader && shell)).then(|| foreground.command())
-    }
-
-    /// A session pinned or unpinned (D115). Only the flag is the daemon's:
-    /// the order of rows, the line between the sections included, is each
-    /// client's own (D210, D233). A session
-    /// that changed sides goes to every client as a change of the session;
-    /// one already on that side changes nothing.
-    pub fn set_pinned(&self, id: SessionId, pinned: bool) -> Result<(), CallError> {
-        let mut registry = self.registry.lock().unwrap();
-        let flipped = registry.set_pinned(id, pinned).ok_or_else(|| CallError::new(ErrorCode::NoSuchSession))?;
-        if let Some(entry) = flipped.then(|| registry.get(id)).flatten() {
-            registry.broadcast(Update::SessionChanged { session: entry.info() });
-        }
-        Ok(())
+        !(foreground.leader && shell)
     }
 
     pub fn mark_seen(&self, id: SessionId) -> Result<(), CallError> {

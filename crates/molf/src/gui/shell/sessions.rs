@@ -28,8 +28,7 @@ use crate::{
 };
 
 impl Shell {
-    /// Every session as the list shows them: the pinned first, in the
-    /// person's order (D115, D210).
+    /// Every session as the list shows them, in the person's order (D210).
     pub fn sessions(&self) -> Vec<(Key, &SessionInfo)> {
         self.table.all()
     }
@@ -55,11 +54,6 @@ impl Shell {
 
     pub fn view(&self, session: Key) -> Option<&Entity<TerminalView>> {
         self.views.get(&session).map(|(view, _)| view)
-    }
-
-    /// The list's pinned rows are its first this many (D115).
-    pub fn pinned_count(&self) -> usize {
-        self.table.pinned_count()
     }
 
     /// What Stop does to this session: asks first when an agent ends with
@@ -175,14 +169,10 @@ impl Shell {
         let (mut arranged, mut order) = (false, false);
         for change in changes {
             match change {
-                Change::Sessions(sessions::Effect::SetPinned { key, pinned }) => {
-                    self.call(key.host, Call::SetPinned { session: wire(key), pinned }, cx)
-                }
                 Change::Sessions(sessions::Effect::Arranged) => arranged = true,
                 Change::Sessions(sessions::Effect::OrderChanged) => order = true,
-                // The window draws the list from the table as it is, and a
-                // refused drop never moved the row here.
-                Change::Sessions(sessions::Effect::Rows(_) | sessions::Effect::Refused(_)) => {}
+                // The window draws the list from the table as it is.
+                Change::Sessions(sessions::Effect::Rows(_)) => {}
                 Change::Attention(molf_core::attention::Effect::Note(session, ask)) => self.note(session, ask, cx),
                 Change::Attention(molf_core::attention::Effect::Retract(session)) => {
                     if let Some(desktop) = &self.desktop {
@@ -212,84 +202,50 @@ impl Shell {
         self.call(session.host, Call::Rename { session: wire(session), name }, cx);
     }
 
-    /// The row put at `index` of the list — counted once it is taken out
-    /// — into the section `pinned` names (S3, D115). The place is this
-    /// window's (D210) and goes into `windows.json`; a pin is the session's,
-    /// and its daemon is told; across the link only with the link to it
-    /// (D244).
-    pub fn reorder(&mut self, session: Key, index: usize, pinned: bool, cx: &mut Context<Self>) {
-        let changes = self.table.place(session, index, pinned);
+    /// The row put at `index` of the list, counted once it is taken out
+    /// (S3). The place is this window's (D210) and goes into
+    /// `windows.json`.
+    pub fn reorder(&mut self, session: Key, index: usize, cx: &mut Context<Self>) {
+        let changes = self.table.place(session, index);
         self.carry_out_table(changes, cx);
     }
 
     /// The row dragged to `to` of the list — counted with the row still
-    /// there — and let go, into the section `pinned` names (S3, D115).
-    pub fn move_row(&mut self, session: Key, to: usize, pinned: bool, cx: &mut Context<Self>) {
-        let changes = self.table.move_row(session, to, pinned);
+    /// there — and let go (S3).
+    pub fn move_row(&mut self, session: Key, to: usize, cx: &mut Context<Self>) {
+        let changes = self.table.move_row(session, to);
         self.carry_out_table(changes, cx);
     }
 
-    /// Pinned: to the end of the pinned rows; unpinned: to the head of the
-    /// others (D115). Not without the link to it (D244).
-    pub fn set_pinned(&mut self, session: Key, pinned: bool, cx: &mut Context<Self>) {
-        let changes = self.table.pin(session, pinned);
-        self.carry_out_table(changes, cx);
-    }
-
-    pub fn toggle_pin(&mut self, session: Key, cx: &mut Context<Self>) {
-        if let Some(pinned) = self.session(session).map(|s| s.pinned) {
-            self.set_pinned(session, !pinned, cx);
-        }
-    }
-
-    /// Whether closing `tab` only hides it — what its close button says,
-    /// asked of the same rule that closes it, so the dash and the cross
-    /// never disagree with what a click does.
+    /// Whether closing `tab` only hides it whatever runs there — what its
+    /// close button says, asked of the same rule that closes it, so the
+    /// dash and the cross never disagree with what a click does.
     pub fn closing_hides(&self, tab: molf_layout::TabId) -> bool {
-        molf_core::window::close_tab(&self.layout.core, self.table.sessions(), tab, false) == Close::Hide
+        molf_core::window::close_tab(&self.layout.core, self.table.sessions(), tab) == Close::Hide
     }
 
-    /// Closing a tab (D115). The list's tab and a pinned session's are
-    /// hidden; any other session ends — at once when only a shell at its
-    /// prompt goes with it, after a question otherwise. The daemon checks,
-    /// not the window: it is the one that knows what runs, at the moment it
+    /// Closing a tab (D289). The list's tab is hidden; a session ends when
+    /// only a shell at its prompt goes with it, and with a program running
+    /// its tab is hidden and the program goes on. The daemon checks, not
+    /// the window: it is the one that knows what runs, at the moment it
     /// would end it. Without the daemon nothing can end, and the tab is
     /// only hidden.
     pub fn close_tab(&mut self, tab: molf_layout::TabId, cx: &mut Context<Self>) {
-        let confirm = self.settings().terminal.confirm_close;
-        match molf_core::window::close_tab(&self.layout.core, self.table.sessions(), tab, confirm) {
+        match molf_core::window::close_tab(&self.layout.core, self.table.sessions(), tab) {
             Close::Hide => self.apply(cx, |ws| drop(ws.close_tab(tab))),
-            Close::Kill { session, incarnation, if_idle } => {
-                let call = Call::Kill { session: wire(session), incarnation, if_idle };
+            Close::Kill { session, incarnation } => {
+                let call = Call::Kill { session: wire(session), incarnation, if_idle: true };
                 self.request(session.host, call, move |shell, result, cx| {
                     let CallResult::Error(error) = result else { return };
                     match molf_core::window::close_refused(&error) {
-                        CloseRefused::Ask { program } => shell.ask_close(session, incarnation, program, cx),
+                        CloseRefused::Hide => {
+                            shell.apply(cx, |ws| ws.tab_of(session).map(|tab| drop(ws.close_tab(tab))));
+                        }
                         CloseRefused::Say => shell.fail(session.host, &error, cx),
                     }
                 });
             }
         }
-    }
-
-    /// The question of a close that would end a program (D115), in the
-    /// window that shows the session.
-    fn ask_close(&mut self, session: Key, incarnation: u32, program: String, cx: &mut Context<Self>) {
-        let Some(name) = self.session(session).map(|s| s.name.clone()) else { return };
-        let window = self.window_of_session(session).unwrap_or(self.layout.model().active_window());
-        let Some(handle) = self.handle(window) else { return };
-        // Outside the shell's update: the dialog reads the shell as it draws.
-        cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, cx| {
-                crate::gui::sessions::confirm_close(session, incarnation, name, program, window, cx)
-            });
-        });
-    }
-
-    /// "Pin & hide" from that question: the session stays, out of sight.
-    pub fn pin_and_hide(&mut self, session: Key, cx: &mut Context<Self>) {
-        self.set_pinned(session, true, cx);
-        self.apply(cx, |ws| ws.tab_of(session).map(|tab| ws.close_tab(tab)));
     }
 
     /// Stop exactly this process: the session leaves the list (S2, DM10): a question answered after the shell was

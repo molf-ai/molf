@@ -111,8 +111,8 @@ fn another_hosts_daemon_stopping_closes_no_window(cx: &mut TestAppContext) {
 
 /// Several hosts, one list (D211): another host's rows among this
 /// one's, in the person's order (D210) — a row of one goes between two of
-/// the other's and stays there, a drop onto the Pinned head pins it at its
-/// own host. While all is well, nothing else of the hosts shows.
+/// the other's and stays there. While all is well, nothing else of the
+/// hosts shows.
 #[gpui_kit::test]
 fn the_list_is_one_for_every_host(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"] }"#));
@@ -126,7 +126,7 @@ fn the_list_is_one_for_every_host(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let mut vcx = VisualTestContext::from_window(window, cx);
-    for selector in ["head-pinned", "head-others", "session-1", "session-1-1", "session-1-2"] {
+    for selector in ["session-1", "session-1-1", "session-1-2"] {
         center(&mut vcx, selector);
     }
     assert!(vcx.debug_bounds("list-foot").is_none(), "all is well: no foot");
@@ -144,15 +144,6 @@ fn the_list_is_one_for_every_host(cx: &mut TestAppContext) {
     cx.update(|cx| shell::shell(cx).read(cx).flush_for_tests());
     let text = std::fs::read_to_string(&saved).unwrap();
     assert!(text.contains("\"order\""), "{text}");
-
-    // Onto the Pinned head: pinned at devbox, first in the list.
-    let row = center(&mut vcx, "session-1-1");
-    let head = center(&mut vcx, "head-pinned");
-    drag(&mut vcx, row, head);
-    assert_eq!(order(cx), vec![(1, 1), (0, 1), (1, 2)]);
-    assert!(cx.update(|cx| shell::shell(cx).read(cx).session(SessionId::new(1, 1)).unwrap().pinned));
-    let devbox = Others::get(cx, "devbox");
-    assert!(devbox.0.calls.borrow().iter().any(|call| matches!(call, Call::SetPinned { pinned: true, .. })));
 }
 
 /// D211: what keeps a host from being served is a line at the foot of
@@ -708,12 +699,10 @@ fn a_far_list_that_came_first_still_reconciles_the_saved_tabs(cx: &mut TestAppCo
     assert!(tabs.iter().all(|s| s.host == 0), "devbox has no such session: {tabs:?}");
 }
 
-/// D244: a pin needs the daemon. While a host has no link, its rows do
-/// not change side — not by Pin, not by a drop across the link — and the
-/// tab's menu does not offer Pin; within a side the order is the window's
-/// and still moves.
+/// D210: the order is the window's, so a host without a link keeps its
+/// rows movable; its daemon is told nothing.
 #[gpui_kit::test]
-fn a_pin_waits_for_the_host(cx: &mut TestAppContext) {
+fn a_host_out_of_reach_keeps_its_rows_movable(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"] }"#));
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
@@ -727,17 +716,11 @@ fn a_pin_waits_for_the_host(cx: &mut TestAppContext) {
     events.send(DriverEvent::Closed { intended: true });
     cx.run_until_parked();
     let far = SessionId::new(1, 1);
-    let order = |cx: &mut TestAppContext| {
-        cx.update(|cx| shell::shell(cx).read(cx).sessions().iter().map(|(k, i)| (*k, i.pinned)).collect::<Vec<_>>())
-    };
-    let before = order(cx);
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_pinned(far, true, cx)));
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.reorder(far, 0, true, cx)));
+    let calls = devbox.0.calls.borrow().len();
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.reorder(far, 0, cx)));
     cx.run_until_parked();
-    assert_eq!(order(cx), before, "no side changed");
-    assert!(devbox.0.calls.borrow().iter().all(|call| !matches!(call, Call::SetPinned { .. })));
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.reorder(far, 0, false, cx)));
-    assert_eq!(order(cx)[0].0, far, "within its side it moves");
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).sessions()[0].0), far, "it moves");
+    assert_eq!(devbox.0.calls.borrow().len(), calls, "and nobody is told");
 }
 
 /// A host taken out of `settings.json` while "Disconnect a host…"

@@ -84,7 +84,7 @@ impl WindowView {
         self.app_actions(root, cx)
     }
 
-    /// New terminals, sessions, hosts, windows; closing, pinning and moving a tab.
+    /// New terminals, sessions, hosts, windows; closing and moving a tab.
     fn layout_actions(&self, root: Root, cx: &mut Context<Self>) -> Root {
         root.on_action(
             cx.listener(|this, _: &ws_actions::NewTerminal, _, cx| this.new_terminal(|w| Place::Window(w.id), cx)),
@@ -111,14 +111,6 @@ impl WindowView {
             this.act(cx, |shell, id, cx| {
                 if let Some(tab) = shell.model().selected_tab(id) {
                     shell.close_tab(tab, cx);
-                }
-            })
-        }))
-        .on_action(cx.listener(|this, _: &molf_keymap::actions::sessions::TogglePin, _, cx| {
-            this.act(cx, |shell, id, cx| {
-                let model = shell.model();
-                if let Some(session) = model.selected_tab(id).and_then(|t| model.tab(t)).and_then(|t| t.session()) {
-                    shell.toggle_pin(session, cx);
                 }
             })
         }))

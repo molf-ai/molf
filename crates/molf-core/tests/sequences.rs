@@ -219,27 +219,26 @@ fn among(sorted: &[u32], of: &BTreeSet<u32>) -> Vec<u32> {
 fn order_sequence(seed: u64, log: &mut Vec<String>) {
     let mut rng = Rng::seeded(seed);
     let mut order: Order<u32> = Order::default();
-    // Every session in the order it came in, with its pin; `here` are the
-    // ones listed now — a host away takes its sessions out a while.
-    let mut came: Vec<(u32, bool)> = Vec::new();
+    // Every session in the order it came in; `here` are the ones listed
+    // now — a host away takes its sessions out a while.
+    let mut came: Vec<u32> = Vec::new();
     let mut here: BTreeSet<u32> = BTreeSet::new();
     let mut next = 0u32;
     for _ in 0..200 {
-        let listed = |came: &[(u32, bool)], here: &BTreeSet<u32>| -> Vec<(u32, bool)> {
-            came.iter().copied().filter(|(k, _)| here.contains(k)).collect()
+        let listed = |came: &[u32], here: &BTreeSet<u32>| -> Vec<u32> {
+            came.iter().copied().filter(|k| here.contains(k)).collect()
         };
         let before = order.arrange(listed(&came, &here));
-        match rng.below(6) {
+        match rng.below(5) {
             0 => {
                 next += 1;
-                came.push((next, rng.chance(4)));
+                came.push(next);
                 here.insert(next);
                 log.push(format!("came {next}"));
             }
             1 => {
                 // Away or back: the rest keep their places among themselves.
-                let key = rng.pick(&came).map(|(k, _)| k);
-                let Some(key) = key else { continue };
+                let Some(key) = rng.pick(&came) else { continue };
                 let away = here.remove(&key);
                 if !away {
                     here.insert(key);
@@ -249,14 +248,11 @@ fn order_sequence(seed: u64, log: &mut Vec<String>) {
                 let both: BTreeSet<u32> = here.iter().copied().filter(|k| *k != key).collect();
                 assert_eq!(among(&after, &both), among(&before, &both), "a row moved because another came or went");
             }
-            2..=4 => {
-                // Dropped at `index` of the list as shown without it, within
-                // its own section: the pin decides the section, not the drop.
+            _ => {
+                // Dropped at `index` of the list as shown without it.
                 let Some(key) = rng.pick(&before) else { continue };
-                let pinned = came.iter().find(|(k, _)| *k == key).expect("listed").1;
                 let without: Vec<u32> = before.iter().copied().filter(|k| *k != key).collect();
-                let link = without.iter().filter(|k| came.iter().any(|(c, p)| c == *k && *p)).count();
-                let index = if pinned { rng.below(link + 1) } else { link + rng.below(without.len() - link + 1) };
+                let index = rng.below(without.len() + 1);
                 log.push(format!("place {key} at {index} of {without:?}"));
                 order.place(&before, key, index);
                 let mut expected = without.clone();
@@ -264,28 +260,11 @@ fn order_sequence(seed: u64, log: &mut Vec<String>) {
                 let after = order.arrange(listed(&came, &here));
                 assert_eq!(after, expected, "the row is not where it was put, or the rest moved");
             }
-            _ => {
-                let Some(key) = rng.pick(&before) else { continue };
-                let entry = came.iter_mut().find(|(k, _)| *k == key).expect("listed");
-                entry.1 = !entry.1;
-                let pinned = entry.1;
-                log.push(format!("{} {key}", if pinned { "pin" } else { "unpin" }));
-                order.pin(listed(&came, &here), key);
-                let after = order.arrange(listed(&came, &here));
-                // It stands on the line between the sections; the rest keep
-                // their order.
-                let link = after.iter().filter(|k| came.iter().any(|(c, p)| c == *k && *p)).count();
-                let at = after.iter().position(|k| *k == key).expect("still listed");
-                assert_eq!(at, if pinned { link - 1 } else { link }, "{after:?}");
-                let rest: BTreeSet<u32> = here.iter().copied().filter(|k| *k != key).collect();
-                assert_eq!(among(&after, &rest), among(&before, &rest), "a pin moved another row");
-            }
         }
-        // Whatever happened: every listed row once, the pinned first.
+        // Whatever happened: every listed row once.
         let after = order.arrange(listed(&came, &here));
         assert_eq!(after.iter().copied().collect::<BTreeSet<_>>(), here, "a row lost or doubled");
-        let pins: Vec<bool> = after.iter().map(|k| came.iter().any(|(c, p)| c == k && *p)).collect();
-        assert!(pins.windows(2).all(|w| w[0] >= w[1]), "a pinned row below an unpinned one: {after:?}");
+        assert_eq!(after.len(), here.len(), "a row doubled");
     }
 }
 
@@ -484,7 +463,7 @@ fn the_windows_own_writes_are_expected_only_until_read_back() {
 
 // ── The list: no move without its host's rows ───────────────────────
 
-fn row(id: u64, pinned: bool) -> SessionInfo {
+fn row(id: u64) -> SessionInfo {
     SessionInfo {
         id: SessionId(id),
         incarnation: 1,
@@ -496,7 +475,6 @@ fn row(id: u64, pinned: bool) -> SessionInfo {
         rows: 24,
         lifecycle: Lifecycle::Running,
         agent: None,
-        pinned,
     }
 }
 
@@ -510,26 +488,15 @@ fn list_sequence(seed: u64, log: &mut Vec<String>) {
         let id = 1 + rng.below(5) as u64;
         let shown = list.arranged().to_vec();
         let among = rng.chance(2).then_some(host);
-        let event = match rng.below(9) {
-            0 => sessions::Event::Listed(host, (1..=rng.below(5) as u64).map(|id| row(id, rng.chance(3))).collect()),
-            1 => sessions::Event::Update(host, Update::SessionAdded { session: row(id, rng.chance(3)) }),
-            2 => sessions::Event::Update(host, Update::SessionChanged { session: row(id, rng.chance(3)) }),
+        let event = match rng.below(8) {
+            0 => sessions::Event::Listed(host, (1..=rng.below(5) as u64).map(row).collect()),
+            1 => sessions::Event::Update(host, Update::SessionAdded { session: row(id) }),
+            2 => sessions::Event::Update(host, Update::SessionChanged { session: row(id) }),
             3 => sessions::Event::Update(host, Update::SessionRemoved { session: SessionId(id) }),
             4 => sessions::Event::Online(host, !rng.chance(4)),
             5 => sessions::Event::Dropped(host),
-            6 => sessions::Event::Pin(K::new(host, id), rng.chance(2)),
-            7 => sessions::Event::Place {
-                key: K::new(host, id),
-                index: rng.below(shown.len() + 1),
-                pinned: rng.chance(2),
-                among,
-            },
-            _ => sessions::Event::Move {
-                key: K::new(host, id),
-                to: rng.below(shown.len() + 1),
-                pinned: rng.chance(2),
-                among,
-            },
+            6 => sessions::Event::Place { key: K::new(host, id), index: rng.below(shown.len() + 1), among },
+            _ => sessions::Event::Move { key: K::new(host, id), to: rng.below(shown.len() + 1), among },
         };
         log.push(format!("{event:?}"));
         let effects = list.apply(event);

@@ -205,12 +205,6 @@ impl SettingsView {
                     terminal.confirm_multiline_paste,
                 ),
             ),
-            row(
-                colors,
-                t!("settings-confirm-close"),
-                Some(t!("settings-confirm-close-about").into()),
-                toggle("confirm-close", "confirm_close", t!("settings-confirm-close"), terminal.confirm_close),
-            ),
         ];
         behavior.extend(self.option_as_alt(colors, cx));
 

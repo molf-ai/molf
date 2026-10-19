@@ -56,7 +56,7 @@
   "appearance": { "mode": "system", "light": "…", "dark": "…", "language": "system", "zoom": 1 },
   "terminal": {
     "font_family": "Lilex", "font_size": 13, "palette": null, "cursor": "block",
-    "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true,
+    "bell": "visual", "confirm_multiline_paste": true,
     "copy_on_select": false, "clipboard_write": true, "primary_selection": true
   },
   "sidebar": { "side": "left" },
@@ -86,8 +86,7 @@
 }
 ```
 
-`appearance.zoom` — масштаб всего окна (C18); `confirm_close: false` закрывает вкладку с работающей программой без
-вопроса (D115); `copy_on_select` кладёт законченное выделение в буфер, как
+`appearance.zoom` — масштаб всего окна (C18); `copy_on_select` кладёт законченное выделение в буфер, как
 `Copy`; `clipboard_write: false` не даёт программам писать в буфер (OSC 52,
 [terminal.md](terminal.md) T5); `agent.sound: "none"` — уведомление без звука рабочего стола
 (подсказка `suppress-sound`); `microphone.device` — вход по имени, которое
@@ -144,7 +143,7 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 | пространство | команды |
 |---|---|
 | `workspace` | из [windowing.md](windowing.md#клавиатура), плюс `CommandPalette`, `SwitchSession`, `NewWindow` |
-| `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `ShowNth(n)`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `TogglePin`, `LeaveList` |
+| `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `ShowNth(n)`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `LeaveList` |
 | `switcher` | `ShowHere` (S6) |
 | `terminal` | `SendKeystroke`, `Copy`, `Paste`, `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom` |
 | `voice` | `Dictate`, `Cancel` ([voice.md](voice.md)) |

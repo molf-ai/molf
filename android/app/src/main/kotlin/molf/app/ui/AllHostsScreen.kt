@@ -1,10 +1,8 @@
 package molf.app.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -121,8 +119,8 @@ private fun AllTitle(hosts: List<HostInfo>, onClick: () -> Unit, modifier: Modif
 }
 
 /// Every host's sessions, a section each, as the desktop's list has
-/// them: the host's name and, beside it, its state in words; the
-/// pinned rows first, a thin line, the others. A tap opens a session, its
+/// them: the host's name and, beside it, its state in words, then its
+/// rows in the person's order. A tap opens a session, its
 /// ⋮ is its menu on its own host. Moving rows is done in a host's
 /// own list: a row held here does nothing.
 @Composable
@@ -136,18 +134,10 @@ private fun AllSessions(
     LazyColumn(modifier.fillMaxWidth().testTag("all-sessions")) {
         hosts.forEach { host ->
             val rows = sessionsOf(host.id)
-            val pinned = rows.filter { it.pinned }
-            val rest = rows.filter { !it.pinned }
             val menu = menuFor(host.id)
             val away = host.status.kind != HostKind.CONNECTED
             item(key = "host-${host.id}") { HostSection(host) }
-            items(pinned, key = { "${host.id}-${it.id}" }) { row -> AllRow(row, away, onOpen = { onOpen(host.id, row) }, menu = menu) }
-            if (pinned.isNotEmpty() && rest.isNotEmpty()) {
-                item(key = "line-${host.id}") {
-                    Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).fillMaxWidth().height(1.dp).background(Ayu.border))
-                }
-            }
-            items(rest, key = { "${host.id}-${it.id}" }) { row -> AllRow(row, away, onOpen = { onOpen(host.id, row) }, menu = menu) }
+            items(rows, key = { "${host.id}-${it.id}" }) { row -> AllRow(row, away, onOpen = { onOpen(host.id, row) }, menu = menu) }
             item(key = "gap-${host.id}") { Spacer(Modifier.height(10.dp)) }
         }
     }

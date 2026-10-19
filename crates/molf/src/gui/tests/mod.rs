@@ -160,16 +160,15 @@ fn change(cx: &mut TestAppContext, session: u64, edit: impl FnOnce(&mut SessionI
     cx.run_until_parked();
 }
 
-/// Pinned as the menu pins it (D115).
-fn pin(cx: &mut TestAppContext, session: u64) {
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_pinned(SessionId::new(0, session), true, cx)));
-    cx.run_until_parked();
-}
-
-fn pinned(cx: &mut TestAppContext) -> Vec<u64> {
+/// Out of sight: its tab closed and the session alive, as a close leaves a
+/// session a program runs in (D289).
+fn hide(cx: &mut TestAppContext, session: u64) {
     cx.update(|cx| {
-        shell::shell(cx).read(cx).sessions().into_iter().filter(|(_, s)| s.pinned).map(|(k, _)| k.id).collect()
-    })
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.apply(cx, |ws| ws.tab_of(SessionId::new(0, session)).map(|tab| drop(ws.close_tab(tab))));
+        })
+    });
+    cx.run_until_parked();
 }
 
 fn sessions(cx: &mut TestAppContext) -> Vec<u64> {

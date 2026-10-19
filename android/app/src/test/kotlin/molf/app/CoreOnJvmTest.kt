@@ -8,9 +8,6 @@ import molf.core.CoreException
 import molf.core.HostInfo
 import molf.core.Listener
 import molf.core.Notice
-import molf.core.Over
-import molf.core.ShownRow
-import molf.core.Slot
 import molf.core.carry
 import molf.core.defaultExtraKeys
 import molf.core.Storage
@@ -78,14 +75,13 @@ class CoreOnJvmTest {
     }
 
     /// The place of a carried row (S3) is the core's rule, called from the
-    /// gesture: before a pinned row is pinned, across the line is at it.
+    /// gesture: before or after the row it is over, counted without it.
     @Test
     fun aCarriedRowIsPlacedByTheCore() {
-        val rows = listOf(ShownRow(1u, true), ShownRow(2u, false), ShownRow(3u, false))
-        assertEquals(Slot(0u, true), carry(rows, 3u, Over.Row(1u, false)))
-        assertEquals(Slot(1u, true), carry(rows, 3u, Over.Line(false)))
-        assertNull(carry(rows, 3u, Over.Line(true)))
-        assertEquals(Slot(0u, true), carry(rows, 2u, Over.Top))
+        val rows = listOf(1uL, 2uL, 3uL)
+        assertEquals(0u, carry(rows, 3u, 1u, false))
+        assertEquals(2u, carry(rows, 1u, 3u, true))
+        assertNull(carry(rows, 2u, 2u, false))
     }
 
     @Test

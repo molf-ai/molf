@@ -130,20 +130,19 @@ impl WindowView {
         shell::later(cx, move |shell, cx| shell.drop_at(dragged, place, cx));
     }
 
-    /// Let go in a gap of a strip: before the `index`-th tab, past the end
-    /// after the last, or on the line between the sections (D123).
+    /// Let go in a gap of a strip: before the `index`-th tab, or past the
+    /// end after the last (D123).
     pub(super) fn drop_on_strip(
         &mut self,
         group: GroupId,
         index: usize,
-        on_line: bool,
         drag: &Dragged,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let dragged = *drag;
         self.end_drag(window, cx);
-        shell::later(cx, move |shell, cx| shell.drop_in_strip(dragged, group, index, on_line, cx));
+        shell::later(cx, move |shell, cx| shell.drop_in_strip(dragged, group, index, cx));
     }
 
     pub(super) fn hover_group(
@@ -156,8 +155,7 @@ impl WindowView {
         let b = event.bounds;
         let p = event.event.position;
         // Over the list a row shows where it lands in the list, not a zone
-        // of the layout: the top quarter of the list's group — its pinned
-        // section — read as "split above" (D115).
+        // of the layout.
         let own_row = shows_list && matches!(event.drag(cx), Dragged::Session(_));
         let next = if b.contains(&p) && !own_row {
             let local: Point<Pixels> = p - b.origin;

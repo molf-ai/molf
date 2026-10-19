@@ -14,7 +14,7 @@ use molf_keymap::actions::sessions::*;
 use molf_layout::Whereabouts;
 use molf_proto::SessionInfo;
 
-use super::{SessionList, Slot, agent_dot};
+use super::{SessionList, agent_dot};
 use crate::gui::scale::rems_from_px;
 use crate::gui::{
     control::control_with_id,
@@ -41,14 +41,13 @@ impl Render for RowGhost {
     }
 }
 
-/// A session as its section lays it out.
+/// A session as the list lays it out.
 pub(super) struct Row<'a> {
     pub key: Key,
     /// Its place in the person's order.
     pub index: usize,
-    /// One past the last index of its section: a drop after the section's
-    /// last row draws its line under it.
-    pub section_end: usize,
+    /// The list's last row: a drop after it draws its line under it.
+    pub last: bool,
     pub info: &'a SessionInfo,
     /// Shown here, in another window, or nowhere — the layout's knowledge.
     pub place: Whereabouts,
@@ -78,7 +77,7 @@ fn tag(id: Key) -> String {
 
 impl SessionList {
     pub(super) fn row(&self, row: Row, focused: bool, shell: &Shell, cx: &Context<Self>) -> AnyElement {
-        let Row { key: id, index, section_end, info, place } = row;
+        let Row { key: id, index, last, info, place } = row;
         let theme: &Theme = cx.theme();
         let tag = tag(id);
         // Open in no window: dimmed; in another: its number; the active tab
@@ -131,15 +130,10 @@ impl SessionList {
             // The keyboard's row, the way the library's lists mark it.
             .when(at_cursor && !active, |s| s.bg(theme.list_active))
             .when(at_cursor, |s| s.border_1().border_color(theme.list_active_border))
-            // Where a dragged row would land; after the last row of a section
-            // the line is under it, since the next row is in the other one.
-            .when(self.drop_index == Some(Slot { index, pinned: info.pinned }), |s| {
-                s.border_t_2().border_color(theme.drop_target)
-            })
-            .when(
-                index + 1 == section_end && self.drop_index == Some(Slot { index: section_end, pinned: info.pinned }),
-                |s| s.border_b_2().border_color(theme.drop_target),
-            )
+            // Where a dragged row would land; after the last row the line is
+            // under it, since there is no next row.
+            .when(self.drop_index == Some(index), |s| s.border_t_2().border_color(theme.drop_target))
+            .when(last && self.drop_index == Some(index + 1), |s| s.border_b_2().border_color(theme.drop_target))
             .when_some(tooltip, |row, tooltip| {
                 row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             })
@@ -168,22 +162,17 @@ impl SessionList {
                     cx.new(|_| RowGhost(ghost))
                 }
             })
-            // A row dropped on a row joins that row's section (D115).
-            .on_drag_move({
-                let pinned = info.pinned;
-                cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
-                    let (b, p) = (event.bounds, event.event.position);
-                    let at = if p.y < b.center().y { index } else { index + 1 };
-                    this.track_drop(event, Slot { index: at, pinned }, cx);
-                })
-            })
-            .on_drop({
-                let pinned = info.pinned;
-                cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, Slot { index, pinned }, cx))
-            })
+            // A row dropped on a row goes before it, or after it from its
+            // lower half.
+            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
+                let (b, p) = (event.bounds, event.event.position);
+                let at = if p.y < b.center().y { index } else { index + 1 };
+                this.track_drop(event, at, cx);
+            }))
+            .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, index, cx)))
             .context_menu({
-                let (here, pinned) = (self.window, info.pinned);
-                move |menu, _, cx| row_menu(menu, id, here, pinned, foreign, cx)
+                let here = self.window;
+                move |menu, _, cx| row_menu(menu, id, here, foreign, cx)
             });
         // The menu's commands act on the cursor: a right click puts it here.
         div()
@@ -290,11 +279,8 @@ impl SessionList {
 
 /// The row's menu. Its commands act on the cursor, which the right click
 /// put on this row; moving and bringing name the session itself.
-fn row_menu(menu: PopupMenu, id: Key, here: molf_layout::WindowId, pinned: bool, foreign: bool, cx: &App) -> PopupMenu {
-    let pin_label = if pinned { t!("session-unpin") } else { t!("session-pin") };
+fn row_menu(menu: PopupMenu, id: Key, here: molf_layout::WindowId, foreign: bool, cx: &App) -> PopupMenu {
     let mut menu = menu
-        .item(PopupMenuItem::new(pin_label).action(Box::new(TogglePin)))
-        .separator()
         .item(PopupMenuItem::new(t!("session-rename")).action(Box::new(Rename)))
         .item(PopupMenuItem::new(t!("session-reset-name")).action(Box::new(ResetName)))
         .separator();

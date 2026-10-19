@@ -3,17 +3,15 @@
 //! of several hosts, and no daemon sees the others' sessions, so where a
 //! row of one host stands among another's rows can only be the client's.
 //!
-//! The daemons keep what is a property of the session itself — pinned or
-//! not — and list their sessions in creation order; every other rule of
-//! the order is here, and only here (D233): pinned first, the person's
-//! placing, and where a row goes when it is pinned or unpinned.
+//! The daemons list their sessions in creation order; every rule of the
+//! order is here, and only here (D233).
 
 use std::{collections::HashMap, hash::Hash};
 
 use serde::{Deserialize, Serialize};
 
 /// The sessions the person has placed, in their order. A session never
-/// placed goes after the placed ones of its section, in the order it came
+/// placed goes after the placed ones, in the order it came
 /// in: a new session lands at the end, as it always has (S3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -36,18 +34,17 @@ impl<K: Clone + Eq + Hash> Order<K> {
         &self.keys
     }
 
-    /// `sessions` — each with whether it is pinned, in the order they came
-    /// in — as the list shows them: the pinned first (D115), each part in
+    /// `sessions`, in the order they came in, as the list shows them: in
     /// the person's order, the never placed after the placed.
-    pub fn arrange(&self, sessions: impl IntoIterator<Item = (K, bool)>) -> Vec<K> {
+    pub fn arrange(&self, sessions: impl IntoIterator<Item = K>) -> Vec<K> {
         let rank: HashMap<&K, usize> = self.keys.iter().enumerate().map(|(i, k)| (k, i)).collect();
-        let mut all: Vec<((bool, bool, usize), K)> = sessions
+        let mut all: Vec<((bool, usize), K)> = sessions
             .into_iter()
             .enumerate()
-            .map(|(came, (key, pinned))| {
+            .map(|(came, key)| {
                 let sort = match rank.get(&key) {
-                    Some(rank) => (!pinned, false, *rank),
-                    None => (!pinned, true, came),
+                    Some(rank) => (false, *rank),
+                    None => (true, came),
                 };
                 (sort, key)
             })
@@ -84,19 +81,6 @@ impl<K: Clone + Eq + Hash> Order<K> {
         self.keys = keys;
     }
 
-    /// `key` changed sides (D115): it goes to the line between the
-    /// sections — the end of the pinned, the start of the others.
-    /// `sessions` as [`arrange`](Self::arrange) takes them, with `key`
-    /// already on its new side. The same for a pin made in this client and
-    /// for one another client made, heard from the daemon (D233); a drop
-    /// across the line is not a pin here but a [`place`](Self::place).
-    pub fn pin(&mut self, sessions: impl IntoIterator<Item = (K, bool)>, key: K) {
-        let sessions: Vec<(K, bool)> = sessions.into_iter().collect();
-        let line = sessions.iter().filter(|(k, pinned)| *pinned && *k != key).count();
-        let shown = self.arrange(sessions);
-        self.place(&shown, key, line);
-    }
-
     /// Forgets sessions that are gone for good: their host said so.
     pub fn retain(&mut self, keep: impl Fn(&K) -> bool) {
         self.keys.retain(keep);
@@ -107,26 +91,25 @@ impl<K: Clone + Eq + Hash> Order<K> {
 mod tests {
     use super::*;
 
-    fn arranged(order: &Order<u32>, sessions: &[(u32, bool)]) -> Vec<u32> {
+    fn arranged(order: &Order<u32>, sessions: &[u32]) -> Vec<u32> {
         order.arrange(sessions.iter().copied())
     }
 
     #[test]
-    fn unplaced_sessions_come_in_order_after_the_placed_pinned_first() {
+    fn unplaced_sessions_come_in_order_after_the_placed() {
         let order = Order::new(vec![3, 1]);
-        let sessions = [(1, false), (2, false), (3, false), (4, true), (5, false)];
-        assert_eq!(arranged(&order, &sessions), vec![4, 3, 1, 2, 5]);
+        assert_eq!(arranged(&order, &[1, 2, 3, 4, 5]), vec![3, 1, 2, 4, 5]);
     }
 
     #[test]
     fn a_placed_row_stays_where_it_was_put() {
         let mut order = Order::default();
-        let sessions = [(1, false), (2, false), (3, false)];
+        let sessions = [1, 2, 3];
         let shown = arranged(&order, &sessions);
         order.place(&shown, 3, 0);
         assert_eq!(arranged(&order, &sessions), vec![3, 1, 2]);
         // A new one comes in: at the end, the rest as placed.
-        let sessions = [(1, false), (2, false), (3, false), (4, false)];
+        let sessions = [1, 2, 3, 4];
         assert_eq!(arranged(&order, &sessions), vec![3, 1, 2, 4]);
         let shown = arranged(&order, &sessions);
         order.place(&shown, 1, 99);
@@ -138,35 +121,11 @@ mod tests {
     #[test]
     fn the_absent_keep_their_place_among_the_shown() {
         let mut order = Order::new(vec![1, 10, 2, 3]);
-        let present = [(1, false), (2, false), (3, false)];
+        let present = [1, 2, 3];
         let shown = arranged(&order, &present);
         assert_eq!(shown, vec![1, 2, 3]);
         order.place(&shown, 3, 0);
         assert_eq!(order.keys(), &[3, 10, 1, 2]);
-        let back = [(1, false), (2, false), (3, false), (10, false)];
-        assert_eq!(arranged(&order, &back), vec![3, 10, 1, 2]);
-    }
-
-    /// D115: pinned here — the end of the pinned; unpinned — the start of
-    /// the others, whatever the creation order says.
-    #[test]
-    fn a_pin_goes_to_the_line() {
-        let mut order = Order::default();
-        let mut sessions = vec![(1, true), (2, false), (3, false), (4, false)];
-        sessions[2].1 = true;
-        order.pin(sessions.clone(), 3);
-        assert_eq!(arranged(&order, &sessions), vec![1, 3, 2, 4], "the end of the pinned");
-        sessions[0].1 = false;
-        order.pin(sessions.clone(), 1);
-        assert_eq!(arranged(&order, &sessions), vec![3, 1, 2, 4], "the start of the others");
-        // A new session: at the end, unplaced.
-        sessions.push((5, false));
-        assert_eq!(arranged(&order, &sessions), vec![3, 1, 2, 4, 5]);
-    }
-
-    #[test]
-    fn a_session_that_changed_sides_keeps_its_place_in_the_other() {
-        let order = Order::new(vec![1, 2, 3]);
-        assert_eq!(arranged(&order, &[(1, false), (2, true), (3, false)]), vec![2, 1, 3]);
+        assert_eq!(arranged(&order, &[1, 2, 3, 10]), vec![3, 10, 1, 2]);
     }
 }

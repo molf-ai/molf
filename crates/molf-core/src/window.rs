@@ -1,8 +1,8 @@
 //! The rules of the window that stand between its layout and its list
 //! (D259): what closing a tab does, where a new terminal opens, and what a
 //! row dropped in a strip does to both. Neither automaton holds them alone
-//! — a tab is the layout's, the session and its pin are the list's, the
-//! link to the host is the host's — so they are here, read over
+//! — a tab is the layout's, the session is the list's, the link to the
+//! host is the host's — so they are here, read over
 //! both, and the window carries out what they answer from its own thread.
 //!
 //! Not an automaton: nothing is kept here. Each rule reads `&Layout` and
@@ -19,47 +19,42 @@ use crate::{
     sessions::{self, Sessions},
 };
 
-/// What closing a tab does (D115).
+/// What closing a tab does (D289).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Close {
     /// The tab goes; the session, if any, lives on out of sight: the list's
-    /// tab, a pinned session's, or one whose host is out of reach —
-    /// without its daemon nothing can end.
+    /// tab, or one whose host is out of reach — without its daemon nothing
+    /// can end.
     Hide,
-    /// The session ends with its tab: at once when only a shell at its
-    /// prompt goes with it (`if_idle`), otherwise the daemon refuses and
-    /// says what runs. The daemon checks, not the window: it is the one
-    /// that knows what runs, at the moment it would end it.
-    Kill { session: Key, incarnation: u32, if_idle: bool },
+    /// The session ends with its tab if only a shell at its prompt goes
+    /// with it; otherwise the daemon refuses, and the tab only hides
+    /// ([`close_refused`]). The daemon checks, not the window: it is the
+    /// one that knows what runs, at the moment it would end it.
+    Kill { session: Key, incarnation: u32 },
 }
 
-/// What a refused close is (D115).
+/// What a refused close is (D289).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseRefused {
-    /// A program runs there: the person is asked what to do with it.
-    Ask { program: String },
+    /// A program runs there: the tab hides and the program goes on.
+    Hide,
     /// Anything else is said, as any refusal is.
     Say,
 }
 
-/// Closing `tab`. `confirm`: the person wants a question before a program
-/// ends with its tab (`terminal.confirm_close`); off, the tab closes
-/// whatever runs in it.
-pub fn close_tab(layout: &Layout, sessions: &Sessions<Key>, tab: TabId, confirm: bool) -> Close {
+/// Closing `tab`.
+pub fn close_tab(layout: &Layout, sessions: &Sessions<Key>, tab: TabId) -> Close {
     let session = layout.model().tab(tab).and_then(|t| t.session()).filter(|s| sessions.online(&s.host));
     match session.and_then(|s| Some((s, sessions.get(&s)?))) {
-        Some((session, info)) if !info.pinned => {
-            Close::Kill { session, incarnation: info.incarnation, if_idle: confirm }
-        }
-        _ => Close::Hide,
+        Some((session, info)) => Close::Kill { session, incarnation: info.incarnation },
+        None => Close::Hide,
     }
 }
 
 /// What the daemon's refusal of a close asks of the window.
 pub fn close_refused(error: &CallError) -> CloseRefused {
-    let program = error.details.as_ref().and_then(|d| d.program.as_deref().map(str::to_string));
-    match program {
-        Some(program) if error.reason() == Some(RefusedReason::ProgramRunning) => CloseRefused::Ask { program },
+    match error.reason() {
+        Some(RefusedReason::ProgramRunning) => CloseRefused::Hide,
         _ => CloseRefused::Say,
     }
 }
@@ -110,26 +105,24 @@ pub struct StripDrop {
 }
 
 /// `moving` — the session of what was dragged, if any — let go in a gap of
-/// `group`'s strip: before its `index`-th tab, past the end, or with
-/// `on_line` on the line between the sections. The place in the list is
-/// read before anything moves (`Layout::slot`).
+/// `group`'s strip: before its `index`-th tab, or past the end. The place
+/// in the list is read before anything moves (`Layout::slot`).
 pub fn drop_in_strip(
     layout: &Layout,
     sessions: &Sessions<Key>,
     moving: Option<Key>,
     group: GroupId,
     index: usize,
-    on_line: bool,
 ) -> StripDrop {
     let row = moving
-        .and_then(|moving| layout.slot(moving, group, index, on_line, sessions))
-        .map(|(key, index, pinned)| sessions::Event::Place { key, index, pinned, among: None });
+        .and_then(|moving| layout.slot(moving, group, index, sessions))
+        .map(|(key, index)| sessions::Event::Place { key, index, among: None });
     StripDrop { place: Place::Group { group, index: Some(index) }, row }
 }
 
 #[cfg(test)]
 mod tests {
-    use molf_proto::{ErrorCode, ErrorDetails, Lifecycle, SessionId, SessionInfo, WirePath};
+    use molf_proto::{ErrorCode, Lifecycle, SessionId, SessionInfo, WirePath};
 
     use super::*;
     use crate::sessions::Event;
@@ -146,7 +139,6 @@ mod tests {
             rows: 24,
             lifecycle: Lifecycle::Running,
             agent: None,
-            pinned: false,
         }
     }
 
@@ -176,45 +168,27 @@ mod tests {
         (host == 4).then(|| PathBuf::from("/home/far"))
     }
 
-    /// D115, D244: a tab ends its session — asking the daemon to, only if
-    /// idle when the person wants a question — unless it is pinned, or its
-    /// host is out of reach; the list's tab only closes.
+    /// D289, D244: a tab ends its session — asking the daemon to, only if
+    /// idle — unless its host is out of reach; the list's tab only closes.
     #[test]
     fn a_closed_tab_ends_its_session_unless_it_lives_on() {
         let (layout, mut sessions, _) = window();
         let one = Key::new(LOCAL, 1);
-        assert_eq!(
-            close_tab(&layout, &sessions, tab(&layout, one), true),
-            Close::Kill { session: one, incarnation: 3, if_idle: true }
-        );
-        assert_eq!(
-            close_tab(&layout, &sessions, tab(&layout, one), false),
-            Close::Kill { session: one, incarnation: 3, if_idle: false },
-            "no question wanted: whatever runs"
-        );
-        sessions.apply(Event::Pin(one, true));
-        assert_eq!(close_tab(&layout, &sessions, tab(&layout, one), true), Close::Hide, "pinned");
+        assert_eq!(close_tab(&layout, &sessions, tab(&layout, one)), Close::Kill { session: one, incarnation: 3 });
         let far = Key::new(4, 1);
         sessions.apply(Event::Online(4, false));
-        assert_eq!(close_tab(&layout, &sessions, tab(&layout, far), true), Close::Hide, "out of reach");
+        assert_eq!(close_tab(&layout, &sessions, tab(&layout, far)), Close::Hide, "out of reach");
         let mut layout = layout;
         let window = layout.model().windows()[0].id;
         let (list, _) = layout.op(&sessions, |ws| ws.show_list(window, molf_layout::ListEdge::Left).unwrap());
-        assert_eq!(close_tab(&layout, &sessions, list, true), Close::Hide, "the list's tab");
+        assert_eq!(close_tab(&layout, &sessions, list), Close::Hide, "the list's tab");
     }
 
-    /// D115: only a program named by its refusal is asked about.
+    /// D289: a program running hides the tab; any other refusal is said.
     #[test]
-    fn a_program_running_is_asked_about() {
-        let mut busy = CallError::refused(RefusedReason::ProgramRunning);
-        busy.details = Some(ErrorDetails {
-            reason: Some(RefusedReason::ProgramRunning),
-            program: Some("npm run dev".into()),
-            ..ErrorDetails::default()
-        });
-        assert_eq!(close_refused(&busy), CloseRefused::Ask { program: "npm run dev".into() });
-        let unnamed = CallError::refused(RefusedReason::ProgramRunning);
-        assert_eq!(close_refused(&unnamed), CloseRefused::Say);
+    fn a_program_running_hides_the_tab() {
+        let busy = CallError::refused(RefusedReason::ProgramRunning);
+        assert_eq!(close_refused(&busy), CloseRefused::Hide);
         let gone = CallError::new(ErrorCode::NoSuchSession);
         assert_eq!(close_refused(&gone), CloseRefused::Say);
     }
@@ -248,14 +222,11 @@ mod tests {
         let group = layout.model().window(window).unwrap().active_group();
         let tabs = layout.model().window(window).unwrap().active().tabs().len();
         let far = Key::new(4, 1);
-        let drop = drop_in_strip(&layout, &sessions, Some(far), group, tabs - 3, false);
+        let drop = drop_in_strip(&layout, &sessions, Some(far), group, tabs - 3);
         assert_eq!(drop.place, Place::Group { group, index: Some(tabs - 3) });
-        assert!(matches!(drop.row, Some(Event::Place { key, index: 0, pinned: false, among: None }) if key == far));
-        let drop = drop_in_strip(&layout, &sessions, Some(far), group, tabs - 1, false);
+        assert!(matches!(drop.row, Some(Event::Place { key, index: 0, among: None }) if key == far));
+        let drop = drop_in_strip(&layout, &sessions, Some(far), group, tabs - 1);
         assert!(drop.row.is_none(), "on itself");
-        let one = Key::new(LOCAL, 1);
-        let drop = drop_in_strip(&layout, &sessions, Some(one), group, 0, true);
-        assert!(matches!(drop.row, Some(Event::Place { key, index: 0, pinned: true, among: None }) if key == one));
-        assert!(drop_in_strip(&layout, &sessions, None, group, 0, false).row.is_none(), "nothing of the list");
+        assert!(drop_in_strip(&layout, &sessions, None, group, 0).row.is_none(), "nothing of the list");
     }
 }

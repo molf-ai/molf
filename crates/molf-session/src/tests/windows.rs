@@ -145,7 +145,7 @@ fn the_foreground_is_what_the_shell_runs() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(busy.comm.eq_ignore_ascii_case("ping"), "{busy:?}");
-    assert!(busy.command().contains("-n 30"), "{}", busy.command());
+    assert!(command(busy.pid).contains("-n 30"), "{}", command(busy.pid));
 }
 
 /// The device-attributes query is answered at once. Measured on the stand:
@@ -270,7 +270,7 @@ fn git_bash_foreground() {
         assert!(Instant::now() < deadline, "the sleep never showed as the foreground:\n{}", probe.screen());
         std::thread::sleep(Duration::from_millis(50));
     };
-    assert_eq!(busy.command(), "sleep 30");
+    assert_eq!(command(busy.pid), "sleep 30");
 
     // The shell replaced by the program: MSYS keeps a stand-in of the shell
     // waiting for it, so the session lives on and the program is in front.
@@ -288,11 +288,16 @@ fn git_bash_foreground() {
         assert!(Instant::now() < deadline, "the exec'd sleep never showed as the foreground:\n{}", probe.screen());
         std::thread::sleep(Duration::from_millis(50));
     };
-    assert_eq!(replaced.command(), "sleep 31");
+    assert_eq!(command(replaced.pid), "sleep 31");
     std::thread::sleep(Duration::from_secs(1));
     assert!(
         probe.session.foreground().is_some_and(|f| f.comm == "sleep"),
         "the session lost its program a second after the exec:\n{}",
         probe.screen()
     );
+}
+
+/// The command line of a process, as Windows keeps it.
+fn command(pid: i32) -> String {
+    molf_platform::windows::inspect::command_line(pid as u32).unwrap_or_default()
 }

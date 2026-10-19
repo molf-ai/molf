@@ -1,4 +1,5 @@
-//! The session list (S2, S3, D115): rows, pins, names, and the list as a tab.
+//! The session list (S2, S3, D289): rows, names, closing, and the list as a
+//! tab.
 
 use super::*;
 
@@ -25,128 +26,39 @@ fn the_list_renames_and_hands_the_keyboard_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_hidden_session_comes_back_from_the_list(cx: &mut TestAppContext) {
     let window = start(cx, 2);
-    pin(cx, 2);
-    cx.simulate_keystrokes(window, "ctrl-shift-w");
+    hide(cx, 2);
     assert_eq!(terminal_tabs(&model(cx), 0), 1);
     let mut vcx = VisualTestContext::from_window(window, cx);
     let row = center(&mut vcx, "session-2");
     vcx.simulate_click(row, Modifiers::default());
     cx.run_until_parked();
-    assert_eq!(order(&model(cx)), vec![2, 1], "back, and pinned tabs lead");
+    assert_eq!(order(&model(cx)), vec![1, 2], "back, in the list's order");
     assert!(terminal_focused(window, 2, cx));
 }
 
-/// D115: closing the tab of an unpinned session with a program running asks
-/// first. Cancel leaves everything, Pin & hide keeps the session out of
-/// sight, Stop ends exactly the process asked about.
+/// D289: closing the tab of a session with a program running hides the tab
+/// and asks nothing; the session lives on in the list. One at its prompt
+/// ends with its tab.
 #[gpui_kit::test]
-fn closing_a_busy_session_asks_what_to_do(cx: &mut TestAppContext) {
+fn closing_a_busy_session_hides_its_tab(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     let window = start_with(cx, 3, daemon.clone());
-    for id in [2, 3] {
-        daemon.0.busy.borrow_mut().insert(id, "npm run dev".into());
-    }
-    let dialog = |cx: &mut TestAppContext| {
-        VisualTestContext::from_window(window, cx).update(|window, cx| {
-            use gpui_kit::component::WindowExt as _;
-            window.has_active_dialog(cx)
-        })
-    };
-    let press = |cx: &mut TestAppContext, button: &'static str| {
-        let mut vcx = VisualTestContext::from_window(window, cx);
-        let at = center(&mut vcx, button);
-        vcx.simulate_click(at, Modifiers::default());
-        cx.run_until_parked();
-    };
+    daemon.0.busy.borrow_mut().insert(3);
 
     cx.simulate_keystrokes(window, "ctrl-shift-w");
-    assert!(dialog(cx), "the question is asked");
-    press(cx, "close-cancel");
-    assert!(!dialog(cx));
-    assert_eq!((sessions(cx).len(), terminal_tabs(&model(cx), 0)), (3, 3), "and nothing happened");
-
-    cx.simulate_keystrokes(window, "ctrl-shift-w");
-    press(cx, "close-pin");
-    assert_eq!(pinned(cx), vec![3]);
-    assert_eq!(sessions(cx), vec![3, 1, 2], "pinned, it heads the list");
+    let asked = VisualTestContext::from_window(window, cx).update(|window, cx| {
+        use gpui_kit::component::WindowExt as _;
+        window.has_active_dialog(cx)
+    });
+    assert!(!asked, "no question");
+    assert_eq!(sessions(cx), vec![1, 2, 3], "the session lives on");
     assert_eq!(order(&model(cx)), vec![1, 2], "and its tab is hidden");
-
-    let tab = model(cx).tab_of(SessionId::new(0, 2)).unwrap();
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.close_tab(tab, cx)));
-    cx.run_until_parked();
-    press(cx, "close-stop");
-    assert_eq!(sessions(cx), vec![3, 1]);
     let last = daemon.0.calls.borrow().last().cloned();
-    assert!(
-        matches!(last, Some(Call::Kill { session: molf_proto::SessionId(2), incarnation: 1, if_idle: false })),
-        "{last:?}"
-    );
-}
+    assert!(matches!(last, Some(Call::Kill { session: molf_proto::SessionId(3), if_idle: true, .. })), "{last:?}");
 
-/// D115: a row dropped on the empty pinned section is pinned and its tab
-/// moves to the front; the command on the active tab unpins it again.
-#[gpui_kit::test]
-fn a_row_dropped_into_the_pinned_section_is_pinned(cx: &mut TestAppContext) {
-    let window = start(cx, 3);
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let third = center(&mut vcx, "session-3");
-    let target = center(&mut vcx, "pinned-empty");
-    drag(&mut vcx, third, target);
-    assert_eq!(pinned(cx), vec![3]);
-    assert_eq!(sessions(cx), vec![3, 1, 2]);
-    // The head of the list is the top edge of its group: pinned, not split.
-    let ws = model(cx);
-    assert_eq!(terminal_groups(&ws, 0), 1);
-    assert!(ws.windows()[0].groups().any(|g| g.only_list()));
-    // The drag left the list's group active; the tabs are in the other.
-    let strip = |ws: &molf_layout::Workspace| -> Vec<u64> {
-        let group = ws.windows()[0].groups().find(|g| !g.only_list()).unwrap();
-        group.tabs().iter().filter_map(|t| t.session()).map(|s| s.id).collect()
-    };
-    assert_eq!(strip(&model(cx)), vec![3, 1, 2]);
-
-    let tab = model(cx).tab_of(SessionId::new(0, 3)).unwrap();
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| drop(shell.apply(cx, |ws| ws.select(tab)))));
-    cx.dispatch_action(window, molf_keymap::actions::sessions::TogglePin);
-    cx.run_until_parked();
-    assert!(pinned(cx).is_empty());
-    assert_eq!(sessions(cx), vec![3, 1, 2], "unpinned, at the head of the others");
-}
-
-/// D115: both ways across the boundary by dragging — up onto the head of a
-/// pinned section that already has rows, down onto a row and onto the head
-/// of the others — and never a split of the layout on the way.
-#[gpui_kit::test]
-fn rows_dragged_across_the_boundary_pin_and_unpin(cx: &mut TestAppContext) {
-    let window = start(cx, 3);
-    pin(cx, 1);
-    let unsplit = |cx: &mut TestAppContext| {
-        let ws = model(cx);
-        assert_eq!(terminal_groups(&ws, 0), 1, "no split");
-        assert!(ws.windows()[0].groups().any(|g| g.only_list()), "no tab in the list's group");
-    };
-    let mut vcx = VisualTestContext::from_window(window, cx);
-
-    // Up onto the head of a section that has a row: pinned, last in it.
-    let third = center(&mut vcx, "session-3");
-    let head = center(&mut vcx, "head-pinned");
-    drag(&mut vcx, third, head);
-    assert_eq!((pinned(cx), sessions(cx)), (vec![1, 3], vec![1, 3, 2]));
-    unsplit(cx);
-
-    // Down onto the upper half of an unpinned row: unpinned, before it.
-    let first = center(&mut vcx, "session-1");
-    let row = vcx.debug_bounds("session-2").unwrap();
-    drag(&mut vcx, first, point(row.center().x, row.top() + px(3.)));
-    assert_eq!((pinned(cx), sessions(cx)), (vec![3], vec![3, 1, 2]));
-    unsplit(cx);
-
-    // Down onto the head of the others: unpinned, first among them.
-    let third = center(&mut vcx, "session-3");
-    let head = center(&mut vcx, "head-others");
-    drag(&mut vcx, third, head);
-    assert_eq!((pinned(cx), sessions(cx)), (vec![], vec![3, 1, 2]));
-    unsplit(cx);
+    cx.simulate_keystrokes(window, "ctrl-shift-w");
+    assert_eq!(sessions(cx), vec![1, 3], "at its prompt, it ended");
+    assert_eq!(order(&model(cx)), vec![1]);
 }
 
 /// Keys typed into the name field are the field's: Delete removes a
@@ -197,8 +109,7 @@ fn a_row_dragged_up_moves_in_the_list(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_row_dropped_on_an_edge_splits(cx: &mut TestAppContext) {
     let window = start(cx, 2);
-    pin(cx, 2);
-    cx.simulate_keystrokes(window, "ctrl-shift-w");
+    hide(cx, 2);
     let ws = model(cx);
     let body = body_selector(&ws, 0);
     let mut vcx = VisualTestContext::from_window(window, cx);
@@ -306,9 +217,6 @@ fn a_session_is_brought_here_and_a_lone_window_goes_back(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext) {
     let window = start(cx, 4);
-    // Session 1 pinned, so that it stays the first row; before the agent
-    // arrives, since the stand-in's answer to the pin knows of none.
-    pin(cx, 1);
     change(cx, 1, |info| {
         info.agent = Some(molf_proto::AgentInfo {
             name: "claude".into(),
@@ -317,13 +225,8 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
             seen: true,
         })
     });
-    // Session 3 hidden: pinned, its tab closed, the session alive.
-    pin(cx, 3);
-    let close = leak(format!("close-{}", model(cx).tab_of(SessionId::new(0, 3)).unwrap().0));
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let at = center(&mut vcx, close);
-    vcx.simulate_click(at, Modifiers::default());
-    cx.run_until_parked();
+    // Session 3 hidden: its tab closed, the session alive.
+    hide(cx, 3);
     // Into the list, up to the first row, Stop: the agent makes it a question.
     cx.simulate_keystrokes(window, "ctrl-shift-b");
     for _ in 0..3 {

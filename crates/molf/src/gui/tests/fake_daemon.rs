@@ -19,9 +19,9 @@ pub(super) struct StandIn {
     pub(super) before_list: RefCell<Vec<Update>>,
     /// Every call, in the order it was made.
     pub(super) calls: RefCell<Vec<Call>>,
-    /// Sessions with a program in the foreground, and its command line:
-    /// `Kill` with `if_idle` is refused for them (D115).
-    pub(super) busy: RefCell<std::collections::HashMap<u64, String>>,
+    /// Sessions with a program in the foreground: `Kill` with `if_idle` is
+    /// refused for them (D289).
+    pub(super) busy: RefCell<std::collections::HashSet<u64>>,
     /// What `OpenPairing` is answered with (MB4); `None` is a plain Ok
     /// that the dialog cannot show.
     pub(super) pairing: RefCell<Option<CallResult>>,
@@ -120,7 +120,6 @@ impl StandIn {
                     rows: 24,
                     lifecycle: molf_proto::Lifecycle::Running,
                     agent: None,
-                    pinned: false,
                 };
                 if self.exit_at_once.get() {
                     return (CallResult::Spawned { session: info }, Vec::new());
@@ -139,21 +138,13 @@ impl StandIn {
                 }
             },
             Call::Kill { session, if_idle, .. } => {
-                if if_idle && let Some(program) = self.busy.borrow().get(&session.0) {
-                    let mut error = molf_proto::CallError::refused(molf_proto::RefusedReason::ProgramRunning);
-                    error.details.get_or_insert_default().program = Some(program.as_str().into());
+                if if_idle && self.busy.borrow().contains(&session.0) {
+                    let error = molf_proto::CallError::refused(molf_proto::RefusedReason::ProgramRunning);
                     return (CallResult::Error(error), Vec::new());
                 }
                 sessions.retain(|s| s.id != session);
                 (CallResult::Ok, vec![Update::SessionRemoved { session }])
             }
-            Call::SetPinned { session, pinned } => match sessions.iter_mut().find(|s| s.id == session) {
-                Some(info) if info.pinned != pinned => {
-                    info.pinned = pinned;
-                    (CallResult::Ok, changed(info))
-                }
-                _ => (CallResult::Ok, Vec::new()),
-            },
             Call::MarkSeen { session } => match sessions.iter_mut().find(|s| s.id == session) {
                 Some(info) => {
                     if let Some(agent) = info.agent.as_mut() {

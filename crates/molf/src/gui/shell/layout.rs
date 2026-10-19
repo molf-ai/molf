@@ -171,26 +171,17 @@ impl Shell {
         }
     }
 
-    /// Something let go in a gap of a strip: before its `index`-th tab, past
-    /// the end after the last one, or with `on_line` on the line between the
-    /// sections (D123). A strip is the list laid on its side, so the gap is
-    /// a place in the list — that of the tab it was dropped before, in that
-    /// tab's section; after the last tab, in its section; on the line, last
-    /// among the pinned — and the drop is the row's move there. The session
-    /// joins the group at the same time.
-    pub fn drop_in_strip(
-        &mut self,
-        dragged: Dragged,
-        group: GroupId,
-        index: usize,
-        on_line: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// Something let go in a gap of a strip: before its `index`-th tab, or
+    /// past the end after the last one (D123). A strip is the list laid on
+    /// its side, so the gap is a place in the list — that of the tab it was
+    /// dropped before, or after the last tab — and the drop is the row's
+    /// move there. The session joins the group at the same time.
+    pub fn drop_in_strip(&mut self, dragged: Dragged, group: GroupId, index: usize, cx: &mut Context<Self>) {
         let moving = match dragged {
             Dragged::Tab(tab) => self.model().tab(tab).and_then(|t| t.session()),
             Dragged::Session(session) => Some(session),
         };
-        let drop = window::drop_in_strip(&self.layout.core, self.table.sessions(), moving, group, index, on_line);
+        let drop = window::drop_in_strip(&self.layout.core, self.table.sessions(), moving, group, index);
         self.drop_at(dragged, drop.place, cx);
         if let Some(row) = drop.row {
             let changes = self.table.arrange(row);
@@ -202,8 +193,8 @@ impl Shell {
     /// its neighbour in the strip — a step in the list
     /// (`molf_core::layout::Layout::shift`).
     pub fn shift_tab(&mut self, window: WindowId, delta: isize, cx: &mut Context<Self>) {
-        if let Some((moving, at, pinned)) = self.layout.core.shift(window, delta, self.table.sessions()) {
-            self.reorder(moving, at, pinned, cx);
+        if let Some((moving, at)) = self.layout.core.shift(window, delta, self.table.sessions()) {
+            self.reorder(moving, at, cx);
         }
     }
 

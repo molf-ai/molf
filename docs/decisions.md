@@ -7496,8 +7496,8 @@ D196 той ветки, всё в `~/.molf`.
 **Решение.** У `Dirs` четвёртый каталог — `support`: скрипты интеграции
 оболочки, шимы агентов, `claude-hooks.json`, ссылка `molf-hook`. Linux —
 `$XDG_DATA_HOME/molf` (`~/.local/share/molf`); macOS —
-`confstr(_CS_DARWIN_USER_CACHE_DIR)/molf-<uid>` (`/var/folders/…/C/`), без
-него `~/Library/Caches/molf`; Windows — тот же `%LOCALAPPDATA%\molf\run`,
+`confstr(_CS_DARWIN_USER_CACHE_DIR)/molf-<uid>` (`/var/folders/…/C/`);
+Windows — тот же `%LOCALAPPDATA%\molf\run`,
 что и runtime. В runtime-каталоге остаются сокеты и замок (D207 не
 меняется). `--runtime-dir`, заданный флагом, забирает и `support` —
 четвёртого флага нет. Скрипты интеграции сверяются перед каждой оболочкой
@@ -7528,8 +7528,9 @@ mise — шимы в `~/.local/share`; Orca и paneflow — в каталоге 
   `flock` на NFS и длины пути.
 - `~/Library/Application Support/molf` — пробел: хук Codex — строка для
   `$SHELL -lc`, путь с кавычками адаптер отвергает (S7).
-- `~/Library/Caches/molf` первым выбором — его чистят «чистилки» и люди;
-  `C/` скрыт и system-owned. Оставлен запасным, если `confstr` не ответил.
+- `~/Library/Caches/molf` — его чистят «чистилки» и люди; `C/` скрыт и
+  принадлежит системе. Запасным его тоже не держим (владелец: «не нравится
+  переусложнение») — `confstr` отвечает всегда.
 - `~/.cache/molf` на Linux — BleachBit и подобные чистят его как
   «ненужное».
 - Только дописывать перед оболочкой, не переезжая (VS Code) — шимы в уже

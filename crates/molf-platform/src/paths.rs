@@ -320,10 +320,9 @@ fn default_support(platform: Platform, env: &Env) -> PathBuf {
         },
         // As kitty keeps its sockets: `C/`, not `T/`, which `dirhelper`
         // empties of plain files unread for three days.
-        Platform::MacOs => match (&env.darwin_cache, &env.home) {
-            (Some(cache), _) => cache.join(format!("molf-{}", env.uid)),
-            (None, Some(home)) => home.join("Library").join("Caches").join("molf"),
-            (None, None) => default_runtime(platform, env),
+        Platform::MacOs => match &env.darwin_cache {
+            Some(cache) => cache.join(format!("molf-{}", env.uid)),
+            None => default_runtime(platform, env),
         },
         // Already out of `%TEMP%`.
         Platform::Windows => default_runtime(platform, env),
@@ -452,8 +451,6 @@ mod tests {
         assert_eq!(dirs.state, PathBuf::from("/home/ada/Library/Application Support/molf/state"));
         assert_eq!(dirs.runtime, PathBuf::from("/var/folders/xy/T/molf-1000"));
         assert_eq!(dirs.support, PathBuf::from("/var/folders/xy/C/molf-1000"), "C/ is not emptied by age, T/ is");
-        let no_confstr = resolve_with(Platform::MacOs, &Env { darwin_cache: None, ..env() }, &[]);
-        assert_eq!(no_confstr.support, PathBuf::from("/home/ada/Library/Caches/molf"));
         assert_eq!(
             daemon_log_with(Platform::MacOs, &env(), &dirs.state),
             PathBuf::from("/home/ada/Library/Logs/molf/daemon.log"),

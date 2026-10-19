@@ -240,7 +240,7 @@ jiffy.
 | `windows.json` — раскладка | `$XDG_STATE_HOME/molf/` | `~/Library/Application Support/molf/state/` |
 | журнал демона | `$XDG_STATE_HOME/molf/daemon.log` | `~/Library/Logs/molf/daemon.log` |
 | сокет и замок демона, сокет хуков — runtime-каталог | `/tmp/molf-<uid>/` | `/var/folders/…/T/molf-<uid>/` (`confstr`) |
-| скрипты интеграции оболочки, шимы, `claude-hooks.json`, ссылка `molf-hook` — каталог поддержки (D292) | `$XDG_DATA_HOME/molf/` (`~/.local/share/molf/`) | `/var/folders/…/C/molf-<uid>/` (`confstr`), без него — `~/Library/Caches/molf/` |
+| скрипты интеграции оболочки, шимы, `claude-hooks.json`, ссылка `molf-hook` — каталог поддержки (D292) | `$XDG_DATA_HOME/molf/` (`~/.local/share/molf/`) | `/var/folders/…/C/molf-<uid>/` (`confstr`) |
 
 Сокеты — только в runtime-каталоге: путь unix-сокета ограничен ~108 байтами,
 длиннее 103 — демон отказывается с путём в ошибке. Каталог не зависит от

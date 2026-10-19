@@ -82,6 +82,9 @@ impl Connection {
                 self.hub.resize(&entry, attachment.cols, attachment.rows);
             }
         }
+        if matches!(&input.3, InputEvent::Focus { focused: true }) {
+            entry.mark_active();
+        }
         if answers {
             entry.last_typist.store(self.client, Ordering::Release);
             self.hub.typed_into(&entry);

@@ -499,6 +499,7 @@ fn row(id: u64, pinned: bool) -> SessionInfo {
         pinned,
         repo: None,
         ports: None,
+        port_details: None,
     }
 }
 

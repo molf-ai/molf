@@ -114,6 +114,8 @@ impl Hub {
                 if registry.list(entry.id) {
                     registry.broadcast(Update::SessionAdded { session: entry.info() });
                 }
+                drop(registry);
+                self.arm_periodic_ports();
                 Ok(entry)
             }
             Err(error) => {

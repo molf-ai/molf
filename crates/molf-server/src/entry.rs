@@ -41,7 +41,7 @@ pub struct Meta {
     /// found again only when the folder changes (S12).
     pub repo: Option<(std::path::PathBuf, Option<molf_proto::Repo>)>,
     /// The TCP ports its processes listen on, as last looked at (D330).
-    pub ports: Vec<u16>,
+    pub ports: Vec<molf_proto::ListeningPort>,
 }
 
 impl Meta {
@@ -97,6 +97,8 @@ pub struct Entry {
     pub dirty: AtomicBool,
     /// Output since the daemon last looked at the foreground process.
     pub activity: AtomicBool,
+    /// Monotonic activity order for cwd attribution ties (D420).
+    pub last_active: AtomicU64,
     /// Output since the compressor last looked: the history may have grown
     /// (DM11). Whether it did, the engine's activity token says.
     pub history_touched: AtomicBool,
@@ -140,6 +142,7 @@ impl Entry {
             live: Mutex::new(None),
             dirty: AtomicBool::new(false),
             activity: AtomicBool::new(false),
+            last_active: AtomicU64::new(next_activity()),
             history_touched: AtomicBool::new(false),
             history_read: AtomicBool::new(false),
             last_typist: AtomicU64::new(0),
@@ -154,6 +157,10 @@ impl Entry {
 
     pub fn live(&self) -> Option<Arc<Session>> {
         self.live.lock().unwrap().as_ref().map(|live| live.session.clone())
+    }
+
+    pub fn mark_active(&self) {
+        self.last_active.fetch_max(next_activity(), Ordering::Relaxed);
     }
 
     pub fn incarnation(&self) -> u32 {
@@ -296,7 +303,13 @@ impl Entry {
             agent: meta.agent.info().cloned(),
             pinned: meta.pinned,
             repo: repo.map(Box::new),
-            ports: (!meta.ports.is_empty()).then(|| Box::new(meta.ports.clone())),
+            ports: (!meta.ports.is_empty()).then(|| Box::new(meta.ports.iter().map(|p| p.port).collect())),
+            port_details: (!meta.ports.is_empty()).then(|| Box::new(meta.ports.clone())),
         }
     }
+}
+
+fn next_activity() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }

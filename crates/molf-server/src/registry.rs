@@ -217,6 +217,11 @@ impl Registry {
         self.clients.values().any(|client| client.subscribed && !client.watcher)
     }
 
+    /// Only subscribed windows need the port chips, not the tray or phones.
+    pub fn has_port_viewers(&self) -> bool {
+        self.clients.values().any(|client| client.subscribed && !client.watcher && client.peer.is_none())
+    }
+
     pub fn set_window_afar(&mut self, client: u64) {
         if let Some(slot) = self.clients.get_mut(&client) {
             slot.window_afar = true;

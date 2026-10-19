@@ -59,7 +59,12 @@
     // branch is not merged counts as old: offered by "Clean up worktrees…"
     // and counted on its project's head. 0 offers merged ones only and
     // counts none.
-    "stale_days": 14
+    "stale_days": 14,
+    // What a window shows: "projects" — the tabs of one project at a time,
+    // each project with its own tabs and splits; a click on a project's head
+    // or one of its sessions goes there, cmd-shift-up/down to the one before
+    // or after. "off" — every tab of the window together.
+    "workspaces": "projects"
   },
   "ports": {
     // Forward a port of another host here as soon as a session there listens

@@ -300,6 +300,13 @@ commands! {
         FocusSidebar () => "cmd-workspace-focus-sidebar";
         CommandPalette () => "cmd-workspace-command-palette";
         SwitchSession () => "cmd-workspace-switch-session";
+        /// A project of the list chosen by name: the window shows its tabs
+        /// (W13).
+        SwitchProject () => "cmd-workspace-switch-project";
+        /// The next folder of the list that has sessions or tabs here, and
+        /// the one before (W13).
+        NextProject () => "cmd-workspace-next-project";
+        PreviousProject () => "cmd-workspace-previous-project";
         NewWindow () needs [Daemon] => "cmd-workspace-new-window";
         /// Close the windows; the sessions live on in the daemon (W9).
         Quit () => "cmd-workspace-quit";

@@ -98,6 +98,13 @@ impl Group {
         }
     }
 
+    /// Put `tab` at the end of the strip without selecting it — a tab filed
+    /// into a project (W13) must not take the eye from the one in front —
+    /// unless the strip was empty.
+    pub(crate) fn append(&mut self, tab: Tab) {
+        self.tabs.push(tab);
+    }
+
     /// Move `tab` to `index` within the strip (or to the end), keeping it
     /// selected. `index` counts positions in the strip as it was before the
     /// move, so dropping a tab on the gap before itself leaves it in place.
@@ -235,6 +242,54 @@ impl Node {
             }
             None
         })
+    }
+
+    /// Every tab of the tree, in the order the groups are drawn: what a
+    /// tree merged into another brings (W13).
+    pub(crate) fn into_tabs(self) -> Vec<Tab> {
+        match self {
+            Node::Group(g) => g.tabs,
+            Node::Split(s) => s.children.into_iter().flat_map(|c| c.node.into_tabs()).collect(),
+        }
+    }
+
+    /// Every group's place in the unit square.
+    pub(crate) fn unit_rects(&self) -> Vec<(GroupId, Rect)> {
+        let mut out = Vec::new();
+        self.rects(Rect::UNIT, &mut out);
+        out
+    }
+
+    /// Take `tab` out of this tree, whose active group is `active`. A group
+    /// left empty leaves the tree, and the focus goes to the group that grew
+    /// into its place; the tree's only group stays, empty — `true` then: the
+    /// tree has no tab left.
+    pub(crate) fn take_tab(&mut self, active: &mut GroupId, tab: TabId) -> Option<(Tab, bool)> {
+        let group = self.group_of_tab(tab)?;
+        let g = self.group_mut(group)?;
+        let taken = g.remove(tab)?;
+        if !g.tabs.is_empty() {
+            return Some((taken, false));
+        }
+        if matches!(self, Node::Group(_)) {
+            return Some((taken, true));
+        }
+        // Where the groups stood before the tree changed: the focus goes by that.
+        let rects = (*active == group).then(|| self.unit_rects());
+        self.remove_group(group);
+        self.normalize();
+        if let Some(rects) = rects {
+            // The group nearest to the one that went takes the focus: that is
+            // the one that grew into its place.
+            let gone = rects.iter().find(|(g, _)| *g == group).map(|(_, r)| r.center()).expect("it was there");
+            *active = rects
+                .iter()
+                .filter(|(g, _)| self.group(*g).is_some())
+                .min_by(|(_, a), (_, b)| a.center().distance(gone).total_cmp(&b.center().distance(gone)))
+                .map(|(g, _)| *g)
+                .expect("a split has another group");
+        }
+        Some((taken, false))
     }
 
     pub(crate) fn visit_groups_mut(&mut self, f: &mut impl FnMut(&mut Group)) {

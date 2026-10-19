@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use molf_layout::{GroupId, Place, SessionId as Key, TabId, WindowId};
+use molf_layout::{GroupId, Place, SessionId as Key, Space, TabId, WindowId};
 use molf_proto::{CallError, RefusedReason};
 
 use crate::{
@@ -70,17 +70,29 @@ pub fn home_or_root(home: Option<&Path>) -> PathBuf {
     home.map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
 }
 
-/// The host of `window`'s tab in front (D201); this machine from an
-/// empty window.
+/// The host of `window`'s tab in front (D201); from a window with no
+/// terminal in front, the host of its project on view (W13), else this
+/// machine.
 pub fn front_host(layout: &Layout, window: WindowId) -> u16 {
-    layout.model().selected_session(window).map_or(LOCAL, |session| session.host)
+    match layout.model().selected_session(window) {
+        Some(session) => session.host,
+        None => space_of(layout, window).map_or(LOCAL, |space| space.host),
+    }
+}
+
+/// The project `window` shows (W13), if it is sorted into one.
+fn space_of(layout: &Layout, window: WindowId) -> Option<&Space> {
+    layout.model().window(window)?.space()
 }
 
 /// Where a new terminal of `window` opens (S5, D201): on `on`, or on the
 /// host of the tab in front; in that tab's live folder when it is on
 /// that host, otherwise in the host's home — `home` says each
-/// daemon's, as its hello did. The folder is not checked: it is on the
-/// daemon's machine, and the daemon refuses one that is gone (DM9).
+/// daemon's, as its hello did. With no terminal in front, a window that
+/// shows a project opens it in the project's folder on its host, and on
+/// another host — or for "Other" — in the home (W13). The folder is not
+/// checked: it is on the daemon's machine, and the daemon refuses one that
+/// is gone (DM9).
 pub fn new_terminal(
     layout: &Layout,
     sessions: &Sessions<Key>,
@@ -88,6 +100,13 @@ pub fn new_terminal(
     on: Option<u16>,
     home: impl Fn(u16) -> Option<PathBuf>,
 ) -> (u16, PathBuf) {
+    if layout.model().selected_session(window).is_none()
+        && let Some(space) = space_of(layout, window)
+    {
+        let host = on.unwrap_or(space.host);
+        let folder = space.root.as_ref().filter(|_| host == space.host).map(PathBuf::from);
+        return (host, folder.unwrap_or_else(|| home_or_root(home(host).as_deref())));
+    }
     let front = front_host(layout, window);
     let host = on.unwrap_or(front);
     let live = (host == front)
@@ -97,6 +116,53 @@ pub fn new_terminal(
         .map(|info| info.cwd.as_path().to_path_buf());
     let cwd = live.unwrap_or_else(|| home_or_root(home(host).as_deref()));
     (host, cwd)
+}
+
+/// What showing a session from the list does (W13): which window, the
+/// project it goes to first, and then the tab.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reveal {
+    pub window: WindowId,
+    /// The space the window is switched to first, when it is not on view.
+    pub switch: Option<Option<Space>>,
+    pub then: Then,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Then {
+    /// The tab is there once the window shows the space: selected.
+    Select(TabId),
+    /// The tab was filed in another space of that window: moved into the
+    /// one on view, and selected.
+    Move(TabId),
+    /// Hidden: a new tab, in the space on view.
+    Open,
+}
+
+/// `session` shown from the list in window `here` — a click on its row,
+/// Enter, `ctrl-1..5`, ⌘P, its notification (S2, W13). `folder` is the
+/// space of the folder its row is under, `None` with workspaces off. The
+/// window that has its tab — `here` when none does — shows that folder
+/// first, and the tab is moved there when it was filed elsewhere: after a
+/// click the project on view is the one clicked in, and its head agrees
+/// with the row. Never while the person types: only a show re-files a tab.
+pub fn reveal(layout: &Layout, session: Key, here: WindowId, folder: Option<Space>) -> Reveal {
+    let model = layout.model();
+    let tab = model.tab_of(session);
+    let window = tab.and_then(|tab| model.find_tab(tab)).map_or(here, |(window, _)| window);
+    let Some(folder) = folder else {
+        return Reveal { window, switch: None, then: tab.map_or(Then::Open, Then::Select) };
+    };
+    let on_view = model.window(window).and_then(|w| w.space());
+    let switch = (on_view != Some(&folder)).then(|| Some(folder.clone()));
+    let then = match tab {
+        None => Then::Open,
+        Some(tab) => {
+            let filed = model.window(window).and_then(|w| w.space_of_tab(tab)).flatten();
+            if filed == Some(&folder) { Then::Select(tab) } else { Then::Move(tab) }
+        }
+    };
+    Reveal { window, switch, then }
 }
 
 /// A row or a tab let go in a gap of a strip (D123).
@@ -242,6 +308,66 @@ mod tests {
         let window = empty.model().windows()[0].id;
         assert_eq!(front_host(&empty, window), LOCAL);
         assert_eq!(new_terminal(&empty, &sessions, window, None, homes), (LOCAL, PathBuf::from("/")));
+    }
+
+    fn project(root: &str) -> Option<Space> {
+        Some(Space { host: LOCAL, root: Some(root.into()) })
+    }
+
+    /// W13: a window showing a project with no terminal in front opens
+    /// one in the project's folder on its host; on another host in that
+    /// host's home; "Other" in the home; unsorted as before.
+    #[test]
+    fn a_new_terminal_in_an_empty_project_opens_in_its_folder() {
+        let (mut layout, sessions, window) = window();
+        let _ = layout.op(&sessions, |ws| {
+            ws.sort_spaces(|_| project("/here"));
+            ws.switch_space(window, project("/nothing")).unwrap();
+        });
+        assert_eq!(new_terminal(&layout, &sessions, window, None, homes), (LOCAL, PathBuf::from("/nothing")));
+        assert_eq!(new_terminal(&layout, &sessions, window, Some(4), homes), (4, PathBuf::from("/home/far")));
+        let _ = layout.op(&sessions, |ws| ws.switch_space(window, Some(Space { host: 4, root: None })).unwrap());
+        assert_eq!(front_host(&layout, window), 4, "the host of the project on view");
+        assert_eq!(new_terminal(&layout, &sessions, window, None, homes), (4, PathBuf::from("/home/far")));
+        let _ = layout.op(&sessions, |ws| ws.switch_space(window, project("/here")).unwrap());
+        assert_eq!(new_terminal(&layout, &sessions, window, None, homes), (4, PathBuf::from("/far/one")), "S5");
+    }
+
+    /// W13: showing a session from the list goes to the folder its row is
+    /// under, and the tab follows it there when it was filed elsewhere.
+    #[test]
+    fn reveal_switches_to_the_rows_folder_and_rehomes() {
+        let (mut layout, sessions, window) = window();
+        let (one, two) = (Key::new(LOCAL, 1), Key::new(LOCAL, 2));
+        let _ = layout.op(&sessions, |ws| {
+            ws.sort_spaces(|key| if key == one { project("/a") } else { project("/b") });
+        });
+        // The front tab was host 4's: its project is the one on view.
+        assert_eq!(layout.model().window(window).unwrap().space(), project("/b").as_ref());
+        let tab_one = tab(&layout, one);
+        assert_eq!(
+            reveal(&layout, one, window, project("/a")),
+            Reveal { window, switch: Some(project("/a")), then: Then::Select(tab_one) },
+            "parked in its folder: the window goes there"
+        );
+        let tab_two = tab(&layout, two);
+        assert_eq!(
+            reveal(&layout, two, window, project("/c")),
+            Reveal { window, switch: Some(project("/c")), then: Then::Move(tab_two) },
+            "its row is under another folder now: the tab follows"
+        );
+        assert_eq!(
+            reveal(&layout, two, window, project("/b")),
+            Reveal { window, switch: None, then: Then::Select(tab_two) }
+        );
+        let hidden = Key::new(LOCAL, 9);
+        assert_eq!(reveal(&layout, hidden, window, project("/a")).then, Then::Open);
+        assert_eq!(reveal(&layout, one, window, None), Reveal { window, switch: None, then: Then::Select(tab_one) });
+
+        // In another window, that window does it.
+        let _ = layout.op(&sessions, |ws| ws.move_tab(tab_one, Place::NewWindow { bounds: None }).unwrap());
+        let other = layout.model().find_tab(tab_one).unwrap().0;
+        assert_eq!(reveal(&layout, one, window, project("/a")), Reveal { window: other, switch: None, then: Then::Select(tab_one) });
     }
 
     /// D123: a tab let go in a gap goes into the group there, and its row

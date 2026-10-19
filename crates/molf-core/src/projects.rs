@@ -171,6 +171,32 @@ pub fn groups<'a, K: Copy, H: PartialEq + Ord + Clone + 'a>(
     all
 }
 
+/// The space of the window a folder of the list is (W13): a project by its
+/// own folder on its host, a repository by its root — the same key, so a
+/// repository kept as a project stays the same space — and "Other" by its
+/// host alone.
+pub fn space(kind: &Kind<u16>, projects: &[Folders<u16>]) -> Option<molf_layout::Space> {
+    match kind {
+        Kind::Project(index) => {
+            let project = projects.get(*index)?;
+            Some(space_at(project.host, Some(Path::new(project.folders.first()?))))
+        }
+        Kind::Repo(host, root) => Some(space_at(*host, Some(root))),
+        Kind::Other(host) => Some(space_at(*host, None)),
+    }
+}
+
+/// The space of a folder at `root` on `host`; "Other" without a root. A
+/// slash at the end is not part of the key: `/app/` is the project `/app`.
+pub fn space_at(host: u16, root: Option<&Path>) -> molf_layout::Space {
+    let root = root.map(|root| {
+        let text = root.display().to_string();
+        let trimmed = text.trim_end_matches('/');
+        if trimmed.is_empty() { "/".to_string() } else { trimmed.to_string() }
+    });
+    molf_layout::Space { host, root }
+}
+
 /// A project's mark as `projects[].icon` writes it (S12, D393): a Lucide
 /// icon by its name, a website's favicon by its domain
 /// (`favicon:goloveai.com`), or an image by its address
@@ -427,6 +453,20 @@ mod tests {
         assert_eq!(Mark::of_image("data:image/png;base64,AAAA"), None);
         assert_eq!(domain_of("goloveai.com."), Some("goloveai.com".into()));
         assert_eq!(domain_of("-bad.com"), None);
+    }
+
+    /// W13: a project and the repository of its folder are one space, so
+    /// keeping a repository as a project loses no tab; "Other" is per host.
+    #[test]
+    fn a_project_and_its_repository_are_one_space() {
+        let projects = [project(0, &["/g/api/", "/g/api-fix"]), project(1, &["/g/api"])];
+        let kept = space(&Kind::Project(0), &projects).unwrap();
+        assert_eq!(kept, space(&Kind::Repo(0, PathBuf::from("/g/api")), &projects).unwrap());
+        assert_eq!(kept.root.as_deref(), Some("/g/api"));
+        assert_ne!(kept, space(&Kind::Project(1), &projects).unwrap(), "the same path on another host");
+        assert_eq!(space(&Kind::Other(1), &projects), Some(molf_layout::Space { host: 1, root: None }));
+        assert_eq!(space(&Kind::Project(7), &projects), None);
+        assert_eq!(space_at(0, Some(Path::new("/"))).root.as_deref(), Some("/"));
     }
 
     #[test]

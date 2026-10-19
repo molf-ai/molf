@@ -714,16 +714,41 @@ enum Op {
     },
     ShowList(WindowId, ListEdge),
     HideList(WindowId),
+    /// A space of a pool of three and the unsorted one (W13).
+    Switch(WindowId, Option<u16>),
+    OpenIn(SessionId, WindowId, Option<u16>),
+    /// Sort by a mapping of the sessions seeded with this; some unknown.
+    Sort(u64),
+    Merge,
     Nothing,
 }
 
+/// A space of the random sequences' pool: `None`, the unsorted one.
+fn pool(n: Option<u16>) -> Option<molf_layout::Space> {
+    n.map(|n| molf_layout::Space { host: n % 2, root: (n > 0).then(|| format!("/p{n}")) })
+}
+
 fn random_op(ws: &Workspace, rng: &mut Rng, next_session: &mut u64) -> Op {
-    let tabs: Vec<TabId> = ws.windows().iter().flat_map(|w| w.tabs().map(|t| t.id)).collect();
+    let tabs: Vec<TabId> = ws.windows().iter().flat_map(|w| w.all_tabs().map(|t| t.id)).collect();
     let windows: Vec<_> = ws.windows().iter().map(|w| w.id).collect();
     let window = rng.pick(&windows).unwrap();
     let side = Side::ALL[rng.below(4)];
     let delta = if rng.below(2) == 0 { 1 } else { -1 };
-    match rng.below(18) {
+    let pick = |rng: &mut Rng| (rng.below(4) > 0).then(|| rng.below(3) as u16);
+    match rng.below(23) {
+        18 | 19 => Op::Switch(window, pick(rng)),
+        20 => {
+            *next_session += 1;
+            Op::OpenIn(s(*next_session), window, pick(rng))
+        }
+        21 => Op::Sort(rng.next()),
+        22 => {
+            if rng.below(4) == 0 {
+                Op::Merge
+            } else {
+                Op::Nothing
+            }
+        }
         16 => Op::ShowList(window, if rng.below(2) == 0 { ListEdge::Left } else { ListEdge::Right }),
         17 => Op::HideList(window),
         0..=2 => {
@@ -813,6 +838,36 @@ fn run(ws: &mut Workspace, op: Op) -> String {
         }
         Op::ShowList(window, edge) => format!("{:?}", ws.show_list(window, edge)),
         Op::HideList(window) => format!("{:?}", ws.hide_list(window)),
+        Op::Switch(window, to) => {
+            let r = ws.switch_space(window, pool(to));
+            assert!(r.is_ok(), "{r:?}");
+            assert_eq!(ws.window(window).unwrap().space(), pool(to).as_ref());
+            assert_eq!(ws.active_window(), window);
+            format!("{r:?}")
+        }
+        Op::OpenIn(session, window, to) => {
+            let active = ws.active_window();
+            let on_view = ws.window(window).unwrap().space().cloned();
+            let r = ws.open_in(session, window, pool(to));
+            if on_view != pool(to) {
+                assert_eq!(ws.active_window(), active, "quietly");
+            }
+            format!("{r:?}")
+        }
+        Op::Sort(seed) => {
+            let sessions = ws.sessions();
+            ws.sort_spaces(|session| {
+                let n = (session.id ^ seed) % 5;
+                (n < 4).then_some(n as u16).and_then(|n| pool(Some(n % 3)))
+            });
+            assert_eq!(ws.sessions().len(), sessions.len(), "sorting loses no tab");
+            String::new()
+        }
+        Op::Merge => {
+            ws.merge_spaces();
+            assert!(ws.windows().iter().all(|w| w.space().is_none() && w.parked().is_empty()));
+            String::new()
+        }
         Op::Nothing => String::new(),
     }
 }
@@ -1004,4 +1059,334 @@ fn sessions_are_renumbered_by_host() {
     let mut sessions = ws.sessions();
     sessions.sort();
     assert_eq!(sessions, vec![s(1), s(2), SessionId::new(2, 1)]);
+}
+
+// ── Spaces: a tree per project (W13) ───────────────────────────────────
+
+fn space(n: u16) -> Option<molf_layout::Space> {
+    Some(molf_layout::Space { host: 0, root: Some(format!("/p{n}")) })
+}
+
+/// Every terminal tab of window `w` on view, by session number.
+fn on_view(ws: &Workspace, w: WindowId) -> Vec<u64> {
+    ws.window(w).unwrap().tabs().filter_map(|t| t.session()).map(|s| s.id).collect()
+}
+
+/// A window showing sessions 1 and 2 split side by side in space 1, its list
+/// at the left.
+fn split_in_one() -> (Workspace, WindowId, Vec<TabId>) {
+    let (mut ws, tabs) = with_tabs(2);
+    let w = first_window(&ws);
+    ws.show_list(w, ListEdge::Left).unwrap();
+    let group = ws.find_tab(tabs[0]).unwrap().1;
+    ws.move_tab(tabs[1], Place::Edge { group, side: Side::Right }).unwrap();
+    ws.sort_spaces(|_| space(1));
+    ws.check().unwrap();
+    assert_eq!(ws.window(w).unwrap().space(), space(1).as_ref());
+    (ws, w, tabs)
+}
+
+#[test]
+fn switching_spaces_keeps_each_projects_tabs_and_splits() {
+    let (mut ws, w, tabs) = split_in_one();
+    let before = ws.window(w).unwrap().clone();
+    ws.switch_space(w, space(2)).unwrap();
+    ws.check().unwrap();
+    let window = ws.window(w).unwrap();
+    assert_eq!(window.space(), space(2).as_ref());
+    assert!(on_view(&ws, w).is_empty(), "an empty island");
+    assert!(window.list_tab().is_some(), "the list stays with the window");
+    assert_eq!(window.parked().len(), 1);
+    let c = ws.open(s(3), Place::Window(w)).unwrap();
+    assert_eq!(on_view(&ws, w), vec![3]);
+
+    ws.switch_space(w, space(1)).unwrap();
+    ws.check().unwrap();
+    assert_eq!(on_view(&ws, w), vec![1, 2]);
+    let window = ws.window(w).unwrap();
+    assert_eq!(window.groups().filter(|g| !g.only_list()).count(), 2, "its split as it was");
+    assert_eq!(window.active_group(), before.active_group(), "and its active group");
+    assert_eq!(ws.selected_tab(w), Some(tabs[1]));
+    assert_eq!(window.parked()[0].space, space(2));
+    assert_eq!(ws.window_of(s(3)), Some(w), "parked, still this window's");
+    assert_eq!(ws.whereabouts(s(3), w), molf_layout::Whereabouts::Here { selected: false });
+    assert_eq!(ws.tab(c).and_then(|t| t.session()), Some(s(3)), "a parked tab is still a tab");
+}
+
+#[test]
+fn the_list_goes_with_the_window_from_space_to_space() {
+    let (mut ws, w, _) = split_in_one();
+    let Node::Split(split) = ws.window(w).unwrap().root() else { panic!() };
+    let id = split.id;
+    ws.set_boundary(id, 0, 0.3, 0.05).unwrap();
+    ws.switch_space(w, space(2)).unwrap();
+    ws.open(s(3), Place::Window(w)).unwrap();
+    let Node::Split(split) = ws.window(w).unwrap().root() else { panic!("the list beside the island") };
+    assert!(matches!(&split.children[0].node, Node::Group(g) if g.only_list()), "at the left still");
+    assert!((split.children[0].ratio - 0.3).abs() < 1e-3, "as wide: {}", split.children[0].ratio);
+    ws.switch_space(w, space(1)).unwrap();
+    let Node::Split(split) = ws.window(w).unwrap().root() else { panic!() };
+    assert!((split.children[0].ratio - 0.3).abs() < 1e-3);
+
+    // A list that stood in a group of terminals comes back at its edge.
+    let list = ws.window(w).unwrap().list_tab().unwrap();
+    let group = ws.find_tab(ws.tab_of(s(1)).unwrap()).unwrap().1;
+    ws.move_tab(list, Place::Group { group, index: None }).unwrap();
+    ws.switch_space(w, space(2)).unwrap();
+    ws.check().unwrap();
+    let window = ws.window(w).unwrap();
+    let list_group = window.groups().find(|g| g.tabs().iter().any(|t| t.is_list())).unwrap();
+    assert!(list_group.only_list(), "on its own at the edge");
+
+    // A hidden list stays hidden.
+    ws.hide_list(w).unwrap();
+    ws.switch_space(w, space(1)).unwrap();
+    assert!(ws.window(w).unwrap().list_tab().is_none());
+    ws.check().unwrap();
+}
+
+#[test]
+fn a_parked_tab_selected_brings_its_space() {
+    let (mut ws, w, tabs) = split_in_one();
+    ws.switch_space(w, space(2)).unwrap();
+    ws.open(s(3), Place::Window(w)).unwrap();
+    ws.select(tabs[0]).unwrap();
+    ws.check().unwrap();
+    assert_eq!(ws.window(w).unwrap().space(), space(1).as_ref());
+    assert_eq!(ws.selected_tab(w), Some(tabs[0]));
+}
+
+#[test]
+fn opening_in_a_parked_space_does_not_switch() {
+    let (mut ws, w, tabs) = split_in_one();
+    ws.move_tab(tabs[1], Place::NewWindow { bounds: None }).unwrap();
+    let other = ws.find_tab(tabs[1]).unwrap().0;
+    ws.set_active_window(other).unwrap();
+    let tab = ws.open_in(s(5), w, space(2)).unwrap();
+    ws.check().unwrap();
+    assert_eq!(ws.active_window(), other, "the active window stays");
+    assert_eq!(ws.window(w).unwrap().space(), space(1).as_ref(), "and the space on view");
+    assert_eq!(ws.window(w).unwrap().space_of_tab(tab), Some(space(2).as_ref()));
+    assert_eq!(ws.open_in(s(5), w, space(2)), Err(Error::AlreadyShown(tab)));
+    // Into the space on view, it opens as anywhere.
+    ws.open_in(s(6), w, space(1)).unwrap();
+    assert!(on_view(&ws, w).contains(&6));
+    ws.check().unwrap();
+}
+
+#[test]
+fn a_session_ending_in_a_parked_space_takes_its_tab_and_the_empty_tree_goes() {
+    let (mut ws, w, _) = split_in_one();
+    ws.open_in(s(3), w, space(2)).unwrap();
+    assert_eq!(ws.window(w).unwrap().parked().len(), 1);
+    assert!(ws.remove_session(s(3)).is_some());
+    ws.check().unwrap();
+    assert!(ws.window(w).unwrap().parked().is_empty(), "a parked tree with nothing goes");
+}
+
+#[test]
+fn a_window_with_tabs_only_in_parked_spaces_stays_open() {
+    let (mut ws, _, tabs) = split_in_one();
+    ws.move_tab(tabs[1], Place::NewWindow { bounds: None }).unwrap();
+    let second = ws.find_tab(tabs[1]).unwrap().0;
+    assert_eq!(ws.window(second).unwrap().space(), space(1).as_ref(), "a torn-off tab brings its space");
+    ws.open_in(s(3), second, space(2)).unwrap();
+    ws.close_tab(tabs[1]).unwrap();
+    ws.check().unwrap();
+    assert!(ws.window(second).is_some(), "a terminal in another of its spaces keeps it");
+    assert!(on_view(&ws, second).is_empty());
+    assert_eq!(ws.close_window(second), Ok(vec![s(3)]), "closing it hides every space's tabs");
+    ws.check().unwrap();
+}
+
+#[test]
+fn a_tab_moved_out_of_a_parked_space_joins_the_one_on_view() {
+    let (mut ws, w, tabs) = split_in_one();
+    ws.switch_space(w, space(2)).unwrap();
+    ws.move_tab(tabs[0], Place::Window(w)).unwrap();
+    ws.check().unwrap();
+    assert_eq!(on_view(&ws, w), vec![1]);
+    assert_eq!(ws.window(w).unwrap().space(), space(2).as_ref());
+    // Carried into a window of its own from a parked tree, it brings that.
+    ws.move_tab(tabs[1], Place::NewWindow { bounds: None }).unwrap();
+    let torn = ws.find_tab(tabs[1]).unwrap().0;
+    assert_eq!(ws.window(torn).unwrap().space(), space(1).as_ref());
+    ws.check().unwrap();
+}
+
+/// A layout of before spaces: one tree with three projects' tabs and one
+/// nobody knows yet; sorted, the front project keeps the tree, the others
+/// get a group each, the unknown waits apart until it is known.
+#[test]
+fn an_unsorted_window_is_sorted_keeping_the_front_projects_splits() {
+    let (mut ws, tabs) = with_tabs(6);
+    let w = first_window(&ws);
+    let group = ws.windows()[0].active_group();
+    // [1 3 5 6 | 2 4] with 2 selected on the right.
+    ws.move_tab(tabs[1], Place::Edge { group, side: Side::Right }).unwrap();
+    let right = ws.windows()[0].active_group();
+    ws.move_tab(tabs[3], Place::Group { group: right, index: None }).unwrap();
+    ws.select(tabs[1]).unwrap();
+    let mapping = |known_six: bool| {
+        move |session: SessionId| match session.id {
+            1 | 2 => space(1),
+            3 | 4 => space(2),
+            5 => space(3),
+            6 if known_six => space(2),
+            _ => None,
+        }
+    };
+    assert!(ws.has_unsorted());
+    ws.sort_spaces(mapping(false));
+    ws.check().unwrap();
+    let window = ws.window(w).unwrap();
+    assert_eq!(window.space(), space(1).as_ref(), "the front terminal's project");
+    assert_eq!(on_view(&ws, w), vec![1, 2]);
+    assert_eq!(window.groups().count(), 2, "its split kept");
+    assert_eq!(ws.selected_tab(w), Some(tabs[1]), "and what was in front");
+    let parked = |ws: &Workspace, space: Option<molf_layout::Space>| -> Vec<u64> {
+        let p = ws.window(w).unwrap().parked().iter().find(|p| p.space == space).unwrap();
+        let mut groups = Vec::new();
+        collect_groups(p.root(), &mut groups);
+        assert_eq!(groups.len(), 1, "one group each");
+        groups[0].clone()
+    };
+    assert_eq!(parked(&ws, space(2)), vec![3, 4], "in the order they stood");
+    assert_eq!(parked(&ws, space(3)), vec![5]);
+    assert_eq!(parked(&ws, None), vec![6], "not known yet: apart");
+    assert!(ws.has_unsorted());
+
+    let revision = ws.revision();
+    ws.sort_spaces(mapping(false));
+    assert_eq!(ws.revision(), revision, "nothing new known, nothing moves");
+    ws.sort_spaces(mapping(true));
+    ws.check().unwrap();
+    assert_eq!(parked(&ws, space(2)), vec![3, 4, 6], "known now: filed");
+    assert!(!ws.has_unsorted());
+
+    // Sorted once, a tab stays where it is, whatever its folder says now.
+    ws.sort_spaces(|_| space(9));
+    assert_eq!(on_view(&ws, w), vec![1, 2]);
+}
+
+fn collect_groups(node: &Node, out: &mut Vec<Vec<u64>>) {
+    match node {
+        Node::Group(g) => out.push(g.tabs().iter().filter_map(|t| t.session()).map(|s| s.id).collect()),
+        Node::Split(split) => split.children.iter().for_each(|c| collect_groups(&c.node, out)),
+    }
+}
+
+#[test]
+fn merging_spaces_puts_every_tab_back_on_view() {
+    let (mut ws, w, tabs) = split_in_one();
+    ws.open_in(s(3), w, space(2)).unwrap();
+    ws.open_in(s(4), w, space(3)).unwrap();
+    ws.merge_spaces();
+    ws.check().unwrap();
+    let window = ws.window(w).unwrap();
+    assert_eq!(window.space(), None);
+    assert!(window.parked().is_empty());
+    let mut all = on_view(&ws, w);
+    all.sort();
+    assert_eq!(all, vec![1, 2, 3, 4]);
+    assert_eq!(ws.selected_tab(w), Some(tabs[1]), "what was in front stays");
+    assert!(!ws.has_unsorted() || ws.windows().iter().all(|w| w.space().is_none()));
+}
+
+#[test]
+fn spaces_round_trip_through_the_file() {
+    let (mut ws, w, _) = split_in_one();
+    ws.open_in(s(3), w, space(2)).unwrap();
+    ws.open_in(s(4), w, None).unwrap();
+    let json = serde_json::to_value(&ws).unwrap();
+    let back: Workspace = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(back, ws);
+    assert_eq!(json["windows"][0]["space"]["root"], "/p1");
+    assert!(json["windows"][0]["parked"].as_array().unwrap().len() == 2);
+}
+
+#[test]
+fn a_file_without_spaces_reads_as_unsorted() {
+    let (ws, _) = with_tabs(2);
+    let mut value = serde_json::to_value(&ws).unwrap();
+    let window = value["windows"][0].as_object_mut().unwrap();
+    assert!(!window.contains_key("space") && !window.contains_key("parked"), "nothing written for none");
+    window.remove("space");
+    let back: Workspace = serde_json::from_value(value).unwrap();
+    assert_eq!(back.windows()[0].space(), None);
+    assert!(back.has_unsorted());
+}
+
+#[test]
+fn a_file_with_spaces_that_do_not_hold_together_is_refused() {
+    let (mut ws, w, _) = split_in_one();
+    ws.open_in(s(3), w, space(2)).unwrap();
+    let good = serde_json::to_value(&ws).unwrap();
+    let refused = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut value = good.clone();
+        edit(&mut value);
+        serde_json::from_value::<Workspace>(value).is_err()
+    };
+    assert!(!refused(&|_| {}));
+    assert!(
+        refused(&|v| v["windows"][0]["parked"][0]["space"] = v["windows"][0]["space"].clone()),
+        "a parked space that is the one on view"
+    );
+    assert!(
+        refused(&|v| v["windows"][0]["parked"][0]["root"]["tabs"][0]["session"]["id"] = serde_json::json!(1)),
+        "a session in two spaces"
+    );
+    assert!(
+        refused(&|v| {
+            v["windows"][0]["parked"][0]["root"]["tabs"][0] = serde_json::json!({ "id": 900, "session_list": null })
+        }),
+        "the list parked"
+    );
+    assert!(refused(&|v| v["windows"][0]["parked"][0]["root"]["tabs"] = serde_json::json!([])), "an empty parked tree");
+}
+
+#[test]
+fn the_revision_moves_on_a_switch_and_not_on_a_switch_to_the_same_space() {
+    let (mut ws, w, _) = split_in_one();
+    let revision = ws.revision();
+    ws.switch_space(w, space(1)).unwrap();
+    assert_eq!(ws.revision(), revision);
+    ws.switch_space(w, space(2)).unwrap();
+    assert!(ws.revision() > revision);
+}
+
+#[test]
+fn strips_of_parked_spaces_follow_the_order() {
+    let (mut ws, w, _) = split_in_one();
+    ws.open_in(s(3), w, space(2)).unwrap();
+    ws.open_in(s(4), w, space(2)).unwrap();
+    ws.follow_order(|s| Some(10 - s.id as usize));
+    let p = &ws.window(w).unwrap().parked()[0];
+    let mut groups = Vec::new();
+    collect_groups(p.root(), &mut groups);
+    assert_eq!(groups, vec![vec![4, 3]]);
+}
+
+#[test]
+fn spaces_are_renumbered_with_their_hosts() {
+    let (mut ws, w, _) = split_in_one();
+    let far = |host| Some(molf_layout::Space { host, root: Some("/far".into()) });
+    ws.open_in(SessionId::new(7, 1), w, far(7)).unwrap();
+    ws.open_in(SessionId::new(8, 1), w, far(8)).unwrap();
+    ws.open_in(s(3), w, molf_layout::Space { host: 9, root: None }.into()).unwrap();
+    ws.renumber_sessions(|s| match s.host {
+        0 => Some(s),
+        7 => Some(SessionId::new(2, s.id)),
+        _ => None,
+    });
+    ws.renumber_spaces(|host| match host {
+        0 => Some(0),
+        7 => Some(2),
+        _ => None,
+    });
+    ws.check().unwrap();
+    let spaces: Vec<_> = ws.window(w).unwrap().parked().iter().map(|p| p.space.clone()).collect();
+    assert!(spaces.contains(&far(2)), "{spaces:?}");
+    assert!(!spaces.contains(&far(8)), "host 8 is gone with its tabs");
+    assert!(spaces.contains(&None), "a tab of this machine in a gone host's space: unsorted");
 }

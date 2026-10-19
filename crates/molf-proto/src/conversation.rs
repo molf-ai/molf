@@ -42,8 +42,11 @@ pub struct DeletedConversation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum ConversationFailure {
-    /// A session's agent is in it now: deleting it would pull the file
-    /// from under a running agent.
+    /// An agent may be in it now: deleting it would pull the file from
+    /// under a running agent. A session's agent a hook placed in it; a
+    /// Claude Code in a session of its folder that no hook placed in any;
+    /// or, by id, a write to its files within the last minute — a Claude
+    /// Code the daemon cannot place, outside molf or unheard.
     Running,
     /// No such conversation in the agent's folders, or nothing in the
     /// trash by that name: gone already.

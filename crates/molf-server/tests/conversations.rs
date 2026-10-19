@@ -8,7 +8,7 @@ mod common;
 
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use common::{claude::*, *};
@@ -21,7 +21,8 @@ fn spelled(folder: &Path) -> String {
 }
 
 /// A transcript of conversation `id` that ran in `folder`, under the
-/// configuration directory `config` of `home`.
+/// configuration directory `config` of `home`, last written ten minutes
+/// ago: a conversation nobody is in.
 fn transcript(home: &Path, config: &str, folder: &Path, id: &str) -> PathBuf {
     // The folder is there: the list leaves out a gone folder's (D446).
     std::fs::create_dir_all(folder).unwrap();
@@ -31,7 +32,23 @@ fn transcript(home: &Path, config: &str, folder: &Path, id: &str) -> PathBuf {
     let line = serde_json::json!({ "type": "user", "cwd": folder,
         "message": { "role": "user", "content": format!("talk {id}") } });
     std::fs::write(&path, format!("{line}\n")).unwrap();
+    quiet(&path);
     path
+}
+
+/// `path`, file or folder, last written ten minutes ago: longer than the
+/// minute a write keeps a conversation from a delete by id.
+fn quiet(path: &Path) {
+    let then = SystemTime::now() - Duration::from_secs(600);
+    std::fs::File::open(path).unwrap().set_modified(then).unwrap();
+}
+
+/// What a refusal says; anything else fails the test.
+fn refused(result: CallResult) -> ConversationFailure {
+    match result {
+        CallResult::ConversationRefused(why) => why,
+        other => panic!("{other:?}"),
+    }
 }
 
 /// The ids the daemon lists under `folder`, sorted.
@@ -79,6 +96,9 @@ fn a_deleted_conversation_leaves_the_list_until_the_undo() {
     let one = transcript(&home, ".claude", &folder, "c-one");
     std::fs::create_dir_all(one.with_extension("").join("subagents")).unwrap();
     std::fs::write(one.with_extension("").join("subagents/agent-a.jsonl"), "side\n").unwrap();
+    for written in ["subagents/agent-a.jsonl", "subagents", ""] {
+        quiet(&one.with_extension("").join(written));
+    }
     let moved = transcript(&home, ".claude-secondary", &folder, "c-one");
     let two = transcript(&home, ".claude", &folder, "c-two");
     let three = transcript(&home, ".claude-secondary", &folder, "c-three");
@@ -121,10 +141,6 @@ fn nothing_outside_and_nothing_running_is_deleted() {
     let notes = home.join("notes/c-busy.jsonl");
     std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
     std::fs::write(&notes, "mine\n").unwrap();
-    let refused = |result: CallResult| match result {
-        CallResult::ConversationRefused(why) => why,
-        other => panic!("{other:?}"),
-    };
     for id in ["../../notes/c-busy", "c-busy/..", "", "c-busy.jsonl"] {
         assert_eq!(refused(delete(&peer, id, None)), ConversationFailure::Outside, "{id:?}");
     }
@@ -140,6 +156,74 @@ fn nothing_outside_and_nothing_running_is_deleted() {
     assert_eq!(refused(delete(&peer, "c-busy", None)), ConversationFailure::Running);
     assert!(busy.is_file(), "left under its agent");
     assert_eq!(refused(delete(&peer, "c-gone", None)), ConversationFailure::NotFound);
+}
+
+/// D444: a conversation written in within the last minute, by id, is
+/// taken for one an agent is in — a Claude Code outside molf, or one whose
+/// hooks are not heard, which no session of the daemon places in it — and
+/// stays where it is: its transcript, or a subagent's file in the folder
+/// of its id. A minute quiet, it goes.
+#[test]
+fn a_conversation_written_in_just_now_is_not_deleted() {
+    let (daemon, home) = start_at_home();
+    let peer = connect(&daemon);
+    let folder = home.join("work/app");
+    let talk = transcript(&home, ".claude", &folder, "c-live");
+    std::fs::write(&talk, std::fs::read_to_string(&talk).unwrap() + "{\"type\":\"assistant\"}\n").unwrap();
+    assert_eq!(refused(delete(&peer, "c-live", None)), ConversationFailure::Running);
+    assert!(talk.is_file(), "left where its agent writes");
+
+    // Two levels into the folder of its id, the folders above it quiet.
+    let side = talk.with_extension("").join("subagents");
+    std::fs::create_dir_all(&side).unwrap();
+    std::fs::write(side.join("agent-a.jsonl"), "a subagent's turn\n").unwrap();
+    for written in [&talk, &side, &talk.with_extension("")] {
+        quiet(written);
+    }
+    assert_eq!(refused(delete(&peer, "c-live", None)), ConversationFailure::Running, "a subagent writes");
+
+    quiet(&side.join("agent-a.jsonl"));
+    let result = delete(&peer, "c-live", None);
+    assert!(matches!(result, CallResult::ConversationDeleted(_)), "{result:?}");
+    assert!(!talk.exists());
+}
+
+/// D444: a Claude Code the daemon knows by its process alone — no hook
+/// says which conversation it is in — keeps the conversations of its
+/// folder from a delete, however long they have been quiet: it may have
+/// resumed any of them. Another folder's go.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_claude_no_hook_placed_keeps_its_folder_s_conversations() {
+    let (daemon, home) = start_at_home();
+    let peer = connect(&daemon);
+    let folder = home.join("work/app");
+    std::fs::create_dir_all(&folder).unwrap();
+    let here = transcript(&home, ".claude", &folder, "c-here");
+    let there = transcript(&home, ".claude", &home.join("work/site"), "c-there");
+    // A program named `claude` — the process table's word for an agent
+    // (S8) — that says a line, which has the daemon look, and waits.
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(&claude, "#!/bin/sh\necho ready\nread line\n").unwrap();
+    let mut permissions = std::fs::metadata(&claude).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(&claude, permissions).unwrap();
+    let session = peer.spawn_program(&folder, Some(claude.to_str().unwrap()), &[]);
+    let present = || {
+        daemon.hub.sessions().into_iter().any(|s| {
+            s.id == session.id
+                && s.agent.is_some_and(|agent| agent.name == "claude" && agent.state == AgentState::Unknown)
+        })
+    };
+    assert!(until(present), "known by its process alone");
+
+    assert_eq!(refused(delete(&peer, "c-here", None)), ConversationFailure::Running);
+    assert!(here.is_file(), "left under the agent");
+    let result = delete(&peer, "c-there", None);
+    assert!(matches!(result, CallResult::ConversationDeleted(_)), "another folder's goes: {result:?}");
+    assert!(!there.exists());
 }
 
 /// D444: "Stop and delete" names the session, not the conversation — only

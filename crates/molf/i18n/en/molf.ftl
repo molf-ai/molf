@@ -407,7 +407,7 @@ conversation-delete = Delete
 conversation-deleted = Deleted “{ $title }”.
 conversation-stopped-deleted = Stopped “{ $name }” and deleted its conversation.
 conversation-undo = Undo
-conversation-delete-running = “{ $title }” is open in a running session: stop the session first.
+conversation-delete-running = “{ $title }” may be open in a running agent: stop it, or try again in a minute.
 conversation-delete-gone = “{ $title }” is gone already.
 conversation-delete-outside = “{ $title }” is not a conversation flof deletes.
 conversation-delete-failed = “{ $title }” could not be moved to the trash: { $detail }
@@ -417,7 +417,7 @@ conversation-restore-failed = The conversation could not be put back: { $detail 
 # "Stop and delete" stopped the session; what became of its conversation.
 stop-delete-none = Stopped “{ $name }”. Its agent was in no conversation flof knows of: nothing was deleted.
 stop-delete-did-not-stop = Stopped “{ $name }”, but Claude Code had not exited in time: its conversation is kept.
-stop-delete-running = Stopped “{ $name }”. Its conversation is open in another session and is kept.
+stop-delete-running = Stopped “{ $name }”. Its conversation may be open in another session and is kept.
 stop-delete-kept = Stopped “{ $name }”. Its conversation is not where flof deletes from and is kept.
 stop-delete-failed = Stopped “{ $name }”. Its conversation could not be moved to the trash: { $detail }
 # The worktrees of a project nobody works in, folded into one line (D391).

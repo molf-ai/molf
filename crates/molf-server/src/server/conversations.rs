@@ -20,6 +20,12 @@ use crate::{contain::contain, entry::Entry, hub::Hub, trash};
 /// where it was, a stub of the conversation back in the list.
 const GONE_WAIT: Duration = Duration::from_secs(10);
 
+/// How long after a write to a conversation's files a delete by id takes
+/// it for one an agent is in: a Claude Code this daemon cannot place — run
+/// outside molf, or in a session whose hooks are not heard — writes its
+/// transcript at every turn.
+const QUIET: Duration = Duration::from_secs(60);
+
 /// The work of one call, done on its thread.
 type Work = Box<dyn FnOnce(&Hub) -> Result<CallResult, ConversationFailure> + Send>;
 
@@ -33,6 +39,13 @@ impl Connection {
             } => Box::new(move |hub| {
                 let home = hub.dirs.home.clone().ok_or(ConversationFailure::NotFound)?;
                 let files = trash::listed(&home, &agent, &conversation, config_dir.as_ref().map(|dir| dir.as_path()))?;
+                // Picked by id from a list: no hook need know who is in
+                // it, and its files say whether anyone was a moment ago.
+                let since = SystemTime::now().checked_sub(QUIET).unwrap_or(SystemTime::UNIX_EPOCH);
+                if trash::written_since(&files, since) {
+                    tracing::info!(conversation, "conversation written in within the minute: not deleted");
+                    return Err(ConversationFailure::Running);
+                }
                 put(hub, conversation, &files)
             }),
             Call::DeleteConversation { conversation: WhichConversation::Session { session, incarnation } } => {
@@ -79,6 +92,8 @@ impl Connection {
             }
             let home = hub.dirs.home.clone().ok_or(ConversationFailure::NotFound)?;
             let (id, files) = trash::of_transcript(&home, &conversation.transcript)?;
+            // No quiet minute: the write a moment ago was its own agent's,
+            // and that agent has gone.
             put(hub, id, &files)
         })
     }
@@ -105,19 +120,38 @@ fn answer(result: CallResult) -> Work {
     Box::new(move |_| Ok(result))
 }
 
-/// `files` of conversation `id` into the trash, unless a session's agent is
-/// in it now.
+/// `files` of conversation `id` into the trash, unless a session's agent
+/// may be in it now.
 fn put(hub: &Hub, id: String, files: &[PathBuf]) -> Result<CallResult, ConversationFailure> {
-    if in_use(hub, &id) {
+    if in_use(hub, &id, files) {
         return Err(ConversationFailure::Running);
     }
     let trashed = trash::put(&trash::dir(&hub.dirs.state), &id, files, SystemTime::now())?;
     Ok(CallResult::ConversationDeleted(DeletedConversation { id, trashed }))
 }
 
-/// Whether a listed session's agent is in conversation `id` now.
-fn in_use(hub: &Hub, id: &str) -> bool {
-    hub.entries().iter().any(|entry| entry.meta.lock().unwrap().agent.conversation().is_some_and(|c| c.id == id))
+/// Whether a listed session's agent may be in conversation `id` of `files`
+/// now: one a hook placed in it, or a Claude Code in a folder the
+/// conversation ran in that no hook placed in any — known by its process
+/// alone (no hooks: an adapter too old or unread, a shim that failed), or
+/// started and not yet in one. It may have resumed this one; a transcript
+/// moved from under it is written again where it was, and the Undo then
+/// finds its place taken.
+fn in_use(hub: &Hub, id: &str, files: &[PathBuf]) -> bool {
+    // Read before any session is locked: the transcripts' heads.
+    let folders = trash::ran_in(files);
+    hub.entries().iter().any(|entry| {
+        let meta = entry.meta.lock().unwrap();
+        if let Some(conversation) = meta.agent.conversation() {
+            return conversation.id == id;
+        }
+        let unplaced = meta.agent.info().is_some_and(|agent| agent.name == Agent::Claude.name())
+            && folders.contains(&crate::conversations::spelled(meta.cwd.cwd()));
+        if unplaced {
+            tracing::info!(conversation = id, session = %entry.id, "a Claude Code no hook placed is in its folder");
+        }
+        unplaced
+    })
 }
 
 /// The stopped session's agent has gone, and its own process with it: by

@@ -33,7 +33,7 @@ const TITLE: usize = 100;
 /// spelling of a folder also matches its siblings (`app` and `app-fix`).
 /// A directory passed over whole — a gone folder's, a nested repository's
 /// — costs its newest transcript once (a gone folder's only its head), not
-/// a share of these (D442).
+/// a share of these (D446).
 const READ_PER_ANSWER: usize = 4;
 
 /// Claude Code's spelling of a folder as a directory name.
@@ -153,7 +153,7 @@ fn parsed(lines: &[String]) -> Vec<Value> {
 
 /// A transcript read as far as its head: the folder it ran in is there.
 /// Its end is read only for a conversation that is listed — one whose
-/// folder is gone is passed over on its head alone (D442).
+/// folder is gone is passed over on its head alone (D446).
 struct Opened {
     file: File,
     size: u64,
@@ -218,7 +218,7 @@ pub fn last_used(home: &Path, folder: &Path) -> Option<u64> {
 #[derive(Clone)]
 enum Now {
     /// Removed — a worktree taken away, say: there is nothing to resume it
-    /// in, as the window resumes a conversation in its folder (S13, D442).
+    /// in, as the window resumes a conversation in its folder (S13, D446).
     Gone,
     /// There, in this repository or in none.
     There(Option<Repo>),
@@ -243,7 +243,7 @@ fn now(cwd: &Path, known: &mut HashMap<PathBuf, Now>) -> Now {
 }
 
 /// Whether `repo` is another repository nested in the asked `folder`,
-/// between it and the conversation's folder (D442): its checkout inside
+/// between it and the conversation's folder (D446): its checkout inside
 /// the folder, its root neither the folder nor above it. The window does
 /// not file such a conversation under the folder (`molf_core::projects`,
 /// `claims`, D441 — the same test; the daemon leaves the client's rules to
@@ -256,7 +256,7 @@ fn nested(folder: &Path, repo: Option<&Repo>) -> bool {
 /// first, none twice; each with the repository its folder is in, none
 /// whose folder is gone.
 ///
-/// At most `limit` per folder of those the folder takes (D442): one in
+/// At most `limit` per folder of those the folder takes (D446): one in
 /// another repository nested in it does not count — the window files it
 /// under that repository, not under the folder, and `~/Git` would
 /// otherwise answer its eight newest from the repositories in it and none
@@ -464,7 +464,7 @@ mod tests {
         assert!(list(home, &[PathBuf::from("relative")], 5).is_empty());
     }
 
-    /// D442: a folder's `limit` counts only what it takes. `~/Git` with ten
+    /// D446: a folder's `limit` counts only what it takes. `~/Git` with ten
     /// newer conversations in a repository nested in it and one older in
     /// itself answers that one, with eight asked — and of the repository's
     /// only the newest, its directory passed over after it; asked by its
@@ -489,7 +489,7 @@ mod tests {
         assert!(both.iter().any(|c| c.id == "own"));
     }
 
-    /// D442: a conversation whose folder is gone — a worktree beside a
+    /// D446: a conversation whose folder is gone — a worktree beside a
     /// repository in `~/Git`, removed, its transcripts still in
     /// `~/.claude/projects` — is not listed and not counted: there is
     /// nothing to resume it in, and with no repository found for it the

@@ -13,7 +13,7 @@
 //!
 //! A past conversation goes under a folder of the list by the whole first
 //! rule, the same [`folder_of`]: what a session there would be filed under,
-//! in a worktree beside its project's folder too (D442).
+//! in a worktree beside its project's folder too (D446).
 //!
 //! Membership is decided anew on every draw: `cd` moves a session and
 //! nothing is stored about it. The archive kept a manual "home" per session
@@ -100,7 +100,7 @@ pub fn project_of<H: PartialEq>(
 /// else the project whose own folder is the root of its repository, for a
 /// worktree of it that lives elsewhere — with the worktree it is in when
 /// that is not the project's own folder. The list files its sessions by it
-/// and the conversations by it too (D442): a conversation in a worktree
+/// and the conversations by it too (D446): a conversation in a worktree
 /// beside the repository's project, `~/Git/app-fix` of `~/Git/app`, is
 /// that project's, as its session would be — not lost because the `~/Git`
 /// around it no longer takes it (D441). Of a list's folders, a repository
@@ -526,7 +526,7 @@ mod tests {
         assert_eq!(project_of(&list, &0, p("/h/Git/b"), None), Some((0, None)), "a folder in no repository");
     }
 
-    /// D442: a conversation is filed by the whole first rule, as a session
+    /// D446: a conversation is filed by the whole first rule, as a session
     /// is: one in a worktree beside a project's repository — which the
     /// `/g` around it does not take (D441) and no folder of the project
     /// holds — is that project's, in its worktree, not `/g`'s and not

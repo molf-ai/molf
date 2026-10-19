@@ -335,7 +335,7 @@ fn a_conversation_in_a_nested_repository_is_not_the_project_s(cx: &mut TestAppCo
     assert!(has(cx, window, "conversation-nested"));
 }
 
-/// D442: a conversation in a worktree beside a project's repository —
+/// D446: a conversation in a worktree beside a project's repository —
 /// `/g/app-fix` of `/g/app` — goes where a session there goes: under the
 /// project `/g/app`, by its repository's root, not under `/g` around it and
 /// not nowhere.

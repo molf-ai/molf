@@ -523,7 +523,7 @@ impl Shell {
     /// `all` (S13): of its host, filed by the rule the sessions are filed
     /// by, [`projects::folder_of`] — the deepest folder holding it, unless
     /// the conversation is in another repository nested inside that folder
-    /// (D441); else the folder whose own is its repository's root (D442) —
+    /// (D441); else the folder whose own is its repository's root (D446) —
     /// newest first.
     pub fn conversations_of<'a>(&'a self, all: &[ListFolder], index: usize) -> Vec<&'a Conversation> {
         let folder = &all[index];

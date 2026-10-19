@@ -311,7 +311,7 @@ Windows циклически перебирают папки в порядке �
 явное размещение, пустую зону, отложенный запуск, сплиты, два окна,
 старый файл, поздний список хоста, восстановление и `off` на лету.
 Живой прогон `cargo xtask live` и macOS в этом изменении не запускались.
-Исправления после ревью (D433): `a_parked_tab_brought_beside_the_lone_list_keeps_its_width`
+Исправления после ревью (D434): `a_parked_tab_brought_beside_the_lone_list_keeps_its_width`
 и `an_unsorted_window_waits_for_its_front_terminals_folder` в `molf-layout`,
 `switching_projects_keeps_the_list_where_it_was_scrolled` в
 `gui::tests::workspaces`; все три падают на прежнем коде.

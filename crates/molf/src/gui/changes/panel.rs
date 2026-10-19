@@ -42,6 +42,11 @@ use crate::t;
 const WIDTH: f32 = 440.;
 const MIN_WIDTH: f32 = 300.;
 const MAX_SHARE: f32 = 0.75;
+/// On a small screen the panel gives way to the terminal beside it (D436):
+/// never more than this share of the island, whatever its width, and never
+/// narrower than `NARROWEST`, where its rows still read.
+const ISLAND_SHARE: f32 = 0.6;
+const NARROWEST: f32 = 240.;
 /// How much of an added or removed line's colour is under it.
 const LINE_FILL_ALPHA: f32 = 0.12;
 
@@ -509,6 +514,8 @@ impl Render for ChangesPanel {
             .relative()
             .flex_none()
             .w(px(self.width))
+            .max_w(gpui_kit::relative(ISLAND_SHARE))
+            .min_w(px(NARROWEST))
             .h_full()
             .border_l_1()
             .border_color(chrome.edge)
@@ -647,14 +654,24 @@ impl ChangesPanel {
                     .gap_2()
                     .text_size(rems_from_px(look::TEXT_SMALL))
                     .text_color(theme.muted_foreground)
-                    .children(status.upstream.clone().map(|upstream| div().child(upstream)))
+                    .whitespace_nowrap()
+                    .children(status.upstream.clone().map(|upstream| {
+                        // A long remote branch is cut, not pushed out of a
+                        // narrow panel (D436).
+                        div()
+                            .debug_selector(|| "changes-upstream".into())
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(upstream)
+                    }))
                     .children(far(status.ahead, t!("changes-ahead", count = status.ahead)))
                     .children(far(status.behind, t!("changes-behind", count = status.behind)))
                     .child(div().flex_1())
-                    .child(match status.files.len() {
+                    .child(div().flex_none().child(match status.files.len() {
                         0 => t!("changes-clean"),
                         count => t!("changes-files", count = count),
-                    }),
+                    })),
             )
             .when(status.truncated, |el| {
                 el.child(
@@ -863,6 +880,7 @@ impl ChangesPanel {
             .child(Textarea::new(&self.message).small().font_family(facts.mono.clone()).disabled(!idle));
         let suggest = facts.claude.then(|| {
             Button::new("changes-suggest")
+                .debug_selector(|| "changes-suggest".into())
                 .label(t!("changes-suggest"))
                 .ghost()
                 .xsmall()
@@ -881,12 +899,17 @@ impl ChangesPanel {
                     cx.notify();
                 }))
         });
+        // What does not fit goes onto a line of its own, at the right
+        // (D436): on a narrow panel the buttons stood past its edge.
         let commit_row = h_flex()
+            .debug_selector(|| "changes-commit-row".into())
+            .flex_wrap()
+            .justify_end()
             .gap_1()
-            .children(suggest)
-            .child(div().flex_1())
+            .children(suggest.map(|suggest| div().mr_auto().child(suggest)))
             .child(
                 Button::new("changes-commit")
+                    .debug_selector(|| "changes-commit".into())
                     .label(t!("changes-commit"))
                     .outline()
                     .small()
@@ -896,6 +919,7 @@ impl ChangesPanel {
             )
             .child(
                 Button::new("changes-commit-push")
+                    .debug_selector(|| "changes-commit-push".into())
                     .label(t!("changes-commit-push"))
                     .primary()
                     .small()
@@ -960,20 +984,23 @@ impl ChangesPanel {
             .child(Textarea::new(&form.body).small().disabled(!idle))
             .child(
                 h_flex()
+                    .flex_wrap()
+                    .justify_end()
                     .gap_1()
                     .child(
-                        Checkbox::new("changes-pr-draft")
-                            .label(t!("changes-pr-draft"))
-                            .checked(form.draft)
-                            .small()
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                if let Some(form) = this.pr.as_mut() {
-                                    form.draft = *checked;
-                                }
-                                cx.notify();
-                            })),
+                        div().mr_auto().child(
+                            Checkbox::new("changes-pr-draft")
+                                .label(t!("changes-pr-draft"))
+                                .checked(form.draft)
+                                .small()
+                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                    if let Some(form) = this.pr.as_mut() {
+                                        form.draft = *checked;
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
                     )
-                    .child(div().flex_1())
                     .child(Button::new("changes-pr-cancel").label(t!("changes-pr-cancel")).ghost().small().on_click(
                         cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.pr = None;

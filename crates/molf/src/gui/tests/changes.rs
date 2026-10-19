@@ -160,3 +160,32 @@ fn a_new_session_joins_the_watch(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(watches(&daemon).last(), Some(&(vec![1, 2], vec![2])));
 }
+
+/// D436: on a small screen the panel gives way to the terminal — at most
+/// 60% of the island, which is narrower than the window — and what it holds
+/// stays inside it: the buttons go onto a line of their own, a long remote
+/// branch is cut.
+#[gpui_kit::test]
+fn a_small_window_keeps_the_panel_and_what_it_holds_inside(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    let width = 560.;
+    cx.simulate_window_resize(window, gpui_kit::size(px(width), px(700.)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "ctrl-shift-g");
+    cx.run_until_parked();
+    let GitState::Repository(mut status) = dirty() else { unreachable!() };
+    status.upstream = Some("origin/a-remote-branch-with-a-name-far-too-long-for-a-narrow-panel".into());
+    status.remote = true;
+    status.ahead = 12;
+    told(cx, 2, GitState::Repository(status));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let panel = vcx.debug_bounds("changes-panel").expect("the panel is open");
+    assert!(panel.size.width <= px(width * 0.6), "it gives way: {panel:?} in a {width} window");
+    for part in ["changes-upstream", "changes-commit", "changes-commit-push"] {
+        let bounds = vcx.debug_bounds(part).unwrap_or_else(|| panic!("{part} is drawn"));
+        assert!(
+            bounds.left() >= panel.left() && bounds.right() <= panel.right(),
+            "{part} {bounds:?} inside the panel {panel:?}"
+        );
+    }
+}

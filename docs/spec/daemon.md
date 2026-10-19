@@ -159,6 +159,14 @@ Codex и Claude Code без известного разговора — обол
 начинает пустым, окно теряет вкладки ушедших сессий, окно без терминала
 получает новую оболочку на прежнем месте (W12).
 
+**DM15. Корзина удалённых разговоров** (D444). `state/trash/conversations/`:
+по папке `<секунды>-<id>` на разговор, удалённый из окна
+(`DeleteConversation`), — его файлы под номерами и `origin.json`, откуда
+каждый. `RestoreConversation` возвращает их на место, если место
+свободно. Папки старше 30 дней по времени в имени (не по времени файлов:
+перенос его сохраняет) демон удаляет при старте и раз в сутки, на своём
+потоке; руками из корзины можно достать и позже — это обычные файлы.
+
 ## Сеть
 
 **DM14. Телефон по TCP и взаимному TLS** — [mobile.md](mobile.md) MB4,
@@ -363,6 +371,9 @@ VNC и mosh). `Ack` подтверждает и все экраны до сво�
 | `SubscribeDaemonSettings` / `EditDaemonSettings { edits }` | значения `daemon.json` сейчас и каждое изменение после — окну настроек; правки, которые пишет демон, единственный писатель своего файла (удаление ключа — умолчание) — **новые**, [settings.md](settings.md) C14, D155 |
 | `Agents { rescan }` / `NetStatus` | найденные агенты (путь на `PATH` демона мимо шимов, версия, что с адаптером) и что слушает сеть (записи `net.listen` и их адреса, число телефонов, интерфейсы хоста) — **новые**, для окна настроек |
 | `Conversations { folders, limit }` | прошлые разговоры Claude Code в этих папках и внутри них, новые первыми, не больше `limit` на папку из тех, что папка берёт (разговор другого репозитория, вложенного в папку, не в счёт и отдаётся только самый новый из каталога; разговор исчезнувшей папки не отдаётся, D442): id, папка, название, время, каталог конфигурации, если не `~/.claude`, репозиторий папки сейчас (`repo`: корень и копия, как у сессии, без ветки; нет — вне репозитория, D441) — **новый**, [sessions.md](sessions.md) S13, D290; телефону не открыт |
+
+| `Conversations { folders, limit }` | прошлые разговоры Claude Code в этих папках и внутри них, новые первыми, не больше `limit` на папку: id, папка, название, время, каталог конфигурации, если не `~/.claude` — **новый**, [sessions.md](sessions.md) S13, D290; телефону не открыт |
+| `DeleteConversation { conversation }` / `RestoreConversation { trashed }` | разговор навсегда и его Undo (D444). `conversation` — `listed { agent, id, config_dir? }` (как его назвал `Conversations`) или `session { session, incarnation }` — «Stop and delete»: демон останавливает сессию, как `Kill`, ждёт до 10 с, пока уйдёт агент (по pid его запуска) и процесс сессии, и берёт разговор, в котором агент был — его знает только демон. Файлы разговора — транскрипт `<конфиг>/projects/<папка>/<id>.jsonl` и папка `<id>/` рядом, во всех каталогах, откуда читает `Conversations` (перенос на другой аккаунт, D295, оставляет копию в прежнем), — не удаляются, а переносятся в `<state>/trash/conversations/<секунды>-<id>/` с запиской `origin.json`, откуда каждый; ответ `ConversationDeleted { id, trashed }`. `RestoreConversation` возвращает их по `trashed`, `Ok`. Только Claude Code, только id из букв, цифр и `-`, только из каталогов, которые читает `Conversations`; разговор, в котором сейчас агент сессии, не трогается. Отказ — `ConversationRefused`: `running`, `not_found`, `outside`, `occupied` (на месте уже файл), `no_conversation` и `did_not_stop` (сессия всё равно остановлена), `io { said }`. Корзину старше 30 дней демон чистит при старте и раз в сутки — **новые**; телефону не открыты, как `Conversations` |
 | `GitStatus` / `GitWatch { sessions, focused }` / `GitDiff { session, path, from? }` / `GitCommit { session, message, all }` / `GitPush` / `GitPrDraft` / `GitPr { session, title, body, draft }` / `GitSuggest` | репозиторий папки сессии на её хосте, для панели изменений — **новые**, [changes.md](changes.md), D300–D303; телефону не разрешены |
 | `WorktreeBases { folder }` | что новому worktree репозитория `folder` предложить: основная копия, ветка по умолчанию, до двенадцати веток, файл setup (`.flof/setup.sh` или `orca.yaml`), неотслеживаемые `.env*` — **новый**, [sessions.md](sessions.md) S18, D315; телефону не открыт |
 | `CreateWorktree { repo, branch, base?, path?, fetch, copy_env, setup }` | `git worktree add` на хосте (ветка из `base`, `--no-track`; существующая — выгружается), папка по умолчанию — `<основная копия>-<ветка>`; `fetch` — сначала `git fetch` удалённой ветки базы (до 30 с); копии `.env*`; скрипт setup в git-каталоге worktree (D316). Ответ `WorktreeCreated { path, branch, repo, new_branch, copied, setup? }` — **новый**, S18, D315; им же пользуется `ctl worktree new` |

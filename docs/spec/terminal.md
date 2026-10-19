@@ -213,6 +213,7 @@ OSC 7 (cwd) и OSC 133 (границы приглашения). `terminal.shell_
 | `bell` | settings.json | `"visual"` |
 | `confirm_multiline_paste` | settings.json | `true` |
 | `confirm_close` | settings.json | `true` ([sessions.md](sessions.md) S3a) |
+| `confirm_stop` | settings.json | `true` ([sessions.md](sessions.md) S2, D444) |
 | `copy_on_select` | settings.json | `false` |
 | `clipboard_write` | settings.json | `true` (T5, D200) |
 | `primary_selection` | settings.json | `true` (Linux) |

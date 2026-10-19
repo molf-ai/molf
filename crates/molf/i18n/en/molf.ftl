@@ -400,6 +400,26 @@ project-show-all-worktrees = Show all worktrees
 project-activity = Agents: { $waiting } waiting for you, { $working } working, { $done } finished
 # A project's past conversations, from its head's menu (D392).
 project-resume = Resume conversation
+# A conversation deleted for good from its line's menu or its project's
+# (D444): moved to the host's trash, an Undo for a few seconds.
+project-delete-conversation = Delete conversation
+conversation-delete = Delete
+conversation-deleted = Deleted “{ $title }”.
+conversation-stopped-deleted = Stopped “{ $name }” and deleted its conversation.
+conversation-undo = Undo
+conversation-delete-running = “{ $title }” is open in a running session: stop the session first.
+conversation-delete-gone = “{ $title }” is gone already.
+conversation-delete-outside = “{ $title }” is not a conversation flof deletes.
+conversation-delete-failed = “{ $title }” could not be moved to the trash: { $detail }
+conversation-restore-occupied = The conversation was not put back: another file is where it was.
+conversation-restore-gone = The conversation is no longer in the trash.
+conversation-restore-failed = The conversation could not be put back: { $detail }
+# "Stop and delete" stopped the session; what became of its conversation.
+stop-delete-none = Stopped “{ $name }”. Its agent was in no conversation flof knows of: nothing was deleted.
+stop-delete-did-not-stop = Stopped “{ $name }”, but Claude Code had not exited in time: its conversation is kept.
+stop-delete-running = Stopped “{ $name }”. Its conversation is open in another session and is kept.
+stop-delete-kept = Stopped “{ $name }”. Its conversation is not where flof deletes from and is kept.
+stop-delete-failed = Stopped “{ $name }”. Its conversation could not be moved to the trash: { $detail }
 # The worktrees of a project nobody works in, folded into one line (D391).
 worktrees-idle = { $count ->
     [one] { $count } worktree
@@ -805,6 +825,11 @@ close-confirm-stop = Stop
 stop-confirm-title = Stop the session?
 stop-confirm-body = An agent is running in “{ $name }”. Stopping the session ends it too.
 stop-confirm-ok = Stop
+# The second way out of the stop questions (D444): the session stops and
+# Claude Code's conversation in it goes to the host's trash; and the box
+# that turns the question off.
+stop-confirm-delete = Stop and delete
+stop-confirm-dont-ask = Don’t ask again
 dialog-cancel = Cancel
 paste-confirm-title = Paste several lines?
 paste-confirm-body = { $lines ->
@@ -1033,6 +1058,8 @@ settings-confirm-paste = Ask before pasting several lines
 settings-confirm-paste-about = In a shell each line runs as a command.
 settings-confirm-close = Ask before closing a running terminal
 settings-confirm-close-about = When a program still runs in it. Off: the tab closes and the program stops.
+settings-confirm-stop = Ask before stopping an agent
+settings-confirm-stop-about = Stop in the session list, when an agent runs in the session. Off: it stops at once.
 settings-option-as-alt = Option as Alt
 settings-option-as-alt-about = Off: Option types special characters, such as å. Otherwise the Option keys you pick reach programs as Alt, in new sessions.
 settings-option-off = Off

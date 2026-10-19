@@ -43,6 +43,7 @@ mod signal;
 mod submit;
 pub mod timing;
 mod tracker;
+mod trash;
 mod tray;
 mod uploads;
 mod worktrees;
@@ -258,6 +259,8 @@ impl Daemon {
             hub.start_keeping(writer);
         }
         hub.restore(kept);
+        // Conversations deleted more than thirty days ago (D444).
+        trash::keep_emptied(&hub.dirs.state);
         let tailing = hub.clone();
         std::thread::Builder::new().name("chat".into()).spawn(move || chat::tail::run(tailing)).expect("chat thread");
         // A daemon started by a command that then never connects must not stay

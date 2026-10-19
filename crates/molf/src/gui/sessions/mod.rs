@@ -11,12 +11,13 @@
 //! only while it does: a word, and a click for what to do about it —
 //! infrastructure stays out of sight while all is well.
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc};
 
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    dialog::{DialogButtonProps, DialogFooter},
+    checkbox::Checkbox,
+    dialog::DialogFooter,
     input::{InputEvent, InputState},
     menu::PopupMenu,
     v_flex,
@@ -26,6 +27,7 @@ use gpui_kit::{
     Window, div, prelude::*, px,
 };
 use molf_keymap::actions::sessions::*;
+use molf_settings::Edit;
 
 use super::{
     host::status::{Action, Status},
@@ -42,34 +44,117 @@ mod row;
 
 use row::Row;
 
-/// Closing the tab of an unpinned session with a program running (D115):
-/// stop it, or leave everything as it was. The process asked about is the
-/// one stopped: a shell replaced meanwhile is not. "Pin & hide" went with
-/// Pinned (D290, D314); the protocol's flag stays.
-pub fn confirm_close(session: Key, incarnation: u32, name: String, program: String, window: &mut Window, cx: &mut App) {
+/// What a stop question is about.
+pub(crate) enum Asked {
+    /// Stop in the list, with an agent living in the session (S2).
+    Stop,
+    /// The tab's close, with a program running in it (D115): its command
+    /// line.
+    Close { program: String },
+}
+
+/// Whether Claude Code runs in the session: the one agent whose
+/// conversation "Stop and delete" can take with it (D444).
+pub(crate) fn runs_claude(info: &molf_proto::SessionInfo) -> bool {
+    info.agent.as_ref().is_some_and(|agent| agent.name == "claude")
+}
+
+/// The question before a session stops (S2, D115): Cancel or Stop; with
+/// `deletable`, "Stop and delete" between them — the session stops and the
+/// conversation its agent was in goes to the host's trash (D444); and
+/// "Don't ask again", which a stop then turns this question off with —
+/// `terminal.confirm_stop` for the list's Stop, `terminal.confirm_close`
+/// for the tab's close; the settings' Terminal page turns it on again.
+/// The process asked about is the one stopped: a shell replaced meanwhile
+/// is not. "Pin & hide" went with Pinned (D290, D314); the protocol's flag
+/// stays.
+pub(crate) fn ask_stop(
+    session: Key,
+    incarnation: u32,
+    name: String,
+    asked: Asked,
+    deletable: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (tag, key, title, body, stop) = match &asked {
+        Asked::Stop => (
+            "stop",
+            "confirm_stop",
+            t!("stop-confirm-title"),
+            t!("stop-confirm-body", name = name.as_str()),
+            t!("stop-confirm-ok"),
+        ),
+        Asked::Close { program } => (
+            "close",
+            "confirm_close",
+            t!("close-confirm-title", name = name.as_str()),
+            t!("close-confirm-body", program = program.as_str()),
+            t!("close-confirm-stop"),
+        ),
+    };
+    // The box is the dialog's own: the dialog is built anew each frame, and
+    // reads it each time.
+    let quiet = Rc::new(Cell::new(false));
     window.open_alert_dialog(cx, move |alert, _, _| {
-        let button = |id: &'static str, button: Button| div().debug_selector(move || id.into()).child(button);
+        let selected = |part: &str, element: AnyElement| {
+            let selector = format!("{tag}-{part}");
+            div().debug_selector(move || selector.clone()).child(element)
+        };
+        let id = |part: &str| SharedString::from(format!("{tag}-{part}"));
+        let answer = |delete: bool| {
+            let quiet = quiet.clone();
+            move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                window.close_dialog(cx);
+                let quiet = quiet.get();
+                shell::later(cx, move |shell, cx| {
+                    if quiet {
+                        shell.edit_settings(vec![Edit::set(&["terminal", key], false)], cx);
+                    }
+                    match delete {
+                        true => shell.stop_and_delete(session, incarnation, cx),
+                        false => shell.stop_incarnation(session, incarnation, cx),
+                    }
+                });
+            }
+        };
+        let mut footer = DialogFooter::new().child(selected(
+            "cancel",
+            Button::new(id("cancel"))
+                .label(t!("dialog-cancel"))
+                .on_click(|_, window, cx| window.close_dialog(cx))
+                .into_any_element(),
+        ));
+        if deletable {
+            footer = footer.child(selected(
+                "delete",
+                Button::new(id("delete"))
+                    .label(t!("stop-confirm-delete"))
+                    .danger()
+                    .on_click(answer(true))
+                    .into_any_element(),
+            ));
+        }
+        footer = footer.child(selected(
+            "stop",
+            Button::new(id("stop")).label(stop.clone()).danger().on_click(answer(false)).into_any_element(),
+        ));
+        let ticked = quiet.clone();
         alert
-            .title(SharedString::from(t!("close-confirm-title", name = name.as_str())))
-            .description(SharedString::from(t!("close-confirm-body", program = program.as_str())))
-            .footer(
-                DialogFooter::new()
-                    .child(button(
-                        "close-cancel",
-                        Button::new("close-cancel")
-                            .label(t!("dialog-cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    ))
-                    .child(button(
-                        "close-stop",
-                        Button::new("close-stop").label(t!("close-confirm-stop")).danger().on_click(
-                            move |_, window, cx| {
-                                window.close_dialog(cx);
-                                shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
-                            },
-                        ),
-                    )),
-            )
+            .title(SharedString::from(title.clone()))
+            .description(SharedString::from(body.clone()))
+            .child(selected(
+                "dont-ask",
+                Checkbox::new(id("dont-ask"))
+                    .label(t!("stop-confirm-dont-ask"))
+                    .checked(quiet.get())
+                    .on_click(move |checked, window, _| {
+                        ticked.set(*checked);
+                        window.refresh();
+                    })
+                    .into_any_element(),
+            ))
+            .footer(footer)
     });
 }
 
@@ -329,38 +414,27 @@ impl SessionList {
         }
     }
 
-    /// Stop (S2): with a living agent, a question first; the answer "no"
-    /// leaves the session as it was.
+    /// Stop (S2): with a living agent, a question first — unless the
+    /// person ticked "Don't ask again" (`terminal.confirm_stop`, D444); the
+    /// answer "no" leaves the session as it was.
     fn stop(&mut self, session: Key, window: &mut Window, cx: &mut Context<Self>) {
+        use molf_core::sessions::Stop;
         let shell = shell::shell(cx);
-        let (stop, name) = {
+        let (stop, name, confirm, deletable) = {
             let shell = shell.read(cx);
-            (shell.stop_of(session), shell.session(session).map(|s| s.name.clone()).unwrap_or_default())
+            let info = shell.session(session);
+            let name = info.map(|s| s.name.clone()).unwrap_or_default();
+            (shell.stop_of(session), name, shell.settings().terminal.confirm_stop, info.is_some_and(runs_claude))
         };
         let incarnation = match stop {
             None => return,
-            Some(molf_core::sessions::Stop::Kill { incarnation }) => {
+            Some(Stop::Ask { incarnation }) if confirm => incarnation,
+            Some(Stop::Kill { incarnation } | Stop::Ask { incarnation }) => {
                 shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
                 return;
             }
-            Some(molf_core::sessions::Stop::Ask { incarnation }) => incarnation,
         };
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            alert
-                .confirm()
-                .title(SharedString::from(t!("stop-confirm-title")))
-                .description(SharedString::from(t!("stop-confirm-body", name = name.as_str())))
-                .button_props(
-                    DialogButtonProps::default()
-                        .show_cancel(true)
-                        .ok_text(t!("stop-confirm-ok"))
-                        .cancel_text(t!("dialog-cancel")),
-                )
-                .on_ok(move |_, _, cx| {
-                    shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
-                    true
-                })
-        });
+        ask_stop(session, incarnation, name, Asked::Stop, deletable, window, cx);
     }
 
     /// A row let go over the list: to where the pointer last said, or to

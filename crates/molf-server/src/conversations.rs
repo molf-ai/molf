@@ -43,7 +43,7 @@ fn spelled(folder: &Path) -> String {
 
 /// Every configuration directory of Claude Code in `home` that has
 /// transcripts, the default one first; `None` names the default.
-fn configs(home: &Path, extra: Option<PathBuf>) -> Vec<(PathBuf, Option<PathBuf>)> {
+pub(crate) fn configs(home: &Path, extra: Option<PathBuf>) -> Vec<(PathBuf, Option<PathBuf>)> {
     let default = home.join(".claude");
     let mut found = vec![(default.clone(), None)];
     let mut others: Vec<PathBuf> = fs::read_dir(home)

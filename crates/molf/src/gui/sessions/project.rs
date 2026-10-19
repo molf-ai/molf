@@ -816,7 +816,8 @@ impl SessionList {
 
     /// The conversations the folder at `group` offers to resume (S13), at
     /// most `sidebar.conversations` of them, newest first: a line each, its
-    /// title; a click resumes it in a new terminal of this window. A
+    /// title; a click resumes it in a new terminal of this window, its menu
+    /// deletes it for good (D444). A
     /// session's row is laid out as one of them (D433): the same height,
     /// its glyph in the column of their icon, its name where their title
     /// starts.
@@ -899,15 +900,30 @@ impl SessionList {
                                     .child(SharedString::from(conversation.title.clone())),
                             ),
                     )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    .on_click(cx.listener({
                         let resumed = resumed.clone();
-                        let space = space.clone();
-                        shell::later(cx, move |shell, cx| {
-                            shell.enter_space(here, Some(space), cx);
-                            shell.resume(host, &resumed, Place::Window(here), cx);
-                        });
-                        this.keyboard_to_terminal(cx);
+                        move |this, _: &ClickEvent, _, cx| {
+                            let resumed = resumed.clone();
+                            let space = space.clone();
+                            shell::later(cx, move |shell, cx| {
+                                shell.enter_space(here, Some(space), cx);
+                                shell.resume(host, &resumed, Place::Window(here), cx);
+                            });
+                            this.keyboard_to_terminal(cx);
+                        }
                     }))
+                    // Out for good, to the host's trash, with an Undo (D444).
+                    .context_menu({
+                        let list = list.clone();
+                        move |menu, _, cx| {
+                            menu_opened(&list, cx);
+                            let doomed = resumed.clone();
+                            menu.item(PopupMenuItem::new(t!("conversation-delete")).on_click(move |_, _, cx| {
+                                let doomed = doomed.clone();
+                                shell::later(cx, move |shell, cx| shell.delete_conversation(host, &doomed, cx))
+                            }))
+                        }
+                    })
                     .into_any_element()
             })
             .collect()
@@ -1033,8 +1049,9 @@ fn worktree_menu(
 }
 
 /// A folder head's menu: an agent, Codex, a worktree or a terminal there, a
-/// conversation of it resumed, its mark, another folder of it, out of the
-/// list — or, for a repository found by itself, kept as a project.
+/// conversation of it resumed or deleted (D444), its mark, another folder
+/// of it, out of the list — or, for a repository found by itself, kept as
+/// a project.
 fn folder_menu(
     menu: PopupMenu,
     folder: &ListFolder,
@@ -1073,6 +1090,7 @@ fn folder_menu(
     // Every conversation it offers, those the list leaves out while an
     // agent works there too (D392).
     if !resumable.is_empty() {
+        let doomed = resumable.clone();
         let resumable = resumable.clone();
         let space = folder.space();
         menu = menu.submenu(t!("project-resume"), window, cx, move |menu, _, _| {
@@ -1086,6 +1104,17 @@ fn folder_menu(
                         shell.enter_space(here, Some(space), cx);
                         shell.resume(host, &resumed, Place::Window(here), cx);
                     })
+                }))
+            })
+        });
+        // The same conversations, out for good (D444): those the list
+        // leaves out while an agent works there are reached here only.
+        menu = menu.submenu(t!("project-delete-conversation"), window, cx, move |menu, _, _| {
+            doomed.iter().fold(menu, |menu, conversation| {
+                let doomed = conversation.clone();
+                menu.item(PopupMenuItem::new(menu_title(&conversation.title)).on_click(move |_, _, cx| {
+                    let doomed = doomed.clone();
+                    shell::later(cx, move |shell, cx| shell.delete_conversation(host, &doomed, cx))
                 }))
             })
         });

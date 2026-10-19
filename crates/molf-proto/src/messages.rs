@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     accounts::{Accounts, Provider},
     chat::{ChatItem, ChatLive},
+    conversation::{ConversationFailure, DeletedConversation, WhichConversation},
     error::CallError,
     git::{GitDiff, GitState},
     input::Input,
@@ -385,6 +386,19 @@ pub enum Call {
     Conversations {
         folders: Vec<WirePath>,
         limit: u16,
+    },
+    /// A conversation out of the list for good (D444): its own files —
+    /// Claude Code's transcript and the folder of the same id beside it —
+    /// moved into the daemon's trash rather than unlinked, only from under
+    /// the agent's configuration directories, and never while a session's
+    /// agent is in it. `ConversationDeleted`, or `ConversationRefused`.
+    DeleteConversation {
+        conversation: WhichConversation,
+    },
+    /// The Undo: back where it was, by the name `ConversationDeleted` gave
+    /// it. `Ok`, or `ConversationRefused`.
+    RestoreConversation {
+        trashed: String,
     },
     // ---- the phone (spec/mobile.md, MB4)
     /// Opens the pairing window for five minutes: the answer is the link
@@ -781,6 +795,10 @@ pub enum CallResult {
     Conversations {
         conversations: Vec<Conversation>,
     },
+    /// Where the conversation went (D444).
+    ConversationDeleted(DeletedConversation),
+    /// A conversation call that did nothing, and why.
+    ConversationRefused(ConversationFailure),
     // ---- git worktrees (D315, D317)
     WorktreeBases(WorktreeBases),
     WorktreeCreated(MadeWorktree),

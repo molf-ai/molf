@@ -689,6 +689,45 @@ fn stopping_a_port_is_a_call_and_its_refusal_is_typed() {
     assert_eq!(CallError::failed("x").port_failure(), None, "absent where nothing was said");
 }
 
+/// D444: a conversation is deleted by what the list said of it or by the
+/// session its agent is in, put back by the trash's name for it, and why
+/// nothing happened is typed.
+#[test]
+fn deleting_a_conversation_names_it_or_its_session_and_its_refusal_is_typed() {
+    let listed = Call::DeleteConversation {
+        conversation: WhichConversation::Listed { agent: "claude".into(), id: "c1".into(), config_dir: None },
+    };
+    assert_eq!(
+        serde_json::to_value(&listed).unwrap(),
+        json!({"call": "delete_conversation", "conversation": {"of": "listed", "agent": "claude", "id": "c1"}})
+    );
+    let of_session =
+        Call::DeleteConversation { conversation: WhichConversation::Session { session: SessionId(7), incarnation: 2 } };
+    let restore = Call::RestoreConversation { trashed: "1790000000-c1".into() };
+    for call in [listed, of_session, restore] {
+        for back in round_trip(&call) {
+            assert_eq!(serde_json::to_value(back).unwrap(), serde_json::to_value(&call).unwrap());
+        }
+    }
+    let deleted = CallResult::ConversationDeleted(DeletedConversation { id: "c1".into(), trashed: "1-c1".into() });
+    for back in round_trip(&deleted) {
+        assert!(matches!(back, CallResult::ConversationDeleted(d) if d.id == "c1" && d.trashed == "1-c1"));
+    }
+    for failure in [
+        ConversationFailure::Running,
+        ConversationFailure::NotFound,
+        ConversationFailure::Outside,
+        ConversationFailure::Occupied,
+        ConversationFailure::NoConversation,
+        ConversationFailure::DidNotStop,
+        ConversationFailure::Io { said: "Permission denied (os error 13)".into() },
+    ] {
+        for back in round_trip(&CallResult::ConversationRefused(failure.clone())) {
+            assert!(matches!(back, CallResult::ConversationRefused(f) if f == failure));
+        }
+    }
+}
+
 fn tray_feed() -> TrayFeed {
     TrayFeed {
         here: vec![Filed { session: SessionId(4), project: "flof".into() }],

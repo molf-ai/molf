@@ -1,6 +1,7 @@
 //! A request and its answer. `call` only says which kind a call is; the
 //! calls about one showing are in `screen`, speech in `voice`, worktrees in
-//! `worktrees`, integrations in `integrations`, and the rest —
+//! `worktrees`, integrations in `integrations`, a conversation deleted in
+//! `conversations`, and the rest —
 //! the list, the daemon, its settings, the phones — are short enough to stay
 //! here.
 
@@ -151,6 +152,8 @@ impl Connection {
                 });
                 return None;
             }
+            // Deleted for good, and the Undo (D444): `conversations`.
+            call @ (Call::DeleteConversation { .. } | Call::RestoreConversation { .. }) => return self.trash(id, call),
 
             // The phones (MB4).
             Call::OpenPairing => match hub.net().open_pairing(self.client) {
@@ -242,7 +245,7 @@ impl Connection {
         }
     }
 
-    fn kill(&mut self, session: SessionId, incarnation: u32, if_idle: bool) -> CallResult {
+    pub(super) fn kill(&mut self, session: SessionId, incarnation: u32, if_idle: bool) -> CallResult {
         // Refused before anything is let go: the screen stays attached for
         // the question the window asks next.
         if if_idle && let Err(error) = self.hub.refuse_if_busy(session, incarnation) {

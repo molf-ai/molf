@@ -56,7 +56,7 @@
   "window": { "opacity": 1, "blur": false },
   "terminal": {
     "font_family": "Lilex", "font_size": 13, "palette": null, "cursor": "block",
-    "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true,
+    "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true, "confirm_stop": true,
     "copy_on_select": false, "clipboard_write": true, "primary_selection": true
   },
   "sidebar": { "side": "left", "conversations": 3, "stale_days": 14, "workspaces": "projects" },
@@ -94,7 +94,9 @@
 `appearance.zoom` — масштаб всего окна (C18); `window.opacity` (0.5–1) и
 `window.blur` — насколько окно пропускает рабочий стол и размыт ли он (C19);
 `confirm_close: false` закрывает вкладку с работающей программой без
-вопроса (D115); `copy_on_select` кладёт законченное выделение в буфер, как
+вопроса (D115); `confirm_stop: false` — Stop в списке останавливает сессию
+с агентом без вопроса; оба пишет и галочка «Don't ask again» в своём
+вопросе, возвращают — переключатели на странице Terminal (D444); `copy_on_select` кладёт законченное выделение в буфер, как
 `Copy`; `clipboard_write: false` не даёт программам писать в буфер (OSC 52,
 [terminal.md](terminal.md) T5); `agent.sounds` — звук закончившего ход
 агента (`done`) и ждущего ответа (`waiting`): `"none"`, `"system"`, звук

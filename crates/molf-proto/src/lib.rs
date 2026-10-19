@@ -40,6 +40,7 @@
 
 pub mod accounts;
 pub mod chat;
+pub mod conversation;
 pub mod error;
 pub mod git;
 pub mod input;
@@ -59,6 +60,7 @@ pub mod worktree;
 
 pub use accounts::*;
 pub use chat::*;
+pub use conversation::*;
 pub use error::*;
 pub use git::*;
 pub use input::*;

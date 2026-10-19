@@ -658,6 +658,12 @@ fn a_phone_may_not_stop_the_daemon_or_take_the_seat() {
         Call::Pair { secret: "0".repeat(32), name: "again".into() },
         // A new account's folder and login terminal are the desk's (D372).
         Call::AddAccount { provider: Provider::Codex, name: "phone".into(), title: None, cols: 80, rows: 24 },
+        // A conversation deleted for good is the desk's, as their list is
+        // (D444).
+        Call::DeleteConversation {
+            conversation: WhichConversation::Listed { agent: "claude".into(), id: "c1".into(), config_dir: None },
+        },
+        Call::RestoreConversation { trashed: "1-c1".into() },
     ] {
         let error = live.error(call.clone());
         assert!(

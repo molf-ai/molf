@@ -112,6 +112,10 @@ pub struct TerminalLook {
     /// Closing the tab of a terminal a program still runs in asks first
     /// (D115); off, the tab closes and the program ends.
     pub confirm_close: bool,
+    /// Stop in the session list asks first when an agent runs in the
+    /// session (S2); off, it stops at once. "Don't ask again" in the
+    /// question turns it off (D444).
+    pub confirm_stop: bool,
     /// A selection goes to the clipboard the moment it is made.
     pub copy_on_select: bool,
     /// A program may put text on the clipboard (OSC 52) — how opencode,

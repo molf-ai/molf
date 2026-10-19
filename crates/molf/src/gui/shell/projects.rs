@@ -5,7 +5,7 @@
 //! were read, so a field this build does not know survives a click.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -71,6 +71,27 @@ pub(in crate::gui) struct Conversations {
     /// The folders last asked about, per host: a change of the settings
     /// that leaves them as they were — the zoom, the theme — asks nothing.
     asked: HashMap<HostId, Vec<String>>,
+    /// Deleted from here and not put back (D444), by host and id: out of
+    /// the list at once, and out of an answer that was on its way before
+    /// the daemon moved the files.
+    deleted: HashSet<(HostId, String)>,
+}
+
+impl Conversations {
+    /// Conversation `id` of `host` out of the list, ahead of its daemon.
+    pub(in crate::gui) fn delete(&mut self, host: HostId, id: &str) {
+        self.deleted.insert((host, id.to_string()));
+    }
+
+    /// Back in the list once its daemon lists it again: put back, or the
+    /// delete refused.
+    pub(in crate::gui) fn undelete(&mut self, host: HostId, id: &str) {
+        self.deleted.remove(&(host, id.to_string()));
+    }
+
+    fn deleted(&self, host: HostId, id: &str) -> bool {
+        !self.deleted.is_empty() && self.deleted.contains(&(host, id.to_string()))
+    }
 }
 
 /// Every worktree of the repositories the list's folders are, per host, as
@@ -511,6 +532,7 @@ impl Shell {
             all.iter().map(|f| Folders { host: f.host, folders: f.folders.clone() }).collect();
         conversations
             .iter()
+            .filter(|c| !self.conversations.deleted(folder.host, &c.id))
             .filter(|c| {
                 let repo = c.repo.as_ref().map(|repo| (repo.root.as_path(), repo.worktree.as_path()));
                 projects::folder_of(&folders, &folder.host, c.cwd.as_path(), repo).map(|(i, _)| i) == Some(index)

@@ -320,44 +320,30 @@ impl Core {
         self.inner.listener.hosts_changed();
     }
 
-    /// What home shows (D149): `wanted` while it stands, else the one
-    /// kept, else the first host; "all" only while there are two or
-    /// more. `None` only while nothing is paired. A read only — the
-    /// interface asks it from inside its callbacks; it keeps what it shows
-    /// with [`set_current`](Self::set_current).
-    pub fn current(&self, wanted: Option<Current>) -> Option<Current> {
+    /// The host home shows (D149), by fingerprint: `wanted` while it
+    /// is paired, else the one kept, else the first host. `None` only
+    /// while nothing is paired. A read only — the interface asks it from
+    /// inside its callbacks; it keeps what it shows with
+    /// [`set_current`](Self::set_current).
+    pub fn current(&self, wanted: Option<String>) -> Option<String> {
         let (kept, hosts) = {
             let stored = self.inner.stored.lock();
             (stored.current.clone(), stored.hosts.iter().map(|h| h.fingerprint.clone()).collect::<Vec<_>>())
         };
-        Current::resolve(wanted, kept, &hosts)
+        crate::types::current(wanted, kept, &hosts)
     }
 
-    /// Whether "All hosts" can be shown — the rule `current` keeps
-    /// it by: two hosts or more.
-    pub fn all_stands(&self) -> bool {
-        let hosts: Vec<String> = self.inner.stored.lock().hosts.iter().map(|h| h.fingerprint.clone()).collect();
-        Current::All.stands(&hosts)
-    }
-
-    /// What home shows now, kept for the next launch.
-    pub fn set_current(&self, current: Current) {
+    /// The host home shows now, kept for the next launch.
+    pub fn set_current(&self, host: String) {
         let write = {
             let mut stored = self.inner.stored.lock();
-            if stored.current.as_ref() == Some(&current) {
+            if stored.current.as_ref() == Some(&host) {
                 return;
             }
-            stored.current = Some(current);
+            stored.current = Some(host);
             self.inner.snapshot(&stored)
         };
         self.inner.write(write);
-    }
-
-    /// Where a new session can open (S5): the paired hosts whose link
-    /// serves, in the order they were paired.
-    pub fn spawn_targets(&self) -> Vec<String> {
-        let hosts: Vec<String> = self.inner.stored.lock().hosts.iter().map(|h| h.fingerprint.clone()).collect();
-        self.inner.lists.lock().sessions().spawn_targets(hosts)
     }
 
     /// The app went to the background (MB7, D126): every showing is

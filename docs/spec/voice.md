@@ -222,10 +222,10 @@ Terminal.app, `ctrl-q` — macOS спросила разрешение для Te
 выбор сделан и снят): кто исполняет, строка «Runs on» и её фраза;
 `molf-mobile/tests/core.rs` на двух демонах — `runs_on` нет при одном
 хосте с голосом, Automatic при двух, выбранный по имени, нет снова,
-когда второй забыт, и `all_stands` при двух и одном; слой 2 окна —
+когда второй забыт; слой 2 окна —
 `runs_on_only_with_two_hosts_that_hear` (ни выбора, ни ссылки со
 страницы Dictation при одном, есть при двух) и прежние тесты выбора и
-причины; `CoreBridgeTest` — `runsOn` и `allHosts` из ядра; Roborazzi
+причины; `CoreBridgeTest` — `runsOn` из ядра; Roborazzi
 — `settings` (два хоста с голосом, выбран laptop),
 `settings-runs-on`, `settings-one` (один — строки нет), фразы Away, Off и
 Automatic; слой 3 — `runs_on_is_with_the_microphone`: страница

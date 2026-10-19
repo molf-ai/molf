@@ -4,12 +4,6 @@
 
     <!-- Home: the current host in the bar (D149) -->
     <string name="pair_a_host">Pair a host</string>
-    <string name="all_hosts">All hosts</string>
-    <string name="new_session_on">New session on…</string>
-    <plurals name="hosts_count">
-        <item quantity="one">%1$d host</item>
-        <item quantity="other">%1$d hosts</item>
-    </plurals>
     <string name="host_actions">Host actions</string>
     <string name="more">More</string>
 

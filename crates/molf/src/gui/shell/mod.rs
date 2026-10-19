@@ -199,6 +199,8 @@ pub struct Shell {
     pub(in crate::gui) facts: facts::Facts,
     /// What the tray was told and what it asked (D411, D412).
     pub(super) tray: tray::TrayLink,
+    /// What each window's Markdown preview was last asked to show (D449).
+    pub(in crate::gui) previews: crate::gui::preview::Asked,
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -335,6 +337,7 @@ impl Shell {
                 fetch_image: fetch,
                 facts: Default::default(),
                 tray: Default::default(),
+                previews: Default::default(),
             }
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));

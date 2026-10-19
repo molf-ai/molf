@@ -116,6 +116,10 @@ pub(super) struct StandIn {
     /// The files `ReadFile` reads (D449), by absolute path; a relative
     /// path is read in the session's folder, as the daemon reads it.
     pub(super) files: RefCell<std::collections::HashMap<PathBuf, String>>,
+    /// Hold `ReadFile` replies: the daemon reads each on a thread of its
+    /// own, and they come back in any order, after the person moved on.
+    pub(super) hold_reads: std::cell::Cell<bool>,
+    pub(super) read_replies: RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>>,
 }
 
 impl StandIn {
@@ -656,6 +660,7 @@ impl Backend for Daemon {
         let held = self.0.hold_removals.get() && matches!(call, Call::RemoveWorktree(_));
         let transcribing = self.0.hold_transcription.get() && matches!(call, Call::Transcribe { .. });
         let uploading = self.0.hold_uploads.get() && matches!(call, Call::Upload(_));
+        let reading = self.0.hold_reads.get() && matches!(call, Call::ReadFile { .. });
         let (result, updates) = match call {
             call @ (Call::ListIntegrations
             | Call::ConnectIntegration { .. }
@@ -681,6 +686,8 @@ impl Backend for Daemon {
             self.0.upload_replies.borrow_mut().push(Box::new(move || reply(result)));
         } else if held {
             self.0.removal_replies.borrow_mut().push_back(Box::new(move || reply(result)));
+        } else if reading {
+            self.0.read_replies.borrow_mut().push_back(Box::new(move || reply(result)));
         } else {
             reply(result);
         }

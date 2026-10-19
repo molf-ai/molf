@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use gpui_kit::{Bounds, Pixels};
 use molf_proto::{Line, Span};
 
 use super::*;
@@ -196,4 +197,143 @@ fn a_click_with_the_modifier_on_a_markdown_path_previews_it(cx: &mut TestAppCont
 
     press(cx, window, "preview-close");
     assert!(!has(cx, window, "preview-panel"), "Close closes it");
+}
+
+/// Where the preview's file is, while it is open.
+fn shown_path(cx: &mut TestAppContext) -> Option<PathBuf> {
+    let panel = preview(cx)?;
+    Some(cx.update(|cx| panel.read(cx).shown().path.as_path().to_path_buf()))
+}
+
+/// The daemon answers a read it held: the first one asked, or the last.
+fn answer(cx: &mut TestAppContext, daemon: &Daemon, last: bool) {
+    let reply = {
+        let mut replies = daemon.0.read_replies.borrow_mut();
+        if last { replies.pop_back() } else { replies.pop_front() }
+    };
+    reply.expect("a read on its way")();
+    cx.run_until_parked();
+}
+
+/// Session 1's folder, with `docs/readme.md` and `docs/usage.md` in it.
+fn two_files(cx: &mut TestAppContext, daemon: &Daemon) -> (PathBuf, PathBuf) {
+    let cwd = cx.update(|cx| shell::shell(cx).read(cx).session(SessionId::new(0, 1)).expect("session 1").cwd.clone());
+    let (readme, usage) = (cwd.as_path().join("docs/readme.md"), cwd.as_path().join("docs/usage.md"));
+    daemon.0.files.borrow_mut().insert(readme.clone(), "# Read me\n".into());
+    daemon.0.files.borrow_mut().insert(usage.clone(), "# Usage\n".into());
+    (readme, usage)
+}
+
+/// D449 after review: the daemon answers each read on a thread of its own,
+/// and an answer may come after the person moved on. A file read again —
+/// on the window's return, or by Reload — refreshes only the file still
+/// shown and never opens a panel closed meanwhile; a file asked for before
+/// another never replaces it, whichever answer comes first.
+#[gpui_kit::test]
+fn a_late_read_neither_reopens_the_preview_nor_shows_an_older_file(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_with(cx, 1, daemon.clone());
+    let (readme, usage) = two_files(cx, &daemon);
+    screen(cx, 1, vec![line("see docs/readme.md and docs/usage.md")], false);
+    let (readme_at, usage_at) = (cell(cx, window, 8, 0), cell(cx, window, 28, 0));
+    click(cx, window, readme_at, Modifiers::secondary_key());
+    assert_eq!(shown_path(cx), Some(readme.clone()));
+
+    // Back from the browser, the file is read again; Close goes first.
+    daemon.0.hold_reads.set(true);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert_eq!(read_files(&daemon).len(), 2, "read again on the return");
+    press(cx, window, "preview-close");
+    assert_eq!(shown_path(cx), None);
+    answer(cx, &daemon, false);
+    assert_eq!(shown_path(cx), None, "the answer opens nothing");
+    assert!(!has(cx, window, "preview-panel"));
+
+    // Reload still refreshes the file shown.
+    daemon.0.hold_reads.set(false);
+    click(cx, window, readme_at, Modifiers::secondary_key());
+    daemon.0.files.borrow_mut().insert(readme.clone(), "# Read me again\n".into());
+    press(cx, window, "preview-reload");
+    let panel = preview(cx).expect("a preview");
+    let text = cx.update(|cx| panel.read(cx).shown().text.clone());
+    assert_eq!(&*text, "# Read me again\n");
+
+    // Reload on its way, then another file asked for: that one's answer
+    // first, the reload's after it.
+    daemon.0.hold_reads.set(true);
+    press(cx, window, "preview-reload");
+    click(cx, window, usage_at, Modifiers::secondary_key());
+    answer(cx, &daemon, true);
+    assert_eq!(shown_path(cx), Some(usage.clone()));
+    answer(cx, &daemon, false);
+    assert_eq!(shown_path(cx), Some(usage.clone()), "the file read again is shown no longer");
+
+    // Two files asked for, answered the other way round.
+    click(cx, window, usage_at, Modifiers::secondary_key());
+    click(cx, window, readme_at, Modifiers::secondary_key());
+    answer(cx, &daemon, true);
+    assert_eq!(shown_path(cx), Some(readme.clone()));
+    answer(cx, &daemon, false);
+    assert_eq!(shown_path(cx), Some(readme), "an answer to an earlier ask is late");
+}
+
+/// The island, the preview and the Changes panel, as drawn.
+fn bounds(vcx: &mut VisualTestContext) -> (Bounds<Pixels>, Bounds<Pixels>, Bounds<Pixels>) {
+    vcx.run_until_parked();
+    let mut get = |selector: &'static str| vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+    (get("island"), get("preview-panel"), get("changes-panel"))
+}
+
+/// D449 after review: the preview and Changes side by side take together
+/// no more than their share of the island, each in proportion, so the
+/// terminal keeps the rest in a narrow window — each alone took up to 60%,
+/// both 120%, and the terminal, squeezed to nothing, made Claude Code
+/// reflow into a few columns. A drag of the preview's edge stops at what
+/// Changes leaves of the share, and short of it the edge is where the
+/// pointer let go.
+#[gpui_kit::test]
+fn the_preview_and_changes_together_leave_the_terminal_its_share(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_with(cx, 1, daemon.clone());
+    two_files(cx, &daemon);
+    cx.simulate_window_resize(window, gpui_kit::size(px(900.), px(700.)));
+    cx.run_until_parked();
+    screen(cx, 1, vec![line("see docs/readme.md")], false);
+    let readme_at = cell(cx, window, 8, 0);
+    click(cx, window, readme_at, Modifiers::secondary_key());
+    cx.simulate_keystrokes(window, "ctrl-shift-g");
+    cx.run_until_parked();
+
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let (island, preview, changes) = bounds(&mut vcx);
+    let width = f32::from(island.size.width);
+    let (p, c) = (f32::from(preview.size.width), f32::from(changes.size.width));
+    assert!(p + c <= width * 0.6 + 1., "{p} + {c} in an island {width} wide");
+    assert!((p / c - 520. / 440.).abs() < 0.02, "each in proportion: {p} and {c}");
+    assert!(preview.right() <= changes.left() + px(0.5) && changes.right() <= island.right(), "side by side, inside");
+    let terminal = f32::from(preview.left() - island.left());
+    assert!(terminal >= width * 0.4 - 2., "the terminal keeps {terminal} of {width}");
+
+    // A wider window, and the preview's edge dragged far to the left.
+    cx.simulate_window_resize(window, gpui_kit::size(px(1600.), px(700.)));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let (island, preview, _) = bounds(&mut vcx);
+    let width = f32::from(island.size.width);
+    let grab = point(preview.left() + px(2.), preview.center().y);
+    drag(&mut vcx, grab, point(island.left() + px(20.), grab.y));
+    let (_, preview, changes) = bounds(&mut vcx);
+    let terminal = f32::from(preview.left() - island.left());
+    assert!(terminal >= width * 0.4 - 2., "the drag stops at the share: {terminal} of {width}");
+    let total = f32::from(changes.right() - preview.left());
+    assert!(total <= width * 0.6 + 1., "{total} of {width}");
+
+    // Let go short of it: the edge stays under the pointer.
+    let to = changes.left() - px(340.);
+    let grab = point(preview.left() + px(2.), preview.center().y);
+    drag(&mut vcx, grab, point(to, grab.y));
+    let (_, preview, _) = bounds(&mut vcx);
+    assert!(f32::from(preview.left() - to).abs() <= 2., "{:?} let go at {to:?}", preview.left());
 }

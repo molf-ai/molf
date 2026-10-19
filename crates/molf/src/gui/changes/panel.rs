@@ -19,8 +19,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, DragMoveEvent, Entity, Hsla, ListHorizontalSizingBehavior, MouseButton,
-    SharedString, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, App, ClickEvent, Context, Entity, Hsla, ListHorizontalSizingBehavior, SharedString,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use molf_layout::WindowId;
 use molf_proto::{Call, CallError, CallResult, GitChange, GitFile, GitState, GitStatus};
@@ -35,32 +35,16 @@ use crate::gui::{
     scale::rems_from_px,
     shell,
     table::{Key, wire},
+    window::side,
 };
 use crate::t;
 
-/// The panel's width at first, and the least and most a drag gives it.
+/// The panel's width at first; a drag changes it. On a small screen it
+/// gives way to the terminal beside it, with the preview if that is open
+/// too (D436, D449): `window::side`.
 const WIDTH: f32 = 440.;
-const MIN_WIDTH: f32 = 300.;
-const MAX_SHARE: f32 = 0.75;
-/// On a small screen the panel gives way to the terminal beside it (D436):
-/// never more than this share of the island, whatever its width, and never
-/// narrower than `NARROWEST`, where its rows still read.
-const ISLAND_SHARE: f32 = 0.6;
-const NARROWEST: f32 = 240.;
 /// How much of an added or removed line's colour is under it.
 const LINE_FILL_ALPHA: f32 = 0.12;
-
-/// The panel's left edge, being dragged.
-#[derive(Clone, Copy)]
-struct Edge;
-
-struct Nothing;
-
-impl Render for Nothing {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
 
 /// What is being done, one thing at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,6 +139,15 @@ impl ChangesPanel {
             diff_scroll: UniformListScrollHandle::new(),
             _subscriptions: vec![follow, watched],
         }
+    }
+
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
+    pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        self.width = width;
+        cx.notify();
     }
 
     /// A call about the session in front, answered here; `then` is not run
@@ -498,38 +491,20 @@ impl Render for ChangesPanel {
             (Some(key), Some(GitState::Repository(status))) => self.repository(key, &status, &facts, cx),
         };
 
-        let edge = div()
-            .id("changes-edge")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .w(px(look::SPLIT_GRAB))
-            .cursor_col_resize()
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_drag(Edge, |_, _, _, cx| cx.new(|_| Nothing));
         v_flex()
             .id("changes")
             .debug_selector(|| "changes-panel".into())
             .relative()
-            .flex_none()
+            .flex_shrink_1()
+            .min_w_0()
             .w(px(self.width))
-            .max_w(gpui_kit::relative(ISLAND_SHARE))
-            .min_w(px(NARROWEST))
             .h_full()
             .border_l_1()
             .border_color(chrome.edge)
             .overflow_hidden()
-            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Edge>, window, cx| {
-                let right = event.bounds.right();
-                let wanted = f32::from(right - event.event.position.x);
-                let most = f32::from(window.viewport_size().width) * MAX_SHARE;
-                this.width = wanted.clamp(MIN_WIDTH, most.max(MIN_WIDTH));
-                cx.notify();
-            }))
             .child(self.title_bar(&theme))
             .child(body)
-            .child(edge)
+            .child(side::edge("changes-edge", side::Edge::Changes))
     }
 }
 

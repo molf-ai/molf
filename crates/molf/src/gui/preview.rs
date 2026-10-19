@@ -8,8 +8,14 @@
 //! A link in it goes where a link in a terminal goes: an address to the
 //! system's browser, another Markdown file — relative to this one — into
 //! this panel. A link in the chat's answers too ([`follow_link`]).
+//!
+//! The daemon reads each file on a thread of its own, so answers pass one
+//! another, and one may come after the person moved on. A file asked for
+//! is shown only while nothing was asked of that window's preview since
+//! ([`Asked`]); a file read again goes to the panel that asked, only while
+//! it still shows that file, and never opens one.
 
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _,
@@ -18,9 +24,8 @@ use gpui_kit::component::{
     text::TextView,
     v_flex,
 };
-use gpui_kit::{
-    App, ClickEvent, Context, DragMoveEvent, EventEmitter, MouseButton, SharedString, Window, div, prelude::*, px,
-};
+use gpui_kit::{App, ClickEvent, Context, EventEmitter, MouseButton, SharedString, Window, div, prelude::*, px};
+use molf_layout::WindowId;
 use molf_proto::{Call, CallResult, FileFailure, FileText, READ_FILE_MAX, WirePath};
 
 use crate::gui::{
@@ -28,17 +33,12 @@ use crate::gui::{
     scale::rems_from_px,
     shell::{self, Shell, ShellEvent},
     table::{Key, wire},
+    window::side,
 };
 use crate::t;
 
-/// The panel's width at first, and the least and most a drag gives it: as
-/// the Changes panel's (D436), a share of the island that leaves the
-/// terminal beside it readable.
+/// The panel's width at first; a drag changes it (`window::side`).
 const WIDTH: f32 = 520.;
-const MIN_WIDTH: f32 = 300.;
-const MAX_SHARE: f32 = 0.75;
-const ISLAND_SHARE: f32 = 0.6;
-const NARROWEST: f32 = 240.;
 
 /// A file to show, as its host read it.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,19 +57,67 @@ impl Preview {
     }
 }
 
+/// What each window's preview was last asked to show: a number per ask,
+/// the latest one kept per window, and forgotten when its panel closes.
+#[derive(Default)]
+pub(in crate::gui) struct Asked {
+    last: u64,
+    by_window: HashMap<WindowId, u64>,
+}
+
+impl Asked {
+    fn ask(&mut self, window: WindowId) -> u64 {
+        self.last += 1;
+        self.by_window.insert(window, self.last);
+        self.last
+    }
+
+    fn is_latest(&self, window: WindowId, asked: u64) -> bool {
+        self.by_window.get(&window) == Some(&asked)
+    }
+}
+
 impl Shell {
     /// Reads `path` — as a terminal of `key` shows it, or absolute — on
     /// that session's host, and shows it in the preview of the window the
-    /// session's tab is in. What went wrong is said, unless `quiet`: a
-    /// read again on the window's return that finds the file gone keeps
-    /// what is shown rather than interrupt.
-    pub(in crate::gui) fn preview_file(&mut self, key: Key, path: String, quiet: bool) {
+    /// session's tab is in, opened for it if closed. Shown only if nothing
+    /// else was asked of that preview by the time it comes, and it was not
+    /// closed meanwhile; a refusal is said all the same.
+    pub(in crate::gui) fn preview_file(&mut self, key: Key, path: String) {
+        let window = self.window_of_session(key).unwrap_or_else(|| self.model().active_window());
+        let asked = self.previews.ask(window);
+        self.read_file(key, path, false, move |shell, FileText { path, text }, cx| {
+            if shell.previews.is_latest(window, asked) {
+                cx.emit(ShellEvent::Preview(window, Preview { key, path, text: text.into() }));
+            } else {
+                tracing::debug!(
+                    host = key.host,
+                    asked,
+                    "a file read after another was asked for, or the preview closed"
+                );
+            }
+        });
+    }
+
+    /// The preview of `window` closed: a file asked for it and still on
+    /// its way opens nothing.
+    pub(in crate::gui) fn preview_closed(&mut self, window: WindowId) {
+        self.previews.by_window.remove(&window);
+    }
+
+    /// Reads `path` on `key`'s host; `then` takes the text. What went
+    /// wrong is said, unless `quiet`: a read again on the window's return
+    /// that finds the file gone keeps what is shown rather than interrupt.
+    fn read_file(
+        &mut self,
+        key: Key,
+        path: String,
+        quiet: bool,
+        then: impl FnOnce(&mut Shell, FileText, &mut Context<Shell>) + 'static,
+    ) {
         let call = Call::ReadFile { session: wire(key), path };
         self.request(key.host, call, move |shell, result, cx| match result {
-            CallResult::File(FileText { path, text }) => {
-                let window = shell.window_of_session(key).unwrap_or_else(|| shell.model().active_window());
-                cx.emit(ShellEvent::Preview(window, Preview { key, path, text: text.into() }));
-            }
+            CallResult::File(text) => then(shell, text, cx),
             CallResult::FileRefused(failure) => {
                 tracing::debug!(host = key.host, ?failure, "nothing to preview");
                 if !quiet {
@@ -128,7 +176,7 @@ pub(in crate::gui) fn follow_link(key: Key, dir: Option<&Path>, url: &str, cx: &
         Some(dir) if !file.starts_with('/') && !file.starts_with('~') => dir.join(file).to_string_lossy().into_owned(),
         _ => file.to_string(),
     };
-    shell::later(cx, move |shell, _| shell.preview_file(key, path, false));
+    shell::later(cx, move |shell, _| shell.preview_file(key, path));
 }
 
 /// The panel asks its window to close it.
@@ -136,23 +184,13 @@ pub enum PreviewEvent {
     Close,
 }
 
-/// The panel's left edge, being dragged.
-#[derive(Clone, Copy)]
-struct Edge;
-
-struct Nothing;
-
-impl Render for Nothing {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
 pub struct PreviewPanel {
     shown: Preview,
     /// Counts the files shown: another file starts at its top, the same
     /// one read again stays where it was scrolled to.
     file: usize,
+    /// Counts the reads again: only the latest one's answer is taken.
+    reloads: u64,
     /// In window pixels: the drag that sets it is in them.
     width: f32,
 }
@@ -161,7 +199,16 @@ impl EventEmitter<PreviewEvent> for PreviewPanel {}
 
 impl PreviewPanel {
     pub fn new(shown: Preview) -> Self {
-        Self { shown, file: 0, width: WIDTH }
+        Self { shown, file: 0, reloads: 0, width: WIDTH }
+    }
+
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
+    pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        self.width = width;
+        cx.notify();
     }
 
     /// Another file, or the same one read again.
@@ -180,10 +227,29 @@ impl PreviewPanel {
         &self.shown
     }
 
-    /// Reads the file again; `quiet` keeps a failure to itself.
-    pub fn reload(&self, quiet: bool, cx: &mut App) {
-        let (key, path) = (self.shown.key, self.shown.path.display());
-        shell::later(cx, move |shell, _| shell.preview_file(key, path, quiet));
+    /// Reads the file again; `quiet` keeps a failure to itself. The text
+    /// comes back to this panel, not to the window: closed by then, or
+    /// showing another file, it takes nothing, and nothing is opened for it.
+    pub fn reload(&mut self, quiet: bool, cx: &mut Context<Self>) {
+        self.reloads += 1;
+        let (asked, key, path) = (self.reloads, self.shown.key, self.shown.path.display());
+        let panel = cx.weak_entity();
+        shell::later(cx, move |shell, _| {
+            shell.read_file(key, path, quiet, move |_, text, cx| {
+                // Gone with its window, or closed and let go of.
+                let _ = panel.update(cx, |panel, cx| panel.reloaded(asked, key, text, cx));
+            });
+        });
+    }
+
+    /// The file read again, taken if this is the latest read and the panel
+    /// still shows that file.
+    fn reloaded(&mut self, asked: u64, key: Key, FileText { path, text }: FileText, cx: &mut Context<Self>) {
+        if asked != self.reloads || key != self.shown.key || path != self.shown.path {
+            tracing::debug!(host = key.host, asked, "a file read again after the preview moved on");
+            return;
+        }
+        self.show(Preview { key, path, text: text.into() }, cx);
     }
 
     /// As tall as the island's tab bars, so the panel's top lines up with
@@ -247,34 +313,19 @@ impl Render for PreviewPanel {
                 }
             },
         );
-        let edge = div()
-            .id("preview-edge")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .w(px(look::SPLIT_GRAB))
-            .cursor_col_resize()
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_drag(Edge, |_, _, _, cx| cx.new(|_| Nothing));
         v_flex()
             .id("preview")
             .debug_selector(|| "preview-panel".into())
             .relative()
-            .flex_none()
+            // Beside Changes, both give way in proportion when together
+            // they would take more than their share (`window::side`).
+            .flex_shrink_1()
+            .min_w_0()
             .w(px(self.width))
-            .max_w(gpui_kit::relative(ISLAND_SHARE))
-            .min_w(px(NARROWEST))
             .h_full()
             .border_l_1()
             .border_color(chrome.edge)
             .overflow_hidden()
-            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Edge>, window, cx| {
-                let wanted = f32::from(event.bounds.right() - event.event.position.x);
-                let most = f32::from(window.viewport_size().width) * MAX_SHARE;
-                this.width = wanted.clamp(MIN_WIDTH, most.max(MIN_WIDTH));
-                cx.notify();
-            }))
             .child(self.title_bar(cx))
             .child(
                 div()
@@ -286,6 +337,6 @@ impl Render for PreviewPanel {
                     .py(rems_from_px(12.))
                     .child(text),
             )
-            .child(edge)
+            .child(side::edge("preview-edge", side::Edge::Preview))
     }
 }

@@ -87,7 +87,7 @@ impl TerminalView {
             Target::Url(url) => cx.open_url(&url),
             Target::Markdown(path) => {
                 let session = key(self.host, self.session);
-                crate::gui::shell::later(cx, move |shell, _| shell.preview_file(session, path, false));
+                crate::gui::shell::later(cx, move |shell, _| shell.preview_file(session, path));
             }
         }
     }

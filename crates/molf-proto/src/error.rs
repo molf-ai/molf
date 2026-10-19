@@ -127,7 +127,7 @@ pub struct ErrorDetails {
     /// For `failed` from an integration call (D400); boxed as `git` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integration: Option<Box<crate::integrations::IntegrationFailure>>,
-    /// For `failed` from `StopPort` (D430); boxed as `git` is.
+    /// For `failed` from `StopPort` (D432); boxed as `git` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<Box<crate::session::PortFailure>>,
 }

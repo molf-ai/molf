@@ -18,7 +18,7 @@
 //! picks: a server bound to port 0 (an MCP server, a test, an OAuth
 //! callback) is nobody's address to type.
 //!
-//! What listens on one of them is stopped by the same rule (`stop`, D430).
+//! What listens on one of them is stopped by the same rule (`stop`, D432).
 
 mod linux;
 mod mac;
@@ -62,7 +62,7 @@ fn uid() -> u32 {
 
 /// A process as the tree is built from: its id, its parent's, the kernel
 /// session it is in (none where the system does not say), and its process
-/// group — what stopping a port signals whole when it may (D430).
+/// group — what stopping a port signals whole when it may (D432).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Process {
     pub pid: u32,

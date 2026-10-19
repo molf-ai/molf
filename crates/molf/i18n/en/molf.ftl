@@ -345,7 +345,7 @@ port-forwarded = Forwarded to localhost:{ $local }. Click to open it.
 port-stop-forwarding = Stop forwarding { $port }
 port-no-free = No port near { $port } is free on this machine to forward it to.
 port-forward-failed = Port { $port } could not be forwarded: { $reason }
-# The × on a port's chip (D430): stops what listens there on the session's host.
+# The × on a port's chip (D432): stops what listens there on the session's host.
 port-stop = Stop the server on port { $port }
 port-stop-not-listening = Nothing of this session listens on port { $port } any more.
 port-stop-own = Port { $port } is held by the session's own program. Stop the session to stop it.

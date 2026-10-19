@@ -214,7 +214,7 @@ fn other_name(mine: Mine, mac: bool) -> String {
 }
 
 /// Folded or open, in the mark's place while the pointer is over the head
-/// (D350, D429) — folded, in the project's colour, which the mark it
+/// (D350, D431) — folded, in the project's colour, which the mark it
 /// stands for is in. `tag` names it for the tests.
 fn chevron(folded: bool, color: Hsla, tag: String) -> AnyElement {
     let icon = Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown })
@@ -291,7 +291,7 @@ impl SessionList {
         let card = folder.root.clone().filter(|_| repo).map(|root| (root, folder.name.clone()));
         let menu_folder = folder.clone();
         let tint = if other { theme.muted_foreground } else { color(folder.color) };
-        // The mark at rest, folded or open (D429): folded heads standing as
+        // The mark at rest, folded or open (D431): folded heads standing as
         // a column of chevrons hid every project's icon and favicon, the
         // one thing that tells them apart at a glance. Whether a folder is
         // folded, its missing rows say; the chevron comes with the pointer.

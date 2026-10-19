@@ -111,7 +111,7 @@ pub struct ListeningPort {
     pub detached: bool,
 }
 
-/// Why `StopPort` stopped nothing, or not all of it (D430). Typed, so the
+/// Why `StopPort` stopped nothing, or not all of it (D432). Typed, so the
 /// window picks its own words; what the system said is quoted as it said
 /// it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -125,7 +125,7 @@ pub fn describe_integration(failure: &molf_proto::IntegrationFailure, host: Opti
     }
 }
 
-/// Why the server on `port` was not stopped (D430). What the system said
+/// Why the server on `port` was not stopped (D432). What the system said
 /// goes into a slot, quoted.
 pub fn describe_port(failure: &molf_proto::PortFailure, port: u16) -> String {
     use molf_proto::PortFailure as F;

@@ -137,7 +137,7 @@ impl Hub {
             || entries.iter().any(|entry| !entry.meta.lock().unwrap().ports.is_empty())
     }
 
-    /// The × on a port's chip (D430): what listens on `port` among the
+    /// The × on a port's chip (D432): what listens on `port` among the
     /// session's processes stopped, then the ports looked at again, so its
     /// chip goes now rather than at the next look. Blocks for as long as
     /// the server takes to leave, three seconds and a little at most: a

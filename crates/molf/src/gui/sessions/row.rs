@@ -33,10 +33,10 @@ const SHOWN_PORTS: usize = 3;
 /// The mark beside a port: Lucide's `arrow-up-right`, "opens elsewhere".
 const OPEN: &str = "icons/arrow-up-right.svg";
 
-/// The size of that mark, and of the × that takes its place (D430).
+/// The size of that mark, and of the × that takes its place (D432).
 const PORT_GLYPH: f32 = 10.;
 
-/// The group a port's chip is to its × (D430): every chip names it, and
+/// The group a port's chip is to its × (D432): every chip names it, and
 /// GPUI asks the innermost one being drawn.
 const PORT_CHIP: &str = "port-chip";
 
@@ -345,7 +345,7 @@ impl SessionList {
     /// them: each a click away from the browser — another host's forwarded
     /// first (D331). A forwarded one is in the focus colour; "Stop
     /// forwarding" is in the row's menu. Under the pointer the arrow gives
-    /// its place to a × that stops the server (D430).
+    /// its place to a × that stops the server (D432).
     fn port_chips(&self, id: Key, info: &SessionInfo, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
         let chrome = look::Chrome::of(cx.theme());
         let here = shell.far_name(id.host).is_none();
@@ -438,7 +438,7 @@ impl SessionList {
 }
 
 /// The arrow beside a port's number and, over it while the pointer is on
-/// the chip, the × that stops the server (D430): one box of the arrow's
+/// the chip, the × that stops the server (D432): one box of the arrow's
 /// size either way, so nothing moves as the pointer comes or goes. The ×
 /// is a click of its own, past the chip's and the row's. Without
 /// `stoppable` there is only the arrow.

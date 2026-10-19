@@ -71,7 +71,7 @@ while True:
     time.sleep(0.2)
 ";
 
-/// D430: the × on a port's chip stops what listens there — a job with its
+/// D432: the × on a port's chip stops what listens there — a job with its
 /// own group whole, so its parent does not start it again; a server in the
 /// shell's own group alone, the shell left running — and stops nothing for
 /// a port another session listens on, one nobody's listens on, or one the

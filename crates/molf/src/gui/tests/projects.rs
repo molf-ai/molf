@@ -436,7 +436,7 @@ fn a_project_marked_with_an_image_shows_it_once_it_is_fetched(cx: &mut TestAppCo
     assert_eq!(std::fs::read(kept).unwrap(), crate::gui::shell::images::tests::PIXEL, "kept in the state folder");
 }
 
-/// D429: a folded head keeps its mark — a favicon here — at rest, as an
+/// D431: a folded head keeps its mark — a favicon here — at rest, as an
 /// open one does; the chevron takes the mark's place, in the same box,
 /// only while the pointer is over the head, and the mark comes back when
 /// it leaves.

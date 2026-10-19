@@ -2,7 +2,7 @@
 //! browser at once; another host's are forwarded over its `ssh` first —
 //! to the same port here when it is free — and asked again when the link
 //! comes back, and let go of when stopped or no longer listened on. The ×
-//! that takes the arrow's place under the pointer stops the server (D430).
+//! that takes the arrow's place under the pointer stops the server (D432).
 
 use std::time::Duration;
 
@@ -57,7 +57,7 @@ fn a_port_of_this_machine_opens_in_the_browser(cx: &mut TestAppContext) {
     assert!(forwards(&daemon).is_empty(), "nothing to forward from this machine");
 }
 
-/// D430: under the pointer a chip's arrow gives its box to a ×, nothing of
+/// D432: under the pointer a chip's arrow gives its box to a ×, nothing of
 /// the chip moving; the × asks the session's host to stop the server and
 /// opens no browser, and the chip goes with the port. A click on the number
 /// still opens the browser.
@@ -106,7 +106,7 @@ fn the_cross_on_a_port_stops_its_server_in_the_arrow_s_place(cx: &mut TestAppCon
     assert_eq!(stops, 1);
 }
 
-/// D430: what stopped nothing is said with the port — nothing listening any
+/// D432: what stopped nothing is said with the port — nothing listening any
 /// more as news, the session's own program as a problem that stays — and
 /// the chip stays as the host has it.
 #[gpui_kit::test]
@@ -137,7 +137,7 @@ fn a_port_that_could_not_be_stopped_is_said(cx: &mut TestAppContext) {
     );
 }
 
-/// D430: a port of another host forwarded here is let go of here once its
+/// D432: a port of another host forwarded here is let go of here once its
 /// server there is stopped.
 #[gpui_kit::test]
 fn a_stopped_port_s_forward_goes_with_it(cx: &mut TestAppContext) {

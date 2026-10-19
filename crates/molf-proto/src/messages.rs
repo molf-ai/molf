@@ -225,7 +225,7 @@ pub enum Call {
     MarkSeen {
         session: SessionId,
     },
-    /// Stops what listens on `port` among the session's processes (D430):
+    /// Stops what listens on `port` among the session's processes (D432):
     /// the × on the port's chip. Who listens is found afresh, as the ports
     /// of `SessionInfo` are (D330, D420); its process group is signalled
     /// when the whole group is the session's and holds nothing that must

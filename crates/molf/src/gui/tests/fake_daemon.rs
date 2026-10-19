@@ -87,7 +87,7 @@ pub(super) struct StandIn {
     pub(super) refuse_forward: RefCell<Option<String>>,
     /// Every `Upload` is refused, as a disk that is full would.
     pub(super) refuse_upload: std::cell::Cell<bool>,
-    /// Why `StopPort` stops nothing, whatever the port (D430); `None`
+    /// Why `StopPort` stops nothing, whatever the port (D432); `None`
     /// stops a port the session lists.
     pub(super) refuse_stop: RefCell<Option<molf_proto::PortFailure>>,
 
@@ -247,7 +247,7 @@ impl StandIn {
                 }
                 _ => (CallResult::Ok, Vec::new()),
             },
-            // What listens there stops (D430); the daemon's look right after
+            // What listens there stops (D432); the daemon's look right after
             // takes the port off the row, as this does at once.
             Call::StopPort { session, port } => match sessions.iter_mut().find(|s| s.id == session) {
                 _ if self.refuse_stop.borrow().is_some() => {

@@ -180,7 +180,7 @@ fn inodes_of(root: &Path, port: u16) -> HashSet<u64> {
     listening(root).into_iter().filter(|(_, at)| *at == port).map(|(inode, _)| inode).collect()
 }
 
-/// Who holds `port` for `session` now (D430), by the scan's own rule: the
+/// Who holds `port` for `session` now (D432), by the scan's own rule: the
 /// session's processes with one of the port's sockets among their
 /// descriptors; and of them and of the members of their process groups,
 /// whose each is and what each is called.

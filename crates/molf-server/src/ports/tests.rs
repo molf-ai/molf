@@ -98,7 +98,7 @@ fn lsof_says_each_process_s_listening_sockets() {
 
 /// `ps -o pid=,ppid=,pgid=,uid=,ruid=,comm=`: our user's processes only,
 /// each with its group and its program's name — a path with spaces, too
-/// (D430).
+/// (D432).
 #[test]
 fn ps_says_our_processes_with_their_groups_and_names() {
     let text = "  PID  PPID  PGID UID RUID COMM\n    1     0     1    0    0 /sbin/launchd\n  501     1   501 1000 1000 /usr/local/bin/node\n 502 501 501 1000 1000 /Applications/Some App.app/Contents/MacOS/claude\n 503 1 503 1000 0 /usr/bin/sudo\n 504 1 504 1000 1000\n bad line\n";
@@ -180,7 +180,7 @@ mod proc_fixtures {
         }
     }
 
-    /// D430: who holds a port for a session is the scan's answer for that
+    /// D432: who holds a port for a session is the scan's answer for that
     /// port — the session's listeners — with the members of their groups,
     /// whose each is and what each is called; another session's listener
     /// is none of it.

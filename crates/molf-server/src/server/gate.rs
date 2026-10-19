@@ -48,7 +48,7 @@ fn allowed_to_phones(call: &Call) -> bool {
             | Call::SetPinned { .. }
             | Call::Kill { .. }
             // What listens on a session's port, which a phone could stop
-            // from the session's own shell anyway (D430).
+            // from the session's own shell anyway (D432).
             | Call::StopPort { .. }
             | Call::MarkSeen { .. }
             | Call::Submit { .. }

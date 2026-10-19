@@ -223,7 +223,7 @@ impl Connection {
         }
     }
 
-    /// The × on a port's chip (D430), on a thread of its own: a server is
+    /// The × on a port's chip (D432), on a thread of its own: a server is
     /// given seconds to leave, and the connection's thread goes on carrying
     /// keystrokes meanwhile. `None`: the thread answers.
     fn stop_port(&self, id: u32, session: SessionId, port: u16) -> Option<CallResult> {

@@ -661,7 +661,7 @@ fn uploads_and_queued_delivery_calls_coexist_in_both_encodings() {
     }
 }
 
-/// D430: the × on a port's chip is a call of its own, and why it stopped
+/// D432: the × on a port's chip is a call of its own, and why it stopped
 /// nothing is typed — the window's words, the system's quoted.
 #[test]
 fn stopping_a_port_is_a_call_and_its_refusal_is_typed() {

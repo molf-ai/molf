@@ -194,7 +194,7 @@ fn listening_on(port: u16, uid: u32, pids: Option<&[u32]>) -> Option<Vec<u32>> {
     Some(found)
 }
 
-/// Who holds `port` for `session` now (D430), by the scan's own rule:
+/// Who holds `port` for `session` now (D432), by the scan's own rule:
 /// the port's listeners that are the session's by ancestry, else by cwd;
 /// and of them and of the members of their process groups, whose each is
 /// and what each is called. The cwd of those no session's tree holds comes

@@ -1,4 +1,4 @@
-//! Stopping what listens on a session's port (D430): the × on its chip.
+//! Stopping what listens on a session's port (D432): the × on its chip.
 //!
 //! Who listens is found as the scan finds it (D330, D420) — the same rule,
 //! read afresh — so nothing the chip did not stand for is touched: not a
@@ -113,14 +113,14 @@ pub(crate) fn plan(
         .collect())
 }
 
-/// Whether a program of this name is an agent's (D430): kept whatever its
+/// Whether a program of this name is an agent's (D432): kept whatever its
 /// hooks said, since a run the daemon never heard of still must not be
 /// stopped with a server it started.
 pub(crate) fn is_agent(name: &str) -> bool {
     molf_agents::Agent::ALL.iter().any(|agent| agent.name() == name)
 }
 
-/// Stops what listens on `port` for `session` (D430): SIGTERM to each
+/// Stops what listens on `port` for `session` (D432): SIGTERM to each
 /// target, up to [`GRACE`] for the port to be let go of, SIGKILL to the
 /// target of a listener that still holds it, and a moment more. `spared`
 /// are the processes that must live — every session's program and agent;

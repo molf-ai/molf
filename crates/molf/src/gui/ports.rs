@@ -12,7 +12,7 @@
 //! one, still there, answers an identical forward with success.
 //!
 //! The × on a port's chip asks the session's host to stop what listens
-//! there (D430), and lets the forward go with it.
+//! there (D432), and lets the forward go with it.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -176,7 +176,7 @@ impl Shell {
             .detach();
     }
 
-    /// The × on a port's chip (D430): the session's host stops what
+    /// The × on a port's chip (D432): the session's host stops what
     /// listens there, and a forward of the port here goes with it. What
     /// stopped nothing is said with the port; that nothing listens any
     /// more is news, not a problem — the port is free, as asked.

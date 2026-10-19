@@ -210,7 +210,7 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
 - **Не входит:** демон в WSL ([windows-wsl.md](../plan/windows-wsl.md));
   Windows как удалённый хост по `ssh` (`molf-server proxy` за sshd с cmd
   или PowerShell); служба, переживающая logoff (вместе с
-  [daemon-service.md](../plan/daemon-service.md)); Windows 10 и ARM64.
+  [server-service.md](../plan/server-service.md)); Windows 10 и ARM64.
 
 Вопросы владельцу (в [плане](../plan/README.md#ждут-владельца)): подпись
 exe — Smart App Control во включённом состоянии блокирует неподписанный

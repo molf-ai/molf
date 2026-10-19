@@ -5,7 +5,7 @@
 //! phone's core hold the same one, the phone under the lock it already
 //! has; whoever holds it carries out the effects after letting go.
 //!
-//! What only one of them hears — a pin, a row moved, the session in front,
+//! What only one of them hears — a row moved, the session in front,
 //! a session looked at — goes through here too, so one `apply` is the way
 //! in and one `Effect` the way out.
 
@@ -23,8 +23,8 @@ pub enum Event<K: Key> {
     Synced(K::HostId, DaemonState),
     /// An update of a host's daemon.
     Update(K::HostId, Update),
-    /// The link to a host serves, or no longer does: pins and "seen"
-    /// wait for it (D244).
+    /// The link to a host serves, or no longer does: "seen" waits for it
+    /// (D244).
     Online(K::HostId, bool),
     /// A host is out of the client: its sessions and their notes with
     /// it.
@@ -115,7 +115,6 @@ mod tests {
             rows: 24,
             lifecycle: Lifecycle::Running,
             agent: agent.map(|state| AgentInfo { name: "claude".into(), state, what: None, seen: false }),
-            pinned: false,
         }
     }
 
@@ -138,9 +137,9 @@ mod tests {
             .collect()
     }
 
-    /// D251, D244: a list, its link and its updates reach both automata: a
-    /// waiting agent in a list is no news, its change is; a pin waits for
-    /// the link; the list's effects come before the attention's.
+    /// D251: a list and its updates reach both automata: a waiting agent
+    /// in a list is no news, its change is; the list's effects come before
+    /// the attention's.
     #[test]
     fn a_daemons_news_reaches_the_list_and_the_attention() {
         let mut lists: Lists<K> = Lists::default();
@@ -148,15 +147,6 @@ mod tests {
         assert!(notes(&effects).is_empty(), "nothing in a list is news");
         assert_eq!(lists.sessions().arranged().len(), 2);
         assert_eq!(lists.attention().ask(&(host(), 1)), Some(Ask::Waiting));
-
-        let pin = sessions::Event::Pin((host(), 2), true);
-        assert_eq!(lists.apply(Event::Sessions(pin.clone())), [Effect::Sessions(sessions::Effect::Refused(host()))]);
-        lists.apply(Event::Online(host(), true));
-        assert!(
-            lists
-                .apply(Event::Sessions(pin))
-                .contains(&Effect::Sessions(sessions::Effect::SetPinned { key: (host(), 2), pinned: true }))
-        );
 
         let effects =
             lists.apply(Event::Update(host(), Update::SessionChanged { session: info(2, Some(AgentState::Done)) }));

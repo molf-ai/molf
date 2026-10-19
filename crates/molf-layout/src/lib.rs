@@ -498,6 +498,12 @@ impl Workspace {
         self.windows.iter().flat_map(|w| w.tabs()).filter_map(Tab::session).collect()
     }
 
+    /// The sessions on screen: the selected tab of every group of every
+    /// window. A tab behind another in its group is placed, not shown.
+    pub fn shown(&self) -> Vec<SessionId> {
+        self.windows.iter().flat_map(|w| w.groups()).filter_map(|g| g.selected()).filter_map(Tab::session).collect()
+    }
+
     // ── Tabs ────────────────────────────────────────────────────────────
 
     /// Show `session` in a new tab at `place`; the tab is selected and its

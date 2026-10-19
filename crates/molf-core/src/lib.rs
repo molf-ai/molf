@@ -12,8 +12,8 @@
 //!   parts (the seat, `ssh`'s questions, a server put there, the name given)
 //!   in [`line::window`] and the phone's background in [`line::phone`];
 //! - [`status`] — how a host stands, as a function of its link;
-//! - [`sessions`] — every host's sessions as one list, the person's
-//!   order and the pin;
+//! - [`sessions`] — every host's sessions as one list and the person's
+//!   order;
 //! - [`attention`] — what agents ask of the person: notes and "seen";
 //! - [`lists`] — the two above held together: a daemon's news reaches
 //!   both through one `apply`;

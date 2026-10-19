@@ -368,7 +368,7 @@ impl Desk {
         }
         Err(format!(
             "{what}; the list stayed {:?}",
-            last.iter().map(|s| (&s.name, s.pinned, s.agent.is_some())).collect::<Vec<_>>()
+            last.iter().map(|s| (&s.name, s.agent.is_some())).collect::<Vec<_>>()
         ))
     }
 

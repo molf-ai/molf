@@ -1,5 +1,5 @@
 //! The sessions as the window knows them: every host's list with the
-//! person's order over it and the pin, and what agents ask of the person —
+//! person's order over it, and what agents ask of the person —
 //! both held together by `molf_core::lists`, as the phone holds them — and
 //! what is the window's alone beside them: when a session was last looked
 //! at (S6) and the bell dot of its tab (T10).
@@ -78,8 +78,8 @@ impl SessionTable {
         self.sessions().contains(&key)
     }
 
-    /// Every session, as the list shows them: the pinned first, in the
-    /// person's order (D115, D210).
+    /// Every session, as the list shows them, in the person's order
+    /// (D210).
     pub fn all(&self) -> Vec<(Key, &SessionInfo)> {
         self.sessions().arranged().iter().filter_map(|k| Some((*k, self.get(*k)?))).collect()
     }
@@ -89,18 +89,12 @@ impl SessionTable {
         self.sessions().of(&host)
     }
 
-    /// How many rows are pinned: they are the list's first.
-    pub fn pinned_count(&self) -> usize {
-        self.sessions().pinned_count()
-    }
-
     /// The person's order, for `windows.json`.
     pub fn order(&self) -> &Order<Key> {
         self.sessions().order()
     }
 
-    /// Whether the link to `host` serves: pins and "seen" wait for it
-    /// (D244).
+    /// Whether the link to `host` serves: "seen" waits for it (D244).
     #[must_use]
     pub fn set_online(&mut self, host: HostId, online: bool) -> Vec<Change> {
         self.lists.apply(lists::Event::Online(host, online))
@@ -157,30 +151,24 @@ impl SessionTable {
         changes
     }
 
-    /// The row put by the person at `index` of the list — counted once it
-    /// is taken out — into the section `pinned` names.
+    /// The row put by the person at `index` of the list, counted once it
+    /// is taken out.
     #[must_use]
-    pub fn place(&mut self, key: Key, index: usize, pinned: bool) -> Vec<Change> {
-        self.arrange(sessions::Event::Place { key, index, pinned, among: None })
+    pub fn place(&mut self, key: Key, index: usize) -> Vec<Change> {
+        self.arrange(sessions::Event::Place { key, index, among: None })
     }
 
     /// The row dragged to `to` of the list — counted with it still there —
-    /// and let go, into the section `pinned` names.
+    /// and let go.
     #[must_use]
-    pub fn move_row(&mut self, key: Key, to: usize, pinned: bool) -> Vec<Change> {
-        self.arrange(sessions::Event::Move { key, to, pinned, among: None })
+    pub fn move_row(&mut self, key: Key, to: usize) -> Vec<Change> {
+        self.arrange(sessions::Event::Move { key, to, among: None })
     }
 
     /// A row's move the window's rules decided (`molf_core::window`).
     #[must_use]
     pub fn arrange(&mut self, event: sessions::Event<Key>) -> Vec<Change> {
         self.lists.apply(lists::Event::Sessions(event))
-    }
-
-    /// Pinned or not (D115).
-    #[must_use]
-    pub fn pin(&mut self, key: Key, pinned: bool) -> Vec<Change> {
-        self.arrange(sessions::Event::Pin(key, pinned))
     }
 
     /// Looked at now: first in the switcher.
@@ -234,7 +222,6 @@ mod tests {
             rows: 24,
             lifecycle: molf_proto::Lifecycle::Running,
             agent: None,
-            pinned: false,
         }
     }
 

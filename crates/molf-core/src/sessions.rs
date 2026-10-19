@@ -1,13 +1,7 @@
 //! Every host's sessions as one list (S3, D210, D211): each daemon's
-//! list as it says it, the person's order laid over all of them, and the
-//! pin — the one property of a session a client changes and its daemon
-//! keeps (D115, D233). The window and the phone hold the same one; the
-//! window shows every host at once, the phone one at a time, and both
-//! move rows through it.
-//!
-//! A pin is not made without the link to its host (D244): the daemon
-//! could not be told, and its next list would put the flag back with the
-//! row moved.
+//! list as it says it, and the person's order laid over all of them. The
+//! window and the phone hold the same one; the window shows every host at
+//! once, the phone one at a time, and both move rows through it.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -78,24 +72,19 @@ pub enum Event<K: Key> {
     Online(K::HostId, bool),
     /// A host is out of the client: its sessions with it.
     Dropped(K::HostId),
-    /// Pinned or not, by the person (D115): the row goes to the line
-    /// between the sections.
-    Pin(K, bool),
-    /// The row put by the person at `index` — counted once it is taken out
-    /// — into the section `pinned` names. Among every row shown, or among
-    /// one host's when the client shows one at a time.
-    Place { key: K, index: usize, pinned: bool, among: Option<K::HostId> },
+    /// The row put by the person at `index`, counted once it is taken
+    /// out. Among every row shown, or among one host's when the client
+    /// shows one at a time.
+    Place { key: K, index: usize, among: Option<K::HostId> },
     /// The row dragged to `to` and let go: `to` counts the rows as they
     /// were shown, the dragged one still among them; otherwise as `Place`.
-    Move { key: K, to: usize, pinned: bool, among: Option<K::HostId> },
+    Move { key: K, to: usize, among: Option<K::HostId> },
     /// The order the client kept from its last run.
     Restore(Order<K>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect<K: Key> {
-    /// Tell the host's daemon the pin.
-    SetPinned { key: K, pinned: bool },
     /// A host's rows changed — added, gone, renamed, moved. A client
     /// that draws the list from this state on every frame (the window)
     /// needs nothing from it.
@@ -108,73 +97,31 @@ pub enum Effect<K: Key> {
     Arranged,
     /// The person's order changed: worth keeping.
     OrderChanged,
-    /// A gesture was refused (D244): the row stays where it was, and a
-    /// client that already moved it on its screen draws it back (the
-    /// phone's drag does; the window's moves nothing before this answers).
-    Refused(K::HostId),
 }
 
-/// What a row carried across the list is over, as the gesture reads it
-/// (S3, D149): the geometry is the client's, the place is decided here.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Over<K> {
-    /// Another row: the carried one goes before it, or after it with
-    /// `after`, into that row's section.
-    Row { key: K, after: bool },
-    /// The Pinned heading, or its empty slot: the very top, pinned.
-    Top,
-    /// The line between the sections, the carried row `below` it or above.
-    Line { below: bool },
-}
-
-/// Where a carried row stands while it is carried, before anything is
-/// told: its index among `rows` with it taken out, and its section.
-/// `rows` are as shown — pinned first, each with its section as it was
-/// when the row was picked up. `None`: it stays where it is.
-///
-/// The section is the neighbour's, so the pinned stay first wherever the
-/// row goes; across the line it lands at the line — the end of the pinned
-/// or the start of the others, as a pin does (D115).
-pub fn carry<K: PartialEq>(rows: &[(K, bool)], moving: &K, over: Over<K>) -> Option<(usize, bool)> {
-    let pinned = rows.iter().find(|(k, _)| k == moving)?.1;
-    let others = || rows.iter().filter(|(k, _)| k != moving);
-    match over {
-        Over::Row { key, after } => {
-            let at = others().position(|(k, _)| *k == key)?;
-            let side = others().nth(at)?.1;
-            Some((at + usize::from(after), side))
-        }
-        Over::Top => Some((0, true)),
-        // Already on that side of the line: nothing crosses.
-        Over::Line { below } if below != pinned => None,
-        Over::Line { below } => Some((others().filter(|(_, p)| *p).count(), !below)),
+/// Where a row carried across the list stands while it is carried
+/// (S3, D149), before anything is told: before `over`, or after it with
+/// `after`, counted among `rows` — as shown — with the carried one taken
+/// out. The geometry is the client's, the place is decided here. `None`:
+/// it stays where it is.
+pub fn carry<K: PartialEq>(rows: &[K], moving: &K, over: &K, after: bool) -> Option<usize> {
+    if !rows.contains(moving) || over == moving {
+        return None;
     }
+    let at = rows.iter().filter(|k| *k != moving).position(|k| k == over)?;
+    Some(at + usize::from(after))
 }
 
-/// One step of a row up or down the list as shown (S3, D115) — a screen
-/// reader's Move up and Move down — then where it lands is [`carry`]'s. The
-/// line between the sections is a step of its own: the first unpinned row
-/// steps up across it into the pinned, the last pinned steps down into the
-/// others. `None`: no step that way.
-pub fn step<K: PartialEq + Clone>(rows: &[(K, bool)], moving: &K, up: bool) -> Option<(usize, bool)> {
-    let at = rows.iter().position(|(k, _)| k == moving)?;
-    let pinned = rows[at].1;
-    let over = if up {
-        let above = at.checked_sub(1).map(|i| &rows[i]);
-        match above {
-            _ if !pinned && above.is_none_or(|(_, p)| *p) => Over::Line { below: false },
-            Some((key, _)) => Over::Row { key: key.clone(), after: false },
-            None => return None,
-        }
+/// One step of a row up or down the list as shown (S3) — a screen
+/// reader's Move up and Move down — then where it lands is [`carry`]'s.
+/// `None`: no step that way.
+pub fn step<K: PartialEq>(rows: &[K], moving: &K, up: bool) -> Option<usize> {
+    let at = rows.iter().position(|k| k == moving)?;
+    if up {
+        carry(rows, moving, rows.get(at.checked_sub(1)?)?, false)
     } else {
-        let below = rows.get(at + 1);
-        match below {
-            _ if pinned && below.is_none_or(|(_, p)| !p) => Over::Line { below: true },
-            Some((key, _)) => Over::Row { key: key.clone(), after: true },
-            None => return None,
-        }
-    };
-    carry(rows, moving, over)
+        carry(rows, moving, rows.get(at + 1)?, true)
+    }
 }
 
 pub struct Sessions<K: Key> {
@@ -211,8 +158,7 @@ impl<K: Key> Sessions<K> {
         self.lists.get(&key.host()).is_some_and(|list| list.contains(key.id()))
     }
 
-    /// Every session as the list shows it: the pinned first, in the
-    /// person's order (D115, D210).
+    /// Every session as the list shows it, in the person's order (D210).
     pub fn arranged(&self) -> &[K] {
         &self.arranged
     }
@@ -246,11 +192,6 @@ impl<K: Key> Sessions<K> {
         Some(if session.agent.is_some() { Stop::Ask { incarnation } } else { Stop::Kill { incarnation } })
     }
 
-    /// How many rows are pinned: they are the list's first.
-    pub fn pinned_count(&self) -> usize {
-        self.lists.values().map(SessionList::pinned_count).sum()
-    }
-
     pub fn order(&self) -> &Order<K> {
         &self.order
     }
@@ -267,12 +208,9 @@ impl<K: Key> Sessions<K> {
         hosts.into_iter().filter(|c| self.online.contains(c)).collect()
     }
 
-    /// Every session with its side, in the order the lists hold them.
-    fn incoming(&self) -> Vec<(K, bool)> {
-        self.lists
-            .iter()
-            .flat_map(|(c, list)| list.all().iter().map(move |s| (K::new(c.clone(), s.id), s.pinned)))
-            .collect()
+    /// Every session, in the order the lists hold them.
+    fn incoming(&self) -> Vec<K> {
+        self.lists.iter().flat_map(|(c, list)| list.all().iter().map(move |s| K::new(c.clone(), s.id))).collect()
     }
 
     fn arrange(&mut self, out: &mut Vec<Effect<K>>) {
@@ -319,9 +257,8 @@ impl<K: Key> Sessions<K> {
                 self.forget_gone(&host, &mut out);
                 self.arrange(&mut out);
             }
-            Event::Pin(key, pinned) => self.pin(key, pinned, &mut out),
-            Event::Place { key, index, pinned, among } => self.place(key, index, pinned, among, &mut out),
-            Event::Move { key, to, pinned, among } => {
+            Event::Place { key, index, among } => self.place(key, index, among, &mut out),
+            Event::Move { key, to, among } => {
                 // A session that ended while it was dragged has no place to
                 // move from, and nothing to ask the daemon.
                 let shown = match &among {
@@ -331,7 +268,7 @@ impl<K: Key> Sessions<K> {
                 let Some(from) = shown.iter().position(|k| *k == key) else { return out };
                 // The order's index is counted once the row is taken out.
                 let index = if to > from { to - 1 } else { to };
-                self.place(key, index, pinned, among, &mut out);
+                self.place(key, index, among, &mut out);
             }
             Event::Restore(order) => {
                 self.order = order;
@@ -344,24 +281,13 @@ impl<K: Key> Sessions<K> {
     fn update(&mut self, host: K::HostId, update: Update, out: &mut Vec<Effect<K>>) {
         match update {
             Update::SessionAdded { session } | Update::SessionChanged { session } => {
-                let key = K::new(host.clone(), session.id);
                 let list = self.lists.entry(host.clone()).or_default();
-                // Pinned or unpinned elsewhere — another window, the phone:
-                // to the line here too (D115). This client's own pins are on
-                // the list before the daemon's echo, and neither the echo
-                // nor an update older than it is a flip.
-                let flipped = list.flips(&session);
                 let added = !list.contains(session.id);
                 list.upsert(session);
-                if flipped {
-                    let incoming = self.incoming();
-                    self.order.pin(incoming, key);
-                    out.push(Effect::OrderChanged);
-                }
                 out.push(Effect::Rows(host));
                 // A change in place moves no row: an agent's state comes
-                // far more often than a new session or a pin.
-                if added || flipped {
+                // far more often than a new session.
+                if added {
                     self.arrange(out);
                 }
             }
@@ -388,46 +314,17 @@ impl<K: Key> Sessions<K> {
         }
     }
 
-    fn pin(&mut self, key: K, pinned: bool, out: &mut Vec<Effect<K>>) {
-        let host = key.host();
-        if !self.online.contains(&host) {
-            out.push(Effect::Refused(host));
+    fn place(&mut self, key: K, index: usize, among: Option<K::HostId>, out: &mut Vec<Effect<K>>) {
+        if !self.contains(&key) {
             return;
         }
-        if self.get(&key).is_none_or(|s| s.pinned == pinned) {
-            return;
-        }
-        if let Some(list) = self.lists.get_mut(&host) {
-            list.set_pinned(key.id(), pinned);
-        }
-        let incoming = self.incoming();
-        self.order.pin(incoming, key.clone());
-        out.extend([Effect::SetPinned { key, pinned }, Effect::OrderChanged, Effect::Rows(host)]);
-        self.arrange(out);
-    }
-
-    fn place(&mut self, key: K, index: usize, pinned: bool, among: Option<K::HostId>, out: &mut Vec<Effect<K>>) {
-        let host = key.host();
-        let Some(was) = self.get(&key).map(|s| s.pinned) else { return };
-        if was != pinned && !self.online.contains(&host) {
-            out.push(Effect::Refused(host));
-            return;
-        }
-        if let Some(list) = self.lists.get_mut(&host) {
-            // On the list at once, so that the daemon's echo is no flip.
-            list.set_pinned(key.id(), pinned);
-        }
-        // The index counts the list as it was shown; a row put on the
-        // wrong side of the line for its pin lands at the line.
+        // The index counts the list as it was shown.
         let shown = match &among {
             Some(among) => self.arranged_of(among),
             None => self.arranged.clone(),
         };
         self.order.place(&shown, key.clone(), index);
-        if was != pinned {
-            out.push(Effect::SetPinned { key, pinned });
-        }
-        out.extend([Effect::OrderChanged, Effect::Rows(host)]);
+        out.extend([Effect::OrderChanged, Effect::Rows(key.host())]);
         self.arrange(out);
     }
 }
@@ -452,12 +349,7 @@ mod tests {
             rows: 24,
             lifecycle: Lifecycle::Running,
             agent: None,
-            pinned: false,
         }
-    }
-
-    fn pinned(id: u64) -> SessionInfo {
-        SessionInfo { pinned: true, ..info(id) }
     }
 
     fn sessions(ids: &[u64]) -> Sessions<K> {
@@ -479,57 +371,6 @@ mod tests {
         sessions.arranged().to_vec()
     }
 
-    /// D115: pinned — the end of the pinned rows; unpinned — the start of
-    /// the others, whatever the creation order; the daemon is told.
-    #[test]
-    fn a_pin_goes_to_the_line() {
-        let mut s = sessions(&[1, 2, 3]);
-        assert!(s.apply(Event::Pin(k(1), true)).contains(&Effect::SetPinned { key: k(1), pinned: true }));
-        s.apply(Event::Pin(k(3), true));
-        assert_eq!(shown(&s), vec![k(1), k(3), k(2)]);
-        s.apply(Event::Pin(k(1), false));
-        assert_eq!(shown(&s), vec![k(3), k(1), k(2)]);
-        assert_eq!(s.apply(Event::Pin(k(9), true)), [], "no such session");
-        assert_eq!(s.apply(Event::Pin(k(3), true)), [], "pinned already");
-        // Pinned elsewhere, heard from the daemon: to the line as well.
-        s.apply(changed(pinned(2)));
-        assert_eq!(shown(&s), vec![k(3), k(2), k(1)]);
-    }
-
-    /// The review of 2026-10-12: a row dropped across the line stays where
-    /// it was dropped though the daemon says something older first, then
-    /// echoes the pin; neither is undone (fixed twice in the copies).
-    #[test]
-    fn a_drop_across_the_line_outlives_an_update_older_than_the_pin() {
-        let mut s = sessions(&[1, 2, 3]);
-        s.apply(Event::Pin(k(1), true));
-        s.apply(changed(pinned(1)));
-        let effects = s.apply(Event::Place { key: k(3), index: 0, pinned: true, among: None });
-        assert!(effects.contains(&Effect::SetPinned { key: k(3), pinned: true }));
-        assert_eq!(shown(&s), vec![k(3), k(1), k(2)]);
-        s.apply(changed(info(3)));
-        assert_eq!(shown(&s), vec![k(3), k(1), k(2)], "the older update moved the row");
-        s.apply(changed(pinned(3)));
-        assert_eq!(shown(&s), vec![k(3), k(1), k(2)], "the echo moved the row");
-        // Unpinned elsewhere afterwards: a flip, to the line.
-        s.apply(changed(info(3)));
-        assert_eq!(shown(&s), vec![k(1), k(3), k(2)]);
-    }
-
-    /// D244: without the link to its host a row is neither pinned nor
-    /// moved across the line; inside its section it moves.
-    #[test]
-    fn a_pin_waits_for_the_host() {
-        let mut s = sessions(&[1, 2, 3]);
-        s.apply(Event::Online(0, false));
-        assert_eq!(s.apply(Event::Pin(k(2), true)), [Effect::Refused(0)]);
-        assert_eq!(s.apply(Event::Place { key: k(3), index: 0, pinned: true, among: None }), [Effect::Refused(0)]);
-        assert_eq!(shown(&s), vec![k(1), k(2), k(3)]);
-        s.apply(Event::Place { key: k(3), index: 0, pinned: false, among: None });
-        assert_eq!(shown(&s), vec![k(3), k(1), k(2)], "within its side");
-        assert!(!s.get(&k(3)).unwrap().pinned);
-    }
-
     /// D210: a row of another host goes between two of this one's and
     /// stays there; a host back with fewer sessions loses only those.
     #[test]
@@ -539,11 +380,10 @@ mod tests {
         s.apply(Event::Online(3, true));
         let far = K::new(3, 1);
         assert_eq!(shown(&s), vec![k(1), k(2), far], "never placed: in the order they came");
-        s.apply(Event::Place { key: far, index: 1, pinned: false, among: None });
+        s.apply(Event::Place { key: far, index: 1, among: None });
         assert_eq!(shown(&s), vec![k(1), far, k(2)]);
-        s.apply(Event::Place { key: k(2), index: 0, pinned: true, among: None });
+        s.apply(Event::Place { key: k(2), index: 0, among: None });
         assert_eq!(shown(&s), vec![k(2), k(1), far]);
-        assert_eq!(s.pinned_count(), 1);
         s.apply(Event::Update(0, Update::SessionAdded { session: info(4) }));
         assert_eq!(shown(&s), vec![k(2), k(1), far, k(4)]);
         s.apply(Event::Listed(3, vec![]));
@@ -562,7 +402,7 @@ mod tests {
         s.apply(Event::Listed(a.clone(), vec![info(1), info(2)]));
         s.apply(Event::Listed(b.clone(), vec![info(1)]));
         s.apply(Event::Online(a.clone(), true));
-        s.apply(Event::Place { key: (a.clone(), 2), index: 0, pinned: false, among: Some(a.clone()) });
+        s.apply(Event::Place { key: (a.clone(), 2), index: 0, among: Some(a.clone()) });
         assert_eq!(s.arranged_of(&a), vec![(a.clone(), 2), (a.clone(), 1)]);
         assert_eq!(s.arranged().last(), Some(&(b, 1)));
     }
@@ -573,7 +413,7 @@ mod tests {
     #[test]
     fn a_dragged_row_lands_where_it_was_let_go() {
         let mut s = sessions(&[1, 2, 3, 4]);
-        let drag = |key, to| Event::Move { key, to, pinned: false, among: None };
+        let drag = |key, to| Event::Move { key, to, among: None };
         s.apply(drag(k(1), 3));
         assert_eq!(shown(&s), vec![k(2), k(3), k(1), k(4)], "down: before the fourth row");
         s.apply(drag(k(4), 0));
@@ -588,7 +428,7 @@ mod tests {
         let (a, b) = (String::from("a"), String::from("b"));
         s.apply(Event::Listed(b.clone(), vec![info(1)]));
         s.apply(Event::Listed(a.clone(), vec![info(1), info(2), info(3)]));
-        s.apply(Event::Move { key: (a.clone(), 1), to: 2, pinned: false, among: Some(a.clone()) });
+        s.apply(Event::Move { key: (a.clone(), 1), to: 2, among: Some(a.clone()) });
         assert_eq!(s.arranged_of(&a), vec![(a.clone(), 2), (a.clone(), 1), (a, 3)], "counted among its own");
     }
 
@@ -624,53 +464,28 @@ mod tests {
         assert_eq!(s.spawn_targets([0, 3, 5]), vec![0]);
     }
 
-    /// A screen reader's step: one row at a time, the line a step of its
-    /// own, nothing past either end.
+    /// A screen reader's step: one row at a time, nothing past either end.
     #[test]
-    fn a_step_crosses_the_line_as_a_step_of_its_own() {
-        let rows = [(1, true), (2, true), (3, false), (4, false)];
+    fn a_step_is_one_row() {
+        let rows = [1, 2, 3];
         assert_eq!(step(&rows, &1, true), None, "the top");
-        assert_eq!(step(&rows, &2, true), Some((0, true)));
-        assert_eq!(step(&rows, &2, false), Some((1, false)), "the last pinned: down across the line");
-        assert_eq!(step(&rows, &3, true), Some((2, true)), "the first unpinned: up across the line");
-        assert_eq!(step(&rows, &3, false), Some((3, false)));
-        assert_eq!(step(&rows, &4, false), None, "the end");
+        assert_eq!(step(&rows, &2, true), Some(0));
+        assert_eq!(step(&rows, &2, false), Some(2));
+        assert_eq!(step(&rows, &3, false), None, "the end");
         assert_eq!(step(&rows, &9, true), None, "not shown");
-        let loose = [(1, false), (2, false)];
-        assert_eq!(step(&loose, &1, true), Some((0, true)), "nothing pinned: up is a pin");
     }
 
-    /// S3, D115: a carried row takes the section of the row it goes next
-    /// to; the Pinned heading is the top; across the line it lands at the
-    /// line, and short of it nowhere new.
+    /// S3: a carried row lands before or after the row it is over, counted
+    /// without itself.
     #[test]
-    fn a_carried_row_lands_in_its_neighbours_section() {
-        // Two pinned, three not; 4 is carried.
-        let rows = [(1, true), (2, true), (3, false), (4, false), (5, false)];
-        let row = |key, after| Over::Row { key, after };
-        assert_eq!(carry(&rows, &4, row(1, false)), Some((0, true)), "before a pinned row: pinned");
-        assert_eq!(carry(&rows, &4, row(2, true)), Some((2, true)), "after the last pinned");
-        assert_eq!(carry(&rows, &4, row(3, false)), Some((2, false)));
-        assert_eq!(carry(&rows, &4, row(5, true)), Some((4, false)), "past the end");
-        assert_eq!(carry(&rows, &4, Over::Top), Some((0, true)));
-        assert_eq!(carry(&rows, &4, Over::Line { below: false }), Some((2, true)), "up across: the end of the pinned");
-        assert_eq!(carry(&rows, &4, Over::Line { below: true }), None, "below already");
-        assert_eq!(
-            carry(&rows, &1, Over::Line { below: true }),
-            Some((1, false)),
-            "down across: the start of the others"
-        );
-        assert_eq!(carry(&rows, &1, Over::Line { below: false }), None);
-        assert_eq!(carry(&rows, &4, row(4, false)), None, "over itself");
-        assert_eq!(carry(&rows, &9, Over::Top), None, "not shown");
-        // Nothing pinned: the empty Pinned slot is the top, and the line
-        // has nothing above it.
-        let loose = [(1, false), (2, false)];
-        assert_eq!(carry(&loose, &2, Over::Top), Some((0, true)));
-        assert_eq!(carry(&loose, &2, Over::Line { below: false }), Some((0, true)));
-        // Everything pinned: the line is the end.
-        let all = [(1, true), (2, true)];
-        assert_eq!(carry(&all, &1, Over::Line { below: true }), Some((1, false)));
+    fn a_carried_row_lands_next_to_the_row_it_is_over() {
+        let rows = [1, 2, 3, 4, 5];
+        assert_eq!(carry(&rows, &4, &1, false), Some(0));
+        assert_eq!(carry(&rows, &4, &2, true), Some(2));
+        assert_eq!(carry(&rows, &4, &5, true), Some(4), "past the end");
+        assert_eq!(carry(&rows, &1, &3, false), Some(1), "down: the gap it left is not counted");
+        assert_eq!(carry(&rows, &4, &4, false), None, "over itself");
+        assert_eq!(carry(&rows, &9, &1, false), None, "not shown");
     }
 
     /// Two daemons number their sessions alike; the client tells them apart.

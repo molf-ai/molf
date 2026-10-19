@@ -36,7 +36,7 @@ use serde::Serialize;
 
 use super::{
     host::status::Kind,
-    shell::{self, Shell},
+    shell::{self, Shell, config::FileToOpen},
     table::LOCAL,
 };
 use crate::gui::scale::rems_from_px;
@@ -503,18 +503,14 @@ impl SettingsView {
                 )
                 .on_click(move |_, _, cx| {
                     shell::later(cx, move |shell, cx| {
-                        let (host, path) = match file {
-                            File::Settings => (LOCAL, shell.dirs().settings_file()),
-                            File::Keymap => (LOCAL, shell.dirs().keymap_file()),
-                            // A path on the machine of the daemon these
-                            // pages are about.
-                            File::Daemon => {
-                                let host = shell.settings_host();
-                                (host, shell.machine_of(host).daemon_file.as_path().to_path_buf())
-                            }
+                        let file = match file {
+                            File::Settings => FileToOpen::Settings,
+                            File::Keymap => FileToOpen::Keymap,
+                            // The daemon these pages are about.
+                            File::Daemon => FileToOpen::Daemon(shell.settings_host()),
                         };
                         let window = shell.active_window();
-                        shell.open_config_file(host, path, window, cx);
+                        shell.open_config_file(file, window, cx);
                     })
                 })
         });

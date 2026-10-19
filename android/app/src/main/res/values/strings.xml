@@ -62,12 +62,8 @@
 
     <!-- Sessions -->
     <string name="back">Back</string>
-    <string name="pinned">Pinned</string>
-    <string name="sessions">Sessions</string>
     <string name="move_up">Move up</string>
     <string name="move_down">Move down</string>
-    <string name="drop_to_pin">Drop here to pin</string>
-    <string name="drop_to_unpin">Drop here to unpin</string>
     <string name="no_sessions">No sessions on this host.</string>
     <string name="no_sessions_yet">No sessions seen yet. They appear once the host answers.</string>
 
@@ -75,8 +71,6 @@
     <string name="new_session">New session</string>
     <string name="session_actions">Session actions</string>
     <string name="rename">Rename</string>
-    <string name="pin">Pin</string>
-    <string name="unpin">Unpin</string>
     <string name="reset_name">Reset name</string>
     <string name="stop">Stop</string>
     <string name="rename_title">Rename the session</string>
@@ -116,7 +110,6 @@
     <string name="notice_no_such_session">That session is gone.</string>
     <string name="notice_copy_failed">The text could not be copied.</string>
     <string name="notice_rename_refused">The session could not be renamed.</string>
-    <string name="notice_pin_refused">The pin could not be changed.</string>
     <string name="notice_spawn_failed">A new session could not be started.</string>
     <string name="notice_stale">The text moved before it was copied. Select it again.</string>
 

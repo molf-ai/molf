@@ -533,7 +533,7 @@ class CoreBridgeTest {
     }
 
     @Test
-    fun renameAndPinGoToTheRowsHostAndCloseTheirStep() {
+    fun renameGoesToTheRowsHostAndClosesItsStep() {
         onHost("a")
         bridge.showRename("a", 1u)
         assertEquals(SessionId("a", 1u), state.renaming)
@@ -542,11 +542,10 @@ class CoreBridgeTest {
         bridge.showRename("a", 1u)
         bridge.rename("a", 1u, "x")
         assertNull(state.renaming)
-        bridge.setPinned("a", 1u, true)
         bridge.rename("a", 1u, null)
         // A row of another host, as the list of all shows it.
-        bridge.setPinned("b", 3u, false)
-        assertEquals(listOf("rename a 1 x", "setPinned a 1 true", "rename a 1 null", "setPinned b 3 false"), core.calls)
+        bridge.rename("b", 3u, "y")
+        assertEquals(listOf("rename a 1 x", "rename a 1 null", "rename b 3 y"), core.calls)
     }
 
     /// The person's changes reach the core in the order they were made,
@@ -572,23 +571,22 @@ class CoreBridgeTest {
 
         bridge.rename("a", 2u, "x")
         bridge.rename("a", 2u, null)
-        bridge.setPinned("a", 2u, true)
-        bridge.reorder("a", 2u, 0, true)
+        bridge.reorder("a", 2u, 0)
         bridge.setVoiceHost("a")
         bridge.askStop("a", 2u)
         bridge.forget("a")
         assertEquals(emptyList<Runnable>(), pooled)
         while (lane.isNotEmpty()) lane.toList().also { lane.clear() }.forEach { it.run() }
         assertEquals(
-            listOf("rename a 2 x", "rename a 2 null", "setPinned a 2 true", "reorder a 2 0 true", "setVoiceHost a", "stopSession a 2 4", "forget a"),
+            listOf("rename a 2 x", "rename a 2 null", "reorder a 2 0", "setVoiceHost a", "stopSession a 2 4", "forget a"),
             core.calls,
         )
     }
 
     @Test
     fun reorderGoesToTheRowsHost() {
-        bridge.reorder("a", 1u, 2, true)
-        assertEquals(listOf("reorder a 1 2 true"), core.calls)
+        bridge.reorder("a", 1u, 2)
+        assertEquals(listOf("reorder a 1 2"), core.calls)
     }
 
     /// Plan/remote.md, step 8: all hosts at once while there are two,
@@ -704,8 +702,8 @@ class CoreBridgeTest {
     // ------------------------------------------------------------ fixtures
 
     private val workstation = HostInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), HostStatus(HostKind.CONNECTED, HostReason.CONNECTED, null), 2u, 1u, false, false, false)
-    private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", pinned = false, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
-    private val shell = SessionRow(2u, 1u, "~", "/home/me", pinned = false, running = true, agent = null)
+    private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
+    private val shell = SessionRow(2u, 1u, "~", "/home/me", running = true, agent = null)
     private val picture = ScreenSnapshot(3u, 40u, emptyList(), 0u, ScrollPosition(0u, 0f), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
 
     private fun host(id: String) = HostInfo(id, id, listOf("10.0.0.1:7337"), HostStatus(HostKind.CONNECTED, HostReason.CONNECTED, null), 0u, 0u, false, false, false)
@@ -788,8 +786,7 @@ private class ScriptedCore : CoreInterface {
         return spawn.invoke()
     }
     override fun rename(host: String, session: ULong, name: String?) { calls += "rename $host $session $name" }
-    override fun setPinned(host: String, session: ULong, pinned: Boolean) { calls += "setPinned $host $session $pinned" }
-    override fun reorder(host: String, session: ULong, index: UInt, pinned: Boolean) { calls += "reorder $host $session $index $pinned" }
+    override fun reorder(host: String, session: ULong, index: UInt) { calls += "reorder $host $session $index" }
     override fun stopOf(host: String, session: ULong): Stop? = stop(host, session)
     override fun stopSession(host: String, session: ULong, incarnation: UInt) { calls += "stopSession $host $session $incarnation" }
     override fun spawnTargets(): List<String> = targets

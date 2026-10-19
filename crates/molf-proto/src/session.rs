@@ -73,10 +73,6 @@ pub struct SessionInfo {
     pub lifecycle: Lifecycle,
     #[serde(default)]
     pub agent: Option<AgentInfo>,
-    /// Pinned by the person (D115): at the top of the list, and closing its
-    /// tab hides it instead of ending it.
-    #[serde(default)]
-    pub pinned: bool,
 }
 
 /// Total rows of scrollable area, where the viewport starts, and how tall it

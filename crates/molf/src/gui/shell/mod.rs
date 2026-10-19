@@ -252,6 +252,7 @@ impl Shell {
                     writer: None,
                     write_failed: false,
                     windows: HashMap::new(),
+                    unseen: HashSet::new(),
                     drag: None,
                 },
                 table: SessionTable::default(),

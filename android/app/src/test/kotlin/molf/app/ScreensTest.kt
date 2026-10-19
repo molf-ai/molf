@@ -115,16 +115,16 @@ class ScreensTest {
         hears = false,
     )
     private val homeRows = listOf(
-        SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", pinned = true, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false)),
-        SessionRow(2u, 1u, "nixos", "/home/me/nixos", pinned = false, running = true, agent = AgentRow("claude", AgentDot.WORKING, seen = false)),
-        SessionRow(3u, 1u, "review voice plan", "/home/me/projects/molf", pinned = false, running = true, agent = AgentRow("codex", AgentDot.DONE, seen = false)),
-        SessionRow(4u, 1u, "build", "/home/me/projects/molf", pinned = false, running = true, agent = null),
-        SessionRow(5u, 1u, "~", "/home/me", pinned = false, running = true, agent = null),
+        SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false)),
+        SessionRow(2u, 1u, "nixos", "/home/me/nixos", running = true, agent = AgentRow("claude", AgentDot.WORKING, seen = false)),
+        SessionRow(3u, 1u, "review voice plan", "/home/me/projects/molf", running = true, agent = AgentRow("codex", AgentDot.DONE, seen = false)),
+        SessionRow(4u, 1u, "build", "/home/me/projects/molf", running = true, agent = null),
+        SessionRow(5u, 1u, "~", "/home/me", running = true, agent = null),
     )
     /// The rows a host shows before its daemon's: daemon.jsonc's, from
     /// the core (MB6).
     private val defaultKeys = defaultExtraKeys()
-    private val noMenu = SessionMenu(onRename = {}, onPin = { _, _ -> }, onResetName = {}, onStop = {})
+    private val noMenu = SessionMenu(onRename = {}, onResetName = {}, onStop = {})
 
     @Composable
     private fun Home(
@@ -134,7 +134,7 @@ class ScreensTest {
         onChoose: (Current) -> Unit = {},
         onOpen: (SessionRow) -> Unit = {},
         menu: SessionMenu = noMenu,
-        onReorder: (SessionRow, Int, Boolean) -> Unit = { _, _, _ -> },
+        onReorder: (SessionRow, Int) -> Unit = { _, _ -> },
         sheetUp: Boolean = false,
         all: Boolean = false,
         sessionsOf: (String) -> List<SessionRow> = { emptyList() },
@@ -146,7 +146,7 @@ class ScreensTest {
         HomeScreen(
             hosts = hosts, current = current, sessions = sessions, onChoose = onChoose, onPair = onPair, onLink = {}, onForget = {},
             onNew = {}, onOpen = { _, row -> onOpen(row) }, menuFor = { menu },
-            onReorder = { _, row, index, pinned -> onReorder(row, index, pinned) }, all = all, sessionsOf = sessionsOf,
+            onReorder = { _, row, index -> onReorder(row, index) }, all = all, sessionsOf = sessionsOf,
             sheetUp = sheetUp, onRetry = onRetry, allHosts = allHosts,
         )
     }
@@ -244,7 +244,7 @@ class ScreensTest {
     /// With one host the name opens the list too: the host and
     /// Pair a host.
     /// Plan/remote.md, step 8: every host's sessions, a section each,
-    /// the pinned rows over a thin line; an unreachable one dimmed.
+    /// in the person's order; an unreachable one dimmed.
     @Test
     fun homeAll() {
         compose.setContent {
@@ -256,7 +256,7 @@ class ScreensTest {
                     when (id) {
                         workstation.id -> homeRows.take(3)
                         laptop2.id -> homeRows.drop(3)
-                        else -> listOf(homeRows[1].copy(id = 9u, pinned = false))
+                        else -> listOf(homeRows[1].copy(id = 9u))
                     }
                 },
             )
@@ -379,7 +379,7 @@ class ScreensTest {
             MolfTheme {
                 HomeScreen(
                     hosts = listOf(workstation), current = workstation, sessions = homeRows, onChoose = {}, onPair = {}, onLink = {},
-                    onForget = {}, onNew = {}, onOpen = { _, _ -> }, menuFor = { noMenu }, onReorder = { _, _, _, _ -> },
+                    onForget = {}, onNew = {}, onOpen = { _, _ -> }, menuFor = { noMenu }, onReorder = { _, _, _ -> },
                     onSettings = { opened = true },
                 )
             }
@@ -411,7 +411,7 @@ class ScreensTest {
                 HomeScreen(
                     hosts = listOf(workstation, laptop2), current = workstation, sessions = homeRows, onChoose = {}, onPair = {}, onLink = {},
                     onForget = { forgotten += it }, onNew = {}, onOpen = { _, _ -> }, menuFor = { noMenu },
-                    onReorder = { _, _, _, _ -> }, sheetUp = true,
+                    onReorder = { _, _, _ -> }, sheetUp = true,
                 )
             }
         }
@@ -428,26 +428,25 @@ class ScreensTest {
     }
 
     private val reorderRows = listOf(
-        SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", pinned = true, running = true, agent = null),
-        SessionRow(2u, 1u, "nixos", "/home/me/nixos", pinned = false, running = true, agent = null),
-        SessionRow(3u, 1u, "review voice plan", "/home/me/projects/molf", pinned = false, running = true, agent = null),
-        SessionRow(4u, 1u, "build", "/home/me/projects/molf", pinned = false, running = true, agent = null),
+        SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = null),
+        SessionRow(2u, 1u, "nixos", "/home/me/nixos", running = true, agent = null),
+        SessionRow(3u, 1u, "review voice plan", "/home/me/projects/molf", running = true, agent = null),
+        SessionRow(4u, 1u, "build", "/home/me/projects/molf", running = true, agent = null),
     )
 
-    /// A tap opens; ⋮ drops the session's menu, the same four items
-    /// everywhere (D149).
+    /// A tap opens; ⋮ drops the session's menu, the same items everywhere
+    /// (D149).
     @Test
     fun homeRowTapAndMenu() {
         val opened = mutableListOf<String>()
         val renamed = mutableListOf<String>()
-        val menu = SessionMenu(onRename = { renamed += it.name }, onPin = { _, _ -> }, onResetName = {}, onStop = {})
+        val menu = SessionMenu(onRename = { renamed += it.name }, onResetName = {}, onStop = {})
         compose.setContent { Home(sessions = reorderRows, onOpen = { opened += it.name }, menu = menu) }
         compose.onNodeWithText("nixos").performClick()
         assertEquals(listOf("nixos"), opened)
         compose.onAllNodesWithTag("session-more")[3].performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("action-stop").assertIsDisplayed()
-        compose.onNodeWithText("Pin").assertIsDisplayed()
         captureScreenRoboImage("screenshots/session-menu.png")
         compose.onNodeWithTag("action-rename").performClick()
         assertEquals(listOf("build"), renamed)
@@ -455,18 +454,18 @@ class ScreensTest {
     }
 
     /// Held, a row lifts and follows the finger: "build" up past two rows
-    /// lands second and loose; released, it opens nothing. A long press
+    /// lands second; released, it opens nothing. A long press
     /// without a move sends nothing.
     @Test
     fun homeRowHeldMoves() {
         val opened = mutableListOf<String>()
-        val moves = mutableListOf<Triple<String, Int, Boolean>>()
+        val moves = mutableListOf<Pair<String, Int>>()
         compose.setContent {
-            Home(sessions = reorderRows, onOpen = { opened += it.name }, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) })
+            Home(sessions = reorderRows, onOpen = { opened += it.name }, onReorder = { row, index -> moves += Pair(row.name, index) })
         }
         compose.onNodeWithText("review voice plan").performTouchInput { longClick() }
         compose.waitForIdle()
-        assertEquals(emptyList<Triple<String, Int, Boolean>>(), moves)
+        assertEquals(emptyList<Pair<String, Int>>(), moves)
         val rowHeight = compose.onAllNodesWithTag("session")[0].fetchSemanticsNode().size.height
         compose.onNodeWithText("build").performTouchInput {
             down(center)
@@ -482,93 +481,15 @@ class ScreensTest {
         }
         compose.waitForIdle()
         assertEquals(emptyList<String>(), opened)
-        assertEquals(listOf(Triple("build", 1, false)), moves)
+        assertEquals(listOf(Pair("build", 1)), moves)
     }
 
-    /// Over the Sessions heading a loose row becomes pinned, in place.
+    /// The top row held and barely moved stays where it is: nothing is
+    /// sent.
     @Test
-    fun homeRowHeldIntoPinned() {
-        val moves = mutableListOf<Triple<String, Int, Boolean>>()
-        compose.setContent { Home(sessions = reorderRows, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
-        val rowHeight = compose.onAllNodesWithTag("session")[0].fetchSemanticsNode().size.height
-        compose.onNodeWithText("nixos").performTouchInput {
-            down(center)
-            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
-            moveBy(Offset(0f, -rowHeight * 0.4f))
-            moveBy(Offset(0f, -rowHeight * 0.4f))
-            up()
-        }
-        compose.waitForIdle()
-        assertEquals(listOf(Triple("nixos", 1, true)), moves)
-    }
-
-    /// Every session pinned: there is no Sessions heading to drop on, and
-    /// the last pinned row carried below the rest still comes out loose
-    /// and stays on screen.
-    @Test
-    fun homeRowHeldOutOfPinnedWhenAllArePinned() {
-        val both = listOf(
-            SessionRow(1u, 1u, "alpha", "/home/me", pinned = true, running = true, agent = null),
-            SessionRow(2u, 1u, "beta", "/home/me", pinned = true, running = true, agent = null),
-        )
-        val moves = mutableListOf<Triple<String, Int, Boolean>>()
-        compose.setContent { Home(sessions = both, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
-        val rowHeight = compose.onAllNodesWithTag("session")[0].fetchSemanticsNode().size.height
-        compose.onNodeWithText("beta").performTouchInput {
-            down(center)
-            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
-            moveBy(Offset(0f, rowHeight * 0.4f))
-            moveBy(Offset(0f, rowHeight * 0.4f))
-            moveBy(Offset(0f, rowHeight * 0.4f))
-        }
-        compose.onRoot().captureRoboImage("screenshots/session-held-out-of-pinned.png")
-        compose.onNodeWithText("beta").assertIsDisplayed()
-        compose.onNodeWithText("Drop here to unpin").assertDoesNotExist()
-        compose.onNodeWithText("beta").performTouchInput { up() }
-        compose.waitForIdle()
-        assertEquals(listOf(Triple("beta", 1, false)), moves)
-        compose.onNodeWithText("beta").assertIsDisplayed()
-        compose.onNodeWithText("Sessions").assertIsDisplayed()
-    }
-
-    /// Nothing pinned: no Pinned at rest; held, a dashed Pinned slot opens
-    /// at the top, and "build" carried into it lands first and pinned.
-    @Test
-    fun homeRowHeldIntoEmptyPinned() {
-        val loose = reorderRows.map { it.copy(pinned = false) }
-        val moves = mutableListOf<Triple<String, Int, Boolean>>()
-        compose.setContent { Home(sessions = loose, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
-        compose.onNodeWithText("Pinned").assertDoesNotExist()
-        compose.onNodeWithText("Drop here to pin").assertDoesNotExist()
-        val rowHeight = compose.onAllNodesWithTag("session")[0].fetchSemanticsNode().size.height
-        compose.onNodeWithText("build").performTouchInput {
-            down(center)
-            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
-            moveBy(Offset(0f, -2f))
-        }
-        compose.waitForIdle()
-        compose.onNodeWithText("Drop here to pin").assertIsDisplayed()
-        compose.onRoot().captureRoboImage("screenshots/session-held-empty-pinned.png")
-        // A frame between steps: the list judges the next slot only once
-        // the layout shows the last one.
-        repeat(8) {
-            compose.onNodeWithText("build").performTouchInput { moveBy(Offset(0f, -rowHeight * 0.5f)) }
-            compose.waitForIdle()
-        }
-        compose.onNodeWithText("Drop here to pin").assertDoesNotExist()
-        compose.onNodeWithText("build").performTouchInput { up() }
-        compose.waitForIdle()
-        assertEquals(listOf(Triple("build", 0, true)), moves)
-    }
-
-    /// Picked up at the top of the list with nothing pinned, the first row
-    /// stays loose until it is carried up: the slot opening above does
-    /// not swallow it.
-    @Test
-    fun homeTopRowHeldStaysLoose() {
-        val loose = reorderRows.map { it.copy(pinned = false) }
-        val moves = mutableListOf<Triple<String, Int, Boolean>>()
-        compose.setContent { Home(sessions = loose, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
+    fun homeTopRowHeldStaysPut() {
+        val moves = mutableListOf<Pair<String, Int>>()
+        compose.setContent { Home(sessions = reorderRows, onReorder = { row, index -> moves += Pair(row.name, index) }) }
         compose.onNodeWithText("fix the tests").performTouchInput {
             down(center)
             advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
@@ -577,16 +498,16 @@ class ScreensTest {
             up()
         }
         compose.waitForIdle()
-        assertEquals(emptyList<Triple<String, Int, Boolean>>(), moves)
+        assertEquals(emptyList<Pair<String, Int>>(), moves)
     }
 
     /// A row held at the bottom edge scrolls the list and takes the slots
     /// that come into view.
     @Test
     fun homeRowHeldAtTheEdgeScrolls() {
-        val many = (1..30).map { SessionRow(it.toULong(), 1u, "row $it", "/home/me", pinned = false, running = true, agent = null) }
-        val moves = mutableListOf<Triple<String, Int, Boolean>>()
-        compose.setContent { Home(sessions = many, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
+        val many = (1..30).map { SessionRow(it.toULong(), 1u, "row $it", "/home/me", running = true, agent = null) }
+        val moves = mutableListOf<Pair<String, Int>>()
+        compose.setContent { Home(sessions = many, onReorder = { row, index -> moves += Pair(row.name, index) }) }
         val listBottom = compose.onRoot().fetchSemanticsNode().size.height
         val start = compose.onNodeWithText("row 1").fetchSemanticsNode().positionInRoot.y
         compose.onNodeWithText("row 1").performTouchInput {
@@ -602,17 +523,16 @@ class ScreensTest {
         assertTrue("landed at ${moves[0].second}", moves[0].second > 14)
     }
 
-    /// TalkBack moves a row a step at a time; the first loose one up is
-    /// pinned in place.
+    /// TalkBack moves a row a step at a time.
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     @Test
     fun homeRowAccessibilityMoves() {
-        val moves = mutableListOf<Triple<String, Int, Boolean>>()
-        compose.setContent { Home(sessions = reorderRows, onReorder = { row, index, pinned -> moves += Triple(row.name, index, pinned) }) }
+        val moves = mutableListOf<Pair<String, Int>>()
+        compose.setContent { Home(sessions = reorderRows, onReorder = { row, index -> moves += Pair(row.name, index) }) }
         compose.onAllNodesWithTag("session")[1].performCustomAccessibilityActionWithLabel("Move up")
         compose.onAllNodesWithTag("session")[3].performCustomAccessibilityActionWithLabel("Move up")
         compose.onAllNodesWithTag("session")[0].performCustomAccessibilityActionWithLabel("Move down")
-        assertEquals(listOf(Triple("nixos", 1, true), Triple("build", 2, false), Triple("fix the tests", 0, false)), moves)
+        assertEquals(listOf(Pair("nixos", 0), Pair("build", 2), Pair("fix the tests", 1)), moves)
     }
 
     private fun row(vararg spans: SpanSnapshot) = RowSnapshot(spans.toList())
@@ -647,7 +567,7 @@ class ScreensTest {
         scrollLen = 14u,
         mouse = false,
     )
-    private val fixing = SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", pinned = true, running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
+    private val fixing = SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
     private val noActions = object : TerminalActions {
         override fun resize(cols: Int, rows: Int) {}
         override fun text(text: String) {}

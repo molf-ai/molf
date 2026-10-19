@@ -6,14 +6,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -21,9 +18,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,14 +28,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -49,45 +36,33 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.flow.collectLatest
 import molf.app.BuildConfig
 import molf.app.R
-import molf.core.Over
 import molf.core.SessionRow
-import molf.core.ShownRow
 import molf.core.carry
 import molf.core.stepRow
 
-/// The sessions of one host: Pinned and Sessions as the desktop's
-/// list has them (D115), each row with the agent's dot, the name, the
-/// folder and a ⋮ with the session's menu. A tap opens the session.
+/// The sessions of one host, in the person's order (D210), each row with
+/// the agent's dot, the name, the folder and a ⋮ with the session's menu.
+/// A tap opens the session.
 ///
 /// Holding a row picks it up (D149): it lifts, the rest dim, and it
-/// follows the finger; the others make room, across the line between the
-/// sections too (S3), and `onReorder` says where it landed — its index in
-/// the whole list and the section. Near an edge the list scrolls on its
+/// follows the finger; the others make room, and `onReorder` says where it
+/// landed — its index in the list. Near an edge the list scrolls on its
 /// own. TalkBack gets Move up and Move down on each row instead.
-///
-/// A section with nothing in it is not drawn at rest, but while a row is
-/// carried it opens as a dashed slot: Pinned above when nothing is
-/// pinned, Sessions below when everything is. The desktop keeps its empty
-/// Pinned slot in view all the time; a phone has no room to spare for a
-/// target used this rarely, so it shows up only when there is something
-/// to drop, the way a launcher's Remove shows up only during a drag.
 @Composable
 fun SessionList(
     sessions: List<SessionRow>,
     onOpen: (SessionRow) -> Unit,
     menu: SessionMenu,
-    onReorder: (SessionRow, Int, Boolean) -> Unit,
+    onReorder: (SessionRow, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -116,9 +91,6 @@ fun SessionList(
         }
     }
     val shown = drag.shown()
-    val pinned = shown.filter { it.pinned }
-    val rest = shown.filter { !it.pinned }
-    val carrying = drag.id != null
     LazyColumn(
         state = listState,
         modifier = modifier.pointerInput(drag) {
@@ -150,24 +122,12 @@ fun SessionList(
                 // drag on the emulator went nowhere.
                 val landed = drag.drop()
                 if (BuildConfig.DEBUG) Log.i("molf", "row dropped: $landed")
-                landed?.let { (row, index, pinned) -> if (!drag.unmoved(row, index, pinned)) onReorder(row, index, pinned) }
+                landed?.let { (row, index) -> if (!drag.unmoved(row, index)) onReorder(row, index) }
             }
         },
     ) {
-        if (pinned.isNotEmpty() || carrying) {
-            item(key = DragState.PINNED) { Section(stringResource(R.string.pinned), pinned.size) }
-            if (pinned.isEmpty()) item(key = DragState.PIN_ZONE) { DropZone(stringResource(R.string.drop_to_pin)) }
-            items(pinned, key = { it.id.toLong() }) { row ->
-                SessionRowView(row, shown, drag, alone = pinned.size == 1, onOpen = { onOpen(row) }, menu = menu, onReorder = onReorder)
-            }
-            item(key = DragState.GAP) { Spacer(Modifier.height(10.dp)) }
-        }
-        if (rest.isNotEmpty() || carrying) {
-            item(key = DragState.SESSIONS) { Section(stringResource(R.string.sessions), rest.size) }
-            items(rest, key = { it.id.toLong() }) { row ->
-                SessionRowView(row, shown, drag, alone = rest.size == 1, onOpen = { onOpen(row) }, menu = menu, onReorder = onReorder)
-            }
-            if (rest.isEmpty()) item(key = DragState.LOOSE_ZONE) { DropZone(stringResource(R.string.drop_to_unpin)) }
+        items(shown, key = { it.id.toLong() }) { row ->
+            SessionRowView(row, shown, drag, onOpen = { onOpen(row) }, menu = menu, onReorder = onReorder)
         }
     }
 }
@@ -187,9 +147,9 @@ private val SCROLL_STEP = 10.dp
 /// neighbour's slot only once its middle is past the neighbour's middle,
 /// and no new move is judged until the layout shows the last one.
 ///
-/// What the row is over is this geometry's; where it then stands — which
-/// section, the pinned first, the line — is the core's (`carry`), asked
-/// only when what it is over changes, not on every frame of the finger.
+/// What the row is over is this geometry's; where it then stands is the
+/// core's (`carry`), asked only when what it is over changes, not on every
+/// frame of the finger.
 private class DragState(private val listState: LazyListState) {
     /// The daemon's list as the screen last drew it.
     var sessions: List<SessionRow> = emptyList()
@@ -200,22 +160,17 @@ private class DragState(private val listState: LazyListState) {
     private var size = 0
     private var travelled by mutableStateOf(0f)
     private var order by mutableStateOf<List<ULong>>(emptyList())
-    private var pinned by mutableStateOf(false)
-    /// The section the row was picked up from.
-    private var pickedPinned = false
-    /// Which section each of the others is in: as shown at the pickup.
-    private var pinnedOf: Map<ULong, Boolean> = emptyMap()
     /// The list as dropped, until the daemon's own replaces it.
     var settled by mutableStateOf<List<SessionRow>?>(null)
-    /// What the core was last asked: what the row was over, in which
-    /// order and section. The same again needs no answer.
-    private var asked: Triple<Over, List<ULong>, Boolean>? = null
+    /// What the core was last asked: the row it was over, which side, and
+    /// in which order. The same again needs no answer.
+    private var asked: Triple<ULong, Boolean, List<ULong>>? = null
 
     fun shown(): List<SessionRow> {
-        val me = id ?: return settled ?: sessions
+        if (id == null) return settled ?: sessions
         val byId = sessions.associateBy { it.id }
         val ids = order.filter { it in byId } + sessions.map { it.id }.filter { it !in order }
-        return ids.map { one -> byId.getValue(one).let { it.copy(pinned = if (it.id == me) pinned else pinnedOf[it.id] ?: it.pinned) } }
+        return ids.map { byId.getValue(it) }
     }
 
     /// Picks up the row under `y`, if a row is there.
@@ -223,17 +178,7 @@ private class DragState(private val listState: LazyListState) {
         val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key is Long && y >= it.offset && y < it.offset + it.size } ?: return false
         val base = shown()
         val row = base.firstOrNull { it.id.toLong() == item.key } ?: return false
-        pinnedOf = base.associate { it.id to it.pinned }
         order = base.map { it.id }
-        pinned = row.pinned
-        pickedPinned = row.pinned
-        // Nothing pinned, the list at its top: the empty Pinned slot about
-        // to open above would open out of sight, since a list keeps its
-        // first visible item in place. The held row stays under the
-        // finger; the rest moves down to make room.
-        if (!row.pinned && base.none { it.pinned } && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
-            listState.requestScrollToItem(0)
-        }
         grabbedTop = item.offset.toFloat()
         fingerAt = y
         size = item.size
@@ -244,10 +189,6 @@ private class DragState(private val listState: LazyListState) {
     }
 
     fun lifted(row: SessionRow) = id == row.id
-
-    /// The held row sits where an empty section's slot was: let go, it
-    /// changes section.
-    fun inZone(row: SessionRow, alone: Boolean) = lifted(row) && alone && pinned != pickedPinned
 
     /// How far below its slot the dragged row is drawn: where the finger
     /// holds it, whatever the list did underneath.
@@ -287,68 +228,35 @@ private class DragState(private val listState: LazyListState) {
             ?: others.firstOrNull()?.takeIf { middle < it.offset }
             ?: others.lastOrNull()?.takeIf { middle >= it.offset + it.size }
             ?: return
+        val key = (under.key as? Long)?.toULong() ?: return
         val centre = under.offset + under.size / 2f
-        val over = when (val key = under.key) {
-            is Long -> {
-                val above = under.offset < mine.offset
-                when {
-                    above && middle < centre -> Over.Row(key.toULong(), false)
-                    !above && middle > centre -> Over.Row(key.toULong(), true)
-                    else -> return
-                }
-            }
-            // The slot opens at the height of the row that was on top, so
-            // the row goes in only once it is carried up past the slot's
-            // middle, not at the first twitch of the finger.
-            PINNED, PIN_ZONE -> if (middle < centre) Over.Top else return
-            // The line between the sections — the gap and the Sessions
-            // heading — is crossed at the heading's middle.
-            else -> {
-                val line = items.firstOrNull { it.key == SESSIONS }?.let { it.offset + it.size / 2f } ?: centre
-                Over.Line(middle > line)
-            }
+        val above = under.offset < mine.offset
+        val after = when {
+            above && middle < centre -> false
+            !above && middle > centre -> true
+            else -> return
         }
-        val asking = Triple(over, order, pinned)
+        val asking = Triple(key, after, order)
         if (asking == asked) return
         asked = asking
-        val rows = order.map { ShownRow(it, if (it == me) pinned else pinnedOf[it] ?: false) }
-        val slot = carry(rows, me, over) ?: return
-        val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-        place(order.filter { it != me }.toMutableList().apply { add(slot.index.toInt(), me) }, slot.pinned, atTop)
+        val index = carry(order, me, key, after) ?: return
+        val newOrder = order.filter { it != me }.toMutableList().apply { add(index.toInt(), me) }
+        if (newOrder != order) order = newOrder
     }
 
-    private fun place(newOrder: List<ULong>, newPinned: Boolean, atTop: Boolean) {
-        if (newOrder == order && newPinned == pinned) return
-        order = newOrder
-        pinned = newPinned
-        // A list keeps its first visible item in place, so the Pinned
-        // heading appearing above the Sessions one at the very top would
-        // open out of sight, taking the held row with it.
-        if (atTop) listState.requestScrollToItem(0)
-    }
-
-    /// Where the row landed: its index in the whole list, and its section.
-    fun drop(): Triple<SessionRow, Int, Boolean>? {
+    /// Where the row landed: its index in the list.
+    fun drop(): Pair<SessionRow, Int>? {
         val me = id ?: return null
         val shown = shown()
         val index = shown.indexOfFirst { it.id == me }
         settled = shown
         id = null
         val row = sessions.firstOrNull { it.id == me }
-        return if (row != null && index >= 0) Triple(row, index, pinned) else null
+        return if (row != null && index >= 0) Pair(row, index) else null
     }
 
-    /// Put back where it was: nothing to tell the daemon.
-    fun unmoved(row: SessionRow, index: Int, pinned: Boolean): Boolean =
-        sessions.indexOfFirst { it.id == row.id } == index && row.pinned == pinned
-
-    companion object {
-        const val PINNED = "pinned"
-        const val GAP = "gap"
-        const val SESSIONS = "sessions"
-        const val PIN_ZONE = "pin-zone"
-        const val LOOSE_ZONE = "loose-zone"
-    }
+    /// Put back where it was: nothing to keep.
+    fun unmoved(row: SessionRow, index: Int): Boolean = sessions.indexOfFirst { it.id == row.id } == index
 }
 
 @Composable
@@ -356,10 +264,9 @@ private fun LazyItemScope.SessionRowView(
     session: SessionRow,
     shown: List<SessionRow>,
     drag: DragState,
-    alone: Boolean,
     onOpen: () -> Unit,
     menu: SessionMenu,
-    onReorder: (SessionRow, Int, Boolean) -> Unit,
+    onReorder: (SessionRow, Int) -> Unit,
 ) {
     val lifted = drag.lifted(session)
     val dimmed = drag.id != null && !lifted
@@ -379,7 +286,6 @@ private fun LazyItemScope.SessionRowView(
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .then(if (lifted) Modifier.shadow(10.dp, shape).background(Ayu.lifted, shape) else Modifier.background(Ayu.bg, shape))
-            .then(if (drag.inZone(session, alone)) Modifier.dashed(Ayu.accent, 6.dp) else Modifier)
             .clickable(onClick = onOpen)
             .semantics { customActions = moves(session, shown, moveUp, moveDown, onReorder) }
             .padding(start = 12.dp, top = 6.dp, bottom = 6.dp)
@@ -393,55 +299,21 @@ private fun LazyItemScope.SessionRowView(
     }
 }
 
-/// An empty section's slot, open only while a row is carried.
-@Composable
-private fun LazyItemScope.DropZone(text: String) {
-    Row(
-        Modifier
-            .animateItem()
-            .padding(horizontal = 8.dp)
-            .fillMaxWidth()
-            .height(56.dp)
-            .dashed(Ayu.zone, 6.dp)
-            .testTag("drop-zone"),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(painterResource(R.drawable.ic_pin), contentDescription = null, tint = Ayu.cwd, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = Ayu.cwd)
-    }
-}
-
-/// A dashed rounded edge, drawn inside the bounds.
-private fun Modifier.dashed(color: Color, radius: Dp) = drawBehind {
-    val width = 1.5.dp.toPx()
-    val inset = width / 2
-    drawRoundRect(
-        color = color,
-        topLeft = Offset(inset, inset),
-        size = Size(size.width - width, size.height - width),
-        cornerRadius = CornerRadius(radius.toPx()),
-        style = Stroke(width = width, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))),
-    )
-}
-
 /// A row one step up or down without dragging, for TalkBack. The step and
-/// where it lands are the core's (`stepRow`) — the line between the
-/// sections is a step of its own; an action is offered only where a step
-/// goes somewhere.
+/// where it lands are the core's (`stepRow`); an action is offered only
+/// where a step goes somewhere.
 private fun moves(
     session: SessionRow,
     shown: List<SessionRow>,
     up: String,
     down: String,
-    onReorder: (SessionRow, Int, Boolean) -> Unit,
+    onReorder: (SessionRow, Int) -> Unit,
 ): List<CustomAccessibilityAction> {
-    val rows = shown.map { ShownRow(it.id, it.pinned) }
+    val rows = shown.map { it.id }
     val action = { label: String, upward: Boolean ->
-        stepRow(rows, session.id, upward)?.let { slot ->
+        stepRow(rows, session.id, upward)?.let { index ->
             CustomAccessibilityAction(label) {
-                onReorder(session, slot.index.toInt(), slot.pinned)
+                onReorder(session, index.toInt())
                 true
             }
         }

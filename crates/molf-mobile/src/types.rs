@@ -254,7 +254,6 @@ pub struct SessionRow {
     pub incarnation: u32,
     pub name: String,
     pub cwd: String,
-    pub pinned: bool,
     pub running: bool,
     pub agent: Option<AgentRow>,
 }
@@ -356,34 +355,6 @@ impl From<molf_core::sessions::Stop> for Stop {
     }
 }
 
-/// A row as the list shows it while one is carried: its section as it was
-/// when the carried row was picked up (S3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct ShownRow {
-    pub id: u64,
-    pub pinned: bool,
-}
-
-/// What a carried row is over, as the gesture reads it: the geometry is
-/// the interface's, the place `carry`'s.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum Over {
-    /// Another row: before it, or after it with `after`.
-    Row { id: u64, after: bool },
-    /// The Pinned heading or its empty slot.
-    Top,
-    /// The line between the sections, the carried row below it or above.
-    Line { below: bool },
-}
-
-/// Where a carried row stands: its index among the rows with it taken
-/// out, and its section.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct Slot {
-    pub index: u32,
-    pub pinned: bool,
-}
-
 /// Something that did not happen, for the person to hear (D91): what was
 /// refused, not the wire's code — the same refusal reads differently for a
 /// rename and for a keystroke. The interface finds the words.
@@ -400,8 +371,6 @@ pub enum Notice {
     CopyFailed,
     /// The daemon did not rename the session.
     RenameRefused,
-    /// The daemon did not take the pin.
-    PinRefused,
     /// A new session did not start.
     SpawnFailed,
     /// A dictation: nothing was recognised.
@@ -479,7 +448,6 @@ impl SessionRow {
             incarnation: s.incarnation,
             name: s.name.clone(),
             cwd: s.cwd.display_from(home),
-            pinned: s.pinned,
             running: s.lifecycle.is_running(),
             agent: s.agent.as_ref().map(|a| AgentRow { name: a.name.clone(), state: a.state.into(), seen: a.seen }),
         }

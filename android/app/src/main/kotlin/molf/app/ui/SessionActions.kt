@@ -43,7 +43,6 @@ import molf.core.SessionRow
 /// moved by holding it.
 class SessionMenu(
     val onRename: (SessionRow) -> Unit,
-    val onPin: (SessionRow, Boolean) -> Unit,
     val onResetName: (SessionRow) -> Unit,
     val onStop: (SessionRow) -> Unit,
 )
@@ -73,7 +72,6 @@ fun SessionMenuButton(session: SessionRow, menu: SessionMenu, modifier: Modifier
                 action()
             }
             Action(stringResource(R.string.rename), "action-rename") { pick { menu.onRename(session) } }
-            Action(stringResource(if (session.pinned) R.string.unpin else R.string.pin), "action-pin") { pick { menu.onPin(session, !session.pinned) } }
             Action(stringResource(R.string.reset_name), "action-reset-name") { pick { menu.onResetName(session) } }
             Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(Ayu.keyBorder))
             Action(stringResource(R.string.stop), "action-stop", color = Ayu.red) { pick { menu.onStop(session) } }

@@ -2,8 +2,8 @@
 //! another host's through the system's `ssh` ([`Ssh`], D201).
 //!
 //! Everything here blocks, so a window calls it from threads of its own.
-//! What ties it to one client is handed in, never reached for: the build the
-//! daemon must be of, the file a daemon is started from, the program `ssh`
+//! What ties it to one client is handed in, never reached for: its build,
+//! the protocol the daemon must speak, the file a daemon is started from, the program `ssh`
 //! asks its questions through, and where the progress of a copy goes. The
 //! words for what went wrong are the client's too: this module returns
 //! [`Fault`] and [`ProxyStatus`], the window words them.
@@ -26,24 +26,26 @@ use parking_lot::Mutex;
 
 use crate::daemon::{self, NoDaemon, Wait};
 
-/// This machine's daemon, of one build.
+/// This machine's daemon, of one protocol (D286).
 pub struct Local {
     dirs: Dirs,
-    build: String,
+    wire: String,
 }
 
 impl Local {
-    pub fn new(dirs: Dirs, build: impl Into<String>) -> Self {
-        Self { dirs, build: build.into() }
+    /// `wire` is the protocol's fingerprint, [`molf_proto::WIRE`] outside
+    /// tests.
+    pub fn new(dirs: Dirs, wire: impl Into<String>) -> Self {
+        Self { dirs, wire: wire.into() }
     }
 
     /// A socket to the daemon, starting one from the file `server` names
     /// when none runs. Never gives up on a daemon that is starting: a
     /// machine under load takes what it takes (DM1, D66). With `replace`, a
-    /// daemon of another build is stopped for this one (D204).
+    /// daemon of another protocol is stopped for this one (D204).
     pub fn reach(&self, server: impl Fn() -> io::Result<PathBuf>, replace: bool) -> Result<UnixStream, NoDaemon> {
         let mut spawn = || daemon::spawn(&server()?, &self.dirs);
-        daemon::ensure(&self.dirs, &self.build, Some(&mut spawn), replace, &Wait::default())
+        daemon::ensure(&self.dirs, &self.wire, Some(&mut spawn), replace, &Wait::default())
     }
 }
 
@@ -448,8 +450,10 @@ impl Ssh {
 /// server of `build`, handed over to its proxy, from the first place that
 /// has one (D202, D228) — the copy a window puts there, a Linux archive's
 /// `~/.local/bin`, a Mac's `molf.app`, then `PATH`, where nix and packages
-/// put it. A `molf-server` of another build is passed over: the window
-/// would not understand it (D99). None — a `missing` status line saying
+/// put it. Failing that, the first one of this protocol (D286): a window
+/// of last week's build reaches a host updated since. One of another
+/// protocol is passed over: the window would not understand it (D99).
+/// None — a `missing` status line saying
 /// where the copy goes, and on what. Plain `sh` (`dash` will do) whatever
 /// the login shell is, and no single quote inside, so fish and csh pass it
 /// through untouched.
@@ -458,10 +462,11 @@ impl Ssh {
 /// profile, so Homebrew's, `~/.local/bin` and an app bundle are not on it.
 fn remote_command(build: &str, replace: bool) -> String {
     let proxy = if replace { "proxy --replace" } else { "proxy" };
+    let wire = molf_proto::WIRE;
     // The `missing` line is the one `ProxyStatus` the shell writes: a test
     // below reads it with that type.
     let script = format!(
-        r#"b="{build}"; c="$HOME/.molf/server/$b/molf-server"; for f in "$c" "$HOME/.local/bin/molf-server" "/Applications/molf.app/Contents/MacOS/molf-server" "$HOME/Applications/molf.app/Contents/MacOS/molf-server" "$(command -v molf-server 2>/dev/null)"; do if [ -n "$f" ] && [ -x "$f" ] && [ "$("$f" version 2>/dev/null)" = "$b" ]; then exec "$f" {proxy}; fi; done; printf '{{"status":"missing","platform":"%s","path":"%s"}}\n' "$(uname -sm)" "$c""#
+        r#"b="{build}"; w="{wire}"; c="$HOME/.molf/server/$b/molf-server"; for t in "version $b" "wire $w"; do for f in "$c" "$HOME/.local/bin/molf-server" "/Applications/molf.app/Contents/MacOS/molf-server" "$HOME/Applications/molf.app/Contents/MacOS/molf-server" "$(command -v molf-server 2>/dev/null)"; do if [ -n "$f" ] && [ -x "$f" ] && [ "$("$f" ${{t% *}} 2>/dev/null)" = "${{t#* }}" ]; then exec "$f" {proxy}; fi; done; done; printf '{{"status":"missing","platform":"%s","path":"%s"}}\n' "$(uname -sm)" "$c""#
     );
     // The script's own quotes are single ones only in printf's format,
     // which the outer single quotes cannot hold: they are closed and
@@ -551,12 +556,20 @@ mod tests {
     }
 
     #[cfg(unix)]
-    /// A `molf-server` of `build` at `path`: says its build, and what it
-    /// was run as otherwise.
+    /// A `molf-server` of `build` at `path`, of another protocol: says its
+    /// build, and what it was run as otherwise.
     fn server_at(path: &Path, build: &str) {
+        server_of(path, build, "0000000000000000");
+    }
+
+    #[cfg(unix)]
+    /// A `molf-server` of `build` and protocol `wire` at `path`.
+    fn server_of(path: &Path, build: &str, wire: &str) {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let script = format!("#!/bin/sh\nif [ \"$1\" = version ]; then echo {build}; else echo \"ran $0 $*\"; fi\n");
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = version ]; then echo {build}; elif [ \"$1\" = wire ]; then echo {wire}; else echo \"ran $0 $*\"; fi\n"
+        );
         std::fs::write(path, script).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
@@ -608,6 +621,23 @@ mod tests {
         let copy = h.join(".molf/server/abc123/molf-server");
         server_at(&copy, "abc123");
         assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", copy.display()), "the window's copy first");
+    }
+
+    #[cfg(unix)]
+    /// No server of this build: one of this protocol does (D286), and one
+    /// of this build still goes before it, wherever it is.
+    #[test]
+    fn a_server_of_this_protocol_stands_in_for_this_build() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let (h, b) = (home.path(), bin.path());
+        server_at(&b.join("molf-server"), "zzz");
+        let local = h.join(".local/bin/molf-server");
+        server_of(&local, "newer", molf_proto::WIRE);
+        assert_eq!(far_side(h, b).trim(), format!("ran {} proxy", local.display()), "same protocol");
+
+        server_at(&b.join("molf-server"), "abc123");
+        assert_eq!(far_side(h, b).trim(), format!("ran {}/molf-server proxy", b.display()), "this build first");
     }
 
     /// A stand-in for `ssh`: a script that ignores its arguments. Written

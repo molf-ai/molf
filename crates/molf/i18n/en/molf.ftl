@@ -130,7 +130,6 @@ cmd-sessions-rename = Rename session
 cmd-sessions-reset-name = Reset name
 cmd-sessions-open-in-new-window = Open in new window
 cmd-sessions-stop = Stop session
-cmd-sessions-toggle-pin = Pin or unpin session
 cmd-sessions-leave-list = Back to the terminal
 
 cmd-switcher-show-here = Show the session in this window
@@ -252,11 +251,6 @@ session-rename = Rename
 session-reset-name = Reset name
 session-open-in-new-window = Open in new window
 session-stop = Stop
-session-pin = Pin
-session-unpin = Unpin
-sessions-section-pinned = Pinned
-sessions-section-others = Sessions
-sessions-pinned-empty = Drag a session here to pin it
 
 ## Other hosts in the list (spec/remote.md RM11)
 
@@ -323,10 +317,6 @@ ask-other = ssh asks
 ask-not-kept = Asked by ssh. molf does not keep it.
 ask-connect = Connect
 ask-trust = Trust
-close-confirm-title = Close “{ $name }”?
-close-confirm-body = “{ $program }” is running in this session. Closing the tab ends it. Pin the session to hide the tab and keep it running.
-close-confirm-stop = Stop
-close-confirm-pin = Pin & hide
 stop-confirm-title = Stop the session?
 stop-confirm-body = An agent is running in “{ $name }”. Stopping the session ends it too.
 stop-confirm-ok = Stop
@@ -549,8 +539,6 @@ settings-clipboard-write = Let programs copy to the clipboard
 settings-clipboard-write-about = How opencode, tmux and Neovim copy. Reading the clipboard is never allowed.
 settings-confirm-paste = Ask before pasting several lines
 settings-confirm-paste-about = In a shell each line runs as a command.
-settings-confirm-close = Ask before closing a running terminal
-settings-confirm-close-about = When a program still runs in it. Off: the tab closes and the program stops.
 settings-option-as-alt = Option as Alt
 settings-option-as-alt-about = Off: Option types special characters, such as å. Otherwise the Option keys you pick reach programs as Alt, in new sessions.
 settings-option-off = Off

@@ -67,7 +67,7 @@ fun HomeScreen(
     onNew: (String?) -> Unit,
     onOpen: (String, SessionRow) -> Unit,
     menuFor: (String) -> SessionMenu,
-    onReorder: (String, SessionRow, Int, Boolean) -> Unit,
+    onReorder: (String, SessionRow, Int) -> Unit,
     /// Every host's sessions, a section each (spec/remote.md RM16).
     all: Boolean = false,
     sessionsOf: (String) -> List<SessionRow> = { emptyList() },
@@ -121,7 +121,7 @@ fun HomeScreen(
                 sessions,
                 onOpen = { onOpen(current.id, it) },
                 menu = menu,
-                onReorder = { row, index, pinned -> onReorder(current.id, row, index, pinned) },
+                onReorder = { row, index -> onReorder(current.id, row, index) },
                 modifier = Modifier.fillMaxSize(),
             )
         }

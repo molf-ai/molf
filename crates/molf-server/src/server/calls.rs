@@ -38,7 +38,6 @@ impl Connection {
                 Err(error) => CallResult::Error(error),
             },
             Call::Rename { session, name } => ok(hub.rename(session, name)),
-            Call::SetPinned { session, pinned } => ok(hub.set_pinned(session, pinned)),
             Call::Kill { session, incarnation, if_idle } => self.kill(session, incarnation, if_idle),
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
             Call::SetTheme(theme) => {
@@ -129,8 +128,8 @@ impl Connection {
     }
 
     fn kill(&mut self, session: SessionId, incarnation: u32, if_idle: bool) -> CallResult {
-        // Refused before anything is let go: the screen stays attached for
-        // the question the window asks next.
+        // Refused before anything is let go: the session lives on, and so
+        // does what this client watches of it.
         if if_idle && let Err(error) = self.hub.refuse_if_busy(session, incarnation) {
             return CallResult::Error(error);
         }

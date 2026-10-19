@@ -201,8 +201,7 @@ impl Core {
             .collect()
     }
 
-    /// A host's sessions in the person's order (D210): pinned first; a row
-    /// pinned elsewhere is at the line (D115, D233).
+    /// A host's sessions in the person's order (D210).
     pub fn sessions(&self, host: String) -> Vec<SessionRow> {
         let home = self.with_link_value(&host, HostLink::home).flatten();
         let lists = self.inner.lists.lock();
@@ -450,28 +449,12 @@ impl Core {
         self.inner.call(&host, Call::Rename { session: SessionId(session), name }, Notice::RenameRefused);
     }
 
-    /// Into the pinned section or out of it (D115): the row goes to the line
-    /// between them — the end of the pinned, the start of the others — in
-    /// the phone's order, and its daemon is told the flag. Not while the
-    /// host is not connected (D244).
-    pub fn set_pinned(&self, host: String, session: u64, pinned: bool) {
-        let pin = sessions::Event::Pin(Key::new(host, session), pinned);
-        let effects = self.inner.lists.lock().apply(lists::Event::Sessions(pin));
-        self.inner.lists_did(effects);
-    }
-
-    /// The row dragged to `index` of its host's list — counted once it is
-    /// taken out — into the section `pinned` names (S3, D115). The place is
-    /// the phone's (D210); a pin is the session's, and its daemon is told.
-    /// Across the line only while the host is connected (D244): otherwise
-    /// the row goes back to where it was.
-    pub fn reorder(&self, host: String, session: u64, index: u32, pinned: bool) {
-        let place = sessions::Event::Place {
-            key: Key::new(host.clone(), session),
-            index: index as usize,
-            pinned,
-            among: Some(host),
-        };
+    /// The row dragged to `index` of its host's list, counted once it is
+    /// taken out (S3). The place is the phone's (D210): its daemon is told
+    /// nothing.
+    pub fn reorder(&self, host: String, session: u64, index: u32) {
+        let place =
+            sessions::Event::Place { key: Key::new(host.clone(), session), index: index as usize, among: Some(host) };
         let effects = self.inner.lists.lock().apply(lists::Event::Sessions(place));
         self.inner.lists_did(effects);
     }
@@ -661,8 +644,8 @@ impl Inner {
         self.write(write);
     }
 
-    /// The link to `host` serves, or no longer does: pins and "seen" wait
-    /// for it (D244).
+    /// The link to `host` serves, or no longer does: "seen" waits for it
+    /// (D244).
     pub(crate) fn online(&self, host: &str, online: bool) {
         self.lists_take(lists::Event::Online(host.to_string(), online));
     }
@@ -698,10 +681,7 @@ impl Inner {
                 }
             };
             match effect {
-                sessions::Effect::SetPinned { key: Key { host, id }, pinned } => {
-                    self.call(&host, Call::SetPinned { session: SessionId(id), pinned }, Notice::PinRefused)
-                }
-                sessions::Effect::Rows(host) | sessions::Effect::Refused(host) => {
+                sessions::Effect::Rows(host) => {
                     if !changed.contains(&host) {
                         changed.push(host);
                     }
@@ -790,23 +770,18 @@ impl Inner {
 /// Where a row carried across the list stands while it is carried (S3):
 /// `molf_core`'s rule over the rows as shown, asked when what the row is
 /// over changes — not on every frame of the gesture. `None`: it stays.
+/// `rows` are the ids as shown; the carried row goes before `over`, or
+/// after it with `after`; the answer is its index with it taken out.
 #[uniffi::export]
-pub fn carry(rows: Vec<ShownRow>, moving: u64, over: Over) -> Option<Slot> {
-    let rows: Vec<(u64, bool)> = rows.iter().map(|r| (r.id, r.pinned)).collect();
-    let over = match over {
-        Over::Row { id, after } => sessions::Over::Row { key: id, after },
-        Over::Top => sessions::Over::Top,
-        Over::Line { below } => sessions::Over::Line { below },
-    };
-    sessions::carry(&rows, &moving, over).map(|(index, pinned)| Slot { index: index as u32, pinned })
+pub fn carry(rows: Vec<u64>, moving: u64, over: u64, after: bool) -> Option<u32> {
+    sessions::carry(&rows, &moving, &over, after).map(|index| index as u32)
 }
 
 /// Where one step up or down takes a row (S3): a screen reader's Move up
 /// and Move down. `None`: no step that way, and no action to offer.
 #[uniffi::export]
-pub fn step_row(rows: Vec<ShownRow>, moving: u64, up: bool) -> Option<Slot> {
-    let rows: Vec<(u64, bool)> = rows.iter().map(|r| (r.id, r.pinned)).collect();
-    sessions::step(&rows, &moving, up).map(|(index, pinned)| Slot { index: index as u32, pinned })
+pub fn step_row(rows: Vec<u64>, moving: u64, up: bool) -> Option<u32> {
+    sessions::step(&rows, &moving, up).map(|index| index as u32)
 }
 
 /// The extra key rows of daemon.jsonc's defaults (MB6): what a host

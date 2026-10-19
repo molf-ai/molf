@@ -8,8 +8,8 @@
 //! split by what it is about — each file an `impl Hub` with the fields it
 //! reads named below:
 //!
-//! - `sessions` — what clients ask of a session: start, end, rename, pin,
-//!   size, colours (`launcher`);
+//! - `sessions` — what clients ask of a session: start, end, rename, size,
+//!   colours (`launcher`);
 //! - `events` — what a pty says on its own: output, title, folder, exit, and
 //!   the look at the foreground processes (`proc_poll_armed`);
 //! - `agents` — agents' hooks and the adapters found (`agents`);

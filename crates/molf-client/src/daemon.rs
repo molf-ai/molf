@@ -1,11 +1,15 @@
-//! "A daemon of my build, and a socket to it" — the one way every client on
-//! this machine gets there: the window, the commands of `molf-server`, and
-//! the proxy a window on another machine runs through `ssh` (DM1, D204).
+//! "A daemon of my protocol, and a socket to it" — the one way every client
+//! on this machine gets there: the window, the commands of `molf-server`,
+//! and the proxy a window on another machine runs through `ssh` (DM1, D204).
 //!
-//! Whether a daemon runs and which build it is are read from its lock — held
-//! for its whole life, with its pid and build written in it (D242,
-//! `molf_platform::running`) — because a daemon of another build must never
-//! be spoken to (D99, D204). Only then is the socket connected,
+//! Whether a daemon runs and which protocol it speaks are read from its lock
+//! — held for its whole life, with its pid, build and the protocol's
+//! fingerprint written in it (D242, `molf_platform::running`) — because a
+//! daemon of another protocol must never be spoken to (D99, D204). One of
+//! another build with the same fingerprint is ours to speak to (D286): a
+//! window of last week keeps working with today's daemon, and today's
+//! window with the daemon left running from last week. Only then is the
+//! socket connected,
 //! and the connection is kept and handed back: never one opened just to look,
 //! which is a broken handshake in the daemon's log.
 //!
@@ -43,17 +47,18 @@ const POLL: Duration = Duration::from_millis(10);
 /// answers (D208), and a second start would only lose the race.
 const RESPAWN_AFTER: Duration = Duration::from_secs(2);
 
-/// Why there is no socket to a daemon of this build.
+/// Why there is no socket to a daemon of this protocol.
 #[derive(Debug)]
 pub enum NoDaemon {
-    /// A daemon of another build runs here (D204): `build` is its own, as
+    /// A daemon of another protocol runs here (D204, D286) — always of
+    /// another build too, hence the name: `build` is its own, as
     /// written beside its lock, and `sessions` how many it has, counted by
     /// its processes (`None` where they could not be read, D223). It was
     /// not spoken to, and was left running.
     OtherBuild { build: String, sessions: Option<usize> },
     /// Nothing runs, and the caller asked not to start anything (PR16).
     NotRunning(io::Error),
-    /// The daemon of another build was to be replaced and did not leave.
+    /// The daemon of another protocol was to be replaced and did not leave.
     NotStopped(io::Error),
     /// Starting one failed before it was on its way.
     NotStarted(io::Error),
@@ -71,7 +76,7 @@ impl std::fmt::Display for NoDaemon {
         match self {
             NoDaemon::OtherBuild { build, .. } => write!(f, "a daemon of build {build} runs here"),
             NoDaemon::NotRunning(error) => write!(f, "no daemon runs: {error}"),
-            NoDaemon::NotStopped(error) => write!(f, "the daemon of another build did not stop: {error}"),
+            NoDaemon::NotStopped(error) => write!(f, "the daemon of another protocol did not stop: {error}"),
             NoDaemon::NotStarted(error) => write!(f, "cannot start the daemon: {error}"),
             NoDaemon::Cancelled => write!(f, "cancelled before a daemon answered"),
             NoDaemon::GaveUp(after) => write!(f, "no daemon stayed up for {} s", after.as_secs()),
@@ -96,22 +101,24 @@ pub struct Wait {
     pub give_up: Option<Duration>,
 }
 
-/// A socket to the daemon of `dirs`, of `build`.
+/// A socket to the daemon of `dirs` that speaks the protocol of
+/// fingerprint `wire` — [`molf_proto::WIRE`] outside tests — of whatever
+/// build (D286).
 ///
-/// A daemon of another build is named and left alone, unless `replace`:
+/// A daemon of another protocol is named and left alone, unless `replace`:
 /// then it is stopped first — every session in it ends (DM13) — and ours
 /// started. With `start` `None` nothing is started: a window must not bring
 /// back a daemon the person stopped (PR16), and a command that only looks
 /// must not leave one behind. `start` must return once the daemon is on its
 /// way, not once it serves; it is called again when the lock stays free,
-/// and not at all while a daemon of this build holds the lock and has not
+/// and not at all while a daemon of this protocol holds the lock and has not
 /// bound its socket yet.
 ///
 /// Blocks, so a window calls it from a background thread; how long is
 /// `wait`'s.
 pub fn ensure(
     dirs: &Dirs,
-    build: &str,
+    wire: &str,
     mut start: Option<&mut dyn FnMut() -> io::Result<()>>,
     mut replace: bool,
     wait: &Wait,
@@ -121,8 +128,8 @@ pub fn ensure(
     let mut looked = Instant::now();
     loop {
         let daemon = running::daemon(dirs);
-        if let Daemon::Running { build: other, .. } = &daemon
-            && other != build
+        if let Daemon::Running { build: other, wire: theirs, .. } = &daemon
+            && theirs != wire
         {
             if !replace {
                 return Err(NoDaemon::OtherBuild { build: other.clone(), sessions: running::sessions(dirs) });
@@ -139,11 +146,11 @@ pub fn ensure(
         };
         match answered {
             // Read again now that a socket answered: between the first
-            // read and the connection the daemon may have left and another
-            // build's taken its place. A daemon in a test holds no lock
+            // read and the connection the daemon may have left and one of
+            // another protocol taken its place. A daemon in a test holds no lock
             // and is taken as it answers.
             Ok(socket) => match running::daemon(dirs) {
-                Daemon::Running { build: other, .. } if other != build => continue,
+                Daemon::Running { wire: theirs, .. } if theirs != wire => continue,
                 Daemon::Changing => {}
                 _ => return Ok(socket),
             },

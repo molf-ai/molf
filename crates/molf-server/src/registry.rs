@@ -137,7 +137,7 @@ pub struct Registry {
     sessions: HashMap<SessionId, Arc<Entry>>,
     /// The sessions in the list, in the order they were listed — which is
     /// creation (S3). Nothing moves in it: where a row stands for a person
-    /// is their client's (D210, D233), pinned or not. A session registered
+    /// is their client's (D210, D233). A session registered
     /// and not yet started is not in it.
     listed: Vec<SessionId>,
     clients: HashMap<u64, Client>,
@@ -365,17 +365,6 @@ impl Registry {
         let before = self.listed.len();
         self.listed.retain(|other| *other != id);
         if self.listed.len() == before { Removed::Unlisted } else { Removed::Listed }
-    }
-
-    /// Pins a session or unpins it (D115). Only the flag: where the row
-    /// then stands is its client's (D210, D233). Whether the session changed
-    /// sides; `None` when there is no such session in the list.
-    pub fn set_pinned(&mut self, id: SessionId, pinned: bool) -> Option<bool> {
-        if !self.listed.contains(&id) {
-            return None;
-        }
-        let mut meta = self.sessions.get(&id)?.meta.lock().unwrap();
-        Some(std::mem::replace(&mut meta.pinned, pinned) != pinned)
     }
 
     /// Every session in the list, in creation order.

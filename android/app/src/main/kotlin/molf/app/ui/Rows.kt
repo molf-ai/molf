@@ -38,16 +38,6 @@ fun TopBar(content: @Composable () -> Unit) {
     }
 }
 
-/// A section heading: the word and, dimmer, the count.
-@Composable
-fun Section(title: String, count: Int) {
-    Row(Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = androidx.compose.material3.MaterialTheme.typography.labelMedium)
-        Spacer(Modifier.width(6.dp))
-        Text(count.toString(), style = androidx.compose.material3.MaterialTheme.typography.labelMedium, color = Ayu.dim)
-    }
-}
-
 /// A dot, filled or a ring, in the 10dp slot at the start of a row.
 @Composable
 fun Dot(color: Color, hollow: Boolean, thick: Boolean) {

@@ -73,7 +73,6 @@ fun App(bridge: CoreBridge) {
                     menus.getOrPut(host) {
                         SessionMenu(
                             onRename = { bridge.showRename(host, it.id) },
-                            onPin = { row, pinned -> bridge.setPinned(host, row.id, pinned) },
                             onResetName = { bridge.rename(host, it.id, null) },
                             onStop = { bridge.askStop(host, it.id) },
                         )
@@ -95,7 +94,7 @@ fun App(bridge: CoreBridge) {
                         onNew = bridge::newSession,
                         onOpen = { host, row -> bridge.openTerminal(host, row.id) },
                         menuFor = menuFor,
-                        onReorder = { host, session, index, pinned -> bridge.reorder(host, session.id, index, pinned) },
+                        onReorder = { host, session, index -> bridge.reorder(host, session.id, index) },
                         all = shown is Current.All,
                         sessionsOf = { state.sessions[it].orEmpty() },
                         onSettings = { bridge.show(Screen.Settings) },
@@ -219,7 +218,6 @@ internal fun noticeWords(notice: Notice, daemonOn: String?): String {
             Notice.SELECTION_MOVED -> R.string.notice_stale
             Notice.COPY_FAILED -> R.string.notice_copy_failed
             Notice.RENAME_REFUSED -> R.string.notice_rename_refused
-            Notice.PIN_REFUSED -> R.string.notice_pin_refused
             Notice.SPAWN_FAILED -> R.string.notice_spawn_failed
             Notice.VOICE_NOTHING_HEARD -> R.string.voice_nothing_heard
             Notice.VOICE_TERMINAL_GONE -> R.string.voice_terminal_gone

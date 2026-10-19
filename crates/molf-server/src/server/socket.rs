@@ -99,8 +99,9 @@ pub(super) fn handshake<S: Transport>(stream: S) -> Result<Framed<S>, ProtocolEr
             .find_map(molf_proto::parse_subprotocol);
         let Some((_, encoding)) = offered else {
             let mut error = ErrorResponse::new(Some(format!(
-                "molf daemon speaks protocol {} (json or msgpack)",
-                molf_proto::PROTOCOL
+                "molf daemon speaks protocol {}.{} (json or msgpack)",
+                molf_proto::PROTOCOL,
+                molf_proto::WIRE
             )));
             *error.status_mut() = tungstenite::http::StatusCode::BAD_REQUEST;
             return Err(error);

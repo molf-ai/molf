@@ -1,4 +1,4 @@
-//! The list lives in the daemon (DM6, S3, S4): names, order and pins, for as
+//! The list lives in the daemon (DM6, S3, S4): names and order, for as
 //! long as the daemon runs (DM13).
 
 mod common;
@@ -59,30 +59,6 @@ fn the_order_is_creation() {
     peer.call(Call::Subscribe);
     let ids: Vec<SessionId> = (0..3).map(|_| peer.spawn_program(&common::tmp(), Some(common::sh()), &[]).id).collect();
     assert_eq!(sessions(&peer).iter().map(|s| s.id).collect::<Vec<_>>(), ids);
-    assert_eq!(peer.error(Call::SetPinned { session: SessionId(7), pinned: true }).code, ErrorCode::NoSuchSession);
-}
-
-/// D115, D233: a pin is the session's flag, told to every client; the
-/// daemon's list stays in creation order — where a row stands, the line
-/// between the sections included, is its client's (D210).
-#[test]
-fn a_pin_is_a_flag_and_moves_no_row() {
-    let daemon = start();
-    let peer = connect(&daemon);
-    peer.call(Call::Subscribe);
-    let ids: Vec<SessionId> = (0..3).map(|_| peer.spawn_program(&common::tmp(), Some(common::sh()), &[]).id).collect();
-    let order = |peer: &Peer| sessions(peer).iter().map(|s| (s.id, s.pinned)).collect::<Vec<_>>();
-
-    peer.ok(Call::SetPinned { session: ids[2], pinned: true });
-    let changed = peer.wait_for(|u| match u {
-        Update::SessionChanged { session } if session.id == ids[2] => Some(session.pinned),
-        _ => None,
-    });
-    assert_eq!(changed, Some(true));
-    assert_eq!(order(&peer), vec![(ids[0], false), (ids[1], false), (ids[2], true)]);
-    peer.ok(Call::SetPinned { session: ids[1], pinned: true });
-    peer.ok(Call::SetPinned { session: ids[1], pinned: false });
-    assert_eq!(order(&peer), vec![(ids[0], false), (ids[1], false), (ids[2], true)]);
     // A new session: at the end.
     let fourth = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]).id;
     assert_eq!(sessions(&peer).last().map(|s| s.id), Some(fourth));

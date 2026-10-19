@@ -247,7 +247,6 @@ mod tests {
             rows: 24,
             lifecycle: Lifecycle::Running,
             agent: Some(AgentInfo { name: "claude".into(), state, what: None, seen }),
-            pinned: false,
         }
     }
 

@@ -67,14 +67,12 @@ impl WindowView {
             .filter(|dictation| key.is_some_and(|k| k == dictation.target.session))
             .map(|dictation| voice::target_dot(dictation, cx));
         let bell = key.is_some_and(|k| shell.bell(k));
-        // A tab whose close only hides it — a pinned session's, the list's,
-        // one on a host out of reach (D115) — says so: a dash, not a
-        // cross.
+        // A tab whose close only hides it whatever runs there — the
+        // list's, one on a host out of reach (D289) — says so: a dash, not
+        // a cross. A session's tab hiding because a program runs in it
+        // keeps the cross: what runs changes under it, and a sign that
+        // flickers with every command says nothing.
         let hides = shell.closing_hides(tab_id);
-        let pinned = key.zip(session).map(|(k, s)| (k, s.pinned));
-        // A pin is the daemon's: without the link there is nobody to tell,
-        // and the menu does not offer it (W28).
-        let pinned = pinned.filter(|(k, _)| shell.connected_to(k.host));
         let (close_icon, close_label) =
             if hides { (IconName::Minus, t!("tab-hide")) } else { (IconName::Close, t!("tab-close")) };
         let ghost = label.clone();
@@ -138,19 +136,11 @@ impl WindowView {
             .drag_over::<Dragged>(|style, _, _, cx| style.bg(cx.theme().drop_target))
             .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
                 cx.stop_propagation();
-                this.drop_on_strip(group, i, false, drag, window, cx)
+                this.drop_on_strip(group, i, drag, window, cx)
             }))
             .context_menu(move |menu, _, _| {
                 use gpui_kit::component::menu::PopupMenuItem;
                 let mut menu = menu;
-                if let Some((session, pinned)) = pinned {
-                    let label = if pinned { t!("session-unpin") } else { t!("session-pin") };
-                    menu =
-                        menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                            shell::later(cx, move |shell, cx| shell.toggle_pin(session, cx))
-                        }))
-                        .separator();
-                }
                 for (number, target) in targets.iter().copied() {
                     menu = menu.item(PopupMenuItem::new(t!("move-to-window", n = number)).on_click(move |_, _, cx| {
                         shell::later(cx, move |shell, cx| {

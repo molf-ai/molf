@@ -6,6 +6,7 @@
 use std::os::unix::fs::symlink;
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, channel},
     time::Duration,
@@ -170,4 +171,26 @@ fn an_edit_from_the_interface_and_a_save_from_an_editor() {
     let (_, content) = changes.recv_timeout(PATIENCE).unwrap();
     assert!(store.ingest(content));
     assert!(!store.settings().terminal.confirm_multiline_paste);
+}
+
+// Only inotify reports reads; elsewhere there is nothing to tell apart.
+#[cfg(target_os = "linux")]
+#[test]
+fn reading_a_file_is_not_a_reason_to_look() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path().join("config");
+    let elsewhere = temp.path().join("elsewhere");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir_all(&elsewhere).unwrap();
+    let file = config.join("settings.json");
+    fs::write(&file, "{}").unwrap();
+    let (_watch, changes) = start(&config, &["settings.json"]);
+
+    // Written through a hard link in a directory nobody watches, the change
+    // is silent: only a look would find it, and only a read can cause one.
+    let link = elsewhere.join("settings.json");
+    fs::hard_link(&file, &link).unwrap();
+    fs::OpenOptions::new().write(true).open(&link).unwrap().write_all(b"[]").unwrap();
+    fs::read_to_string(&file).unwrap();
+    assert!(changes.recv_timeout(QUIET).is_err(), "a read made the watch look");
 }

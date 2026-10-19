@@ -91,6 +91,8 @@ pub(in crate::gui) struct Layout {
     /// succeeds and another fails.
     pub(in crate::gui) write_failed: bool,
     pub(in crate::gui) windows: HashMap<WindowId, (AnyWindowHandle, Entity<WindowView>)>,
+    /// Windows the platform says nobody can see (T2a).
+    pub(in crate::gui) unseen: HashSet<WindowId>,
     pub(in crate::gui) drag: Option<Dragged>,
 }
 
@@ -169,26 +171,17 @@ impl Shell {
         }
     }
 
-    /// Something let go in a gap of a strip: before its `index`-th tab, past
-    /// the end after the last one, or with `on_line` on the line between the
-    /// sections (D123). A strip is the list laid on its side, so the gap is
-    /// a place in the list — that of the tab it was dropped before, in that
-    /// tab's section; after the last tab, in its section; on the line, last
-    /// among the pinned — and the drop is the row's move there. The session
-    /// joins the group at the same time.
-    pub fn drop_in_strip(
-        &mut self,
-        dragged: Dragged,
-        group: GroupId,
-        index: usize,
-        on_line: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// Something let go in a gap of a strip: before its `index`-th tab, or
+    /// past the end after the last one (D123). A strip is the list laid on
+    /// its side, so the gap is a place in the list — that of the tab it was
+    /// dropped before, or after the last tab — and the drop is the row's
+    /// move there. The session joins the group at the same time.
+    pub fn drop_in_strip(&mut self, dragged: Dragged, group: GroupId, index: usize, cx: &mut Context<Self>) {
         let moving = match dragged {
             Dragged::Tab(tab) => self.model().tab(tab).and_then(|t| t.session()),
             Dragged::Session(session) => Some(session),
         };
-        let drop = window::drop_in_strip(&self.layout.core, self.table.sessions(), moving, group, index, on_line);
+        let drop = window::drop_in_strip(&self.layout.core, self.table.sessions(), moving, group, index);
         self.drop_at(dragged, drop.place, cx);
         if let Some(row) = drop.row {
             let changes = self.table.arrange(row);
@@ -200,8 +193,8 @@ impl Shell {
     /// its neighbour in the strip — a step in the list
     /// (`molf_core::layout::Layout::shift`).
     pub fn shift_tab(&mut self, window: WindowId, delta: isize, cx: &mut Context<Self>) {
-        if let Some((moving, at, pinned)) = self.layout.core.shift(window, delta, self.table.sessions()) {
-            self.reorder(moving, at, pinned, cx);
+        if let Some((moving, at)) = self.layout.core.shift(window, delta, self.table.sessions()) {
+            self.reorder(moving, at, cx);
         }
     }
 
@@ -228,6 +221,15 @@ impl Shell {
     pub(in crate::gui) fn in_front_focused(&self, session: Key, cx: &App) -> bool {
         self.in_front(session)
             && self.handle(self.layout.model().active_window()).is_some_and(|handle| cx.active_window() == Some(handle))
+    }
+
+    /// A window went out of sight or came back (T2a): its tabs let go of
+    /// their screens, or take them again.
+    pub(in crate::gui) fn set_window_visible(&mut self, window: WindowId, visible: bool, cx: &mut Context<Self>) {
+        let changed = if visible { self.layout.unseen.remove(&window) } else { self.layout.unseen.insert(window) };
+        if changed {
+            cx.defer(reconcile);
+        }
     }
 
     fn after_layout_change(&mut self, layout_changed: bool, cx: &mut Context<Self>) {
@@ -480,15 +482,30 @@ pub fn reconcile(cx: &mut App) {
     for handle in gone {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
-    // A hidden tab stops costing screens; shown again, its view attaches on
-    // its first frame (DM8).
-    let hidden: Vec<Entity<TerminalView>> = {
+    // A tab that is gone stops costing screens at once, one behind another
+    // tab after a while; shown again, its view attaches on its first frame
+    // (T2a).
+    let views: Vec<(Entity<TerminalView>, bool, bool)> = {
         let s = shell.read(cx);
-        let shown: HashSet<Key> = s.layout.model().sessions().into_iter().collect();
-        s.views.iter().filter(|(id, _)| !shown.contains(*id)).map(|(_, (view, _))| view.clone()).collect()
+        let placed: HashSet<Key> = s.layout.model().sessions().into_iter().collect();
+        let unseen: HashSet<Key> = s
+            .layout
+            .unseen
+            .iter()
+            .filter_map(|id| s.layout.model().window(*id))
+            .flat_map(|w| w.tabs().filter_map(molf_layout::Tab::session))
+            .collect();
+        let shown: HashSet<Key> =
+            s.layout.model().shown().into_iter().filter(|session| !unseen.contains(session)).collect();
+        s.views.iter().map(|(id, (view, _))| (view.clone(), placed.contains(id), shown.contains(id))).collect()
     };
-    for view in hidden {
-        view.update(cx, |view, cx| view.detach(cx));
+    for (view, placed, shown) in views {
+        view.update(cx, |view, cx| {
+            view.set_on_view(shown, cx);
+            if !placed {
+                view.detach(cx);
+            }
+        });
     }
     // A notice said before the first window opened is said now.
     show_notices(cx);

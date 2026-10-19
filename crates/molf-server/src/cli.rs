@@ -32,7 +32,7 @@ use molf_proto::{
     Call, CallResult, ClientHello, DeviceInfo, Encoding, PairingClosedReason, RefusedReason, Role, Update,
 };
 
-use crate::{BUILD, t};
+use crate::t;
 
 /// How long an answer may take. The daemon answers these at once; a daemon
 /// that does not is itself the news.
@@ -318,18 +318,19 @@ fn connect(dirs: &Dirs) -> Result<(Arc<Client>, Receiver<()>), NoDaemon> {
 }
 
 enum Reach {
-    /// No daemon of this build to talk to.
+    /// No daemon of this protocol to talk to.
     Daemon(NoDaemon),
     /// One answered the socket and then not the handshake.
     Silent,
 }
 
-/// The daemon of this build, started when `start` and none runs — this same
+/// The daemon of this protocol (D286), started when `start` and none runs — this same
 /// file with `daemon` (A1), on the same directories.
 fn reach(dirs: &Dirs, start: bool, watcher: bool, sink: Sink) -> Result<Arc<Client>, Reach> {
     let mut spawn = || daemon::spawn(&std::env::current_exe()?, dirs);
     let start: Option<&mut dyn FnMut() -> std::io::Result<()>> = if start { Some(&mut spawn) } else { None };
-    let stream = daemon::ensure(dirs, BUILD, start, false, &daemon::Wait::default()).map_err(Reach::Daemon)?;
+    let stream =
+        daemon::ensure(dirs, molf_proto::WIRE, start, false, &daemon::Wait::default()).map_err(Reach::Daemon)?;
     let name = format!("molf-cli/{}", env!("CARGO_PKG_VERSION"));
     let hello = if watcher { ClientHello::new(&name, Role::Watcher) } else { ClientHello::window(&name) };
     let (framed, hello) = molf_client::over(stream, Encoding::MessagePack, hello).map_err(|error| {

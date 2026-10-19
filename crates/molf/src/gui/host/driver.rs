@@ -246,14 +246,15 @@ impl Backend for Daemon {
         std::thread::Builder::new()
             .name("daemon-connect".into())
             .spawn(move || {
-                // A daemon of another build would not understand a word of
-                // ours (D99): named from its files, never spoken to (D204).
-                // On the person's word it is stopped for this one.
+                // A daemon of another protocol would not understand a word
+                // of ours (D99): named from its files, never spoken to
+                // (D204). One of another build that speaks ours is ours
+                // (D286). On the person's word it is stopped for this one.
                 let this = env!("MOLF_BUILD");
                 // Nothing in the window gives up on a daemon that is
                 // starting: a machine under load takes what it takes (DM1,
                 // D66), and the window says it is connecting.
-                let local = Local::new(dirs.clone(), this);
+                let local = Local::new(dirs.clone(), molf_proto::WIRE);
                 let server = || server_beside_exe().map_err(std::io::Error::from);
                 let stream = match local.reach(server, replace) {
                     Ok(stream) => stream,

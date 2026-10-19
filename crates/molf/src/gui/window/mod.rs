@@ -89,6 +89,12 @@ impl WindowView {
             }
         });
         let bounds = cx.observe_window_bounds(window, |this, window, cx| Self::record_bounds(this.id, window, cx));
+        // A window nobody can see takes no screens either (T2a): minimized,
+        // fully covered or on a sleeping display, as the platform reports it.
+        let visibility = window.observe_window_visibility(move |_, window, cx| {
+            let visible = window.is_visible();
+            shell::later(cx, move |shell, cx| shell.set_window_visible(id, visible, cx));
+        });
         // Where it opened counts too: without a move, bounds are never
         // reported, and the next start would put the window anywhere.
         Self::record_bounds(id, window, cx);
@@ -111,7 +117,7 @@ impl WindowView {
             to_terminal: false,
             title: String::new(),
             ask: None,
-            _subscriptions: vec![observe, events, activation, bounds],
+            _subscriptions: vec![observe, events, activation, bounds, visibility],
         }
     }
 

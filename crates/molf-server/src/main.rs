@@ -17,9 +17,11 @@
 //!                         name of the link agents call; see
 //!                         `molf-agents/src/hook.rs`)
 //!   molf-server version   this build
+//!   molf-server wire      the fingerprint of its protocol (D286): a window
+//!                         of another build looks for it through ssh
 //!
-//! `molf --status` and its kin run these. Every command but `hook` and
-//! `version` takes `--config-dir`, `--state-dir` and `--runtime-dir`, as
+//! `molf --status` and its kin run these. Every command but `hook`,
+//! `version` and `wire` takes `--config-dir`, `--state-dir` and `--runtime-dir`, as
 //! every role of `molf` does, so a test never touches the person's own
 //! files.
 //!
@@ -61,6 +63,7 @@ fn main() {
     match command.as_str() {
         "hook" => molf_agents::hook::run(args),
         "version" => println!("{}", BUILD),
+        "wire" => println!("{}", molf_proto::WIRE),
         "daemon" => {
             let (dirs, _) = options(args.collect(), false);
             logging::init(logging::Role::Daemon);

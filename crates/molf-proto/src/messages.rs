@@ -188,13 +188,6 @@ pub enum Call {
         #[serde(default)]
         name: Option<String>,
     },
-    /// Into the pinned section or out of it (D115). Where the row stands in
-    /// a list is its client's (D210); pinning is the session's own — it
-    /// decides what closing its tab does (S3a).
-    SetPinned {
-        session: SessionId,
-        pinned: bool,
-    },
     /// Ends the process and removes the session from the map.
     Kill {
         session: SessionId,
@@ -202,11 +195,10 @@ pub enum Call {
         /// was looking at. Required: a Stop always comes from a row that
         /// shows a particular process.
         incarnation: u32,
-        /// Closing the tab of an unpinned session (D115): only a shell
-        /// waiting at its prompt ends without a question. Anything else in
-        /// the foreground is refused with `program_running` and named in
-        /// `details.program`. Asked here and not beforehand, so that what
-        /// was checked is what gets killed.
+        /// Closing a tab (D289): only a shell waiting at its prompt ends.
+        /// Anything else in the foreground is refused with
+        /// `program_running`, and the tab only hides. Asked here and not
+        /// beforehand, so that what was checked is what gets killed.
         #[serde(default, skip_serializing_if = "is_false")]
         if_idle: bool,
     },

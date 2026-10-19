@@ -13,7 +13,7 @@
 //! near the end.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -29,8 +29,11 @@ const HEAD: u64 = 64 * 1024;
 const TAIL: u64 = 256 * 1024;
 /// The longest title, in characters.
 const TITLE: usize = 100;
-/// Transcripts read per folder at most, for `limit` that are under it: the
+/// Transcripts read per folder at most, for `limit` that it takes: the
 /// spelling of a folder also matches its siblings (`app` and `app-fix`).
+/// A directory passed over whole — a gone folder's, a nested repository's
+/// — costs its newest transcript once (a gone folder's only its head), not
+/// a share of these (D442).
 const READ_PER_ANSWER: usize = 4;
 
 /// Claude Code's spelling of a folder as a directory name.
@@ -144,31 +147,54 @@ fn shortened(text: &str) -> String {
     }
 }
 
-/// The folder a transcript ran in and its title: the name the person gave
-/// it, else the latest Claude gave it, else its first prompt. `None` for a
-/// conversation with nothing said in it.
-pub(crate) fn read(path: &Path) -> Option<(PathBuf, String)> {
+fn parsed(lines: &[String]) -> Vec<Value> {
+    lines.iter().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// A transcript read as far as its head: the folder it ran in is there.
+/// Its end is read only for a conversation that is listed — one whose
+/// folder is gone is passed over on its head alone (D442).
+struct Opened {
+    file: File,
+    size: u64,
+    head: Vec<Value>,
+    cwd: PathBuf,
+}
+
+/// `None` for a transcript that names no folder.
+fn open(path: &Path) -> Option<Opened> {
     let mut file = File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
-    let head = lines_at(&mut file, 0, HEAD, size);
-    let tail =
-        if size > HEAD { lines_at(&mut file, size.saturating_sub(TAIL).max(HEAD), TAIL, size) } else { Vec::new() };
-    let parsed =
-        |lines: &[String]| -> Vec<Value> { lines.iter().filter_map(|l| serde_json::from_str(l).ok()).collect() };
-    let (head, tail) = (parsed(&head), parsed(&tail));
+    let head = parsed(&lines_at(&mut file, 0, HEAD, size));
     let cwd = head.iter().find_map(|line| line.get("cwd")?.as_str()).map(PathBuf::from)?;
-    let latest = |kind: &str, field: &str| {
-        head.iter()
-            .chain(&tail)
-            .filter(|line| line.get("type").and_then(Value::as_str) == Some(kind))
-            .filter_map(|line| line.get(field)?.as_str())
-            .rfind(|title| !title.trim().is_empty())
-            .map(str::to_string)
-    };
-    let title = latest("custom-title", "customTitle")
-        .or_else(|| latest("ai-title", "aiTitle"))
-        .or_else(|| head.iter().find_map(prompt))?;
-    Some((cwd, shortened(&title)))
+    Some(Opened { file, size, head, cwd })
+}
+
+impl Opened {
+    /// Its title: the name the person gave it, else the latest Claude gave
+    /// it, else its first prompt. `None` for a conversation with nothing
+    /// said in it.
+    fn title(mut self) -> Option<String> {
+        let size = self.size;
+        let tail = if size > HEAD {
+            parsed(&lines_at(&mut self.file, size.saturating_sub(TAIL).max(HEAD), TAIL, size))
+        } else {
+            Vec::new()
+        };
+        let head = &self.head;
+        let latest = |kind: &str, field: &str| {
+            head.iter()
+                .chain(&tail)
+                .filter(|line| line.get("type").and_then(Value::as_str) == Some(kind))
+                .filter_map(|line| line.get(field)?.as_str())
+                .rfind(|title| !title.trim().is_empty())
+                .map(str::to_string)
+        };
+        let title = latest("custom-title", "customTitle")
+            .or_else(|| latest("ai-title", "aiTitle"))
+            .or_else(|| head.iter().find_map(prompt))?;
+        Some(shortened(&title))
+    }
 }
 
 /// When a conversation of Claude Code last wrote in `folder` itself, in
@@ -188,43 +214,108 @@ pub fn last_used(home: &Path, folder: &Path) -> Option<u64> {
         .max()
 }
 
-/// The repository `cwd` is in now, as a session's is found (D441): what
-/// the window files a conversation by, so that one of a repository nested
-/// in a project's folder does not land under that project. Found once per
-/// folder in a listing — many conversations ran in one folder, and the
-/// walk up reads a few small files at every level. Without the branch:
-/// today's is not the one the conversation ran on.
-fn repo_of(cwd: &Path, known: &mut HashMap<PathBuf, Option<Repo>>) -> Option<Repo> {
+/// The folder a conversation ran in, as it is now.
+#[derive(Clone)]
+enum Now {
+    /// Removed — a worktree taken away, say: there is nothing to resume it
+    /// in, as the window resumes a conversation in its folder (S13, D442).
+    Gone,
+    /// There, in this repository or in none.
+    There(Option<Repo>),
+}
+
+/// Where `cwd` stands now, and the repository it is in, as a session's is
+/// found (D441): what the window files a conversation by, so that one of a
+/// repository nested in a project's folder does not land under that
+/// project. Found once per folder in a listing — many conversations ran in
+/// one folder, and the walk up reads a few small files at every level.
+/// Without the branch: today's is not the one the conversation ran on.
+fn now(cwd: &Path, known: &mut HashMap<PathBuf, Now>) -> Now {
     known
         .entry(cwd.to_path_buf())
-        .or_insert_with(|| crate::repo::resolve(cwd).map(|repo| Repo { branch: None, ..repo }))
+        .or_insert_with(|| {
+            if !cwd.is_dir() {
+                return Now::Gone;
+            }
+            Now::There(crate::repo::resolve(cwd).map(|repo| Repo { branch: None, ..repo }))
+        })
         .clone()
 }
 
+/// Whether `repo` is another repository nested in the asked `folder`,
+/// between it and the conversation's folder (D442): its checkout inside
+/// the folder, its root neither the folder nor above it. The window does
+/// not file such a conversation under the folder (`molf_core::projects`,
+/// `claims`, D441 — the same test; the daemon leaves the client's rules to
+/// the client and keeps only this one, to count by).
+fn nested(folder: &Path, repo: Option<&Repo>) -> bool {
+    repo.is_some_and(|repo| !(folder.starts_with(repo.worktree.as_path()) || folder.starts_with(repo.root.as_path())))
+}
+
 /// The conversations that ran in each of `folders` or inside it, newest
-/// first, at most `limit` per folder, none twice; each with the repository
-/// its folder is in.
+/// first, none twice; each with the repository its folder is in, none
+/// whose folder is gone.
+///
+/// At most `limit` per folder of those the folder takes (D442): one in
+/// another repository nested in it does not count — the window files it
+/// under that repository, not under the folder, and `~/Git` would
+/// otherwise answer its eight newest from the repositories in it and none
+/// of its own. Such a conversation is still listed, the newest of each of
+/// Claude Code's directories, and its directory passed over after it: a
+/// pattern's folder (`/g/seoffy-*`) is asked by its parent, and a
+/// worktree beside a project (`/g/app-fix`) only by a folder around it —
+/// the window files them. A gone folder's directory is passed over at
+/// once. So a folder reads at most `limit * READ_PER_ANSWER` transcripts
+/// it may take and one per other directory, not every transcript of every
+/// repository under it. A directory is one folder's spelling, and
+/// two folders may spell alike (`/g/a-b`, `/g/a/b`): the newest decides
+/// for both, as rare as it is.
 pub fn list(home: &Path, folders: &[PathBuf], limit: usize) -> Vec<Conversation> {
     let configs = configs(home, std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from));
     let mut found: Vec<Conversation> = Vec::new();
-    let mut repos: HashMap<PathBuf, Option<Repo>> = HashMap::new();
+    let mut places: HashMap<PathBuf, Now> = HashMap::new();
+    // Claude Code's directories of folders that are gone: for every folder
+    // asked. Those of nested repositories are per folder — `/g/app` is
+    // nested in `/g`, not in itself.
+    let mut gone: HashSet<PathBuf> = HashSet::new();
     for folder in folders.iter().filter(|f| f.is_absolute()) {
-        let mut taken = 0;
-        for candidate in candidates(&configs, folder).into_iter().take(limit * READ_PER_ANSWER) {
-            if taken == limit {
+        let (mut taken, mut looked) = (0, 0);
+        let mut nested_dirs: HashSet<PathBuf> = HashSet::new();
+        for candidate in candidates(&configs, folder) {
+            if taken == limit || looked == limit * READ_PER_ANSWER {
                 break;
             }
+            let dir = candidate.path.parent().map(Path::to_path_buf).unwrap_or_default();
+            if gone.contains(&dir) || nested_dirs.contains(&dir) {
+                continue;
+            }
             let Some(id) = candidate.path.file_stem().map(|s| s.to_string_lossy().into_owned()) else { continue };
-            if found.iter().any(|c| c.id == id) {
-                taken += 1;
+            if let Some(known) = found.iter().find(|c| c.id == id) {
+                if nested(folder, known.repo.as_ref()) {
+                    nested_dirs.insert(dir);
+                } else {
+                    (taken, looked) = (taken + 1, looked + 1);
+                }
                 continue;
             }
-            let Some((cwd, title)) = read(&candidate.path) else { continue };
-            if !cwd.starts_with(folder) {
+            let Some(opened) = open(&candidate.path).filter(|opened| opened.cwd.starts_with(folder)) else {
+                looked += 1;
                 continue;
+            };
+            let Now::There(repo) = now(&opened.cwd, &mut places) else {
+                gone.insert(dir);
+                continue;
+            };
+            let cwd = opened.cwd.clone();
+            let Some(title) = opened.title() else {
+                looked += 1;
+                continue;
+            };
+            if nested(folder, repo.as_ref()) {
+                nested_dirs.insert(dir);
+            } else {
+                (taken, looked) = (taken + 1, looked + 1);
             }
-            taken += 1;
-            let repo = repo_of(&cwd, &mut repos);
             found.push(Conversation {
                 agent: "claude".into(),
                 id,
@@ -235,6 +326,16 @@ pub fn list(home: &Path, folders: &[PathBuf], limit: usize) -> Vec<Conversation>
                 repo,
             });
         }
+        tracing::debug!(
+            folder = %folder.display(),
+            taken,
+            looked,
+            nested = nested_dirs.len(),
+            "conversations listed under a folder"
+        );
+    }
+    if !gone.is_empty() {
+        tracing::debug!(directories = gone.len(), "conversations passed over: their folders are gone");
     }
     found.sort_by_key(|c| std::cmp::Reverse(c.modified));
     found
@@ -269,6 +370,32 @@ mod tests {
         let path = dir.join(format!("{id}.jsonl"));
         fs::write(&path, text).unwrap();
         path
+    }
+
+    /// The folder a transcript ran in and its title, as the listing reads
+    /// them.
+    fn read(path: &Path) -> Option<(PathBuf, String)> {
+        let opened = open(path)?;
+        let cwd = opened.cwd.clone();
+        Some((cwd, opened.title()?))
+    }
+
+    /// A conversation of Claude Code's in `folder`, last written at `secs`.
+    fn talked(home: &Path, folder: &Path, id: &str, secs: u64) {
+        let text = folder.display().to_string();
+        let path = write(home, ".claude", &text, id, &transcript(&text, id, &[]));
+        let at = UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
+    }
+
+    /// A repository's main checkout at `folder`, as `repo.rs` knows one.
+    fn repository(folder: &Path) {
+        fs::create_dir_all(folder.join(".git")).unwrap();
+        fs::write(folder.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    }
+
+    fn ids(found: &[Conversation]) -> Vec<&str> {
+        found.iter().map(|c| c.id.as_str()).collect()
     }
 
     #[test]
@@ -313,23 +440,80 @@ mod tests {
     fn conversations_under_a_folder_from_every_config_newest_first() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
-        write(home, ".claude", "/w/app", "one", &transcript("/w/app", "first", &[]));
-        write(home, ".claude", "/w/app/src", "two", &transcript("/w/app/src", "inside", &[]));
-        write(home, ".claude", "/w/app-fix", "sibling", &transcript("/w/app-fix", "beside", &[]));
-        write(home, ".claude", "/w/app", "agent-123", &transcript("/w/app", "a subagent", &[]));
-        write(home, ".claude-secondary", "/w/app", "three", &transcript("/w/app", "other account", &[]));
-        let found = list(home, &[PathBuf::from("/w/app")], 10);
-        let mut ids: Vec<&str> = found.iter().map(|c| c.id.as_str()).collect();
+        let (app, fix) = (home.join("w/app"), home.join("w/app-fix"));
+        let src = app.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&fix).unwrap();
+        let text = |p: &Path| p.display().to_string();
+        write(home, ".claude", &text(&app), "one", &transcript(&text(&app), "first", &[]));
+        write(home, ".claude", &text(&src), "two", &transcript(&text(&src), "inside", &[]));
+        write(home, ".claude", &text(&fix), "sibling", &transcript(&text(&fix), "beside", &[]));
+        write(home, ".claude", &text(&app), "agent-123", &transcript(&text(&app), "a subagent", &[]));
+        write(home, ".claude-secondary", &text(&app), "three", &transcript(&text(&app), "other account", &[]));
+        let found = list(home, std::slice::from_ref(&app), 10);
+        let mut ids = ids(&found);
         ids.sort();
         assert_eq!(ids, ["one", "three", "two"], "inside it, not beside it; no subagent");
         let secondary = found.iter().find(|c| c.id == "three").unwrap();
         assert_eq!(secondary.config_dir, Some(WirePath::new(home.join(".claude-secondary"))));
         assert_eq!(found.iter().find(|c| c.id == "one").unwrap().config_dir, None, "the default needs no setting");
 
-        let both = list(home, &[PathBuf::from("/w/app"), PathBuf::from("/w/app-fix")], 1);
+        let both = list(home, &[app, fix], 1);
         assert_eq!(both.len(), 2, "one per folder: {both:?}");
         assert!(both.iter().any(|c| c.id == "sibling"));
         assert!(list(home, &[PathBuf::from("relative")], 5).is_empty());
+    }
+
+    /// D442: a folder's `limit` counts only what it takes. `~/Git` with ten
+    /// newer conversations in a repository nested in it and one older in
+    /// itself answers that one, with eight asked — and of the repository's
+    /// only the newest, its directory passed over after it; asked by its
+    /// own folder, the repository's are all its own. Without the rule the
+    /// ten fill the eight and `own` is not listed.
+    #[test]
+    fn a_folder_counts_only_the_conversations_it_takes() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let git = home.join("Git");
+        let brain = git.join("nuder-brain");
+        repository(&brain);
+        talked(&home, &git, "own", 10);
+        for n in 0..10 {
+            talked(&home, &brain, &format!("deep{n}"), 1_000 + n);
+        }
+        let found = list(&home, std::slice::from_ref(&git), 8);
+        assert_eq!(ids(&found), ["deep9", "own"], "its own one, and the newest of the repository's for the window");
+        assert_eq!(list(&home, std::slice::from_ref(&brain), 8).len(), 8, "the repository's own folder takes them");
+        let both = list(&home, &[git.clone(), brain.clone()], 8);
+        assert_eq!(both.len(), 9, "eight of the repository and the folder's own: {:?}", ids(&both));
+        assert!(both.iter().any(|c| c.id == "own"));
+    }
+
+    /// D442: a conversation whose folder is gone — a worktree beside a
+    /// repository in `~/Git`, removed, its transcripts still in
+    /// `~/.claude/projects` — is not listed and not counted: there is
+    /// nothing to resume it in, and with no repository found for it the
+    /// folder around it would take it.
+    #[test]
+    fn a_conversation_whose_folder_is_gone_is_not_listed() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let git = home.join("Git");
+        let app = git.join("golove-frontend");
+        repository(&app);
+        let notes = git.join("notes");
+        fs::create_dir_all(&notes).unwrap();
+        let sound = git.join("golove-frontend-feed-sound");
+        fs::create_dir_all(sound.join("src")).unwrap();
+        talked(&home, &notes, "here", 10);
+        talked(&home, &sound, "sound1", 20);
+        talked(&home, &sound, "sound2", 30);
+        talked(&home, &sound.join("src"), "inside", 25);
+        let there = list(&home, std::slice::from_ref(&git), 8);
+        assert!(ids(&there).contains(&"sound2") && ids(&there).contains(&"inside"), "while it is there");
+        fs::remove_dir_all(&sound).unwrap();
+        assert_eq!(ids(&list(&home, std::slice::from_ref(&git), 1)), ["here"], "gone, and not counted");
+        assert_eq!(ids(&list(&home, &[git, app], 8)), ["here"]);
     }
 
     /// D441: each conversation listed says the repository its folder is in

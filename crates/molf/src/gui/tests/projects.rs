@@ -335,6 +335,43 @@ fn a_conversation_in_a_nested_repository_is_not_the_project_s(cx: &mut TestAppCo
     assert!(has(cx, window, "conversation-nested"));
 }
 
+/// D442: a conversation in a worktree beside a project's repository —
+/// `/g/app-fix` of `/g/app` — goes where a session there goes: under the
+/// project `/g/app`, by its repository's root, not under `/g` around it and
+/// not nowhere.
+#[gpui_kit::test]
+fn a_conversation_in_a_sibling_worktree_is_its_repository_project_s(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let conversation = |id: &str, cwd: &str, root: &str, worktree: &str| molf_proto::Conversation {
+        agent: "claude".into(),
+        id: id.into(),
+        cwd: molf_proto::WirePath::from(cwd),
+        title: format!("talk {id}"),
+        modified: 10,
+        config_dir: None,
+        repo: Some(molf_proto::Repo {
+            root: molf_proto::WirePath::from(root),
+            worktree: molf_proto::WirePath::from(worktree),
+            branch: None,
+        }),
+    };
+    *daemon.0.conversations.borrow_mut() = vec![conversation("fix", "/g/app-fix/src", "/g/app", "/g/app-fix")];
+    let settings = r#"{ "sidebar": { "conversations": 5 },
+        "projects": [ { "name": "opolelink", "path": "/g" }, { "name": "app", "path": "/g/app" } ] }"#;
+    let window = start_in(cx, daemon, settings, &[]);
+    let offered = |cx: &mut TestAppContext, group: usize| {
+        cx.update(|cx| {
+            let shell = shell::shell(cx);
+            let shell = shell.read(cx);
+            let folders = shell.list_folders();
+            shell.conversations_of(&folders, group).into_iter().map(|c| c.id.clone()).collect::<Vec<_>>()
+        })
+    };
+    assert!(has(cx, window, "conversation-fix"), "shown");
+    assert_eq!(offered(cx, 0), Vec::<String>::new(), "not the folder around it");
+    assert_eq!(offered(cx, 1), ["fix"], "the project of its repository");
+}
+
 fn agent(state: molf_proto::AgentState, seen: bool) -> Option<molf_proto::AgentInfo> {
     Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen })
 }

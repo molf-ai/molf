@@ -556,7 +556,8 @@ impl SessionList {
         }
         let space = folder.space();
         // What to start in the project's folder, from a menu at the button
-        // (D445); with no agent to offer, a terminal at once, as before.
+        // (D445); with the menu off or no agent to offer, a terminal at
+        // once, as before.
         if !crate::gui::plus::has_menu(shell) {
             let (slot, plus) = button(format!("project-new-{group}"), t!("project-new-terminal"));
             buttons.push(

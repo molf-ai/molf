@@ -1,8 +1,10 @@
 //! What a "+" starts (D445): Claude Code, Codex or a plain terminal, chosen
 //! from a small menu at the button — the tab bar's and a project head's.
 //! Each item says its key, so the menu teaches the keys; it remembers
-//! nothing, and with no agent's command line left there is no menu at all:
-//! "+" opens a terminal at once, as it did before.
+//! nothing. With `agent.plus_menu` off, or no agent's command line left,
+//! there is no menu at all: "+" opens a terminal at once, as it did before.
+//! The switch is its own, so that getting the old "+" back costs neither
+//! the agent key nor a new worktree's agent, as emptying the lines would.
 
 use std::rc::Rc;
 
@@ -72,9 +74,10 @@ impl Start {
     }
 }
 
-/// Whether a "+" opens the menu: there is something besides a terminal.
+/// Whether a "+" opens the menu: the person has not turned it off, and
+/// there is something besides a terminal.
 pub(crate) fn has_menu(shell: &Shell) -> bool {
-    Start::offered(shell).len() > 1
+    shell.settings().agent.plus_menu && Start::offered(shell).len() > 1
 }
 
 /// The menu's items, read from the settings as it opens. Without `pick`

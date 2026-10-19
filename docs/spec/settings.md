@@ -63,7 +63,8 @@
   "ports": { "auto": false },
   "agent": { "notify": "done", "sounds": { "done": "Glass", "waiting": "Ping" }, "volume": 0.6,
              "command": "claude --dangerously-skip-permissions",
-             "codex_command": "codex --dangerously-bypass-approvals-and-sandbox" },
+             "codex_command": "codex --dangerously-bypass-approvals-and-sandbox",
+             "plus_menu": true },
   "microphone": { "device": null },
   "voice": { "host": null },
   "hosts": [],
@@ -113,7 +114,9 @@
 `workspace::NewCodex`, по умолчанию
 `"codex --dangerously-bypass-approvals-and-sandbox"`, пустая — Codex в
 меню нет (D445); обе строки правятся и на странице агента в окне
-настроек (C16); `microphone.device` — вход по имени, которое
+настроек (C16); `agent.plus_menu: false` — `+` полосы вкладок и шапки
+проекта сразу открывают терминал, без меню, а строки агентов и их
+клавиши остаются (D445; только в файле, в окне настроек строки нет); `microphone.device` — вход по имени, которое
 даёт звуковой стек, `null` — системный по умолчанию ([voice.md](voice.md)
 V3); `voice.host` — на каком хосте распознаётся диктовка, по имени
 хоста в окне, `null` — само ([voice.md](voice.md), [remote.md](remote.md)
@@ -620,11 +623,17 @@ Settings → хост → Accounts: по карточке Claude Code и Codex, 
 и `the_codex_command_is_codex_without_approvals_unless_the_person_says_otherwise`
 — умолчания обеих строк в схеме и в настройках, пустая строка Codex —
 значение без проблем, значение не того типа — проблема и умолчание;
+`the_plus_menu_is_on_unless_the_person_turns_it_off` — `agent.plus_menu`
+по умолчанию `true` (и в схеме, `boolean`), `false` читается без проблем
+и не трогает строк агентов, строка вместо булева — проблема и `true`;
 таблицы W11 и `the_agent_and_worktree_keys_are_orca_s_and_nobody_else_s`
 в `molf-keymap` — клавиши Codex и что ими больше ничего не занято. Слой 2:
 `the_codex_page_edits_its_command_line` — поле на странице Codex
 показывает умолчание, набранное и Enter пишут `agent.codex_command` в
-`settings.json`. Вживую на Mac не проверялось.
+`settings.json`; `the_plus_menu_turned_off_opens_a_terminal_at_once` —
+с `agent.plus_menu: false` оба `+` сразу открывают терминал, клавиша
+агента набирает свою строку, `true` возвращает меню на лету. Вживую на
+Mac не проверялось.
 
 ## Из архива
 

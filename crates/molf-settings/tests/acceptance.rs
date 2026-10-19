@@ -523,6 +523,32 @@ fn the_codex_command_is_codex_without_approvals_unless_the_person_says_otherwise
     assert_eq!(store.settings().agent.codex_command, YOLO, "a bad value keeps the default");
 }
 
+/// D445: the "+" menu is on unless the person turns it off, by its own key
+/// — the command lines stay what they were — and a value of the wrong type
+/// keeps it on.
+#[test]
+fn the_plus_menu_is_on_unless_the_person_turns_it_off() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert!(store.settings().agent.plus_menu);
+    let schema = molf_settings::schema::document_schema::<GuiSettings>(Platform::Linux);
+    assert_eq!(schema["$defs"]["Agent"]["properties"]["plus_menu"]["default"], true);
+    assert_eq!(schema["$defs"]["Agent"]["properties"]["plus_menu"]["type"], "boolean");
+
+    fs::write(&file, r#"{ "agent": { "plus_menu": false } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert!(store.snapshot().problems.is_empty(), "{:?}", store.snapshot().problems);
+    assert!(!store.settings().agent.plus_menu);
+    assert_eq!(store.settings().agent.command, "claude --dangerously-skip-permissions", "the agent's line kept");
+    assert_eq!(store.settings().agent.codex_command, "codex --dangerously-bypass-approvals-and-sandbox");
+
+    fs::write(&file, r#"{ "agent": { "plus_menu": "off" } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert_eq!(store.snapshot().problems.iter().filter_map(key).collect::<Vec<_>>(), ["agent.plus_menu"]);
+    assert!(store.settings().agent.plus_menu, "a bad value keeps the default");
+}
+
 /// D380: a sound for a finished turn and one for a question, Glass and
 /// Ping unless the person says otherwise, at a volume of their own; a path
 /// that names no audio file, or a volume out of range, keeps the default.

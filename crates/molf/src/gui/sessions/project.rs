@@ -213,14 +213,22 @@ pub(crate) fn other_name(mine: Mine, mac: bool) -> String {
     }
 }
 
-/// Folded or open, in the mark's place (D350): on hover, and on a folded
-/// head always — in the project's colour then, which the mark it stands for
-/// was in.
-fn chevron(folded: bool, color: Hsla) -> AnyElement {
+/// Folded or open, in the mark's place (D350), under the pointer only: at
+/// rest a folded head keeps its mark like an open one (flof); folded, the
+/// chevron is in the project's colour.
+fn chevron(folded: bool, color: Hsla, tag: String) -> AnyElement {
     let icon = Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown })
         .size(rems_from_px(12.))
         .text_color(color);
-    div().size(rems_from_px(14.)).flex_none().flex().items_center().justify_center().child(icon).into_any_element()
+    div()
+        .debug_selector(move || tag.clone())
+        .size(rems_from_px(14.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon)
+        .into_any_element()
 }
 
 impl SessionList {
@@ -278,10 +286,10 @@ impl SessionList {
         let card = folder.root.clone().filter(|_| repo).map(|root| (root, folder.name.clone()));
         let menu_folder = folder.clone();
         let tint = if other { theme.muted_foreground } else { color(folder.color) };
+        // The mark stays at rest, folded or open: a folded project is known
+        // by its icon (flof); the chevron is the pointer's.
         let icon = if hovered {
-            chevron(folded, if folded { tint } else { theme.muted_foreground })
-        } else if folded {
-            chevron(true, tint)
+            chevron(folded, if folded { tint } else { theme.muted_foreground }, format!("{selector}-chevron"))
         } else if other {
             Icon::new(IconName::Folder)
                 .text_color(theme.muted_foreground)

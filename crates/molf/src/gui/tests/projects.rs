@@ -47,6 +47,17 @@ fn sessions_are_filed_under_the_project_that_holds_their_folder(cx: &mut TestApp
     press(cx, window, "project-fold-0");
     assert!(!has(cx, window, "session-2"), "folded");
     assert!(has(cx, window, "session-4"), "only that project");
+    // At rest a folded head keeps its mark (flof): the chevron is the
+    // pointer's.
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let away = center(&mut vcx, "session-4");
+    vcx.simulate_mouse_move(away, None, Modifiers::default());
+    cx.run_until_parked();
+    assert!(!has(cx, window, "project-0-chevron"), "a folded head keeps its mark at rest");
+    let head = center(&mut vcx, "project-0");
+    vcx.simulate_mouse_move(head, None, Modifiers::default());
+    cx.run_until_parked();
+    assert!(has(cx, window, "project-0-chevron"), "the chevron is the pointer's");
     press(cx, window, "project-fold-0");
     assert!(has(cx, window, "session-2"), "and open again");
 

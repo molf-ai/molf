@@ -68,6 +68,7 @@ impl Key for (String, u64) {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant, reason = "an `Update` passes through once, by value; boxing it costs an allocation")]
 pub enum Event<K: Key> {
     /// The whole list of a host, as `Subscribe` answers it.
     Listed(K::HostId, Vec<SessionInfo>),

@@ -106,9 +106,10 @@ impl Hub {
             Err(refused @ IntegrationFailure::Refused { status: 401 | 403, .. }) => Some(refused.clone()),
             _ => None,
         };
-        // Whatever the outcome, only a token the service judged moves the
-        // problem: a megabyte too many says nothing of it.
-        let judged = matches!(&published, Ok(_) | Err(IntegrationFailure::Refused { .. }));
+        // Only an answer about the token moves the problem: a success, or
+        // its refusal. A megabyte too many, a busy service or a dropped
+        // connection say nothing of it.
+        let judged = published.is_ok() || problem.is_some();
         if judged && self.integrations.set_problem(id, &token, problem) {
             self.tell_integrations();
         }

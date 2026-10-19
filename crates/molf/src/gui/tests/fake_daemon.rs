@@ -294,13 +294,6 @@ impl StandIn {
             Call::Conversations { .. } => {
                 (CallResult::Conversations { conversations: self.conversations.borrow().clone() }, Vec::new())
             }
-            call @ (Call::ListIntegrations
-            | Call::ConnectIntegration { .. }
-            | Call::DisconnectIntegration { .. }
-            | Call::PublishPaste { .. }) => {
-                drop(sessions);
-                self.integration(call)
-            }
             call @ (Call::WorktreeBases { .. }
             | Call::CreateWorktree(_)
             | Call::WorktreeState { .. }
@@ -495,7 +488,16 @@ impl Backend for Daemon {
     }
 
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
-        let (result, updates) = self.0.answer(call);
+        let (result, updates) = match call {
+            call @ (Call::ListIntegrations
+            | Call::ConnectIntegration { .. }
+            | Call::DisconnectIntegration { .. }
+            | Call::PublishPaste { .. }) => {
+                self.0.calls.borrow_mut().push(call.clone());
+                self.0.integration(call)
+            }
+            call => self.0.answer(call),
+        };
         if let Some(events) = self.0.events.borrow().as_ref() {
             for update in updates {
                 events.send(DriverEvent::Update(update));

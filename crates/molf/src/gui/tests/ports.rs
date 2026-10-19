@@ -21,9 +21,18 @@ fn change_on(cx: &mut TestAppContext, host: HostId, session: u64, edit: impl FnO
     cx.run_until_parked();
 }
 
+/// The window wide enough for a row to show its ports: at the test
+/// window's size the list is narrow, and a port with no room on the row's
+/// line is left out whole (D433).
+fn wide(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    cx.simulate_window_resize(window, gpui_kit::size(px(1600.), px(900.)));
+    cx.run_until_parked();
+}
+
 /// A session on devbox, its window's terminal, listening on `ports`.
 fn devbox_listening(cx: &mut TestAppContext, ports: &[u16]) -> (HostId, AnyWindowHandle, Daemon) {
     let (host, window) = with_devbox(cx);
+    wide(cx, window);
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             // The machine's own ports are not the test's to look at.
@@ -50,6 +59,7 @@ fn forwarding(cx: &mut TestAppContext, host: HostId, port: u16) -> Option<Forwar
 fn a_port_of_this_machine_opens_in_the_browser(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     let window = start_with(cx, 1, daemon.clone());
+    wide(cx, window);
     change(cx, 1, |info| info.ports = Some(Box::new(vec![5173, 3000])));
     assert!(has(cx, window, "port-1-3000") && has(cx, window, "port-1-5173"), "on the row, lowest first");
     press(cx, window, "port-1-3000");
@@ -228,4 +238,50 @@ fn with_auto_a_port_is_forwarded_as_it_appears(cx: &mut TestAppContext) {
     change_on(cx, 1, 1, |info| info.ports = Some(Box::new(vec![4321])));
     assert_eq!(forwards(&devbox), [(4321, 4321, false)]);
     assert_eq!(cx.opened_url(), None, "the browser still waits for a click");
+}
+
+/// D425, D433: under the pointer a row's buttons lie over the end of its
+/// one line; its ports stand clear of them and of the fade before them, so
+/// a click on a port of a session open in another window opens the port
+/// and brings nothing here.
+#[gpui_kit::test]
+fn a_port_stays_clear_of_the_row_s_buttons(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    cx.simulate_keystrokes(window, "ctrl-shift-n");
+    cx.run_until_parked();
+    change(cx, 2, |info| info.ports = Some(Box::new(vec![3000, 5173])));
+    change(cx, 1, |info| info.ports = Some(Box::new(vec![8080])));
+    let fade = px(crate::gui::look::FADE);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let mut last = None;
+    let rows = [("session-2", "bring-2", "port-2", &[3000, 5173][..]), ("session-1", "stop-1", "port-1", &[8080])];
+    for (row, button, chips, ports) in rows {
+        let at = center(&mut vcx, row);
+        vcx.simulate_mouse_move(at, None, Modifiers::default());
+        vcx.run_until_parked();
+        let row = vcx.debug_bounds(row).unwrap();
+        let button = vcx.debug_bounds(button).expect("the row's buttons, under the pointer");
+        let shown: Vec<_> = ports
+            .iter()
+            .map(|port| leak(format!("{chips}-{port}")))
+            .filter(|port| vcx.debug_bounds(port).is_some_and(|chip| chip.top() < row.bottom()))
+            .collect();
+        assert!(!shown.is_empty(), "a port on the line: {row:?}");
+        for port in &shown {
+            let chip = vcx.debug_bounds(port).unwrap();
+            assert!(chip.right() <= button.left() - fade, "clear of the buttons: {chip:?}, {button:?}");
+        }
+        last = last.or(shown.last().copied());
+    }
+    // The last port of the session in the other window, nearest Bring here.
+    let row = center(&mut vcx, "session-2");
+    vcx.simulate_mouse_move(row, None, Modifiers::default());
+    let port = last.unwrap();
+    let at = center(&mut vcx, port);
+    vcx.simulate_mouse_move(at, None, Modifiers::default());
+    vcx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    let opened = format!("http://localhost:{}", port.rsplit('-').next().unwrap());
+    assert_eq!(cx.opened_url(), Some(opened), "the port, opened");
+    assert_eq!(model(cx).windows().len(), 2, "and the session where it was");
 }

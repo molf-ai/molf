@@ -803,22 +803,20 @@ impl SessionList {
                         false => Tooltip::new(tooltip.clone()).build(window, cx),
                     })
                     .child(
-                        div()
-                            .debug_selector(move || dimmed)
+                        // Nothing runs in it until it is resumed: grey and
+                        // dimmed, as a worktree nobody works in, beside the
+                        // running sessions' rows at full (D433); whole under
+                        // the pointer, which moves nothing. The window is
+                        // opaque unless the file says otherwise (D425): over
+                        // a light desktop behind a see-through one, this grey
+                        // is faint.
+                        look::dimmed(div(), dimmed)
+                            .group_hover(CONVERSATION, |s| s.opacity(1.))
                             .flex_1()
                             .min_w_0()
                             .flex()
                             .items_center()
                             .gap(rems_from_px(look::LINE_GAP))
-                            // Nothing runs in it until it is resumed: grey and
-                            // dimmed, as a worktree nobody works in, beside
-                            // the running sessions' rows at full (D433);
-                            // whole under the pointer, which moves nothing.
-                            // The window is opaque unless the file says
-                            // otherwise (D425): over a light desktop behind a
-                            // see-through one, this grey is faint.
-                            .opacity(look::DIMMED)
-                            .group_hover(CONVERSATION, |s| s.opacity(1.))
                             .child(
                                 div()
                                     .debug_selector(move || icon)

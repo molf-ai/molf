@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Theme};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, BoxShadow, Hsla, IntoElement, ParentElement as _, Pixels, Point,
-    Rgba, SharedString, Styled as _, Transformation, WindowBackgroundAppearance, div, percentage, point, px,
+    Animation, AnimationExt as _, AnyElement, App, BoxShadow, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Point, Rgba, SharedString, Styled as _, Transformation, WindowBackgroundAppearance,
+    div, percentage, point, px,
 };
 use molf_proto::{AgentState, CursorShape, SessionInfo};
 use molf_settings::gui::{Bell, Cursor, TerminalLook as Settings, WindowLook};
@@ -39,10 +40,12 @@ pub const STATUS_HEIGHT: f32 = 24.0;
 /// terminal twice the height of everything around it.
 pub const ROW_HEIGHT: f32 = 24.0;
 pub const ROW_RADIUS: f32 = 8.0;
-/// Where a line under a folder's head puts its icon — a conversation's, a
-/// worktree's — and so the column a session's glyph is centred on (D433).
+/// Where a past conversation's line under a folder's head puts its icon,
+/// and so the column a session's glyph is centred on (D433). A worktree's
+/// line starts at the same inset; its 11 px icon and 4 px gap are its own
+/// (`project.rs`).
 pub const LINE_INSET: f32 = 26.0;
-/// That icon, and the gap from it to what the line says.
+/// A conversation's icon, and the gap from it to its title.
 pub const LINE_ICON: f32 = 12.0;
 pub const LINE_GAP: f32 = 8.0;
 /// The sidebar's content stands this far from its edges.
@@ -58,6 +61,9 @@ pub const HOVER_RADIUS: f32 = 6.0;
 pub const LIST_RADIUS: f32 = ROW_RADIUS;
 /// Between two icon buttons of the list's.
 pub const ACTION_GAP: f32 = 2.0;
+/// An icon button of the list's: GPUI Kit's extra-small one, 20 px square
+/// (`size_5`, gpui-component 0.7.1).
+pub const ACTION_BUTTON: f32 = 20.0;
 /// Dialogs, sheets, notifications: the library's `radius_lg`.
 pub const PANEL_RADIUS: f32 = 12.0;
 /// A terminal stands this far inside the island: room to breathe, and
@@ -103,6 +109,16 @@ pub const NAME_GAP: f32 = 8.0;
 
 /// How far the fill under an item's hover buttons fades in before them.
 pub const FADE: f32 = 16.0;
+/// After the last of an item's hover buttons, inside its end.
+const ACTION_PAD: f32 = 4.0;
+
+/// How much of an item's end [`hover_actions`] covers with `buttons`
+/// [`ACTION_BUTTON`]s on it: the fade, the buttons and the gaps between
+/// them, the pad after. What stands there at rest and takes a click of its
+/// own — a row's ports — keeps clear of it (D433).
+pub fn hover_actions_width(buttons: usize) -> f32 {
+    FADE + buttons as f32 * ACTION_BUTTON + buttons.saturating_sub(1) as f32 * ACTION_GAP + ACTION_PAD
+}
 
 /// `top` painted over `under`, as one opaque colour: what an item of the
 /// list filled with `top` comes out as over its ground.
@@ -133,7 +149,7 @@ pub fn hover_actions(fill: Hsla, buttons: Vec<AnyElement>) -> gpui_kit::Div {
             .flex()
             .items_center()
             .gap(rems_from_px(ACTION_GAP))
-            .pr(rems_from_px(4.))
+            .pr(rems_from_px(ACTION_PAD))
             .bg(fill)
             // The item's own corners: the fill is a rectangle and would
             // square them.
@@ -157,6 +173,14 @@ pub const HOVER_ALPHA: f32 = 0.5;
 /// nothing runs (D433): at this opacity. Its content, never the item: the
 /// item's fill under the pointer stays every item's (D350, D425).
 pub const DIMMED: f32 = 0.6;
+
+/// `content` at [`DIMMED`], named `selector` for the tests: the one way an
+/// item of the list dims what it says, so a test that finds the name has
+/// found the dimming (D433).
+pub fn dimmed(content: gpui_kit::Div, selector: String) -> gpui_kit::Div {
+    content.opacity(DIMMED).debug_selector(move || selector)
+}
+
 /// A session of a host that is away: dimmer still.
 pub const AWAY: f32 = 0.45;
 /// Where the keyboard is: a ring of the focus colour at this alpha.
@@ -696,6 +720,16 @@ mod tests {
         let floor = |name, beside| name_floor_beside(name, beside).0;
         assert!(floor("agent-run-task", Some("5m")) > name_floor("agent-run-task").0, "the age on top of the floor");
         assert_eq!(floor("agent-run-task", None), name_floor("agent-run-task").0);
+    }
+
+    /// D425, D433: what the hover's buttons cover — Stop alone, Bring here
+    /// and Stop — and what dims an item of the list.
+    #[test]
+    fn hover_buttons_cover_their_width_and_dimmed_is_dimmed() {
+        let width = |buttons| hover_actions_width(buttons).round() as u32;
+        assert_eq!((width(1), width(2)), (40, 62));
+        let mut line = dimmed(div(), "line".into());
+        assert_eq!(gpui_kit::Styled::style(&mut line).opacity, Some(DIMMED));
     }
 
     /// D390: a folder counts the agents that want the person's eye — those

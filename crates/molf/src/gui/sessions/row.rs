@@ -52,10 +52,16 @@ const SLOT: f32 = 16.;
 const SLOT_GAP: f32 = look::LINE_GAP - (SLOT - look::LINE_ICON) / 2.;
 /// The pixel of border every row keeps for the keyboard's ring.
 const RING: f32 = 1.;
+/// Between the end of the row's line and its edge.
+const PAD: f32 = 4.;
+/// The line's ports, as high as the line inside the ring: a port that has
+/// no room wraps onto a second line below it, out of sight.
+const PORTS_HEIGHT: f32 = look::ROW_HEIGHT - 2. * RING;
 
-/// How much of an agent's last reply a row's tooltip shows (D433): a few
-/// lines at its width. The daemon sends its first line, which can be a
-/// whole paragraph (D423).
+/// How much of an agent's last reply a row's tooltip shows (D433). The
+/// daemon sends at most the first 140 characters of its first line (D423),
+/// two or three lines at the tooltip's width; this cap, and the five lines,
+/// guard against a daemon that sends more.
 const REPLY_CHARS: usize = 240;
 const REPLY_LINES: usize = 5;
 /// A tooltip with a reply in it is this wide, and none is wider: GPUI lays
@@ -151,9 +157,12 @@ impl RowTip {
             facts.push(t!("session-offline"));
         }
         // A shell's title is often its folder again, and an agent's its
-        // name with the agent's mark before it (S4).
+        // name with the agent's mark before it (S4): those say nothing new.
+        // One that merely holds the name — "cargo build" beside a session
+        // named "build" — does.
+        let bare = info.title.trim().trim_start_matches(|c: char| !c.is_alphanumeric()).trim();
         let title = Some(info.title.trim())
-            .filter(|title| !title.is_empty() && *title != folder && !title.contains(info.name.as_str()))
+            .filter(|title| !title.is_empty() && *title != folder && *title != info.name && bare != info.name)
             .map(String::from);
         let reply = info.last_reply.as_deref().and_then(excerpt);
         Self { folder, facts, title, reply }
@@ -185,7 +194,10 @@ impl RowTip {
                 tip.child(
                     div()
                         .debug_selector(selector("facts"))
+                        .overflow_hidden()
                         .whitespace_nowrap()
+                        // A tailnet's host name can be longer than the card.
+                        .text_ellipsis()
                         .child(SharedString::from(self.facts.join(" · "))),
                 )
             })
@@ -255,13 +267,12 @@ impl SessionList {
         let fill = if active { chrome.raised } else { hover };
         // Bring here and Stop, laid over the row's end under the pointer
         // (D425): laid out always, if unseen, they took a third of a
-        // narrow row from the name.
-        let actions = look::hover_actions(
-            self.hovered_fill(fill, shell, &chrome),
-            self.row_actions(id, &tag, away_from_here, cx),
-        )
-        .invisible()
-        .group_hover("row", |s| s.visible());
+        // narrow row from the name. The line keeps its ports clear of them.
+        let buttons = self.row_actions(id, &tag, away_from_here, cx);
+        let covered = look::hover_actions_width(buttons.len());
+        let actions = look::hover_actions(self.hovered_fill(fill, shell, &chrome), buttons)
+            .invisible()
+            .group_hover("row", |s| s.visible());
         let list = cx.entity().downgrade();
         let held = list.clone();
         let selector = format!("session-{tag}");
@@ -272,7 +283,7 @@ impl SessionList {
             .relative()
             .h(rems_from_px(look::ROW_HEIGHT))
             .pl(rems_from_px(look::LINE_INSET - (SLOT - look::LINE_ICON) / 2. - RING))
-            .pr(rems_from_px(4.))
+            .pr(rems_from_px(PAD))
             .flex()
             .items_center()
             .rounded(rems_from_px(look::ROW_RADIUS))
@@ -311,7 +322,7 @@ impl SessionList {
                     // its own sessions stand out in it. What the row says
                     // is dimmed, not the row: its fill under the pointer is
                     // every item's (D350).
-                    .when(foreign && !away, |s| s.opacity(look::DIMMED).debug_selector(move || dimmed))
+                    .when(foreign && !away, |s| look::dimmed(s, dimmed))
                     .when(away, |s| s.opacity(look::AWAY))
                     .child(
                         div()
@@ -325,7 +336,7 @@ impl SessionList {
                                 None => slot.child(glyph),
                             }),
                     )
-                    .child(self.row_text(id, info, away, state, shell, cx))
+                    .child(self.row_text(id, info, covered, shell, cx))
                     // Lines changed in its repository, while a Changes
                     // panel is open (D300).
                     .children(crate::gui::changes::badge(id, cx)),
@@ -381,20 +392,22 @@ impl SessionList {
     /// ports the session listens on, then how long its agent has been as it
     /// is; an agent waiting for the person says that instead, in the colour
     /// of it. The name gives way first, down to its floor (D333, D425),
-    /// then the ports; what stands at the end never does. Where the
+    /// then the ports, whole; what stands at the end never does. Where the
     /// session is, its folder and its host went to the tooltip with the
     /// second line (D289): it cut a narrow row's name to three letters.
+    /// `covered` is how much of the row's end its buttons cover under the
+    /// pointer.
     fn row_text(
         &self,
         id: Key,
         info: &SessionInfo,
-        away: bool,
-        state: AgentLook,
+        covered: f32,
         shell: &Shell,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let chrome = look::Chrome::of(cx.theme());
         let tag = tag(id);
+        let away = !shell.connected_to(id.host);
         let name_floor = look::name_floor(&info.name);
         let name: AnyElement = match self.editing.as_ref().filter(|e| e.session == id) {
             // The library's smallest field is 20 px high: it fits the line.
@@ -423,22 +436,58 @@ impl SessionList {
         // Waiting for the person is said where the age would be: the glyph
         // says it too, in a shape, and the word in its colour is what the
         // eye finds (D289). A host away has nothing current to say.
-        let end = match (away, state) {
+        let end = match (away, AgentLook::of(info)) {
             (false, AgentLook::NeedsYou) => {
                 Some((t!("agent-state-needs-you"), chrome.needs_you, format!("session-needs-you-{tag}")))
             }
             _ => shell.since(id).map(|at| (look::ago(at.elapsed()), chrome.muted, format!("session-age-{tag}"))),
         };
+        let ports = if away { Vec::new() } else { self.port_chips(id, info, shell, cx) };
+        // Under the pointer the row's buttons lie over the end of this line
+        // (D425). The age is narrower than they are, and a port takes a
+        // click of its own: under Bring here, a click on a port's arrow
+        // brought the session. With ports on the line, its end keeps clear
+        // what the buttons cover, less the row's pad and the gap before it.
+        let room = if ports.is_empty() { 0. } else { covered - PAD - look::NAME_GAP };
         // The line keeps the name's floor beside what stands at its end, and
         // the gap before the ports: the ports go to nothing, their gap
         // stays.
         let mut floor = look::name_floor_beside(&info.name, end.as_ref().map(|(text, ..)| text.as_str()));
-        let ports = if away { Vec::new() } else { self.port_chips(id, info, shell, cx) };
         if !ports.is_empty() {
+            let kept = name_floor + rems_from_px(look::NAME_GAP + room);
+            if kept.0 > floor.0 {
+                floor = kept;
+            }
             floor += rems_from_px(look::NAME_GAP);
         }
         let end = end.map(|(text, color, selector)| {
             div().debug_selector(move || selector).flex_none().text_color(color).child(SharedString::from(text))
+        });
+        let end = (end.is_some() || room > 0.)
+            .then(|| h_flex().flex_none().justify_end().min_w(rems_from_px(room)).children(end));
+        // A port is shown whole or not at all: one cut through its number,
+        // "5173" as "51", reads as another port. One that has no room wraps
+        // onto a line below, out of sight. The empty first item lets the
+        // first port wrap too, as a line takes its first item whatever its
+        // width; it is as high as the line, or its line would take no
+        // height and the next one would be in sight.
+        let ports = (!ports.is_empty()).then(|| {
+            let selector = format!("session-ports-{tag}");
+            h_flex()
+                .debug_selector(move || selector)
+                .min_w_0()
+                .h(rems_from_px(PORTS_HEIGHT))
+                .flex_wrap()
+                .content_start()
+                .overflow_hidden()
+                .child(div().h(rems_from_px(PORTS_HEIGHT)))
+                .children(ports.into_iter().enumerate().map(|(at, chip)| {
+                    h_flex()
+                        .flex_none()
+                        .h(rems_from_px(PORTS_HEIGHT))
+                        .when(at > 0, |cell| cell.pl(rems_from_px(2.)))
+                        .child(chip)
+                }))
         });
         h_flex()
             .flex_1()
@@ -447,9 +496,7 @@ impl SessionList {
             .min_w(floor)
             .gap(rems_from_px(look::NAME_GAP))
             .child(name)
-            .when(!ports.is_empty(), |line| {
-                line.child(h_flex().min_w_0().overflow_hidden().gap(rems_from_px(2.)).children(ports))
-            })
+            .children(ports)
             .children(end)
     }
 
@@ -706,7 +753,16 @@ mod tests {
         assert_eq!(tip("vim notes.md"), Some("vim notes.md".into()));
         assert_eq!(tip("~/src/flof"), None, "the folder again");
         assert_eq!(tip("✳ Fix the tests"), None, "the name again");
+        assert_eq!(tip("Fix the tests"), None);
         assert_eq!(tip(""), None);
+        let named = |name: &str, title: &str| {
+            let mut session = info(title, None);
+            session.name = name.into();
+            RowTip::new(&session, "~/src/flof".into(), None, HERE, false).title
+        };
+        assert_eq!(named("build", "cargo build"), Some("cargo build".into()), "the name in it, and more");
+        assert_eq!(named("flof", "vim ~/src/flof/x.rs"), Some("vim ~/src/flof/x.rs".into()));
+        assert_eq!(named("", "vim notes.md"), Some("vim notes.md".into()), "no name hides nothing");
     }
 
     #[test]

@@ -125,6 +125,19 @@ pub fn describe_integration(failure: &molf_proto::IntegrationFailure, host: Opti
     }
 }
 
+/// Why the server on `port` was not stopped (D432). What the system said
+/// goes into a slot, quoted.
+pub fn describe_port(failure: &molf_proto::PortFailure, port: u16) -> String {
+    use molf_proto::PortFailure as F;
+    let port = port.to_string();
+    match failure {
+        F::NotListening => t!("port-stop-not-listening", port = port.as_str()),
+        F::OwnProcess => t!("port-stop-own", port = port.as_str()),
+        F::Signal { message } => t!("port-stop-refused", port = port.as_str(), detail = message.as_str()),
+        F::Survived => t!("port-stop-survived", port = port.as_str()),
+    }
+}
+
 /// What to say for the window's half of a dictation — the microphone and
 /// the WAV. The detail in a slot is the audio stack's or the system's: not
 /// ours to translate. A thread of ours that died gets a sentence of its own

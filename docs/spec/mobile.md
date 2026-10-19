@@ -441,7 +441,7 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 
 **Что можно удалённому клиенту** — белый список: `ListSessions`,
 `Subscribe`, `Spawn`, `Attach`/`Detach`/`Resize`,
-`Input`, `Scroll`, `ReadSelection`, `Kill`, `Rename`, `SetPinned`,
+`Input`, `Scroll`, `ReadSelection`, `Kill`, `StopPort` (D432), `Rename`, `SetPinned`,
 `MarkSeen`, `Submit` (D291), `Upload` (D364), `Enqueue`/`Dequeue` (D421, D428), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `PrepareTranscribe` (D387), `SetAccount`/`RefreshUsage` (D340), `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
 
 `MarkSeen`, `Submit` (D291), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `PrepareTranscribe` (D387), `SetAccount`/`RefreshUsage` (D340), `ListIntegrations`/`PublishPaste` (D400; подключить интеграцию телефон не может — [integrations.md](integrations.md) IN4), `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;

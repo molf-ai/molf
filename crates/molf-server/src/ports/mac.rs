@@ -4,32 +4,89 @@
 //! of kernel structures `libc` does not carry; two programs every Mac has
 //! are the smaller risk. Only a window's own Mac runs this — the servers the
 //! owner forwards run on Linux.
+//!
+//! The functions that run those programs are compiled on every Unix, not
+//! only on macOS, so that the Linux build — the one the tests run on —
+//! type-checks them too; only macOS calls them.
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
-use std::{collections::HashMap, net::IpAddr};
+use std::{
+    collections::{HashMap, HashSet},
+    net::IpAddr,
+    process::{Command, Stdio},
+};
 
-use molf_proto::ListeningPort;
+use molf_proto::{ListeningPort, SessionId};
 
-use super::{Found, Process, SessionRoot};
+use super::{Found, Process, SessionRoot, stop::Holders};
 
 /// What macOS picks a port from for a socket bound to port 0
 /// (`net.inet.ip.portrange.first`/`last`, IANA's dynamic range).
 const PICKED: (u16, u16) = (49152, 65535);
 
-/// `ps -A -o pid=,ppid=,uid=,ruid=`: only our user. No session: macOS's
-/// `ps` names a session by its kernel address, not by its leader.
-pub(crate) fn parse_ps(text: &str, uid: u32) -> Vec<Process> {
+/// What `ps` is asked for: the program's path last, since it may hold
+/// spaces.
+const PS_COLUMNS: &str = "pid=,ppid=,pgid=,uid=,ruid=,comm=";
+
+/// `ps -A -o PS_COLUMNS`: only our user, each with its group and its
+/// program's name. No session: macOS's `ps` names a session by its kernel
+/// address, not by its leader.
+pub(crate) fn parse_ps(text: &str, uid: u32) -> Vec<(Process, String)> {
+    /// The number at the start of `rest`, `rest` moved past it.
+    fn number(rest: &mut &str) -> Option<u32> {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        *rest = after.trim_start();
+        word.parse().ok()
+    }
     text.lines()
         .filter_map(|line| {
-            let mut numbers = line.split_whitespace().map(str::parse::<u32>);
-            let (Some(Ok(pid)), Some(Ok(ppid))) = (numbers.next(), numbers.next()) else { return None };
-            if numbers.next()? != Ok(uid) || numbers.next()? != Ok(uid) {
+            let mut rest = line.trim_start();
+            let (pid, ppid, group) = (number(&mut rest)?, number(&mut rest)?, number(&mut rest)?);
+            if number(&mut rest)? != uid || number(&mut rest)? != uid {
                 return None;
             }
-            Some(Process { pid, ppid, session: None })
+            let name = rest.trim_end().rsplit('/').next().unwrap_or_default().to_string();
+            Some((Process { pid, ppid, session: None, group: Some(group) }, name))
         })
         .collect()
+}
+
+/// What a program printed, or nothing when it could not be run. `lsof`
+/// that finds nothing exits with 1 and prints nothing.
+fn output(command: &mut Command) -> Option<Vec<u8>> {
+    command.stdin(Stdio::null()).stderr(Stdio::null()).output().ok().map(|o| o.stdout)
+}
+
+/// The processes of `uid`, each with its program's name.
+#[cfg(unix)]
+fn processes(uid: u32) -> Vec<(Process, String)> {
+    output(Command::new("/bin/ps").args(["-A", "-o", PS_COLUMNS]))
+        .map(|ps| parse_ps(&String::from_utf8_lossy(&ps), uid))
+        .unwrap_or_default()
+}
+
+/// The folders `pids` of `uid` are in: one `lsof` for all of them, none
+/// for no pid.
+#[cfg(unix)]
+fn cwds(pids: &[u32], uid: u32) -> HashMap<u32, std::path::PathBuf> {
+    if pids.is_empty() {
+        return HashMap::new();
+    }
+    let pids: Vec<_> = pids.iter().map(u32::to_string).collect();
+    output(Command::new("/usr/sbin/lsof").args([
+        "-a",
+        "-u",
+        &uid.to_string(),
+        "-p",
+        &pids.join(","),
+        "-d",
+        "cwd",
+        "-Fn",
+    ]))
+    .map(|bytes| parse_cwds(&String::from_utf8_lossy(&bytes)))
+    .unwrap_or_default()
 }
 
 /// Cwd fields share the pid/name framing with socket fields, but names
@@ -75,16 +132,10 @@ pub(crate) fn parse_lsof(text: &str) -> Vec<(u32, u16)> {
 
 /// One look: the processes, whose of them are the sessions', and their
 /// listening sockets.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub(crate) fn look(sessions: &[SessionRoot]) -> Found {
-    use std::process::{Command, Stdio};
-    let output =
-        |command: &mut Command| command.stdin(Stdio::null()).stderr(Stdio::null()).output().ok().map(|o| o.stdout);
-    let Some(ps) = output(Command::new("/bin/ps").args(["-A", "-o", "pid=,ppid=,uid=,ruid="])) else {
-        return Found::new();
-    };
     let uid = super::uid();
-    let processes = parse_ps(&String::from_utf8_lossy(&ps), uid);
+    let processes: Vec<Process> = processes(uid).into_iter().map(|(process, _)| process).collect();
     let owners = super::owners(&processes, &super::leaders(sessions));
     if processes.is_empty() {
         return Found::new();
@@ -108,23 +159,7 @@ pub(crate) fn look(sessions: &[SessionRoot]) -> Found {
     detached.dedup();
     // One extra lsof for unowned listeners, not a subprocess per pid or
     // per process on the host. No listener means no cwd query.
-    let cwds = if detached.is_empty() {
-        HashMap::new()
-    } else {
-        let pids: Vec<_> = detached.iter().map(u32::to_string).collect();
-        output(Command::new("/usr/sbin/lsof").args([
-            "-a",
-            "-u",
-            &uid.to_string(),
-            "-p",
-            &pids.join(","),
-            "-d",
-            "cwd",
-            "-Fn",
-        ]))
-        .map(|bytes| parse_cwds(&String::from_utf8_lossy(&bytes)))
-        .unwrap_or_default()
-    };
+    let cwds = cwds(&detached, uid);
     let mut found = Found::new();
     for (pid, port) in listening {
         let owner = owners
@@ -136,4 +171,74 @@ pub(crate) fn look(sessions: &[SessionRoot]) -> Found {
         }
     }
     super::tidy(found, Some(PICKED))
+}
+
+/// The processes of `uid` with a listening socket of `port` that a
+/// connection to `localhost` reaches, as `lsof` says; `-p` narrows it to
+/// `pids` when there are some.
+#[cfg(unix)]
+fn listening_on(port: u16, uid: u32, pids: Option<&[u32]>) -> Option<Vec<u32>> {
+    let mut lsof = Command::new("/usr/sbin/lsof");
+    lsof.args(["-nP", "-a", "-u", &uid.to_string(), &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-F", "pn"]);
+    if let Some(pids) = pids {
+        lsof.arg("-p").arg(pids.iter().map(u32::to_string).collect::<Vec<_>>().join(","));
+    }
+    let text = output(&mut lsof)?;
+    let mut found: Vec<u32> = parse_lsof(&String::from_utf8_lossy(&text))
+        .into_iter()
+        .filter(|(_, at)| *at == port)
+        .map(|(pid, _)| pid)
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    Some(found)
+}
+
+/// Who holds `port` for `session` now (D432), by the scan's own rule:
+/// the port's listeners that are the session's by ancestry, else by cwd;
+/// and of them and of the members of their process groups, whose each is
+/// and what each is called. The cwd of those no session's tree holds comes
+/// from one more `lsof`, as in [`look`].
+#[cfg(unix)]
+pub(crate) fn holders(sessions: &[SessionRoot], session: SessionId, port: u16, uid: u32) -> Holders {
+    let Some(candidates) = listening_on(port, uid, None).filter(|found| !found.is_empty()) else {
+        return Holders::default();
+    };
+    let named = processes(uid);
+    let processes: Vec<Process> = named.iter().map(|(process, _)| *process).collect();
+    let owners = super::owners(&processes, &super::leaders(sessions));
+    let groups: HashSet<u32> =
+        processes.iter().filter(|p| candidates.contains(&p.pid)).filter_map(|p| p.group).collect();
+    let mut near: Vec<u32> = processes
+        .iter()
+        .filter(|p| p.group.is_some_and(|group| groups.contains(&group)))
+        .map(|p| p.pid)
+        .chain(candidates.iter().copied())
+        .collect();
+    near.sort_unstable();
+    near.dedup();
+    let unowned: Vec<u32> = near.iter().copied().filter(|pid| !owners.contains_key(pid)).collect();
+    let cwds = cwds(&unowned, uid);
+    let mine = |pid: &u32| match owners.get(pid) {
+        Some(owner) => *owner == session,
+        None => cwds.get(pid).and_then(|cwd| super::cwd_owner(cwd, sessions)) == Some(session),
+    };
+    let listeners = candidates.into_iter().filter(|pid| mine(pid)).collect();
+    let names = named.into_iter().filter(|(process, _)| near.contains(&process.pid)).map(|(p, name)| (p.pid, name));
+    Holders {
+        listeners,
+        mine: near.iter().copied().filter(|pid| mine(pid)).collect(),
+        names: names.collect(),
+        processes,
+    }
+}
+
+/// Which of `pids` still hold a listening socket of `port`; all of them
+/// when `lsof` cannot say.
+#[cfg(unix)]
+pub(crate) fn still(port: u16, pids: &[u32], uid: u32) -> Vec<u32> {
+    if pids.is_empty() {
+        return Vec::new();
+    }
+    listening_on(port, uid, Some(pids)).unwrap_or_else(|| pids.to_vec())
 }

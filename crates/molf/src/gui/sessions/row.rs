@@ -3,7 +3,7 @@
 //! it. Two lines, the state's glyph before them (D289).
 
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, Theme,
+    ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
     input::Input,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
@@ -32,6 +32,13 @@ const SHOWN_PORTS: usize = 3;
 
 /// The mark beside a port: Lucide's `arrow-up-right`, "opens elsewhere".
 const OPEN: &str = "icons/arrow-up-right.svg";
+
+/// The size of that mark, and of the × that takes its place (D432).
+const PORT_GLYPH: f32 = 10.;
+
+/// The group a port's chip is to its × (D432): every chip names it, and
+/// GPUI asks the innermost one being drawn.
+const PORT_CHIP: &str = "port-chip";
 
 /// What a dragged row shows under the cursor.
 struct RowGhost(SharedString);
@@ -337,11 +344,15 @@ impl SessionList {
     /// The ports the session listens on (D330), lowest first, a few of
     /// them: each a click away from the browser — another host's forwarded
     /// first (D331). A forwarded one is in the focus colour; "Stop
-    /// forwarding" is in the row's menu.
+    /// forwarding" is in the row's menu. Under the pointer the arrow gives
+    /// its place to a × that stops the server (D432).
     fn port_chips(&self, id: Key, info: &SessionInfo, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
         let chrome = look::Chrome::of(cx.theme());
         let here = shell.far_name(id.host).is_none();
         let hover = chrome.hover();
+        // Only a host the window hears can be asked to stop anything; one
+        // that is away shows no chips at all (`row_text`).
+        let stoppable = shell.connected_to(id.host);
         info.ports()
             .iter()
             .take(SHOWN_PORTS)
@@ -360,6 +371,7 @@ impl SessionList {
                 let host = id.host;
                 control_with_id(SharedString::from(selector.clone()), Role::Button, label)
                     .debug_selector(move || selector.clone())
+                    .group(PORT_CHIP)
                     .flex_none()
                     .flex()
                     .items_center()
@@ -372,7 +384,7 @@ impl SessionList {
                     .hover(move |s| s.bg(hover))
                     .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
                     .child(SharedString::from(number))
-                    .child(gpui_kit::component::Icon::default().path(OPEN).size(rems_from_px(10.)))
+                    .child(port_glyph(id, port, stoppable, cx))
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         // The browser, not the session: the row stays as
                         // it is.
@@ -423,6 +435,50 @@ impl SessionList {
         );
         bring.map(IntoElement::into_any_element).into_iter().chain(std::iter::once(stop.into_any_element())).collect()
     }
+}
+
+/// The arrow beside a port's number and, over it while the pointer is on
+/// the chip, the × that stops the server (D432): one box of the arrow's
+/// size either way, so nothing moves as the pointer comes or goes. The ×
+/// is a click of its own, past the chip's and the row's. Without
+/// `stoppable` there is only the arrow.
+fn port_glyph(id: Key, port: u16, stoppable: bool, cx: &Context<SessionList>) -> AnyElement {
+    let size = rems_from_px(PORT_GLYPH);
+    let arrow = div()
+        .size_full()
+        .when(stoppable, |arrow| arrow.group_hover(PORT_CHIP, |s| s.invisible()))
+        .child(Icon::default().path(OPEN).size(size));
+    let stop = stoppable.then(|| {
+        let selector = format!("port-stop-{}-{port}", tag(id));
+        let label = t!("port-stop", port = port.to_string());
+        let tooltip: SharedString = label.clone().into();
+        let danger = cx.theme().danger;
+        // Hidden it is neither drawn nor pressed: it comes with the chip's
+        // hover, as a row's buttons come with the row's.
+        div().absolute().top_0().left_0().size_full().invisible().group_hover(PORT_CHIP, |s| s.visible()).child(
+            control_with_id(SharedString::from(selector.clone()), Role::Button, label)
+                .debug_selector(move || selector.clone())
+                .size_full()
+                .cursor_pointer()
+                .hover(move |s| s.text_color(danger))
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                .child(Icon::new(IconName::Close).size(size))
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    // The server: not the browser, not the row.
+                    cx.stop_propagation();
+                    shell::later(cx, move |shell, cx| shell.stop_port(id, port, cx));
+                })),
+        )
+    });
+    let selector = format!("port-glyph-{}-{port}", tag(id));
+    div()
+        .debug_selector(move || selector.clone())
+        .relative()
+        .flex_none()
+        .size(size)
+        .child(arrow)
+        .children(stop)
+        .into_any_element()
 }
 
 /// The row's menu. Its commands act on the cursor, which the right click

@@ -53,11 +53,11 @@ fn sessions_are_filed_under_the_project_that_holds_their_folder(cx: &mut TestApp
     let away = center(&mut vcx, "session-4");
     vcx.simulate_mouse_move(away, None, Modifiers::default());
     cx.run_until_parked();
-    assert!(!has(cx, window, "project-0-chevron"), "a folded head keeps its mark at rest");
+    assert!(!has(cx, window, "project-chevron-0"), "a folded head keeps its mark at rest");
     let head = center(&mut vcx, "project-0");
     vcx.simulate_mouse_move(head, None, Modifiers::default());
     cx.run_until_parked();
-    assert!(has(cx, window, "project-0-chevron"), "the chevron is the pointer's");
+    assert!(has(cx, window, "project-chevron-0"), "the chevron is the pointer's");
     press(cx, window, "project-fold-0");
     assert!(has(cx, window, "session-2"), "and open again");
 
@@ -445,6 +445,44 @@ fn a_project_marked_with_an_image_shows_it_once_it_is_fetched(cx: &mut TestAppCo
     let state = cx.update(|cx| shell::shell(cx).read(cx).dirs().state.clone());
     let kept = crate::gui::shell::images::cached(&state, "https://www.google.com/s2/favicons?sz=64&domain=ok.test");
     assert_eq!(std::fs::read(kept).unwrap(), crate::gui::shell::images::tests::PIXEL, "kept in the state folder");
+}
+
+/// D431: a folded head keeps its mark — a favicon here — at rest, as an
+/// open one does; the chevron takes the mark's place, in the same box,
+/// only while the pointer is over the head, and the mark comes back when
+/// it leaves.
+#[gpui_kit::test]
+fn a_folded_head_keeps_its_mark_and_shows_the_chevron_only_under_the_pointer(cx: &mut TestAppContext) {
+    let settings = r##"{ "projects": [ { "name": "web", "path": "/web", "icon": "favicon:ok.test" } ] }"##;
+    let window = start_in(cx, Daemon::default(), settings, &["/web"]);
+    let away = point(px(1.), px(1.));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    let open = vcx.debug_bounds("project-mark-0").expect("an open head's mark at rest");
+    assert!(vcx.debug_bounds("project-mark-0-image").is_some(), "the favicon itself");
+    assert!(vcx.debug_bounds("project-chevron-0").is_none(), "no chevron at rest");
+
+    let head = center(&mut vcx, "project-0");
+    vcx.simulate_mouse_move(head, None, Modifiers::default());
+    vcx.run_until_parked();
+    let chevron = vcx.debug_bounds("project-chevron-0").expect("the chevron under the pointer");
+    assert_eq!(chevron, open, "in the mark's own box");
+    assert!(vcx.debug_bounds("project-mark-0").is_none(), "in place of the mark");
+    vcx.simulate_click(head, Modifiers::default());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("session-2").is_none(), "folded");
+    assert_eq!(vcx.debug_bounds("project-chevron-0"), Some(chevron), "still the chevron while the pointer stays");
+
+    vcx.simulate_mouse_move(away, None, Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(vcx.debug_bounds("project-mark-0"), Some(open), "folded, the mark at rest, where it was");
+    assert!(vcx.debug_bounds("project-mark-0-image").is_some(), "the favicon, not a chevron in its place");
+    assert!(vcx.debug_bounds("project-chevron-0").is_none());
+
+    vcx.simulate_mouse_move(head, None, Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(vcx.debug_bounds("project-chevron-0"), Some(open), "and the chevron again under the pointer");
+    assert!(vcx.debug_bounds("project-mark-0").is_none());
 }
 
 /// D393: "Change icon…" takes a website's domain for its favicon: Enter

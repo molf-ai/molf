@@ -40,10 +40,10 @@ fn listening_sockets_are_read_from_proc_net_tcp() {
 
 #[test]
 fn a_process_s_parent_and_session_survive_a_name_with_parentheses() {
-    let node = parse_stat("1234 (node) S 1200 1234 1100 34816 1234 4194304 2 0 0 0").unwrap();
-    assert_eq!(node, Process { pid: 1234, ppid: 1200, session: Some(1100) });
+    let node = parse_stat("1234 (node) S 1200 1230 1100 34816 1234 4194304 2 0 0 0").unwrap();
+    assert_eq!(node, Process { pid: 1234, ppid: 1200, session: Some(1100), group: Some(1230) });
     let odd = parse_stat("77 (tmux: server (x) y) S 1 77 77 0 -1 4194560").unwrap();
-    assert_eq!(odd, Process { pid: 77, ppid: 1, session: Some(77) });
+    assert_eq!(odd, Process { pid: 77, ppid: 1, session: Some(77), group: Some(77) });
     assert_eq!(parse_stat("garbage"), None);
     assert_eq!(socket_inode("socket:[41001]"), Some(41001));
     assert_eq!(socket_inode("pipe:[41001]"), None);
@@ -54,7 +54,7 @@ fn a_process_s_parent_and_session_survive_a_name_with_parentheses() {
 
 #[test]
 fn a_process_is_the_session_s_whose_program_it_descends_from_or_whose_session_it_is_in() {
-    let p = |pid, ppid, session| Process { pid, ppid, session: Some(session) };
+    let p = |pid, ppid, session| Process { pid, ppid, session: Some(session), group: None };
     let processes = [
         p(100, 50, 100), // S1's shell
         p(101, 100, 100),
@@ -94,7 +94,19 @@ fn lsof_says_each_process_s_listening_sockets() {
     let text =
         "p501\nf21\nn*:3000\nf22\nn127.0.0.1:9229\np502\nf9\nn[::1]:5173\nf10\nn192.168.1.5:7000\nn[fe80::1]:7001\n";
     assert_eq!(parse_lsof(text), [(501, 3000), (501, 9229), (502, 5173)]);
-    assert_eq!(parse_ps("  PID  PPID UID RUID\n    1     0 0 0\n  501     1 1000 1000\n 502 1 1000 1000\n 503 1 1000 0\n bad line\n", 1000).len(), 2);
+}
+
+/// `ps -o pid=,ppid=,pgid=,uid=,ruid=,comm=`: our user's processes only,
+/// each with its group and its program's name — a path with spaces, too
+/// (D432).
+#[test]
+fn ps_says_our_processes_with_their_groups_and_names() {
+    let text = "  PID  PPID  PGID UID RUID COMM\n    1     0     1    0    0 /sbin/launchd\n  501     1   501 1000 1000 /usr/local/bin/node\n 502 501 501 1000 1000 /Applications/Some App.app/Contents/MacOS/claude\n 503 1 503 1000 0 /usr/bin/sudo\n 504 1 504 1000 1000\n bad line\n";
+    let found = parse_ps(text, 1000);
+    let named: Vec<(u32, Option<u32>, &str)> =
+        found.iter().map(|(process, name)| (process.pid, process.group, name.as_str())).collect();
+    assert_eq!(named, [(501, Some(501), "node"), (502, Some(501), "claude"), (504, Some(504), "")]);
+    assert_eq!(found[1].0.ppid, 501);
 }
 
 /// A port this test process listens on is its own session's, as the
@@ -152,6 +164,60 @@ mod proc_fixtures {
         fs::write(dir.join("status"), format!("Uid: {uid} {uid} {uid} {uid}\n")).unwrap();
         symlink(cwd, dir.join("cwd")).unwrap();
         symlink(format!("socket:[{inode}]"), dir.join("fd/3")).unwrap();
+    }
+
+    /// A process in the group `group`, called `name`, holding the socket
+    /// `inode` when there is one.
+    fn grouped(root: &Path, (pid, ppid, group, sid): (u32, u32, u32, u32), cwd: &str, inode: Option<u64>, name: &str) {
+        let dir = root.join(pid.to_string());
+        fs::create_dir_all(dir.join("fd")).unwrap();
+        fs::write(dir.join("stat"), format!("{pid} ({name}) S {ppid} {group} {sid} 0")).unwrap();
+        fs::write(dir.join("status"), "Uid: 1000 1000 1000 1000\n").unwrap();
+        fs::write(dir.join("comm"), format!("{name}\n")).unwrap();
+        symlink(cwd, dir.join("cwd")).unwrap();
+        if let Some(inode) = inode {
+            symlink(format!("socket:[{inode}]"), dir.join("fd/3")).unwrap();
+        }
+    }
+
+    /// D432: who holds a port for a session is the scan's answer for that
+    /// port — the session's listeners — with the members of their groups,
+    /// whose each is and what each is called; another session's listener
+    /// is none of it.
+    #[test]
+    fn the_holders_of_a_port_are_the_session_s_with_their_groups() {
+        let temp = tempfile::tempdir().unwrap();
+        let proc = temp.path();
+        fs::create_dir_all(proc.join("net")).unwrap();
+        fs::write(
+            proc.join("net/tcp"),
+            "header\n\
+            0: 0100007F:0FA0 00000000:0000 0A 0 0 0 1000 0 41\n\
+            1: 0100007F:0FA1 00000000:0000 0A 0 0 0 1000 0 42\n",
+        )
+        .unwrap();
+        grouped(proc, (10, 1, 10, 10), "/work", None, "bash");
+        // `npm run dev`, a job of S1's shell, and its server on 4000.
+        grouped(proc, (101, 10, 101, 10), "/work", None, "npm");
+        grouped(proc, (102, 101, 101, 10), "/work", Some(41), "node");
+        // S2's server on 4001.
+        grouped(proc, (20, 1, 20, 20), "/other", None, "bash");
+        grouped(proc, (201, 20, 201, 20), "/other", Some(42), "node");
+        let sessions = [root(S1, Some(10), "/work", 1), root(S2, Some(20), "/other", 1)];
+        let held = super::super::linux::holders(proc, &sessions, S1, 4000, 1000);
+        assert_eq!(held.listeners, [102]);
+        let mut mine: Vec<u32> = held.mine.iter().copied().collect();
+        mine.sort_unstable();
+        assert_eq!(mine, [101, 102], "the listener and its group");
+        assert_eq!(held.names.get(&101).map(String::as_str), Some("npm"));
+        assert!(held.processes.iter().any(|p| p.pid == 102 && p.group == Some(101)));
+        let other = super::super::linux::holders(proc, &sessions, S1, 4001, 1000);
+        assert!(other.listeners.is_empty(), "S2's server is not S1's to stop");
+        assert_eq!(super::super::linux::holders(proc, &sessions, S2, 4001, 1000).listeners, [201]);
+        assert!(super::super::linux::holders(proc, &sessions, S1, 4002, 1000).listeners.is_empty(), "nobody");
+        assert_eq!(super::super::linux::still(proc, 4000, &[101, 102]), [102]);
+        fs::remove_file(proc.join("102/fd/3")).unwrap();
+        assert!(super::super::linux::still(proc, 4000, &[102]).is_empty(), "let go of");
     }
 
     #[test]

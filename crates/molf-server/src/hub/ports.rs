@@ -12,6 +12,8 @@ use std::{
     time::Duration,
 };
 
+use molf_proto::{CallError, SessionId};
+
 use super::Hub;
 use crate::{contain::contain, ports::SessionRoot};
 
@@ -112,15 +114,7 @@ impl Hub {
             return false;
         }
         let entries = self.entries();
-        let sessions: Vec<_> = entries
-            .iter()
-            .map(|entry| SessionRoot {
-                id: entry.id,
-                pid: entry.live().filter(|s| s.is_alive()).map(|s| s.pid()),
-                cwd: entry.meta.lock().unwrap().cwd.cwd().to_path_buf(),
-                active: entry.last_active.load(Ordering::Relaxed),
-            })
-            .collect();
+        let sessions = roots(&entries);
         if sessions.is_empty() {
             return false;
         }
@@ -142,4 +136,44 @@ impl Hub {
         sessions.iter().any(|s| s.cwd.is_absolute())
             || entries.iter().any(|entry| !entry.meta.lock().unwrap().ports.is_empty())
     }
+
+    /// The × on a port's chip (D432): what listens on `port` among the
+    /// session's processes stopped, then the ports looked at again, so its
+    /// chip goes now rather than at the next look. Blocks for as long as
+    /// the server takes to leave, three seconds and a little at most: a
+    /// thread's.
+    pub fn stop_port(&self, session: SessionId, port: u16) -> Result<(), CallError> {
+        self.find(session)?;
+        let entries = self.entries();
+        // What must live: every session's program and its agent, not only
+        // this one's — a listener of this session is never another's, but
+        // a group it shares might hold one.
+        let spared: Vec<u32> = entries
+            .iter()
+            .flat_map(|entry| {
+                let program = entry.live().filter(|s| s.is_alive()).map(|s| s.pid());
+                let agent = entry.meta.lock().unwrap().agent.run().and_then(molf_agents::run_pid);
+                program.into_iter().chain(agent)
+            })
+            .collect();
+        crate::ports::stop::stop(session, port, &roots(&entries), &spared)?;
+        // `/proc` and `lsof` read again: a shape not foreseen leaves the
+        // chip to the next look, not the daemon (D343).
+        contain("ports", || self.look_at_ports(true));
+        Ok(())
+    }
+}
+
+/// The sessions as the ports are attributed to them: each one's program,
+/// folder and last activity (D330, D420).
+fn roots(entries: &[Arc<crate::entry::Entry>]) -> Vec<SessionRoot> {
+    entries
+        .iter()
+        .map(|entry| SessionRoot {
+            id: entry.id,
+            pid: entry.live().filter(|s| s.is_alive()).map(|s| s.pid()),
+            cwd: entry.meta.lock().unwrap().cwd.cwd().to_path_buf(),
+            active: entry.last_active.load(Ordering::Relaxed),
+        })
+        .collect()
 }

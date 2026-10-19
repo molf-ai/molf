@@ -92,6 +92,9 @@ pub(super) struct StandIn {
     pub(super) refuse_forward: RefCell<Option<String>>,
     /// Every `Upload` is refused, as a disk that is full would.
     pub(super) refuse_upload: std::cell::Cell<bool>,
+    /// Why `StopPort` stops nothing, whatever the port (D432); `None`
+    /// stops a port the session lists.
+    pub(super) refuse_stop: RefCell<Option<molf_proto::PortFailure>>,
 
     /// paste.dev.su as this host has it (D400): `None` is not connected.
     /// The stand-in speaks no HTTP: any token connects.
@@ -248,6 +251,22 @@ impl StandIn {
                     (CallResult::Ok, changed(info))
                 }
                 _ => (CallResult::Ok, Vec::new()),
+            },
+            // What listens there stops (D432); the daemon's look right after
+            // takes the port off the row, as this does at once.
+            Call::StopPort { session, port } => match sessions.iter_mut().find(|s| s.id == session) {
+                _ if self.refuse_stop.borrow().is_some() => {
+                    let failure = self.refuse_stop.borrow().clone().expect("checked");
+                    (CallResult::Error(molf_proto::CallError::port(failure)), Vec::new())
+                }
+                Some(info) if info.ports().contains(&port) => {
+                    let left: Vec<u16> = info.ports().iter().copied().filter(|p| *p != port).collect();
+                    info.ports = (!left.is_empty()).then(|| Box::new(left));
+                    (CallResult::Ok, changed(info))
+                }
+                _ => {
+                    (CallResult::Error(molf_proto::CallError::port(molf_proto::PortFailure::NotListening)), Vec::new())
+                }
             },
             Call::MarkSeen { session } => match sessions.iter_mut().find(|s| s.id == session) {
                 Some(info) => {

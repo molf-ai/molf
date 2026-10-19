@@ -42,6 +42,7 @@ impl Connection {
             Call::SetPinned { session, pinned } => ok(hub.set_pinned(session, pinned)),
             Call::Kill { session, incarnation, if_idle } => self.kill(session, incarnation, if_idle),
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
+            Call::StopPort { session, port } => return self.stop_port(id, session, port),
             Call::Enqueue { session, incarnation, text, attachments } => {
                 if self.attachments.get(&session).is_some_and(|a| a.observer) {
                     CallResult::Error(molf_proto::CallError::refused(molf_proto::RefusedReason::Observer))
@@ -219,6 +220,25 @@ impl Connection {
             if entry.theme_of.load(Ordering::Acquire) == self.client {
                 self.hub.set_theme(&entry, self.client, theme);
             }
+        }
+    }
+
+    /// The × on a port's chip (D432), on a thread of its own: a server is
+    /// given seconds to leave, and the connection's thread goes on carrying
+    /// keystrokes meanwhile. `None`: the thread answers.
+    fn stop_port(&self, id: u32, session: SessionId, port: u16) -> Option<CallResult> {
+        let hub = Arc::clone(&self.hub);
+        let outbox = self.outbox.clone();
+        let spawned = std::thread::Builder::new().name("stop-port".into()).spawn(move || {
+            // `/proc` and `lsof` read: a shape not foreseen ends the call,
+            // not the daemon (D343).
+            let result = crate::contain::contain("stop-port", || ok(hub.stop_port(session, port)))
+                .unwrap_or_else(|| CallResult::Error(CallError::failed("the daemon failed at stopping the port")));
+            outbox.reply(id, result);
+        });
+        match spawned {
+            Ok(_) => None,
+            Err(error) => Some(CallResult::Error(CallError::failed(format!("no thread for the request: {error}")))),
         }
     }
 

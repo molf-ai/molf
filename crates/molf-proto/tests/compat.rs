@@ -661,6 +661,34 @@ fn uploads_and_queued_delivery_calls_coexist_in_both_encodings() {
     }
 }
 
+/// D432: the × on a port's chip is a call of its own, and why it stopped
+/// nothing is typed — the window's words, the system's quoted.
+#[test]
+fn stopping_a_port_is_a_call_and_its_refusal_is_typed() {
+    let call = Call::StopPort { session: SessionId(7), port: 4000 };
+    assert_eq!(serde_json::to_value(&call).unwrap(), json!({"call": "stop_port", "session": 7, "port": 4000}));
+    for back in round_trip(&call) {
+        assert!(matches!(back, Call::StopPort { session: SessionId(7), port: 4000 }));
+    }
+    for failure in [
+        PortFailure::NotListening,
+        PortFailure::OwnProcess,
+        PortFailure::Signal { message: "Operation not permitted (os error 1)".into() },
+        PortFailure::Survived,
+    ] {
+        let error = CallError::port(failure.clone());
+        for back in round_trip(&error) {
+            assert_eq!(back.port_failure(), Some(&failure));
+            assert_eq!(back.code, ErrorCode::Failed);
+        }
+    }
+    assert_eq!(
+        serde_json::to_value(CallError::port(PortFailure::OwnProcess)).unwrap(),
+        json!({"code": "failed", "details": {"port": {"why": "own_process"}}})
+    );
+    assert_eq!(CallError::failed("x").port_failure(), None, "absent where nothing was said");
+}
+
 fn tray_feed() -> TrayFeed {
     TrayFeed {
         here: vec![Filed { session: SessionId(4), project: "flof".into() }],

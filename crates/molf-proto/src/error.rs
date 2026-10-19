@@ -127,6 +127,9 @@ pub struct ErrorDetails {
     /// For `failed` from an integration call (D400); boxed as `git` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integration: Option<Box<crate::integrations::IntegrationFailure>>,
+    /// For `failed` from `StopPort` (D432); boxed as `git` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<Box<crate::session::PortFailure>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +209,18 @@ impl CallError {
 
     pub fn integration_failure(&self) -> Option<&crate::integrations::IntegrationFailure> {
         self.details.as_ref().and_then(|d| d.integration.as_deref())
+    }
+
+    pub fn port(failure: crate::session::PortFailure) -> Self {
+        Self {
+            code: ErrorCode::Failed,
+            details: Some(ErrorDetails { port: Some(Box::new(failure)), ..Default::default() }),
+            message: None,
+        }
+    }
+
+    pub fn port_failure(&self) -> Option<&crate::session::PortFailure> {
+        self.details.as_ref().and_then(|d| d.port.as_deref())
     }
 
     pub fn reason(&self) -> Option<RefusedReason> {

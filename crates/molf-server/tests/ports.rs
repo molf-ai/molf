@@ -47,6 +47,110 @@ fn a_server_in_a_session_shows_its_port_until_it_stops_listening() {
     assert!(sessions.iter().all(|info| info.ports().is_empty()));
 }
 
+/// Listens on the port it is given until it is stopped; says so first, so
+/// that the output brings the daemon's look at the ports.
+#[cfg(target_os = "linux")]
+const LISTEN: &str = "import socket, sys, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(('127.0.0.1', int(sys.argv[1])))
+s.listen()
+print('listening', sys.argv[1], flush=True)
+time.sleep(120)
+";
+
+/// A parent like `next dev`: a process group of its own, and its worker
+/// started again whenever it ends.
+#[cfg(target_os = "linux")]
+const JOB: &str = "import os, subprocess, sys, time
+os.setpgid(0, 0)
+with open('job.pid', 'w') as f:
+    f.write(str(os.getpid()))
+while True:
+    subprocess.run([sys.executable, 'listen.py', sys.argv[1]])
+    time.sleep(0.2)
+";
+
+/// D432: the × on a port's chip stops what listens there — a job with its
+/// own group whole, so its parent does not start it again; a server in the
+/// shell's own group alone, the shell left running — and stops nothing for
+/// a port another session listens on, one nobody's listens on, or one the
+/// session's own program holds.
+#[cfg(target_os = "linux")]
+#[test]
+fn stopping_a_port_stops_the_session_s_server_and_nothing_else() {
+    use std::{
+        net::{TcpListener, TcpStream},
+        time::Duration,
+    };
+
+    let answers = |port: u16| TcpStream::connect(("127.0.0.1", port)).is_ok();
+    let free = |from: u16| (from..from + 200).find(|port| TcpListener::bind(("127.0.0.1", *port)).is_ok()).unwrap();
+    let gone = |pid: u32| match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Err(_) => true,
+        // A zombie holds nothing and waits only to be reaped by its shell.
+        Ok(stat) => stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')),
+    };
+    let failure = |error: CallError| error.port_failure().cloned();
+
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.call(Call::Subscribe);
+    // Not under `/tmp`: the other tests' daemons run in this process with
+    // sessions in `/tmp`, and would take these servers for theirs by their
+    // folder (D420) — and theirs would be this one's.
+    let project = tempfile::Builder::new().prefix("molf-stop").tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    std::fs::write(project.path().join("listen.py"), LISTEN).unwrap();
+    std::fs::write(project.path().join("job.py"), JOB).unwrap();
+    let (job, beside, own) = (free(20900), free(21100), free(21300));
+
+    // The shell runs a job of its own group and, without job control, a
+    // server in its own group beside it.
+    let script = format!("python3 job.py {job} & python3 listen.py {beside} & sleep 120");
+    let shell = peer.spawn_program(project.path(), Some(sh()), &["-c", &script]);
+    // A session whose own program is the server.
+    let server = peer.spawn_program(project.path(), Some("python3"), &["listen.py", &own.to_string()]);
+    assert!(until(|| answers(job) && answers(beside) && answers(own)), "the servers never listened");
+    let ports_of = |session: SessionId| {
+        let CallResult::Sessions { sessions } = peer.call(Call::ListSessions) else { panic!("list") };
+        sessions.into_iter().find(|info| info.id == session).map(|info| info.ports().to_vec())
+    };
+    assert!(
+        until(|| ports_of(shell.id).is_some_and(|ports| ports.contains(&job) && ports.contains(&beside))),
+        "the shell's row never said its ports"
+    );
+
+    let error = peer.error(Call::StopPort { session: shell.id, port: own });
+    assert_eq!(failure(error), Some(PortFailure::NotListening), "another session's server");
+    let error = peer.error(Call::StopPort { session: server.id, port: own });
+    assert_eq!(failure(error), Some(PortFailure::OwnProcess), "the session's own program");
+    let nobody = free(21500);
+    let held = TcpListener::bind(("127.0.0.1", nobody)).unwrap();
+    let error = peer.error(Call::StopPort { session: shell.id, port: nobody });
+    assert_eq!(failure(error), Some(PortFailure::NotListening), "nobody's, the daemon's own process");
+    assert!(answers(own) && answers(nobody), "nothing refused was stopped");
+    drop(held);
+
+    peer.ok(Call::StopPort { session: shell.id, port: beside });
+    assert!(!answers(beside), "the server beside the shell stopped");
+    assert!(answers(job), "and only it");
+    assert_eq!(ports_of(shell.id), Some(vec![job]), "the row looked at again at once");
+
+    let worker_parent: u32 = std::fs::read_to_string(project.path().join("job.pid")).unwrap().trim().parse().unwrap();
+    peer.ok(Call::StopPort { session: shell.id, port: job });
+    assert!(!answers(job), "the job's server stopped");
+    assert!(until(|| gone(worker_parent)), "its parent with it, the whole group");
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(!answers(job), "and nothing started it again");
+    assert_eq!(ports_of(shell.id), Some(Vec::new()));
+    assert!(ports_of(shell.id).is_some(), "the shell runs on: its session is there");
+    let error = peer.error(Call::StopPort { session: shell.id, port: job });
+    assert_eq!(failure(error), Some(PortFailure::NotListening), "stopped already");
+    for session in [shell, server] {
+        peer.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_silent_detached_server_is_discovered_periodically_by_cwd() {

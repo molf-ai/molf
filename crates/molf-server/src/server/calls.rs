@@ -149,6 +149,7 @@ impl Connection {
 
             // Speech: `voice`.
             Call::Transcribe { audio } => return self.transcribe(id, audio),
+            Call::PrepareTranscribe => return self.prepare_transcribe(id),
 
             // A session's repository (D300): `git`.
             call @ (Call::GitStatus { .. }

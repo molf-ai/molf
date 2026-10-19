@@ -21,7 +21,8 @@
 //!                         of another build looks for it through ssh
 //!   molf-server ctl …     the daemon for scripts: sessions, screens, input,
 //!                         new sessions and worktrees, waits for an agent,
-//!                         its last message (`ctl/`), `--json` throughout
+//!                         its last message, a recording into text (`ctl/`),
+//!                         `--json` throughout
 //!
 //! `molf --status` and its kin run these. Every command but `hook`,
 //! `version` and `wire` takes `--config-dir`, `--state-dir` and `--runtime-dir`, as

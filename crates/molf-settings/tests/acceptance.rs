@@ -153,6 +153,65 @@ fn the_tray_reads_as_a_section_or_as_the_old_switch_and_takes_an_edit_in_both() 
     }
 }
 
+/// D385: the local recogniser's section. A daemon.json written before it
+/// existed reads as the defaults — Gemini, no Python named — and a bad
+/// value loses only itself.
+#[test]
+fn the_whisper_section_reads_as_written_and_an_older_file_gets_its_defaults() {
+    use molf_settings::daemon::{VoiceProvider, WhisperCompute, WhisperDevice};
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("daemon.json");
+    fs::write(&file, r#"{ "voice": { "enabled": true, "gemini": { "api_key": "k" } } }"#).unwrap();
+    let older = Store::<DaemonSettings>::open(&file, Platform::Linux);
+    assert!(older.snapshot().problems.is_empty(), "{:?}", older.snapshot().problems);
+    let voice = older.settings().voice.clone();
+    assert_eq!(voice.provider, VoiceProvider::Gemini);
+    assert_eq!(voice.whisper.command, None);
+    assert_eq!(voice.whisper.model, "large-v3-turbo");
+    assert_eq!(voice.whisper.language, None);
+    assert_eq!((voice.whisper.device, voice.whisper.compute_type), (WhisperDevice::Auto, WhisperCompute::Auto));
+    assert!(voice.whisper.prompt.contains("worktree"));
+    assert_eq!(voice.whisper.unload_after_minutes, Some(15));
+
+    fs::write(
+        &file,
+        r#"{ "voice": { "provider": "whisper", "whisper": {
+            "command": ["uv", "run", "python"], "model": "large-v3", "language": "ru",
+            "device": "cuda", "compute_type": "int8_float16", "prompt": "", "unload_after_minutes": null } } }"#,
+    )
+    .unwrap();
+    let mut store = Store::<DaemonSettings>::open(&file, Platform::Linux);
+    assert!(store.snapshot().problems.is_empty(), "{:?}", store.snapshot().problems);
+    let whisper = store.settings().voice.whisper.clone();
+    assert_eq!(store.settings().voice.provider, VoiceProvider::Whisper);
+    assert_eq!(whisper.command.as_ref().map(|c| c.words().to_vec()).unwrap(), ["uv", "run", "python"]);
+    assert_eq!((whisper.model.as_str(), whisper.language.as_deref()), ("large-v3", Some("ru")));
+    assert_eq!(whisper.device.as_str(), "cuda");
+    assert_eq!(whisper.compute_type.as_str(), "int8_float16");
+    assert_eq!(whisper.unload_after_minutes, None, "null keeps the model");
+
+    // A device whisper does not have, and a command that names nothing.
+    fs::write(
+        &file,
+        r#"{ "voice": { "provider": "whisper", "whisper": { "command": "", "device": "metal", "model": "small" } } }"#,
+    )
+    .unwrap();
+    store.reload();
+    let whisper = store.settings().voice.whisper.clone();
+    assert_eq!(whisper.device, WhisperDevice::Cuda, "last valid");
+    assert_eq!(whisper.command.as_ref().map(|c| c.words().len()), Some(3), "last valid");
+    assert_eq!(whisper.model, "small", "the other keys apply");
+    let mut bad: Vec<_> = store.snapshot().problems.iter().filter_map(key).map(str::to_string).collect();
+    bad.sort();
+    assert_eq!(bad, ["voice.whisper.command", "voice.whisper.device"]);
+
+    // One program is a string.
+    fs::write(&file, r#"{ "voice": { "whisper": { "command": "~/venv/bin/python" } } }"#).unwrap();
+    store.reload();
+    let command = store.settings().voice.whisper.command.clone().unwrap();
+    assert_eq!(command.words(), ["~/venv/bin/python"]);
+}
+
 #[test]
 fn the_two_owners_share_no_key() {
     // "Two clients with different themes do not change the daemon's config":

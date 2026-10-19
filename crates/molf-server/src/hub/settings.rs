@@ -18,6 +18,15 @@ impl Hub {
     pub fn set_config(&self, config: DaemonSettings) {
         self.tray.want(config.tray.visible());
         self.net.configure(&config.net);
+        // A model nobody will use is memory freed now, not when it would
+        // have gone idle (D385). On a thread: a recording under way holds
+        // the worker, and the reread does not wait for it.
+        if crate::server::whisper_outdated(&self.config.read().unwrap().voice, &config.voice) {
+            let (whisper, dirs, voice) = (self.whisper.clone(), self.dirs.clone(), config.voice.clone());
+            let _ = std::thread::Builder::new()
+                .name("whisper-unload".into())
+                .spawn(move || crate::server::whisper_settle(&whisper, &dirs, &voice));
+        }
         // Written and told under the registry lock, which `subscribe` reads
         // the configuration under: a subscriber gets the new values either
         // in its answer or in the change, never the old ones last.

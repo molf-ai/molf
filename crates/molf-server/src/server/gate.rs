@@ -55,6 +55,7 @@ fn allowed_to_phones(call: &Call) -> bool {
             | Call::Scroll { .. }
             | Call::ReadSelection { .. }
             | Call::Transcribe { .. }
+            | Call::PrepareTranscribe
             // The person away from the desk sees the limits run out and
             // moves the host's sessions to another account (D340).
             | Call::SetAccount { .. }

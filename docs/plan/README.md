@@ -66,6 +66,15 @@
   (поля, галочки, выпадающие списки) и тост с Undo. Перед этим —
   перезапуск демона на opolelink: протокол поменялся.
 
+- Диктовка whisper на хосте (D385–D388, [voice.md](../spec/voice.md)
+  V10): после перезапуска демона opolelink новой сборкой — в его
+  `daemon.json` `"voice": { "enabled": true, "provider": "whisper",
+  "whisper": { "command": "~/Git/neurosima/.venv/bin/python", "language":
+  "ru" } }`; `ctrl-q` в окне на Mac, фраза по-русски с английскими
+  словами, `ctrl-q` — текст в строке ввода меньше чем через секунду; «Load
+  now» на странице Dictation; выбрать large-v3 или large-v3-turbo по
+  своему голосу (на синтезированном large-v3 точнее, turbo вдвое быстрее).
+
 - Ховеры и очистка worktree (D350–D354), окно на Mac против opolelink
   после перезапуска его демона этой сборкой (протокол поменялся):
   приёмка 20–22 в [sessions.md](../spec/sessions.md). Отдельно: как

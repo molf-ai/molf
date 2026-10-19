@@ -61,6 +61,15 @@ impl Core {
     /// The microphone opened for `session`: the address is taken now (V2),
     /// whatever is in front when it ends.
     pub fn dictation_start(&self, host: String, session: u64) {
+        // The hearer loads its model while the person speaks (D387); the
+        // answer is of no interest — a failure is met again at the stop,
+        // and said then.
+        if let Some(listening) = self
+            .dictation_host(host.clone())
+            .and_then(|h| self.with_link_value(&h, crate::host::HostLink::client).flatten())
+        {
+            listening.request_with(Call::PrepareTranscribe, |_| {});
+        }
         *self.inner.dictation.lock() = Some(Dictation { host, session, pcm: Vec::new() });
     }
 
@@ -137,7 +146,17 @@ impl Core {
                     Some(molf_proto::VoiceFailure::Disabled) => Notice::VoiceDisabled,
                     Some(molf_proto::VoiceFailure::TooLong) => Notice::VoiceTooLong,
                     Some(molf_proto::VoiceFailure::Refused { .. }) => Notice::VoiceRefused,
-                    Some(molf_proto::VoiceFailure::Transport { .. }) | None => Notice::VoiceFailed,
+                    // The local recogniser's troubles (D386) are the host's
+                    // to fix; the phone says that dictation failed, and the
+                    // daemon's log and its settings page say why.
+                    Some(
+                        molf_proto::VoiceFailure::Transport { .. }
+                        | molf_proto::VoiceFailure::NoPython { .. }
+                        | molf_proto::VoiceFailure::NoWhisper { .. }
+                        | molf_proto::VoiceFailure::NoModel { .. }
+                        | molf_proto::VoiceFailure::Recogniser { .. },
+                    )
+                    | None => Notice::VoiceFailed,
                 };
                 tracing::warn!("dictation refused: {error}");
                 done(String::new(), false, Some(notice));

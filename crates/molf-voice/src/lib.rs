@@ -8,7 +8,9 @@
 //! where the microphone is; the one request to the speech
 //! service (`gemini`, behind the `service` feature: it links an HTTP client
 //! and its TLS) is the daemon's, which holds the provider and its key and
-//! answers `Transcribe` for any client. The configuration is the request's
+//! answers `Transcribe` for any client. The other provider, `whisper`, is
+//! a model on the daemon's own machine, in a Python process the daemon
+//! keeps (D385). The configuration is the request's
 //! own: the daemon translates its settings into it, so this crate does not
 //! know where they are kept.
 
@@ -19,6 +21,8 @@ pub mod play;
 #[cfg(feature = "microphone")]
 pub mod record;
 pub mod wav;
+#[cfg(feature = "service")]
+pub mod whisper;
 
 #[cfg(feature = "microphone")]
 pub use record::Recorder;
@@ -64,4 +68,13 @@ pub enum Error {
     Transport(String),
     /// The service refused: HTTP status and the message it gave.
     Service { status: u16, message: String },
+    /// The local recogniser's Python could not be started (D386): the
+    /// command as run, and what the system said.
+    NoPython { command: String, message: String },
+    /// That Python has no faster-whisper, or one that does not import.
+    NoWhisper { command: String, message: String },
+    /// The whisper model could not be downloaded or loaded.
+    NoModel { model: String, message: String },
+    /// The local recogniser failed at a recording, or stopped: its words.
+    Recogniser(String),
 }

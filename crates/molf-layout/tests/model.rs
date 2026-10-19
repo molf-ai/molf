@@ -1246,6 +1246,31 @@ fn a_tab_moved_out_of_a_parked_space_joins_the_one_on_view() {
     ws.check().unwrap();
 }
 
+/// A parked tab brought into a zone where the list stands alone (a click
+/// on its row after it changed project, "Bring here") sits beside the list
+/// as the first terminal opened there would: the list keeps its width, and
+/// the next switch does not save half the window as that width.
+#[test]
+fn a_parked_tab_brought_beside_the_lone_list_keeps_its_width() {
+    let (mut ws, w, tabs) = split_in_one();
+    let Node::Split(split) = ws.window(w).unwrap().root() else { panic!() };
+    ws.set_boundary(split.id, 0, 0.22, 0.05).unwrap();
+    let list_ratio = |ws: &Workspace| {
+        let Node::Split(split) = ws.window(w).unwrap().root() else { panic!("the list beside the terminal") };
+        assert!(matches!(&split.children[0].node, Node::Group(g) if g.only_list()), "the list at the left");
+        split.children[0].ratio
+    };
+    ws.switch_space(w, space(2)).unwrap();
+    assert!(on_view(&ws, w).is_empty(), "the list alone");
+    ws.move_tab(tabs[0], Place::Window(w)).unwrap();
+    ws.check().unwrap();
+    assert_eq!(on_view(&ws, w), vec![1]);
+    assert!((list_ratio(&ws) - 0.22).abs() < 1e-3, "as wide as it was: {}", list_ratio(&ws));
+    ws.switch_space(w, space(1)).unwrap();
+    assert!((list_ratio(&ws) - 0.22).abs() < 1e-3, "and in the other zone: {}", list_ratio(&ws));
+    ws.check().unwrap();
+}
+
 /// A layout of before spaces: one tree with three projects' tabs and one
 /// nobody knows yet; sorted, the front project keeps the tree, the others
 /// get a group each, the unknown waits apart until it is known.
@@ -1299,6 +1324,49 @@ fn an_unsorted_window_is_sorted_keeping_the_front_projects_splits() {
     // Sorted once, a tab stays where it is, whatever its folder says now.
     ws.sort_spaces(|_| space(9));
     assert_eq!(on_view(&ws, w), vec![1, 2]);
+}
+
+/// The terminal in front is on a host that has not listed yet, a terminal
+/// beside it on one that has: the tree waits whole rather than going to the
+/// known one's project and scattering the front one's splits; when its host
+/// lists, the front project keeps them.
+#[test]
+fn an_unsorted_window_waits_for_its_front_terminals_folder() {
+    let (mut ws, tabs) = with_tabs(3);
+    let w = first_window(&ws);
+    let group = ws.windows()[0].active_group();
+    // [1 | 2 over 3] with 2 selected.
+    ws.move_tab(tabs[1], Place::Edge { group, side: Side::Right }).unwrap();
+    let right = ws.windows()[0].active_group();
+    ws.move_tab(tabs[2], Place::Edge { group: right, side: Side::Down }).unwrap();
+    ws.select(tabs[1]).unwrap();
+    let mapping = |remote_listed: bool| {
+        move |session: SessionId| match session.id {
+            1 => space(1),
+            2 | 3 if remote_listed => space(2),
+            _ => None,
+        }
+    };
+    let revision = ws.revision();
+    ws.sort_spaces(mapping(false));
+    ws.check().unwrap();
+    assert_eq!(ws.revision(), revision, "nothing moves while the front one is unknown");
+    let window = ws.window(w).unwrap();
+    assert_eq!(window.space(), None);
+    assert_eq!(on_view(&ws, w), vec![1, 2, 3]);
+    assert!(window.parked().is_empty());
+    assert_eq!(ws.selected_tab(w), Some(tabs[1]));
+
+    ws.sort_spaces(mapping(true));
+    ws.check().unwrap();
+    let window = ws.window(w).unwrap();
+    assert_eq!(window.space(), space(2).as_ref(), "the front terminal's project");
+    assert_eq!(on_view(&ws, w), vec![2, 3]);
+    assert_eq!(window.groups().count(), 2, "its split kept");
+    assert_eq!(ws.selected_tab(w), Some(tabs[1]), "and what was in front");
+    assert_eq!(window.parked().len(), 1);
+    assert_eq!(window.parked()[0].space, space(1));
+    assert!(!ws.has_unsorted());
 }
 
 fn collect_groups(node: &Node, out: &mut Vec<Vec<u64>>) {

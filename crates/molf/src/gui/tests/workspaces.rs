@@ -412,3 +412,61 @@ fn workspaces_off_is_one_tab_set_and_the_setting_can_change_live(cx: &mut TestAp
     assert!(model(cx).windows()[0].parked().is_empty());
     assert_eq!(VisualTestContext::from_window(window, cx).window_title().as_deref(), Some("flof"));
 }
+
+/// W13: a switch of project puts the list in a new group, and the rows
+/// stay scrolled where they were: the head just clicked stays under the
+/// pointer, by mouse and by key.
+#[gpui_kit::test]
+fn switching_projects_keeps_the_list_where_it_was_scrolled(cx: &mut TestAppContext) {
+    use gpui_kit::{ScrollDelta, ScrollWheelEvent, TouchPhase};
+    let daemon = Daemon::default();
+    let folders: Vec<String> = (0..40).map(|n| format!("/p{n}")).collect();
+    let projects: Vec<_> = folders
+        .iter()
+        .enumerate()
+        .map(|(n, path)| serde_json::json!({"name": format!("p{n}"), "path": path}))
+        .collect();
+    seed(&daemon, &folders.iter().map(String::as_str).collect::<Vec<_>>());
+    let windows = serde_json::json!({"version": 1, "layout": legacy()}).to_string();
+    let settings = serde_json::json!({ "projects": projects }).to_string();
+    launch_with_files(cx, daemon, Some(&settings), Some(&windows));
+    let window = cx.windows()[0];
+    assert_eq!(on_view(cx), space("/p0"));
+
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    let rows = vcx.debug_bounds("session-rows").expect("the rows");
+    let top = vcx.debug_bounds("project-0").expect("the first head");
+    vcx.simulate_mouse_move(rows.center(), None, Modifiers::default());
+    vcx.simulate_event(ScrollWheelEvent {
+        position: rows.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-600.))),
+        modifiers: Modifiers::default(),
+        touch_phase: TouchPhase::Moved,
+    });
+    vcx.run_until_parked();
+    let scrolled = vcx.debug_bounds("project-0").unwrap();
+    assert!(scrolled.origin.y < top.origin.y, "the list scrolled: {scrolled:?} from {top:?}");
+    // The lowest head on screen, below the middle of the list.
+    let (head, before) = (1..40)
+        .rev()
+        .find_map(|n| {
+            let bounds = vcx.debug_bounds(leak(format!("project-{n}")))?;
+            (rows.contains(&bounds.center()) && bounds.center().y > rows.center().y).then_some((n, bounds))
+        })
+        .expect("a head in view below the middle");
+
+    press(cx, window, leak(format!("project-{head}")));
+    assert_eq!(on_view(cx), space(&format!("/p{head}")));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    let after = vcx.debug_bounds(leak(format!("project-{head}"))).unwrap();
+    assert_eq!(after.origin.y, before.origin.y, "the clicked head stays where it was");
+
+    cx.dispatch_action(window, actions::PreviousProject);
+    cx.run_until_parked();
+    assert_eq!(on_view(cx), space(&format!("/p{}", head - 1)));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    assert_eq!(vcx.debug_bounds("project-0").unwrap().origin.y, scrolled.origin.y, "and a switch by key");
+}

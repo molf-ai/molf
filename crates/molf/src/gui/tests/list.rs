@@ -85,6 +85,38 @@ fn a_hidden_agent_keeps_its_name_and_stop_inside_a_narrow_row(cx: &mut TestAppCo
     assert_eq!(vcx.debug_bounds("session-2"), Some(row), "the tooltip moves nothing either");
 }
 
+/// D430: a row shows each of its ports whole or not at all — one cut
+/// through its number, "5173" as "51", reads as another port — lowest
+/// first, clear of its age, and gets them back as it widens.
+#[gpui_kit::test]
+fn a_narrow_row_shows_its_ports_whole(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    change(cx, 2, |info| info.ports = Some(Box::new(vec![3000, 5173, 8080])));
+    let shown_at = |width: f32, cx: &mut TestAppContext| {
+        cx.simulate_window_resize(window, gpui_kit::size(px(width), px(700.)));
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.run_until_parked();
+        let row = vcx.debug_bounds("session-2").unwrap();
+        let line = vcx.debug_bounds("session-ports-2").expect("the ports' line");
+        let age = vcx.debug_bounds("session-age-2").expect("the age");
+        assert!(line.right() <= age.left(), "the ports before the age: {line:?}, {age:?}");
+        let mut shown = 0;
+        for (at, chip) in ["port-2-3000", "port-2-5173", "port-2-8080"].into_iter().enumerate() {
+            let chip = vcx.debug_bounds(chip).unwrap();
+            if chip.top() < line.bottom() {
+                assert_eq!(shown, at, "the lowest ports first");
+                assert!(chip.left() >= line.left() && chip.right() <= line.right(), "whole: {chip:?} in {line:?}");
+                assert!(chip.top() >= row.top() && chip.bottom() <= row.bottom(), "on the row's line: {chip:?}");
+                shown += 1;
+            }
+        }
+        shown
+    };
+    let narrow = shown_at(900., cx);
+    let wide = shown_at(2400., cx);
+    assert!(narrow < 3 && wide == 3, "{narrow} of three in a narrow row, then {wide}");
+}
+
 /// D430: the row's tooltip says what its one line has no room for — the
 /// folder, and the start of what the agent last said, wrapped at the
 /// tooltip's width — and nothing more for a session here, on this machine.

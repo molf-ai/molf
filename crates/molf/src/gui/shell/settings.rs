@@ -174,7 +174,7 @@ impl Shell {
         let snapshot = self.config.settings.snapshot();
         if snapshot.source_of(&format!("agent.sounds.{other_key}")) == Source::User {
             let kept = sound::chosen(&self.settings().agent.sounds, other).clone();
-            edits.push(Edit::set(&["agent", "sounds", other_key], kept));
+            edits.push(Edit::set_if_absent(&["agent", "sounds", other_key], kept));
         }
         self.edit_settings(edits, cx);
     }

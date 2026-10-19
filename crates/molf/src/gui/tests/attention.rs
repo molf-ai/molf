@@ -121,6 +121,7 @@ fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
 /// per note, and notes within a second of one heard are not heard: agents
 /// that finish together are one sound. The session in front makes no note
 /// and so no sound.
+#[cfg(not(windows))]
 #[gpui_kit::test]
 fn a_note_plays_its_sound_and_notes_together_play_one(cx: &mut TestAppContext) {
     use crate::gui::sound::Played;

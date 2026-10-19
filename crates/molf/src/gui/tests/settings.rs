@@ -120,6 +120,7 @@ fn a_taken_key_asks_first(cx: &mut TestAppContext) {
 /// D380: a row per note with its sound and a ▶ that plays it through the
 /// shell's speaker at the chosen volume; the test note plays a finished
 /// turn's.
+#[cfg(not(windows))]
 #[gpui_kit::test]
 fn each_note_has_a_sound_row_with_a_play_button(cx: &mut TestAppContext) {
     use crate::gui::sound::Played;
@@ -138,8 +139,32 @@ fn each_note_has_a_sound_row_with_a_play_button(cx: &mut TestAppContext) {
     assert_eq!(played(cx).last(), Some(&Played::File(glass, 0.6)), "at once, though a sound just played");
 }
 
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn choosing_a_file_is_first_even_with_a_long_sound_list(cx: &mut TestAppContext) {
+    use molf_settings::gui::Sound;
+    let window = start(cx, 1);
+    let (folder, _, _) = sound_folder(cx);
+    for index in 0..40 {
+        std::fs::write(folder.path().join(format!("Sound-{index}.wav")), b"RIFF").unwrap();
+    }
+    let settings = open_settings(cx, window, "nav-notifications");
+    press(cx, settings, "sound-done");
+    VisualTestContext::from_window(settings, cx).simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_keystrokes(settings, "down enter");
+    cx.run_until_parked();
+    assert!(cx.did_prompt_for_paths(), "the first item opens the file picker without scrolling");
+    let picked = folder.path().join("custom.ogg");
+    cx.simulate_path_prompt_response(|_| Some(vec![picked.clone()]));
+    cx.run_until_parked();
+    let sound = cx.update(|cx| shell::shell(cx).read(cx).settings().agent.sounds.done.clone());
+    assert_eq!(sound, Sound::File(picked.display().to_string()));
+}
+
 /// D380: a file of the person's shows its name and a × that gives the
 /// default back, taking the key out of `settings.json`.
+#[cfg(not(windows))]
 #[gpui_kit::test]
 fn a_sound_file_clears_back_to_the_default(cx: &mut TestAppContext) {
     use molf_settings::gui::Sound;
@@ -176,8 +201,41 @@ fn choosing_a_sound_takes_the_old_single_one_out(cx: &mut TestAppContext) {
     assert_eq!((sounds.done, sounds.waiting), (Sound::Named("Hero".into()), Sound::None));
 }
 
+#[gpui_kit::test]
+fn choosing_a_sound_keeps_the_other_notes_invalid_value(cx: &mut TestAppContext) {
+    use molf_core::attention::Ask;
+    use molf_settings::gui::Sound;
+    launch_with_settings(
+        cx,
+        Daemon::default(),
+        Some(r#"{ "agent": { "sound": "none", "sounds": { "waiting": "" /* fix later */ } } }"#),
+    );
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_sound(Ask::Done, Some(Sound::System), cx)));
+    cx.run_until_parked();
+    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(!text.contains("\"sound\""), "{text}");
+    assert!(text.contains(r#""waiting": """#) && text.contains("/* fix later */"), "{text}");
+}
+
+#[cfg(windows)]
+#[gpui_kit::test]
+fn windows_sound_rows_leave_playback_to_the_notification(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let settings = open_settings(cx, window, "nav-notifications");
+    for part in ["sound-done", "sound-waiting"] {
+        assert!(has(cx, settings, part), "no {part}");
+    }
+    for part in ["sound-done-play", "sound-waiting-play", "sound-done-clear", "sound-waiting-clear", "sound-volume"] {
+        assert!(!has(cx, settings, part), "unsupported {part}");
+    }
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.test_notification(cx)));
+    assert!(played(cx).is_empty());
+}
+
 /// D380: the volume is written when the slider is let go, and the next
 /// sound plays at it.
+#[cfg(not(windows))]
 #[gpui_kit::test]
 fn the_volume_slider_writes_when_let_go(cx: &mut TestAppContext) {
     use crate::gui::sound::Played;
@@ -199,4 +257,32 @@ fn the_volume_slider_writes_when_let_go(cx: &mut TestAppContext) {
     assert!(text.contains(&format!("\"volume\": {volume}")), "in hundredths: {text}");
     press(cx, settings, "sound-done-play");
     assert_eq!(played(cx), [Played::File(glass, volume)]);
+}
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+fn a_refused_volume_write_restores_the_slider(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let settings = open_settings(cx, window, "nav-notifications");
+    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    // An editor leaves broken JSON between the read and the write. The
+    // store retries the revision conflict, then refuses to replace it.
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "{ unfinished").unwrap();
+    let mut vcx = VisualTestContext::from_window(settings, cx);
+    let bounds = vcx.debug_bounds("sound-volume").expect("no slider");
+    let y = bounds.center().y;
+    drag(
+        &mut vcx,
+        point(bounds.left() + bounds.size.width * 0.6, y),
+        point(bounds.left() + bounds.size.width * 0.2, y),
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "{ unfinished");
+    let (volume, shown) = cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        let (_, view) = shell.settings_window().unwrap();
+        (shell.settings().agent.volume.get(), view.read(cx).volume_for_tests(cx))
+    });
+    assert_eq!(volume, 0.6);
+    assert_eq!(shown, Some(volume));
 }

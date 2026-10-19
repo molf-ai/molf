@@ -427,6 +427,9 @@ impl Shell {
     /// The window process is going: no link tries anything any more.
     fn leave(&mut self, cx: &mut Context<Self>) {
         self.quitting = true;
+        // The masters outlive the window: what it forwarded would hold its
+        // ports here into the next run (D447).
+        self.let_go_every_forward();
         for host in self.links.keys().copied().collect::<Vec<_>>() {
             self.drive(host, molf_core::link::Event::Leaving, cx);
         }

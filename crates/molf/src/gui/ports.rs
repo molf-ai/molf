@@ -14,9 +14,15 @@
 //!
 //! A forward lasts until the person stops it, until no session of its host
 //! has listed its port for a minute — a dev server restarted is back long
-//! before — or until the window goes. A link that comes back asks for
-//! every forward of its host again: a new master has none, and the old
-//! one, still there, answers an identical forward with success.
+//! before — or until its host or the window process goes. Those two cancel
+//! it on the master: the master outlives both (`ControlPersist`, and for
+//! good while a browser here keeps a connection through the forward open),
+//! and its listener here would send the next run's forward of the port to
+//! the next number. A run killed or crashed cancels nothing, so a port
+//! found taken here is first cancelled as its own forward, in case that is
+//! what holds it. A link that comes back asks for every forward of its host
+//! again: a new master has none, and the old one, still there, answers an
+//! identical forward with success.
 //!
 //! The × on a port's chip asks the session's host to stop what listens
 //! there (D432), and lets the forward go with it.
@@ -33,15 +39,23 @@ use molf_proto::{Call, CallResult, PortFailure};
 use crate::{
     errors::describe_port,
     gui::{
-        host::{driver::Failure, status::Describe as _},
+        host::{
+            driver::{Failure, PortJob},
+            status::Describe as _,
+        },
         shell::Shell,
-        table::{HostId, Key, wire},
+        table::{HostId, Key, LOCAL, wire},
     },
     t,
 };
 
 /// How long a forward outlives the last session that listed its port.
 const UNLISTED_FOR: Duration = Duration::from_secs(60);
+
+/// How long the window process, ending, waits for its forwards to be let
+/// go of. Each is a word to a master on this machine, done in milliseconds;
+/// a master that does not answer must not keep the window from closing.
+const QUIT_WAIT: Duration = Duration::from_secs(2);
 
 /// How far past the port asked for a free one is looked for here.
 const LOOK_AHEAD: u16 = 100;
@@ -82,6 +96,10 @@ struct Forward {
     /// Made without a click and not clicked since (D447): it counts
     /// against the cap, and goes when `ports.auto` is turned off.
     auto: bool,
+    /// The port, taken here, is being cancelled on the master as its own
+    /// forward an earlier run left there (D447); `local` is the port then,
+    /// and nothing is asked of `ssh` until that is done.
+    clearing: bool,
 }
 
 /// Where the browser goes for `port` here.
@@ -163,15 +181,80 @@ impl Shell {
     /// is free; with `browse` a click asked for it, and the browser goes
     /// after it, without one the port's appearing did (D447).
     fn start_forward(&mut self, host: HostId, port: u16, browse: bool, cx: &mut Context<Self>) {
-        let ours: HashSet<u16> = self.forwards.by.values().map(|forward| forward.local).collect();
+        let mut forward = Forward { local: port, open: false, browse, unlisted: None, auto: !browse, clearing: false };
+        if let Some(job) = self.stale_forward(host, port) {
+            forward.clearing = true;
+            self.forwards.by.insert((host, port), forward);
+            cx.spawn(async move |this, cx| {
+                let cleared = cx.background_executor().spawn(async move { job() }).await;
+                let _ = this.update(cx, |shell, cx| shell.stale_cleared(host, port, cleared, cx));
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
+        let Some(local) = self.local_for(host, port, cx) else { return };
+        forward.local = local;
+        self.forwards.by.insert((host, port), forward);
+        self.ask_forward(host, port, local, cx);
+        cx.notify();
+    }
+
+    /// The port here a forward of `port` takes: the same number when it is
+    /// free, else the next. None near it: said, and the port held.
+    fn local_for(&mut self, host: HostId, port: u16, cx: &mut Context<Self>) -> Option<u16> {
+        // Its own forward, being cleared, holds nothing yet.
+        let ours: HashSet<u16> = self
+            .forwards
+            .by
+            .iter()
+            .filter(|(key, _)| **key != (host, port))
+            .map(|(_, forward)| forward.local)
+            .collect();
         let free = self.ports_free.clone();
-        let Some(local) = free_port(port, &ours, |port| free(port)) else {
+        let local = free_port(port, &ours, |port| free(port));
+        if local.is_none() {
             self.forwards.held.insert((host, port));
             self.notice(t!("port-no-free", port = port.to_string()), cx);
+        }
+        local
+    }
+
+    /// D447: `port` is taken here, and that may be its own forward a run
+    /// of this window left on the master — killed or crashed, it cancelled
+    /// nothing, and the master outlived it. The cancel of exactly
+    /// `port:localhost:port` on that master, to come first: nothing else
+    /// here is that forward, so a server of this machine on the port stays
+    /// as it is. Not while another window process holds the seat (A4): the
+    /// master is that process's too, and the forward could be its own.
+    fn stale_forward(&self, host: HostId, port: u16) -> Option<PortJob> {
+        let ours = self.forwards.by.values().any(|forward| forward.local == port);
+        if ours || !self.connected_to(LOCAL) || (self.ports_free)(port) {
+            return None;
+        }
+        self.links.get(&host)?.driver.forward(port, port, true)
+    }
+
+    /// The cancel of [`stale_forward`](Self::stale_forward) is answered:
+    /// the port here is looked at again, and the forward asked.
+    fn stale_cleared(&mut self, host: HostId, port: u16, cleared: Result<(), Failure>, cx: &mut Context<Self>) {
+        // Stopped meanwhile, or its host gone.
+        if !self.forwards.by.get(&(host, port)).is_some_and(|forward| forward.clearing) {
+            return;
+        }
+        match cleared {
+            Ok(()) => tracing::info!(host, port, "an earlier run's forward on the master cancelled"),
+            Err(failure) => tracing::debug!(host, port, "no earlier forward on the master: {}", failure.describe()),
+        }
+        let Some(local) = self.local_for(host, port, cx) else {
+            self.forwards.by.remove(&(host, port));
+            cx.notify();
             return;
         };
-        let forward = Forward { local, open: false, browse, unlisted: None, auto: !browse };
-        self.forwards.by.insert((host, port), forward);
+        if let Some(forward) = self.forwards.by.get_mut(&(host, port)) {
+            forward.local = local;
+            forward.clearing = false;
+        }
         self.ask_forward(host, port, local, cx);
         cx.notify();
     }
@@ -197,7 +280,8 @@ impl Shell {
         // master beside this ask and may have reached it first: a forward
         // made after it would hold the port here with nothing to let it go
         // — likelier now that ports are forwarded and let go on their own.
-        let Some(forward) = self.forwards.by.get_mut(&(host, port)).filter(|forward| forward.local == local) else {
+        let found = self.forwards.by.get_mut(&(host, port));
+        let Some(forward) = found.filter(|forward| forward.local == local && !forward.clearing) else {
             if done.is_ok() {
                 self.cancel(host, port, local, cx);
             }
@@ -287,10 +371,16 @@ impl Shell {
     }
 
     /// A link that came back: every forward of its host asked again, the
-    /// master being perhaps a new one.
+    /// master being perhaps a new one — but one being cleared, which is
+    /// asked once that is done.
     pub(in crate::gui) fn reforward(&mut self, host: HostId, cx: &mut Context<Self>) {
-        let again: Vec<(u16, u16)> =
-            self.forwards.by.iter().filter(|((h, _), _)| *h == host).map(|((_, port), f)| (*port, f.local)).collect();
+        let again: Vec<(u16, u16)> = self
+            .forwards
+            .by
+            .iter()
+            .filter(|((h, _), f)| *h == host && !f.clearing)
+            .map(|((_, port), f)| (*port, f.local))
+            .collect();
         for (port, local) in again {
             self.ask_forward(host, port, local, cx);
         }
@@ -336,7 +426,9 @@ impl Shell {
     /// than [`AUTO_CAP`], lowest first.
     fn auto_forward(&mut self, host: HostId, listed: &HashSet<u16>, cx: &mut Context<Self>) {
         let remote = self.links.get(&host).is_some_and(|link| !link.reach.is_local());
-        if !remote || !self.settings().ports.auto || !self.connected_to(host) {
+        // Quitting, its forwards are let go of already (`quit_and_stop`
+        // waits for the daemon's answer, and the hosts still talk).
+        if !remote || self.quitting || !self.settings().ports.auto || !self.connected_to(host) {
             return;
         }
         let forwards = &self.forwards;
@@ -404,12 +496,74 @@ impl Shell {
         self.auto_forward(host, &listed, cx);
     }
 
-    /// A host out of the window: its forwards went with its master, and
-    /// what was held of it with them.
-    pub(in crate::gui) fn forget_forwards(&mut self, host: HostId) {
+    /// A host out of the window (D447): its forwards cancelled on its
+    /// master, then forgotten with what was held of it. Its link going
+    /// ends only the window's own `ssh`; the master outlives it, for good
+    /// while a browser keeps a connection through a forward open, and would
+    /// hold the ports here. Called while its link is still there: the
+    /// cancels are asked of it, and run after it is gone.
+    pub(in crate::gui) fn let_go_forwards(&mut self, host: HostId, cx: &mut Context<Self>) {
+        let gone: Vec<(u16, u16)> =
+            self.forwards.by.iter().filter(|((h, _), _)| *h == host).map(|((_, port), f)| (*port, f.local)).collect();
+        for (port, local) in gone {
+            self.cancel(host, port, local, cx);
+        }
         self.forwards.by.retain(|(h, _), _| *h != host);
         self.forwards.held.retain(|(h, _)| *h != host);
         self.forwards.capped.remove(&host);
+    }
+
+    /// The window process is ending (D447): every forward cancelled, as
+    /// [`let_go_forwards`](Self::let_go_forwards) cancels one host's, but
+    /// waited for here, up to [`QUIT_WAIT`]: a cancel still running when
+    /// the process ends dies with it.
+    pub(in crate::gui) fn let_go_every_forward(&mut self) {
+        let links = &self.links;
+        let jobs: Vec<(HostId, u16, PortJob)> = self
+            .forwards
+            .by
+            .drain()
+            .filter_map(|((host, port), forward)| {
+                Some((host, port, links.get(&host)?.driver.forward(forward.local, port, true)?))
+            })
+            .collect();
+        self.forwards.held.clear();
+        self.forwards.capped.clear();
+        run_all(jobs, QUIT_WAIT);
+    }
+}
+
+/// Every one of `jobs` on a thread of its own, waited for together but no
+/// longer than `within`: what is still running then is left to end with
+/// the process.
+fn run_all(jobs: Vec<(HostId, u16, PortJob)>, within: Duration) {
+    let (done, finished) = std::sync::mpsc::channel();
+    let count = jobs.len();
+    for (host, port, job) in jobs {
+        let done = done.clone();
+        let spawned = std::thread::Builder::new().name("forward-cancel".into()).spawn(move || {
+            if let Err(failure) = job() {
+                tracing::debug!(host, port, "forward not cancelled: {}", failure.describe());
+            }
+            let _ = done.send(());
+        });
+        if let Err(error) = spawned {
+            tracing::warn!(host, port, "forward not cancelled: {error}");
+        }
+    }
+    // Every thread gone, sent or not, ends the wait.
+    drop(done);
+    let deadline = Instant::now() + within;
+    for _ in 0..count {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match finished.recv_timeout(left) {
+            Ok(()) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                tracing::warn!("forwards not cancelled within {within:?}: left to the master");
+                return;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+        }
     }
 }
 

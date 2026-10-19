@@ -285,8 +285,11 @@ fn ctl(daemon: &Daemon, args: &[&str], input: &str) -> (serde_json::Value, i32) 
 fn ctl_connects_with_a_token_from_standard_input_and_publishes() {
     let service = paste::start();
     let daemon = start();
+    // A window keeps the daemon: `ctl` only watches, and a daemon with
+    // nobody else leaves after its idle second (DM3).
+    let _window = connect(&daemon);
     let (listed, code) = ctl(&daemon, &["integrations"], "");
-    assert_eq!((code, &listed["integrations"][0]["connected"]), (0, &serde_json::json!(false)));
+    assert_eq!((code, &listed["integrations"][0]["connected"]), (0, &serde_json::json!(false)), "{listed}");
 
     let base = service.base.as_str();
     let connect = ["integrations", "connect", "pastedev", "--token-file", "-", "--base-url", base];

@@ -35,6 +35,21 @@ pub struct Integrations {
     pub(crate) writing: Mutex<()>,
 }
 
+/// A kept integration as the checks of a new one would take it: a file
+/// edited by hand to `http://` elsewhere, or to a token no header holds, is
+/// not used — the token would go out in the clear, or break the request.
+fn usable(id: &str, stored: Stored) -> Option<Stored> {
+    let token = Token::parse(stored.token.expose()).ok();
+    let base = store::base_url(Some(&stored.base_url), pastedev::BASE).ok();
+    match (token, base) {
+        (Some(token), Some(base_url)) => Some(Stored { token, base_url, ..stored }),
+        _ => {
+            tracing::warn!(integration = id, "the kept token or its address does not pass the checks: not used");
+            None
+        }
+    }
+}
+
 /// One of [`KNOWN`], as the static name.
 pub fn known(id: &str) -> Result<&'static str, IntegrationFailure> {
     KNOWN.iter().copied().find(|known| *known == id).ok_or(IntegrationFailure::UnknownIntegration)
@@ -44,8 +59,10 @@ impl Integrations {
     /// What is kept on disk, as the last daemon left it.
     pub fn new(dirs: &Dirs) -> Integrations {
         let store = Store::new(&dirs.state);
-        let entries =
-            KNOWN.iter().filter_map(|id| Some((*id, Entry { stored: store.load(id)?, problem: None }))).collect();
+        let entries = KNOWN
+            .iter()
+            .filter_map(|id| Some((*id, Entry { stored: usable(id, store.load(id)?)?, problem: None })))
+            .collect();
         Integrations { store, entries: Mutex::new(entries), writing: Mutex::new(()) }
     }
 

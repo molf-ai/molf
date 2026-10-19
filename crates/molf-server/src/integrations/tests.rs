@@ -265,3 +265,17 @@ fn what_a_client_is_told_has_no_token() {
     let json = serde_json::to_string(&list).unwrap();
     assert!(!json.contains(TOKEN), "{json}");
 }
+
+/// A kept file edited to send the token in the clear is not used.
+#[test]
+fn a_kept_token_for_plain_http_elsewhere_is_not_used() {
+    let state = tempfile::tempdir().unwrap();
+    let dirs = molf_platform::Dirs::new(state.path().join("c"), state.path().join("s"), state.path().join("r"));
+    let stored =
+        Stored { token: token(), base_url: "http://example.com".into(), account: None, verified: true, stored_at: 0 };
+    Store::new(&dirs.state).save("pastedev", &stored).unwrap();
+    assert!(!super::Integrations::new(&dirs).any_connected());
+    let here = Stored { base_url: "http://127.0.0.1:9".into(), ..stored };
+    Store::new(&dirs.state).save("pastedev", &here).unwrap();
+    assert!(super::Integrations::new(&dirs).any_connected());
+}

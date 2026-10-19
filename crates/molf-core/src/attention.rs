@@ -63,7 +63,10 @@ impl Wanted {
 }
 
 #[derive(Debug, Clone)]
-#[allow(clippy::large_enum_variant, reason = "an `Update` passes through once, by value; boxing it costs an allocation")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "an `Update` passes through once, by value; boxing it costs an allocation"
+)]
 pub enum Event<K: Key> {
     /// A host's whole list: nothing in it is news.
     Listed(K::HostId, Vec<SessionInfo>),

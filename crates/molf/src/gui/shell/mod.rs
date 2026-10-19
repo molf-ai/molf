@@ -138,6 +138,10 @@ pub struct Shell {
     /// Every problem said, headline first, for the tests to read.
     #[cfg(test)]
     pub(super) said: Vec<String>,
+    /// Every piece of news said, for the tests to read: a toast's words
+    /// have no selector to find them by.
+    #[cfg(test)]
+    pub(super) informed: Vec<String>,
     pub(super) launch: Launch,
     /// The one dictation there can be (V1); its methods are in `voice`.
     pub(super) voice: voice::Voice,
@@ -291,6 +295,8 @@ impl Shell {
                 told_ended: HashSet::new(),
                 #[cfg(test)]
                 said: Vec::new(),
+                #[cfg(test)]
+                informed: Vec::new(),
                 launch,
                 voice: voice::Voice::default(),
                 desktop: None,

@@ -358,12 +358,14 @@ fn a_swipe_past_the_last_page_turns_nothing(cx: &mut TestAppContext) {
 fn a_choice_the_host_took_is_said(cx: &mut TestAppContext) {
     let daemon = daemon_with_both(30.0);
     let window = start_with(cx, 1, daemon.clone());
-    assert!(!has(cx, window, "notice-text"));
+    let informed = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).informed.clone());
     press(cx, window, "accounts-page-codex");
     press(cx, window, "accounts-trigger");
     press(cx, window, "account-1");
     assert_eq!(chosen(&daemon), [(Provider::Codex, WirePath::from("/home/u/.codex-work"))]);
-    assert!(has(cx, window, "notice-text"));
+    let said = informed(cx);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("New Codex runs on ") && said[0].ends_with(" use work@example.com."), "{said:?}");
 }
 
 /// A page a newer build wrote is the first page here, and the layout in

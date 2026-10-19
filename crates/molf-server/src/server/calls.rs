@@ -43,6 +43,23 @@ impl Connection {
             Call::Kill { session, incarnation, if_idle } => self.kill(session, incarnation, if_idle),
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
             Call::Submit { session, incarnation, text } => return self.submit(id, session, incarnation, text),
+            Call::Enqueue { session, incarnation, text } => {
+                if self.attachments.get(&session).is_some_and(|a| a.observer) {
+                    CallResult::Error(molf_proto::CallError::refused(molf_proto::RefusedReason::Observer))
+                } else {
+                    match hub.enqueue(session, incarnation, text) {
+                        Ok(id) => CallResult::Enqueued { id },
+                        Err(error) => CallResult::Error(error),
+                    }
+                }
+            }
+            Call::Dequeue { session, id } => {
+                if self.attachments.get(&session).is_some_and(|a| a.observer) {
+                    CallResult::Error(molf_proto::CallError::refused(molf_proto::RefusedReason::Observer))
+                } else {
+                    ok(hub.dequeue(session, id))
+                }
+            }
 
             // The chat (D292, D293).
             Call::ChatAttach { session } => ok(hub.chat_attach(self.client, session)),

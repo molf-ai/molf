@@ -147,6 +147,8 @@ impl Hub {
             // polled again until it speaks for itself (T14).
             meta.cwd.restart(cwd.clone());
             meta.agent.reset();
+            meta.last_reply = None;
+            meta.queue.awaiting_turn = false;
             meta.title.clear();
             meta.ports.clear();
             meta.program = program.clone();

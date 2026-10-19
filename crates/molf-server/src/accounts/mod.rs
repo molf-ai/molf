@@ -22,6 +22,7 @@
 //! clients hold, when a session moves, a new account's login — is
 //! `hub/accounts.rs` and `hub/login.rs`.
 
+pub mod automatic;
 pub mod claude;
 pub mod codex;
 pub mod codex_usage;
@@ -204,6 +205,7 @@ impl Choice {
 /// clients were told last.
 pub struct Side {
     pub choice: Choice,
+    pub automatic: Mutex<automatic::Policy>,
     /// What clients were told last (`DaemonState::accounts` or
     /// `codex_accounts`). Written only under the registry lock, which a
     /// subscriber's snapshot is taken under: lock order is `registry`, then
@@ -213,7 +215,11 @@ pub struct Side {
 
 impl Side {
     fn new(dirs: &Dirs, provider: Provider) -> Self {
-        Self { choice: Choice::new(dirs, provider), shown: Mutex::new(molf_proto::Accounts::default()) }
+        Self {
+            choice: Choice::new(dirs, provider),
+            shown: Mutex::new(molf_proto::Accounts::default()),
+            automatic: Mutex::new(automatic::Policy::open(&dirs.state, provider)),
+        }
     }
 }
 

@@ -126,3 +126,32 @@ fn a_folder_that_is_gone_is_home() {
     assert_eq!(back.len(), 1);
     assert_eq!(back[0].cwd.as_path(), Path::new(&home));
 }
+
+#[test]
+fn pending_messages_and_their_ids_survive_a_daemon_restart() {
+    let (daemon, _) = start_at_home();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(&tmp(), Some(sh()), &[]);
+    let mut ids = Vec::new();
+    for text in ["first\nmessage", "second message"] {
+        let CallResult::Enqueued { id } =
+            peer.call(Call::Enqueue { session: session.id, incarnation: session.incarnation, text: text.into() })
+        else {
+            panic!()
+        };
+        ids.push(id);
+    }
+    let (next, _) = restart(daemon, peer);
+    let peer = connect(&next);
+    let restored = sessions(&peer).remove(0);
+    assert_eq!(restored.queued.iter().map(|m| m.id).collect::<Vec<_>>(), ids);
+    assert_eq!(restored.queued[0].preview, "first message");
+    assert!(kept_file(&next).contains("first\\nmessage"), "the full text survives, not just its preview");
+    peer.ok(Call::Dequeue { session: restored.id, id: ids[0] });
+    let CallResult::Enqueued { id } =
+        peer.call(Call::Enqueue { session: restored.id, incarnation: restored.incarnation, text: "third".into() })
+    else {
+        panic!()
+    };
+    assert!(id > ids[1], "an old ID cannot cancel a new message");
+}

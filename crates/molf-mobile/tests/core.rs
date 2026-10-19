@@ -994,6 +994,15 @@ fn find_row(core: &Core, host: &str, session: u64, needle: &str) -> Option<(u64,
 
 #[test]
 fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
+    // A personal prompt can wrap "echo x" across rows on this 20-column
+    // terminal; the selection checks need a predictable shell prompt.
+    #[cfg(unix)]
+    let daemon = start_in_with(
+        tempfile::Builder::new().prefix("molf-m").tempdir_in("/tmp").unwrap(),
+        free_port(),
+        &[r#""shell": "/bin/sh""#.into()],
+    );
+    #[cfg(not(unix))]
     let daemon = start(free_port());
     let (desk, _) = desk(&daemon);
     let (core, noted) = phone(Arc::new(MemoryStorage::default()));
@@ -1093,12 +1102,14 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     // cleared history renumbers every row and drops it.
     core.key(host.clone(), id, "enter".into(), 0, None);
     core.select_word(host.clone(), id, 0.2, three + 20).expect("a word");
-    core.paste(host.clone(), id, "echo more".into());
+    // A queued command can print after the next prompt; delimit the
+    // output itself instead of depending on the shell's echo timing.
+    core.paste(host.clone(), id, "printf '\\nmore\\n'".into());
     core.key(host.clone(), id, "enter".into(), 0, None);
-    assert!(until(|| screen_text(&core, &host, id).contains("\nmore")));
+    assert!(until(|| screen_text(&core, &host, id).contains("\nmore")), "{}", screen_text(&core, &host, id));
     assert!(core.selection(host.clone(), id).is_none(), "typing on the phone ended it");
     core.select_word(host.clone(), id, 0.2, three + 20).expect("a word");
-    desk.input(session.id, session.incarnation, InputEvent::Text { text: "echo again\r".into() });
+    desk.input(session.id, session.incarnation, InputEvent::Text { text: "printf '\\nagain\\n'\r".into() });
     assert!(until(|| screen_text(&core, &host, id).contains("\nagain")));
     assert!(core.selection(host.clone(), id).is_some(), "output below it leaves it be");
     core.paste(host.clone(), id, "clear".into());
@@ -1640,4 +1651,42 @@ fn the_phone_sees_the_hosts_codex_accounts_and_switches_them() {
     // Claude Code's choice is untouched.
     let claude = core.accounts(host, Claude).expect("Claude Code's accounts");
     assert!(claude.moves_sessions && claude.list[0].active);
+}
+
+#[test]
+fn the_phone_exports_queue_ids_reply_previews_and_dequeue() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).unwrap();
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let id = core.spawn(host.clone(), 80, 24).unwrap();
+    assert!(until(|| core.sessions(host.clone()).iter().any(|s| s.id == id)));
+    let incarnation = core.sessions(host.clone()).into_iter().find(|s| s.id == id).unwrap().incarnation;
+    let queued_id = core.enqueue(host.clone(), id, "next\nmessage".into()).unwrap();
+    assert!(until(|| core
+        .sessions(host.clone())
+        .iter()
+        .any(|s| s.id == id && s.queued.first().is_some_and(|m| m.id == queued_id && m.preview == "next message"))));
+    core.dequeue(host.clone(), id, queued_id).unwrap();
+    assert!(until(|| core.sessions(host.clone()).iter().find(|s| s.id == id).unwrap().queued.is_empty()));
+    let transcript = daemon.dirs.state.join("preview.jsonl");
+    std::fs::write(&transcript, "{\"type\":\"assistant\",\"message\":{\"content\":\"**Finished**\"}}\n").unwrap();
+    let hook = |signal| {
+        daemon.hub.agent_event(molf_agents::HookEvent {
+            session: id,
+            incarnation,
+            run: "preview".into(),
+            agent: molf_agents::Agent::Claude,
+            signal,
+        })
+    };
+    hook(molf_agents::Signal::Started);
+    hook(molf_agents::Signal::Conversation { id: "chat".into(), transcript });
+    hook(molf_agents::Signal::Done);
+    assert!(until(
+        || core.sessions(host.clone()).iter().find(|s| s.id == id).unwrap().last_reply.as_deref() == Some("Finished")
+    ));
+    hook(molf_agents::Signal::Working);
+    assert!(until(|| core.sessions(host.clone()).iter().find(|s| s.id == id).unwrap().last_reply.is_none()));
 }

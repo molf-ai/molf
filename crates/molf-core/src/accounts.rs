@@ -125,7 +125,7 @@ mod tests {
     }
 
     fn accounts(active: &str, list: Vec<Account>) -> Accounts {
-        Accounts { list, active: WirePath::from(active), moves: Vec::new() }
+        Accounts { automatic: None, auto_switch_blocked: None, list, active: WirePath::from(active), moves: Vec::new() }
     }
 
     #[test]

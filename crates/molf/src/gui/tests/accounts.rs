@@ -29,6 +29,8 @@ fn account(dir: &str, email: &str, five: f32, week: f32) -> Account {
 
 fn claude_accounts(main_week: f32) -> Accounts {
     Accounts {
+        automatic: None,
+        auto_switch_blocked: None,
         list: vec![
             account("/home/u/.claude", "main@example.com", 37.0, main_week),
             account("/home/u/.claude-secondary", "second@example.com", 3.0, 12.0),
@@ -42,6 +44,8 @@ fn codex_accounts(main_five: f32) -> Accounts {
     let mut work = account("/home/u/.codex-work", "work@example.com", 8.0, 20.0);
     work.plan = Some("pro".into());
     Accounts {
+        automatic: None,
+        auto_switch_blocked: None,
         list: vec![account("/home/u/.codex", "me@example.com", main_five, 50.0), work],
         active: WirePath::from("/home/u/.codex"),
         moves: Vec::new(),

@@ -77,6 +77,34 @@ pub struct Accounts {
     /// Empty when every session is where it should be — and always for
     /// Codex, whose sessions are not moved (D371).
     pub moves: Vec<Move>,
+    /// Last automatic switch; a manual choice clears it (D422).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic: Option<AutomaticSwitch>,
+    /// The active account is at the threshold but no eligible account remains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_switch_blocked: Option<AutoSwitchBlocked>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageWindow {
+    FiveHour,
+    SevenDay,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutomaticSwitch {
+    pub from: WirePath,
+    pub to: WirePath,
+    pub window: UsageWindow,
+    pub percent: f32,
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutoSwitchBlocked {
+    pub window: UsageWindow,
+    pub percent: f32,
 }
 
 /// One configuration directory of an agent CLI.

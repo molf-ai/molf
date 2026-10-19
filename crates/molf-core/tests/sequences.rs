@@ -499,6 +499,8 @@ fn row(id: u64, pinned: bool) -> SessionInfo {
         pinned,
         repo: None,
         ports: None,
+        queued: Vec::new(),
+        last_reply: None,
     }
 }
 

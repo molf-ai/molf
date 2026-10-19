@@ -42,6 +42,8 @@ pub struct Meta {
     pub repo: Option<(std::path::PathBuf, Option<molf_proto::Repo>)>,
     /// The TCP ports its processes listen on, as last looked at (D330).
     pub ports: Vec<u16>,
+    pub queue: crate::queue::Queue,
+    pub last_reply: Option<String>,
 }
 
 impl Meta {
@@ -297,6 +299,8 @@ impl Entry {
             pinned: meta.pinned,
             repo: repo.map(Box::new),
             ports: (!meta.ports.is_empty()).then(|| Box::new(meta.ports.clone())),
+            queued: meta.queue.preview(),
+            last_reply: meta.last_reply.clone(),
         }
     }
 }

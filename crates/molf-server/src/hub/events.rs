@@ -92,6 +92,14 @@ impl Hub {
                     return;
                 }
                 entry.meta.lock().unwrap().agent.exited();
+                if !entry.meta.lock().unwrap().queue.items.is_empty() {
+                    entry.meta.lock().unwrap().lifecycle = molf_proto::Lifecycle::Ended;
+                    drop(registry);
+                    self.changed(entry);
+                    self.keep();
+                    entry.wake_watchers();
+                    return;
+                }
                 if registry.remove(id) == Removed::Listed {
                     registry.broadcast(Update::SessionRemoved { session: id });
                 }

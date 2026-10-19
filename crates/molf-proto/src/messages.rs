@@ -237,6 +237,18 @@ pub enum Call {
         incarnation: u32,
         text: String,
     },
+    /// Keeps the message until this session's agent is idle (D421).
+    /// Replies with `Enqueued`; permission waits never deliver messages.
+    Enqueue {
+        session: SessionId,
+        incarnation: u32,
+        text: String,
+    },
+    /// Removes a pending message. A delivery already in progress is busy.
+    Dequeue {
+        session: SessionId,
+        id: u64,
+    },
     // ---- the chat (D292)
     /// Shows the session's agent as a chat: the reply is `Ok`, and
     /// `Update::Chat` follows with the conversation so far, then with each
@@ -587,6 +599,9 @@ pub struct Reply {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "result", content = "body", rename_all = "snake_case")]
 pub enum CallResult {
+    Enqueued {
+        id: u64,
+    },
     /// Unsent outbox messages, including one currently being written. Screens
     /// bypass this queue and coalesce in their attachment instead.
     ConnectionStats {

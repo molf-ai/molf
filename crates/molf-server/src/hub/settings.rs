@@ -42,6 +42,7 @@ impl Hub {
             change
         };
         registry.tell_changed(&change);
+        self.accounts.wake.raise();
     }
 
     /// What this host is called: `name` in daemon.json, else its hostname (D218).

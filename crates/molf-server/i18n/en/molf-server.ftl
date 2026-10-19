@@ -64,6 +64,7 @@ ctl-usage =
       screen ID [--lines N]             the text on a session's screen, its last N lines
       send ID [--text TEXT] [--type] [--no-enter] [--delay-ms MS]
                                         paste TEXT ("-" reads standard input), or type it as keys with --type, then press Enter
+      send ID --queue --text TEXT        queue TEXT for the agent's next idle turn and print its queue ID
       new --cwd DIR [--name NAME] [--command CMD]
                                         start a session in DIR and type CMD into it
       wait ID [--until idle|working] [--timeout SECONDS] [--quiet-ms MS]

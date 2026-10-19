@@ -211,6 +211,22 @@ impl<K: Key> Sessions<K> {
         self.lists.get(&key.host()).is_some_and(|list| list.contains(key.id()))
     }
 
+    /// Uses the incarnation from the current daemon snapshot, never a tab's old one.
+    pub fn enqueue(&self, key: &K, text: String) -> Option<molf_proto::Call> {
+        let info = self.get(key)?;
+        self.online(&key.host()).then_some(molf_proto::Call::Enqueue {
+            session: info.id,
+            incarnation: info.incarnation,
+            text,
+        })
+    }
+
+    pub fn dequeue(&self, key: &K, id: u64) -> Option<molf_proto::Call> {
+        let info = self.get(key)?;
+        (self.online(&key.host()) && info.queued.iter().any(|m| m.id == id))
+            .then_some(molf_proto::Call::Dequeue { session: info.id, id })
+    }
+
     /// Every session as the list shows it: the pinned first, in the
     /// person's order (D115, D210).
     pub fn arranged(&self) -> &[K] {
@@ -455,6 +471,8 @@ mod tests {
             pinned: false,
             repo: None,
             ports: None,
+            queued: Vec::new(),
+            last_reply: None,
         }
     }
 
@@ -684,5 +702,46 @@ mod tests {
         assert_eq!(s.position(&K::new(3, 1)), Some(2), "after this machine's two");
         s.apply(Event::Dropped(3));
         assert!(!s.contains(&K::new(3, 1)) && s.contains(&k(1)));
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+    use molf_proto::{Call, Lifecycle, QueuedMessage, WirePath};
+
+    #[test]
+    fn snapshots_and_updates_carry_queue_and_reply_and_calls_use_current_incarnation() {
+        type K = molf_layout::SessionId;
+        let key = K::new(0, 7);
+        let mut sessions = Sessions::<K>::default();
+        let mut info = SessionInfo {
+            id: SessionId(7),
+            incarnation: 3,
+            name: "test".into(),
+            user_name: None,
+            cwd: WirePath::from("/w"),
+            title: String::new(),
+            cols: 80,
+            rows: 24,
+            lifecycle: Lifecycle::Running,
+            agent: None,
+            pinned: false,
+            repo: None,
+            ports: None,
+            queued: vec![QueuedMessage { id: 9, preview: "next".into(), delivery_failed: false }],
+            last_reply: Some("Finished".into()),
+        };
+        sessions.apply(Event::Listed(0, vec![info.clone()]));
+        assert_eq!(sessions.get(&key).unwrap().last_reply.as_deref(), Some("Finished"));
+        assert!(sessions.enqueue(&key, "next".into()).is_none());
+        sessions.apply(Event::Online(0, true));
+        assert!(matches!(sessions.enqueue(&key, "next".into()), Some(Call::Enqueue { incarnation: 3, .. })));
+        assert!(matches!(sessions.dequeue(&key, 9), Some(Call::Dequeue { id: 9, .. })));
+        info.queued.clear();
+        info.last_reply = None;
+        sessions.apply(Event::Update(0, Update::SessionChanged { session: info }));
+        assert!(sessions.dequeue(&key, 9).is_none());
+        assert_eq!(sessions.get(&key).unwrap().last_reply, None);
     }
 }

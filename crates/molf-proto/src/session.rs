@@ -25,6 +25,8 @@ pub enum Lifecycle {
     Running,
     /// The process could not be started at all.
     Failed { reason: String },
+    /// The process ended, but queued messages keep the session visible.
+    Ended,
 }
 
 impl Lifecycle {
@@ -89,6 +91,20 @@ pub struct SessionInfo {
     /// grows with it ([`ports`](Self::ports) reads it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Box<Vec<u16>>>,
+    /// Messages waiting for a hook-confirmed idle turn (D421), in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<QueuedMessage>,
+    /// First meaningful line of Claude Code's last assistant text (D423).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reply: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedMessage {
+    pub id: u64,
+    pub preview: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub delivery_failed: bool,
 }
 
 impl SessionInfo {

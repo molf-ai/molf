@@ -1,10 +1,11 @@
 //! The thread that keeps the accounts current (D295, D370): it looks at the
 //! directories of both providers, asks each account's usage every few
-//! minutes while a window or a paired phone is there to show it (D340),
+//! minutes while a client shows it (D340) or an agent needs automatic
+//! account switching (D422),
 //! backs off from an account whose answer fails, and hands the hub what it
 //! found.
 //!
-//! Nobody watching, nothing is asked: the usage endpoints are services of
+//! Nobody watching and no agent needing automatic switching, nothing is asked: the usage endpoints are services of
 //! someone else's, and a daemon on a server runs for weeks with no window.
 //! A phone watches only while the app is in front and for the grace after
 //! (MB7), so it adds a few looks, not a standing poll. The arrival of
@@ -193,11 +194,17 @@ pub fn run(hub: Weak<Hub>, wake: Arc<crate::signal::Signal>, urls: UsageUrls) {
                     None => Some(Vec::new()),
                 };
                 let Some(found) = found else { continue };
-                let (list, next) = poller.look(&found, watched, forced, Instant::now(), |secret| {
-                    contain("usage", || urls.fetch(provider, secret, now_secs())).unwrap_or_else(|| {
-                        Err(UsageProblem::Unreachable { detail: "the answer could not be read".into() })
-                    })
-                });
+                let (list, next) = poller.look(
+                    &found,
+                    watched || hub.automatic_usage_needed(provider),
+                    forced,
+                    Instant::now(),
+                    |secret| {
+                        contain("usage", || urls.fetch(provider, secret, now_secs())).unwrap_or_else(|| {
+                            Err(UsageProblem::Unreachable { detail: "the answer could not be read".into() })
+                        })
+                    },
+                );
                 let chosen = accounts.side(provider).choice.read();
                 let active = super::active(&found, chosen.as_deref()).map(|f| (f.dir.clone(), f.default));
                 hub.publish_accounts(provider, list, active);

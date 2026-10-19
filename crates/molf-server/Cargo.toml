@@ -50,6 +50,9 @@ serde.workspace = true
 # offers to resume, for the chat (D292) and the questions its hooks bring,
 # and for what `ctl` prints for scripts (D305).
 serde_json.workspace = true
+# The same CommonMark parser the UI dependencies already carry; previews
+# must preserve code identifiers and link labels while removing markup.
+markdown = "1"
 tungstenite.workspace = true
 tracing.workspace = true
 # The commands without a window (`cli.rs`) are clients of the daemon.

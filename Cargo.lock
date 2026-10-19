@@ -4807,6 +4807,7 @@ dependencies = [
  "i18n-embed",
  "i18n-embed-fl",
  "libc",
+ "markdown",
  "molf-agents",
  "molf-client",
  "molf-platform",

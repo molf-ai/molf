@@ -47,6 +47,8 @@ pub struct KeptSession {
     /// The Claude Code conversation running in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude: Option<KeptClaude>,
+    #[serde(default)]
+    pub queue: crate::queue::Queue,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -145,6 +147,7 @@ mod tests {
             program: program.map(str::to_string),
             args: vec!["fix it".into()],
             claude,
+            queue: Default::default(),
         }
     }
 

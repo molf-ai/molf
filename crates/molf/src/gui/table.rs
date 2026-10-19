@@ -269,6 +269,8 @@ mod tests {
             pinned: false,
             repo: None,
             ports: None,
+            queued: Vec::new(),
+            last_reply: None,
         }
     }
 

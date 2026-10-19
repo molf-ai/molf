@@ -44,7 +44,30 @@ impl Hub {
             if entry.incarnation() != event.incarnation || !meta.lifecycle.is_running() {
                 return;
             }
+            if !meta.agent.accepts(&event) {
+                return;
+            }
+            let before = meta.agent.info().map(|a| a.state);
             let changed = meta.agent.apply(&event, config.agents.names_from_prompt);
+            let after = meta.agent.info().map(|a| a.state);
+            if matches!(
+                event.signal,
+                molf_agents::Signal::Started
+                    | molf_agents::Signal::Prompt { .. }
+                    | molf_agents::Signal::Working
+                    | molf_agents::Signal::Ended
+            ) {
+                meta.last_reply = None;
+                meta.queue.awaiting_turn = false;
+            }
+            if before != after
+                && event.agent == molf_agents::Agent::Claude
+                && matches!(after, Some(molf_proto::AgentState::Done | molf_proto::AgentState::Waiting))
+            {
+                meta.last_reply = meta.agent.conversation().and_then(|c| {
+                    crate::contain::contain("reply preview", || crate::reply_preview::read(&c.transcript)).flatten()
+                });
+            }
             // A question of the run listened to, and only while it waits:
             // a late one of a run that is over asks nothing (D293).
             if let molf_agents::Signal::Asked { tool, input } = &event.signal
@@ -89,6 +112,7 @@ impl Hub {
         // account moves now that it has (D295).
         self.revisit_move(&entry, false);
         self.chat_follow_agent(&entry, asked);
+        self.drain_queue(&entry);
     }
 
     /// Notices an agent that dies without saying so: its process's end is

@@ -281,6 +281,17 @@ pub struct SessionRow {
     /// main checkout or outside a repository.
     #[uniffi(default)]
     pub worktree: Option<String>,
+    #[uniffi(default)]
+    pub queued: Vec<QueuedMessage>,
+    #[uniffi(default)]
+    pub last_reply: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QueuedMessage {
+    pub id: u64,
+    pub preview: String,
+    pub delivery_failed: bool,
 }
 
 /// A folder of the list as the phone shows it (S12): a repository and its
@@ -515,6 +526,12 @@ impl SessionRow {
     /// `home` is the daemon's: the folder reads from `~` as on the desktop.
     pub fn new(s: &SessionInfo, home: Option<&std::path::Path>) -> Self {
         SessionRow {
+            queued: s
+                .queued
+                .iter()
+                .map(|m| QueuedMessage { id: m.id, preview: m.preview.clone(), delivery_failed: m.delivery_failed })
+                .collect(),
+            last_reply: s.last_reply.clone(),
             id: s.id.0,
             incarnation: s.incarnation,
             name: s.name.clone(),

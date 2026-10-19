@@ -6,6 +6,10 @@
 //! another the way "Remove worktree…" does (`RemoveWorktree`, D317: a
 //! branch only when merged, never with changes), then one toast with an
 //! undo for all of them.
+//!
+//! The removals run on the shell's side (D427): the sheet only shows them.
+//! Closed meanwhile — Cancel, Esc, a click beside it — it stops what was
+//! not begun, and what was removed still leaves the list and gets its Undo.
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -19,20 +23,25 @@ use gpui_kit::component::{
     h_flex,
     notification::Notification,
     spinner::Spinner,
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, prelude::*,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, IntoElement, ParentElement as _,
+    SharedString, Styled as _, WeakEntity, Window, div, prelude::*,
 };
 use molf_core::worktrees::{Keep, Verdict, Why};
 use molf_proto::{Call, CallResult, RemoveWorktree, RemovedWorktree, WirePath};
 
-use super::{card, refusal, remove::UNDO_FOR};
+use super::{
+    card::{self, Tone},
+    refusal,
+    remove::UNDO_FOR,
+};
 use crate::gui::{
     look,
     scale::{rems_from_px, scaled_px},
-    shell::{self, facts::Judged, facts::unix_now},
+    shell::{self, Shell, facts::Judged, facts::unix_now},
     table::HostId,
 };
 use crate::t;
@@ -40,11 +49,19 @@ use crate::t;
 /// The id of the clean-up's undo toast, by the folder it cleaned.
 struct UndoCleanup;
 
+/// How a tick that cannot be ticked is drawn: the library's disabled box
+/// is all but the same as an enabled one.
+const UNTICKABLE: f32 = 0.4;
+
 #[derive(Debug, Clone, PartialEq)]
 enum Phase {
     Asking,
     Ready,
-    Removing,
+    /// This many of so many done.
+    Removing {
+        done: usize,
+        of: usize,
+    },
     /// Done, with something left: what and why stay on screen.
     Done,
     Failed(String),
@@ -58,11 +75,20 @@ pub(crate) struct CleanupDialog {
     /// What the sheet offers, as judged when the host answered.
     rows: Vec<Judged>,
     ticked: HashSet<PathBuf>,
-    /// The ticked ones not removed yet, while removing.
-    queue: VecDeque<Judged>,
+    /// Worktrees not removed, by name, and why.
+    refused: Vec<(String, String)>,
+}
+
+/// A clean-up under way: what is left to remove, what was and what was
+/// not. It belongs to the chain of calls, not to the sheet, which only
+/// shows it.
+struct Removal {
+    host: HostId,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    left: VecDeque<Judged>,
     of: usize,
     removed: Vec<RemovedWorktree>,
-    /// Worktrees not removed, by name, and why.
     refused: Vec<(String, String)>,
 }
 
@@ -78,9 +104,6 @@ pub fn open(host: HostId, root: PathBuf, all: bool, window: &mut Window, cx: &mu
             phase: Phase::Asking,
             rows: Vec::new(),
             ticked: HashSet::new(),
-            queue: VecDeque::new(),
-            of: 0,
-            removed: Vec::new(),
             refused: Vec::new(),
         };
         let me = cx.weak_entity();
@@ -129,18 +152,25 @@ fn name_of(row: &Judged) -> String {
     })
 }
 
-/// Why a row is offered or only shown, in words.
-fn why(row: &Judged, default: &str, host: &str) -> String {
+/// Why a row is offered or only shown, in a few words, and in what colour:
+/// safe to go, stopped by something that would be lost, or kept-branch
+/// news to weigh (D427). Each says whole what it means: the about line
+/// over the rows says what happens to branches.
+fn why(row: &Judged, default: &str, host: &str) -> (String, Tone) {
     match row.verdict {
-        Verdict::Stale(Why::Merged) => t!("worktree-cleanup-merged", base = default),
-        Verdict::Stale(Why::Idle { days }) => t!("worktree-cleanup-idle", count = days),
-        Verdict::Kept(Keep::Dirty) => t!("worktree-cleanup-dirty", count = row.facts.changes.unwrap_or(1)),
-        Verdict::Kept(Keep::Sessions) => t!("worktree-cleanup-sessions"),
-        Verdict::Kept(Keep::Unpushed) => t!("worktree-cleanup-unpushed", count = row.facts.unpushed.unwrap_or(1)),
-        Verdict::Kept(Keep::UpstreamGone) => t!("worktree-cleanup-gone"),
-        Verdict::Kept(Keep::NoRemote) => t!("worktree-cleanup-no-remote"),
-        Verdict::Kept(Keep::Unknown) => t!("worktree-cleanup-unknown", host = host),
-        Verdict::Fresh | Verdict::Excluded => String::new(),
+        Verdict::Stale(Why::Merged) => (t!("worktree-cleanup-merged", base = default), Tone::Good),
+        Verdict::Stale(Why::Idle { days }) => (t!("worktree-cleanup-idle", count = days), Tone::Good),
+        Verdict::Kept(Keep::Dirty) => {
+            (t!("worktree-cleanup-dirty", count = row.facts.changes.unwrap_or(1)), Tone::Heed)
+        }
+        Verdict::Kept(Keep::Sessions) => (t!("worktree-cleanup-sessions"), Tone::Heed),
+        Verdict::Kept(Keep::Unpushed) => {
+            (t!("worktree-cleanup-unpushed", count = row.facts.unpushed.unwrap_or(1)), Tone::Plain)
+        }
+        Verdict::Kept(Keep::UpstreamGone) => (t!("worktree-cleanup-gone"), Tone::Plain),
+        Verdict::Kept(Keep::NoRemote) => (t!("worktree-cleanup-no-remote"), Tone::Plain),
+        Verdict::Kept(Keep::Unknown) => (t!("worktree-cleanup-unknown", host = host), Tone::Plain),
+        Verdict::Fresh | Verdict::Excluded => (String::new(), Tone::Quiet),
     }
 }
 
@@ -163,72 +193,90 @@ impl CleanupDialog {
         if self.phase != Phase::Ready {
             return;
         }
-        self.queue = self.chosen().into();
-        self.of = self.queue.len();
-        if self.of == 0 {
+        let left: VecDeque<Judged> = self.chosen().into();
+        if left.is_empty() {
             return;
         }
-        self.phase = Phase::Removing;
-        self.next(cx);
+        let of = left.len();
+        self.phase = Phase::Removing { done: 0, of };
+        cx.notify();
+        let run = Removal {
+            host: self.host,
+            root: self.root.clone(),
+            handle: self.handle,
+            left,
+            of,
+            removed: Vec::new(),
+            refused: Vec::new(),
+        };
+        let sheet = cx.weak_entity();
+        shell::later(cx, move |shell, cx| run.next(sheet, shell, cx));
     }
+}
 
+impl Removal {
     /// The next one, after the one before is done: git takes the
     /// repository's locks for each, and two at once would refuse each
-    /// other.
-    fn next(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
-        let Some(row) = self.queue.pop_front() else {
-            self.finish(cx);
-            return;
-        };
-        let (me, host) = (cx.weak_entity(), self.host);
-        shell::later(cx, move |shell, cx| {
-            let (path, name) = (row.line.path.clone(), name_of(&row));
-            // A session that started there since would be stopped by the
-            // removal (D317): the person did not tick that.
-            if shell.working_in(host, &path) > 0 {
-                let _ = me.update(cx, |dialog: &mut CleanupDialog, cx| {
-                    dialog.refused.push((name, t!("worktree-cleanup-started")));
-                    dialog.next(cx);
-                });
-                return;
+    /// other. With the sheet gone nothing more is begun.
+    fn next(mut self, sheet: WeakEntity<CleanupDialog>, shell: &mut Shell, cx: &mut Context<Shell>) {
+        let done = self.of - self.left.len();
+        // Closed is gone, or about to be: the sheet's view lives on until
+        // the frame that drew it is replaced, so the window is asked too.
+        let open = self.handle.update(cx, |_, window, cx| window.has_active_dialog(cx)).unwrap_or(false);
+        let shown = open
+            && sheet
+                .update(cx, |dialog, cx| {
+                    dialog.phase = Phase::Removing { done, of: self.of };
+                    cx.notify();
+                })
+                .is_ok();
+        if !shown {
+            self.left.clear();
+        }
+        let Some(row) = self.left.pop_front() else { return self.finish(sheet, shell, cx) };
+        let (host, path, name) = (self.host, row.line.path.clone(), name_of(&row));
+        // A session that started there since would be stopped by the
+        // removal (D317): the person did not tick that.
+        if shell.working_in(host, &path) > 0 {
+            self.refused.push((name, t!("worktree-cleanup-started")));
+            return self.next(sheet, shell, cx);
+        }
+        let request = RemoveWorktree { path: WirePath::new(&path), discard: false };
+        shell.request(host, Call::RemoveWorktree(request), move |shell, result, cx| {
+            match result {
+                CallResult::WorktreeRemoved(removed) => {
+                    shell.forget_facts(host, &path);
+                    self.removed.push(removed);
+                }
+                other => self.refused.push((name, refusal(&other))),
             }
-            let request = RemoveWorktree { path: WirePath::new(&path), discard: false };
-            shell.request(host, Call::RemoveWorktree(request), move |shell, result, cx| {
-                let outcome = match result {
-                    CallResult::WorktreeRemoved(removed) => {
-                        shell.forget_facts(host, &path);
-                        Ok(removed)
-                    }
-                    other => Err(refusal(&other)),
-                };
-                let _ = me.update(cx, |dialog: &mut CleanupDialog, cx| {
-                    match outcome {
-                        Ok(removed) => dialog.removed.push(removed),
-                        Err(said) => dialog.refused.push((name, said)),
-                    }
-                    dialog.next(cx);
-                });
-            });
+            self.next(sheet, shell, cx);
         });
     }
 
-    fn finish(&mut self, cx: &mut Context<Self>) {
-        let removed = std::mem::take(&mut self.removed);
-        let (host, handle, root) = (self.host, self.handle, self.root.clone());
-        let stays = !self.refused.is_empty();
-        self.phase = Phase::Done;
-        shell::later(cx, move |shell, cx| {
-            // Their lines go from the list with them (D332).
-            shell.ask_worktrees(Some(host), true, cx);
-            cx.defer(move |cx| {
-                if !stays {
-                    let _ = handle.update(cx, |_, window, cx| window.close_dialog(cx));
-                }
-                if !removed.is_empty() {
-                    undo_toast(host, root, removed, handle, cx);
-                }
-            });
+    /// The list without the removed ones, the sheet closed unless it has
+    /// something to say, and one toast with an Undo — the sheet there or
+    /// not.
+    fn finish(self, sheet: WeakEntity<CleanupDialog>, shell: &mut Shell, cx: &mut Context<Shell>) {
+        let Removal { host, root, handle, removed, refused, .. } = self;
+        // Their lines go from the list with them (D332).
+        shell.ask_worktrees(Some(host), true, cx);
+        let stays = !refused.is_empty();
+        let open = handle.update(cx, |_, window, cx| window.has_active_dialog(cx)).unwrap_or(false)
+            && sheet
+                .update(cx, |dialog, cx| {
+                    dialog.phase = Phase::Done;
+                    dialog.refused = refused;
+                    cx.notify();
+                })
+                .is_ok();
+        cx.defer(move |cx| {
+            if open && !stays {
+                let _ = handle.update(cx, |_, window, cx| window.close_dialog(cx));
+            }
+            if !removed.is_empty() {
+                undo_toast(host, root, removed, handle, cx);
+            }
         });
     }
 }
@@ -265,8 +313,10 @@ fn undo_toast(host: HostId, root: PathBuf, removed: Vec<RemovedWorktree>, handle
 }
 
 impl CleanupDialog {
-    /// One row: the tick with the worktree's name, why, its last commit
-    /// and its folder.
+    /// One row, two lines (D427): the tick, the worktree's name and why it
+    /// is offered or not; under them its last commit, how long ago and its
+    /// subject. Its folder is the name's tooltip: every one of them is the
+    /// repository's folder and the branch.
     fn row(&self, row: &Judged, default: &str, host_name: &str, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let chrome = look::Chrome::of(theme);
@@ -277,45 +327,137 @@ impl CleanupDialog {
         let ticked = self.ticked.contains(&path) && row.verdict.tickable();
         let tickable = row.verdict.tickable() && self.phase == Phase::Ready;
         let me = cx.weak_entity();
-        let reason = why(row, default, host_name);
-        let commit = row.facts.committed.map(|at| card::last_commit(at, unix_now()));
-        let shown = WirePath::new(&path).display_from(shell.home_of(self.host));
-        let line = |text: String| {
-            div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(SharedString::from(text))
+        let (reason, tone) = why(row, default, host_name);
+        let commit = row.facts.committed.map(|at| card::ago(at, unix_now()));
+        let shown: SharedString = WirePath::new(&path).display_from(shell.home_of(self.host)).into();
+        let toggle = {
+            let (me, path) = (me.clone(), path.clone());
+            move |checked: bool, cx: &mut App| {
+                let path = path.clone();
+                let _ = me.update(cx, |dialog: &mut CleanupDialog, cx| dialog.toggle(path, checked, cx));
+            }
         };
-        v_flex()
-            .gap(rems_from_px(2.))
+        let label_toggle = toggle.clone();
+        h_flex()
+            .items_start()
+            .gap_2()
             .child(
-                div().debug_selector(move || selector.clone()).child(
-                    Checkbox::new(SharedString::from(format!("cleanup-tick-{name}")))
-                        .checked(ticked)
-                        .disabled(!tickable)
-                        .label(name)
-                        .on_click(move |checked, _, cx| {
-                            let (checked, path) = (*checked, path.clone());
-                            let _ = me.update(cx, |dialog: &mut CleanupDialog, cx| dialog.toggle(path, checked, cx));
-                        }),
-                ),
+                div()
+                    .debug_selector(move || selector.clone())
+                    .pt(rems_from_px(2.))
+                    // Changes or a session: never removed from here, and
+                    // the tick says so before it is tried.
+                    .when(!row.verdict.tickable(), |tick| tick.opacity(UNTICKABLE))
+                    .child(
+                        Checkbox::new(SharedString::from(format!("cleanup-tick-{name}")))
+                            .checked(ticked)
+                            .disabled(!tickable)
+                            .accessibility_label(name.clone())
+                            .on_click(move |checked, _, cx| toggle(*checked, cx)),
+                    ),
             )
             .child(
                 v_flex()
-                    .pl(rems_from_px(24.))
-                    .text_xs()
-                    .child(line(reason).text_color(if row.verdict.offered() {
-                        chrome.secondary
-                    } else {
-                        chrome.needs_you
-                    }))
+                    .flex_1()
+                    .min_w_0()
+                    .gap(rems_from_px(2.))
                     .child(
                         h_flex()
                             .gap_2()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("cleanup-name-{name}")))
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .text_sm()
+                                    .text_color(if row.verdict.tickable() { chrome.text } else { chrome.muted })
+                                    .when(tickable, |label| label.cursor_pointer())
+                                    .tooltip(move |window, cx| Tooltip::new(shown.clone()).build(window, cx))
+                                    .on_click(move |_: &ClickEvent, _, cx| {
+                                        if tickable {
+                                            label_toggle(!ticked, cx)
+                                        }
+                                    })
+                                    .child(SharedString::from(name)),
+                            )
+                            .child(card::chip(tone, &chrome).child(SharedString::from(reason))),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(rems_from_px(6.))
+                            .min_w_0()
+                            .text_xs()
                             .text_color(chrome.muted)
                             .children(commit.map(|commit| div().flex_none().child(SharedString::from(commit))))
-                            .children(row.facts.subject.clone().map(line)),
-                    )
-                    .child(line(shown).font_family(theme.mono_font_family.clone()).text_color(chrome.muted)),
+                            .children(row.facts.subject.clone().map(|subject| {
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(subject))
+                            })),
+                    ),
             )
             .into_any_element()
+    }
+
+    /// The buttons, and while removing how far it got: in one line that
+    /// keeps its height, so nothing under the pointer moves (D427).
+    fn footer(&self, cx: &Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let progress = match self.phase {
+            Phase::Removing { done, of } => Some({
+                // The one being removed now, counted from one.
+                let now: usize = done + 1;
+                h_flex()
+                    .debug_selector(|| "worktree-cleanup-progress".into())
+                    .gap_2()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(Spinner::new().xsmall().color(muted))
+                    .child(SharedString::from(t!("worktree-cleanup-removing", done = now, count = of)))
+            }),
+            _ => None,
+        };
+        let buttons = if self.phase == Phase::Done {
+            h_flex().gap_2().child(
+                div().debug_selector(|| "worktree-cleanup-close".into()).child(
+                    Button::new("worktree-cleanup-close")
+                        .label(t!("worktree-cleanup-close"))
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                ),
+            )
+        } else {
+            let count = self.chosen().len();
+            h_flex()
+                .gap_2()
+                // Also while removing: the sheet goes, and with it what was
+                // not begun — the one under way finishes, and what was
+                // removed still gets its Undo. A host gone meanwhile would
+                // otherwise hold the sheet open for good.
+                .child(
+                    div().debug_selector(|| "worktree-cleanup-cancel".into()).child(
+                        Button::new("worktree-cleanup-cancel")
+                            .label(t!("dialog-cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+                )
+                .child(
+                    div().debug_selector(|| "worktree-cleanup-confirm".into()).child(
+                        Button::new("worktree-cleanup-confirm")
+                            .label(t!("worktree-cleanup-remove", count = count))
+                            .danger()
+                            .disabled(self.phase != Phase::Ready || count == 0)
+                            .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
+                    ),
+                )
+        };
+        h_flex().gap_3().justify_between().child(div().min_w_0().children(progress)).child(buttons).into_any_element()
     }
 }
 
@@ -355,53 +497,12 @@ impl Render for CleanupDialog {
                 );
             }
         }
-        if self.phase == Phase::Removing {
-            let done = self.of - self.queue.len();
-            body = body.child(
-                h_flex()
-                    .debug_selector(|| "worktree-cleanup-progress".into())
-                    .gap_2()
-                    .child(Spinner::new().xsmall().color(muted))
-                    .child(text(t!("worktree-cleanup-removing", done = done, count = self.of)).text_color(muted)),
-            );
-        }
         if !self.refused.is_empty() {
             let refused = self.refused.iter().map(|(name, said)| {
                 text(t!("worktree-cleanup-refused", name = name.as_str(), said = said.as_str())).text_color(danger)
             });
             body = body.child(v_flex().debug_selector(|| "worktree-cleanup-refused".into()).gap_1().children(refused));
         }
-        let count = self.chosen().len();
-        let footer = if self.phase == Phase::Done {
-            h_flex().gap_2().justify_end().child(
-                div().debug_selector(|| "worktree-cleanup-close".into()).child(
-                    Button::new("worktree-cleanup-close")
-                        .label(t!("worktree-cleanup-close"))
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                ),
-            )
-        } else {
-            h_flex()
-                .gap_2()
-                .justify_end()
-                // Also while removing: the sheet goes, and with it what was
-                // not removed yet — the one under way finishes. A host gone
-                // meanwhile would otherwise hold the sheet open for good.
-                .child(
-                    Button::new("worktree-cleanup-cancel")
-                        .label(t!("dialog-cancel"))
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                )
-                .child(
-                    div().debug_selector(|| "worktree-cleanup-confirm".into()).child(
-                        Button::new("worktree-cleanup-confirm")
-                            .label(t!("worktree-cleanup-remove", count = count))
-                            .danger()
-                            .disabled(self.phase != Phase::Ready || count == 0)
-                            .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
-                    ),
-                )
-        };
-        body.child(footer)
+        body.child(self.footer(cx))
     }
 }

@@ -25,7 +25,7 @@ use std::time::Instant;
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme,
-    button::{Button, ButtonVariants as _},
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
     popover::Popover,
     v_flex,
@@ -227,10 +227,13 @@ impl Render for AccountSwitcher {
             Provider::Claude => t!("accounts-button", account = name.as_str()),
             Provider::Codex => t!("codex-accounts-button", account = name.as_str()),
         };
+        // The list's own hover fill (D350, D425): the library's ghost one
+        // is its accent, a shade stronger than every row above it.
+        let fill = ButtonCustomVariant::new(cx).foreground(chrome.text).hover(chrome.hover()).active(chrome.hover());
         let trigger = Button::new("accounts-trigger")
             .debug_selector(|| "accounts-trigger".into())
             .accessibility_label(accessible)
-            .ghost()
+            .custom(fill)
             .w_full()
             // As tall as its two lines: the library's fixed height cut the
             // bars off (flof).

@@ -124,14 +124,28 @@ impl SessionList {
             .map(|dictation| crate::gui::voice::target_dot(dictation, cx));
 
         let hover = chrome.hover();
+        // The session in front here keeps its raised fill under the pointer
+        // too: the hover's lighter one took it away as the pointer came.
+        let fill = if active { chrome.raised } else { hover };
+        // Bring here and Stop, laid over the row's end under the pointer
+        // (D425): laid out always, if unseen, they took a third of a
+        // narrow row from the name.
+        let actions = look::hover_actions(
+            self.hovered_fill(fill, shell, &chrome),
+            self.row_actions(id, &tag, away_from_here, cx),
+        )
+        .invisible()
+        .group_hover("row", |s| s.visible());
+        let list = cx.entity().downgrade();
+        let held = list.clone();
         let selector = format!("session-{tag}");
         let row = control_with_id(SharedString::from(selector.clone()), Role::ListItem, label.clone())
             .debug_selector(move || selector.clone())
             .group("row")
+            .relative()
             .h(rems_from_px(look::ROW_HEIGHT))
             .pl(rems_from_px(8.))
             .pr(rems_from_px(4.))
-            .gap(rems_from_px(10.))
             .flex()
             .items_center()
             .rounded(rems_from_px(look::ROW_RADIUS))
@@ -140,14 +154,8 @@ impl SessionList {
             .border_color(gpui_kit::transparent_black())
             .text_size(rems_from_px(look::TEXT_BODY))
             .text_color(chrome.text)
-            .hover(move |s| s.bg(hover))
             // The session in front here: the raised fill, no edge (D289).
-            .when(active, |s| s.bg(chrome.raised))
-            // Open elsewhere or nowhere: dimmed, not gone (S1, W3, P15 in
-            // the archive). Every window has the same list; its own
-            // sessions stand out in it.
-            .when(foreign && !away, |s| s.opacity(0.6))
-            .when(away, |s| s.opacity(0.45))
+            .map(|s| if active { s.bg(chrome.raised) } else { s.hover(move |s| s.bg(hover)) })
             // The keyboard's row: a ring of the focus colour (D289).
             .when(at_cursor, |s| s.border_color(chrome.focus_ring()))
             // Where a dragged row would land; after the last row of a group
@@ -157,14 +165,36 @@ impl SessionList {
                 s.border_b_2().border_color(theme.drop_target)
             })
             .when_some(tooltip, |row, tooltip| {
-                row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                row.tooltip(move |window, cx| match super::tooltips_held(&held, cx) {
+                    true => super::nothing(cx),
+                    false => Tooltip::new(tooltip.clone()).build(window, cx),
+                })
             })
-            .child(div().w(rems_from_px(16.)).flex_none().flex().justify_center().map(|slot| match dictating {
-                Some(dictating) => slot.child(dictating),
-                None => slot.child(glyph),
-            }))
-            .child(self.row_text(id, info, &cwd, away, state, shell, cx))
-            .children(self.row_ends(id, &tag, away_from_here, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(rems_from_px(10.))
+                    // Open elsewhere or nowhere: dimmed, not gone (S1, W3,
+                    // P15 in the archive). Every window has the same list;
+                    // its own sessions stand out in it. What the row says
+                    // is dimmed, not the row: its fill under the pointer is
+                    // every item's (D350).
+                    .when(foreign && !away, |s| s.opacity(look::DIMMED))
+                    .when(away, |s| s.opacity(look::AWAY))
+                    .child(div().w(rems_from_px(16.)).flex_none().flex().justify_center().map(|slot| match dictating {
+                        Some(dictating) => slot.child(dictating),
+                        None => slot.child(glyph),
+                    }))
+                    .child(self.row_text(id, info, &cwd, away, away_from_here, state, shell, cx))
+                    // Lines changed in its repository, while a Changes
+                    // panel is open (D300).
+                    .children(crate::gui::changes::badge(id, cx)),
+            )
+            .child(actions)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.cursor = Some(id);
                 if event.click_count() == 2 {
@@ -193,7 +223,10 @@ impl SessionList {
             .on_drop(cx.listener(move |this, drag: &Dragged, _, cx| this.drop_row(drag, Slot { index, group }, cx)))
             .context_menu({
                 let here = self.window;
-                move |menu, _, cx| row_menu(menu, id, here, foreign, cx)
+                move |menu, _, cx| {
+                    super::menu_opened(&list, cx);
+                    row_menu(menu, id, here, foreign, cx)
+                }
             });
         // The menu's commands act on the cursor: a right click puts it here.
         div()
@@ -209,9 +242,12 @@ impl SessionList {
     }
 
     /// Two lines (D289): the name — or the field renaming it — with how long
-    /// its agent has been as it is, and under it the folder's tail and the
-    /// host when it is another one (D211); an agent waiting for the person
-    /// says that instead of the folder, in the colour of it.
+    /// its agent has been as it is, and under it the folder's tail, the
+    /// host when it is another one (D211) and where the session is when not
+    /// here; an agent waiting for the person says that instead of the
+    /// folder, in the colour of it. Where it is stood at the row's end and
+    /// cut a narrow row's name to three letters (D425): under the name the
+    /// folder gives way to it instead.
     #[allow(clippy::too_many_arguments, reason = "a row's parts, each read once")]
     fn row_text(
         &self,
@@ -219,6 +255,7 @@ impl SessionList {
         info: &SessionInfo,
         cwd: &str,
         away: bool,
+        place: Away,
         state: AgentLook,
         shell: &Shell,
         cx: &Context<Self>,
@@ -226,25 +263,34 @@ impl SessionList {
         let chrome = look::Chrome::of(cx.theme());
         let name: AnyElement = match self.editing.as_ref().filter(|e| e.session == id) {
             Some(editing) => Input::new(&editing.input).xsmall().appearance(false).into_any_element(),
-            None => div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .child(SharedString::from(info.name.clone()))
-                .into_any_element(),
+            None => {
+                let selector = format!("session-name-{}", tag(id));
+                div()
+                    .debug_selector(move || selector.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(info.name.clone()))
+                    .into_any_element()
+            }
         };
         let small = rems_from_px(look::TEXT_SMALL);
-        let since = shell.since(id).map(|at| {
-            div()
-                .flex_none()
-                .text_size(small)
-                .text_color(chrome.muted)
-                .child(SharedString::from(look::ago(at.elapsed())))
-        });
-        let place = shell.far_name(id.host).filter(|_| shell.remote_hosts() > 1);
+        let ago = shell.since(id).map(|at| look::ago(at.elapsed()));
+        // The name keeps its floor beside how long, not the two together:
+        // the floor was the column's and the age took part of it.
+        let floor = look::name_floor_beside(&info.name, ago.as_deref());
+        let since =
+            ago.map(|ago| div().flex_none().text_size(small).text_color(chrome.muted).child(SharedString::from(ago)));
+        let host = shell.far_name(id.host).filter(|_| shell.remote_hosts() > 1);
         let ports = if away { Vec::new() } else { self.port_chips(id, info, shell, cx) };
+        // Where the session is when it is not here: another window, or none.
+        let elsewhere: Option<SharedString> = match (place.other, place.hidden) {
+            (Some(number), _) => Some(t!("session-in-window", n = number).into()),
+            (None, true) => Some(t!("session-not-open").into()),
+            _ => None,
+        };
         let under: AnyElement = match (away, state) {
             (true, _) => div().child(SharedString::from(t!("session-offline"))).into_any_element(),
             (false, AgentLook::NeedsYou) => div()
@@ -262,7 +308,7 @@ impl SessionList {
             .flex_1()
             // What stands at the row's end — a badge of changed lines — is
             // cut before the name goes below its floor.
-            .min_w(look::name_floor(&info.name))
+            .min_w(floor)
             .gap(px(2.))
             .child(gpui_kit::component::h_flex().gap(rems_from_px(8.)).items_center().child(name).children(since))
             .child(
@@ -274,7 +320,11 @@ impl SessionList {
                     .whitespace_nowrap()
                     .child(under)
                     .children(ports)
-                    .children(place.map(|place| div().flex_none().child(SharedString::from(place)))),
+                    .children(host.map(|host| div().flex_none().child(SharedString::from(host))))
+                    .children(
+                        elsewhere
+                            .map(|label| div().debug_selector(|| "session-elsewhere".into()).flex_none().child(label)),
+                    ),
             )
     }
 
@@ -328,16 +378,10 @@ impl SessionList {
             .collect()
     }
 
-    /// The row's end: where the session is when not here, the arrow that
-    /// brings it here, and the cross that stops it.
-    fn row_ends(&self, id: Key, tag: &str, away: Away, cx: &Context<Self>) -> Vec<AnyElement> {
-        let theme = cx.theme();
-        // Where the session is when it is not here: another window, or none.
-        let where_label: Option<SharedString> = match (away.other, away.hidden) {
-            (Some(number), _) => Some(t!("session-in-window", n = number).into()),
-            (None, true) => Some(t!("session-not-open").into()),
-            _ => None,
-        };
+    /// What the row offers under the pointer, laid over its end (D425):
+    /// the arrow that brings a session open in another window here, and
+    /// the cross that stops it.
+    fn row_actions(&self, id: Key, tag: &str, away: Away, cx: &Context<Self>) -> Vec<AnyElement> {
         // Pulled from the window that wants it (P16 in the archive): the
         // session in another window comes here, into the active group.
         let here = self.window;
@@ -349,8 +393,6 @@ impl SessionList {
                     .ghost()
                     .xsmall()
                     .accessibility_label(t!("session-bring-here"))
-                    .invisible()
-                    .group_hover("row", |s| s.visible())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         shell::later(cx, move |shell, cx| shell.show_at(id, molf_layout::Place::Window(here), cx));
@@ -358,34 +400,22 @@ impl SessionList {
                     })),
             )
         });
-        // A cross at the end of the row, on hover, as on a tab. It carries no
-        // tooltip of its own: the row's tooltip is already showing there, and
-        // two at once cover each other.
-        let stop = Button::new(SharedString::from(format!("stop-{tag}")))
-            .icon(IconName::Close)
-            .ghost()
-            .xsmall()
-            .accessibility_label(t!("session-stop"))
-            .invisible()
-            .group_hover("row", |s| s.visible())
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                this.stop(id, window, cx);
-            }));
-        // Lines changed in its repository, while a Changes panel is open (D300).
-        crate::gui::changes::badge(id, cx)
-            .into_iter()
-            .chain(where_label.map(|label| {
-                div()
-                    .flex_none()
-                    .text_size(rems_from_px(look::TEXT_SMALL))
-                    .text_color(theme.muted_foreground)
-                    .child(label)
-                    .into_any_element()
-            }))
-            .chain(bring.map(IntoElement::into_any_element))
-            .chain(std::iter::once(stop.into_any_element()))
-            .collect()
+        // A cross at the end of the row, as on a tab. It carries no tooltip
+        // of its own: the row's tooltip is already showing there, and two at
+        // once cover each other.
+        let selector = format!("stop-{tag}");
+        let stop = div().flex_none().debug_selector(move || selector.clone()).child(
+            Button::new(SharedString::from(format!("stop-{tag}")))
+                .icon(IconName::Close)
+                .ghost()
+                .xsmall()
+                .accessibility_label(t!("session-stop"))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.stop(id, window, cx);
+                })),
+        );
+        bring.map(IntoElement::into_any_element).into_iter().chain(std::iter::once(stop.into_any_element())).collect()
     }
 }
 

@@ -444,6 +444,24 @@ fn the_facts_of_every_worktree_say_what_is_merged_pushed_and_committed() {
     assert!(matches!(refused, WorktreeFailure::NotARepository { .. }));
 }
 
+/// D317, D351: a merge target git cannot answer for — `origin/HEAD` left
+/// on a branch the remote renamed and a fetch pruned — leaves the other
+/// target to say what is merged: the card agrees with "Remove worktree…".
+#[test]
+fn a_target_git_cannot_answer_for_leaves_the_others_to_say_what_is_merged() {
+    let repos = repos();
+    let main = &repos.main;
+    let done = repos.top.join("shop-done");
+    create(&new(main, "done")).unwrap();
+    commit(&done, "done-file", "x");
+    sh_git(main, &["merge", "-q", "--ff-only", "done"]);
+    sh_git(main, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master"]);
+    assert_eq!(default_base(main), "origin/master", "a target that is not there");
+    let facts = facts::facts(main, &[WirePath::new(&done)], |_| 0, None).unwrap();
+    assert!(facts.worktrees[0].merged, "merged into the main checkout's branch");
+    assert!(state(&done, Vec::new()).unwrap().merged, "as the removal says");
+}
+
 #[test]
 fn branches_and_their_upstreams_are_read_as_for_each_ref_writes_them() {
     let text = "main\x001760000000\x00origin/main\x00\x00Start\n\

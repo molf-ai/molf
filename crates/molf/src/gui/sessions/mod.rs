@@ -18,6 +18,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     dialog::{DialogButtonProps, DialogFooter},
     input::{InputEvent, InputState},
+    menu::PopupMenu,
     v_flex,
 };
 use gpui_kit::{
@@ -100,8 +101,13 @@ pub struct SessionList {
     /// folding is.
     all_worktrees: HashSet<Fold>,
     /// The head or worktree line under the pointer: only it shows its
-    /// buttons, which otherwise take no room from the name (D333).
+    /// buttons, laid over its end (D425).
     hovered: Option<Hovered>,
+    /// The menu of an item of the list that is open, by its entity: while
+    /// it is, no item shows its tooltip or card. GPUI times a tooltip by
+    /// where the pointer is, not by what covers it, and a head's card came
+    /// up over the head's own menu (D426).
+    menu: Option<gpui_kit::EntityId>,
     _subscription: Subscription,
 }
 
@@ -157,6 +163,7 @@ impl SessionList {
             folded: HashSet::new(),
             all_worktrees: HashSet::new(),
             hovered: None,
+            menu: None,
             _subscription: cx.observe(&shell, |_, _, cx| cx.notify()),
         }
     }
@@ -350,6 +357,15 @@ impl SessionList {
             self.hovered = now;
             cx.notify();
         }
+    }
+
+    /// What an item of the list filled with `fill` comes out as over what
+    /// the list stands on — the window's material as the sidebar, the
+    /// island otherwise: what its hover buttons are laid on (D425).
+    fn hovered_fill(&self, fill: gpui_kit::Hsla, shell: &Shell, chrome: &crate::gui::look::Chrome) -> gpui_kit::Hsla {
+        let on_material =
+            shell.model().window(self.window).is_none_or(|model| crate::gui::window::list_on_material(model.root()));
+        crate::gui::look::over(fill, if on_material { chrome.material } else { chrome.island })
     }
 
     fn with_cursor(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Self, Key, &mut Context<Self>)) {
@@ -611,6 +627,38 @@ impl Render for SessionList {
                 }
             }))
     }
+}
+
+/// A menu of an item of `list` is being built: the list's tooltips hold
+/// until it is dismissed or gone (D426).
+fn menu_opened(list: &gpui_kit::WeakEntity<SessionList>, cx: &mut Context<PopupMenu>) {
+    let id = cx.entity_id();
+    let _ = list.update(cx, |this, _| this.menu = Some(id));
+    let closed = {
+        let list = list.clone();
+        move |cx: &mut App| {
+            let _ = list.update(cx, |this, cx| {
+                if this.menu == Some(id) {
+                    this.menu = None;
+                    cx.notify();
+                }
+            });
+        }
+    };
+    let gone = closed.clone();
+    cx.subscribe_self(move |_, _: &gpui_kit::DismissEvent, cx| closed(cx)).detach();
+    cx.on_release(move |_, cx| gone(cx)).detach();
+}
+
+/// Whether the list's tooltips hold: one of its menus is open.
+fn tooltips_held(list: &gpui_kit::WeakEntity<SessionList>, cx: &App) -> bool {
+    list.upgrade().is_some_and(|list| list.read(cx).menu.is_some())
+}
+
+/// A tooltip that shows nothing: what an item offers while a menu holds
+/// them.
+fn nothing(cx: &mut App) -> gpui_kit::AnyView {
+    cx.new(|_| gpui_kit::Empty).into()
 }
 
 /// What a foot line's popover says and offers: the host's status

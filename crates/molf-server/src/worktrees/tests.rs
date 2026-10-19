@@ -419,6 +419,8 @@ fn the_facts_of_every_worktree_say_what_is_merged_pushed_and_committed() {
     assert_eq!((done.committed, done.subject.as_deref()), (Some(long_ago), Some("done-file")));
     assert_eq!((done.changes, done.unpushed), (Some(0), Some(0)));
     assert!(done.used.is_some(), "its HEAD moved when it was made");
+    let loose_used = facts.worktrees.iter().all(|w| w.used >= w.committed);
+    assert!(loose_used, "a commit is a sign of life: never used before committed");
 
     let wip_facts = of("wip");
     assert!(!wip_facts.merged);
@@ -443,6 +445,24 @@ fn the_facts_of_every_worktree_say_what_is_merged_pushed_and_committed() {
     std::fs::create_dir_all(&plain).unwrap();
     let refused = facts::facts(&plain, &[], |_| 0, None).expect_err("not a repository");
     assert!(matches!(refused, WorktreeFailure::NotARepository { .. }));
+}
+
+/// D317, D351: a merge target git cannot answer for — `origin/HEAD` left
+/// on a branch the remote renamed and a fetch pruned — leaves the other
+/// target to say what is merged: the card agrees with "Remove worktree…".
+#[test]
+fn a_target_git_cannot_answer_for_leaves_the_others_to_say_what_is_merged() {
+    let repos = repos();
+    let main = &repos.main;
+    let done = repos.top.join("shop-done");
+    create(&new(main, "done")).unwrap();
+    commit(&done, "done-file", "x");
+    sh_git(main, &["merge", "-q", "--ff-only", "done"]);
+    sh_git(main, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master"]);
+    assert_eq!(default_base(main), "origin/master", "a target that is not there");
+    let facts = facts::facts(main, &[WirePath::new(&done)], |_| 0, None).unwrap();
+    assert!(facts.worktrees[0].merged, "merged into the main checkout's branch");
+    assert!(state(&done, Vec::new()).unwrap().merged, "as the removal says");
 }
 
 #[test]

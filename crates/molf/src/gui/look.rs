@@ -48,9 +48,7 @@ pub const HOVER_RADIUS: f32 = 6.0;
 /// line, a conversation's — is marked with this one radius (D350): two
 /// radii side by side read as two kinds of thing.
 pub const LIST_RADIUS: f32 = ROW_RADIUS;
-/// An icon button of the list's: the library's `xsmall`, square.
-pub const ACTION_SIZE: f32 = 20.0;
-/// Between two of them.
+/// Between two icon buttons of the list's.
 pub const ACTION_GAP: f32 = 2.0;
 /// Dialogs, sheets, notifications: the library's `radius_lg`.
 pub const PANEL_RADIUS: f32 = 12.0;
@@ -84,13 +82,56 @@ pub fn name_floor(name: &str) -> gpui_kit::Rems {
     rems_from_px(NAME_FLOOR_CHAR_PX * name.chars().count().min(NAME_FLOOR_CHARS) as f32)
 }
 
-/// The room `buttons` icon buttons take at the end of a head or a line,
-/// whether they are shown or not (D350): what is beside them is laid out
-/// the same with the pointer over it and without, so nothing moves when
-/// they come.
-pub fn action_slot(buttons: usize) -> gpui_kit::Rems {
-    let gaps = buttons.saturating_sub(1) as f32;
-    rems_from_px(ACTION_SIZE * buttons as f32 + ACTION_GAP * gaps)
+/// The same floor for a name with `beside` after it on its line — a row's
+/// "5m" — and the gap between: the floor is the name's, what is beside it
+/// comes on top (D425).
+pub fn name_floor_beside(name: &str, beside: Option<&str>) -> gpui_kit::Rems {
+    let beside = beside.map_or(0.0, |text| NAME_GAP + NAME_FLOOR_CHAR_PX * text.chars().count() as f32);
+    rems_from_px(NAME_FLOOR_CHAR_PX * name.chars().count().min(NAME_FLOOR_CHARS) as f32 + beside)
+}
+
+/// Between a row's name and what stands beside it on its line.
+const NAME_GAP: f32 = 8.0;
+
+/// How far the fill under an item's hover buttons fades in before them.
+pub const FADE: f32 = 16.0;
+
+/// `top` painted over `under`, as one opaque colour: what an item of the
+/// list filled with `top` comes out as over its ground.
+pub fn over(top: Hsla, under: Hsla) -> Hsla {
+    let (top, under) = (Rgba::from(top), Rgba::from(under));
+    let mix = |a: f32, b: f32| a * top.a + b * (1.0 - top.a);
+    Hsla::from(Rgba { r: mix(top.r, under.r), g: mix(top.g, under.g), b: mix(top.b, under.b), a: 1.0 })
+}
+
+/// The buttons an item of the list shows under the pointer, laid over its
+/// end on `fill` — the item as it looks hovered, `over` its ground — that
+/// fades in from nothing (D425). They cover what is there instead of
+/// taking room from it, so nothing beside them moves or is cut anew when
+/// they come, and nothing is kept empty for them while they are away
+/// (D350 kept a room, and names lost it at rest). Opaque on purpose: a
+/// translucent fill would let the text under it show through; in the
+/// see-through window only `settings.json` still offers, that makes the
+/// end a shade off the desktop behind.
+pub fn hover_actions(fill: Hsla, buttons: Vec<AnyElement>) -> gpui_kit::Div {
+    let fade = gpui_kit::linear_gradient(
+        90.,
+        gpui_kit::linear_color_stop(fill.opacity(0.), 0.),
+        gpui_kit::linear_color_stop(fill, 1.),
+    );
+    div().absolute().top_0().bottom_0().right_0().flex().child(div().w(rems_from_px(FADE)).h_full().bg(fade)).child(
+        div()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(rems_from_px(ACTION_GAP))
+            .pr(rems_from_px(4.))
+            .bg(fill)
+            // The item's own corners: the fill is a rectangle and would
+            // square them.
+            .rounded_r(rems_from_px(LIST_RADIUS))
+            .children(buttons),
+    )
 }
 
 // ── Fills ───────────────────────────────────────────────────────────────
@@ -103,6 +144,13 @@ pub fn action_slot(buttons: usize) -> gpui_kit::Rems {
 pub const MATERIAL_SHARE: f32 = 0.78;
 /// A hovered row or tab: the raised colour at this alpha.
 pub const HOVER_ALPHA: f32 = 0.5;
+/// What an item of the list says when it is not this window's — a session
+/// open elsewhere or nowhere, a worktree nobody works in: at this opacity.
+/// Its content, never the item: the item's fill under the pointer stays
+/// every item's (D350, D425).
+pub const DIMMED: f32 = 0.6;
+/// A session of a host that is away: dimmer still.
+pub const AWAY: f32 = 0.45;
 /// Where the keyboard is: a ring of the focus colour at this alpha.
 pub const FOCUS_ALPHA: f32 = 0.6;
 /// The island's edge on a dark theme: white at this alpha; on a light one,
@@ -535,6 +583,23 @@ mod tests {
         assert_eq!(at(1.0, true), WindowBackgroundAppearance::Opaque);
         assert_eq!(at(0.82, true), WindowBackgroundAppearance::Blurred);
         assert_eq!(at(0.82, false), WindowBackgroundAppearance::Transparent);
+    }
+
+    /// D425: the fill under a hover's buttons is what the hovered item
+    /// looks like — Tokyo Night's raised at half over the material is the
+    /// (29, 31, 44) measured on screen — and opaque, so no text shows
+    /// through it.
+    #[test]
+    fn the_fill_under_hover_buttons_is_the_hovered_item_s_own() {
+        let raised = Hsla::from(gpui_kit::rgb(0x24283b)).opacity(HOVER_ALPHA);
+        let material = Hsla::from(gpui_kit::rgb(0x16161e));
+        let fill = Rgba::from(over(raised, material));
+        let measured = [(fill.r, 29.0), (fill.g, 31.0), (fill.b, 44.0)];
+        assert!(measured.iter().all(|(got, want)| (got * 255.0 - want).abs() <= 1.0), "{fill:?}");
+        assert_eq!(fill.a, 1.0);
+        let floor = |name, beside| name_floor_beside(name, beside).0;
+        assert!(floor("agent-run-task", Some("5m")) > name_floor("agent-run-task").0, "the age on top of the floor");
+        assert_eq!(floor("agent-run-task", None), name_floor("agent-run-task").0);
     }
 
     #[test]

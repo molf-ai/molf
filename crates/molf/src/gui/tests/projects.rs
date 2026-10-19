@@ -124,12 +124,13 @@ fn the_plus_of_a_project_opens_a_terminal_in_its_folder(cx: &mut TestAppContext)
     assert_eq!(listed(cx), vec![2, 1], "under the project, ahead of Other");
 }
 
-/// D350: a head and a worktree's line are laid out the same with the
-/// pointer over them and without — their buttons come into a room that is
-/// always there — so a name cut short stays cut where it was and the count
-/// stays put; the buttons still take a click.
+/// D350, D425: a head, a worktree's line and a session's row are laid out
+/// the same with the pointer over them and without — their buttons lie
+/// over their ends — so a name cut short stays cut where it was and the
+/// count stays put; at rest nothing is kept empty for the buttons, so the
+/// name reaches the end; the buttons still take a click.
 #[gpui_kit::test]
-fn the_pointer_over_a_head_or_a_line_moves_nothing(cx: &mut TestAppContext) {
+fn the_pointer_over_a_head_a_line_or_a_row_moves_nothing(cx: &mut TestAppContext) {
     const LONG: &str = "a-name-far-too-long-for-any-list-to-show-whole";
     let daemon = Daemon::default();
     let worktree = |path: &str, branch: &str| molf_proto::Worktree {
@@ -146,26 +147,39 @@ fn the_pointer_over_a_head_or_a_line_moves_nothing(cx: &mut TestAppContext) {
     let settings =
         format!(r#"{{ "agent": {{ "command": "claude" }}, "projects": [ {{ "name": "{LONG}", "path": "/app" }} ] }}"#);
     let window = start_in(cx, daemon.clone(), &settings, &["/app"]);
+    change(cx, 1, |info| info.name = LONG.into());
     let line = leak(format!("worktree-{LONG}"));
     let items = [
-        ("project-0", "project-name-0", "project-new-0"),
-        (line, leak(format!("worktree-name-{LONG}")), leak(format!("worktree-agent-{LONG}"))),
+        ("project-0", "project-name-0", "project-new-0", px(24.)),
+        (line, leak(format!("worktree-name-{LONG}")), leak(format!("worktree-agent-{LONG}")), px(8.)),
+        ("session-1", "session-name-1", "stop-1", px(8.)),
     ];
     let mut vcx = VisualTestContext::from_window(window, cx);
-    for (item, name, button) in items {
+    for (item, name, button, end) in items {
         let away = point(px(1.), px(1.));
         vcx.simulate_mouse_move(away, None, Modifiers::default());
         vcx.run_until_parked();
         assert!(vcx.debug_bounds(button).is_none(), "{button}: only under the pointer");
         let before = vcx.debug_bounds(name).expect("the name");
-        let head = vcx.debug_bounds(item).expect("the item");
-        assert!(before.right() < head.right() - px(20.), "{name} is cut short, with room kept after it");
+        let whole = vcx.debug_bounds(item).expect("the item");
+        let (end, content_end) = if item == "session-1" {
+            let age = vcx.debug_bounds("session-age-1").expect("the session's age");
+            assert!(age.right() > whole.right() - end, "the age reaches the end at rest");
+            (end + age.size.width + px(8.), age.right())
+        } else {
+            (end, before.right())
+        };
+        assert!(
+            before.right() > whole.right() - end,
+            "{name}: nothing kept empty after it at rest: {before:?} in {whole:?}"
+        );
         let at = center(&mut vcx, item);
         vcx.simulate_mouse_move(at, None, Modifiers::default());
         vcx.run_until_parked();
-        assert!(vcx.debug_bounds(button).is_some(), "{button} under the pointer");
+        let over = vcx.debug_bounds(button).unwrap_or_else(|| panic!("{button} under the pointer"));
+        assert!(over.right() <= whole.right() && over.left() < content_end, "{button} lies over the end");
         assert_eq!(vcx.debug_bounds(name), Some(before), "{name} moved as the pointer came");
-        assert_eq!(vcx.debug_bounds(item).map(|b| b.size), Some(head.size), "{item} changed its size");
+        assert_eq!(vcx.debug_bounds(item).map(|b| b.size), Some(whole.size), "{item} changed its size");
     }
     let head = center(&mut vcx, "project-0");
     vcx.simulate_mouse_move(head, None, Modifiers::default());

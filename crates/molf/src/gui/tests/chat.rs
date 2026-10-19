@@ -133,6 +133,7 @@ fn mouse_mode(cx: &mut TestAppContext) {
         scrollback: None,
         history_revision: None,
         mouse: Some(true),
+        bracketed_paste: None,
     };
     let update = Update::Screen { delta };
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(crate::gui::table::LOCAL, update, cx)));

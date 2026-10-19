@@ -438,7 +438,7 @@ impl Term {
     /// if it did not. Control bytes that could end the bracket early or run a
     /// command are blanked by the engine either way.
     pub fn encode_paste(&self, data: &[u8]) -> Vec<u8> {
-        let bracketed = self.mode(MODE_BRACKETED_PASTE);
+        let bracketed = self.bracketed_paste();
         // The encoder edits its input in place.
         let mut data = data.to_vec();
         let mut out = vec![0u8; data.len() + 16];
@@ -462,6 +462,14 @@ impl Term {
         assert_eq!(rc, SUCCESS, "ghostty_paste_encode");
         out.truncate(written);
         out
+    }
+
+    /// True while the program has bracketed paste on (mode 2004): what
+    /// [`encode_paste`](Self::encode_paste) frames, and what a frame carries
+    /// so that a window knows whether a paste of several lines can run
+    /// anything ([`Frame::bracketed_paste`](crate::Frame::bracketed_paste)).
+    pub fn bracketed_paste(&self) -> bool {
+        self.mode(MODE_BRACKETED_PASTE)
     }
 
     /// `CSI I` / `CSI O`, and only for a program that asked (mode 1004).

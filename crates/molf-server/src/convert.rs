@@ -98,6 +98,7 @@ pub fn to_screen(snapshot: molf_session::Snapshot) -> Screen {
         scrollback: scrollbar(bar),
         history_revision,
         mouse: frame.mouse,
+        bracketed_paste: frame.bracketed_paste,
         above: above.into_iter().map(line).collect(),
         below: below.into_iter().map(line).collect(),
     }

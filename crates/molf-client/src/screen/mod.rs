@@ -37,6 +37,7 @@ pub mod testing {
             scrollback: Default::default(),
             history_revision: 0,
             mouse: false,
+            bracketed_paste: false,
             above: Vec::new(),
             below: Vec::new(),
         }

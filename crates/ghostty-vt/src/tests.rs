@@ -460,6 +460,18 @@ mod paste_and_focus {
         assert_eq!(term.encode_paste(b""), b"");
     }
 
+    /// The window asks before a paste of several lines only while it would
+    /// not be framed (D450), so the frame says what `encode_paste` will do.
+    #[test]
+    fn the_frame_carries_the_bracketed_paste_mode() {
+        let mut term = term();
+        assert!(!term.bracketed_paste() && !frame_of(&term).bracketed_paste);
+        term.feed(b"\x1b[?2004h");
+        assert!(term.bracketed_paste() && frame_of(&term).bracketed_paste);
+        term.feed(b"\x1b[?2004l");
+        assert!(!frame_of(&term).bracketed_paste);
+    }
+
     #[test]
     fn a_large_paste_comes_back_whole() {
         let mut term = term();

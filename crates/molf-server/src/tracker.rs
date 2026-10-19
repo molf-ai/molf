@@ -76,6 +76,7 @@ impl ScreenTracker {
         let scrollback_moved = known.is_none_or(|k| k.scrollback != screen.scrollback);
         let history_moved = known.is_none_or(|k| k.history_revision != screen.history_revision);
         let mouse_moved = known.is_none_or(|k| k.mouse != screen.mouse);
+        let paste_moved = known.is_none_or(|k| k.bracketed_paste != screen.bracketed_paste);
         self.known_around = known_around;
         if indices.is_empty()
             && around.is_empty()
@@ -85,6 +86,7 @@ impl ScreenTracker {
             && !scrollback_moved
             && !history_moved
             && !mouse_moved
+            && !paste_moved
         {
             return None;
         }
@@ -106,6 +108,7 @@ impl ScreenTracker {
             scrollback: (scrollback_moved || full).then_some(screen.scrollback),
             history_revision: (history_moved || full).then_some(screen.history_revision),
             mouse: (mouse_moved || full).then_some(screen.mouse),
+            bracketed_paste: (paste_moved || full).then_some(screen.bracketed_paste),
         };
         self.known = Some(screen.clone());
         Some(delta)
@@ -266,6 +269,30 @@ mod tests {
         assert!(on.rows.is_empty() && !on.full);
         replica.apply(&on).unwrap();
         assert!(replica.screen.mouse);
+    }
+
+    /// zsh turns bracketed paste on at its prompt, already drawn, and off
+    /// before the command runs: the window learns each without a cell
+    /// changing (D450).
+    #[test]
+    fn a_bracketed_paste_mode_alone_is_a_delta_and_a_replica_keeps_it() {
+        let mut tracker = ScreenTracker::default();
+        let mut replica = ScreenReplica::default();
+        let mut picture = screen(&["prompt$ "]);
+        let first = tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).unwrap();
+        assert_eq!(first.bracketed_paste, Some(false), "a full screen says it");
+        replica.apply(&first).unwrap();
+
+        picture.bracketed_paste = true;
+        let on = tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).unwrap();
+        assert!(on.rows.is_empty() && !on.full && on.mouse.is_none());
+        replica.apply(&on).unwrap();
+        assert!(replica.screen.bracketed_paste);
+        assert!(tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).is_none(), "said once");
+
+        picture.bracketed_paste = false;
+        replica.apply(&tracker.delta(SessionId(1), 1, &Arc::new(picture)).unwrap()).unwrap();
+        assert!(!replica.screen.bracketed_paste);
     }
 
     /// The measurement that forced `scroll` into the protocol: a terminal that

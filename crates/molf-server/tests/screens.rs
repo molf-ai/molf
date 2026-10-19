@@ -253,3 +253,27 @@ fn a_window_that_attaches_late_learns_the_mouse_mode() {
     assert!(late.attach(session.id).screen.mouse, "a window attaching now is told the mode");
     control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
 }
+
+/// Bracketed paste rides in the picture as the mouse does: the window asks
+/// before a paste of several lines only while it is off (D450), and a
+/// shell turns it on at its prompt and off before the command it runs.
+#[test]
+fn the_bracketed_paste_mode_is_part_of_the_picture() {
+    let daemon = start();
+    let control = connect(&daemon);
+    let session = control.spawn_program(
+        &common::tmp(),
+        Some(common::sh()),
+        &["-c", "printf '\\033[?2004hON '; read line; printf '\\033[?2004lOFF'; sleep 60"],
+    );
+    let mut replica = control.attach(session.id);
+    assert!(control.wait_for_text(session.id, &mut replica, "ON"));
+    assert!(replica.screen.bracketed_paste, "the window watching hears the switch");
+    let late = connect(&daemon);
+    assert!(late.attach(session.id).screen.bracketed_paste, "a window attaching now is told the mode");
+
+    control.type_line(&session, "go");
+    assert!(control.wait_for_text(session.id, &mut replica, "OFF"));
+    assert!(!replica.screen.bracketed_paste, "and hears it end");
+    control.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+}

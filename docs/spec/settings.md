@@ -95,7 +95,8 @@
 `appearance.zoom` — масштаб всего окна (C18); `window.opacity` (0.5–1) и
 `window.blur` — насколько окно пропускает рабочий стол и размыт ли он (C19);
 `confirm_multiline_paste: false` вставляет несколько строк в терминал без
-вопроса ([terminal.md](terminal.md) T5);
+вопроса и там, где программа держит выключенным bracketed paste (при
+включённом вопроса нет и так, [terminal.md](terminal.md) T5);
 `confirm_close: false` закрывает вкладку с работающей программой без
 вопроса (D115); `confirm_stop: false` — Stop в списке останавливает сессию
 с агентом без вопроса; все три пишет и галочка «Don't ask again» в своём

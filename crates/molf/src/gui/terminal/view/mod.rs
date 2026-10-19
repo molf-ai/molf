@@ -83,6 +83,9 @@ pub(in crate::gui) enum MenuItem {
     Publish,
 }
 
+/// The end of a bracketed paste (mode 2004).
+const PASTE_END: &str = "\x1b[201~";
+
 /// The right click's menu, built when it opens: empty — not shown — while
 /// the program has the mouse, so the click stays the program's.
 fn terminal_menu(
@@ -696,15 +699,27 @@ impl TerminalView {
     /// `terminal.confirm_multiline_paste` it asks first (T5): Cancel or
     /// Paste, Enter is Paste, and "Don't ask again" with Paste turns the
     /// question off — the settings' Terminal page turns it on again (D450).
-    /// The address is taken now: switching tabs while the question is open
-    /// does not redirect it, and a shell that was replaced meanwhile refuses
-    /// it. Dictated text comes in this way too (V4).
+    /// Not while the program has bracketed paste on: there it runs nothing
+    /// (D450). The address is taken now: switching tabs while the question
+    /// is open does not redirect it, and a shell that was replaced meanwhile
+    /// refuses it. Dictated text comes in this way too (V4).
     pub(in crate::gui) fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if text.is_empty() || !self.running() {
             return;
         }
         let lines = text.trim_end_matches(['\n', '\r']).lines().count();
-        if self.look.confirm_multiline_paste && lines > 1 {
+        // A program with bracketed paste on — zsh, bash 5.1+ and fish at
+        // their prompt, Claude Code's field — gets the paste framed, and a
+        // line break inside runs nothing: a question there protects nothing
+        // and only trains the click that turns it off everywhere. A shell
+        // turns the mode off before the command it runs, so `cat`, a REPL
+        // or plain `sh` are still asked about (Ghostty's
+        // `clipboard-paste-bracketed-safe`). The mode is the picture's, a
+        // frame and the way from the host behind, as the mouse's is (D107).
+        // Text holding the end of the frame is asked about anyway, as in
+        // Ghostty: the engine blanks it, but nothing honest carries one.
+        let framed = self.replica.screen.bracketed_paste && !text.contains(PASTE_END);
+        if self.look.confirm_multiline_paste && lines > 1 && !framed {
             let (client, session, incarnation) = (self.client.clone(), self.session, self.info.incarnation);
             let view = cx.entity().downgrade();
             let quiet = DontAsk::default();

@@ -172,6 +172,11 @@ pub struct Screen {
     /// attached after the switch once never heard of it and scrolled a
     /// history the alternate screen does not have.
     pub mouse: bool,
+    /// The program has bracketed paste on (mode 2004): a paste reaches it
+    /// framed, and a line break inside runs nothing, so the window does not
+    /// ask before pasting several lines (T5, D450). In the picture for the
+    /// same reason as `mouse`.
+    pub bracketed_paste: bool,
     /// Rows of history right above the viewport, oldest first, and right
     /// below it when it is scrolled back: as many as the attached client
     /// that wants the most asked for (`Attach::overscan`). Each client is
@@ -297,6 +302,10 @@ pub struct ScreenDelta {
     pub history_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mouse: Option<bool>,
+    /// `Screen::bracketed_paste`, when it changed. Absent from a daemon that
+    /// predates it, which a window reads as off: it asks, as it always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bracketed_paste: Option<bool>,
 }
 
 fn is_false(value: &bool) -> bool {

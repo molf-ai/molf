@@ -1341,29 +1341,36 @@ impl Render for ChatView {
             Some(AgentState::Waiting) => Some((t!("chat-waiting"), false)),
             _ => None,
         };
+        // In the reading column, as the composer under it is: on a wide
+        // window the line stood at the window's edges, its Stop far from
+        // the field it stops (flof).
         let status = status.map(|(text, working)| {
-            div()
-                .flex_none()
-                .px(rems_from_px(16.))
-                .h(rems_from_px(26.))
-                .flex()
-                .items_center()
-                .gap(rems_from_px(8.))
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .when(working, |el| el.child(Spinner::new().xsmall().color(theme.primary)))
-                .child(SharedString::from(text))
-                .child(div().flex_1())
-                .when(working, |el| {
-                    el.child(
-                        Button::new("chat-stop")
-                            .debug_selector(|| "chat-stop".to_string())
-                            .label(t!("chat-stop"))
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(|this, _, _, cx| this.interrupt(cx))),
-                    )
-                })
+            div().flex_none().w_full().flex().justify_center().px(rems_from_px(12.)).child(
+                div()
+                    .debug_selector(|| "chat-status".to_string())
+                    .w_full()
+                    .max_w(rems_from_px(COLUMN))
+                    .px(rems_from_px(8.))
+                    .h(rems_from_px(26.))
+                    .flex()
+                    .items_center()
+                    .gap(rems_from_px(8.))
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .when(working, |el| el.child(Spinner::new().xsmall().color(theme.primary)))
+                    .child(SharedString::from(text))
+                    .child(div().flex_1())
+                    .when(working, |el| {
+                        el.child(
+                            Button::new("chat-stop")
+                                .debug_selector(|| "chat-stop".to_string())
+                                .label(t!("chat-stop"))
+                                .ghost()
+                                .xsmall()
+                                .on_click(cx.listener(|this, _, _, cx| this.interrupt(cx))),
+                        )
+                    }),
+            )
         });
         div()
             .id(("chat", self.session.0 as usize))
@@ -1390,7 +1397,13 @@ impl Render for ChatView {
                     .px(rems_from_px(12.))
                     .pb(rems_from_px(10.))
                     .pt(rems_from_px(4.))
-                    .child(div().w_full().max_w(rems_from_px(COLUMN)).child(self.composer.clone())),
+                    .child(
+                        div()
+                            .debug_selector(|| "chat-composer-column".to_string())
+                            .w_full()
+                            .max_w(rems_from_px(COLUMN))
+                            .child(self.composer.clone()),
+                    ),
             )
     }
 }

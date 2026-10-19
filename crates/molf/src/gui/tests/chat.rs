@@ -863,3 +863,23 @@ fn a_message_waits_for_the_picture_of_the_one_before_it(cx: &mut TestAppContext)
     assert_eq!(texts[0].trim_end(), "look at", "the first first");
     assert_eq!(texts[1], "and fix the header");
 }
+
+/// The working line stands in the reading column over the composer, its
+/// Stop at the composer's right edge, not the window's, however wide the
+/// window is (owner's screenshot: "Claude is working…" at the window's left
+/// edge, Stop at its right).
+#[gpui_kit::test]
+fn the_working_line_keeps_to_the_composer_s_column(cx: &mut TestAppContext) {
+    let (_daemon, window) = chat_shown(cx, molf_proto::AgentState::Working);
+    cx.simulate_window_resize(window, gpui_kit::size(px(2000.), px(900.)));
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let line = vcx.debug_bounds("chat-status").expect("the working line");
+    let column = vcx.debug_bounds("chat-composer-column").expect("the composer's column");
+    let stop = vcx.debug_bounds("chat-stop").expect("Stop");
+    assert!(
+        line.left() >= column.left() && line.right() <= column.right(),
+        "the line {line:?} inside the column {column:?}"
+    );
+    assert!(stop.right() <= column.right(), "Stop {stop:?} within the column {column:?}");
+}

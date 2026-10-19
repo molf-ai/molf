@@ -2046,3 +2046,11 @@ molf -p molf-server -p molf-proto -p molf-core` — 956 прошли, 0 упал
 8 штатно пропущены; `cargo clippy -p molf -p molf-server --all-targets`
 — новых предупреждений нет; `cargo fmt --check` — чисто. Окно владельца
 вживую не проверялось.
+
+## 2026-10-19 — Строка «Claude is working…» в колонке чата
+
+Скриншот владельца: на широком окне строка состояния над полем стояла по
+краям окна — «Claude is working…» у левого, Stop у правого. Теперь она в
+той же колонке чтения (`COLUMN`), что поле и сообщения, Stop — у правого
+края поля. Тест слоя 2 `the_working_line_keeps_to_the_composer_s_column`
+(окно 2000 pt).

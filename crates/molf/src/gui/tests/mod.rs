@@ -311,7 +311,12 @@ fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: &'st
 /// Another host whose daemon says it runs on "devbox", in a window
 /// started against this machine's stand-in; its number and the window.
 fn with_devbox(cx: &mut TestAppContext) -> (super::table::HostId, AnyWindowHandle) {
-    launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"] }"#));
+    with_devbox_in(cx, r#"{ "hosts": ["devbox"] }"#)
+}
+
+/// [`with_devbox`] with this `settings.json`, which names devbox in `hosts`.
+fn with_devbox_in(cx: &mut TestAppContext, settings: &str) -> (super::table::HostId, AnyWindowHandle) {
+    launch_with_settings(cx, Daemon::default(), Some(settings));
     let devbox = Others::get(cx, "devbox");
     *devbox.0.machine.borrow_mut() = Some(super::host::driver::unknown("devbox"));
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_host(1, false, cx)));

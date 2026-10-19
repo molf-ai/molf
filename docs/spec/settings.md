@@ -60,7 +60,7 @@
     "copy_on_select": false, "clipboard_write": true, "primary_selection": true
   },
   "sidebar": { "side": "left", "conversations": 3, "stale_days": 14, "workspaces": "projects" },
-  "ports": { "auto": false },
+  "ports": { "auto": true },
   "agent": { "notify": "done", "sounds": { "done": "Glass", "waiting": "Ping" }, "volume": 0.6,
              "command": "claude --dangerously-skip-permissions",
              "codex_command": "codex --dangerously-bypass-approvals-and-sandbox",
@@ -136,8 +136,11 @@ worktree репозитория проекта попадают под него 
 старым для очистки; 0 — старыми бывают только смёрженные, а числа на
 шапке и вопросов хосту заранее нет ([sessions.md](sessions.md) S21,
 D352); `ports.auto` — пробрасывать порт сессии другого хоста сюда, как
-только она его слушает, а не по первому клику ([sessions.md](sessions.md)
-S20, D331); `hosts` — другие хосты окна, по имени для
+только она его слушает, чтобы `localhost:<порт>` здесь открывал сервер
+там; `false` — по первому клику по порту в списке сессий; по умолчанию
+`true` (D447, было `false` — D331), переключатель «Forward other hosts’
+ports» на странице Terminal окна настроек ([sessions.md](sessions.md)
+S20); `hosts` — другие хосты окна, по имени для
 `ssh` ([remote.md](remote.md) RM4, D201); `name` в `daemon.json` — как
 этот хост называется во всех окнах и на телефонах, `null` — имя
 машины в ОС ([remote.md](remote.md) RM7a, D218); `agents.track: false` — новые сессии без шимов агентов, агент

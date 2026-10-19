@@ -23,7 +23,7 @@ use crate::gui::look::{self, AgentLook};
 use crate::gui::scale::rems_from_px;
 use crate::gui::{
     control::control_with_id,
-    ports::Forwarding,
+    ports::{Forwarding, chip_label},
     shell::{self, Dragged, Shell},
     table::{Key, LOCAL},
 };
@@ -502,9 +502,10 @@ impl SessionList {
 
     /// The ports the session listens on (D330), lowest first, a few of
     /// them: each a click away from the browser — another host's forwarded
-    /// first (D331). A forwarded one is in the focus colour; "Stop
-    /// forwarding" is in the row's menu. Under the pointer the arrow gives
-    /// its place to a × that stops the server (D432).
+    /// as it appears (D447), or by the click (D331). A forwarded one is in
+    /// the focus colour, its tooltip naming the port here when that is
+    /// another; "Stop forwarding" is in the row's menu. Under the pointer
+    /// the arrow gives its place to a × that stops the server (D432).
     fn port_chips(&self, id: Key, info: &SessionInfo, shell: &Shell, cx: &Context<Self>) -> Vec<AnyElement> {
         let chrome = look::Chrome::of(cx.theme());
         let here = shell.far_name(id.host).is_none();
@@ -518,12 +519,7 @@ impl SessionList {
             .map(|&port| {
                 let number = port.to_string();
                 let forwarding = shell.forwarding(id.host, port);
-                let label = match (here, forwarding) {
-                    (true, _) => t!("port-open", port = number.as_str()),
-                    (false, None) => t!("port-forward-open", port = number.as_str()),
-                    (false, Some(Forwarding::Opening)) => t!("port-forwarding", port = number.as_str()),
-                    (false, Some(Forwarding::Open(local))) => t!("port-forwarded", local = local.to_string()),
-                };
+                let label = chip_label(here, port, forwarding);
                 let lit = matches!(forwarding, Some(Forwarding::Open(_)));
                 let selector = format!("port-{}-{port}", tag(id));
                 let tooltip: SharedString = label.clone().into();

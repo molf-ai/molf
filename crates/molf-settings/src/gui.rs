@@ -187,7 +187,9 @@ pub enum Side {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Ports {
     /// Forward a port of another host here as soon as a session there
-    /// listens on it, without a click; the browser still waits for one.
+    /// listens on it, without a click, so `localhost:<port>` opens it here
+    /// (D447); the browser still waits for a click. Off, the first click
+    /// on the port forwards it.
     pub auto: bool,
 }
 

@@ -500,7 +500,8 @@ impl Shell {
 
     /// The conversations the list offers under the folder at `index` of
     /// `all` (S13): of its host, filed by the rule the sessions are filed
-    /// by — the deepest folder holding it — newest first.
+    /// by — the deepest folder holding it, unless the conversation is in
+    /// another repository nested inside that folder (D441) — newest first.
     pub fn conversations_of<'a>(&'a self, all: &[ListFolder], index: usize) -> Vec<&'a Conversation> {
         let folder = &all[index];
         let Some(conversations) = self.conversations.by_host.get(&folder.host) else { return Vec::new() };
@@ -508,7 +509,10 @@ impl Shell {
             all.iter().map(|f| Folders { host: f.host, folders: f.folders.clone() }).collect();
         conversations
             .iter()
-            .filter(|c| projects::project_of(&folders, &folder.host, c.cwd.as_path()).map(|(i, _)| i) == Some(index))
+            .filter(|c| {
+                let repo = c.repo.as_ref().map(|repo| (repo.root.as_path(), repo.worktree.as_path()));
+                projects::project_of(&folders, &folder.host, c.cwd.as_path(), repo).map(|(i, _)| i) == Some(index)
+            })
             .collect()
     }
 
@@ -780,6 +784,7 @@ mod tests {
             title: "Fix the tests".into(),
             modified: 0,
             config_dir: None,
+            repo: None,
         };
         let line = |conversation: &Conversation| resume_line(conversation, Some("claude"));
         assert_eq!(line(&conversation).unwrap(), "claude --resume 5cbc7d5f-9fe5-46b1-97dc-bffe22cce137\r");

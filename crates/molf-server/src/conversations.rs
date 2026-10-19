@@ -13,13 +13,14 @@
 //! near the end.
 
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
 
-use molf_proto::{Conversation, WirePath};
+use molf_proto::{Conversation, Repo, WirePath};
 use serde_json::Value;
 
 /// How much of a transcript's beginning is read: its folder and first prompt.
@@ -187,11 +188,26 @@ pub fn last_used(home: &Path, folder: &Path) -> Option<u64> {
         .max()
 }
 
+/// The repository `cwd` is in now, as a session's is found (D441): what
+/// the window files a conversation by, so that one of a repository nested
+/// in a project's folder does not land under that project. Found once per
+/// folder in a listing — many conversations ran in one folder, and the
+/// walk up reads a few small files at every level. Without the branch:
+/// today's is not the one the conversation ran on.
+fn repo_of(cwd: &Path, known: &mut HashMap<PathBuf, Option<Repo>>) -> Option<Repo> {
+    known
+        .entry(cwd.to_path_buf())
+        .or_insert_with(|| crate::repo::resolve(cwd).map(|repo| Repo { branch: None, ..repo }))
+        .clone()
+}
+
 /// The conversations that ran in each of `folders` or inside it, newest
-/// first, at most `limit` per folder, none twice.
+/// first, at most `limit` per folder, none twice; each with the repository
+/// its folder is in.
 pub fn list(home: &Path, folders: &[PathBuf], limit: usize) -> Vec<Conversation> {
     let configs = configs(home, std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from));
     let mut found: Vec<Conversation> = Vec::new();
+    let mut repos: HashMap<PathBuf, Option<Repo>> = HashMap::new();
     for folder in folders.iter().filter(|f| f.is_absolute()) {
         let mut taken = 0;
         for candidate in candidates(&configs, folder).into_iter().take(limit * READ_PER_ANSWER) {
@@ -208,6 +224,7 @@ pub fn list(home: &Path, folders: &[PathBuf], limit: usize) -> Vec<Conversation>
                 continue;
             }
             taken += 1;
+            let repo = repo_of(&cwd, &mut repos);
             found.push(Conversation {
                 agent: "claude".into(),
                 id,
@@ -215,6 +232,7 @@ pub fn list(home: &Path, folders: &[PathBuf], limit: usize) -> Vec<Conversation>
                 title,
                 modified: candidate.modified,
                 config_dir: candidate.config.map(WirePath::new),
+                repo,
             });
         }
     }
@@ -312,6 +330,41 @@ mod tests {
         assert_eq!(both.len(), 2, "one per folder: {both:?}");
         assert!(both.iter().any(|c| c.id == "sibling"));
         assert!(list(home, &[PathBuf::from("relative")], 5).is_empty());
+    }
+
+    /// D441: each conversation listed says the repository its folder is in
+    /// — the checkout and the repository's root, a worktree inside it as
+    /// such — and none for a folder in no repository; no branch.
+    #[test]
+    fn a_listed_conversation_names_the_repository_it_ran_in() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let git = home.join("Git");
+        let repo = git.join("neurosima");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::create_dir_all(repo.join("src")).unwrap();
+        let own = repo.join(".git/worktrees/wf_1");
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("HEAD"), "ref: refs/heads/wf_1\n").unwrap();
+        fs::write(own.join("commondir"), "../..\n").unwrap();
+        let linked = repo.join(".claude/worktrees/wf_1");
+        fs::create_dir_all(&linked).unwrap();
+        fs::write(linked.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+        fs::create_dir_all(git.join("notes")).unwrap();
+        let text = |p: &Path| p.display().to_string();
+        let folders = [("in-repo", repo.join("src")), ("in-worktree", linked.clone()), ("plain", git.join("notes"))];
+        for (id, cwd) in folders {
+            write(&home, ".claude", &text(&cwd), id, &transcript(&text(&cwd), id, &[]));
+        }
+        let found = list(&home, std::slice::from_ref(&git), 10);
+        let repo_of = |id: &str| {
+            let conversation = found.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("{id} in {found:?}"));
+            conversation.repo.clone().map(|r| (r.root.0, r.worktree.0, r.branch))
+        };
+        assert_eq!(repo_of("in-repo"), Some((repo.clone(), repo.clone(), None)), "its checkout, no branch");
+        assert_eq!(repo_of("in-worktree"), Some((repo.clone(), linked, None)), "a worktree of it, by its root");
+        assert_eq!(repo_of("plain"), None, "in no repository");
     }
 
     /// D351: a worktree's last conversation is its own folder's, from any

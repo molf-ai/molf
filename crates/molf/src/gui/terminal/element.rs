@@ -14,8 +14,14 @@
 //! text changing — the cursor, the selection, a hovered link, search marks —
 //! is drawn over the rows rather than cut into them, so none of it spoils
 //! what is kept.
+//!
+//! Box drawing, blocks, braille and the Powerline arrows are not shaped:
+//! they are pieces of the cell rectangle ([`super::glyphs`], D355), painted
+//! on the same device-pixel edges as the backgrounds, so a logo of blocks
+//! or a frame of lines joins without seams whatever font the text is in.
 
 use std::{
+    borrow::Cow,
     cell::{Cell as SharedCell, RefCell},
     collections::HashMap,
     rc::Rc,
@@ -25,8 +31,8 @@ use std::{
 use gpui_kit::{
     App, Bounds, Element, ElementId, ElementInputHandler, Entity, FocusHandle, Font, FontStyle, FontWeight,
     GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Point,
-    ShapedLine, SharedString, StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, outline,
-    point, px, relative, rgb, size,
+    ShapedLine, SharedString, StrikethroughStyle, Style, TextAlign, TextRun, TransformationMatrix, UnderlineStyle,
+    Window, fill, outline, point, px, relative, rgb, size,
 };
 use molf_client::{
     grid::RowText,
@@ -36,7 +42,10 @@ use molf_client::{
 };
 use molf_proto::{Cell, Cells, CursorShape, Line, Span, Theme, attrs};
 
-use super::view::TerminalView;
+use super::{
+    glyphs::{self, Piece},
+    view::TerminalView,
+};
 
 /// Line height as a multiple of the font size. The engine thinks in rows, so
 /// this is what turns a panel's height into a row count (T3).
@@ -144,6 +153,8 @@ pub struct RowCache {
     /// By the address of the row. The entry holds the row, so the address
     /// cannot be reused by another row while it is here.
     rows: HashMap<usize, Rc<RowLayout>>,
+    /// How each drawn character looks in each cell size seen (D355).
+    looks: HashMap<LookKey, Look>,
 }
 
 /// One row, laid out and shaped.
@@ -151,6 +162,18 @@ struct RowLayout {
     _line: Line,
     backgrounds: Vec<Background>,
     batches: Vec<(u16, ShapedLine)>,
+    sprites: Vec<Sprite>,
+}
+
+/// A character the window draws instead of shaping (D355), in the colour
+/// its text has. Pixels come at paint: they depend on where the row is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Sprite {
+    col: u16,
+    /// Columns: two in a run of wide cells.
+    width: u16,
+    ch: char,
+    color: Hsla,
 }
 
 /// A stretch of one background colour, in whole columns.
@@ -193,11 +216,41 @@ fn foreground(span: &Span, colours: &Theme) -> Hsla {
     fg
 }
 
-/// Backgrounds and text batches of one row, in columns — no pixels and no
-/// window, so it is the same for every frame the row is on screen.
-fn layout_row(row: &[Span], colours: &Theme, base: &Font) -> (Vec<Background>, Vec<Batch>) {
+/// The span's text with every character the window draws itself (D355)
+/// taken out into `sprites` and a space left in its place: the columns
+/// after it stay where they are, and an underline runs on under it. A
+/// cluster stays with the font — a block with a variation selector or a
+/// combining mark is no longer just the block.
+fn draw_out<'a>(span: &'a Span, col: u16, color: Hsla, sprites: &mut Vec<Sprite>) -> Cow<'a, str> {
+    let per = match span.cells {
+        Cells::Narrow => 1,
+        Cells::Wide => 2,
+        Cells::Cluster { .. } => return Cow::Borrowed(&span.text),
+    };
+    // Most text is ASCII, and none of it is drawn.
+    if span.text.is_ascii() || !span.text.chars().any(glyphs::drawn) {
+        return Cow::Borrowed(&span.text);
+    }
+    let mut text = String::with_capacity(span.text.len());
+    for (i, ch) in span.text.chars().enumerate() {
+        if glyphs::drawn(ch) {
+            let at = col.saturating_add((i as u16).saturating_mul(per));
+            sprites.push(Sprite { col: at, width: per, ch, color });
+            text.push(' ');
+        } else {
+            text.push(ch);
+        }
+    }
+    Cow::Owned(text)
+}
+
+/// Backgrounds, text batches and drawn characters of one row, in columns —
+/// no pixels and no window, so it is the same for every frame the row is
+/// on screen.
+fn layout_row(row: &[Span], colours: &Theme, base: &Font) -> (Vec<Background>, Vec<Batch>, Vec<Sprite>) {
     let mut backgrounds: Vec<Background> = Vec::new();
     let mut batches: Vec<Batch> = Vec::new();
+    let mut sprites: Vec<Sprite> = Vec::new();
     let mut open: Option<Batch> = None;
     let mut col = 0u16;
     for span in row {
@@ -214,18 +267,20 @@ fn layout_row(row: &[Span], colours: &Theme, base: &Font) -> (Vec<Background>, V
                 _ => backgrounds.push(Background { col, width, color: bg }),
             }
         }
+        let fg = foreground(span, colours);
+        let text = draw_out(span, col, fg, &mut sprites);
         let underlined = span.attrs & attrs::UNDERLINE != 0;
         let struck = span.attrs & attrs::STRIKETHROUGH != 0;
         // Blank runs carry only a background; shaping spaces is work nobody
-        // sees, and most of a shell's screen is spaces.
-        if !underlined && !struck && span.text.bytes().all(|b| b == b' ') {
+        // sees, and most of a shell's screen is spaces — and a logo drawn
+        // of blocks is nothing but spaces left to shape.
+        if !underlined && !struck && text.bytes().all(|b| b == b' ') {
             batches.extend(open.take());
             col += width;
             continue;
         }
-        let fg = foreground(span, colours);
         let run = TextRun {
-            len: span.text.len(),
+            len: text.len(),
             font: font_of(base, span.attrs),
             color: fg,
             background_color: None,
@@ -239,7 +294,7 @@ fn layout_row(row: &[Span], colours: &Theme, base: &Font) -> (Vec<Background>, V
         };
         match open.as_mut() {
             Some(batch) if columns.is_some() && batch.columns == columns => {
-                batch.text.push_str(&span.text);
+                batch.text.push_str(&text);
                 match batch.runs.last_mut() {
                     Some(last) if TextRun { len: last.len, ..run.clone() } == *last => last.len += run.len,
                     _ => batch.runs.push(run),
@@ -247,13 +302,13 @@ fn layout_row(row: &[Span], colours: &Theme, base: &Font) -> (Vec<Background>, V
             }
             _ => {
                 batches.extend(open.take());
-                open = Some(Batch { col, text: span.text.clone(), runs: vec![run], columns });
+                open = Some(Batch { col, text: text.into_owned(), runs: vec![run], columns });
             }
         }
         col += width;
     }
     batches.extend(open);
-    (backgrounds, batches)
+    (backgrounds, batches, sprites)
 }
 
 fn shape(batch: Batch, metrics: Metrics, font_size: Pixels, window: &Window) -> (u16, ShapedLine) {
@@ -270,6 +325,16 @@ pub fn metrics(window: &Window, family: &SharedString, font_size: f32) -> Metric
     // `ch_advance` is the advance of `0`: for a monospace face, the cell.
     let cell_width = text_system.ch_advance(font_id, size).unwrap_or(size * 0.6);
     Metrics { cell_width, line_height: (size * LINE_HEIGHT).round() }
+}
+
+/// How thick a light line of the drawn characters is, in device pixels: an
+/// eighth of a cell's width, at least one — Alacritty's rule. Ghostty takes
+/// the font's underline thickness, which GPUI's text system keeps to itself;
+/// for Monaco 12 and Lilex 13 both give 1 px at 1× and 2 px at 2×. One value
+/// for the whole grid: cells differ in width by a device pixel, lines must
+/// not differ in weight.
+fn line_thickness(metrics: Metrics, scale: f32) -> i32 {
+    ((f32::from(metrics.cell_width) * scale / 8.0).round() as i32).max(1)
 }
 
 pub struct TerminalElement {
@@ -301,6 +366,9 @@ impl IntoElement for TerminalElement {
 
 pub struct Layout {
     metrics: Metrics,
+    grid: Grid,
+    /// Light line thickness of the drawn characters, device pixels.
+    light: i32,
     hitbox: Hitbox,
     rows: Vec<(u16, Rc<RowLayout>)>,
     overlays: Vec<(Bounds<Pixels>, Hsla)>,
@@ -311,28 +379,65 @@ pub struct Layout {
 
 struct Cursor {
     bounds: Bounds<Pixels>,
-    /// The cell's text in the background colour, drawn over a filled block
-    /// so that the character stays readable under it.
-    glyph: Option<ShapedLine>,
+    /// What stands in the cell, in the background colour, drawn over a
+    /// filled block so that the character stays readable under it.
+    glyph: Option<CursorGlyph>,
+}
+
+enum CursorGlyph {
+    /// Boxed: a shaped line is many times the size of the other variant.
+    Text(Box<ShapedLine>),
+    /// A character the window draws (D355), with the cells it covers.
+    Drawn { ch: char, col: u16, row: u16, width: u16 },
 }
 
 /// Where the cells of the picture are drawn: from the panel's origin, the
 /// picture shifted up by the fraction of a row scrolled past.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct Grid {
     origin: Point<Pixels>,
     metrics: Metrics,
     shift: Pixels,
+    /// Device pixels to a logical one: the window's scale factor.
+    scale: f32,
 }
 
 impl Grid {
+    /// The device pixel column the left edge of column `col` is on. Every
+    /// edge a cell is painted with comes from here or from [`Self::y_edge`]
+    /// — backgrounds, marks, the cursor, drawn characters — so neighbours
+    /// share one edge exactly, and nothing between them is left unlit or lit
+    /// twice at any zoom, display scale or fraction of a row scrolled (D355).
+    /// The cell is a fractional advance wide, so columns differ by a device
+    /// pixel; the text is placed by the advance, unrounded.
+    fn x_edge(&self, col: u32) -> i32 {
+        let x = f32::from(self.origin.x) + f32::from(self.metrics.cell_width) * col as f32;
+        (x * self.scale).round() as i32
+    }
+
+    fn y_edge(&self, row: u32) -> i32 {
+        let y = f32::from(self.origin.y) + f32::from(self.metrics.line_height) * row as f32 - f32::from(self.shift);
+        (y * self.scale).round() as i32
+    }
+
+    /// `width` cells from `col` on row `row`, in device pixels: left, top,
+    /// right, bottom.
+    fn device_cell(&self, col: u16, row: u16, width: u16) -> (i32, i32, i32, i32) {
+        let (col, row) = (col as u32, row as u32);
+        (self.x_edge(col), self.y_edge(row), self.x_edge(col + width as u32), self.y_edge(row + 1))
+    }
+
+    /// A device position as GPUI takes it. GPUI snaps every quad edge to
+    /// the device grid itself (`round_to_device_pixel` in `paint_quad`),
+    /// and `k / scale` comes back from that as exactly `k`.
+    fn logical(&self, x: f32, y: f32) -> Point<Pixels> {
+        point(px(x / self.scale), px(y / self.scale))
+    }
+
     /// `width` cells from `col` on row `row` of the picture.
     fn cell(&self, col: u16, row: u16, width: u16) -> Bounds<Pixels> {
-        let Metrics { cell_width, line_height, .. } = self.metrics;
-        Bounds::new(
-            point(self.origin.x + cell_width * col as f32, self.origin.y + line_height * row as f32 - self.shift),
-            size(cell_width * width as f32, line_height),
-        )
+        let (x0, y0, x1, y1) = self.device_cell(col, row, width);
+        Bounds::from_corners(self.logical(x0 as f32, y0 as f32), self.logical(x1 as f32, y1 as f32))
     }
 
     /// The picture's row of an absolute row, when it is among the `drawn`.
@@ -403,6 +508,13 @@ fn cursor(snapshot: &Snapshot, grid: Grid, at: Cell, shape: CursorShape, base: &
                 return None;
             }
             let span = &line[text.cells[index].span];
+            let mut chars = content.chars();
+            if let (Some(ch), None) = (chars.next(), chars.next())
+                && glyphs::drawn(ch)
+                && matches!(span.cells, Cells::Narrow | Cells::Wide)
+            {
+                return Some(CursorGlyph::Drawn { ch, col, row: at.row, width: wide });
+            }
             let run = TextRun {
                 len: content.len(),
                 font: font_of(base, span.attrs),
@@ -411,12 +523,12 @@ fn cursor(snapshot: &Snapshot, grid: Grid, at: Cell, shape: CursorShape, base: &
                 underline: None,
                 strikethrough: None,
             };
-            Some(window.text_system().shape_line(
+            Some(CursorGlyph::Text(Box::new(window.text_system().shape_line(
                 SharedString::from(content.to_string()),
                 px(snapshot.font_size),
                 &[run],
                 None,
-            ))
+            ))))
         })
         .flatten();
     Cursor { bounds, glyph }
@@ -480,7 +592,9 @@ impl Element for TerminalElement {
             });
         }
 
-        let grid = Grid { origin: bounds.origin, metrics, shift: metrics.line_height * snapshot.shift };
+        let scale = window.scale_factor();
+        let grid = Grid { origin: bounds.origin, metrics, shift: metrics.line_height * snapshot.shift, scale };
+        let light = line_thickness(metrics, scale);
 
         // A frame that arrived with another geometry than the panel has is
         // drawn as it came: what does not fit is clipped, what is missing is
@@ -497,9 +611,9 @@ impl Element for TerminalElement {
             let layout = match kept.get(&key).cloned().or_else(|| cache.rows.remove(&key)) {
                 Some(layout) => layout,
                 None => {
-                    let (backgrounds, batches) = layout_row(line, &snapshot.colours, &base);
+                    let (backgrounds, batches, sprites) = layout_row(line, &snapshot.colours, &base);
                     let batches = batches.into_iter().map(|batch| shape(batch, metrics, font_size, window)).collect();
-                    Rc::new(RowLayout { _line: line.clone(), backgrounds, batches })
+                    Rc::new(RowLayout { _line: line.clone(), backgrounds, batches, sprites })
                 }
             };
             kept.insert(key, layout.clone());
@@ -525,7 +639,7 @@ impl Element for TerminalElement {
             .cursor
             .filter(|(at, _)| at.row < drawn)
             .map(|(at, shape)| cursor(snapshot, grid, at, shape, &base, window));
-        Layout { metrics, hitbox, rows: laid_out, overlays, cursor, underline }
+        Layout { metrics, grid, light, hitbox, rows: laid_out, overlays, cursor, underline }
     }
 
     fn paint(
@@ -558,27 +672,38 @@ impl Element for TerminalElement {
         // while this terminal has the keyboard.
         window.handle_input(&self.focus, ElementInputHandler::new(bounds, self.view.clone()), cx);
 
-        let shift = metrics.line_height * self.snapshot.shift;
+        let (grid, light) = (layout.grid, layout.light);
+        // Text goes where the advance puts it, unrounded; GPUI places glyphs
+        // on subpixels. Edges of cells are the grid's.
         let at = |col: u16, row: u16| {
             point(
                 bounds.origin.x + metrics.cell_width * col as f32,
-                bounds.origin.y + metrics.line_height * row as f32 - shift,
+                bounds.origin.y + metrics.line_height * row as f32 - grid.shift,
             )
         };
         let fg = color(self.snapshot.colours.fg);
+        let mut cache = self.cache.borrow_mut();
+        let mut drawer = Drawer { grid, light, looks: &mut cache.looks, run: None };
         window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
             if self.snapshot.colours.bg != self.snapshot.card {
                 window.paint_quad(fill(bounds, color(self.snapshot.colours.bg).opacity(self.snapshot.opacity)));
             }
             for (row, laid_out) in &layout.rows {
                 for background in &laid_out.backgrounds {
-                    let origin = at(background.col, *row);
-                    let extent = size(metrics.cell_width * background.width as f32, metrics.line_height);
-                    window.paint_quad(fill(Bounds::new(origin, extent), color(background.color)));
+                    let cells = grid.cell(background.col, *row, background.width);
+                    window.paint_quad(fill(cells, color(background.color)));
                 }
             }
             for (rect, overlay) in &layout.overlays {
                 window.paint_quad(fill(*rect, *overlay));
+            }
+            // Drawn characters are text: over the marks, as a shaped `█`
+            // would be.
+            for (row, laid_out) in &layout.rows {
+                for sprite in &laid_out.sprites {
+                    drawer.draw(window, cx, (sprite.col, *row, sprite.width), sprite.ch, sprite.color);
+                }
+                drawer.finish(window);
             }
             for (row, laid_out) in &layout.rows {
                 for (col, shaped) in &laid_out.batches {
@@ -596,10 +721,117 @@ impl Element for TerminalElement {
                 return;
             }
             window.paint_quad(fill(cursor.bounds, paint));
-            if let Some(glyph) = &cursor.glyph {
-                let _ = glyph.paint(cursor.bounds.origin, metrics.line_height, TextAlign::Left, None, window, cx);
+            match &cursor.glyph {
+                Some(CursorGlyph::Text(glyph)) => {
+                    let _ = glyph.paint(cursor.bounds.origin, metrics.line_height, TextAlign::Left, None, window, cx);
+                }
+                Some(CursorGlyph::Drawn { ch, col, row, width }) => {
+                    let under = color(self.snapshot.colours.bg);
+                    drawer.draw(window, cx, (*col, *row, *width), *ch, under);
+                    drawer.finish(window);
+                }
+                None => {}
             }
         });
+    }
+}
+
+/// A drawn character in a cell of `w` × `h` device pixels with light lines
+/// `light` thick: what its [`Look`] is kept by.
+type LookKey = (char, i32, i32, i32);
+
+/// More looks than any screen holds — a few characters in two or three cell
+/// sizes. Past it the kept looks are dropped and made again: zoom after zoom
+/// must not grow them for ever.
+const LOOKS: usize = 4096;
+
+/// How a drawn character is painted in a cell of one size, worked out once.
+/// Every GPUI primitive costs about a microsecond a frame (measured: a
+/// screen of `⣿` as eight quads a cell took 25 ms a frame, text 4.9), so a
+/// character is one primitive: a lone rectangle a quad, anything else one
+/// sprite GPUI rasterises from SVG into its atlas once — a glyph of our own,
+/// as Ghostty's sprite face is.
+#[derive(Debug)]
+enum Look {
+    Nothing,
+    Rect {
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+        alpha: f32,
+    },
+    /// `key` names the atlas tile; GPUI keeps it by name and size.
+    Sprite {
+        key: SharedString,
+        svg: Arc<[u8]>,
+    },
+}
+
+fn look((ch, w, h, light): LookKey) -> Look {
+    let mut pieces = Vec::new();
+    glyphs::draw(ch, w, h, light, &mut pieces);
+    match pieces[..] {
+        [] => Look::Nothing,
+        [Piece::Rect { x0, y0, x1, y1, alpha }] => Look::Rect { x0, y0, x1, y1, alpha },
+        _ => Look::Sprite {
+            key: format!("molf/drawn/{:x}/{w}x{h}/{light}", ch as u32).into(),
+            svg: glyphs::svg(&pieces, w, h).into_bytes().into(),
+        },
+    }
+}
+
+/// Paints drawn characters left to right along a row. A rectangle that
+/// starts where the last one ended, as high and in its colour, extends it:
+/// a run of `─` or `█` is one quad.
+struct Drawer<'a> {
+    grid: Grid,
+    light: i32,
+    looks: &'a mut HashMap<LookKey, Look>,
+    run: Option<(i32, i32, i32, i32, Hsla)>,
+}
+
+impl Drawer<'_> {
+    /// `ch` over `width` cells from `col` on `row`, on the cells' own device
+    /// edges.
+    fn draw(&mut self, window: &mut Window, cx: &App, (col, row, width): (u16, u16, u16), ch: char, color: Hsla) {
+        let (x0, y0, x1, y1) = self.grid.device_cell(col, row, width);
+        if self.looks.len() >= LOOKS {
+            self.looks.clear();
+        }
+        let key = (ch, x1 - x0, y1 - y0, self.light);
+        match self.looks.entry(key).or_insert_with(|| look(key)) {
+            Look::Nothing => {}
+            Look::Rect { x0: left, y0: top, x1: right, y1: bottom, alpha } => {
+                let rect = (x0 + *left, y0 + *top, x0 + *right, y0 + *bottom, color.opacity(*alpha));
+                match &mut self.run {
+                    Some(run) if run.2 == rect.0 && (run.1, run.3, run.4) == (rect.1, rect.3, rect.4) => run.2 = rect.2,
+                    _ => Self::quad(window, &self.grid, self.run.replace(rect)),
+                }
+            }
+            Look::Sprite { key, svg } => {
+                let cell = Bounds::from_corners(
+                    self.grid.logical(x0 as f32, y0 as f32),
+                    self.grid.logical(x1 as f32, y1 as f32),
+                );
+                let unit = TransformationMatrix::unit();
+                if let Err(error) = window.paint_svg(cell, key.clone(), Some(svg), unit, color, cx) {
+                    tracing::debug!("drawn character {ch:?} not rasterised: {error}");
+                }
+            }
+        }
+    }
+
+    /// Paints the run in hand: at the end of a row, before another one.
+    fn finish(&mut self, window: &mut Window) {
+        Self::quad(window, &self.grid, self.run.take());
+    }
+
+    fn quad(window: &mut Window, grid: &Grid, rect: Option<(i32, i32, i32, i32, Hsla)>) {
+        if let Some((x0, y0, x1, y1, color)) = rect {
+            let bounds = Bounds::from_corners(grid.logical(x0 as f32, y0 as f32), grid.logical(x1 as f32, y1 as f32));
+            window.paint_quad(fill(bounds, color));
+        }
     }
 }
 
@@ -622,7 +854,7 @@ mod tests {
             span("  ", Some(1), Cells::Narrow),
             span("日本", Some(2), Cells::Wide),
         ];
-        let (backgrounds, batches) = layout_row(&row, &THEME, &base);
+        let (backgrounds, batches, _) = layout_row(&row, &THEME, &base);
         assert_eq!(
             backgrounds,
             vec![Background { col: 0, width: 4, color: 1 }, Background { col: 4, width: 4, color: 2 }]
@@ -643,11 +875,11 @@ mod tests {
         ];
         let mut theme = THEME;
         theme.ansi[3] = 0x123456;
-        let (backgrounds, _) = layout_row(&row, &theme, &base);
+        let (backgrounds, _, _) = layout_row(&row, &theme, &base);
         let colours: Vec<u32> = backgrounds.iter().map(|b| b.color).collect();
         assert_eq!(colours, vec![0x123456, 0xffffff]);
         let light = Theme { fg: 0x101010, ..theme };
-        let (backgrounds, _) = layout_row(&row, &light, &base);
+        let (backgrounds, _, _) = layout_row(&row, &light, &base);
         assert_eq!(backgrounds[1].color, 0x101010, "inverse stands on this theme's text colour");
     }
 
@@ -663,7 +895,7 @@ mod tests {
             Span { text: "c".into(), bg: Some(Colour::Ansi(0)), ..Span::default() },
             Span { text: "d".into(), bg: None, ..Span::default() },
         ];
-        let (backgrounds, _) = layout_row(&row, &THEME, &base);
+        let (backgrounds, _, _) = layout_row(&row, &THEME, &base);
         assert_eq!(backgrounds, vec![Background { col: 2, width: 1, color: 0x30 }]);
     }
 
@@ -677,9 +909,133 @@ mod tests {
             span("e\u{301}", None, Cells::Cluster { wide: false }),
             span("c", None, Cells::Narrow),
         ];
-        let (_, batches) = layout_row(&row, &THEME, &base);
+        let (_, batches, _) = layout_row(&row, &THEME, &base);
         let placed: Vec<(u16, &str, usize)> = batches.iter().map(|b| (b.col, b.text.as_str(), b.runs.len())).collect();
         assert_eq!(placed, vec![(0, "ab", 2), (2, "e\u{301}", 1), (3, "c", 1)]);
+    }
+
+    fn drawn(sprites: &[Sprite]) -> Vec<(u16, u16, char)> {
+        sprites.iter().map(|s| (s.col, s.width, s.ch)).collect()
+    }
+
+    /// D355: Claude Code's logo is drawn, not shaped — nothing of it is left
+    /// for the font, so a fallback face's metrics cannot open gaps in it.
+    #[test]
+    fn pseudographics_are_drawn_and_leave_spaces_behind() {
+        let base = gpui_kit::font("Lilex");
+        let (_, batches, sprites) = layout_row(&[span("▐▛███▜▌", None, Cells::Narrow)], &THEME, &base);
+        assert!(batches.is_empty(), "a logo of blocks leaves nothing to shape: {batches:?}");
+        let cols: Vec<u16> = sprites.iter().map(|s| s.col).collect();
+        assert_eq!(cols, (0..7).collect::<Vec<_>>());
+        assert_eq!(sprites[1].ch, '▛');
+
+        // Text around a frame keeps its columns: the frame becomes spaces.
+        let (_, batches, sprites) = layout_row(&[span("│ab│", None, Cells::Narrow)], &THEME, &base);
+        let placed: Vec<(u16, &str)> = batches.iter().map(|b| (b.col, b.text.as_str())).collect();
+        assert_eq!(placed, vec![(0, " ab ")]);
+        assert_eq!(batches[0].runs[0].len, 4, "the run measures the text it is shaped with");
+        assert_eq!(drawn(&sprites), vec![(0, 1, '│'), (3, 1, '│')]);
+
+        // An underline runs on under drawn blocks.
+        let underlined = Span { text: "███".into(), attrs: attrs::UNDERLINE, ..Span::default() };
+        let (_, batches, sprites) = layout_row(&[underlined], &THEME, &base);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].text, "   ");
+        assert_eq!(sprites.len(), 3);
+
+        // Wide cells: a sprite covers both columns.
+        let (_, batches, sprites) = layout_row(&[span("██", None, Cells::Wide)], &THEME, &base);
+        assert!(batches.is_empty());
+        assert_eq!(drawn(&sprites), vec![(0, 2, '█'), (2, 2, '█')]);
+
+        // A block with a variation selector is a cluster: the font's.
+        let (_, batches, sprites) =
+            layout_row(&[span("█\u{FE0F}", None, Cells::Cluster { wide: false })], &THEME, &base);
+        assert!(sprites.is_empty());
+        assert_eq!(batches[0].text, "█\u{FE0F}");
+
+        // A sprite after other spans starts where they end.
+        let row = [span("ab", None, Cells::Narrow), span("日", None, Cells::Wide), span("x╭", None, Cells::Narrow)];
+        let (_, _, sprites) = layout_row(&row, &THEME, &base);
+        assert_eq!(drawn(&sprites), vec![(5, 1, '╭')]);
+    }
+
+    #[test]
+    fn a_drawn_character_takes_its_texts_colour() {
+        let base = gpui_kit::font("Lilex");
+        let faint =
+            Span { text: "█".into(), fg: Some(Colour::Rgb(0x123456)), attrs: attrs::FAINT, ..Span::default() };
+        let (_, _, sprites) = layout_row(&[faint], &THEME, &base);
+        let expected: Hsla = rgb(0x123456).into();
+        assert_eq!(sprites[0].color, expected.opacity(0.6), "faint is faint here too");
+        let bold = Span { text: "─".into(), attrs: attrs::BOLD, ..Span::default() };
+        let (_, _, sprites) = layout_row(&[bold], &THEME, &base);
+        assert_eq!(sprites[0].color, color(THEME.fg));
+    }
+
+    /// GPUI's own rounding of a quad edge: half toward zero
+    /// (`round_to_device_pixel`, private to it).
+    fn gpui_snap(logical: f32, scale: f32) -> f32 {
+        let value = logical * scale;
+        (value.abs() - 0.5).ceil().copysign(value)
+    }
+
+    /// D355's "no seams" rests on this: a cell's edges are device pixels
+    /// `k`, handed to GPUI as `k / scale`, and GPUI's own snapping gives `k`
+    /// back — also for a right edge it computes as origin plus size.
+    #[test]
+    fn device_edges_survive_gpuis_snapping() {
+        for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+            for k in 0..20_000 {
+                let logical = k as f32 / scale;
+                assert_eq!(gpui_snap(logical, scale) as i32, k, "{k} at {scale}×");
+                let from = (k / 3) as f32 / scale;
+                let right = from + (logical - from);
+                assert_eq!(gpui_snap(right, scale) as i32, k, "right edge {k} at {scale}×");
+            }
+        }
+    }
+
+    #[test]
+    fn neighbouring_cells_share_their_edges() {
+        let metrics = Metrics { cell_width: px(7.2246), line_height: px(16.) };
+        for scale in [1.0f32, 1.25, 1.5, 2.0, 3.0] {
+            let grid = Grid { origin: point(px(203.37), px(51.6)), metrics, shift: px(0.37 * 16.), scale };
+            for row in 0..40u16 {
+                for col in 0..120u16 {
+                    let here = grid.device_cell(col, row, 1);
+                    let right = grid.device_cell(col + 1, row, 1);
+                    let below = grid.device_cell(col, row + 1, 1);
+                    assert!(here.0 < here.2 && here.1 < here.3, "{here:?} at {scale}×");
+                    assert_eq!(here.2, right.0);
+                    assert_eq!(here.3, below.1);
+                    let wide = grid.device_cell(col, row, 2);
+                    assert_eq!((wide.0, wide.2), (here.0, right.2), "a wide cell is its two columns");
+                    // What GPUI paints for `grid.cell` is exactly the device cell.
+                    let bounds = grid.cell(col, row, 1);
+                    let snapped = (
+                        gpui_snap(f32::from(bounds.left()), scale) as i32,
+                        gpui_snap(f32::from(bounds.top()), scale) as i32,
+                        gpui_snap(f32::from(bounds.right()), scale) as i32,
+                        gpui_snap(f32::from(bounds.bottom()), scale) as i32,
+                    );
+                    assert_eq!(snapped, here, "col {col} row {row} at {scale}×");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn line_thickness_follows_the_cell_in_device_pixels() {
+        let monaco = Metrics { cell_width: px(7.2246), line_height: px(16.) };
+        assert_eq!(line_thickness(monaco, 1.0), 1);
+        assert_eq!(line_thickness(monaco, 2.0), 2);
+        let lilex = Metrics { cell_width: px(7.8), line_height: px(17.) };
+        assert_eq!(line_thickness(lilex, 2.0), 2);
+        let tiny = Metrics { cell_width: px(3.0), line_height: px(6.) };
+        assert_eq!(line_thickness(tiny, 1.0), 1, "never under a pixel");
+        let big = Metrics { cell_width: px(10.8), line_height: px(23.) };
+        assert_eq!(line_thickness(big, 2.0), 3);
     }
 
     /// A6 asks for a 120×40 frame in 2 ms on the GPUI thread. Shaping needs a
@@ -710,5 +1066,60 @@ mod tests {
             }
         }
         eprintln!("layout of 40 changed rows of 120 columns: {:?}", started.elapsed() / runs);
+
+        // A screen of frames: a TUI's boxes, every row of them drawn.
+        let frame: Vec<Vec<Span>> = (0..40)
+            .map(|n| {
+                (0..6)
+                    .map(|w| Span {
+                        text: format!("│ {n:03} ─┼─ {w} ╭──╮ ┄┄ ░▒▓ │ ab "),
+                        fg: Some(Colour::Ansi(w as u8)),
+                        ..Span::default()
+                    })
+                    .collect()
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            for row in &frame {
+                std::hint::black_box(layout_row(row, &THEME, &base));
+            }
+        }
+        eprintln!("layout of 40 changed rows of box drawing: {:?}", started.elapsed() / runs);
+    }
+
+    /// What a screen of drawn characters costs before GPUI sees it: 120×40
+    /// of `⣿`, the worst a braille graph (btop) can do — its pieces once
+    /// (a look per cell size), then a frame of looking them up.
+    /// `cargo test -p molf --release -- --ignored --nocapture bench_looks`
+    #[test]
+    #[ignore]
+    fn bench_looks_of_a_braille_screen() {
+        let metrics = Metrics { cell_width: px(7.2246), line_height: px(16.) };
+        let grid = Grid { origin: point(px(203.37), px(51.6)), metrics, shift: px(0.), scale: 2.0 };
+        let light = line_thickness(metrics, 2.0);
+        let mut looks: HashMap<LookKey, Look> = HashMap::new();
+        let frame = |looks: &mut HashMap<LookKey, Look>| {
+            let mut sprites = 0;
+            for row in 0..40 {
+                for col in 0..120 {
+                    let (x0, y0, x1, y1) = grid.device_cell(col, row, 1);
+                    let key = ('⣿', x1 - x0, y1 - y0, light);
+                    if let Look::Sprite { .. } = looks.entry(key).or_insert_with(|| look(key)) {
+                        sprites += 1;
+                    }
+                }
+            }
+            sprites
+        };
+        let started = std::time::Instant::now();
+        let sprites = frame(&mut looks);
+        eprintln!("looks of 120×40 ⣿, first frame: {:?}, {} looks, {sprites} sprites", started.elapsed(), looks.len());
+        let runs = 200;
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            std::hint::black_box(frame(&mut looks));
+        }
+        eprintln!("looks of 120×40 ⣿, a frame after: {:?}", started.elapsed() / runs);
     }
 }

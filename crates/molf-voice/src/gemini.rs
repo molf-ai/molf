@@ -76,7 +76,7 @@ impl Request {
             "input": [{
                 "type": "audio",
                 "data": base64::engine::general_purpose::STANDARD.encode(wav),
-                "mime_type": "audio/wav",
+                "mime_type": mime_type(wav),
             }],
             "generation_config": { "transcription_config": config },
         })
@@ -101,6 +101,25 @@ impl Request {
         let status = reply.status().as_u16();
         let text = reply.body_mut().read_to_string().map_err(|error| Error::Transport(error.to_string()))?;
         parse_reply(status, &text)
+    }
+}
+
+/// What the recording is, by its first bytes. The window's is always WAV;
+/// a file handed to `ctl transcribe` (D388) may be a voice note in another
+/// container, and the service is told which rather than left to guess.
+/// Unknown is called WAV: the service then says what it thinks.
+fn mime_type(audio: &[u8]) -> &'static str {
+    let at = |start: usize, magic: &[u8]| audio.get(start..start + magic.len()) == Some(magic);
+    if at(0, b"OggS") {
+        "audio/ogg"
+    } else if at(0, b"fLaC") {
+        "audio/flac"
+    } else if at(0, b"FORM") && (at(8, b"AIFF") || at(8, b"AIFC")) {
+        "audio/aiff"
+    } else if at(0, b"ID3") || (audio.len() > 1 && audio[0] == 0xff && audio[1] & 0xe0 == 0xe0) {
+        "audio/mp3"
+    } else {
+        "audio/wav"
     }
 }
 
@@ -171,6 +190,19 @@ mod tests {
         assert_eq!(config["mode"], json!({ "type": "verbatim" }));
         assert_eq!(config["language_codes"], json!(["ru-RU", "en-US"]));
         assert_eq!(config["custom_vocabulary"], json!(["molf", "Claude Code"]));
+    }
+
+    #[test]
+    fn a_file_is_sent_as_what_it_is() {
+        assert_eq!(mime_type(&crate::wav::wrap(&[0; 4])), "audio/wav");
+        assert_eq!(mime_type(b"OggS\0\x02"), "audio/ogg");
+        assert_eq!(mime_type(b"fLaC\0"), "audio/flac");
+        assert_eq!(mime_type(b"FORM\0\0\0\x10AIFF"), "audio/aiff");
+        assert_eq!(mime_type(b"ID3\x04"), "audio/mp3");
+        assert_eq!(mime_type(&[0xff, 0xfb, 0x90]), "audio/mp3");
+        assert_eq!(mime_type(b""), "audio/wav");
+        let body: Value = serde_json::from_str(&request(Mode::Smart).body(b"OggS")).unwrap();
+        assert_eq!(body["input"][0]["mime_type"], "audio/ogg");
     }
 
     /// The reply of 2026-09-23, trimmed to what is read.

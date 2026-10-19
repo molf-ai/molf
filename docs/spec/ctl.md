@@ -12,7 +12,8 @@ NeuroSima на opolelink, который до этого ходил в Orca. Д�
 
 **CT1. Подкоманда `molf-server`** (D305). `molf-server ctl <команда>`:
 `sessions`, `screen`, `send`, `new`, `wait`, `last-message`, `kill`,
-`worktree new`; `help` — их перечень из каталога. Каталоги — теми же
+`worktree new`, `integrations` ([integrations.md](integrations.md) IN15);
+`help` — их перечень из каталога. Каталоги — теми же
 `--config-dir`, `--state-dir`, `--runtime-dir`, что у остальных команд
 (RM1), в любом месте строки. Неизвестная команда или флаг, флаг чужой
 команды, лишнее слово — отказ с кодом 2, ничего не угадывается: опечатка

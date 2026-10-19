@@ -317,13 +317,15 @@ impl Shell {
     /// The question of a close that would end a program (D115), in the
     /// window that shows the session.
     fn ask_close(&mut self, session: Key, incarnation: u32, program: String, cx: &mut Context<Self>) {
-        let Some(name) = self.session(session).map(|s| s.name.clone()) else { return };
+        use crate::gui::sessions::{Asked, ask_stop, runs_claude};
+        let Some(info) = self.session(session) else { return };
+        let (name, deletable) = (info.name.clone(), runs_claude(info));
         let window = self.window_of_session(session).unwrap_or(self.layout.model().active_window());
         let Some(handle) = self.handle(window) else { return };
         // Outside the shell's update: the dialog reads the shell as it draws.
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
-                crate::gui::sessions::confirm_close(session, incarnation, name, program, window, cx)
+                ask_stop(session, incarnation, name, Asked::Close { program }, deletable, window, cx)
             });
         });
     }

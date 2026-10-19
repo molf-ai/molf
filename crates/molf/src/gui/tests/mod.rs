@@ -7,6 +7,7 @@ mod accounts;
 mod attention;
 mod changes;
 mod chat;
+mod delete;
 mod fake_daemon;
 mod gone;
 mod hosts;

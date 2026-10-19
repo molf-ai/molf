@@ -24,6 +24,7 @@ mod rtt;
 mod sessions;
 pub(crate) mod settings;
 pub(crate) mod spaces;
+pub(crate) mod trash;
 mod tray;
 
 use std::{

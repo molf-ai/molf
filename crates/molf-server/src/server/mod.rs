@@ -25,6 +25,7 @@ use molf_proto::{
 use crate::{entry::Entry, hub::Hub, net::Peer, registry::Outbox, tracker::ScreenTracker};
 
 mod calls;
+mod conversations;
 mod gate;
 mod git;
 mod input;

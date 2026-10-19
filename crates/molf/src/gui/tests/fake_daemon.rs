@@ -67,6 +67,14 @@ pub(super) struct StandIn {
     /// The agents' past conversations `Conversations` answers with, all of
     /// them whatever folders are asked about (S13).
     pub(super) conversations: RefCell<Vec<molf_proto::Conversation>>,
+    /// The conversation each session's agent is in, by session: what
+    /// "Stop and delete" deletes (D444).
+    pub(super) in_session: RefCell<std::collections::HashMap<u64, String>>,
+    /// Conversations `DeleteConversation` moved, by the name it gave them;
+    /// `RestoreConversation` lists them again.
+    pub(super) trash: RefCell<Vec<(String, molf_proto::Conversation)>>,
+    /// Why `DeleteConversation` deletes nothing; `None` deletes.
+    pub(super) refuse_delete: RefCell<Option<molf_proto::ConversationFailure>>,
     /// What `WorktreeBases` answers (D315); `None` is a folder in no
     /// repository.
     pub(super) bases: RefCell<Option<molf_proto::WorktreeBases>>,
@@ -374,6 +382,8 @@ impl StandIn {
             Call::Conversations { .. } => {
                 (CallResult::Conversations { conversations: self.conversations.borrow().clone() }, Vec::new())
             }
+            Call::DeleteConversation { conversation } => self.delete_conversation(conversation, &mut sessions),
+            Call::RestoreConversation { trashed } => (self.restore_conversation(&trashed), Vec::new()),
             call @ (Call::WorktreeBases { .. }
             | Call::CreateWorktree(_)
             | Call::WorktreeState { .. }
@@ -395,6 +405,47 @@ impl StandIn {
             Call::Upload(piece) => (self.upload(&piece), Vec::new()),
             _ => (CallResult::Ok, Vec::new()),
         }
+    }
+
+    /// A conversation into the trash (D444): one listed, by its id; or the
+    /// one a session's agent is in, the session stopped first as `Kill`
+    /// stops it.
+    fn delete_conversation(
+        &self,
+        which: molf_proto::WhichConversation,
+        sessions: &mut Vec<SessionInfo>,
+    ) -> (CallResult, Vec<Update>) {
+        use molf_proto::{ConversationFailure, DeletedConversation, WhichConversation};
+        let (id, updates) = match which {
+            WhichConversation::Listed { id, .. } => (Some(id), Vec::new()),
+            WhichConversation::Session { session, .. } => {
+                sessions.retain(|s| s.id != session);
+                (self.in_session.borrow_mut().remove(&session.0), vec![Update::SessionRemoved { session }])
+            }
+        };
+        if let Some(why) = self.refuse_delete.borrow().clone() {
+            return (CallResult::ConversationRefused(why), updates);
+        }
+        let Some(id) = id else {
+            return (CallResult::ConversationRefused(ConversationFailure::NoConversation), updates);
+        };
+        let mut conversations = self.conversations.borrow_mut();
+        let Some(at) = conversations.iter().position(|c| c.id == id) else {
+            return (CallResult::ConversationRefused(ConversationFailure::NotFound), updates);
+        };
+        let trashed = format!("1-{id}");
+        self.trash.borrow_mut().push((trashed.clone(), conversations.remove(at)));
+        (CallResult::ConversationDeleted(DeletedConversation { id, trashed }), updates)
+    }
+
+    /// The Undo: listed again.
+    fn restore_conversation(&self, trashed: &str) -> CallResult {
+        let mut trash = self.trash.borrow_mut();
+        let Some(at) = trash.iter().position(|(name, _)| name == trashed) else {
+            return CallResult::ConversationRefused(molf_proto::ConversationFailure::NotFound);
+        };
+        self.conversations.borrow_mut().push(trash.remove(at).1);
+        CallResult::Ok
     }
 
     /// A picture for the agent (D364): each piece taken, the last answered

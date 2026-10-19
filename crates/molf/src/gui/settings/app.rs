@@ -220,6 +220,14 @@ impl SettingsView {
                 Some(t!("settings-confirm-close-about").into()),
                 toggle("confirm-close", "confirm_close", t!("settings-confirm-close"), terminal.confirm_close),
             ),
+            // Where "Don't ask again" in the stop question is taken back
+            // (D444), beside the question of the tab's close.
+            row(
+                colors,
+                t!("settings-confirm-stop"),
+                Some(t!("settings-confirm-stop-about").into()),
+                toggle("confirm-stop", "confirm_stop", t!("settings-confirm-stop"), terminal.confirm_stop),
+            ),
         ];
         behavior.extend(self.option_as_alt(colors, cx));
 

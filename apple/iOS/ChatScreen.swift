@@ -249,6 +249,21 @@ struct PendingBubble: View {
                         Image(systemName: "checkmark")
                     }
                     .foregroundStyle(Theme.muted)
+                case .notTaken:
+                    // The agent sat at its prompt and never took it in
+                    // (D448): the same ways out as a refused one.
+                    Label {
+                        Text(.chatNotTaken)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                    }
+                    .foregroundStyle(Theme.needsYou)
+                    Button(.retry, action: retry)
+                        .buttonStyle(.borderless)
+                        .tint(Theme.accent)
+                    Button(.chatDelete, role: .destructive, action: forget)
+                        .buttonStyle(.borderless)
+                        .tint(Theme.error)
                 case .refused:
                     Label {
                         Text(.chatRefused)

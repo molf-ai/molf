@@ -517,10 +517,11 @@ fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, at
 }
 
 /// A wait the link asked for: one of every link's, or the end of a trip's
-/// grace (D126).
+/// grace (D126); or the deadline of a chat's delivered message (D448).
 enum Due {
     Link(Timer),
     Grace(u64),
+    Chat,
 }
 
 struct Worker {
@@ -555,10 +556,11 @@ impl Worker {
             let (due, later): (Vec<_>, Vec<_>) = self.timers.drain(..).partition(|(at, _)| *at <= now);
             self.timers = later;
             for (_, due) in due {
-                self.link(match due {
-                    Due::Link(timer) => common::Event::Fired(timer, SystemTime::now()).into(),
-                    Due::Grace(trip) => Event::GraceOver(trip),
-                });
+                match due {
+                    Due::Link(timer) => self.link(common::Event::Fired(timer, SystemTime::now()).into()),
+                    Due::Grace(trip) => self.link(Event::GraceOver(trip)),
+                    Due::Chat => self.follow_chats(),
+                }
             }
         }
         self.model.lock().client = None;
@@ -589,9 +591,10 @@ impl Worker {
                             tracing::info!(session = session.0, "chat message refused: {error}");
                             chat.store.refused(id);
                         }
-                        _ => chat.store.delivered(id),
+                        _ => chat.store.delivered(id, Instant::now()),
                     }
                 }
+                self.follow_chats();
                 self.inner.listener.chat_changed(self.host.clone(), session.0);
             }
             Msg::Answered(CallResult::Error(error)) => {
@@ -601,6 +604,47 @@ impl Worker {
             Msg::Answered(_) => {}
             // News of a try that is over says nothing about the one now.
             Msg::Reached(..) | Msg::Client(..) | Msg::Synced(..) | Msg::Attached(..) | Msg::Stop => {}
+        }
+    }
+
+    /// The chats' messages in the agent's input against their agent
+    /// (D448), as the window does it: each chat told what its session's
+    /// agent does now, the messages whose time at an idle prompt ran out
+    /// said not taken, and the next deadline waited for. The list and this
+    /// host's model are never held together (`Inner::lists`).
+    fn follow_chats(&mut self) {
+        let now = Instant::now();
+        let sessions: Vec<SessionId> = self.model.lock().chats.keys().copied().collect();
+        let states: Vec<(SessionId, Option<molf_proto::AgentState>)> = {
+            let lists = self.inner.lists.lock();
+            sessions
+                .into_iter()
+                .map(|session| {
+                    let info = lists.sessions().get(&crate::api::Key::new(self.host.as_str(), session.0));
+                    (session, info.and_then(|info| info.agent.as_ref()).map(|agent| agent.state))
+                })
+                .collect()
+        };
+        let (expired, next) = {
+            let mut model = self.model.lock();
+            let mut expired = Vec::new();
+            let mut next: Option<Instant> = None;
+            for (session, state) in states {
+                let Some(chat) = model.chats.get_mut(&session) else { continue };
+                chat.store.agent(state, now);
+                if chat.store.expire(now) {
+                    expired.push(session);
+                }
+                next = next.into_iter().chain(chat.store.deadline()).min();
+            }
+            (expired, next)
+        };
+        self.timers.retain(|(_, due)| !matches!(due, Due::Chat));
+        if let Some(at) = next {
+            self.timers.push((at, Due::Chat));
+        }
+        for session in expired {
+            self.inner.listener.chat_changed(self.host.clone(), session.0);
         }
     }
 
@@ -749,6 +793,7 @@ impl Worker {
                 self.take_accounts(molf_proto::Provider::Claude, state.accounts.clone());
                 self.take_accounts(molf_proto::Provider::Codex, state.codex_accounts.clone());
                 self.inner.synced(&self.host, state);
+                self.follow_chats();
                 Ok(())
             }
             CallResult::Error(error) => Err(Some(error)),
@@ -949,6 +994,8 @@ impl Worker {
                     self.model.lock().showings.remove(session);
                 }
                 self.inner.updated(&self.host, update);
+                // An agent that began or ended a turn moves the chats' clocks.
+                self.follow_chats();
             }
             Update::DevicePaired { .. }
             | Update::PairingClosed { .. }

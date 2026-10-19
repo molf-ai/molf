@@ -248,6 +248,9 @@ pub struct ChatView {
     /// now, by item number, with the item's text to make sure it is still
     /// that message: the conversation keeps only a count of them.
     sent_thumbs: HashMap<u64, (String, Thumbs)>,
+    /// Wakes the chat when a delivered message is due to be said not taken
+    /// (D448); a new one replaces it.
+    expiry: Option<gpui_kit::Task<()>>,
     _subscription: Subscription,
 }
 
@@ -287,6 +290,7 @@ impl ChatView {
             state: None,
             sent: BTreeMap::new(),
             sent_thumbs: HashMap::new(),
+            expiry: None,
             _subscription: subscription,
         }
     }
@@ -339,9 +343,31 @@ impl ChatView {
         }
         let was_working = self.working();
         self.state = state;
+        // The executor's clock: the tests' moves when they say.
+        self.store.agent(state, cx.background_executor().now());
+        self.watch_taking(cx);
         if self.working() != was_working {
             self.rebuild(cx);
         }
+    }
+
+    /// Wakes at the next delivered message's deadline, the agent staying
+    /// as it is (D448); none due, none waited for.
+    fn watch_taking(&mut self, cx: &mut Context<Self>) {
+        let Some(deadline) = self.store.deadline() else {
+            self.expiry = None;
+            return;
+        };
+        let wait = deadline.saturating_duration_since(cx.background_executor().now());
+        self.expiry = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.store.expire(cx.background_executor().now()) {
+                    view.rebuild(cx);
+                }
+                view.watch_taking(cx);
+            });
+        }));
     }
 
     fn working(&self) -> bool {
@@ -501,7 +527,8 @@ impl ChatView {
                 _ => {
                     if let Some(view) = view.upgrade() {
                         view.update(cx, |view, cx| {
-                            view.store.delivered(id);
+                            view.store.delivered(id, cx.background_executor().now());
+                            view.watch_taking(cx);
                             view.rebuild(cx);
                         });
                     }
@@ -530,8 +557,8 @@ impl ChatView {
         });
     }
 
-    /// A refused message as a new one, its pictures that failed on their
-    /// way sent again.
+    /// A refused message, or one the agent did not take (D448), as a new
+    /// one, its pictures that failed on their way sent again.
     fn resend(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(shown) = self.store.pending().iter().find(|p| p.id == id).map(|p| p.text.clone()) else { return };
         let sent = self.sent.remove(&id);
@@ -1267,13 +1294,16 @@ struct PendingRow<'a> {
 }
 
 /// A message of ours the conversation does not show yet: dimmed while on
-/// its way, with the reason and the way out when refused; its pictures
-/// over it.
+/// its way, with the reason and the way out when refused or not taken by
+/// the agent (D448); its pictures over it.
 fn pending_row(pending: PendingRow, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyElement {
     let PendingRow { id, text, state, why, thumbs } = pending;
-    let refused = state == Sending::Refused;
+    // Stopped on its way: nothing more happens to it unless the person
+    // sends it again — or, not taken, the agent writes it down after all.
+    let stuck = matches!(state, Sending::Refused | Sending::NotTaken);
+    let tint = if state == Sending::Refused { theme.danger } else { theme.warning };
     let pictures = (!thumbs.0.is_empty()).then(|| {
-        div().opacity(if refused { 1.0 } else { 0.6 }).child(sent_pictures(
+        div().opacity(if stuck { 1.0 } else { 0.6 }).child(sent_pictures(
             &format!("chat-pending-picture-{id}"),
             thumbs,
             theme,
@@ -1282,6 +1312,7 @@ fn pending_row(pending: PendingRow, view: &WeakEntity<ChatView>, theme: &Theme) 
     let status = match state {
         Sending::Out => t!("chat-sending"),
         Sending::Delivered => t!("chat-delivered"),
+        Sending::NotTaken => t!("chat-not-taken"),
         Sending::Refused => t!("chat-not-sent"),
     };
     let (retry, dismiss) = (view.clone(), view.clone());
@@ -1301,8 +1332,8 @@ fn pending_row(pending: PendingRow, view: &WeakEntity<ChatView>, theme: &Theme) 
                 .rounded(rems_from_px(12.))
                 .bg(theme.secondary)
                 .text_color(theme.secondary_foreground)
-                .opacity(if refused { 1.0 } else { 0.6 })
-                .when(refused, |el| el.border_1().border_color(theme.danger))
+                .opacity(if stuck { 1.0 } else { 0.6 })
+                .when(stuck, |el| el.border_1().border_color(tint))
                 .child(selectable(("chat-pending-text", id as usize), text.clone(), theme)),
         )
         .child(
@@ -1311,28 +1342,34 @@ fn pending_row(pending: PendingRow, view: &WeakEntity<ChatView>, theme: &Theme) 
                 .items_center()
                 .gap(rems_from_px(6.))
                 .text_xs()
-                .text_color(if refused { theme.danger } else { theme.muted_foreground })
-                .when(!refused, |el| el.child(Spinner::new().xsmall().color(theme.muted_foreground)))
+                .text_color(if stuck { tint } else { theme.muted_foreground })
+                .when(!stuck, |el| el.child(Spinner::new().xsmall().color(theme.muted_foreground)))
                 .child(SharedString::from(status))
                 .children(why.clone())
-                .when(refused, |el| {
+                .when(stuck, |el| {
                     el.child(
-                        Button::new(("chat-retry", id as usize)).label(t!("chat-retry")).ghost().xsmall().on_click(
-                            move |_, _, cx| {
+                        Button::new(("chat-retry", id as usize))
+                            .debug_selector(move || format!("chat-retry-{id}"))
+                            .label(t!("chat-retry"))
+                            .ghost()
+                            .xsmall()
+                            .on_click(move |_, _, cx| {
                                 if let Some(view) = retry.upgrade() {
                                     view.update(cx, |view, cx| view.resend(id, cx));
                                 }
-                            },
-                        ),
+                            }),
                     )
                     .child(
-                        Button::new(("chat-dismiss", id as usize)).label(t!("chat-dismiss")).ghost().xsmall().on_click(
-                            move |_, _, cx| {
+                        Button::new(("chat-dismiss", id as usize))
+                            .debug_selector(move || format!("chat-dismiss-{id}"))
+                            .label(t!("chat-dismiss"))
+                            .ghost()
+                            .xsmall()
+                            .on_click(move |_, _, cx| {
                                 if let Some(view) = dismiss.upgrade() {
                                     view.update(cx, |view, cx| view.forget(id, cx));
                                 }
-                            },
-                        ),
+                            }),
                     )
                 }),
         )

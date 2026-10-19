@@ -567,6 +567,41 @@ fn a_message_whose_picture_failed_is_not_sent(cx: &mut TestAppContext) {
     assert!(has(cx, window, "chat-pending-1"), "the message stays, refused");
 }
 
+/// D448: a message the daemon put into the agent's input that the agent,
+/// at its prompt, never wrote down is said not taken after the grace — a
+/// turn holds the clock — and Send again types it anew.
+#[gpui_kit::test]
+fn a_message_the_idle_agent_did_not_take_is_sent_again(cx: &mut TestAppContext) {
+    use molf_core::chat::TAKE_WITHIN;
+    use molf_proto::{AgentState, ChatItem, ChatLive};
+    let (daemon, window) = chat_shown(cx, AgentState::Present);
+    chat_update(cx, true, 0, Vec::new(), ChatLive::default());
+    cx.simulate_input(window, "are you there");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon), ["are you there"]);
+    let second = std::time::Duration::from_secs(1);
+    cx.executor().advance_clock(TAKE_WITHIN - second);
+    assert!(has(cx, window, "chat-pending-1") && !has(cx, window, "chat-retry-1"), "still waiting");
+
+    // A turn begins: it may be the one that takes it, and the clock stops.
+    claude(cx, AgentState::Working);
+    cx.executor().advance_clock(TAKE_WITHIN * 4);
+    assert!(!has(cx, window, "chat-retry-1"), "a busy agent may hold it until its turn ends");
+    claude(cx, AgentState::Done);
+    cx.executor().advance_clock(TAKE_WITHIN - second);
+    assert!(!has(cx, window, "chat-retry-1"), "counted from the end of the turn");
+    cx.executor().advance_clock(second);
+    assert!(has(cx, window, "chat-retry-1") && has(cx, window, "chat-dismiss-1"), "said not taken");
+
+    press(cx, window, "chat-retry-1");
+    assert_eq!(submitted(&daemon), ["are you there", "are you there"], "typed anew");
+    assert!(!has(cx, window, "chat-pending-1") && has(cx, window, "chat-pending-2"));
+    assert!(!has(cx, window, "chat-retry-2"), "a new wait of its own");
+    chat_update(cx, false, 0, vec![ChatItem::User { text: "are you there".into(), images: 0 }], ChatLive::default());
+    assert!(!has(cx, window, "chat-pending-2"), "gone once the conversation shows it");
+}
+
 fn microphone(cx: &mut TestAppContext) {
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, _| {

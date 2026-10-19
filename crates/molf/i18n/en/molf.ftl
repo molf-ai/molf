@@ -1451,6 +1451,8 @@ chat-interrupted = Interrupted
 chat-compacted = The conversation was compacted
 chat-sending = Sending…
 chat-delivered = Waiting for Claude to take it
+# Under a message the agent, idle at its prompt, never took in (D448).
+chat-not-taken = Claude didn't take this message.
 chat-not-sent = Not sent.
 chat-retry = Send again
 chat-dismiss = Dismiss

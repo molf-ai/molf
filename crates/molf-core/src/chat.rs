@@ -6,10 +6,26 @@
 //! A message sent goes in at once as pending — the person sees it the moment
 //! they press Enter, however far the daemon is — and leaves when the
 //! transcript brings it back as the person's message.
+//!
+//! One the daemon put into the agent's input that the agent, at its prompt
+//! all the while, does not write down within `TAKE_WITHIN` is said not
+//! taken (D448): its Enter was lost, and nothing else would ever end the
+//! wait. The time is the client's to give — `delivered`, `agent`,
+//! `expire` — so the rule is the same in the window and on the phone, and a
+//! test moves the clock.
 
 pub mod models;
 
-use molf_proto::{ChatItem, ChatLive, NoteKind};
+use std::time::{Duration, Instant};
+
+use molf_proto::{AgentState, ChatItem, ChatLive, NoteKind};
+
+/// How long a delivered message may wait with the agent idle at its prompt
+/// before it is said not taken (D448). The agent takes a message in a
+/// moment and its transcript shows it within a second or two: fifteen is
+/// far past any slow write, and short enough that the person is still
+/// there.
+pub const TAKE_WITHIN: Duration = Duration::from_secs(15);
 
 /// What became of an update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +45,10 @@ pub enum Sending {
     /// In the agent's input; the agent has not written it down yet — it is
     /// busy, or the message is queued behind its turn.
     Delivered,
+    /// Delivered, but the agent sat at its prompt for `TAKE_WITHIN` and
+    /// never wrote it down (D448): the person may send it again. Written
+    /// down late, it still leaves as a delivered one does.
+    NotTaken,
     /// Refused: it never reached the agent, and the person may send it
     /// again.
     Refused,
@@ -39,6 +59,8 @@ pub struct Pending {
     pub id: u64,
     pub text: String,
     pub state: Sending,
+    /// When the daemon put it into the agent's input.
+    delivered: Option<Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -59,6 +81,9 @@ pub struct ChatStore {
     /// became — what a client that drew it from its own copy (a picture
     /// sent, D361) keeps drawing it by.
     settled: Vec<(u64, u64)>,
+    /// Since when the agent sits at its prompt; `None` while it works,
+    /// waits for an answer, or is not known to be there (D448).
+    idle: Option<Instant>,
 }
 
 impl ChatStore {
@@ -133,7 +158,7 @@ impl ChatStore {
     /// `refused`.
     pub fn send(&mut self, text: String) -> u64 {
         self.next += 1;
-        self.pending.push(Pending { id: self.next, text, state: Sending::Out });
+        self.pending.push(Pending { id: self.next, text, state: Sending::Out, delivered: None });
         self.revision += 1;
         self.next
     }
@@ -144,9 +169,57 @@ impl ChatStore {
         std::mem::take(&mut self.settled)
     }
 
-    /// The daemon put it into the agent's input.
-    pub fn delivered(&mut self, id: u64) {
+    /// The daemon put it into the agent's input, at `now`.
+    pub fn delivered(&mut self, id: u64, now: Instant) {
+        if let Some(pending) = self.pending.iter_mut().find(|pending| pending.id == id) {
+            pending.delivered = Some(now);
+        }
         self.mark(id, Sending::Delivered);
+    }
+
+    /// What the agent does now, as its session says. Only an agent at its
+    /// prompt — a turn done, or none begun — is counted against a delivered
+    /// message (D448): a busy one may hold it until its turn ends, and a
+    /// turn starts the count over, as it may be the turn that takes it. An
+    /// agent known only by its process says nothing either way.
+    pub fn agent(&mut self, state: Option<AgentState>, now: Instant) {
+        let idle = matches!(state, Some(AgentState::Present | AgentState::Done));
+        match (idle, self.idle) {
+            (true, None) => self.idle = Some(now),
+            (false, Some(_)) => self.idle = None,
+            _ => {}
+        }
+    }
+
+    /// When the next delivered message is due to be said not taken, the
+    /// agent staying as it is: when to `expire` next.
+    pub fn deadline(&self) -> Option<Instant> {
+        let idle = self.idle?;
+        self.pending
+            .iter()
+            .filter(|pending| pending.state == Sending::Delivered)
+            .filter_map(|pending| pending.delivered)
+            .map(|delivered| delivered.max(idle) + TAKE_WITHIN)
+            .min()
+    }
+
+    /// Delivered messages whose time with the agent idle ran out by `now`,
+    /// said not taken (D448); whether any was.
+    pub fn expire(&mut self, now: Instant) -> bool {
+        let Some(idle) = self.idle else { return false };
+        let mut expired = false;
+        for pending in &mut self.pending {
+            if pending.state == Sending::Delivered
+                && pending.delivered.is_some_and(|delivered| delivered.max(idle) + TAKE_WITHIN <= now)
+            {
+                pending.state = Sending::NotTaken;
+                expired = true;
+            }
+        }
+        if expired {
+            self.revision += 1;
+        }
+        expired
     }
 
     /// The daemon refused it.
@@ -154,7 +227,8 @@ impl ChatStore {
         self.mark(id, Sending::Refused);
     }
 
-    /// A refused message the person put away, or sent again as a new one.
+    /// A refused message, or one not taken, the person put away or sent
+    /// again as a new one.
     pub fn forget(&mut self, id: u64) {
         let before = self.pending.len();
         self.pending.retain(|pending| pending.id != id);
@@ -174,7 +248,9 @@ impl ChatStore {
     /// is — or, written down differently than it was typed (a long paste),
     /// the oldest one delivered. A command sent from here comes back as a
     /// command (D360), and takes only the one it is: a command typed in the
-    /// terminal meanwhile is not the message on its way.
+    /// terminal meanwhile is not the message on its way. One said not
+    /// taken is still in the agent's input, perhaps, and goes as a
+    /// delivered one does when it comes after all (D448).
     fn settle(&mut self, from: u64, new: &[ChatItem]) {
         for (number, item) in (from..).zip(new) {
             let (text, command) = match item {
@@ -191,7 +267,9 @@ impl ChatStore {
                     if command {
                         return None;
                     }
-                    self.pending.iter().position(|pending| pending.state == Sending::Delivered)
+                    self.pending
+                        .iter()
+                        .position(|pending| matches!(pending.state, Sending::Delivered | Sending::NotTaken))
                 });
             if let Some(index) = index {
                 let pending = self.pending.remove(index);
@@ -236,14 +314,112 @@ mod tests {
         ChatItem::Note { note: NoteKind::Command, text: text.into(), detail: String::new() }
     }
 
+    /// The test's own clock: `seconds` after its start.
+    fn at(seconds: u64) -> Instant {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        *START.get_or_init(Instant::now) + Duration::from_secs(seconds)
+    }
+
+    fn states(store: &ChatStore) -> Vec<Sending> {
+        store.pending().iter().map(|pending| pending.state).collect()
+    }
+
+    #[test]
+    fn a_message_the_idle_agent_does_not_take_is_said_not_taken() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![], ChatLive::default());
+        store.agent(Some(AgentState::Present), at(0));
+        let id = store.send("are you there".into());
+        assert_eq!(store.deadline(), None, "nothing delivered, nothing due");
+        store.delivered(id, at(2));
+        assert_eq!(store.deadline(), Some(at(2) + TAKE_WITHIN), "counted from the delivery");
+        assert!(!store.expire(at(16)));
+        assert_eq!(states(&store), [Sending::Delivered]);
+        let revision = store.revision();
+        assert!(store.expire(at(17)));
+        assert_eq!(states(&store), [Sending::NotTaken]);
+        assert!(store.revision() > revision, "what is shown changed");
+        assert_eq!(store.deadline(), None, "said once");
+        assert!(!store.expire(at(100)));
+    }
+
+    #[test]
+    fn the_clock_runs_only_while_the_agent_is_at_its_prompt() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![], ChatLive::default());
+        store.agent(Some(AgentState::Working), at(0));
+        let id = store.send("after this turn".into());
+        store.delivered(id, at(0));
+        assert_eq!(store.deadline(), None, "a busy agent may hold it until its turn ends");
+        assert!(!store.expire(at(60)));
+        store.agent(Some(AgentState::Done), at(60));
+        assert_eq!(store.deadline(), Some(at(60) + TAKE_WITHIN), "counted from the end of the turn");
+        // Asked for a permission, then at its prompt again: the count starts
+        // over; the same state said again starts nothing.
+        store.agent(Some(AgentState::Waiting), at(70));
+        assert!(!store.expire(at(80)));
+        store.agent(Some(AgentState::Present), at(80));
+        store.agent(Some(AgentState::Present), at(85));
+        assert!(!store.expire(at(94)));
+        assert!(store.expire(at(95)));
+        // Known only by its process, or no agent at all: nothing is counted.
+        let other = store.send("unknown".into());
+        store.agent(Some(AgentState::Unknown), at(100));
+        store.delivered(other, at(100));
+        assert!(!store.expire(at(200)));
+        store.agent(None, at(200));
+        assert!(!store.expire(at(300)));
+        assert_eq!(states(&store), [Sending::NotTaken, Sending::Delivered]);
+    }
+
+    #[test]
+    fn a_message_not_taken_still_leaves_when_the_conversation_shows_it_late() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![], ChatLive::default());
+        store.agent(Some(AgentState::Present), at(0));
+        let id = store.send("late".into());
+        store.delivered(id, at(0));
+        assert!(store.expire(at(15)));
+        store.apply(false, 0, vec![user("late")], ChatLive::default());
+        assert!(store.pending().is_empty());
+        assert_eq!(store.take_settled(), [(id, 0)]);
+        // Written down differently — a long paste — it is the oldest one on
+        // its way, as a delivered one would be.
+        let paste = store.send("a very long paste".into());
+        store.delivered(paste, at(20));
+        assert!(store.expire(at(35)));
+        store.apply(false, 1, vec![user("[Pasted text #1 +40 lines]")], ChatLive::default());
+        assert!(store.pending().is_empty());
+    }
+
+    #[test]
+    fn a_message_not_taken_is_sent_again_as_a_new_one() {
+        let mut store = ChatStore::default();
+        store.apply(true, 0, vec![], ChatLive::default());
+        store.agent(Some(AgentState::Done), at(0));
+        let id = store.send("again".into());
+        store.delivered(id, at(0));
+        assert!(store.expire(at(15)));
+        // What the window and the phone do on Send again.
+        let text = store.pending()[0].text.clone();
+        store.forget(id);
+        let again = store.send(text);
+        assert_eq!(states(&store), [Sending::Out]);
+        store.delivered(again, at(20));
+        assert_eq!(store.deadline(), Some(at(20) + TAKE_WITHIN), "a clock of its own");
+        store.apply(false, 0, vec![user("again")], ChatLive::default());
+        assert!(store.pending().is_empty());
+        assert_eq!(store.take_settled(), [(again, 0)]);
+    }
+
     #[test]
     fn a_command_sent_from_here_comes_back_as_a_command_and_takes_only_itself() {
         let mut store = ChatStore::default();
         store.apply(true, 0, vec![], ChatLive::default());
         let message = store.send("a long message".into());
         let compact = store.send("/compact".into());
-        store.delivered(message);
-        store.delivered(compact);
+        store.delivered(message, at(0));
+        store.delivered(compact, at(0));
         store.apply(false, 0, vec![command("/model sonnet")], ChatLive::default());
         assert_eq!(store.pending().len(), 2, "a command typed in the terminal is neither of them");
         store.apply(false, 1, vec![command("/compact")], ChatLive::default());
@@ -278,7 +454,7 @@ mod tests {
         store.apply(true, 0, vec![], ChatLive::default());
         let id = store.send("fix the  build\n".into());
         assert_eq!(store.pending()[0].state, Sending::Out);
-        store.delivered(id);
+        store.delivered(id, at(0));
         assert_eq!(store.pending()[0].state, Sending::Delivered);
         store.apply(false, 0, vec![answer("unrelated")], ChatLive::default());
         assert_eq!(store.pending().len(), 1, "the agent's words are not the message");
@@ -292,8 +468,8 @@ mod tests {
         store.apply(true, 0, vec![], ChatLive::default());
         let first = store.send("a very long paste".into());
         let second = store.send("next".into());
-        store.delivered(first);
-        store.delivered(second);
+        store.delivered(first, at(0));
+        store.delivered(second, at(0));
         store.apply(false, 0, vec![user("[Pasted text #1 +40 lines]")], ChatLive::default());
         assert_eq!(store.pending().iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["next"]);
     }
@@ -306,7 +482,7 @@ mod tests {
         // tell the message.
         let id = store.send("[Image #1] what is wrong".into());
         let other = store.send("next".into());
-        store.delivered(other);
+        store.delivered(other, at(0));
         let back = ChatItem::User { text: "[Image #4] what is wrong".into(), images: 1 };
         store.apply(false, 1, vec![answer("thinking"), back], ChatLive::default());
         assert_eq!(store.pending().iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["next"]);
@@ -331,7 +507,7 @@ mod tests {
         let mut store = ChatStore::default();
         store.apply(true, 0, vec![user("same")], ChatLive::default());
         let id = store.send("same".into());
-        store.delivered(id);
+        store.delivered(id, at(0));
         store.reattached();
         store.apply(true, 0, vec![user("same")], ChatLive::default());
         assert_eq!(store.pending().len(), 1, "the old message again is not the new one");

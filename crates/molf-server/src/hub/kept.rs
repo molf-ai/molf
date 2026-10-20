@@ -318,7 +318,8 @@ fn kept(entry: &Entry, stopping: bool) -> Option<KeptSession> {
         args: meta.args.clone(),
         claude,
         queue: meta.queue.clone(),
-        mid_turn: stopping
-            && meta.agent.info().is_some_and(|agent| matches!(agent.state, AgentState::Working | AgentState::Waiting)),
+        // Working only: an agent Waiting asked the person something, and a
+        // "continue" after the restart would go on without their answer.
+        mid_turn: stopping && meta.agent.info().is_some_and(|agent| agent.state == AgentState::Working),
     })
 }

@@ -271,9 +271,17 @@ fn wait_continued(peer: &Peer, id: SessionId) {
     }
 }
 
+/// An agent Waiting asked the person something: it is not mid-turn, and the
+/// restart does not answer for them.
 #[test]
-fn working_and_waiting_turns_are_saved_at_shutdown_and_continued_once_at_the_prompt() {
-    for signal in [Signal::Working, Signal::Waiting { what: "Bash".into() }] {
+fn a_waiting_turn_is_not_continued_after_a_restart() {
+    let (temp, _id) = interrupted_snapshot(Signal::Waiting { what: "Bash".into() }, "consents");
+    change_snapshot(&temp, |kept| assert_eq!(kept["mid_turn"], false));
+}
+
+#[test]
+fn a_working_turn_is_saved_at_shutdown_and_continued_once_at_the_prompt() {
+    for signal in [Signal::Working] {
         let (temp, id) = interrupted_snapshot(signal, "consents");
         change_snapshot(&temp, |kept| assert_eq!(kept["mid_turn"], true));
         let next = resume_snapshot(temp);

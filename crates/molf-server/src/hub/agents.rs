@@ -25,9 +25,13 @@ impl Hub {
 
     /// The person typed into the session: see `AgentTrack::typed`.
     pub fn typed_into(&self, entry: &Entry) {
-        entry.input_epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
+        let changed = {
+            let mut meta = entry.meta.lock().unwrap();
+            entry.input_epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
+            meta.agent.typed()
+        };
         entry.mark_active();
-        if entry.meta.lock().unwrap().agent.typed() {
+        if changed {
             self.changed(entry);
             // Answered in the terminal: the chat's question is over too.
             self.chat_follow_agent(entry, None);

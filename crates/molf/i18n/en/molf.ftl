@@ -1643,3 +1643,7 @@ accounts-moved-continued = { $project }: moved to { $account } and continued
 accounts-moved-idle = { $project }: moved to { $account }
 accounts-moved-continued-on = { $project } on { $host }: moved to { $account } and continued
 accounts-moved-idle-on = { $project } on { $host }: moved to { $account }
+
+# A turn interrupted by a daemon restart has resumed (D454).
+session-restarted-continued = { $project }: restarted and continued
+session-restarted-continued-on = { $project } on { $host }: restarted and continued

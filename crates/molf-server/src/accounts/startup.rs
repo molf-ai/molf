@@ -8,6 +8,7 @@ use std::{
 };
 
 pub const CONTINUATION: &str = "Continue where you left off.";
+pub const RESTART_CONTINUATION: &str = "Continue where you left off — the session was restarted mid-turn.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Consent {

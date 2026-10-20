@@ -109,7 +109,11 @@ impl Hub {
 }
 
 fn ready(meta: &crate::entry::Meta, accounts: &molf_proto::Accounts, session: SessionId) -> bool {
-    if !meta.lifecycle.is_running() || !meta.agent.idle() || accounts.moves.iter().any(|m| m.session == session) {
+    if meta.restoring
+        || !meta.lifecycle.is_running()
+        || !meta.agent.idle()
+        || accounts.moves.iter().any(|m| m.session == session)
+    {
         return false;
     }
     // A switch publishes the new choice before arranging its moves. The

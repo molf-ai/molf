@@ -40,6 +40,7 @@ impl Hub {
             // are this host's, and the phone hears of them the moment
             // daemon.json is reread (MB6); so does everyone of voice (V8).
             let change = StateChange {
+                restarted: None,
                 problems: None,
                 voice: (current.voice.enabled != config.voice.enabled).then_some(config.voice.enabled),
                 name: (was != now).then_some(now),

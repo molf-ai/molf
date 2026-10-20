@@ -849,6 +849,7 @@ impl Worker {
                     model.chats.retain(|id, _| sessions.iter().any(|s| s.id == *id));
                 }
                 self.take_state(StateChange {
+                    restarted: None,
                     problems: None,
                     voice: Some(state.voice),
                     name: Some(state.name.clone()),

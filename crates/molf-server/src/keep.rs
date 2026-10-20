@@ -49,6 +49,9 @@ pub struct KeptSession {
     pub claude: Option<KeptClaude>,
     #[serde(default)]
     pub queue: crate::queue::Queue,
+    /// Captured before shutdown kills the PTY, never inferred from old output.
+    #[serde(default)]
+    pub mid_turn: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -148,6 +151,7 @@ mod tests {
             args: vec!["fix it".into()],
             claude,
             queue: Default::default(),
+            mid_turn: false,
         }
     }
 
@@ -191,6 +195,13 @@ mod tests {
         }
         let back = revival(&kept(Some("htop"), None), None, sh);
         assert_eq!((back.program.as_deref(), back.args), (Some("htop"), vec!["fix it".to_string()]));
+    }
+
+    #[test]
+    fn old_sessions_have_no_interrupted_turn() {
+        let session: KeptSession = serde_json::from_str(r#"{"id":7,"cwd":"/src"}"#).unwrap();
+        assert!(!session.mid_turn);
+        assert!(session.claude.is_none());
     }
 
     #[test]

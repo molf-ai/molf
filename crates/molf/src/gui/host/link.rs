@@ -371,6 +371,9 @@ impl Shell {
         link.integrations = state.integrations.clone().unwrap_or_default();
         link.voice = state.voice;
         link.machine.name = state.name.clone();
+        if let Some(restarted) = &state.restarted {
+            self.take_restarted(host, restarted, cx);
+        }
         // Online before the list goes in: what the list says to tell its
         // daemon ("seen") waits for the link (D244).
         let mut changes = self.table.set_online(host, true);

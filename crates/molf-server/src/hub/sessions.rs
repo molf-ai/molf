@@ -28,6 +28,7 @@ pub(super) struct Born {
     pub env: Vec<(String, String)>,
     pub cols: u16,
     pub rows: u16,
+    pub restoring: bool,
 }
 
 /// Names of shells, for "a shell is in the foreground" (T14, D115): only
@@ -66,6 +67,7 @@ impl Hub {
             env: Vec::new(),
             cols: request.cols,
             rows: request.rows,
+            restoring: false,
         };
         let entry = self.bear(born, theme)?;
         self.keep();
@@ -75,7 +77,7 @@ impl Hub {
     /// A session into the registry and its process started: a new one, or
     /// one a restart brings back under its own id (D296).
     pub(super) fn bear(self: &Arc<Self>, born: Born, theme: Option<(u64, Theme)>) -> Result<Arc<Entry>, CallError> {
-        let Born { id, name, pinned, cwd, program, args, env, cols, rows } = born;
+        let Born { id, name, pinned, cwd, program, args, env, cols, rows, restoring } = born;
         let entry = {
             let mut registry = self.registry.lock().unwrap();
             if registry.shutting_down {
@@ -92,6 +94,7 @@ impl Hub {
                     theme: theme.map(|(_, theme)| theme),
                     // Not yet listed: nobody else can see it to disagree.
                     pinned,
+                    restoring,
                     ..Default::default()
                 },
             );

@@ -371,7 +371,7 @@ impl Hub {
                 },
                 _ => Place::Nowhere,
             };
-            (place, meta.agent.idle())
+            (place, meta.agent.idle() && !meta.restoring)
         };
         match (place, idle) {
             // A run whose `SessionStart` has said `Started` and not yet
@@ -551,7 +551,7 @@ impl Hub {
         if session.write(format!("{line}\r").as_bytes()).is_err() {
             return Moved::Gone;
         }
-        let Some(run) = self.finish_move_startup(
+        let Some(run) = self.finish_claude_startup(
             entry,
             &session,
             super::account_startup::Startup {
@@ -569,7 +569,21 @@ impl Hub {
             return Moved::Failed(why);
         }
         let again = !same_dir(self.session_account(entry).as_path(), &to);
-        if continue_turn && !again && !self.continue_move(entry, &session, &run, &to, incarnation, epoch) {
+        if continue_turn
+            && !again
+            && !self.continue_claude(
+                entry,
+                &session,
+                super::account_startup::Continuation {
+                    run: &run,
+                    account: &to,
+                    incarnation,
+                    epoch,
+                    text: accounts::startup::CONTINUATION,
+                    require_selected_account: true,
+                },
+            )
+        {
             return Moved::Failed(MoveFailure::Startup);
         }
         entry.meta.lock().unwrap().move_working_run = (continue_turn && again).then_some(run);

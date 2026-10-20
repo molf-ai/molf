@@ -980,6 +980,15 @@ pub enum Update {
     },
 }
 
+/// A restored turn whose continuation was confirmed (D454). The event is
+/// unique across daemon runs, so reconnecting cannot repeat a window's toast.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RestartedSession {
+    pub event: u64,
+    pub session: SessionId,
+    pub folder: WirePath,
+}
+
 /// What a subscriber holds of its daemon (D259): the answer to `Subscribe`,
 /// built under the lock every change is sent under, so nothing a client
 /// hears after it is older than it. The sessions change by `SessionAdded`,
@@ -1018,6 +1027,10 @@ pub struct DaemonState {
     /// included — what a client offers to publish to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrations: Option<Vec<IntegrationInfo>>,
+    /// Successful continuations from this daemon's restore, including before subscription.
+    /// Boxed to keep replies carrying other variants small.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restarted: Option<Box<Vec<RestartedSession>>>,
 }
 
 impl DaemonState {
@@ -1053,6 +1066,8 @@ pub struct StateChange {
     /// To every subscriber, as in `DaemonState`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrations: Option<Vec<IntegrationInfo>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restarted: Option<Vec<RestartedSession>>,
 }
 
 impl StateChange {

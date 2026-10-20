@@ -144,6 +144,7 @@ pub struct Shell {
     pub(super) notices: Vec<Notice>,
     /// Sessions whose end was already said, by run (D217).
     pub(super) told_ended: HashSet<(Key, u32)>,
+    pub(super) told_restarted: HashSet<(HostId, u64)>,
     /// Every problem said, headline first, for the tests to read.
     #[cfg(test)]
     pub(super) said: Vec<String>,
@@ -311,6 +312,7 @@ impl Shell {
                 views: HashMap::new(),
                 notices: Vec::new(),
                 told_ended: HashSet::new(),
+                told_restarted: HashSet::new(),
                 #[cfg(test)]
                 said: Vec::new(),
                 #[cfg(test)]
@@ -529,6 +531,9 @@ impl Shell {
             // each daemon says whether it recognises, and which one does is
             // chosen per dictation (D203). The extra keys are a phone's.
             Update::StateChanged(change) => {
+                if let Some(restarted) = change.restarted {
+                    self.take_restarted(host, &restarted, cx);
+                }
                 if let Some(accounts) = change.codex_accounts {
                     self.take_accounts(host, molf_proto::Provider::Codex, accounts, cx);
                 }

@@ -1,4 +1,4 @@
-//! A move owns startup input only until the new prompt or a bounded timeout.
+//! A move or restore owns startup input until the new prompt or a bounded timeout.
 
 use super::Hub;
 use crate::{
@@ -26,8 +26,23 @@ pub(super) struct Startup<'a> {
     pub before: &'a str,
 }
 
+pub(super) struct Continuation<'a> {
+    pub run: &'a str,
+    pub account: &'a Path,
+    pub incarnation: u32,
+    pub epoch: u64,
+    pub text: &'static str,
+    /// Moves follow the latest choice; a restore resumes its saved account.
+    pub require_selected_account: bool,
+}
+
 impl Hub {
-    pub(super) fn finish_move_startup(&self, entry: &Entry, session: &Session, startup: Startup<'_>) -> Option<String> {
+    pub(super) fn finish_claude_startup(
+        &self,
+        entry: &Entry,
+        session: &Session,
+        startup: Startup<'_>,
+    ) -> Option<String> {
         let cwd = entry.meta.lock().unwrap().cwd.cwd().to_path_buf();
         let bypass = startup.args.iter().any(|a| {
             matches!(
@@ -52,7 +67,7 @@ impl Hub {
                 break;
             }
             let front = session.foreground();
-            let pid = front.filter(|f| !f.leader).map(|f| f.pid);
+            let pid = front.map(|f| f.pid);
             if process.is_none() {
                 process =
                     pid.filter(|pid| molf_session::arguments(*pid).is_some_and(|argv| argv.ends_with(startup.args)));
@@ -105,7 +120,13 @@ impl Hub {
                             if startup::screen(session) != last_screen {
                                 continue;
                             }
-                            tracing::info!(session = %entry.id, consent = ?dialog.consent, key, "answering account startup consent");
+                            let _meta = entry.meta.lock().unwrap();
+                            if entry.incarnation() != startup.incarnation
+                                || entry.input_epoch.load(Ordering::Acquire) != startup.epoch
+                            {
+                                break;
+                            }
+                            tracing::info!(session = %entry.id, consent = ?dialog.consent, key, "answering Claude startup consent");
                             if session.input_key(&Key::press(key, 0)).is_err() {
                                 break;
                             }
@@ -119,19 +140,17 @@ impl Hub {
         }
         let screen: String = last_screen.chars().take(2048).collect();
         tracing::warn!(session = %entry.id, account = %startup.account.display(), screen = ?screen,
-            "account startup stopped without a recognized prompt");
+            "Claude startup stopped without a recognized prompt");
         None
     }
 
-    pub(super) fn continue_move(
+    pub(super) fn continue_claude(
         self: &Arc<Self>,
         entry: &Arc<Entry>,
         session: &Arc<Session>,
-        run: &str,
-        account: &Path,
-        incarnation: u32,
-        epoch: u64,
+        continuation: Continuation<'_>,
     ) -> bool {
+        let Continuation { run, account, incarnation, epoch, text, require_selected_account } = continuation;
         let target = entry.clone();
         let live = session.clone();
         let run = run.to_string();
@@ -146,9 +165,9 @@ impl Hub {
             &entry.submits,
             submit::Job {
                 session: session.clone(),
-                text: startup::CONTINUATION.into(),
+                text: text.into(),
                 attachments: Vec::new(),
-                settle: submit::settle(self.timing.submit_settle, startup::CONTINUATION.len()),
+                settle: submit::settle(self.timing.submit_settle, text.len()),
                 picture_wait: self.timing.submit_picture,
                 confirm: Some(self.timing.submit_confirm),
                 gate: Some(Box::new(move |write| {
@@ -159,7 +178,11 @@ impl Hub {
                         || target.input_epoch.load(Ordering::Acquire) != epoch
                         || meta.agent.run() != Some(run.as_str())
                         || !meta.agent.idle()
-                        || !same_dir(accounts.account_for(meta.cwd.cwd()).as_path(), &account)
+                        || (require_selected_account
+                            && !same_dir(accounts.account_for(meta.cwd.cwd()).as_path(), &account))
+                        || !meta.agent.conversation().is_some_and(|c| {
+                            crate::accounts::account_of(&c.transcript).is_some_and(|dir| same_dir(dir, &account))
+                        })
                         || (!pasted.load(Ordering::Acquire) && !startup::prompt(&live))
                     {
                         return Err(CallError::refused(RefusedReason::Busy));
@@ -177,7 +200,7 @@ impl Hub {
         cancelled.store(true, Ordering::Release);
         if !delivered {
             entry.meta.lock().unwrap().queue.awaiting_turn = false;
-            tracing::warn!(session = %entry.id, "account continuation was not submitted");
+            tracing::warn!(session = %entry.id, "Claude continuation was not submitted");
         }
         delivered
     }

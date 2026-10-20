@@ -93,7 +93,18 @@ impl Hub {
         make_private_dir(&dir).map_err(|error| CallError::failed(format!("{}: {error}", dir.display())))?;
         let env = vec![(account_variable(provider).to_string(), dir.to_string_lossy().into_owned())];
         let entry = self.bear(
-            Born { id: None, name: title, pinned: false, cwd: home, program: None, args: Vec::new(), env, cols, rows },
+            Born {
+                id: None,
+                name: title,
+                pinned: false,
+                cwd: home,
+                program: None,
+                args: Vec::new(),
+                env,
+                cols,
+                rows,
+                restoring: false,
+            },
             theme,
         )?;
         self.keep();

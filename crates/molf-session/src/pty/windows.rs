@@ -1,4 +1,4 @@
-//! The pseudoconsole under a session on Windows (plan/windows.md, slice 2).
+//! The pseudoconsole under a session on Windows (spec/windows.md, slice 2).
 //!
 //! **Which ConPTY.** molf's own `conpty.dll` and `OpenConsole.exe` from the
 //! `Microsoft.Windows.Console.ConPTY` package, beside the program (or in
@@ -289,7 +289,7 @@ impl Terminal {
     /// The program the person runs in the shell, if any: the newest child
     /// of the session's program, console hosts aside. Without one, the
     /// session's own program, its leader. Windows has no foreground group;
-    /// the tree is what there is (plan/windows.md).
+    /// the tree is what there is (spec/windows.md).
     pub(crate) fn foreground(&self) -> Option<Foreground> {
         let all = inspect::snapshot();
         let kids = |pid: u32| {

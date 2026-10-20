@@ -1,6 +1,6 @@
 //! Processes as Windows tells of them: who is whose child, which program it
 //! runs, its command line and its folder. There is no process group and no
-//! foreground group to ask the kernel for (plan/windows.md): the daemon finds
+//! foreground group to ask the kernel for (spec/windows.md): the daemon finds
 //! what runs in a session by walking the tree under its shell.
 //!
 //! The command line and the folder live in the process's own memory (its

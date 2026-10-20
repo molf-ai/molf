@@ -1,4 +1,4 @@
-# The zip a person unpacks (plan/windows.md, slice 10), from the release
+# The zip a person unpacks (spec/windows.md, slice 10), from the release
 # build in this tree: the window and its console twin, the daemon, molf's
 # own ConPTY, the notification icon, a word on the first start. Run by
 # `cargo xtask windows-package` in the stand.

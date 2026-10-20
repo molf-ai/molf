@@ -9,7 +9,7 @@
 //!
 //! On Windows the same shape stands on `WSAPoll`, which waits on sockets
 //! only: the pipe is a pair of AF_UNIX sockets, and everything waited on
-//! with it is a socket too (plan/windows.md, slice 2). Linux and macOS keep
+//! with it is a socket too (spec/windows.md, slice 2). Linux and macOS keep
 //! their one `poll`.
 
 #[cfg(unix)]

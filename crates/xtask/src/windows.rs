@@ -1,4 +1,4 @@
-//! The Windows stand (plan/windows.md, slice 1): a Windows 11 VM under KVM
+//! The Windows stand (spec/windows.md, slice 1): a Windows 11 VM under KVM
 //! that `xtask` builds from Microsoft's evaluation ISO and drives over ssh.
 //!
 //! - `cargo xtask windows-image [--rebuild]` — the base image (image.rs).

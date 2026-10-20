@@ -207,7 +207,7 @@ impl Ssh {
     /// Not on Windows: Win32-OpenSSH has no connection sharing
     /// (PowerShell/Win32-OpenSSH#405, open since 2016), so every link there
     /// is a handshake of its own and may ask its question again
-    /// (plan/windows.md, slice 9).
+    /// (spec/windows.md, slice 9).
     fn ssh(&self) -> Command {
         let mut ssh = Command::new(&self.program);
         ssh.arg("-T");
@@ -520,7 +520,7 @@ fn status_line(host: &str, stream: &mut UnixStream, wait: Duration, asking: &Ato
 
 /// What `uname -sm` says here: a server of this machine runs on a host
 /// that says the same (D212). Nothing on Windows: no far host is Windows
-/// (plan/windows.md), and a `uname` of Git's found on `PATH` would only
+/// (spec/windows.md), and a `uname` of Git's found on `PATH` would only
 /// flash a console up.
 pub fn platform_here() -> Option<String> {
     if cfg!(windows) {

@@ -19,8 +19,8 @@ let
     gcc vulkan-headers
     at-spi2-core dbus xvfb         # live tests: bus, registry, display
     xdotool xmodmap imagemagick xclip      # synthetic input, screenshots, the clipboard
-    openssh                        # live `remote`: an sshd of the test's own (plan/remote.md)
-    qemu_kvm xorriso               # the Windows stand (plan/windows.md, `cargo xtask windows-image`)
+    openssh                        # live `remote`: an sshd of the test's own (spec/remote.md)
+    qemu_kvm xorriso               # the Windows stand (spec/windows.md, `cargo xtask windows-image`)
     cargo-xwin xwinTools           # `cargo xwin check --target x86_64-pc-windows-msvc`
   ];
 
@@ -36,7 +36,7 @@ let
     ln -s ${pkgs.llvmPackages.llvm}/bin/llvm-rc $out/bin/llvm-rc
   '';
 
-  # The phone (plan/mobile.md, MB-0): one SDK composition with the NDK
+  # The phone (spec/mobile.md, MB-0): one SDK composition with the NDK
   # `cargo-ndk` links against, the platform the app targets, and a headless
   # emulator with a system image of the same platform for the live layer.
   # Everything Google ships as a binary is patched by androidenv to run on

@@ -3,7 +3,7 @@
 # A debug build on purpose: the tasks wait on processes, not on themselves.
 xtask = "run --package xtask --"
 
-# `molf-server` for a server (plan/remote.md, step 1, D202): static musl.
+# `molf-server` for a server (spec/remote.md, step 1, D202): static musl.
 # The only C in its tree is `ring`'s, compiled by Zig as libghostty-vt is;
 # the link is rustc's own lld with musl's self-contained start files. No
 # cross toolchain beyond what the dev shell has, and the same on both

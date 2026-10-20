@@ -24,7 +24,7 @@
 //! the accessibility tree need permissions a process from ssh or a runner
 //! does not have. The scenarios are `tests/live/macos.rs`.
 //!
-//! On Windows ([`win`], plan/windows.md slice 3) the application runs on the
+//! On Windows ([`win`], spec/windows.md slice 3) the application runs on the
 //! desktop of the stand's logged-on user, reached through the stand's
 //! bridge; it is driven over the protocol and, where a key is the point,
 //! with `SendInput`, and observed through the protocol, its files and UI

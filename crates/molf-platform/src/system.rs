@@ -43,7 +43,7 @@ pub fn hostname() -> &'static str {
 ///
 /// Windows has neither, and `SHELL` is not read there (as VS Code and Zed
 /// do not): PowerShell 7, then Windows PowerShell, then `%COMSPEC%`
-/// (plan/windows.md, slice 2).
+/// (spec/windows.md, slice 2).
 #[cfg(windows)]
 pub fn login_shell() -> String {
     windows_shells().into_iter().next().unwrap_or_else(|| "cmd.exe".to_string())

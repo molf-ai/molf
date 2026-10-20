@@ -1,4 +1,4 @@
-//! Layer 3 on Windows (plan/windows.md, slice 3): the built application on
+//! Layer 3 on Windows (spec/windows.md, slice 3): the built application on
 //! the desktop of the stand's logged-on user, driven over the daemon's
 //! protocol and observed through it, its files, the desktop's list of
 //! windows and the accessibility tree GPUI gives UI Automation.

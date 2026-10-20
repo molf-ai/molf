@@ -63,7 +63,7 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         // Who posts the notifications (S11): on Windows an unpackaged program
         // without a Start menu shortcut shows no toast at all without an
-        // AppUserModelID, which GPUI registers from this (plan/windows.md).
+        // AppUserModelID, which GPUI registers from this (spec/windows.md).
         // The phone's identifier, one name for the product everywhere (MC1).
         // Elsewhere the desktop knows the program by its bundle or its
         // `.desktop` file, and Linux's notes do not go through GPUI.

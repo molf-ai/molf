@@ -20,7 +20,7 @@ let
 in
 {
   inherit native;
-  # For the static server (plan/remote.md, D202): Ghostty's own expression
+  # For the static server (spec/remote.md, D202): Ghostty's own expression
   # with Zig's target.
   musl = native.overrideAttrs (old: {
     zigBuildFlags = old.zigBuildFlags ++ [ "-Dtarget=${pkgs.stdenv.hostPlatform.parsed.cpu.name}-linux-musl" ];

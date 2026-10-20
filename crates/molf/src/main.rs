@@ -227,7 +227,7 @@ fn started_from_a_console() -> bool {
 
 /// A window program on Windows has no console; a command role speaks to
 /// the one of whoever started it — `molf.com`, or a shell that ran
-/// `molf.exe` by that name (Git Bash looks for `.exe`, plan/windows.md). Its
+/// `molf.exe` by that name (Git Bash looks for `.exe`, spec/windows.md). Its
 /// standard handles then are that console's, and so are those of the
 /// `molf-server` it hands over to.
 fn attach_console() {

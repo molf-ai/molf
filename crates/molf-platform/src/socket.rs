@@ -2,7 +2,7 @@
 //! ssh proxy's. AF_UNIX on every system — on Windows through
 //! `uds_windows`, since std has none there — so a connection has the same
 //! readiness, the same half-close and the same path in the runtime
-//! directory everywhere (plan/windows.md, slice 2). Named pipes were the
+//! directory everywhere (spec/windows.md, slice 2). Named pipes were the
 //! alternative and fell: a DACL to get right, a name anybody can squat,
 //! reachable over SMB, instances made by hand, and no half-close.
 

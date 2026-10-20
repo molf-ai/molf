@@ -260,7 +260,7 @@ fn default_config(platform: Platform, env: &Env, runtime: &Path) -> PathBuf {
 
 /// On Windows the state is the machine's, not the person's across
 /// machines: `windows.json` speaks of this machine's monitors, so it lives in
-/// Local, not Roaming (plan/windows.md).
+/// Local, not Roaming (spec/windows.md).
 fn default_state(platform: Platform, env: &Env, runtime: &Path) -> PathBuf {
     if platform == Platform::Windows {
         return env.local.as_ref().map_or_else(|| runtime.join("state"), |local| local.join("molf"));
@@ -387,7 +387,7 @@ mod tests {
     }
 
     /// Settings roam with the person; state, sockets and scripts stay with
-    /// the machine, out of `%TEMP%` (plan/windows.md).
+    /// the machine, out of `%TEMP%` (spec/windows.md).
     #[test]
     fn windows_defaults_split_roaming_and_local() {
         let dirs = resolve_with(Platform::Windows, &env(), &[]);

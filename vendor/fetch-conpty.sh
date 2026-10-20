@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Puts molf's own ConPTY — conpty.dll and OpenConsole.exe for x64 from
-# Microsoft's NuGet package, MIT — into vendor/conpty (plan/windows.md,
+# Microsoft's NuGet package, MIT — into vendor/conpty (spec/windows.md,
 # slice 2). Not committed, like vendor/ghostty: the pin is here. The Windows
 # daemon loads it from beside its program, or from MOLF_CONPTY.
 set -euo pipefail

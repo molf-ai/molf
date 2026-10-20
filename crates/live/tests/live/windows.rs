@@ -1,4 +1,4 @@
-//! Layer 3 on Windows (plan/windows.md, slice 3): the window on the stand's
+//! Layer 3 on Windows (spec/windows.md, slice 3): the window on the stand's
 //! desktop with a daemon of its own. Run through the bridge, one test at a
 //! time: the desktop and its keyboard are one for all of them.
 
@@ -327,7 +327,7 @@ fn altgr_and_dead_keys_of_another_layout() {
 }
 
 /// Another host over the system's `ssh` (spec/remote.md RM4,
-/// plan/windows.md slice 9): Win32-OpenSSH reaches an `sshd` on the host
+/// spec/windows.md slice 9): Win32-OpenSSH reaches an `sshd` on the host
 /// running the stand (`stand_far.rs`), `molf-server proxy` there starts a
 /// daemon, a session it shows comes into the window's list, and what is
 /// typed in its tab here is read over there.

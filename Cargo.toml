@@ -35,7 +35,6 @@ molf-core = { path = "crates/molf-core" }
 molf-keymap = { path = "crates/molf-keymap" }
 molf-voice = { path = "crates/molf-voice" }
 molf-tls = { path = "crates/molf-tls" }
-molf-mobile = { path = "crates/molf-mobile" }
 molf-server = { path = "crates/molf-server" }
 
 serde = { version = "1", features = ["derive"] }
@@ -49,12 +48,12 @@ notify = "8.2"
 futures = "0.3"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 libc = "0.2"
-# The Win32 API, on Windows only (plan/windows.md). The version Cargo.lock
+# The Win32 API, on Windows only (spec/windows.md). The version Cargo.lock
 # already carries for GPUI, `uds_windows` and `cpal`; each crate names the
 # features it calls.
 windows-sys = "0.61"
 # AF_UNIX on Windows: the same socket, readiness and half-close as on Unix,
-# which the ssh proxy's relay rests on (plan/windows.md, slice 2).
+# which the ssh proxy's relay rests on (spec/windows.md, slice 2).
 uds_windows = "1.2"
 # The microphone (V3, D135). From master until 0.19 is released: the PipeWire host's
 # capture fixes (buffer offset, detection without XDG_RUNTIME_DIR) are not

@@ -160,7 +160,7 @@ impl Document for GuiSettings {
 
     fn absent_on(platform: Platform) -> &'static [&'static str] {
         match platform {
-            // Windows has no primary selection either (plan/windows.md).
+            // Windows has no primary selection either (spec/windows.md).
             Platform::MacOs | Platform::Windows => &["terminal.primary_selection"],
             Platform::Linux => &[],
         }

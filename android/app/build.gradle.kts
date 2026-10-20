@@ -93,6 +93,10 @@ android {
             // JNA's AAR carries its native library for every ABI; the phone
             // needs one.
             ndk { abiFilters += releaseAbis }
+            // The machine's debug key until the release has its own (D295):
+            // it installs over the debug build already on the phone, but
+            // another machine signs with another key.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

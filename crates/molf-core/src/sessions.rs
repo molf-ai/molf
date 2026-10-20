@@ -16,7 +16,8 @@ use crate::{list::SessionList, order::Order};
 /// with `if_idle` of the process the row shows: a shell at its prompt ends
 /// at once, and a program running there comes back named, for the person
 /// to be asked about; a yes is a `Kill` of the same process without it.
-/// `None`: another refusal, said as any is.
+/// Empty when the daemon could not read its name: the question is then
+/// asked without one. `None`: another refusal, said as any is.
 pub fn stop_refused(error: &CallError) -> Option<String> {
     (error.reason() == Some(RefusedReason::ProgramRunning)).then(|| error.program().unwrap_or_default().to_string())
 }

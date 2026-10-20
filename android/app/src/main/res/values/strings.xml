@@ -72,6 +72,7 @@
     <string name="cancel">Cancel</string>
     <string name="stop_confirm_title">Stop the session?</string>
     <string name="stop_confirm_body">%1$s is running in “%2$s”. Stopping the session ends it too.</string>
+    <string name="stop_confirm_body_unnamed">A program is running in “%1$s”. Stopping the session ends it too.</string>
 
     <!-- Notifications (MB9) -->
     <string name="channel_waiting">Agents waiting for you</string>

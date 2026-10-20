@@ -153,6 +153,10 @@ pub enum Effect<K: Key> {
     Wait(K, u64),
 }
 
+/// The number of a wait whose second ran out while its host was away:
+/// counted waits start at one.
+const LAPSED: u64 = 0;
+
 pub struct Attention<K: Key> {
     sessions: HashMap<K, Asking>,
     /// Hosts whose daemon said another client is the one to notify (D300):
@@ -207,13 +211,24 @@ impl<K: Key + Hash> Attention<K> {
                     .collect();
                 self.sessions.retain(|k, _| k.host() != host);
                 // A request made over the old connection may never be
-                // answered.
+                // answered. A wait is kept: the list says whether what it
+                // waits for still stands.
                 self.asked.retain(|k| k.host() != host);
-                self.due.retain(|k, _| k.host() != host);
                 for session in sessions {
                     if let Some(asking) = Asking::of(&session) {
                         self.sessions.insert(K::new(host.clone(), session.id), asking);
                     }
+                }
+                // Waits whose second ran out while the host was away are
+                // due now.
+                let lapsed: Vec<K> = self
+                    .due
+                    .iter()
+                    .filter(|(k, (_, wait))| k.host() == host && *wait == LAPSED)
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                for key in lapsed {
+                    self.due(key, LAPSED, &mut out);
                 }
                 // Answered elsewhere while the link was down — on the phone,
                 // in another window — or gone: its note goes. Nothing in
@@ -284,7 +299,8 @@ impl<K: Key + Hash> Attention<K> {
                 // A new connection hears again which client notifies.
                 self.elsewhere.remove(&host);
                 self.asked.retain(|k| k.host() != host);
-                self.due.retain(|k, _| k.host() != host);
+                // Its waits are kept: a request made just before the drop is
+                // told once the list is back, not lost with the connection.
                 let gone: Vec<K> = self.sessions.keys().filter(|k| k.host() == host).cloned().collect();
                 for key in gone {
                     if self.sessions.remove(&key).and_then(|a| a.ask()).is_some() {
@@ -316,7 +332,13 @@ impl<K: Key + Hash> Attention<K> {
             return;
         }
         let Some((asked, _)) = self.due.remove(&key) else { return };
-        let Some(asking) = self.sessions.get(&key) else { return };
+        let Some(asking) = self.sessions.get(&key) else {
+            // The host is away: the list it sends on its return decides.
+            if !self.online.contains(&key.host()) {
+                self.due.insert(key, (asked, LAPSED));
+            }
+            return;
+        };
         let ask = if asking.still(asked) { Some(asked) } else { asking.ask() };
         let looking = self.front.as_ref() == Some(&key);
         let here = !self.elsewhere.contains(&key.host());
@@ -601,6 +623,35 @@ mod tests {
         assert_eq!(a.apply(changed(with_agent(3, AgentState::Waiting, false))), [Effect::Wait(k(3), 5)]);
         assert_eq!(a.apply(Event::Due(k(3), 4)), [], "the wait taken back");
         assert_eq!(a.apply(Event::Due(k(3), 5)), [Effect::Note(k(3), Ask::Waiting)]);
+    }
+
+    /// A request made just before the connection dropped is told once the
+    /// list is back, if it still stands — whether its second ran out while
+    /// the host was away or after.
+    #[test]
+    fn a_wait_outlives_a_reconnect() {
+        let waiting = || vec![with_agent(1, AgentState::Waiting, false)];
+        let mut a = attention();
+        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [Effect::Wait(k(1), 1)]);
+        a.apply(Event::Dropped("a".into()));
+        assert_eq!(a.apply(Event::Due(k(1), 1)), [], "away: nothing to say yet");
+        a.apply(Event::Online("a".into(), true));
+        assert_eq!(a.apply(Event::Listed("a".into(), waiting())), [Effect::Note(k(1), Ask::Waiting)]);
+
+        let mut a = attention();
+        a.apply(changed(with_agent(1, AgentState::Waiting, false)));
+        a.apply(Event::Dropped("a".into()));
+        a.apply(Event::Online("a".into(), true));
+        assert_eq!(a.apply(Event::Listed("a".into(), waiting())), [], "its second is not up");
+        assert_eq!(a.apply(Event::Due(k(1), 1)), [Effect::Note(k(1), Ask::Waiting)]);
+
+        // Answered elsewhere while away: nothing.
+        let mut a = attention();
+        a.apply(changed(with_agent(1, AgentState::Waiting, false)));
+        a.apply(Event::Dropped("a".into()));
+        a.apply(Event::Due(k(1), 1));
+        a.apply(Event::Online("a".into(), true));
+        assert_eq!(a.apply(Event::Listed("a".into(), vec![with_agent(1, AgentState::Working, false)])), []);
     }
 
     /// A request not told here takes the older note with it: "needs your

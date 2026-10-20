@@ -531,7 +531,11 @@ pub(in crate::gui) fn ask_stop(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let body = t!("stop-confirm-body", name = name, program = program);
+    let body = if program.is_empty() {
+        t!("stop-confirm-body-unnamed", name = name)
+    } else {
+        t!("stop-confirm-body", name = name, program = program)
+    };
     window.open_alert_dialog(cx, move |alert, _, _| {
         alert
             .confirm()

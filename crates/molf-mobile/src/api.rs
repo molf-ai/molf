@@ -68,9 +68,9 @@ pub trait Listener: Send + Sync {
         notice: Option<Notice>,
         daemon_on: Option<String>,
     );
-    /// A Stop found `program` running in the session (S2, D302): the
-    /// interface asks the person, and a yes is `stop_session` of this
-    /// `incarnation`.
+    /// A Stop found `program` running in the session (S2, D302) — empty
+    /// when the daemon could not read its name: the interface asks the
+    /// person, and a yes is `stop_session` of this `incarnation`.
     fn stop_asked(&self, host: String, session: u64, incarnation: u32, program: String);
 }
 

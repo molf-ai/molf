@@ -319,6 +319,7 @@ ask-connect = Connect
 ask-trust = Trust
 stop-confirm-title = Stop the session?
 stop-confirm-body = { $program } is running in “{ $name }”. Stopping the session ends it too.
+stop-confirm-body-unnamed = A program is running in “{ $name }”. Stopping the session ends it too.
 stop-confirm-ok = Stop
 dialog-cancel = Cancel
 paste-confirm-title = Paste several lines?

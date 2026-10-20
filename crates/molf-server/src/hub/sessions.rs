@@ -188,8 +188,9 @@ impl Hub {
     }
 
     /// The program that ending this session would end besides a shell at
-    /// its prompt (D289, D302), by its process name. A pty that no longer
-    /// says who owns it has nothing left to lose.
+    /// its prompt (D289, D302), by its process name — empty when the
+    /// process cannot be read. A pty with nothing in front at all has
+    /// nothing left to lose.
     fn running_program(&self, entry: &Entry) -> Option<String> {
         let live = entry.live()?;
         let foreground = live.foreground()?;

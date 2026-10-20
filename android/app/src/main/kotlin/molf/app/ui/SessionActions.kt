@@ -134,7 +134,7 @@ fun StopDialog(session: SessionRow, program: String, onDismiss: () -> Unit, onSt
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         containerColor = Ayu.bar,
         title = { Text(stringResource(R.string.stop_confirm_title), style = MaterialTheme.typography.titleMedium) },
-        text = { Text(stringResource(R.string.stop_confirm_body, program, session.name), style = MaterialTheme.typography.bodyMedium) },
+        text = { Text(if (program.isEmpty()) stringResource(R.string.stop_confirm_body_unnamed, session.name) else stringResource(R.string.stop_confirm_body, program, session.name), style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
             TextButton(onClick = onStop, modifier = Modifier.testTag("stop-ok")) { Text(stringResource(R.string.stop), color = Ayu.red) }
         },

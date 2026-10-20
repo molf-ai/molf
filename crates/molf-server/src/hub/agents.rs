@@ -19,8 +19,22 @@ impl Hub {
         // the program itself whatever it runs; Windows names the newest
         // descendant, which may be a tool the agent started and is about to
         // leave — taken for the agent, its end would read as a crash.
+        // Looked up only while the record does not know it yet: an agent
+        // reports often while it works, and the answer would be dropped.
+        // The session's own shell reporting — a `printf` in a hook — is no
+        // program to outlive: it lives as long as the session, and a prompt
+        // kept from ending its record by its pid would never come.
         #[cfg(unix)]
-        let front = entry.live().and_then(|s| s.foreground()).and_then(|f| u32::try_from(f.pid).ok());
+        let front = entry
+            .meta
+            .lock()
+            .unwrap()
+            .agent
+            .wants_process()
+            .then(|| entry.live().and_then(|s| s.foreground()))
+            .flatten()
+            .filter(|f| !f.leader)
+            .and_then(|f| u32::try_from(f.pid).ok());
         #[cfg(not(unix))]
         let front = None;
         let shown = {
@@ -39,7 +53,11 @@ impl Hub {
 
     /// A shell prompt began (OSC 133 A).
     pub fn prompt_began(&self, entry: &Entry) {
-        if entry.meta.lock().unwrap().agent.prompt() {
+        let mut meta = entry.meta.lock().unwrap();
+        let alive = meta.agent.process().is_some_and(molf_platform::process::alive);
+        let changed = meta.agent.prompt(alive);
+        drop(meta);
+        if changed {
             self.changed(entry);
         }
     }

@@ -28,6 +28,9 @@ class Notifier(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     init {
+        // The one channel before D301: left alone it would stay in the
+        // system's settings, a switch that moves nothing.
+        manager?.deleteNotificationChannel(FORMER)
         manager?.createNotificationChannels(
             listOf(
                 NotificationChannel(WAITING, context.getString(R.string.channel_waiting), NotificationManager.IMPORTANCE_HIGH),
@@ -100,6 +103,7 @@ class Notifier(private val context: Context) {
     companion object {
         private const val WAITING = "waiting"
         private const val DONE = "done"
+        private const val FORMER = "agents"
         const val EXTRA_HOST = "molf.host"
         const val EXTRA_SESSION = "molf.session"
     }

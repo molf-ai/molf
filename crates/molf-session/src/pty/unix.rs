@@ -56,13 +56,17 @@ impl Terminal {
         unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &ws) };
     }
 
-    /// The foreground process group, from the kernel.
+    /// The foreground process group, from the kernel. A group whose
+    /// process cannot be read — another user's, under `sudo`, or one whose
+    /// leader left while the group lives — is still something in front,
+    /// with no name: taken for nothing, Stop would end it unasked (D302).
     pub(crate) fn foreground(&self) -> Option<Foreground> {
         let pgid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
         if pgid <= 0 {
             return None;
         }
-        foreground_process(pgid).map(|foreground| Foreground { leader: pgid == self.child, ..foreground })
+        let unread = || Foreground { pid: pgid, comm: String::new(), cwd: None, leader: false };
+        Some(Foreground { leader: pgid == self.child, ..foreground_process(pgid).unwrap_or_else(unread) })
     }
 
     /// What the kernel does when a real terminal hangs up (see

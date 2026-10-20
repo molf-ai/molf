@@ -100,11 +100,17 @@ impl AgentTrack {
         self.process.filter(|_| self.root.is_some())
     }
 
+    /// Whether a report should say which process sends it: the first one
+    /// does, and later ones while the record lives do not need to look.
+    pub fn wants_process(&self) -> bool {
+        self.process.is_none() || self.root.is_none()
+    }
+
     /// The process in front as the first report came. Kept while the
     /// record lives: a later look may see one of the program's children in
     /// front (Windows names the newest descendant).
     pub fn reporting(&mut self, pid: Option<u32>) {
-        if self.process.is_none() || self.root.is_none() {
+        if self.wants_process() {
             self.process = pid;
         }
     }
@@ -113,28 +119,40 @@ impl AgentTrack {
     /// in the middle of failed, a finished one nobody saw stays.
     pub fn gone(&mut self) -> bool {
         self.process = None;
-        self.prompt()
+        self.prompt(false)
     }
 
-    /// A shell prompt began (OSC 133 A). Working and blocked records end
+    /// A shell prompt began (OSC 133 A), and `alive` says whether the
+    /// process that reported still exists. Working and blocked records end
     /// there, idle ones too; a finished turn nobody has seen survives it
     /// (the protocol's rule) and goes at the first prompt after it was seen.
     ///
     /// A program that leaves says so first (`clear`, or `idle`); one that
     /// was still working or asking when the shell came back died mid-turn,
-    /// and that is a turn that failed (D301), not nothing.
-    pub fn prompt(&mut self) -> bool {
+    /// and that is a turn that failed (D301), not nothing. Unless it lives:
+    /// `ctrl-z` brings the prompt back over a program that is only
+    /// stopped, and `fg` brings it back as it was.
+    pub fn prompt(&mut self, alive: bool) -> bool {
+        if alive {
+            return false;
+        }
+        // Whatever reported has gone, and the next program that reports is
+        // another one: a pid kept past here would make its life the dead
+        // one's.
+        self.process = None;
         self.blocked.clear();
-        let shown = self.shown.as_ref().map(|a| (a.state, a.seen));
-        match shown {
-            Some((state, false)) if ended(state) => {}
-            Some((AgentState::Working | AgentState::Waiting, _)) => {
-                if let Some(root) = &mut self.root {
+        if let Some(root) = &mut self.root {
+            // What was shown is the root's only when it is the root's state:
+            // a child asking shows as the root waiting.
+            let seen = self.shown.as_ref().is_some_and(|a| a.seen && a.state == root.state);
+            match root.state {
+                state if ended(state) && !seen => {}
+                AgentState::Working | AgentState::Waiting => {
                     *root =
                         Record { state: AgentState::Failed, need: None, message: None, progress: None, ..root.clone() };
                 }
+                _ => self.root = None,
             }
-            _ => self.root = None,
         }
         self.derive()
     }
@@ -348,13 +366,13 @@ mod tests {
     fn a_prompt_ends_all_but_an_unseen_finished_turn() {
         let mut track = AgentTrack::default();
         track.status(&report(StatusState::Idle));
-        assert!(track.prompt());
+        assert!(track.prompt(false));
         assert!(track.info().is_none());
         track.status(&report(StatusState::Error));
-        assert!(!track.prompt(), "nobody saw it end");
+        assert!(!track.prompt(false), "nobody saw it end");
         assert!(track.mark_seen());
-        assert!(track.prompt());
-        assert!(!track.prompt());
+        assert!(track.prompt(false));
+        assert!(!track.prompt(false));
     }
 
     #[test]
@@ -369,10 +387,10 @@ mod tests {
         for before in [report(StatusState::Working), blocked("Allow Bash?")] {
             let mut track = AgentTrack::default();
             track.status(&before);
-            assert!(track.prompt());
+            assert!(track.prompt(false));
             let agent = track.info().unwrap();
             assert_eq!((agent.state, agent.seen, agent.message.as_deref()), (AgentState::Failed, false, None));
-            assert!(!track.prompt(), "nobody saw it fail");
+            assert!(!track.prompt(false), "nobody saw it fail");
         }
     }
 
@@ -386,5 +404,48 @@ mod tests {
         assert!(track.gone());
         assert_eq!(state(&track), Some((AgentState::Failed, false)));
         assert_eq!(track.process(), None);
+    }
+
+    /// A child asking shows as the root waiting; a prompt is judged by the
+    /// root's own state, not by what the child made the list show.
+    #[test]
+    fn a_child_asking_does_not_make_a_clean_exit_a_failure() {
+        let mut track = AgentTrack::default();
+        track.status(&report(StatusState::Done));
+        track.status(&ProgramStatus { id: Some("task".into()), ..blocked("Resume?") });
+        assert_eq!(state(&track), Some((AgentState::Waiting, false)));
+        assert!(track.prompt(false));
+        assert_eq!(state(&track), Some((AgentState::Done, false)), "the finished turn, unseen");
+
+        let mut track = AgentTrack::default();
+        track.status(&report(StatusState::Idle));
+        track.status(&ProgramStatus { id: Some("task".into()), ..blocked("Resume?") });
+        assert!(track.prompt(false));
+        assert!(track.info().is_none(), "it left saying idle");
+    }
+
+    /// `ctrl-z`: the prompt is back, the program only stopped.
+    #[test]
+    fn a_prompt_over_a_living_reporter_changes_nothing() {
+        let mut track = AgentTrack::default();
+        track.reporting(Some(42));
+        track.status(&report(StatusState::Working));
+        assert!(!track.prompt(true));
+        assert_eq!(state(&track), Some((AgentState::Working, true)));
+        assert_eq!(track.process(), Some(42));
+    }
+
+    /// The next agent is another process: a failed turn kept past the
+    /// prompt does not hand it the dead one's pid.
+    #[test]
+    fn the_next_agent_is_not_judged_by_the_last_ones_pid() {
+        let mut track = AgentTrack::default();
+        track.reporting(Some(42));
+        track.status(&report(StatusState::Working));
+        track.prompt(false);
+        assert_eq!(state(&track), Some((AgentState::Failed, false)));
+        track.reporting(Some(77));
+        track.status(&report(StatusState::Working));
+        assert_eq!(track.process(), Some(77));
     }
 }

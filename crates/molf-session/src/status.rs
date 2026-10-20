@@ -199,9 +199,11 @@ fn parse(body: &[u8]) -> Option<ProgramStatus> {
         msg: None,
     };
     let mut state = None;
-    // `id`, `kind` and `app` are names, not text: anything but a printable
-    // ASCII word voids the report, as a control character in `msg` does —
-    // `app` reaches every client as the agent's name.
+    // `id` and `app` are names, not text: anything but a printable ASCII
+    // word voids the report, as a control character in `msg` does — `app`
+    // reaches every client as the agent's name. `kind` is never shown,
+    // only matched: one this build does not know, however spelt, is no
+    // kind (S8), and the state it came with still counts.
     let word = |value: &str| value.bytes().all(|b| b.is_ascii_graphic());
     for pair in body.split(':') {
         // A malformed pair is skipped; the rest of the report still counts.
@@ -233,12 +235,7 @@ fn parse(body: &[u8]) -> Option<ProgramStatus> {
                 }
                 status.id = Some(value.to_string());
             }
-            "kind" => {
-                if value.len() > MAX_KEY || !word(value) {
-                    return None;
-                }
-                status.kind = Some(value.to_string())
-            }
+            "kind" => status.kind = (value.len() <= MAX_KEY && word(value)).then(|| value.to_string()),
             "app" => {
                 if value.len() > MAX_APP || !word(value) {
                     return None;
@@ -338,12 +335,21 @@ mod tests {
         let control = b"\x1b]7501;state=done:msg=YQdi\x07"; // "a\x07b"
         let deep = b"\x1b]7501;state=done:id=a/b/c/d/e/f/g/h/i\x07";
         assert!(scan_all(&[b"\x1b]7501;state=sleeping\x07", control, deep]).is_empty());
-        // A name with a line break or a bidi mark in it.
+        // A name with a line break in it.
         let app = "\x1b]7501;state=done:app=co\ndex\x07";
-        let kind = "\x1b]7501;state=blocked:kind=perm\u{202e}ission\x07";
-        assert!(scan_all(&[app.as_bytes(), kind.as_bytes()]).is_empty());
+        assert!(scan_all(&[app.as_bytes()]).is_empty());
         // No state at all.
         assert!(scan_all(&[b"\x1b]7501;app=x\x07"]).is_empty());
+    }
+
+    /// S8: a kind this build cannot read — too long, a bidi mark in it — is
+    /// no kind; the agent still waits.
+    #[test]
+    fn an_unreadable_kind_is_none_and_the_state_counts() {
+        let long = b"\x1b]7501;state=blocked:kind=permission_request_v2\x07";
+        let bidi = "\x1b]7501;state=blocked:kind=perm\u{202e}ission\x07";
+        let found = scan_all(&[long, bidi.as_bytes()]);
+        assert_eq!(found, vec![Found::Status(status(StatusState::Blocked)); 2]);
     }
 
     #[test]

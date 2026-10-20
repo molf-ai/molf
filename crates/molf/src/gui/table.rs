@@ -117,8 +117,8 @@ impl SessionTable {
 
     /// A request's second is up (D301).
     #[must_use]
-    pub fn due(&mut self, key: Key) -> Vec<Change> {
-        self.lists.apply(lists::Event::Attention(attention::Event::Due(key)))
+    pub fn due(&mut self, key: Key, wait: u64) -> Vec<Change> {
+        self.lists.apply(lists::Event::Attention(attention::Event::Due(key, wait)))
     }
 
     /// What the window kept of sessions that are gone goes with them.

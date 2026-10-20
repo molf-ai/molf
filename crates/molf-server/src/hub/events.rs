@@ -113,7 +113,14 @@ impl Hub {
     /// must not become a stream of notes on every device.
     fn notice(&self, entry: &Entry, title: &str, body: &str) {
         let config = self.config();
-        let filtered = config.terminal.notification_filters.iter().any(|f| title.contains(f) || body.contains(f));
+        // An empty text is in every notice: it filters nothing rather
+        // than everything.
+        let filtered = config
+            .terminal
+            .notification_filters
+            .iter()
+            .filter(|f| !f.is_empty())
+            .any(|f| title.contains(f.as_str()) || body.contains(f.as_str()));
         if !config.terminal.notifications || filtered {
             return;
         }

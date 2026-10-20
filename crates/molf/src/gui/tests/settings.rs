@@ -52,6 +52,19 @@ fn a_switch_writes_settings_json(cx: &mut TestAppContext) {
     assert!(text.contains("\"cursor\": \"bar\""), "{text}");
 }
 
+/// D301: the Notifications page turns asking for attention off in
+/// `settings.json`.
+#[gpui_kit::test]
+fn the_attention_switch_writes_settings_json(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    let settings = open_settings(cx, window, "nav-notifications");
+    press(cx, settings, "attention");
+    let path = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(text.contains("\"attention\": false"), "{text}");
+    assert!(!cx.update(|cx| shell::shell(cx).read(cx).settings().agent.attention));
+}
+
 /// A setting of the daemon's is an edit sent to the daemon, which writes
 /// the file; what the page shows is what the daemon says back.
 #[gpui_kit::test]

@@ -116,8 +116,11 @@ fn a_filtered_notice_is_dropped() {
     let temp = temp_dir("molf-t");
     let config = temp.path().join("config");
     std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(config.join("daemon.json"), r#"{ "terminal": { "notification_filters": ["Build succeeded"] } }"#)
-        .unwrap();
+    std::fs::write(
+        config.join("daemon.json"),
+        r#"{ "terminal": { "notification_filters": ["", "Build succeeded"] } }"#,
+    )
+    .unwrap();
     let daemon = start_in(temp);
     let peer = connect(&daemon);
     let session = shell(&peer);

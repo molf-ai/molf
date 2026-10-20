@@ -135,8 +135,8 @@ pub enum Event<K: Key> {
     /// The person looked at this session: typed into it, opened it.
     Looked(K),
     Wanted(Wanted),
-    /// [`DELAY`] has passed since [`Effect::Wait`] for this session.
-    Due(K),
+    /// [`DELAY`] has passed since [`Effect::Wait`] with this number.
+    Due(K, u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,8 +147,10 @@ pub enum Effect<K: Key> {
     Retract(K),
     /// Tell the daemon the person has seen it (P36).
     MarkSeen(K),
-    /// Hand [`Event::Due`] for this session back after [`DELAY`].
-    Wait(K),
+    /// Hand [`Event::Due`] with this session and number back after
+    /// [`DELAY`]. The number tells this wait from an older one taken back
+    /// meanwhile, whose second would otherwise cut the new one short.
+    Wait(K, u64),
 }
 
 pub struct Attention<K: Key> {
@@ -158,8 +160,11 @@ pub struct Attention<K: Key> {
     elsewhere: BTreeSet<K::HostId>,
     /// Sessions whose note is up on this client.
     noted: HashSet<K>,
-    /// Requests waiting out their [`DELAY`], with what was asked last.
-    due: HashMap<K, Ask>,
+    /// Requests waiting out their [`DELAY`], with what was asked last and
+    /// the number of their wait.
+    due: HashMap<K, (Ask, u64)>,
+    /// The number of the last wait started.
+    waits: u64,
     online: BTreeSet<K::HostId>,
     front: Option<K>,
     wanted: Wanted,
@@ -175,6 +180,7 @@ impl<K: Key> Default for Attention<K> {
             elsewhere: BTreeSet::new(),
             noted: HashSet::new(),
             due: HashMap::new(),
+            waits: 0,
             online: BTreeSet::new(),
             front: None,
             wanted: Wanted::default(),
@@ -297,7 +303,7 @@ impl<K: Key + Hash> Attention<K> {
             }
             Event::Looked(key) => self.look(key, &mut out),
             Event::Wanted(wanted) => self.wanted = wanted,
-            Event::Due(key) => self.due(key, &mut out),
+            Event::Due(key, wait) => self.due(key, wait, &mut out),
         }
         out
     }
@@ -305,8 +311,11 @@ impl<K: Key + Hash> Attention<K> {
     /// A request's second is up: it becomes a note if it still stands — or
     /// what the session asks now, if that moved on to another request —
     /// and nothing has taken the note away meanwhile.
-    fn due(&mut self, key: K, out: &mut Vec<Effect<K>>) {
-        let Some(asked) = self.due.remove(&key) else { return };
+    fn due(&mut self, key: K, wait: u64, out: &mut Vec<Effect<K>>) {
+        if self.due.get(&key).is_none_or(|(_, started)| *started != wait) {
+            return;
+        }
+        let Some((asked, _)) = self.due.remove(&key) else { return };
         let Some(asking) = self.sessions.get(&key) else { return };
         let ask = if asking.still(asked) { Some(asked) } else { asking.ask() };
         let looking = self.front.as_ref() == Some(&key);
@@ -349,9 +358,13 @@ impl<K: Key + Hash> Attention<K> {
             Some(ask) if self.wanted.wants(ask) && !looking && here => {
                 // A second request within the first's second rides on its
                 // wait: the newest is what `due` finds.
-                let first = self.due.insert(key.clone(), ask).is_none();
-                if first {
-                    out.push(Effect::Wait(key.clone()))
+                match self.due.get_mut(&key) {
+                    Some((asked, _)) => *asked = ask,
+                    None => {
+                        self.waits += 1;
+                        self.due.insert(key.clone(), (ask, self.waits));
+                        out.push(Effect::Wait(key.clone(), self.waits))
+                    }
                 }
             }
             // Over: looked at, or moved on.
@@ -422,7 +435,7 @@ mod tests {
         let mut out = Vec::new();
         for effect in a.apply(event) {
             match effect {
-                Effect::Wait(key) => out.extend(a.apply(Event::Due(key))),
+                Effect::Wait(key, wait) => out.extend(a.apply(Event::Due(key, wait))),
                 effect => out.push(effect),
             }
         }
@@ -561,16 +574,24 @@ mod tests {
     #[test]
     fn a_note_waits_its_second_and_says_what_still_stands() {
         let mut a = attention();
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [Effect::Wait(k(1))]);
+        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [Effect::Wait(k(1), 1)]);
         assert_eq!(a.apply(changed(with_agent(1, AgentState::Working, false))), [Effect::Retract(k(1))]);
-        assert_eq!(a.apply(Event::Due(k(1))), [], "taken back within its second");
+        assert_eq!(a.apply(Event::Due(k(1), 1)), [], "taken back within its second");
 
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [Effect::Wait(k(1))]);
+        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [Effect::Wait(k(1), 2)]);
         assert_eq!(a.apply(changed(with_agent(1, AgentState::Done, false))), [], "rides on the first wait");
-        assert_eq!(a.apply(Event::Due(k(1))), [Effect::Note(k(1), Ask::Done)]);
+        assert_eq!(a.apply(Event::Due(k(1), 2)), [Effect::Note(k(1), Ask::Done)]);
 
         a.apply(changed(with_agent(2, AgentState::Waiting, false)));
         a.apply(Event::Front(Some(k(2))));
-        assert_eq!(a.apply(Event::Due(k(2))), [], "the person came to it");
+        assert_eq!(a.apply(Event::Due(k(2), 3)), [], "the person came to it");
+
+        // An older wait's second does not cut a newer one short.
+        a.apply(Event::Front(None));
+        a.apply(changed(with_agent(3, AgentState::Waiting, false)));
+        a.apply(changed(with_agent(3, AgentState::Working, false)));
+        assert_eq!(a.apply(changed(with_agent(3, AgentState::Waiting, false))), [Effect::Wait(k(3), 5)]);
+        assert_eq!(a.apply(Event::Due(k(3), 4)), [], "the wait taken back");
+        assert_eq!(a.apply(Event::Due(k(3), 5)), [Effect::Note(k(3), Ask::Waiting)]);
     }
 }

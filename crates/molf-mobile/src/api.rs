@@ -718,12 +718,12 @@ impl Inner {
                 }
                 // A thread per wait: they are a person's worth of requests,
                 // and a core gone by then hears nothing.
-                attention::Effect::Wait(key) => {
+                attention::Effect::Wait(key, wait) => {
                     let inner = Arc::downgrade(self);
                     let _ = std::thread::Builder::new().name("note".into()).spawn(move || {
                         std::thread::sleep(attention::DELAY);
                         if let Some(inner) = inner.upgrade() {
-                            inner.lists_take(lists::Event::Attention(attention::Event::Due(key)));
+                            inner.lists_take(lists::Event::Attention(attention::Event::Due(key, wait)));
                         }
                     });
                 }

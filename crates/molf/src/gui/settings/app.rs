@@ -355,7 +355,7 @@ impl SettingsView {
         let sound = select(
             colors,
             "sound",
-            220.,
+            240.,
             match agent.sound {
                 Sound::Waiting => t!("settings-sound-waiting"),
                 Sound::Done => t!("settings-sound-done"),

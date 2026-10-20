@@ -158,7 +158,7 @@ mod tests {
 
         let effects =
             lists.apply(Event::Update(host(), Update::SessionChanged { session: info(2, Some(AgentState::Done)) }));
-        assert_eq!(notes(&effects), [attention::Effect::Wait((host(), 2))]);
+        assert_eq!(notes(&effects), [attention::Effect::Wait((host(), 2), 1)]);
         let last_rows = effects.iter().rposition(|e| matches!(e, Effect::Sessions(_)));
         let first_note = effects.iter().position(|e| matches!(e, Effect::Attention(_)));
         assert!(last_rows < first_note, "{effects:?}");

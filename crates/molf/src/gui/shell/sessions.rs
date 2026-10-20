@@ -185,11 +185,11 @@ impl Shell {
                 Change::Attention(molf_core::attention::Effect::MarkSeen(session)) => {
                     self.call(session.host, Call::MarkSeen { session: wire(session) }, cx)
                 }
-                Change::Attention(molf_core::attention::Effect::Wait(session)) => {
+                Change::Attention(molf_core::attention::Effect::Wait(session, wait)) => {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(molf_core::attention::DELAY).await;
                         let _ = this.update(cx, |shell: &mut Shell, cx| {
-                            let changes = shell.table.due(session);
+                            let changes = shell.table.due(session, wait);
                             shell.carry_out_table(changes, cx);
                         });
                     })

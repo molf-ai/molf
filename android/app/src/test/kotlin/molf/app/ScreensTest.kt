@@ -473,7 +473,10 @@ class ScreensTest {
     }
 
     /// A row held at the bottom edge scrolls the list and takes the slots
-    /// that come into view.
+    /// that come into view. The top row starts in the top band, where the
+    /// list cannot go, and is carried to the bottom in one move: the
+    /// scrolling must start again there (with "in a band" as the key it
+    /// did not, and the row landed at 12).
     @Test
     fun homeRowHeldAtTheEdgeScrolls() {
         val many = (1..30).map { SessionRow(it.toULong(), 1u, "row $it", "/home/me", running = true, agent = null) }

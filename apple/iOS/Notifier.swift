@@ -10,7 +10,7 @@ protocol Notifying: AnyObject {
 func notificationBody(_ status: Status, computer: String) -> LocalizedStringResource {
     switch status {
     case .waiting(let what?): .notifyWaitingFor(what: what, computer: computer)
-    case .finished: .notifyFinished(computer: computer)
+    case .finished, .background: .notifyFinished(computer: computer)
     case .waiting(nil), .working, .folder: .notifyWaiting(computer: computer)
     }
 }
@@ -18,7 +18,7 @@ func notificationBody(_ status: Status, computer: String) -> LocalizedStringReso
 func alertBody(_ status: Status) -> LocalizedStringResource {
     switch status {
     case .waiting(let what?): .agentWaitingFor(what: what)
-    case .finished: .agentFinished
+    case .finished, .background: .agentFinished
     case .waiting(nil), .working, .folder: .agentWaiting
     }
 }

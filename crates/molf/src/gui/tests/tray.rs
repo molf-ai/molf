@@ -24,7 +24,7 @@ fn agent(cx: &mut TestAppContext, host: u16, id: u64, state: AgentState) {
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             let mut info = shell.session(SessionId::new(host, id)).expect("the session exists").clone();
-            info.agent = Some(AgentInfo { name: "claude".into(), state, what: None, seen: false });
+            info.agent = Some(AgentInfo { background: 0, name: "claude".into(), state, what: None, seen: false });
             shell.on_update(host, Update::SessionChanged { session: info }, cx);
         })
     });

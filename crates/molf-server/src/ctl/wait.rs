@@ -124,7 +124,7 @@ mod tests {
             cols: 80,
             rows: 24,
             lifecycle: Lifecycle::Running,
-            agent: agent.map(|state| AgentInfo { name: "claude".into(), state, what: None, seen: true }),
+            agent: agent.map(|state| AgentInfo { background: 0, name: "claude".into(), state, what: None, seen: true }),
             pinned: false,
             repo: None,
             ports: None,

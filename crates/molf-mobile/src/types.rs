@@ -247,10 +247,12 @@ pub struct AgentRow {
     pub state: AgentDot,
     pub seen: bool,
     /// What it waits for, as its adapter put it (`AgentInfo::what`): data
-    /// to show, not a label. Last, with a default, so that a record made
-    /// by name in Kotlin before it existed still compiles.
+    /// to show, not a label. Defaulted so that a record made by name in
+    /// Kotlin before it existed still compiles.
     #[uniffi(default)]
     pub what: Option<String>,
+    #[uniffi(default = 0)]
+    pub background: u16,
 }
 
 /// One row of the Sessions screen.
@@ -543,6 +545,7 @@ impl SessionRow {
                 state: a.state.into(),
                 seen: a.seen,
                 what: a.what.clone(),
+                background: a.background,
             }),
             title: s.title.clone(),
             project: s
@@ -699,6 +702,26 @@ impl ScreenSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mobile_row_keeps_the_ready_state_and_background_count() {
+        let mut info: molf_proto::SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": 1, "incarnation": 1, "name": "build", "cwd": "/app", "title": "",
+            "cols": 80, "rows": 24, "lifecycle": {"state": "running"}
+        }))
+        .unwrap();
+        info.agent = Some(molf_proto::AgentInfo {
+            name: "claude".into(),
+            state: AgentState::Done,
+            background: 2,
+            what: None,
+            seen: true,
+        });
+        let row = SessionRow::new(&info, None);
+        let agent = row.agent.unwrap();
+        assert_eq!(agent.state, AgentDot::Done);
+        assert_eq!(agent.background, 2);
+    }
 
     /// A session's name is kept as the pair it was kept as before it had
     /// one: the order of an earlier blob reads back.

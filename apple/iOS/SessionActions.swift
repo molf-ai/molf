@@ -30,8 +30,12 @@ struct Alerts: View {
             .alert(Text(.stopTitle(session: stoppingName)), isPresented: stopAsked, presenting: model.stopping) { stopping in
                 Button(role: .cancel) {}
                 Button(.stop, role: .destructive) { model.stop(stopping) }
-            } message: { _ in
-                Text(.stopMessage)
+            } message: { stopping in
+                if worksInBackground(model.row(stopping.ref)?.agent) {
+                    Text(.stopBackgroundMessage)
+                } else {
+                    Text(.stopMessage)
+                }
             }
             .onChange(of: model.renaming) { _, ref in
                 if let ref {

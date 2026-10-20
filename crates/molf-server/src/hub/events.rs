@@ -177,6 +177,9 @@ impl Hub {
                 self.changed(&entry);
                 self.chat_follow_agent(&entry, None);
             }
+            if active && self.refresh_background(&entry) {
+                self.changed(&entry);
+            }
             let Some(foreground) = entry.live().and_then(|s| s.foreground()) else { continue };
             // An adapter's CLI name is also its process name: the shim `exec`s it.
             if entry.meta.lock().unwrap().agent.presence(molf_agents::Agent::from_name(&foreground.comm)) {

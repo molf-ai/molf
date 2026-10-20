@@ -65,7 +65,8 @@ fn chat_update(
 
 fn claude(cx: &mut TestAppContext, state: molf_proto::AgentState) {
     change(cx, 1, |info| {
-        info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen: true });
+        info.agent =
+            Some(molf_proto::AgentInfo { background: 0, name: "claude".into(), state, what: None, seen: true });
     });
 }
 

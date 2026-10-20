@@ -372,7 +372,8 @@ fn items(
     let rows = || built.sections.iter().flat_map(|s| s.groups.iter().flat_map(|g| g.rows.iter()));
     let width = |text: &str, font: &NSFont| attributed(&[(text, font, None)]).size().width;
     let marks = [Kind::NeedsYou, Kind::Working, Kind::Finished].map(|kind| width(kind.glyph(), &mark_font));
-    let mark_column = marks.into_iter().fold(0.0, f64::max) + MARK_GAP;
+    let background_marks = rows().filter(|row| row.background).map(|row| width(row.glyph(Kind::Working), &mark_font));
+    let mark_column = marks.into_iter().chain(background_marks).fold(0.0, f64::max) + MARK_GAP;
     let widest = rows().map(|row| width(&row.title, &menu_font)).fold(0.0, f64::max);
     let widest_age = rows().filter_map(|row| row.age.as_deref().map(|age| width(age, &age_font))).fold(0.0, f64::max);
     let tab_at = mark_column + widest + AGE_GAP + widest_age;
@@ -391,13 +392,16 @@ fn items(
             out.push(line);
             for row in &group.rows {
                 let item = action(&row.title, sel!(showRow:), target, mtm);
+                if let Some(status) = &row.status {
+                    item.setToolTip(Some(&NSString::from_str(status)));
+                }
                 let glyph_colour = match section.kind {
                     Kind::NeedsYou => NSColor::systemOrangeColor(),
                     Kind::Working => NSColor::secondaryLabelColor(),
                     Kind::Finished => NSColor::systemGreenColor(),
                 };
                 let mut pieces: Vec<(&str, &NSFont, Option<&NSColor>)> = vec![
-                    (section.kind.glyph(), &mark_font, Some(&glyph_colour)),
+                    (row.glyph(section.kind), &mark_font, Some(&glyph_colour)),
                     ("\t", &menu_font, None),
                     (&row.title, &menu_font, None),
                 ];

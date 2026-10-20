@@ -69,3 +69,41 @@ fn silent_agent_exit_is_observed_without_terminal_output() {
     assert!(daemon.hub.sessions()[0].agent.is_none());
     peer.ok(Call::Shutdown);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_hidden_done_agent_reports_footer_changes_without_a_screen_subscriber() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(
+        &common::tmp(),
+        Some("/bin/sh"),
+        &[
+            "-c",
+            r#"while read count; do printf '\033[2J\033[H❯\r\n────────\r\n%s shells · ↓ to manage' "$count"; done"#,
+        ],
+    );
+    let event = |signal| {
+        daemon.hub.agent_event(HookEvent {
+            session: session.id.0,
+            incarnation: session.incarnation,
+            agent: molf_agents::Agent::Claude,
+            run: "footer-test".into(),
+            signal,
+        })
+    };
+    let agent = || daemon.hub.sessions().into_iter().find(|s| s.id == session.id).unwrap().agent.unwrap();
+    event(Signal::Done);
+    peer.type_line(&session, "2");
+    if !until(|| agent().background == 2) {
+        let screen = peer.attach(session.id);
+        panic!("footer was not counted: {:?}", text_of(&screen));
+    }
+    assert_eq!(agent().state, AgentState::Done);
+    event(Signal::Idle);
+    assert_eq!(agent().background, 2);
+    peer.type_line(&session, "0");
+    assert!(until(|| agent().background == 0));
+    assert_eq!(agent().state, AgentState::Done);
+    peer.ok(Call::Shutdown);
+}

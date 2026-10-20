@@ -53,6 +53,7 @@ fn a_hidden_agent_keeps_its_name_and_stop_inside_a_narrow_row(cx: &mut TestAppCo
     change(cx, 2, |info| {
         info.name = "agent-run-task".into();
         info.agent = Some(molf_proto::AgentInfo {
+            background: 0,
             name: "claude".into(),
             state: molf_proto::AgentState::Working,
             what: None,
@@ -125,6 +126,7 @@ fn a_row_s_tooltip_says_its_folder_and_what_the_agent_last_said(cx: &mut TestApp
     let window = start(cx, 2);
     change(cx, 2, |info| {
         info.agent = Some(molf_proto::AgentInfo {
+            background: 0,
             name: "claude".into(),
             state: molf_proto::AgentState::Done,
             what: None,
@@ -151,7 +153,8 @@ fn a_row_s_tooltip_says_its_folder_and_what_the_agent_last_said(cx: &mut TestApp
 #[gpui_kit::test]
 fn needs_you_takes_the_place_of_the_age(cx: &mut TestAppContext) {
     let window = start(cx, 2);
-    let agent = |state| Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen: false });
+    let agent =
+        |state| Some(molf_proto::AgentInfo { background: 0, name: "claude".into(), state, what: None, seen: false });
     assert!(has(cx, window, "session-age-1"));
     change(cx, 1, |info| info.agent = agent(molf_proto::AgentState::Waiting));
     assert!(!has(cx, window, "session-age-1"), "the age gives its place");
@@ -374,6 +377,7 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
     pin(cx, 1);
     change(cx, 1, |info| {
         info.agent = Some(molf_proto::AgentInfo {
+            background: 0,
             name: "claude".into(),
             state: molf_proto::AgentState::Working,
             what: None,
@@ -417,4 +421,46 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
         assert_eq!(focus(cx), (true, asked.clone()), "session {gone} ended; the question still has the keyboard");
     }
     assert!(!terminal_focused(window, 2, cx));
+}
+
+/// D455: seeing a finished turn must not hide its still-running shells.
+#[gpui_kit::test]
+fn a_done_agent_keeps_a_loader_and_its_background_tooltip(cx: &mut TestAppContext) {
+    let window = start(cx, 2);
+    change(cx, 2, |info| {
+        info.agent = Some(molf_proto::AgentInfo {
+            name: "claude".into(),
+            state: molf_proto::AgentState::Done,
+            background: 2,
+            what: None,
+            seen: true,
+        });
+    });
+    let tab = model(cx).windows()[0].tabs().find(|tab| tab.session() == Some(SessionId::new(0, 2))).unwrap().id;
+    let tab_background = leak(format!("tab-glyph-{}-background", tab.0));
+    assert!(has(cx, window, "row-glyph-2-background"));
+    assert!(has(cx, window, tab_background));
+    assert!(has(cx, window, "other-0-activity-working"));
+    assert!(!has(cx, window, "other-0-activity-done"));
+    let status = cx.update(|cx| {
+        crate::gui::look::background_status(shell::shell(cx).read(cx).session(SessionId::new(0, 2)).unwrap())
+    });
+    assert_eq!(status.as_deref(), Some("Done · 2 background shells running"));
+    let before = {
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        let row = center(&mut vcx, "session-2");
+        let bounds = vcx.debug_bounds("session-glyph-2").unwrap();
+        vcx.simulate_mouse_move(row, None, Modifiers::default());
+        vcx.executor().advance_clock(std::time::Duration::from_secs(1));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("session-tip-status-2").is_some());
+        bounds
+    };
+    change(cx, 2, |info| info.agent.as_mut().unwrap().background = 0);
+    assert!(!has(cx, window, "row-glyph-2-background"));
+    assert!(!has(cx, window, tab_background));
+    assert!(has(cx, window, "row-glyph-2-plain"));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    assert_eq!(vcx.debug_bounds("session-glyph-2"), Some(before), "no layout jump");
 }

@@ -52,11 +52,20 @@ pub struct AgentInfo {
     /// `claude`, `codex`.
     pub name: String,
     pub state: AgentState,
+    /// Background shells reported by the agent's live footer (D455).
+    #[serde(default)]
+    pub background: u16,
     /// What it waits for, as the adapter put it. Data, not a label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub what: Option<String>,
     /// Whether the person has looked since the state last changed (P36).
     pub seen: bool,
+}
+
+impl AgentInfo {
+    pub fn working_in_background(&self) -> bool {
+        self.background > 0 && matches!(self.state, AgentState::Done | AgentState::Present)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

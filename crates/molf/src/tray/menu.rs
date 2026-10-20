@@ -36,6 +36,7 @@ pub struct Agent {
     pub name: String,
     pub state: AgentState,
     pub seen: bool,
+    pub background: u16,
     /// Since when it has been so, as far as anybody saw.
     pub since: Option<SystemTime>,
 }
@@ -77,6 +78,7 @@ impl Kind {
         match (agent.state, agent.seen) {
             (AgentState::Waiting, _) => Some(Kind::NeedsYou),
             (AgentState::Working, _) => Some(Kind::Working),
+            (AgentState::Done | AgentState::Present, _) if agent.background > 0 => Some(Kind::Working),
             (AgentState::Done, false) => Some(Kind::Finished),
             _ => None,
         }
@@ -198,8 +200,16 @@ pub struct Group {
 pub struct Row {
     pub target: InWindow,
     pub title: String,
+    pub background: bool,
+    pub status: Option<String>,
     /// How long it has been so: "4m". `None` when nobody saw it begin.
     pub age: Option<String>,
+}
+
+impl Row {
+    pub fn glyph(&self, kind: Kind) -> &'static str {
+        if self.background { "✓◌" } else { kind.glyph() }
+    }
 }
 
 /// A host's limits in one line.
@@ -228,9 +238,12 @@ pub fn menu(view: &View, now: SystemTime) -> Menu {
         agents.truncate(ROWS);
         let mut groups: Vec<(Option<&str>, &str, Group)> = Vec::new();
         for agent in agents {
+            let background = agent.background > 0 && matches!(agent.state, AgentState::Done | AgentState::Present);
             let row = Row {
                 target: agent.target.clone(),
                 title: shorten(&agent.name, TITLE),
+                background,
+                status: background.then(|| t!("agent-state-background", count = agent.background)),
                 age: agent.since.map(|since| ago(now.duration_since(since).unwrap_or_default())),
             };
             let place = (agent.host.as_deref(), agent.project.as_str());
@@ -322,6 +335,7 @@ mod tests {
             project: project.into(),
             name: format!("session {id}"),
             state,
+            background: 0,
             seen,
             since: since.map(at),
         }
@@ -340,6 +354,19 @@ mod tests {
             .iter()
             .map(|group| (group.label.clone(), group.rows.iter().map(|row| row.title.clone()).collect()))
             .collect()
+    }
+
+    #[test]
+    fn finished_background_shells_count_as_work_and_stay_after_a_look() {
+        let mut background = agent(1, "app", AgentState::Done, true, None);
+        background.background = 2;
+        let view = View { agents: vec![background], ..Default::default() };
+        assert_eq!(Counts::of(&view), Counts { working: 1, needs_you: 0, finished: 0 });
+        let built = menu(&view, at(T0));
+        assert_eq!(built.sections[0].kind, Kind::Working);
+        let row = &built.sections[0].groups[0].rows[0];
+        assert_eq!(row.glyph(Kind::Working), "✓◌");
+        assert_eq!(row.status.as_deref(), Some("Done · 2 background shells running"));
     }
 
     /// D410: needs you, then working, then finished unseen; a finished

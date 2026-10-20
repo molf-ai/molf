@@ -625,6 +625,7 @@ mod tests {
         let mut s = sessions(&[1, 2]);
         assert_eq!(s.stop(&k(1)), Some(Stop::Kill { incarnation: 1 }));
         let agent = molf_proto::AgentInfo {
+            background: 0,
             name: "claude".into(),
             state: molf_proto::AgentState::Working,
             what: None,

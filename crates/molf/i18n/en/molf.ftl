@@ -1647,3 +1647,11 @@ accounts-moved-idle-on = { $project } on { $host }: moved to { $account }
 # A turn interrupted by a daemon restart has resumed (D454).
 session-restarted-continued = { $project }: restarted and continued
 session-restarted-continued-on = { $project } on { $host }: restarted and continued
+
+# D455: a ready prompt with shells still running.
+agent-state-background =
+    { $count ->
+        [one] Done · { $count } background shell running
+       *[other] Done · { $count } background shells running
+    }
+stop-confirm-background = Background shells will be stopped too.

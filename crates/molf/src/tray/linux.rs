@@ -89,8 +89,12 @@ impl Tray for Item {
                     // The mark and the age are drawn, not said: put beside
                     // the name here, as macOS puts them in columns.
                     let label = match &row.age {
-                        Some(age) => format!("{} {} · {age}", section.kind.glyph(), row.title),
-                        None => format!("{} {}", section.kind.glyph(), row.title),
+                        Some(age) => format!("{} {} · {age}", row.glyph(section.kind), row.title),
+                        None => format!("{} {}", row.glyph(section.kind), row.title),
+                    };
+                    let label = match &row.status {
+                        Some(status) => format!("{label} · {status}"),
+                        None => label,
                     };
                     let target = row.target.clone();
                     items.push(action(label, move |item| item.actions.show(target.clone())));

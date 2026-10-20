@@ -17,6 +17,7 @@ fn session() -> SessionInfo {
         rows: 40,
         lifecycle: Lifecycle::Failed { reason: "no such file".into() },
         agent: Some(AgentInfo {
+            background: 0,
             name: "claude".into(),
             state: AgentState::Waiting,
             what: Some("permission".into()),
@@ -771,7 +772,13 @@ fn tray_feed() -> TrayFeed {
                 session: SessionId(0x1f_ffff_ffff_ffff),
                 name: "fix the login flow".into(),
                 project: "api".into(),
-                agent: AgentInfo { name: "claude".into(), state: AgentState::Waiting, what: None, seen: true },
+                agent: AgentInfo {
+                    background: 0,
+                    name: "claude".into(),
+                    state: AgentState::Waiting,
+                    what: None,
+                    seen: true,
+                },
                 since: Some(1_790_000_000),
             }],
             account: accounts().list.into_iter().next(),
@@ -891,4 +898,26 @@ fn restored_continuations_round_trip_and_old_snapshots_have_none() {
     assert!(old.restarted.is_none());
     let old: StateChange = serde_json::from_str("{}").unwrap();
     assert!(old.restarted.is_none());
+}
+
+#[test]
+fn background_shell_count_is_additive_in_both_encodings() {
+    #[derive(serde::Deserialize)]
+    struct OldAgent {
+        name: String,
+        state: AgentState,
+        seen: bool,
+    }
+    let agent = AgentInfo { name: "claude".into(), state: AgentState::Done, background: 2, what: None, seen: true };
+    for encoding in BOTH {
+        let bytes = encoding.encode(&agent).unwrap();
+        let old: OldAgent = encoding.decode(&bytes).unwrap();
+        assert_eq!((old.name.as_str(), old.state, old.seen), ("claude", AgentState::Done, true));
+        assert_eq!(encoding.decode::<AgentInfo>(&bytes).unwrap(), agent);
+        let mut legacy = serde_json::to_value(&agent).unwrap();
+        legacy.as_object_mut().unwrap().remove("background");
+        let back: AgentInfo = encoding.decode(&encoding.encode(&legacy).unwrap()).unwrap();
+        assert_eq!(back.background, 0);
+        assert!(!back.working_in_background());
+    }
 }

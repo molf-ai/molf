@@ -6,16 +6,25 @@ enum Status: Equatable {
     case waiting(what: String?)
     case working
     case finished
+    case background(UInt16)
     case folder(String)
 }
 
 func status(of row: SessionRow) -> Status {
-    switch row.agent?.state {
+    if let agent = row.agent, worksInBackground(agent) {
+        return .background(agent.background)
+    }
+    return switch row.agent?.state {
     case .waiting: .waiting(what: row.agent?.what.flatMap { $0.isEmpty ? nil : $0 })
     case .working: .working
     case .done: .finished
     default: .folder(row.cwd)
     }
+}
+
+func worksInBackground(_ agent: AgentRow?) -> Bool {
+    guard let agent else { return false }
+    return agent.background > 0 && (agent.state == .done || agent.state == .present)
 }
 
 func needsYou(_ agent: AgentRow?) -> Bool {
@@ -38,6 +47,9 @@ struct StatusText: View {
         case .waiting(nil): Text(.agentWaiting)
         case .working: Text(.agentWorking)
         case .finished: Text(.agentFinished)
+        case .background(let count):
+            if count == 1 { Text(.agentBackgroundOne) }
+            else { Text(.agentBackgroundMany(count: Int(count))) }
         case .folder(let path): Text(verbatim: path)
         }
     }
@@ -70,6 +82,7 @@ enum AgentLook: Equatable {
     /// Waiting for the person.
     case needsYou
     case working
+    case background
     /// A turn finished that nobody has looked at yet.
     case done
     /// A turn finished and seen, or an agent with nothing to say.
@@ -86,6 +99,10 @@ enum AgentLook: Equatable {
             self = .shell
             return
         }
+        if worksInBackground(agent) {
+            self = .background
+            return
+        }
         switch agent.state {
         case .waiting: self = .needsYou
         case .working: self = .working
@@ -99,7 +116,7 @@ enum AgentLook: Equatable {
     var ink: Color {
         switch self {
         case .needsYou: Theme.needsYou
-        case .working: Theme.working
+        case .working, .background: Theme.working
         case .done: Theme.done
         case .failed: Theme.error
         case .quiet, .shell: Theme.muted
@@ -118,6 +135,13 @@ struct AgentGlyph: View {
             switch look {
             case .working:
                 WorkingRing(size: size)
+            case .background:
+                ZStack {
+                    WorkingRing(size: size)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: size * 0.45, weight: .bold))
+                        .foregroundStyle(Theme.done)
+                }
             case .needsYou:
                 Circle()
                     .fill(Theme.needsYou)

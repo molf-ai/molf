@@ -56,7 +56,7 @@ pub(crate) fn background(emulator: &Emulator, out: &Path, workspace: &Path) -> R
     // An agent that waits: a notification with the session's name — the
     // person's, "term", which the prompt does not replace (S4); seen, it
     // is taken back.
-    emulator.back_until("Sessions")?; // the list: the session is out of sight
+    emulator.back_until("sessions")?; // the list: the session is out of sight
     desk.type_line(&term, "claude")?;
     desk.wait_for_sessions("the agent at work", |list| list.iter().any(|s| s.agent.is_some()))?;
     std::fs::write(gates.join("1"), "").map_err(|e| e.to_string())?;

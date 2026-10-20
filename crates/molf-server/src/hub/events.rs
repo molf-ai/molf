@@ -92,6 +92,7 @@ impl Hub {
                 if registry.shutting_down {
                     return;
                 }
+                self.note_closed(entry);
                 entry.meta.lock().unwrap().agent.exited();
                 if !entry.meta.lock().unwrap().queue.items.is_empty() {
                     entry.meta.lock().unwrap().lifecycle = molf_proto::Lifecycle::Ended;

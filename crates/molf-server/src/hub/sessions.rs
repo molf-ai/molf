@@ -212,6 +212,7 @@ impl Hub {
         if current != incarnation {
             return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
         }
+        self.note_closed(&entry);
         if let Some(session) = entry.live() {
             session.kill();
         }

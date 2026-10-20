@@ -2574,3 +2574,15 @@ molf-session` — 126 прошли, 1 упал:
 не встают второй карточкой: уведомление с тем же текстом заменяет
 показанное (id уведомления GPUI Kit по тексту). Тест слоя 2
 `a_session_gone_under_a_call_is_not_said`.
+
+## 2026-10-21 — Удаление разговора сразу после Stop (уточнение D444)
+
+Владелец: Stop, затем Delete на строке разговора — «may be open in a
+running agent: stop it, or try again in a minute». Минута защищала от
+Claude Code вне molf, но последней писала сама только что закрытая сессия.
+Демон помнит разговор сессии, которую закрыл сам (Stop или выход
+программы), десять минут (`Hub::note_closed`/`closed_lately`), и такой
+разговор удаляется сразу. И Claude Code без хука в той же папке держит
+только разговоры, в которые писали последние 30 минут, а не все разговоры
+папки. Тесты `a_conversation_goes_right_after_its_session_is_stopped`,
+`a_claude_no_hook_placed_keeps_its_folder_s_conversations`.

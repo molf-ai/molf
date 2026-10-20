@@ -94,6 +94,9 @@ pub struct Hub {
     leaving: Sender<()>,
     /// The list and its clients, under one lock (`registry.rs`).
     registry: Mutex<Registry>,
+    /// The conversations of sessions closed lately, by id, and when: a
+    /// delete right after its session's Stop is no outsider's write (D444).
+    closed: Mutex<std::collections::HashMap<String, Instant>>,
     /// The screens' pump and the history's compressor wait on these.
     pump: Signal,
     compress: Signal,
@@ -173,7 +176,28 @@ pub struct Parts {
     pub timing: Timing,
 }
 
+/// How long a closed session's conversation counts as closed by this
+/// daemon: its own last write is no sign of an agent outside molf.
+const CLOSED_FOR: Duration = Duration::from_secs(10 * 60);
+
 impl Hub {
+    /// `entry`'s session is closing: the conversation its agent was in, if
+    /// a hook said one, is remembered as closed here.
+    pub(crate) fn note_closed(&self, entry: &Entry) {
+        let id = entry.meta.lock().unwrap().agent.conversation().map(|c| c.id.clone());
+        if let Some(id) = id {
+            let mut closed = self.closed.lock().unwrap();
+            closed.retain(|_, at| at.elapsed() < CLOSED_FOR);
+            closed.insert(id, Instant::now());
+        }
+    }
+
+    /// Whether conversation `id` was its session's when this daemon closed
+    /// that session, lately.
+    pub(crate) fn closed_lately(&self, id: &str) -> bool {
+        self.closed.lock().unwrap().get(id).is_some_and(|at| at.elapsed() < CLOSED_FOR)
+    }
+
     pub fn new(parts: Parts) -> Arc<Self> {
         let Parts { dirs, config, launcher, tray, leaving, addresses, settings, agents, timing } = parts;
         let clock = Clock::start();
@@ -193,6 +217,7 @@ impl Hub {
                 clock,
                 launcher,
                 registry: Mutex::new(Registry::new()),
+                closed: Mutex::new(std::collections::HashMap::new()),
                 config: RwLock::new(config),
                 pump: Signal::default(),
                 compress: Signal::default(),

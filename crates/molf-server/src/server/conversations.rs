@@ -26,6 +26,13 @@ const GONE_WAIT: Duration = Duration::from_secs(10);
 /// transcript at every turn.
 const QUIET: Duration = Duration::from_secs(60);
 
+/// How long a conversation written in stays one a Claude Code no hook
+/// placed in its folder may be in. Older ones of that folder are not its:
+/// an agent in a conversation writes it at every turn, and refusing every
+/// conversation of a folder an agent sits in kept the owner from deleting
+/// any of a busy project's old ones.
+const RECENT: Duration = Duration::from_secs(30 * 60);
+
 /// The work of one call, done on its thread.
 type Work = Box<dyn FnOnce(&Hub) -> Result<CallResult, ConversationFailure> + Send>;
 
@@ -42,7 +49,9 @@ impl Connection {
                 // Picked by id from a list: no hook need know who is in
                 // it, and its files say whether anyone was a moment ago.
                 let since = SystemTime::now().checked_sub(QUIET).unwrap_or(SystemTime::UNIX_EPOCH);
-                if trash::written_since(&files, since) {
+                // A write by its own session, closed here a moment ago, is
+                // no agent outside molf (the owner deleted right after Stop).
+                if trash::written_since(&files, since) && !hub.closed_lately(&conversation) {
                     tracing::info!(conversation, "conversation written in within the minute: not deleted");
                     return Err(ConversationFailure::Running);
                 }
@@ -131,22 +140,26 @@ fn put(hub: &Hub, id: String, files: &[PathBuf]) -> Result<CallResult, Conversat
 }
 
 /// Whether a listed session's agent may be in conversation `id` of `files`
-/// now: one a hook placed in it, or a Claude Code in a folder the
-/// conversation ran in that no hook placed in any — known by its process
+/// now: one a hook placed in it, or — for a conversation written in within
+/// `RECENT` — a Claude Code in a folder the conversation ran in that no
+/// hook placed in any — known by its process
 /// alone (no hooks: an adapter too old or unread, a shim that failed), or
 /// started and not yet in one. It may have resumed this one; a transcript
 /// moved from under it is written again where it was, and the Undo then
 /// finds its place taken.
 fn in_use(hub: &Hub, id: &str, files: &[PathBuf]) -> bool {
-    // Read before any session is locked: the transcripts' heads.
+    // Read before any session is locked: the transcripts' heads, and
+    // whether they were written in lately.
     let folders = trash::ran_in(files);
+    let recent = trash::written_since(files, SystemTime::now().checked_sub(RECENT).unwrap_or(SystemTime::UNIX_EPOCH));
     hub.entries().iter().any(|entry| {
         let meta = entry.meta.lock().unwrap();
         if let Some(conversation) = meta.agent.conversation() {
             return conversation.id == id;
         }
         let unplaced = meta.agent.info().is_some_and(|agent| agent.name == Agent::Claude.name())
-            && folders.contains(&crate::conversations::spelled(meta.cwd.cwd()));
+            && folders.contains(&crate::conversations::spelled(meta.cwd.cwd()))
+            && recent;
         if unplaced {
             tracing::info!(conversation = id, session = %entry.id, "a Claude Code no hook placed is in its folder");
         }

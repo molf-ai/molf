@@ -190,8 +190,9 @@ fn a_conversation_written_in_just_now_is_not_deleted() {
 
 /// D444: a Claude Code the daemon knows by its process alone — no hook
 /// says which conversation it is in — keeps the conversations of its
-/// folder from a delete, however long they have been quiet: it may have
-/// resumed any of them. Another folder's go.
+/// folder written in lately from a delete: it may be in one of them. One
+/// of that folder quiet for longer than that goes (the owner could delete
+/// none of a busy project's old ones), and so does another folder's.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_claude_no_hook_placed_keeps_its_folder_s_conversations() {
@@ -201,6 +202,9 @@ fn a_claude_no_hook_placed_keeps_its_folder_s_conversations() {
     std::fs::create_dir_all(&folder).unwrap();
     let here = transcript(&home, ".claude", &folder, "c-here");
     let there = transcript(&home, ".claude", &home.join("work/site"), "c-there");
+    let old = transcript(&home, ".claude", &folder, "c-old");
+    let long_ago = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+    std::fs::File::open(&old).unwrap().set_modified(long_ago).unwrap();
     // A program named `claude` — the process table's word for an agent
     // (S8) — that says a line, which has the daemon look, and waits.
     let bin = home.join("bin");
@@ -221,6 +225,9 @@ fn a_claude_no_hook_placed_keeps_its_folder_s_conversations() {
 
     assert_eq!(refused(delete(&peer, "c-here", None)), ConversationFailure::Running);
     assert!(here.is_file(), "left under the agent");
+    let result = delete(&peer, "c-old", None);
+    assert!(matches!(result, CallResult::ConversationDeleted(_)), "its folder's old one goes: {result:?}");
+    assert!(!old.exists());
     let result = delete(&peer, "c-there", None);
     assert!(matches!(result, CallResult::ConversationDeleted(_)), "another folder's goes: {result:?}");
     assert!(!there.exists());
@@ -253,6 +260,34 @@ fn stop_and_delete_stops_the_session_then_deletes_its_conversation() {
     let result = peer.call(Call::DeleteConversation { conversation: call });
     assert!(matches!(result, CallResult::ConversationRefused(ConversationFailure::NoConversation)), "{result:?}");
     assert!(!daemon.hub.has_session(plain.id), "stopped all the same");
+}
+
+/// D444: Stop, then Delete on the line its conversation leaves: its last
+/// write was its own session's, closed here a moment ago, so the minute
+/// that keeps a delete from an agent outside molf does not apply (the
+/// owner's "may be open in a running agent" right after a Stop).
+#[test]
+fn a_conversation_goes_right_after_its_session_is_stopped() {
+    let (daemon, home) = start_at_home();
+    let peer = connect(&daemon);
+    let folder = home.join("work/app");
+    let running = transcript(&home, ".claude", &folder, "c-stopped");
+    // Written this moment, as a session's last turn writes it.
+    std::fs::File::open(&running).unwrap().set_modified(SystemTime::now()).unwrap();
+    let session = peer.spawn_program(&tmp(), Some(sh()), &[]);
+    agent_in(&daemon, &session, "c-stopped", &running);
+    let killed = peer.call(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
+    assert!(matches!(killed, CallResult::Ok), "{killed:?}");
+    assert!(!daemon.hub.has_session(session.id), "stopped");
+
+    let result = delete(&peer, "c-stopped", None);
+    assert!(matches!(result, CallResult::ConversationDeleted(_)), "goes at once: {result:?}");
+    assert!(!running.exists());
+
+    // A fresh one no session of this daemon closed still waits its minute.
+    let elsewhere = transcript(&home, ".claude", &folder, "c-elsewhere");
+    std::fs::File::open(&elsewhere).unwrap().set_modified(SystemTime::now()).unwrap();
+    assert_eq!(refused(delete(&peer, "c-elsewhere", None)), ConversationFailure::Running);
 }
 
 /// D444: what lay in the trash more than thirty days is emptied when the

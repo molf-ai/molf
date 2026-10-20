@@ -4,8 +4,9 @@
 > ведут в ветку `archive/v1-full`; в рабочем дереве их нет, и ссылки там не
 > открываются.
 
-В `references/` лежат клоны девяти проектов, на которые molf смотрит. Это не
-зависимости, не вендоринг и не источник для копипасты — это материал для чтения.
+В `references/` лежат клоны девяти проектов, на которые molf смотрит, и
+бинарники закрытого tern. Это не зависимости, не вендоринг и не источник
+для копипасты — это материал для чтения.
 
 **Как этим пользоваться.** Референс показывает, какие задачи вообще возникают в
 подсистеме и какой ценой их решали другие. Он не говорит, как надо делать в
@@ -50,6 +51,7 @@ molf: у нас другой план — минимальное ядро и п�
 | Агент не через pty: stream-json Claude Code, app-server Codex, ACP | `references/zeron/crates/harness/src/`, `docs/research/{harness,acp}.md` |
 | Лента разговора на GPUI: виртуализация, стриминг markdown, прилипание к низу | `references/zeron/crates/ui/src/{markdown/,transcript.rs}`, `docs/research/mugen-pretext.md` |
 | Ядро мобильного клиента на Rust через UniFFI | `references/zeron/crates/mobile/` |
+| Демон, переживающий обновление; статус программ через OSC 7501; CLI для скриптов; ACP-чаты; один Rust-UI на всех платформах | `references/tern/` (только бинарники) — см. [раздел ниже](#tern--закрытый-конкурент-разобранный-по-бинарнику) |
 
 ## Как получить клоны
 
@@ -502,6 +504,286 @@ Cursor, OpenCode, Pi и ACP-агенты запускаются как подп�
   WorkOS — не наш масштаб.
 - Объём: ~450k строк Rust, много анимаций и полировки — образец того, куда
   вырастает такой продукт, а не того, с чего начинать.
+
+---
+
+## tern — закрытый конкурент, разобранный по бинарнику
+
+`references/tern/` · Tern 0.9.5 (`2863c37`) от Stencil ([stencil.so](https://stencil.so)),
+закрытая бета со входом через аккаунт · исходников нет, лежат только
+`Tern-0.9.5-linux-x86_64.tar.gz` (бинарник 178 МБ) и
+`Tern-0.9.5-android-arm64.apk` (61 МБ) · разобран 2026-10-20
+
+Ближайший по замыслу конкурент: нативный терминал для агентов на Rust, один
+бинарник, демон держит панели, телефон, удалённые хосты. Но вырос в продукт
+огромной поверхности — свой UI-фреймворк, браузер, редактор, ноутбуки,
+собственный агент и ассистентка.
+
+**Как читался.** Пути к исходникам в бинарнике стёрты, символов нет. Материал
+— строки бинарников, `tern --help` и `--help` всех подкоманд (запускались с
+`HOME` во временном каталоге, без окна и сети), встроенный в бинарник
+CHANGELOG версий 0.1–0.9.5 (~176 КБ), вшитый целиком `settings.rs` с
+`///`-комментариями, скрипты shell integration и systemd-юниты, манифест и
+`classes.dex` из APK. Ниже «факт» — видно в строках или тексте самого tern,
+«вывод» — наше заключение из них. Повторить:
+
+```sh
+tar xzf references/tern/Tern-0.9.5-linux-x86_64.tar.gz -C /tmp/tern
+strings -n 6 /tmp/tern/tern/tern > /tmp/tern/lin.txt
+grep -n '^## 0\.' /tmp/tern/lin.txt   # начало встроенного CHANGELOG
+```
+
+### Стек
+
+| | tern | molf |
+|---|---|---|
+| UI | свой фреймворк Stencil (`stencil_ui`, `stencil_css`, `stencil_gfx`, `stencil_text`, `stencil_kit`, `stencil_window`, `stencil_devtools`): дерево элементов со стилями на CSS, горячая перезагрузка стилей (`tern ctl css reload`), Chrome-подобные DevTools по F12 для собственного интерфейса (факт) | GPUI |
+| Рендер | wgpu (Vulkan, GL, Metal, DX12) или рендер на процессоре; `WGPU_BACKEND`, `STENCIL_GPU=high-performance\|low-power\|cpu`, при зависании GPU предлагает перезапуск без него (факт) | GPUI |
+| Платформа | без winit: X11 через свой xcb, Wayland, xkbcommon, EGL, Vulkan, pulse, PAM, webkit2gtk подгружаются через dlopen; в NEEDED только libc и libstdc++ (факт) | GPUI |
+| VT-движок | почти наверняка свой (`stencil_term`: `pty_parse`, `reflow`, `scrollback_pack`, `screen_snapshot`, `kitty_image_decode`); vte, alacritty, termwiz, ghostty в строках нет (вывод, сильный) | libghostty-vt |
+| Android, iOS, веб | один и тот же Rust-UI: Android через `NativeActivity` + wgpu, iOS/iPad, wasm/WebGPU (`tern web serve`) (факт) | Kotlin-клиент поверх Rust-ядра, iOS в плане |
+| Скрипты | Luau через mlua, плагины работают в демоне (факт) | нет |
+| Сеть | QUIC на UDP 8376, iroh (relay `iroh.stencil.so`, pkarr, пробой NAT, NAT-PMP/PCP/UPnP), rustls, Tailscale (факт) | системный ssh + `molf-server proxy`; телефон — TCP со взаимным TLS |
+| Хранение | SQLite (`stencil_sqlite`) и блобы scrollback на диске (факт) | — |
+| Шрифты | fontconfig, шейпинг свой (вывод) | GPUI |
+| i18n | нет: ни fluent, ни gettext, ни каталогов (вывод) | каталоги `.ftl` и гейт |
+| Медиа | dav1d/rav1d — AV1 для анимированных картинок и медиа-блоков (вывод) | — |
+
+**CSS-движок свой.** Servo, Stylo, cssparser, lightningcss, html5ever,
+Blitz, Taffy, Yoga, accesskit в бинарнике нет; совпадения по `blitz`, `yoga`,
+`stylo` — шум из имён иконок файлов (`mi-stackblitz`, `md-yoga`).
+Единственный сторонний CSS-крейт — `simplecss`, его тянет `usvg`/`resvg` для
+стилей внутри SVG. Разбор — `stencil_css` («unknown property», «unsupported
+at-rule `@…`»); каскад, раскладка и порядок отрисовки — `stencil_ui`
+(`order_build`, `order_patch`, `order_replay`, `display_list`, `paint_order`,
+`event_dispatch`); растеризация — `stencil_gfx` (слои, `backdrops`, учёт
+повреждённых областей, атлас глифов) (факт). По вшитым стилям движок умеет
+CSS-переменные (~14 тыс. `var(--`), `@keyframes`, `@media`,
+`backdrop-filter`, `mix-blend-mode`, grid, flex, `position`, `text-wrap`,
+`content-visibility: auto`, `overflow-anchor`, свои свойства `-stencil-*`,
+селекторы по атрибутам, `::before`/`::after` (вывод). Это не браузер, а
+UI-движок на подмножестве CSS; ближайший аналог по идее — Blitz/Dioxus
+Native, только у tern всё своё.
+
+**Kitty под капотом нет, но tern выдаёт себя за kitty.** Код kitty не
+встроен: события kitty-протоколов логирует `stencil_term`, а kitty написан на
+Python и C и библиотекой не задуман. Взяты: скрипты shell integration почти
+дословно (`KITTY_SHELL_INTEGRATION`, `KITTY_BASH_INJECT`, `_ksi_*`; kitty
+под GPLv3), `TERM=xterm-kitty` (отсюда фикс «Colors work over ssh» — tern
+копирует terminfo на хосты), kitty graphics с анимацией и передачей файлов,
+kitty keyboard, совместимость с `kitten ssh`, пресет клавиш с `kitty_mod`.
+Смысл — программы, проверяющие `TERM` или `KITTY_*`, включают kitty-протоколы
+без отдельной поддержки tern.
+
+### Как устроено
+
+- **Демон** (`tern daemon --socket`, `TERN_DAEMON_SOCKET`) держит панели;
+  окна, CLI, `tern remote serve` и `tern web serve` — его клиенты. Формат
+  протокола (serde, `daemon_handshake`) не опознан (факт).
+- **Обновление без потери программ**: «restarting the session daemon hands its
+  panes to the new version in place»; строки «cannot keep the daemon's
+  descriptors open», «cannot decode the daemon handoff» (факт). Вывод:
+  дескрипторы pty передаются новому процессу.
+- **Scrollback** (комментарий к `scrollback_lines`, факт): по умолчанию
+  200 000 строк; последние несколько сотен — как есть, остальное — сжатыми
+  страницами по 128 строк, и в демоне, и в окне; на диск — последние 2 MiB
+  сжатой истории на панель, 64 MiB всего, при переполнении режутся самые
+  большие; освобождение по `ESC[3J` и Clear. После падения демона экраны и
+  история возвращаются, omp перезапускается через `--resume`.
+- **Shell integration** — переделка kitty: OSC 133 A/B/C/D, OSC 7, OSC 2,
+  форма курсора; флаги отключения по группам; защита от алиасов и экзотических
+  опций zsh; `ssh` в оболочке подменён функцией, которая копирует terminfo и
+  пробрасывает `COLORTERM`/`TERM_PROGRAM` (факт). Сверху — **native prompt**
+  (оболочка оставляет пустые колонки, приглашение рисует tern по состоянию из
+  `TERN_PROMPT_*`; сегменты git/языков/k8s считаются в фоне, на удалённой
+  панели — на хосте; пресеты p10k/Starship) и **native completion**
+  (кандидатов выбирает оболочка, tern показывает поповер) (факт).
+- **Протоколы поверх pty** (факт):
+  - **OSC 7501** — статус программы: `ESC ] 7501 ; state=working|waiting|done|failed|clear ST`,
+    заведён в terminfo как `Pst`, работает и по SSH;
+  - **Tern Surface Protocol** — программа отвечает на `hello` и печатает
+    нативный блок среди вывода (радиокнопки, чекбоксы, свои элементы со своим
+    CSS, изолированным в блоке), картинки — через `TERN_BLOB_DIR`; описан в
+    «Tern SDK book», который за закрытой бетой;
+  - **command lenses** — вывод `git`, `ls`, `cargo`, `docker` показывается
+    блоками, сырой текст за переключателем;
+  - OSC 8 и OSC 52 с политикой Allow/Ask/Never, OSC 9/99/777 — тосты с
+    фильтрами, synchronized update; sixel нет; вставка проверяется на опасные
+    управляющие коды, переводы строк и объём.
+- **Удалённые хосты** (факт): на хосте `tern remote serve` — systemd-сервис
+  от root (PAM, setuid, utmp, `KillMode=process`), сессии пользователей
+  переживают сервис, как tmux переживает sshd. Вход — ключами из
+  `~/.ssh/authorized_keys` с подписью через ssh-agent, правила в
+  `access.toml` (`[[allow]]`, `tailscale = true` — вход по личности
+  Tailscale). `remote setup HOST` ставит Tern по системному ssh и закрепляет
+  ключ хоста; есть `remote doctor`, `remote update` (сессии переживают
+  обновление), `remote discover` по tailnet. Локальное эхо с предсказанием
+  («echoes at once… before the round trip»); при тишине связи «typing is
+  kept», затем переход на новую сеть без ресинка.
+- **CLI для скриптов** (факт): `ls`, `inspect`, `new`, `split`, `run`, `send`
+  (клавиши, текст, мышь), `capture` (`--html`/`--ansi`/`--scrollback`/`--surfaces`),
+  `wait --until prompt|idle`, `events` (JSON-строки), `pip`, `dock`, `move`,
+  `whoami` (по `$TERN_WINDOW_KEY`), `open --wait` (годится как `EDITOR`),
+  `browser`; у всех `--json`.
+- **Клавиши** — `keybinds` в `settings.json`: последовательности как префикс
+  tmux, двойное нажатие префикса отдаёт его программе, `"unbind"`; пресеты
+  повторяют настоящие умолчания Ghostty, kitty, cmux, tmux; в `settings.json`
+  хранится только изменённое (факт).
+- **Инструменты разработки** (факт): `tern shot` — офскрин-сценарии, PNG и
+  JSON раскладки в обеих темах; безголовый `serve` и `ctl dump|tree|pick|a11y|perf|trace`;
+  в сценариях `ready`, `expect <text>`, `alert …` для имитации состояний
+  агентов; трейс запуска в Perfetto (`STENCIL_TRACE`); запись mp4;
+  воспроизведение записей Surface Protocol.
+
+### Окно чата: Claude Code и другие
+
+Два механизма, и ни один не читает TUI агента с экрана, как наш `chat-view`
+(D161).
+
+1. **ACP-чаты** — для Claude Code, Codex, Copilot (крейт `stencil_acp`,
+   факт). С настройкой «Open agent commands as ACP chats» набранные в
+   оболочке `claude`, `codex`, `copilot` открываются собственным блоком чата;
+   `command claude` по-прежнему запускает родной TUI. Адаптеры tern ставит
+   сам через npm с точной версией: `@agentclientprotocol/claude-agent-acp@0.88.0`
+   (агент — по `CLAUDE_CODE_EXECUTABLE`), `@agentclientprotocol/codex-acp@2.1.1`
+   (`CODEX_PATH`), у Copilot ACP встроен (`github-copilot-cli --acp`); свои
+   агенты — из реестра agentclientprotocol.com или вручную. Методы в строках:
+   `session/new|resume|cancel|close|set_mode|set_model|set_config_option|steering`,
+   `terminal/wait_for_exit|release`. Отсюда карточки инструментов и диалог
+   разрешений, выбор модели и режима, планы и todo, сабагенты, сообщение
+   посреди хода вливается в ход, `@file`, картинки, `/fork`, `/sessions`,
+   `/log` с экспортом, вход в отдельном окне, MCP-серверы tern передаются
+   агенту. По умолчанию файлы и команды агент делает через tern (`fs/*`,
+   `terminal/*`), настройкой — своими инструментами. Минус: нужен Node и
+   адаптер, и это не родной Claude Code.
+2. **«Нативный вид» omp** — для своего агента omp (Oh My Pi) и Hermes Agent.
+   Агент запускается в обычной pty-панели и, увидев tern, шлёт не ячейки, а
+   дерево чата на «словаре omp»; tern рисует его своими элементами (стили
+   Reader, Console, Spine). Поток идёт через pty — «omp inside tmux… shows
+   its native view» (факт), то есть это Surface Protocol или его родственник
+   (вывод). Обновления — по поддеревьям с меткой изменения, высоты сообщений
+   — в дереве Фенвика (факт, CHANGELOG). Работает по SSH и в tmux, сессия
+   переживает перезапуск демона.
+
+**Почему умеет Hermes.** У Hermes Agent (открытый агент на Python) есть
+отдельный фронтенд для Tern, который говорит на словаре omp: «Hermes's Tern
+frontend draws its chat natively, like omp (it speaks omp's chat
+vocabulary)» (факт). Со стороны tern под Hermes только узнавание — иконка,
+плитка, подпись; CSS у него общий с omp (`[data-agent='hermes'] >
+[data-role^='omp.assistant']`). Кто написал фронтенд, по бинарнику не
+определить.
+
+### Android
+
+Факт, если не сказано иное:
+
+- Одна activity `so.stencil.platform.StencilActivity` — наследник
+  `NativeActivity` с `lib_name="tern"`; сервисов, receiver'ов, provider'ов
+  нет. В `classes.dex` (2 МБ) почти только Kotlin stdlib; своего — мост к
+  IME (`EditorView`, `EditorConnection`). В `libtern.so` (135 МБ):
+  `android_main`, `android_activity`, `wgpu_hal::vulkan` (`libvulkan.so`,
+  `create_android_surface_khr`), запасной `wgpu_hal::gles` через EGL,
+  `ANativeWindow_*`, Luau.
+- Телефон — полноценный клиент: VT-разбор на телефоне (`osc99`, `osc777` в
+  Android-библиотеке — вывод), файлы, git, ноутбуки, SQLite.
+- Подключение — QUIC/iroh к `tern remote serve`, спаривание по QR («Connect
+  from mobile» / «Scan a pairing code», «with no addresses or keys to
+  copy»); нужен UDP 8376 — «tailnet works, SSH tunnels do not».
+  `CHANGE_WIFI_MULTICAST_STATE` — вероятно, поиск в LAN (вывод).
+- Камера — `libcamera2ndk` и `libmediandk` для QR-сканера на Rust, без ZXing
+  и ML Kit.
+- IME: `EditorView` держит зеркало `Editable` и реализует
+  `setComposingText`, `setComposingRegion`, `finishComposingText`,
+  `deleteSurroundingText` — составление текста прямо в терминале: свайп,
+  автокоррекция, CJK.
+- Кинетическая прокрутка, упругий overscroll, высокая частота экрана через
+  `Choreographer` и `ANativeWindow_setFrameRate`.
+- Голоса на Android нет (нет `RECORD_AUDIO`); нет foreground service,
+  `POST_NOTIFICATIONS`, FCM — в фоне ничего не делает.
+- minSdk 28, targetSdk 34, пакет `so.stencil.tern`, `extractNativeLibs=true`
+  (на устройстве больше 135 МБ), раздача APK с build.stencil.so.
+
+### Что у tern лучше там, где есть у обоих
+
+1. **Демон переживает обновление и падение** — самый весомый разрыв. У нас
+   после перезапуска демона сессий нет (D216), `live-upgrade.md` и
+   `restore.md` — в плане.
+2. **Статус агентов — открытым протоколом, а не адаптерами.** OSC 7501 от
+   любой программы, шимы для `claude`, `codex`, `copilot`, inbox и баннеры с
+   вопросом агента, статус на значке каждой панели. У нас хуки и закрытый
+   список из двух адаптеров. Ложится в `attention.md`.
+3. **Scrollback**: 200 000 строк со сжатием страницами и лимитом на диске
+   против наших 10 000; идея та же, у них щедрее при ограниченной памяти.
+4. **Shell integration**: terminfo на хосты через подменённый `ssh`, флаги
+   отключения по группам, защита от алиасов; у нас OSC 7 и 133.
+5. **Удалённые хосты**: QUIC/iroh без VPN, сервис переживает разрыв, локальное
+   эхо, роуминг, `doctor`, установка одной командой. Наша схема через ssh
+   проще, их — держит мобильную связь. Дёшево перенять `doctor` и
+   предиктивное эхо.
+6. **Телефон**: один код интерфейса на всех платформах (цена — APK 61 МБ и
+   свой фреймворк); IME с составлением текста в терминале — у нас `TYPE_NULL`
+   и отдельная строка (MB6); это самое ценное, что переносится без смены
+   стека; связь через iroh без проброса портов.
+7. **Клавиши**: последовательности, `"unbind"`, пресеты чужих терминалов,
+   в файле только изменённое.
+8. **Шрифты**: UI- и Code-шрифт отдельно, размер UI отдельно от терминала,
+   `adjust_cell_height`.
+9. **Безопасность**: политика OSC 52 и OSC 8, проверка вставки, Secure
+   Keyboard Entry на macOS.
+10. **Проверки**: машиночитаемое дерево элементов и эталонные скриншоты;
+    по смыслу это наши слои тестов, но с более удобным инструментом.
+
+**Где molf лучше:** голос на телефоне (MB12) и уведомления на нём (MB9),
+локализация, размер, минимализм.
+
+### Чего у molf нет
+
+Ближе к нашим принципам — кандидаты в план:
+
+- CLI для скриптов с `--json` и `wait --until prompt|idle` — первый шаг
+  `cli-and-plugins.md`, не требует решать форму плагинов.
+- OSC 7501 — статус от любой программы; сверить с OSC 9;4 и OSC 777/99.
+- Уведомления программ через OSC 9/99/777 с фильтрами.
+- kitty graphics и kitty keyboard — проверить, что из этого уже даёт
+  libghostty-vt.
+- ACP как путь к чату с Claude Code вместо разбора TUI.
+- Плагины на Luau в демоне: `plugin.toml`, `tern plugin install
+  github.com/…`, `link`, `types` (генерирует `tern.d.luau` для luau-lsp);
+  API `tern.on("agent_finished")`, `tern.fetch`, `tern.secrets` (keychain),
+  `cx.layout:split|park|arrange|snapshot`, `cx.session:read|panes|surface`,
+  `cx.agents:list|start|ask`, `cx.db`, `cx.canvas`, `cx:pick`/`cx:prompt`;
+  плагин делится на `host.luau` (демон) и `window.luau` (окно), добавляет
+  типы блоков, команды палитры, клавиши, CSS, сегменты статус-строки;
+  песочницы нет — «Installing a plugin means trusting it»; есть Go SDK.
+  Согласуется с нашим допущением «плагин — клиент протокола», только у tern
+  интерпретатор встроен в демон.
+
+Расширение продукта — по нашим правилам ответ по умолчанию «нет»:
+
+- Surface Protocol и command lenses; native prompt и поповер дополнения.
+- Свой агент omp, ассистентка Carly (читает панели, печатает, перестраивает
+  сплиты, цепочки агентов, задачи по расписанию, realtime-голос).
+- Блоки помимо терминала: браузер (webkit2gtk, `tern browser` для
+  автоматизации), редактор (code, markdown WYSIWYG, hex, diff, медиа,
+  3D STL/VRML), ноутбуки, SQLite, git, холст с пером, доска, Files.
+- Раскладки `pip`, `dock`, `park`, режимы rail/float/tiles/studio, peek.
+- Веб-клиент; глобальная горячая клавиша, автообновление по дельте, эффекты
+  курсора (шейдеры Ghostty и Neovide), питомец Clawdi.
+
+### Стоит ли брать их стандарты
+
+- **OSC 7501 — да.** Одна последовательность, без зависимостей, открывает
+  статус любой программе. Это не стандарт, а решение одной компании в бете,
+  поэтому — как один из входов наряду с OSC 9;4 и OSC 777/99.
+- **Surface Protocol / словарь omp — нет.** Спецификация за закрытой бетой,
+  без версий и обещаний совместимости; реализация требует DOM-подобного
+  движка с самописным подмножеством CSS внутри панели — по сути повторить
+  Stencil поверх GPUI; понимают его omp и Hermes, Claude Code и Codex — нет.
+- **ACP — да, для чата.** Открытая спецификация и реестр, Zed живёт на нём
+  в продакшене, адаптеры для Claude Code и Codex поддерживают их авторы.
+
+Это оценка, не решение: решения нет, пока владелец не скажет и запись не
+появится в [`decisions.md`](decisions.md).
 
 ---
 

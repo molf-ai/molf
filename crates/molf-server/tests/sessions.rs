@@ -216,6 +216,17 @@ fn kill_if_idle_spares_a_running_program() {
         std::thread::sleep(std::time::Duration::from_secs(1));
         busy(peer.error(Call::Kill { session: plain.id, incarnation: 1, if_idle: true }), "sh");
 
+        // A script the nested shell runs keeps the session busy even when
+        // its prompt is marked but no mark says a command started — cmd and
+        // our PowerShell send none.
+        let scripted = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]);
+        let mut screen = peer.attach(scripted.id);
+        peer.type_line(&scripted, r#"PS1="$(printf '\033]133;A\007')nes""ted> " sh -i"#);
+        assert!(peer.wait_for_text(scripted.id, &mut screen, "nested>"), "{}", common::text_of(&screen));
+        peer.type_line(&scripted, "sh -c 'sleep 30; :'");
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        busy(peer.error(Call::Kill { session: scripted.id, incarnation: 1, if_idle: true }), "sh");
+
         // The prompt is assembled by the shell, so the typed line is not
         // what the wait finds.
         let marked = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]);

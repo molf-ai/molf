@@ -661,11 +661,10 @@ impl Session {
         self.exit().is_none()
     }
 
-    /// Whether the prompt marks (OSC 133) put the cursor at a prompt: a
-    /// shell with integration waits for a person. Never on the alternate
-    /// screen.
+    /// Whether a shell with integration waits for a person on the line its
+    /// prompt began (OSC 133); never on the alternate screen.
     pub fn at_prompt(&self) -> bool {
-        self.shared.term.lock().unwrap().cursor_at_prompt()
+        self.shared.term.lock().unwrap().at_prompt_line()
     }
 
     /// Resolve the foreground group through the platform, so changing a shell's

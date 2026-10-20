@@ -611,6 +611,9 @@ mod tests {
             .arg("-c")
             .arg(remote_command("abc123", false))
             .env("HOME", home.path())
+            // A molf-server on the machine's own PATH (a deployed host)
+            // must not answer for the one under HOME.
+            .env("PATH", "/usr/bin:/bin")
             .output()
             .unwrap();
         let line = String::from_utf8(out.stdout).unwrap();

@@ -292,6 +292,12 @@ impl WorktreeCard {
         let chrome = look::Chrome::of(theme);
         let now = unix_now();
         let mut body = vec![title(name, theme)];
+        body.extend(shell.project_account_about(self.host, &self.root).into_iter().map(|text| {
+            div()
+                .debug_selector(|| "project-account-about".into())
+                .child(said(text, chrome.secondary))
+                .into_any_element()
+        }));
         let Some(known) = shell.worktree_facts(self.host, path) else {
             body.push(meta(path_text(path, self.host, shell), None, theme));
             body.push(said(t!("worktree-card-asking", host = shell.host_name(self.host)), chrome.muted));

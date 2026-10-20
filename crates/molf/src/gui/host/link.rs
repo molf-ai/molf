@@ -55,6 +55,7 @@ pub(in crate::gui) struct Link {
     pub(in crate::gui) codex_accounts: Option<molf_proto::Accounts>,
     /// Survives disconnects and manual choices, so repeated state is quiet.
     pub(in crate::gui) automatic_seen: [Option<molf_proto::AutomaticSwitch>; 2],
+    pub(in crate::gui) project_limits_seen: [Vec<molf_proto::ProjectAccountLimit>; 2],
     /// Its integrations as its daemon last said (D400); empty while not
     /// connected.
     pub(in crate::gui) integrations: Vec<molf_proto::IntegrationInfo>,
@@ -115,6 +116,7 @@ impl Link {
             accounts: None,
             codex_accounts: None,
             automatic_seen: [None, None],
+            project_limits_seen: [Vec::new(), Vec::new()],
             integrations: Vec::new(),
             daemon_settings: None,
             daemon_settings_revision: 0,
@@ -373,6 +375,13 @@ impl Shell {
         // daemon ("seen") waits for the link (D244).
         let mut changes = self.table.set_online(host, true);
         changes.extend(self.table.replace(host, state));
+        // A pinned account at its limit still needs attention when the
+        // window reconnects. The historical automatic switch was seeded above.
+        for provider in molf_proto::Provider::ALL {
+            if let Some(accounts) = self.accounts_of(host, provider).cloned() {
+                self.take_accounts(host, provider, accounts, cx);
+            }
+        }
         if self.settings_window.is_some() && host == self.settings_host {
             self.ask_daemon_settings();
         }

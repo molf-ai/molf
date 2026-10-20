@@ -370,7 +370,7 @@ struct SwitchTarget: Equatable {
 }
 
 extension View {
-    /// "Switch to X?" — every Claude Code session of the host moves (S14);
+    /// "Switch to X?" — Claude Code sessions without a project account move (S14);
     /// for Codex, every new run starts there (D371): a tap alone never does
     /// either.
     func switchAccountAlert(model: Model, host: HostInfo, asking: Binding<SwitchTarget?>) -> some View {

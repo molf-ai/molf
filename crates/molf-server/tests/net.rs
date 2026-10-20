@@ -754,6 +754,15 @@ fn a_paired_phone_sees_the_hosts_accounts_and_chooses_one() {
     let shim_reads =
         std::fs::read_to_string(molf_agents::account_file(&daemon.dirs.runtime, molf_agents::Agent::Claude)).unwrap();
     assert_eq!(shim_reads, format!("{}\n", secondary.display()));
+    live.ok(Call::SetProjectAccount {
+        provider: Provider::Claude,
+        folder: home.clone().into(),
+        account: Some(secondary.clone().into()),
+    });
+    let mapped = |c: &StateChange| c.accounts.as_ref().map(|a| a.folders.projects.clone()).filter(|p| !p.is_empty());
+    let expected = vec![molf_proto::ProjectAccount { folder: home.into(), account: secondary.into() }];
+    assert_eq!(changed(&live, mapped), Some(expected.clone()));
+    assert_eq!(changed(&desk, mapped), Some(expected));
     live.ok(Call::RefreshUsage);
 }
 

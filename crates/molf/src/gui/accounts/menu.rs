@@ -125,14 +125,26 @@ pub(super) fn menu(
                 .text_color(theme.muted_foreground)
                 .child(SharedString::from(title)),
         )
-        .child(
-            div()
-                .id("accounts-list")
-                .debug_selector(|| "accounts-list".into())
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(v_flex().gap_1().children(rows)),
-        )
+        .child(div().id("accounts-list").debug_selector(|| "accounts-list".into()).min_h_0().overflow_y_scroll().child(
+            v_flex().gap_1().children(rows).children(shown.accounts.folders.projects.iter().map(|project| {
+                let account = shown
+                    .accounts
+                    .list
+                    .iter()
+                    .find(|a| a.dir == project.account)
+                    .map(label)
+                    .unwrap_or_else(|| project.account.display());
+                div()
+                    .debug_selector(|| "accounts-project-override".into())
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(SharedString::from(t!(
+                        "accounts-project-override",
+                        project = project.folder.display(),
+                        account = account
+                    )))
+            })),
+        ))
         .children(moves.map(|moves| div().flex_none().child(moves)))
         .child(div().flex_none().text_xs().text_color(theme.muted_foreground).child(SharedString::from(hint)))
         .child(div().flex_none().border_t_1().border_color(theme.border).pt_1().child(adding))

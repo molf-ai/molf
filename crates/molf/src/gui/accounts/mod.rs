@@ -26,6 +26,7 @@
 mod add;
 mod menu;
 mod pager;
+pub(in crate::gui) mod project;
 mod swipe;
 
 use std::{
@@ -81,6 +82,48 @@ impl Shell {
         if let Some(event) = &event {
             link.automatic_seen[index] = Some(event.clone());
         }
+        let seen = &mut link.project_limits_seen[index];
+        seen.retain(|event| {
+            accounts.folders.projects.iter().any(|p| p.folder == event.folder && p.account == event.account)
+        });
+        let mut limits = Vec::new();
+        for event in &accounts.folders.project_limits {
+            let same_period = |old: &molf_proto::ProjectAccountLimit| {
+                old.folder == event.folder
+                    && old.account == event.account
+                    && old.window == event.window
+                    && old.resets_at == event.resets_at
+            };
+            if !seen.iter().any(same_period) {
+                limits.push(event.clone());
+                seen.retain(|old| {
+                    old.folder != event.folder || old.account != event.account || old.window != event.window
+                });
+                seen.push(event.clone());
+            }
+        }
+        let notices: Vec<_> = limits
+            .into_iter()
+            .map(|event| {
+                let account = accounts
+                    .list
+                    .iter()
+                    .find(|a| a.dir == event.account)
+                    .map(short_label)
+                    .unwrap_or_else(|| event.account.display());
+                let project = self
+                    .folder_at(host, event.folder.as_path())
+                    .map(|f| f.name)
+                    .unwrap_or_else(|| event.folder.display());
+                t!(
+                    "project-account-limit",
+                    project = project,
+                    account = account,
+                    percent = rounded(event.percent),
+                    host = self.host_name(host)
+                )
+            })
+            .collect();
         let said = event.map(|event| {
             let name = |dir: &molf_proto::WirePath| {
                 accounts
@@ -102,6 +145,9 @@ impl Shell {
         }
         if let Some(said) = said {
             self.inform(said, cx);
+        }
+        for notice in notices {
+            self.inform(notice, cx);
         }
     }
 

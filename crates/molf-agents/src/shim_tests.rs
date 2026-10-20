@@ -531,7 +531,21 @@ impl World {
     /// `agent` from a molf terminal (or not), with `env` on top and
     /// `args` after it: what it says of its account, and its last word.
     fn account_of(&self, agent: Agent, in_molf: bool, env: &[(&str, &str)], args: &[&str]) -> Vec<String> {
+        self.account_in(agent, in_molf, env, args, None)
+    }
+
+    fn account_in(
+        &self,
+        agent: Agent,
+        in_molf: bool,
+        env: &[(&str, &str)],
+        args: &[&str],
+        cwd: Option<&Path>,
+    ) -> Vec<String> {
         let mut command = Command::new("/bin/sh");
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
         command.args(["-c", "exec \"$0\" \"$@\"", agent.name()]).args(args).env_clear();
         command.env("PATH", self.path(&[&self.shims, &self.real])).env("REPORT", &self.report);
         if in_molf {
@@ -542,6 +556,38 @@ impl World {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8_lossy(&out.stderr), "", "the shim says nothing");
         self.reported(agent.name())
+    }
+}
+
+#[test]
+fn project_accounts_follow_cwd_components_and_keep_explicit_choices() {
+    let world = world();
+    for agent in [Agent::Claude, Agent::Codex] {
+        account_stand_in(&world, agent);
+    }
+    world.install();
+    let root = std::fs::canonicalize(world._root.path()).unwrap();
+    let app = root.join("it's app [x] $(false)\nnext\n");
+    let nested = app.join("nested");
+    let sibling = root.join("it's app [x] $(false)\nnext\nle");
+    let (main, work) = (root.join("main"), root.join("work's [x]"));
+    for dir in [&app, &nested, &sibling, &main, &work] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    for agent in [Agent::Claude, Agent::Codex] {
+        fs::write(crate::account_file(&world.runtime, agent), format!("{}\n", main.display())).unwrap();
+        crate::write_project_accounts(&world.runtime, agent, &[(&app, Some(&work)), (&nested, None)]).unwrap();
+        let report = |cwd: &Path, env: &[(&str, &str)]| world.account_in(agent, true, env, &[], Some(cwd))[0].clone();
+        assert_eq!(report(&app, &[]), format!("config={}", work.display()));
+        assert_eq!(report(&nested, &[]), "config=unset", "an explicit default beats the host default");
+        assert_eq!(report(&sibling, &[]), format!("config={}", main.display()), "a textual prefix is not a parent");
+        assert_eq!(report(&app, &[(agent.account_variable(), "/explicit")]), "config=/explicit");
+        assert_eq!(report(&app, &[(agent.account_carrier(), "")]), "config=unset");
+        let alias = root.join(format!("{}-alias", agent.name()));
+        std::os::unix::fs::symlink(&app, &alias).unwrap();
+        assert_eq!(report(&alias, &[]), format!("config={}", work.display()));
+        crate::write_project_accounts(&world.runtime, agent, &[]).unwrap();
+        assert_eq!(report(&app, &[]), format!("config={}", main.display()), "cleared on the next launch");
     }
 }
 

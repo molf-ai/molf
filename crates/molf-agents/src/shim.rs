@@ -92,7 +92,13 @@ pub(crate) fn script(shim: &Shim) -> String {
             // The variables are molf's own names, plain words: no quoting.
             fill(
                 ACCOUNT,
-                &[("FILE", &sh(account.file)), ("VAR", account.variable), ("CARRY", account.carrier), ("NAME", &name)],
+                &[
+                    ("FILE", &sh(account.file)),
+                    ("PROJECTS", &sh(&format!("{}-projects.sh", account.file))),
+                    ("VAR", account.variable),
+                    ("CARRY", account.carrier),
+                    ("NAME", &name),
+                ],
             )
         })
         .unwrap_or_default();
@@ -141,8 +147,9 @@ fi
 // `MOLF_CODEX_ACCOUNT` and `CODEX_HOME` for Codex: the carrier already set —
 // by the shim of the agent this run is started from, or typed by the daemon
 // moving a session, empty for the default — wins; then the CLI's own
-// variable the person set themselves; then the file the daemon writes when
-// the window chooses. A directory that is gone is the default, which for
+// variable the person set themselves; then the daemon's closest folder
+// choice for pwd -P, falling back to its default file (D452). A directory
+// that is gone is the default, which for
 // both CLIs is no variable at all. The choice is passed on in the carrier,
 // so an agent's own `claude` or `codex` stays where its parent is. `read` is
 // a builtin: no `cat` needed.
@@ -155,6 +162,7 @@ const ACCOUNT: &str = r#"if [ -n "${MOLF_SOCKET-}" ] && [ -n "${MOLF_SESSION-}" 
     else
       @{CARRY}=
       [ -r @{FILE} ] && IFS= read -r @{CARRY} < @{FILE}
+      [ -r @{PROJECTS} ] && . @{PROJECTS}
       [ -d "$@{CARRY}" ] || @{CARRY}=
     fi
   fi

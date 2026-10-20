@@ -39,6 +39,33 @@ where
 }
 
 #[test]
+fn project_accounts_are_additive_and_round_trip_in_both_encodings() {
+    let old = json!({"list": [], "active": "/h/.claude", "moves": []});
+    for encoding in BOTH {
+        let accounts: Accounts = encoding.decode(&encoding.encode(&old).unwrap()).unwrap();
+        assert!(accounts.folders.projects.is_empty() && accounts.folders.project_limits.is_empty());
+        let call = json!({"call":"set_project_account", "folder":"/work/app"});
+        let call: Call = encoding.decode(&encoding.encode(&call).unwrap()).unwrap();
+        assert!(matches!(call, Call::SetProjectAccount { provider: Provider::Claude, account: None, .. }));
+    }
+    let mut accounts = Accounts::default();
+    accounts.folders.projects.push(ProjectAccount { folder: "/work/app".into(), account: "/h/.claude-b".into() });
+    for back in round_trip(&accounts) {
+        assert_eq!(back, accounts);
+    }
+    for account in [None, Some(WirePath::from("/h/.claude-b"))] {
+        let call = Call::SetProjectAccount {
+            provider: Provider::Claude,
+            folder: "/work/app".into(),
+            account: account.clone(),
+        };
+        for back in round_trip(&call) {
+            assert!(matches!(back, Call::SetProjectAccount { account: actual, .. } if actual == account));
+        }
+    }
+}
+
+#[test]
 fn both_encodings_carry_the_same_values() {
     let message = ServerMessage::Reply(Reply { id: 7, result: CallResult::Sessions { sessions: vec![session()] } });
     for back in round_trip(&message) {
@@ -347,6 +374,7 @@ fn accounts() -> Accounts {
     Accounts {
         automatic: None,
         auto_switch_blocked: None,
+        folders: Default::default(),
         list: vec![
             Account {
                 dir: WirePath::from("/home/user/.claude"),

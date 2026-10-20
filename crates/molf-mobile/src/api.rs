@@ -616,6 +616,22 @@ impl Core {
         self.inner.call(&host, call, Notice::AccountRefused);
     }
 
+    /// A folder on `host` gets its own account; `None` restores inheritance.
+    pub fn set_project_account(
+        &self,
+        host: String,
+        provider: AccountProvider,
+        folder: String,
+        account: Option<String>,
+    ) {
+        let call = Call::SetProjectAccount {
+            provider: provider.into(),
+            folder: std::path::PathBuf::from(folder).into(),
+            account: account.map(|dir| std::path::PathBuf::from(dir).into()),
+        };
+        self.inner.call(&host, call, Notice::AccountRefused);
+    }
+
     /// The usage of every account now rather than at the daemon's next
     /// look: the accounts were opened. The daemon asks at most every 30 s.
     pub fn refresh_usage(&self, host: String) {

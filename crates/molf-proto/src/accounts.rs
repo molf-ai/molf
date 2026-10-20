@@ -81,10 +81,14 @@ pub fn new_account_name_ok(name: &str) -> bool {
 pub struct Accounts {
     /// The default first, then by directory name.
     pub list: Vec<Account>,
-    /// The `dir` of the account new runs on this host start on. Empty while
+    /// The host default for runs without a folder override. Empty while
     /// the host has no account at all.
     pub active: WirePath,
-    /// Claude Code sessions not on `active` yet, and where each one is.
+    /// Keep folder data off the stack: every state message holds both
+    /// providers, and two extra vectors each would enlarge all wire enums.
+    #[serde(default, flatten)]
+    pub folders: Box<ProjectAccounts>,
+    /// Claude Code sessions not on their effective account yet, and where each one is.
     /// Empty when every session is where it should be — and always for
     /// Codex, whose sessions are not moved (D371).
     pub moves: Vec<Move>,
@@ -94,6 +98,47 @@ pub struct Accounts {
     /// The active account is at the threshold but no eligible account remains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_switch_blocked: Option<AutoSwitchBlocked>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProjectAccounts {
+    /// A list of pairs preserves non-UTF-8 paths in JSON and MessagePack.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ProjectAccount>,
+    /// Mapped accounts at the automatic-switch threshold: inform, never move.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_limits: Vec<ProjectAccountLimit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectAccount {
+    pub folder: WirePath,
+    pub account: WirePath,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectAccountLimit {
+    pub folder: WirePath,
+    pub account: WirePath,
+    pub window: UsageWindow,
+    pub percent: f32,
+    pub resets_at: Option<u64>,
+}
+
+impl Accounts {
+    /// The closest containing folder, comparing components, not text:
+    /// `/work/app` contains `/work/app/src`, never `/work/apple`.
+    pub fn project_for(&self, cwd: &std::path::Path) -> Option<&ProjectAccount> {
+        self.folders
+            .projects
+            .iter()
+            .filter(|p| cwd.starts_with(p.folder.as_path()))
+            .max_by_key(|p| p.folder.as_path().components().count())
+    }
+
+    pub fn account_for(&self, cwd: &std::path::Path) -> &WirePath {
+        self.project_for(cwd).map_or(&self.active, |p| &p.account)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,7 +248,7 @@ pub enum UsageProblem {
     Unreachable { detail: String },
 }
 
-/// A Claude Code session on its way to the active account.
+/// A Claude Code session on its way to its effective account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Move {
     pub session: SessionId,

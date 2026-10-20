@@ -31,6 +31,7 @@ fn claude_accounts(main_week: f32) -> Accounts {
     Accounts {
         automatic: None,
         auto_switch_blocked: None,
+        folders: Default::default(),
         list: vec![
             account("/home/u/.claude", "main@example.com", 37.0, main_week),
             account("/home/u/.claude-secondary", "second@example.com", 3.0, 12.0),
@@ -46,6 +47,7 @@ fn codex_accounts(main_five: f32) -> Accounts {
     Accounts {
         automatic: None,
         auto_switch_blocked: None,
+        folders: Default::default(),
         list: vec![account("/home/u/.codex", "me@example.com", main_five, 50.0), work],
         active: WirePath::from("/home/u/.codex"),
         moves: Vec::new(),
@@ -62,6 +64,141 @@ fn daemon_with_both(codex_five: f32) -> Daemon {
     let daemon = daemon_with(40.0);
     *daemon.0.codex_accounts.borrow_mut() = Some(codex_accounts(codex_five));
     daemon
+}
+
+fn calls(daemon: &Daemon) -> Vec<Call> {
+    daemon.0.calls.borrow().clone()
+}
+
+fn project_account_menu(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let head = center(&mut vcx, "project-0");
+    vcx.simulate_mouse_down(head, gpui_kit::MouseButton::Right, Modifiers::default());
+    vcx.simulate_mouse_up(head, gpui_kit::MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "down right");
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_project_submenu_sets_clears_and_shows_its_account_on_hover(cx: &mut TestAppContext) {
+    let daemon = daemon_with(40.0);
+    launch_with_settings(cx, daemon.clone(), Some(r#"{"projects":[{"name":"app","path":"/app"}]}"#));
+    let window = cx.windows()[0];
+    project_account_menu(cx, window);
+    cx.simulate_keystrokes(window, "down down enter");
+    cx.run_until_parked();
+    let chosen = molf_proto::ProjectAccount { folder: "/app".into(), account: "/home/u/.claude-secondary".into() };
+    let requests = || {
+        calls(&daemon)
+            .into_iter()
+            .filter_map(|call| match call {
+                Call::SetProjectAccount { provider, folder, account } => Some((provider, folder, account)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(requests(), vec![(Provider::Claude, chosen.folder.clone(), Some(chosen.account.clone()))]);
+    assert_eq!(daemon.0.accounts.borrow().as_ref().unwrap().folders.projects.as_slice(), std::slice::from_ref(&chosen));
+    assert!(
+        !calls(&daemon).iter().any(|call| matches!(call, Call::SetAccount { .. })),
+        "the host default was not chosen"
+    );
+    cx.update(|cx| {
+        assert_eq!(
+            shell::shell(cx).read(cx).project_account_about(0, PathBuf::from("/app").as_path()),
+            ["Claude: second"]
+        )
+    });
+
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+    vcx.run_until_parked();
+    let head = center(&mut vcx, "project-0");
+    vcx.simulate_mouse_move(head, None, Modifiers::default());
+    vcx.executor().advance_clock(std::time::Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("project-account-about").is_some(), "the account is in the head's tooltip");
+    vcx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+    cx.run_until_parked();
+    press(cx, window, "accounts-trigger");
+    assert!(has(cx, window, "accounts-project-override"), "the default's popover explains the exception");
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    project_account_menu(cx, window);
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(requests().last(), Some(&(Provider::Claude, chosen.folder, None)));
+    assert!(daemon.0.accounts.borrow().as_ref().unwrap().folders.projects.is_empty());
+    cx.update(|cx| {
+        assert!(shell::shell(cx).read(cx).project_account_about(0, PathBuf::from("/app").as_path()).is_empty())
+    });
+}
+
+#[gpui_kit::test]
+fn a_remote_project_account_uses_the_remote_folder_and_daemon(cx: &mut TestAppContext) {
+    let local = daemon_with(40.0);
+    launch_with_settings(
+        cx,
+        local.clone(),
+        Some(r#"{"hosts":["devbox"],"projects":[{"name":"remote app","path":"/srv/app","host":"devbox"}]}"#),
+    );
+    let remote = Others::get(cx, "devbox");
+    *remote.0.accounts.borrow_mut() = Some(claude_accounts(40.0));
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.on_update(
+                1,
+                Update::StateChanged(molf_proto::StateChange::of_accounts(Provider::Claude, claude_accounts(40.0))),
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    let window = cx.windows()[0];
+    project_account_menu(cx, window);
+    cx.simulate_keystrokes(window, "down down enter");
+    cx.run_until_parked();
+    assert!(calls(&remote).iter().any(|call| matches!(call, Call::SetProjectAccount { folder, account: Some(_), .. } if folder.display() == "/srv/app")));
+    assert!(!calls(&local).iter().any(|call| matches!(call, Call::SetProjectAccount { .. })));
+}
+
+#[gpui_kit::test]
+fn a_project_limit_informs_once_without_choosing_an_account(cx: &mut TestAppContext) {
+    let daemon = daemon_with(40.0);
+    let mut accounts = claude_accounts(95.0);
+    accounts
+        .folders
+        .projects
+        .push(molf_proto::ProjectAccount { folder: "/app".into(), account: accounts.active.clone() });
+    accounts.folders.project_limits.push(molf_proto::ProjectAccountLimit {
+        folder: "/app".into(),
+        account: accounts.active.clone(),
+        window: molf_proto::UsageWindow::SevenDay,
+        percent: 95.0,
+        resets_at: Some(4_000_000_000),
+    });
+    *daemon.0.accounts.borrow_mut() = Some(accounts.clone());
+    launch_with_settings(cx, daemon.clone(), Some(r#"{"projects":[{"name":"app","path":"/app"}]}"#));
+    for percent in [95.0, 96.0, 99.0] {
+        accounts.folders.project_limits[0].percent = percent;
+        cx.update(|cx| {
+            shell::shell(cx).update(cx, |shell, cx| {
+                shell.on_update(
+                    0,
+                    Update::StateChanged(molf_proto::StateChange::of_accounts(Provider::Claude, accounts.clone())),
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+    }
+    let said = cx.update(|cx| shell::shell(cx).read(cx).informed.clone());
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("app") && said[0].contains("main's account is at 95% — switch it?"), "{said:?}");
+    assert!(
+        !calls(&daemon).iter().any(|call| matches!(call, Call::SetAccount { .. } | Call::SetProjectAccount { .. }))
+    );
 }
 
 fn active(cx: &mut TestAppContext, provider: Provider) -> Option<WirePath> {
@@ -369,7 +506,10 @@ fn a_choice_the_host_took_is_said(cx: &mut TestAppContext) {
     assert_eq!(chosen(&daemon), [(Provider::Codex, WirePath::from("/home/u/.codex-work"))]);
     let said = informed(cx);
     assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].starts_with("New Codex runs on ") && said[0].ends_with(" use work@example.com."), "{said:?}");
+    assert!(
+        said[0].starts_with("The default Codex account on ") && said[0].ends_with(" is now work@example.com."),
+        "{said:?}"
+    );
 }
 
 /// A page a newer build wrote is the first page here, and the layout in

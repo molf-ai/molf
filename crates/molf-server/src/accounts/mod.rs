@@ -28,6 +28,7 @@ pub mod codex;
 pub mod codex_usage;
 pub mod moves;
 pub mod poll;
+pub mod projects;
 pub mod usage;
 
 use std::{
@@ -205,6 +206,7 @@ impl Choice {
 /// clients were told last.
 pub struct Side {
     pub choice: Choice,
+    pub projects: Mutex<projects::Projects>,
     pub automatic: Mutex<automatic::Policy>,
     /// What clients were told last (`DaemonState::accounts` or
     /// `codex_accounts`). Written only under the registry lock, which a
@@ -215,9 +217,13 @@ pub struct Side {
 
 impl Side {
     fn new(dirs: &Dirs, provider: Provider) -> Self {
+        let projects = projects::Projects::open(dirs, provider);
+        let mut shown = molf_proto::Accounts::default();
+        shown.folders.projects = projects.list.clone();
         Self {
             choice: Choice::new(dirs, provider),
-            shown: Mutex::new(molf_proto::Accounts::default()),
+            projects: Mutex::new(projects),
+            shown: Mutex::new(shown),
             automatic: Mutex::new(automatic::Policy::open(&dirs.state, provider)),
         }
     }

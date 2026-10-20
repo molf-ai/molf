@@ -128,7 +128,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choosing an account moves every Claude Code session on this host: idle ones at once, busy ones when their turn ends."
+            "value" : "Choosing an account moves Claude Code sessions without a project account: idle ones at once, busy ones when their turn ends."
           }
         }
       }
@@ -306,7 +306,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Moves every Claude Code session on %(host)@ to %(account)@; busy ones after their turn."
+            "value" : "Moves Claude Code sessions without a project account on %(host)@ to %(account)@; busy ones after their turn."
           }
         }
       }
@@ -724,7 +724,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choosing an account applies to new Codex runs on this host. Running Codex sessions keep their account until they are started again."
+            "value" : "Choosing an account applies to new Codex runs without a project account on this host. Running Codex sessions keep their account until they are started again."
           }
         }
       }
@@ -757,7 +757,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Codex runs on %(host)@ start on %(account)@. Running Codex sessions keep their account."
+            "value" : "New Codex runs without a project account on %(host)@ start on %(account)@. Running Codex sessions keep their account."
           }
         }
       }

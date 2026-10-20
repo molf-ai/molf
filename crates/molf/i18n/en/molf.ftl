@@ -690,8 +690,16 @@ accounts-switch-to = Switch to { $account } ({ $percent }% used)
 accounts-switch-short = Switch to { $account }
 accounts-percent = { $percent }%
 # Said for a moment once the host has taken the choice (D376).
-accounts-switched = Claude Code on { $host } now uses { $account }.
-accounts-switch-hint = Choosing an account moves every Claude Code session on this host: idle ones at once, busy ones when their turn ends.
+accounts-switched = The default Claude Code account on { $host } is now { $account }.
+accounts-switch-hint = Choosing an account moves Claude Code sessions without a project account: idle ones at once, busy ones when their turn ends.
+project-claude-account = Claude account
+project-codex-account = Codex account
+project-account-inherit = Same as the others
+project-account-used = { $account } — { $percent }% used
+project-claude-account-about = Claude: { $account }
+project-codex-account-about = Codex: { $account }
+accounts-project-override = { $project } uses { $account }
+project-account-limit = { $project } on { $host }: { $account }'s account is at { $percent }% — switch it?
 accounts-moves-after-turn = { $count ->
     [one] One session moves when its turn ends
    *[other] { $count } sessions move when their turn ends
@@ -714,10 +722,10 @@ accounts-page-claude = Claude Code
 accounts-page-codex = Codex
 codex-accounts-button = Codex account: { $account }
 codex-accounts-title = Codex on { $host }
-codex-accounts-switch-hint = Choosing an account here applies to new Codex runs on this host. Running Codex sessions keep their account until they are started again.
+codex-accounts-switch-hint = Choosing an account applies to new Codex runs without a project account. Running Codex sessions keep their account until they are started again.
 codex-accounts-expired = Usage unknown until Codex runs on this account again
 codex-accounts-refused-login = The usage service no longer takes this login: sign in again
-codex-accounts-switched = New Codex runs on { $host } use { $account }.
+codex-accounts-switched = The default Codex account on { $host } is now { $account }.
 # The plans Codex's login names (chatgpt_plan_type); another one is shown
 # as the service writes it.
 accounts-plan-free = Free

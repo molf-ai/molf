@@ -529,6 +529,7 @@ mod tests {
             moves: Vec::new(),
             automatic: None,
             auto_switch_blocked: None,
+            folders: Default::default(),
         };
         watched.take(
             Message::Update(Update::StateChanged(StateChange { accounts: Some(accounts), ..StateChange::default() })),

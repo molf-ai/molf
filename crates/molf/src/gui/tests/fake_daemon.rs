@@ -366,6 +366,23 @@ impl StandIn {
                 };
                 (ready, Vec::new())
             }
+            Call::SetProjectAccount { provider, folder, account } => {
+                let mut accounts = match provider {
+                    molf_proto::Provider::Claude => self.accounts.borrow_mut(),
+                    molf_proto::Provider::Codex => self.codex_accounts.borrow_mut(),
+                };
+                let Some(accounts) = accounts.as_mut() else {
+                    return (CallResult::Error(molf_proto::CallError::new(molf_proto::ErrorCode::Missing)), Vec::new());
+                };
+                accounts.folders.projects.retain(|p| p.folder != folder);
+                if let Some(account) = account {
+                    accounts.folders.projects.push(molf_proto::ProjectAccount { folder, account });
+                }
+                (
+                    CallResult::Ok,
+                    vec![Update::StateChanged(molf_proto::StateChange::of_accounts(provider, accounts.clone()))],
+                )
+            }
             Call::SetAccount { dir, provider } => {
                 let mut accounts = match provider {
                     molf_proto::Provider::Claude => self.accounts.borrow_mut(),

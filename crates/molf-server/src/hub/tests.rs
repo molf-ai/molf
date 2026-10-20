@@ -473,3 +473,77 @@ fn automatic_choice_is_published_for_both_providers_and_manual_choice_clears_its
     assert_eq!(next.accounts.claude.automatic.lock().unwrap().history.cooldowns.len(), 1);
     assert_eq!(next.accounts.codex.automatic.lock().unwrap().history.cooldowns.len(), 1);
 }
+
+#[test]
+fn project_and_default_choices_only_enrol_the_sessions_they_cover() {
+    use molf_agents::{Agent, HookEvent, Signal};
+    use molf_proto::{Account, Limit, MoveState, Provider, SessionId, Usage, UsageReport, WirePath};
+    let temp = tempfile::tempdir().unwrap();
+    let hub = hub(&temp);
+    let main = temp.path().join(".claude");
+    let other = temp.path().join(".claude-other");
+    let list = [main.clone(), other.clone()]
+        .into_iter()
+        .map(|dir| Account { dir: dir.into(), email: None, plan: None, default: false, usage: Usage::default() })
+        .collect::<Vec<_>>();
+    hub.publish_accounts(Provider::Claude, list.clone(), Some((main.clone(), false)));
+    for (id, cwd) in [(1, "/work/app"), (2, "/work/app/nested"), (3, "/work/apple")] {
+        let entry = crate::entry::Entry::new(
+            SessionId(id),
+            crate::entry::Meta { cwd: crate::cwd::CwdTrack::new(cwd.into()), ..Default::default() },
+        );
+        for signal in [
+            Signal::Started,
+            Signal::Conversation { id: id.to_string(), transcript: main.join("projects/p/c.jsonl") },
+            Signal::Working,
+        ] {
+            entry.meta.lock().unwrap().agent.apply(
+                &HookEvent { session: id, incarnation: 0, agent: Agent::Claude, run: format!("{id}-1"), signal },
+                false,
+            );
+        }
+        let mut registry = hub.registry.lock().unwrap();
+        registry.register(entry.clone());
+        registry.list(entry.id);
+    }
+    let moving = || {
+        let shown = hub.accounts.claude.shown.lock().unwrap();
+        assert!(shown.moves.iter().all(|m| m.state == MoveState::AfterTurn), "working turns are never interrupted");
+        let mut ids: Vec<_> = shown.moves.iter().map(|m| m.session.0).collect();
+        ids.sort();
+        ids
+    };
+    hub.set_project_account(Provider::Claude, "/work/app/nested".as_ref(), Some(&main)).unwrap();
+    hub.set_project_account(Provider::Claude, "/work/app".as_ref(), Some(&other)).unwrap();
+    assert_eq!(moving(), [1]);
+    hub.set_account(Provider::Claude, &other).unwrap();
+    assert_eq!(moving(), [1, 3], "the default leaves nested and pending project choices alone");
+    hub.set_project_account(Provider::Claude, "/work/app".as_ref(), Some(&main)).unwrap();
+    assert_eq!(moving(), [3]);
+    hub.set_account(Provider::Claude, &main).unwrap();
+    assert!(moving().is_empty());
+    let now = crate::accounts::automatic::now();
+    let list = list
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut account)| {
+            account.usage.report = Some(UsageReport {
+                at: now,
+                five_hour: Some(Limit { percent: if i == 0 { 95.0 } else { 10.0 }, resets_at: Some(now + 3600) }),
+                seven_day: Some(Limit { percent: 10.0, resets_at: Some(now + 86400) }),
+                scoped: Vec::new(),
+            });
+            account
+        })
+        .collect();
+    hub.publish_accounts(Provider::Claude, list, Some((main.clone(), false)));
+    assert_eq!(moving(), [3], "automatic switches are scoped like manual default choices");
+    let shown = hub.accounts.claude.shown.lock().unwrap().clone();
+    assert_eq!(shown.active, WirePath::new(&other));
+    assert_eq!(shown.folders.project_limits.len(), 2);
+    assert!(shown.folders.projects.iter().all(|p| p.account.as_path() == main));
+    hub.set_project_account(Provider::Claude, "/work/app".as_ref(), None).unwrap();
+    assert_eq!(moving(), [1, 3], "clearing follows the new default, preserving the child override");
+    assert!(hub.set_project_account(Provider::Claude, "relative".as_ref(), Some(&main)).is_err());
+    assert!(hub.set_project_account(Provider::Claude, "/work/app".as_ref(), Some("/unknown".as_ref())).is_err());
+}

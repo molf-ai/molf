@@ -44,6 +44,23 @@ pub struct HostAccounts {
     pub moves: AccountMoves,
     pub automatic: Option<AutomaticAccountSwitch>,
     pub auto_switch_blocked: Option<AutoSwitchBlocked>,
+    pub projects: Vec<ProjectAccount>,
+    pub project_limits: Vec<ProjectAccountLimit>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ProjectAccount {
+    pub folder: String,
+    pub account: String,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ProjectAccountLimit {
+    pub folder: String,
+    pub account: String,
+    pub window: UsageWindow,
+    pub percent: f32,
+    pub resets_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -227,6 +244,24 @@ impl HostAccounts {
             })
             .collect();
         Some(Self {
+            projects: accounts
+                .folders
+                .projects
+                .iter()
+                .map(|p| ProjectAccount { folder: p.folder.display(), account: p.account.display() })
+                .collect(),
+            project_limits: accounts
+                .folders
+                .project_limits
+                .iter()
+                .map(|p| ProjectAccountLimit {
+                    folder: p.folder.display(),
+                    account: p.account.display(),
+                    window: p.window.into(),
+                    percent: p.percent,
+                    resets_at: p.resets_at,
+                })
+                .collect(),
             automatic: accounts.automatic.as_ref().map(|reason| AutomaticAccountSwitch {
                 from: reason.from.as_path().to_string_lossy().into_owned(),
                 to: reason.to.as_path().to_string_lossy().into_owned(),
@@ -344,6 +379,16 @@ mod tests {
     #[test]
     fn automatic_choices_and_blocked_reasons_are_exported_for_both_providers() {
         let accounts = Accounts {
+            folders: Box::new(molf_proto::ProjectAccounts {
+                projects: vec![molf_proto::ProjectAccount { folder: "/project".into(), account: "/a".into() }],
+                project_limits: vec![molf_proto::ProjectAccountLimit {
+                    folder: "/project".into(),
+                    account: "/a".into(),
+                    window: molf_proto::UsageWindow::FiveHour,
+                    percent: 96.0,
+                    resets_at: Some(NOW + 3600),
+                }],
+            }),
             list: vec![account("/a", None, Some(report(NOW, 96.0, 20.0)))],
             active: WirePath::from("/a"),
             automatic: Some(molf_proto::AutomaticSwitch {
@@ -363,6 +408,8 @@ mod tests {
             let shown = HostAccounts::new(&accounts, provider, NOW, |_| None).unwrap();
             assert_eq!(shown.automatic.unwrap().from, "/b");
             assert_eq!(shown.auto_switch_blocked.unwrap().window, UsageWindow::FiveHour);
+            assert_eq!(shown.projects, [ProjectAccount { folder: "/project".into(), account: "/a".into() }]);
+            assert!((shown.project_limits[0].percent - 96.0).abs() < f32::EPSILON);
         }
     }
 
@@ -375,6 +422,7 @@ mod tests {
         let accounts = Accounts {
             automatic: None,
             auto_switch_blocked: None,
+            folders: Default::default(),
             list: vec![
                 account("/h/.claude", Some("main@example.com"), Some(fable)),
                 account("/h/.claude-b", None, Some(report(NOW - 11 * 60, 12.0, 30.0))),
@@ -410,6 +458,7 @@ mod tests {
         let accounts = Accounts {
             automatic: None,
             auto_switch_blocked: None,
+            folders: Default::default(),
             list: vec![account("/h/.claude", None, None)],
             active: WirePath::from("/h/.claude"),
             moves: vec![
@@ -444,6 +493,7 @@ mod tests {
         let accounts = Accounts {
             automatic: None,
             auto_switch_blocked: None,
+            folders: Default::default(),
             list: vec![key, work],
             active: WirePath::from("/h/.codex-work"),
             moves: Vec::new(),

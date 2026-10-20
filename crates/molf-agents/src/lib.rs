@@ -33,8 +33,10 @@ mod codex;
 pub mod hook;
 mod listen;
 pub mod mcp;
+mod project_accounts;
 mod quote;
 mod shim;
+pub use project_accounts::{project_accounts_file, write_project_accounts};
 mod version;
 
 use std::{

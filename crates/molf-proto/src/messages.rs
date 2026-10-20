@@ -513,12 +513,21 @@ pub enum Call {
     /// `codex_accounts`. Both providers: one ask, one menu.
     RefreshUsage,
     /// The account new runs of `provider` on this host start on, by its
-    /// `dir`. Claude Code's running sessions follow: idle ones at once,
+    /// `dir`. Claude Code's unmapped running sessions follow: idle ones at once,
     /// working ones when their turn ends (`Accounts::moves`). Codex's keep
     /// the account they started on (D371).
     SetAccount {
         dir: WirePath,
         provider: Provider,
+    },
+    /// Override a folder and its descendants on this host (D452).
+    /// Clearing it restores the nearest ancestor's choice or the host default.
+    SetProjectAccount {
+        #[serde(default)]
+        provider: Provider,
+        folder: WirePath,
+        #[serde(default)]
+        account: Option<WirePath>,
     },
     /// A new account of `provider` named `name` (`new_account_name_ok`):
     /// the daemon makes its folder, `~/.claude-<name>` or

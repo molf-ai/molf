@@ -67,6 +67,7 @@ fn allowed_to_phones(call: &Call) -> bool {
             // The person away from the desk sees the limits run out and
             // moves the host's sessions to another account (D340).
             | Call::SetAccount { .. }
+            | Call::SetProjectAccount { .. }
             | Call::RefreshUsage
             // What the host is connected to, and publishing through it
             // (D400): a phone that may type into every shell here adds

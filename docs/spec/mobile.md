@@ -442,9 +442,9 @@ WebSocket вместе — не дольше 10 с: это срок, после 
 **Что можно удалённому клиенту** — белый список: `ListSessions`,
 `Subscribe`, `Spawn`, `Attach`/`Detach`/`Resize`,
 `Input`, `Scroll`, `ReadSelection`, `Kill`, `StopPort` (D432), `Rename`, `SetPinned`,
-`MarkSeen`, `Submit` (D291), `Upload` (D364), `Enqueue`/`Dequeue` (D421, D428), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `PrepareTranscribe` (D387), `SetAccount`/`RefreshUsage` (D340), `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
+`MarkSeen`, `Submit` (D291), `Upload` (D364), `Enqueue`/`Dequeue` (D421, D428), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `PrepareTranscribe` (D387), `SetAccount`/`SetProjectAccount`/`RefreshUsage` (D340, D452), `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
 
-`MarkSeen`, `Submit` (D291), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `PrepareTranscribe` (D387), `SetAccount`/`RefreshUsage` (D340), `ListIntegrations`/`PublishPaste` (D400; подключить интеграцию телефон не может — [integrations.md](integrations.md) IN4), `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
+`MarkSeen`, `Submit` (D291), `ChatAttach`/`ChatDetach`/`ChatAnswer` (D292, D293), `SetTheme`, `Transcribe`, `PrepareTranscribe` (D387), `SetAccount`/`SetProjectAccount`/`RefreshUsage` (D340, D452), `ListIntegrations`/`PublishPaste` (D400; подключить интеграцию телефон не может — [integrations.md](integrations.md) IN4), `ConnectionStats`, `Pair`. Остальное — `refused` `local_only`;
 `Pair` от окна — `refused` `pairing_closed`. `Pair` от спаренного телефона
 при открытом окне — обычное спаривание (D130): телефон забыл хост, а
 хост его помнит, и код — достаточное доказательство; секрет тратится,
@@ -571,8 +571,8 @@ text)`: строка текста целиком, Enter нажимает дем�
   <хост>»: каждый аккаунт с 5 часами, неделей и неделей модели (Fable),
   процентом, сбросом и полосой, «In use» у активного, что не так с
   расходом или сколько ему минут, переезды сессий. Тап по другому
-  аккаунту или по предложению — вопрос «Switch to X?» («Moves every Claude
-  Code session on <host> to <account>; busy ones after their turn»), и
+  аккаунту или по предложению — вопрос «Switch to X?» («Moves Claude Code sessions without a project account on <host> to
+  <account>; busy ones after their turn»), и
   только «Switch» шлёт `SetAccount`. Открытый лист просит `RefreshUsage`.
   Аккаунты Codex (D374): есть у хоста оба — сверху листа сегмент «Claude
   Code / Codex», выбранный помнится; у Codex свой заголовок «Codex on
@@ -580,6 +580,10 @@ text)`: строка текста целиком, Enter нажимает дем�
   работающие сессии остаются (D371); пилюля — страница, выбранная в листе
   последней (сначала Claude Code), хост только с Codex — пилюля Codex
   (D376).
+  D452: общий выбор не затрагивает привязанные папки. Ядро выдаёт
+  `HostAccounts.projects` и `project_limits`, а `set_project_account`
+  посылает выбор папки её хосту; нативное меню проекта здесь пока не
+  добавлено.
   Ядро: `accounts(host, provider)` — снимок с правилами окна
   (`molf_core::accounts`), с `provider` и `moves_sessions`;
   `set_account(host, provider, dir)`, `refresh_usage`,

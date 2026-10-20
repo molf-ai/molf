@@ -210,6 +210,76 @@ fn a_claude_in_the_middle_of_a_turn_moves_when_the_turn_ends() {
     stage.assert_moved();
 }
 
+#[test]
+fn a_project_choice_moves_only_its_sessions_and_clearing_resumes_on_the_default() {
+    let mut stage = stage();
+    stage.hook(Signal::Done);
+    let project = stage.session.cwd.0.clone();
+    let nested = folder(&project, "nested");
+    stage.peer.ok(Call::SetProjectAccount {
+        provider: Provider::Claude,
+        folder: nested.clone().into(),
+        account: Some(stage.home.join(".claude").into()),
+    });
+    let shell = shell_in_front(&stage.daemon._temp.path().join("fake bin"), &stage.daemon.dirs.shim_dir());
+    let sibling = folder(stage.daemon._temp.path(), "project-sibling");
+    let mut untouched = Vec::new();
+    for cwd in [&nested, &sibling] {
+        let before = launches(&stage.reports);
+        let session = stage.peer.spawn_program(cwd, Some(shell.to_str().unwrap()), &[]);
+        stage.peer.type_line(&session, "claude --model opus");
+        assert!(until(|| launches(&stage.reports).len() == before.len() + 1));
+        let (pid, _) =
+            launches(&stage.reports).into_iter().find(|(pid, _)| !before.iter().any(|(old, _)| old == pid)).unwrap();
+        for signal in [
+            Signal::Started,
+            Signal::Conversation { id: ID.into(), transcript: stage.transcript.clone() },
+            Signal::Done,
+        ] {
+            stage.daemon.hub.agent_event(HookEvent {
+                session: session.id.0,
+                incarnation: session.incarnation,
+                agent: molf_agents::Agent::Claude,
+                run: format!("{pid}-1"),
+                signal,
+            });
+        }
+        untouched.push(pid);
+    }
+    stage.peer.ok(Call::SetProjectAccount {
+        provider: Provider::Claude,
+        folder: project.clone().into(),
+        account: Some(stage.secondary().into()),
+    });
+    assert!(until(|| launches(&stage.reports).len() == 4));
+    accounts_until(&stage.peer, |a| a.moves.is_empty());
+    assert!(!molf_platform::process::alive(stage.pid));
+    assert!(untouched.iter().all(|pid| molf_platform::process::alive(*pid)), "nested and sibling runs stay put");
+    let (pid, report) =
+        launches(&stage.reports).into_iter().find(|(pid, _)| *pid != stage.pid && !untouched.contains(pid)).unwrap();
+    assert_eq!(report[0], format!("config={}", stage.secondary().display()));
+    assert!(report.contains(&format!("[{ID}]")) && report.contains(&"[--resume]".into()), "{report:?}");
+    assert_eq!(accounts(&stage.peer).active.0, stage.home.join(".claude"));
+
+    stage.run = format!("{pid}-2");
+    stage.hook(Signal::Started);
+    stage.hook(Signal::Conversation {
+        id: ID.into(),
+        transcript: stage.secondary().join("projects/-project").join(format!("{ID}.jsonl")),
+    });
+    stage.hook(Signal::Done);
+    stage.peer.ok(Call::SetProjectAccount { provider: Provider::Claude, folder: project.into(), account: None });
+    assert!(until(|| launches(&stage.reports).len() == 5));
+    accounts_until(&stage.peer, |a| a.moves.is_empty());
+    let (_, report) = launches(&stage.reports)
+        .into_iter()
+        .find(|(p, _)| *p != pid && *p != stage.pid && !untouched.contains(p))
+        .unwrap();
+    assert_eq!(report[0], "config=unset");
+    assert!(untouched.iter().all(|pid| molf_platform::process::alive(*pid)));
+    assert_eq!(accounts(&stage.peer).folders.projects.len(), 1, "only the nested choice remains");
+}
+
 /// D371: choosing a Codex account touches no session — not Claude Code's
 /// either: an idle Claude Code on the default stays where it is.
 #[test]

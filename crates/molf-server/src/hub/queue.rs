@@ -114,11 +114,41 @@ fn ready(meta: &crate::entry::Meta, accounts: &molf_proto::Accounts, session: Se
     }
     // A switch publishes the new choice before arranging its moves. The
     // hook thread must not start another turn on the old account in that gap.
-    if meta.agent.running() == Some(molf_agents::Agent::Claude) && !accounts.active.is_empty() {
+    let account = accounts.account_for(meta.cwd.cwd());
+    if meta.agent.running() == Some(molf_agents::Agent::Claude) && !account.is_empty() {
         return meta.agent.conversation().is_some_and(|c| {
             crate::accounts::account_of(&c.transcript)
-                .is_none_or(|dir| crate::accounts::same_dir(dir, accounts.active.as_path()))
+                .is_none_or(|dir| crate::accounts::same_dir(dir, account.as_path()))
         });
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use molf_agents::{Agent, HookEvent, Signal};
+
+    #[test]
+    fn a_queued_turn_follows_the_projects_account_not_the_host_default() {
+        let mut meta = crate::entry::Meta { cwd: crate::cwd::CwdTrack::new("/work/app".into()), ..Default::default() };
+        for signal in [
+            Signal::Started,
+            Signal::Conversation { id: "c".into(), transcript: "/h/.claude-work/projects/p/c.jsonl".into() },
+            Signal::Done,
+        ] {
+            meta.agent.apply(
+                &HookEvent { session: 1, incarnation: 0, agent: Agent::Claude, run: "1-1".into(), signal },
+                false,
+            );
+        }
+        let mut accounts = molf_proto::Accounts { active: "/h/.claude".into(), ..Default::default() };
+        accounts
+            .folders
+            .projects
+            .push(molf_proto::ProjectAccount { folder: "/work/app".into(), account: "/h/.claude-work".into() });
+        assert!(ready(&meta, &accounts, SessionId(1)));
+        accounts.folders.projects.clear();
+        assert!(!ready(&meta, &accounts, SessionId(1)), "the choice changed but the move has not started yet");
+    }
 }

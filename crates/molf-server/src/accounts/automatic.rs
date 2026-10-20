@@ -80,6 +80,36 @@ fn current(limit: Limit, now: u64) -> bool {
     limit.percent.is_finite() && limit.percent >= 0.0 && limit.resets_at.is_none_or(|reset| reset > now)
 }
 
+/// Folder choices are pinned by the person. Report a fresh threshold
+/// crossing without changing the mapping or enrolling its sessions in moves.
+pub fn project_limits(accounts: &Accounts, threshold: f32, now: u64) -> Vec<molf_proto::ProjectAccountLimit> {
+    if threshold <= 0.0 {
+        return Vec::new();
+    }
+    accounts
+        .folders
+        .projects
+        .iter()
+        .filter_map(|project| {
+            let account = accounts.list.iter().find(|a| a.dir == project.account)?;
+            let report = fresh(account, now)?;
+            let (window, limit) =
+                [(UsageWindow::FiveHour, report.five_hour), (UsageWindow::SevenDay, report.seven_day)]
+                    .into_iter()
+                    .filter_map(|(window, limit)| Some((window, limit?)))
+                    .filter(|(_, limit)| current(*limit, now) && limit.percent >= threshold)
+                    .max_by(|a, b| a.1.percent.total_cmp(&b.1.percent))?;
+            Some(molf_proto::ProjectAccountLimit {
+                folder: project.folder.clone(),
+                account: project.account.clone(),
+                window,
+                percent: limit.percent,
+                resets_at: limit.resets_at,
+            })
+        })
+        .collect()
+}
+
 pub fn decide(accounts: &Accounts, cooldowns: &[Cooldown], threshold: f32, now: u64) -> Decision {
     if threshold <= 0.0 {
         return Decision::None;
@@ -161,6 +191,19 @@ mod tests {
             list: vec![account("/a", five, week), account("/b", 20.0, 30.0), account("/c", 10.0, 20.0)],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn project_limits_need_fresh_usage_and_never_change_a_choice() {
+        let mut accounts = state(95.0, 10.0);
+        accounts.folders.projects.push(molf_proto::ProjectAccount { folder: "/project".into(), account: "/a".into() });
+        assert!((project_limits(&accounts, 95.0, NOW)[0].percent - 95.0).abs() < f32::EPSILON);
+        assert!(project_limits(&accounts, 0.0, NOW).is_empty());
+        assert!(project_limits(&accounts, 96.0, NOW).is_empty());
+        assert!(project_limits(&accounts, 95.0, NOW + 101).is_empty(), "the reset has passed");
+        accounts.list[0].usage.problem = Some(molf_proto::UsageProblem::Expired);
+        assert!(project_limits(&accounts, 95.0, NOW).is_empty());
+        assert_eq!(accounts.folders.projects[0].account, WirePath::from("/a"));
     }
 
     #[test]

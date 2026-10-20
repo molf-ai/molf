@@ -296,8 +296,11 @@ impl SessionList {
         // A repository's head shows what is known of its worktrees (D353);
         // a folder outside git, where it is.
         let repo = shell.listed_worktrees(folder).is_some();
-        let tooltip: Option<SharedString> =
-            folder.root.as_ref().filter(|_| !repo).map(|root| root.display().to_string().into());
+        let tooltip = folder
+            .root
+            .as_ref()
+            .filter(|_| !repo)
+            .map(|root| (root.display().to_string(), shell.project_account_about(host, root)));
         let card = folder.root.clone().filter(|_| repo).map(|root| (root, folder.name.clone()));
         let menu_folder = folder.clone();
         let tint = if other { theme.muted_foreground } else { color(folder.color) };
@@ -379,11 +382,23 @@ impl SessionList {
             .when(current, |s| s.bg(chrome.raised))
             .hover(move |s| s.bg(hover))
             .when(self.drop_index == Some(target), |s| s.bg(theme.drop_target))
-            .when_some(tooltip, |head, tooltip| {
+            .when_some(tooltip, |head, (path, accounts)| {
                 let held = held.clone();
                 head.tooltip(move |window, cx| match tooltips_held(&held, cx) {
                     true => nothing(cx),
-                    false => Tooltip::new(tooltip.clone()).build(window, cx),
+                    false => {
+                        let (path, accounts) = (path.clone(), accounts.clone());
+                        Tooltip::element(move |_, _| {
+                            div().flex().flex_col().child(SharedString::from(path.clone())).children(
+                                accounts.iter().map(|text| {
+                                    div()
+                                        .debug_selector(|| "project-account-about".into())
+                                        .child(SharedString::from(text.clone()))
+                                }),
+                            )
+                        })
+                        .build(window, cx)
+                    }
                 })
             })
             .when_some(card, |head, (root, name)| {
@@ -1065,6 +1080,7 @@ fn folder_menu(
     let host = folder.host;
     let mut menu = menu;
     if let Some(root) = folder.root.clone() {
+        menu = crate::gui::accounts::project::menu(menu, host, &root, window, cx);
         let terminal_space = folder.space();
         menu = menu.item(start_item(t!("project-new-agent"), Start::Agent, host, root.clone(), here, folder.space()));
         // Beside the agent while `agent.codex_command` says one (D445).

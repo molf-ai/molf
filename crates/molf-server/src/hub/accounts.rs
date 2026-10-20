@@ -3,8 +3,9 @@
 //! account.
 //!
 //! The choice is the host's: a window or a paired phone (D340) sends
-//! `SetAccount` and shows what comes back. Every Claude Code session of
-//! this host that is not on the new account moves to it — stopped at its
+//! `SetAccount` or `SetProjectAccount` and shows what comes back. A folder
+//! override wins over the host default (D452). An affected session moves
+//! to its effective account — stopped at its
 //! prompt, its conversation copied where the account looks for it, and
 //! started again with `--resume` in the same terminal by a line typed at its
 //! shell. One in the middle of a turn moves when the turn ends: a turn is
@@ -95,6 +96,9 @@ impl Hub {
         if let Some(home) = &self.accounts.home {
             for provider in Provider::ALL {
                 let side = self.accounts.side(provider);
+                if let Err(error) = side.projects.lock().unwrap().mirror(Some(home)) {
+                    tracing::warn!(?provider, "project accounts are not where the shim reads them: {error}");
+                }
                 let found = accounts::discover(provider, home, 0);
                 let chosen = side.choice.read();
                 if let Some(active) = accounts::active(&found, chosen.as_deref())
@@ -120,6 +124,7 @@ impl Hub {
         let mut next = molf_proto::Accounts {
             list,
             active: active.map(|(dir, _)| WirePath::new(dir)).unwrap_or_default(),
+            folders: shown.folders.clone(),
             moves: shown.moves.clone(),
             automatic: shown.automatic.clone(),
             auto_switch_blocked: shown.auto_switch_blocked.clone(),
@@ -167,6 +172,7 @@ impl Hub {
         let registry = self.registry.lock().unwrap();
         let mut shown = side.shown.lock().unwrap();
         let before = shown.clone();
+        shown.folders.project_limits = accounts::automatic::project_limits(&shown, threshold, now);
         let mut switched = false;
         match decide(&shown, &policy.history.cooldowns, threshold, now) {
             Decision::None => shown.auto_switch_blocked = None,
@@ -205,7 +211,10 @@ impl Hub {
     fn follow_account_choice(self: &Arc<Self>, provider: Provider) {
         if provider == Provider::Claude {
             for entry in self.entries() {
-                self.revisit_move(&entry, true);
+                let cwd = entry.meta.lock().unwrap().cwd.cwd().to_path_buf();
+                if self.accounts.claude.shown.lock().unwrap().project_for(&cwd).is_none() {
+                    self.revisit_move(&entry, true);
+                }
             }
         }
         self.accounts.wake.raise();
@@ -226,15 +235,86 @@ impl Hub {
         Ok(())
     }
 
+    pub fn set_project_account(
+        self: &Arc<Self>,
+        provider: Provider,
+        folder: &Path,
+        account: Option<&Path>,
+    ) -> Result<(), CallError> {
+        if !folder.is_absolute() || folder.components().any(|c| c == std::path::Component::ParentDir) {
+            return Err(CallError::failed("project folder must be absolute without parent components"));
+        }
+        // The shim uses pwd -P, and the daemon observes physical cwd paths.
+        // A removed folder can still have its mapping cleared.
+        let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.components().collect());
+        let side = self.accounts.side(provider);
+        {
+            let registry = self.registry.lock().unwrap();
+            let mut shown = side.shown.lock().unwrap();
+            let account = account
+                .map(|dir| {
+                    shown
+                        .list
+                        .iter()
+                        .find(|a| same_dir(a.dir.as_path(), dir))
+                        .map(|a| a.dir.clone())
+                        .ok_or_else(|| CallError::new(ErrorCode::Missing).with_message("no such account here"))
+                })
+                .transpose()?;
+            let mut next = shown.folders.projects.clone();
+            next.retain(|p| p.folder.as_path() != folder);
+            if let Some(account) = account {
+                next.push(molf_proto::ProjectAccount { folder: WirePath::new(&folder), account });
+            }
+            next.sort_by(|a, b| a.folder.cmp(&b.folder));
+            let mut projects = side.projects.lock().unwrap();
+            projects.write(next.clone()).map_err(|error| CallError::failed(error.to_string()))?;
+            let mirrored = projects.mirror(self.accounts.home.as_deref());
+            shown.folders.projects = next;
+            shown.folders.project_limits =
+                accounts::automatic::project_limits(&shown, self.auto_switch_at(provider), accounts::automatic::now());
+            registry.tell_changed(&StateChange::of_accounts(provider, shown.clone()));
+            mirrored.map_err(|error| {
+                tracing::warn!(?provider, "project accounts mirror not written: {error}");
+                CallError::failed(error.to_string())
+            })?;
+        }
+        tracing::info!(?provider, folder = %folder.display(), "project account chosen");
+        if provider == Provider::Claude {
+            for entry in self.entries() {
+                let cwd = entry.meta.lock().unwrap().cwd.cwd().to_path_buf();
+                let affected = cwd.starts_with(&folder)
+                    && self
+                        .accounts
+                        .claude
+                        .shown
+                        .lock()
+                        .unwrap()
+                        .project_for(&cwd)
+                        .is_none_or(|p| !p.folder.as_path().starts_with(&folder) || p.folder.as_path() == folder);
+                if affected {
+                    self.revisit_move(&entry, true);
+                }
+            }
+        }
+        self.accounts.wake.raise();
+        Ok(())
+    }
+
+    fn session_account(&self, entry: &Entry) -> WirePath {
+        let cwd = entry.meta.lock().unwrap().cwd.cwd().to_path_buf();
+        self.accounts.claude.shown.lock().unwrap().account_for(&cwd).clone()
+    }
+
     /// Whether `entry`'s Claude Code should move now, later, or not at all.
     /// `switched`: the account was just chosen — a session not listed among
     /// the moves is looked at too; otherwise only one waiting for its turn
     /// to end. Called on every hook, so it decides from what is held.
     pub(super) fn revisit_move(self: &Arc<Self>, entry: &Arc<Entry>, switched: bool) {
-        let (active, pending) = {
+        let active = self.session_account(entry);
+        let pending = {
             let shown = self.accounts.claude.shown.lock().unwrap();
-            let pending = shown.moves.iter().find(|m| m.session == entry.id).map(|m| m.state.clone());
-            (shown.active.clone(), pending)
+            shown.moves.iter().find(|m| m.session == entry.id).map(|m| m.state.clone())
         };
         if active.is_empty() {
             return;
@@ -312,7 +392,7 @@ impl Hub {
                     tracing::info!(session = %entry.id, account = %to.display(), "Claude Code moved");
                     // Chosen again while it moved: it moves on once the run
                     // just started there says which conversation it is.
-                    let chosen = hub.accounts.claude.shown.lock().unwrap().active.clone();
+                    let chosen = hub.session_account(&entry);
                     let again = !same_dir(chosen.as_path(), &to);
                     hub.set_move(entry.id, again.then_some(MoveState::AfterTurn));
                 }
@@ -463,6 +543,5 @@ fn choose(
     shown.active = account.dir.clone();
     shown.automatic = automatic;
     shown.auto_switch_blocked = None;
-    shown.moves.retain(|m| m.state == MoveState::Moving);
     Ok(())
 }

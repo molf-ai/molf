@@ -191,6 +191,9 @@ impl Connection {
                 CallResult::Ok
             }
             Call::SetAccount { dir, provider } => ok(hub.set_account(provider, dir.as_path())),
+            Call::SetProjectAccount { provider, folder, account } => {
+                ok(hub.set_project_account(provider, folder.as_path(), account.as_ref().map(|a| a.as_path())))
+            }
             Call::AddAccount { provider, name, title, cols, rows } => {
                 let theme = self.theme.map(|theme| (self.client, theme));
                 match hub.add_account(provider, &name, title, (cols, rows), theme) {

@@ -6,6 +6,7 @@ use super::*;
 
 fn claude() -> Option<molf_proto::AgentInfo> {
     Some(molf_proto::AgentInfo {
+        background: 0,
         name: "claude".into(),
         state: molf_proto::AgentState::Working,
         what: None,

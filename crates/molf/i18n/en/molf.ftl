@@ -1643,3 +1643,11 @@ accounts-moved-continued = { $project }: moved to { $account } and continued
 accounts-moved-idle = { $project }: moved to { $account }
 accounts-moved-continued-on = { $project } on { $host }: moved to { $account } and continued
 accounts-moved-idle-on = { $project } on { $host }: moved to { $account }
+
+# D455: a ready prompt with shells still running.
+agent-state-background =
+    { $count ->
+        [one] Done · { $count } background shell running
+       *[other] Done · { $count } background shells running
+    }
+stop-confirm-background = Background shells will be stopped too.

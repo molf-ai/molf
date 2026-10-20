@@ -176,7 +176,7 @@ fn a_worktree_is_made_from_the_sheet_with_its_agent_and_first_prompt(cx: &mut Te
     assert!(has(cx, window, "worktree-fix-feed-sound"), "the new worktree under its project");
 
     // The agent comes up: after a moment's settle, the prompt goes in once.
-    let agent = |state| Some(AgentInfo { name: "claude".into(), state, what: None, seen: true });
+    let agent = |state| Some(AgentInfo { background: 0, name: "claude".into(), state, what: None, seen: true });
     change(cx, 2, |info| info.agent = agent(AgentState::Present));
     assert_eq!(submitted(&daemon).len(), 1, "not at once");
     cx.executor().advance_clock(Duration::from_secs(2));
@@ -208,7 +208,7 @@ fn a_first_prompt_is_given_up_when_the_person_types_first(cx: &mut TestAppContex
     cx.simulate_keystrokes(window, "enter");
     cx.run_until_parked();
     assert_eq!(submitted(&daemon), [(2, "claude --dangerously-skip-permissions".to_string())], "no setup to run");
-    let agent = |state| Some(AgentInfo { name: "claude".into(), state, what: None, seen: true });
+    let agent = |state| Some(AgentInfo { background: 0, name: "claude".into(), state, what: None, seen: true });
     change(cx, 2, |info| info.agent = agent(AgentState::Present));
     change(cx, 2, |info| info.agent = agent(AgentState::Working));
     cx.executor().advance_clock(Duration::from_secs(2));

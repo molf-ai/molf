@@ -9,7 +9,8 @@ fn agent_changed(cx: &mut TestAppContext, daemon: &Daemon, id: u64, state: molf_
     let info = {
         let mut sessions = daemon.0.sessions.borrow_mut();
         let info = sessions.iter_mut().find(|s| s.id.0 == id).expect("a made-up session");
-        info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen: false });
+        info.agent =
+            Some(molf_proto::AgentInfo { background: 0, name: "claude".into(), state, what: None, seen: false });
         info.clone()
     };
     cx.update(|cx| {
@@ -103,6 +104,7 @@ fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
     // Session 2 is the tab in front; its agent finished while nobody heard.
     if let Some(info) = daemon.0.sessions.borrow_mut().iter_mut().find(|s| s.id.0 == 2) {
         info.agent = Some(molf_proto::AgentInfo {
+            background: 0,
             name: "claude".into(),
             state: molf_proto::AgentState::Done,
             what: None,

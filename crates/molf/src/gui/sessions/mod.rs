@@ -95,6 +95,17 @@ pub(crate) fn ask_stop(
             t!("close-confirm-stop"),
         ),
     };
+    let background = shell::shell(cx)
+        .read(cx)
+        .session(session)
+        .and_then(|info| info.agent.as_ref())
+        .is_some_and(|agent| agent.working_in_background());
+    let body = if background {
+        let warning = t!("stop-confirm-background");
+        format!("{body}\n\n{warning}")
+    } else {
+        body
+    };
     let quiet = DontAsk::default();
     window.open_alert_dialog(cx, move |alert, _, _| {
         let id = |part: &str| SharedString::from(format!("{tag}-{part}"));

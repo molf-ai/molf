@@ -18,6 +18,7 @@ use molf_proto::{AgentState, CursorShape, SessionInfo};
 use molf_settings::gui::{Bell, Cursor, TerminalLook as Settings, WindowLook};
 
 use crate::gui::scale::rems_from_px;
+use crate::t;
 
 // ── Shapes ──────────────────────────────────────────────────────────────
 //
@@ -381,6 +382,8 @@ pub enum AgentLook {
     /// Waiting for the person.
     NeedsYou,
     Working,
+    /// The prompt is ready, but Claude still owns running shells.
+    Background,
     /// A turn finished that nobody has looked at yet.
     Done,
     /// A turn finished and seen, or an agent with nothing to say.
@@ -393,6 +396,9 @@ impl AgentLook {
     pub fn of(info: &SessionInfo) -> Self {
         if !info.lifecycle.is_running() {
             return AgentLook::Failed;
+        }
+        if info.agent.as_ref().is_some_and(|agent| agent.working_in_background()) {
+            return AgentLook::Background;
         }
         match info.agent.as_ref().map(|agent| (agent.state, agent.seen)) {
             None => AgentLook::Shell,
@@ -409,15 +415,39 @@ impl AgentLook {
     pub fn glyph(self, chrome: &Chrome, size: f32, id: impl Into<SharedString>) -> AnyElement {
         let icon =
             |name: IconName, color: Hsla| Icon::new(name).size(rems_from_px(size)).text_color(color).into_any_element();
-        let slot = div().flex_none().size(rems_from_px(size)).flex().items_center().justify_center();
+        let id: SharedString = id.into();
+        let selector = format!("{id}-{}", if self == AgentLook::Background { "background" } else { "plain" });
+        let slot = div()
+            .debug_selector(move || selector.clone())
+            .flex_none()
+            .size(rems_from_px(size))
+            .flex()
+            .items_center()
+            .justify_center();
         match self {
+            AgentLook::Background => slot
+                .relative()
+                .child(Icon::new(IconName::Check).size(rems_from_px(size * 0.6)).text_color(chrome.done))
+                .child(
+                    div().absolute().inset_0().child(
+                        Icon::new(IconName::LoaderCircle)
+                            .size(rems_from_px(size))
+                            .text_color(chrome.working)
+                            .with_animation(
+                                gpui_kit::ElementId::Name(id),
+                                Animation::new(WORKING_TURN).repeat(),
+                                |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
+                            ),
+                    ),
+                )
+                .into_any_element(),
             AgentLook::Working => slot
                 .child(
                     Icon::new(IconName::LoaderCircle)
                         .size(rems_from_px(size))
                         .text_color(chrome.working)
                         .with_animation(
-                            gpui_kit::ElementId::Name(id.into()),
+                            gpui_kit::ElementId::Name(id),
                             Animation::new(WORKING_TURN).repeat(),
                             |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
                         ),
@@ -434,6 +464,13 @@ impl AgentLook {
     }
 }
 
+pub fn background_status(info: &SessionInfo) -> Option<String> {
+    info.agent
+        .as_ref()
+        .filter(|agent| agent.working_in_background())
+        .map(|agent| t!("agent-state-background", count = agent.background))
+}
+
 /// What the agents of a folder are doing, counted (D390): the three states
 /// that want the person's eye, the order [`AgentLook`] ranks them in.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -448,7 +485,7 @@ impl Activity {
         looks.into_iter().fold(Self::default(), |mut activity, look| {
             match look {
                 AgentLook::NeedsYou => activity.needs_you += 1,
-                AgentLook::Working => activity.working += 1,
+                AgentLook::Working | AgentLook::Background => activity.working += 1,
                 AgentLook::Done => activity.done += 1,
                 AgentLook::Failed | AgentLook::Quiet | AgentLook::Shell => {}
             }

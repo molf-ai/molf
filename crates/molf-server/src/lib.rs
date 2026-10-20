@@ -14,6 +14,7 @@
 mod accounts;
 mod adapters;
 mod agent;
+mod background;
 mod chat;
 mod clock;
 mod compress;

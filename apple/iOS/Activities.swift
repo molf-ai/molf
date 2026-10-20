@@ -18,7 +18,7 @@ func activityState(hosts: [HostInfo], sessions: [String: [SessionRow]]) -> Agent
     for host in hosts {
         for row in sessions[host.id] ?? [] {
             guard let agent = row.agent else { continue }
-            if agent.state == .working {
+            if agent.state == .working || worksInBackground(agent) {
                 working.append(row.name)
             } else if needsYou(agent) {
                 needing.append(AgentsActivity.Focus(

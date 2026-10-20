@@ -373,7 +373,7 @@ fn a_conversation_in_a_sibling_worktree_is_its_repository_project_s(cx: &mut Tes
 }
 
 fn agent(state: molf_proto::AgentState, seen: bool) -> Option<molf_proto::AgentInfo> {
-    Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen })
+    Some(molf_proto::AgentInfo { background: 0, name: "claude".into(), state, what: None, seen })
 }
 
 /// D390: a head says what its agents are doing — how many work, wait or

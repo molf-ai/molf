@@ -327,6 +327,7 @@ mod tests {
         assert!(table.since(k(1)).is_none(), "a new name is no new state");
         let mut working = renamed;
         working.agent = Some(molf_proto::AgentInfo {
+            background: 0,
             name: "claude".into(),
             state: molf_proto::AgentState::Working,
             what: None,

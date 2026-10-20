@@ -264,7 +264,13 @@ fn next_and_previous_project_walk_the_folders(cx: &mut TestAppContext) {
 fn a_waiting_agent_in_another_project_marks_its_head(cx: &mut TestAppContext) {
     let window = start_projects(cx, &Daemon::default(), SETTINGS);
     change(cx, 3, |info| {
-        info.agent = Some(AgentInfo { name: "claude".into(), state: AgentState::Waiting, what: None, seen: false })
+        info.agent = Some(AgentInfo {
+            background: 0,
+            name: "claude".into(),
+            state: AgentState::Waiting,
+            what: None,
+            seen: false,
+        })
     });
     assert!(has(cx, window, "project-attention-1"));
     assert!(has(cx, window, "project-1-activity-waiting"), "existing counters remain");
@@ -278,7 +284,13 @@ fn a_notification_of_another_project_switches_to_it(cx: &mut TestAppContext) {
     let window = start_projects(cx, &Daemon::default(), SETTINGS);
     cx.update(|cx| cx.set_app_identity("molf", "molf"));
     change(cx, 3, |info| {
-        info.agent = Some(AgentInfo { name: "claude".into(), state: AgentState::Waiting, what: None, seen: false })
+        info.agent = Some(AgentInfo {
+            background: 0,
+            name: "claude".into(),
+            state: AgentState::Waiting,
+            what: None,
+            seen: false,
+        })
     });
     let notes = cx.shown_system_notifications();
     let note = notes.last().expect("a notification for the parked project");

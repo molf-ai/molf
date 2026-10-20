@@ -1,6 +1,39 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "stopBackgroundMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An agent is still running in this session. Stopping the session ends the agent too. Background shells will be stopped too."
+          }
+        }
+      }
+    },
+    "agentBackgroundMany": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done · %(count)lld background shells running"
+          }
+        }
+      }
+    },
+    "agentBackgroundOne": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done · 1 background shell running"
+          }
+        }
+      }
+    },
     "accountsActive" : {
       "extractionState" : "manual",
       "localizations" : {

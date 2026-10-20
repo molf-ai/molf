@@ -111,6 +111,15 @@ impl AgentTrack {
             && self.agent.as_ref().is_some_and(|a| matches!(a.state, AgentState::Present | AgentState::Done))
     }
 
+    pub fn background(&mut self, count: u16) -> bool {
+        let Some(agent) = self.agent.as_mut() else { return false };
+        if agent.background == count {
+            return false;
+        }
+        agent.background = count;
+        true
+    }
+
     /// One hook of an agent adapter, already translated into our terms.
     /// Whether it belongs to this session's current process is the caller's
     /// question; whether it belongs to the current run is answered here.
@@ -142,6 +151,7 @@ impl AgentTrack {
                 self.named_this_run = false;
                 self.conversation = None;
                 agent.state = AgentState::Present;
+                agent.background = 0;
                 agent.what = None;
                 agent.seen = true;
             }
@@ -312,7 +322,7 @@ impl AgentTrack {
 }
 
 fn present(agent: Agent) -> AgentInfo {
-    AgentInfo { name: agent.name().to_string(), state: AgentState::Present, what: None, seen: true }
+    AgentInfo { background: 0, name: agent.name().to_string(), state: AgentState::Present, what: None, seen: true }
 }
 
 #[cfg(test)]
@@ -325,6 +335,25 @@ mod tests {
 
     fn state(track: &AgentTrack) -> Option<(AgentState, bool)> {
         track.info().map(|a| (a.state, a.seen))
+    }
+
+    #[test]
+    fn background_work_keeps_the_prompt_ready_and_belongs_to_the_run() {
+        let mut track = AgentTrack::default();
+        track.apply(&event("7-a", Signal::Done), false);
+        assert!(track.background(2));
+        assert!(!track.background(2), "an unchanged footer is no news");
+        assert!(track.idle());
+        assert!(track.info().unwrap().working_in_background());
+        track.mark_seen();
+        assert!(track.info().unwrap().working_in_background());
+        track.apply(&event("7-a", Signal::Working), false);
+        assert!(!track.info().unwrap().working_in_background());
+        track.apply(&event("8-b", Signal::Started), false);
+        assert_eq!(track.info().unwrap().background, 0);
+        track.background(1);
+        track.apply(&event("8-b", Signal::Ended), false);
+        assert!(track.info().is_none());
     }
 
     #[test]

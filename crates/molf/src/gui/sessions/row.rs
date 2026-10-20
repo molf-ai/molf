@@ -133,6 +133,7 @@ fn tag(id: Key) -> String {
 struct RowTip {
     /// The folder, from `~`.
     folder: String,
+    status: Option<String>,
     /// The host when it is another one, where the session is when it is not
     /// here, "offline" while its host is away: one line.
     facts: Vec<String>,
@@ -165,7 +166,7 @@ impl RowTip {
             .filter(|title| !title.is_empty() && *title != folder && *title != info.name && bare != info.name)
             .map(String::from);
         let reply = info.last_reply.as_deref().and_then(excerpt);
-        Self { folder, facts, title, reply }
+        Self { folder, status: look::background_status(info), facts, title, reply }
     }
 
     /// The tooltip's content, in the library's tooltip; `tag` names its
@@ -190,6 +191,9 @@ impl RowTip {
                     .text_ellipsis_start()
                     .child(SharedString::from(self.folder.clone())),
             )
+            .when_some(self.status.clone(), |tip, status| {
+                tip.child(div().debug_selector(selector("status")).child(SharedString::from(status)))
+            })
             .when(!self.facts.is_empty(), |tip| {
                 tip.child(
                     div()
@@ -711,6 +715,25 @@ mod tests {
             queued: Vec::new(),
             last_reply: reply.map(String::from),
         }
+    }
+
+    #[test]
+    fn the_tooltip_names_background_shells_only_while_the_prompt_is_ready() {
+        let mut session = info("", None);
+        session.agent = Some(molf_proto::AgentInfo {
+            name: "claude".into(),
+            state: molf_proto::AgentState::Present,
+            background: 1,
+            what: None,
+            seen: true,
+        });
+        let tip = |info: &SessionInfo| RowTip::new(info, "/srv".into(), None, HERE, false);
+        assert_eq!(tip(&session).status.as_deref(), Some("Done · 1 background shell running"));
+        session.agent.as_mut().unwrap().background = 0;
+        assert_eq!(tip(&session).status, None);
+        session.agent.as_mut().unwrap().background = 2;
+        session.agent.as_mut().unwrap().state = molf_proto::AgentState::Working;
+        assert_eq!(tip(&session).status, None);
     }
 
     const HERE: Away = Away { hidden: false, other: None };

@@ -93,7 +93,8 @@ impl Hub {
         if let Some(pid) = watch {
             self.watch_agent(&entry, &event, pid);
         }
-        if shown {
+        let background = self.refresh_background(&entry);
+        if shown || background {
             self.changed(&entry);
         }
         match &event.signal {
@@ -115,6 +116,21 @@ impl Hub {
         self.revisit_move(&entry, false);
         self.chat_follow_agent(&entry, asked);
         self.drain_queue(&entry);
+    }
+
+    /// Called on hooks and the existing output-driven process poll, including
+    /// hidden sessions. No timer or screen subscription of its own.
+    pub(super) fn refresh_background(&self, entry: &Entry) -> bool {
+        // Serialize readers with hooks: an older screen must not overwrite
+        // a newer count or cross a run change. Session reads release the
+        // engine lock before emitting callbacks (molf-session::Shared).
+        let mut meta = entry.meta.lock().unwrap();
+        if !meta.agent.idle() || meta.agent.running() != Some(molf_agents::Agent::Claude) {
+            return false;
+        }
+        let Some(session) = entry.live() else { return false };
+        let count = crate::background::read(&session);
+        meta.agent.background(count)
     }
 
     /// Notices an agent that dies without saying so: its process's end is

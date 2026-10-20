@@ -221,6 +221,7 @@ impl WindowView {
             let look = AgentLook::of(info);
             let name = info.agent.as_ref().map(|agent| agent.name.clone()).unwrap_or_default();
             let (word, color) = state_word(look, &chrome);
+            let word = crate::gui::look::background_status(info).or(word);
             segment()
                 .child(look.glyph(&chrome, look::TEXT_SMALL, "foot-agent"))
                 .child(SharedString::from(name))
@@ -462,7 +463,7 @@ impl WindowView {
 /// An agent's state in a word, and the colour it is said in.
 fn state_word(look: AgentLook, chrome: &look::Chrome) -> (Option<String>, gpui_kit::Hsla) {
     match look {
-        AgentLook::Working => (Some(t!("agent-state-working")), chrome.working),
+        AgentLook::Working | AgentLook::Background => (Some(t!("agent-state-working")), chrome.working),
         AgentLook::NeedsYou => (Some(t!("agent-state-needs-you")), chrome.needs_you),
         AgentLook::Done => (Some(t!("agent-state-done")), chrome.done),
         AgentLook::Failed => (Some(t!("agent-state-failed")), chrome.error),

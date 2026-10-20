@@ -1,7 +1,7 @@
 //! One tab in a group's strip: its label, the agent's state beside it, its
 //! menu.
 
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, menu::ContextMenuExt as _};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, menu::ContextMenuExt as _, tooltip::Tooltip};
 use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, prelude::*};
 use molf_layout::{Content, GroupId, Place};
 
@@ -88,6 +88,9 @@ impl WindowView {
         let ring = selected && active && frame.split;
         control_with_id(("tab", tab_id.0), Role::Tab, label.clone())
             .debug_selector(move || format!("tab-{}", tab_id.0))
+            .when_some(session.and_then(look::background_status), |tab, status| {
+                tab.tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx))
+            })
             .flex_none()
             .max_w(rems_from_px(220.))
             .h(rems_from_px(look::TAB_HEIGHT))

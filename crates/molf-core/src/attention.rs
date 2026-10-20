@@ -250,7 +250,7 @@ mod tests {
             cols: 80,
             rows: 24,
             lifecycle: Lifecycle::Running,
-            agent: Some(AgentInfo { name: "claude".into(), state, what: None, seen }),
+            agent: Some(AgentInfo { background: 0, name: "claude".into(), state, what: None, seen }),
             pinned: false,
             repo: None,
             ports: None,

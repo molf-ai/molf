@@ -78,3 +78,188 @@ fn a_file_link_is_judged_by_the_sessions_host(cx: &mut TestAppContext) {
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_host(0, cx)));
     assert!(!opens(cx, SessionId::new(devbox, 1)), "nor with the settings here");
 }
+
+/// A window with `here` as this machine's stand-in and devbox beside it,
+/// a terminal of devbox's in front: devbox, the window, and that session.
+fn far_terminal(cx: &mut TestAppContext, here: Daemon) -> (Daemon, AnyWindowHandle, SessionId) {
+    launch_with_settings(cx, here, Some(r#"{ "hosts": ["devbox"] }"#));
+    let devbox = Others::get(cx, "devbox");
+    *devbox.0.machine.borrow_mut() = Some(crate::gui::host::driver::unknown("devbox"));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_host(1, false, cx)));
+    cx.run_until_parked();
+    let id = cx.update(|cx| shell::shell(cx).read(cx).model().windows()[0].id);
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| shell.spawn_at(1, PathBuf::from("/srv"), Place::Window(id), cx))
+    });
+    cx.run_until_parked();
+    (devbox, cx.windows()[0], SessionId::new(1, 1))
+}
+
+/// The middle of the terminal in front of the island.
+fn screen(cx: &mut TestAppContext, window: AnyWindowHandle) -> Point<gpui_kit::Pixels> {
+    let ws = model(cx);
+    let island = ws.windows()[0].groups().find(|g| !g.only_list()).expect("the island's group").id;
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    center(&mut vcx, leak(format!("body-{}", island.0)))
+}
+
+/// Files from the system's file manager, dropped on the terminal in front.
+fn drop_files(cx: &mut TestAppContext, window: AnyWindowHandle, paths: &[PathBuf]) {
+    let position = screen(cx, window);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let paths = gpui_kit::ExternalPaths(paths.iter().cloned().collect());
+    vcx.simulate_event(gpui_kit::FileDropEvent::Entered { position, paths });
+    vcx.simulate_event(gpui_kit::FileDropEvent::Pending { position });
+    vcx.simulate_event(gpui_kit::FileDropEvent::Submit { position });
+    vcx.simulate_event(gpui_kit::FileDropEvent::Ended);
+    cx.run_until_parked();
+}
+
+/// `item` on the clipboard, pasted into the terminal in front by its key.
+fn paste_item(cx: &mut TestAppContext, window: AnyWindowHandle, item: gpui_kit::ClipboardItem) {
+    let position = screen(cx, window);
+    VisualTestContext::from_window(window, cx).simulate_click(position, Modifiers::default());
+    cx.write_to_clipboard(item);
+    cx.simulate_keystrokes(window, "ctrl-shift-v");
+    cx.run_until_parked();
+}
+
+/// What the terminal of `session` pasted into its program.
+fn pasted(cx: &mut TestAppContext, session: SessionId) -> Vec<String> {
+    cx.update(|cx| shell::shell(cx).read(cx).view(session).expect("a view").read(cx).pasted_for_tests())
+}
+
+fn uploads(daemon: &Daemon) -> Vec<molf_proto::Upload> {
+    daemon
+        .0
+        .calls
+        .borrow()
+        .iter()
+        .filter_map(|call| match call {
+            Call::Upload(piece) => Some(piece.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn png() -> Vec<u8> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+/// D451: a file dropped on a terminal of another host goes there, and what
+/// is pasted is its path there — once it is there, never the path on this
+/// machine. While it is on its way, the terminal says so.
+#[gpui_kit::test]
+fn a_file_dropped_on_a_far_terminal_is_pasted_as_its_path_there(cx: &mut TestAppContext) {
+    let here = Daemon::default();
+    let (devbox, window, session) = far_terminal(cx, here.clone());
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("build log.txt");
+    std::fs::write(&file, b"error[E0308]: mismatched types").unwrap();
+    devbox.0.hold_uploads.set(true);
+    drop_files(cx, window, std::slice::from_ref(&file));
+
+    let sent = uploads(&devbox);
+    assert_eq!(sent.len(), 1, "one piece, to devbox");
+    assert_eq!(sent[0].name, "build log.txt");
+    assert_eq!(sent[0].bytes, b"error[E0308]: mismatched types");
+    assert_eq!(sent[0].session, molf_proto::SessionId(1));
+    assert!(uploads(&here).is_empty(), "nothing to this machine's daemon");
+    assert!(has(cx, window, "terminal-upload"), "on its way, and said so");
+    assert!(pasted(cx, session).is_empty(), "nothing pasted before it is there");
+
+    let replies: Vec<_> = devbox.0.upload_replies.borrow_mut().drain(..).collect();
+    for reply in replies {
+        reply();
+    }
+    cx.run_until_parked();
+    assert_eq!(pasted(cx, session), [format!("/r/uploads/1/{}.txt", sent[0].upload)], "its path on devbox, bare");
+    assert!(!has(cx, window, "terminal-upload"));
+}
+
+/// D451: several files go one after another and are pasted together, each
+/// path its own word; what cannot go stops them all before anything leaves,
+/// and a file the host refuses pastes nothing — the person is told why.
+#[gpui_kit::test]
+fn files_that_cannot_all_go_paste_nothing_and_say_why(cx: &mut TestAppContext) {
+    let (devbox, window, session) = far_terminal(cx, Daemon::default());
+    let temp = tempfile::tempdir().unwrap();
+    let (one, two) = (temp.path().join("one.rs"), temp.path().join("two.md"));
+    std::fs::write(&one, b"fn main() {}").unwrap();
+    std::fs::write(&two, b"# Two").unwrap();
+    drop_files(cx, window, &[one.clone(), two.clone()]);
+    let sent = uploads(&devbox);
+    assert_eq!(sent.iter().map(|piece| piece.name.as_str()).collect::<Vec<_>>(), ["one.rs", "two.md"]);
+    assert_eq!(pasted(cx, session), [format!("/r/uploads/1/{}.rs /r/uploads/1/{}.md", sent[0].upload, sent[1].upload)]);
+
+    let said = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).said.clone());
+    drop_files(cx, window, &[one.clone(), temp.path().to_path_buf()]);
+    assert_eq!(uploads(&devbox).len(), 2, "a folder among them: nothing leaves");
+    let folder = temp.path().file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(said(cx), [crate::t!("terminal-upload-folder", name = folder.as_str(), host = "devbox")]);
+
+    devbox.0.refuse_upload.set(true);
+    drop_files(cx, window, std::slice::from_ref(&one));
+    let reason = crate::t!("error-too-large");
+    assert_eq!(
+        said(cx).last().cloned(),
+        Some(crate::t!("terminal-upload-failed", name = "one.rs", host = "devbox", reason = reason.as_str()))
+    );
+    assert_eq!(pasted(cx, session).len(), 1, "only the first drop was pasted");
+}
+
+/// D451, D365: a picture on the clipboard — a screenshot taken to it — has
+/// no path anywhere: it goes to the session's host and is pasted as the
+/// path it got there, alone, which Claude Code turns into `[Image #N]`.
+#[gpui_kit::test]
+fn a_picture_pasted_into_a_far_terminal_is_pasted_as_its_path_there(cx: &mut TestAppContext) {
+    let here = Daemon::default();
+    let (devbox, window, session) = far_terminal(cx, here.clone());
+    let picture = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png());
+    paste_item(cx, window, gpui_kit::ClipboardItem::new_image(&picture));
+    let sent = uploads(&devbox);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].bytes, png(), "a PNG goes as it is");
+    assert!(uploads(&here).is_empty());
+    assert_eq!(pasted(cx, session), [format!("/r/uploads/1/{}.png", sent[0].upload)]);
+}
+
+/// D451: text on the clipboard is pasted as it always was, whatever the
+/// host; files copied in a file manager are pasted as a drop of them —
+/// on another host, by their paths there, not by the name beside them.
+#[gpui_kit::test]
+fn a_text_paste_is_as_it_was_and_copied_files_go_as_a_drop(cx: &mut TestAppContext) {
+    let (devbox, window, session) = far_terminal(cx, Daemon::default());
+    paste_item(cx, window, gpui_kit::ClipboardItem::new_string("cargo test -p molf".into()));
+    assert_eq!(pasted(cx, session), ["cargo test -p molf"]);
+    assert!(uploads(&devbox).is_empty(), "text goes nowhere first");
+
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("Screenshot.png");
+    std::fs::write(&file, png()).unwrap();
+    let mut copied = gpui_kit::ClipboardItem::new_string("Screenshot.png".into());
+    let paths = gpui_kit::ExternalPaths([file].into_iter().collect());
+    copied.entries.insert(0, gpui_kit::ClipboardEntry::ExternalPaths(paths));
+    paste_item(cx, window, copied);
+    let sent = uploads(&devbox);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(pasted(cx, session)[1], format!("/r/uploads/1/{}.png", sent[0].upload));
+}
+
+/// D451: a terminal of this machine is handed the paths here, escaped for
+/// its shell, and nothing is sent anywhere.
+#[gpui_kit::test]
+fn a_terminal_here_is_handed_the_paths_here(cx: &mut TestAppContext) {
+    let here = Daemon::default();
+    let window = start_with(cx, 1, here.clone());
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("Screenshot 1.png");
+    std::fs::write(&file, png()).unwrap();
+    drop_files(cx, window, std::slice::from_ref(&file));
+    let path = file.to_string_lossy().replace(' ', r"\ ");
+    assert_eq!(pasted(cx, SessionId::new(0, 1)), [path], "the path here");
+    assert!(uploads(&here).is_empty(), "nothing sent");
+    assert!(terminal_focused(window, 1, cx), "the keyboard is where the file went");
+}

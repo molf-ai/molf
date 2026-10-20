@@ -5,10 +5,8 @@
 //! Made ready once, off the main thread: its kind read, a kind the agent
 //! cannot take — a TIFF, which a Mac's clipboard often holds for a copied
 //! picture, a BMP — made a PNG, and a small copy drawn for its tile. Then it
-//! goes to the daemon at once, while the person is still writing, in
-//! pieces with a few in flight: the link may be 330 ms long, and one
-//! twenty-megabyte message would hold every keystroke of the connection
-//! behind it. What the agent is handed is the path the daemon answers
+//! goes to the daemon at once, while the person is still writing
+//! (`gui::upload`). What the agent is handed is the path the daemon answers
 //! with, pasted where the picture stands in the message (D365).
 
 use std::sync::{
@@ -16,25 +14,22 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use gpui_kit::{Context, EventEmitter, Image, ImageFormat, SharedString};
-use molf_proto::{Call, CallResult, SessionId, UPLOAD_MAX, UPLOAD_PIECE, Upload, WirePath};
+use gpui_kit::{Context, EventEmitter, Image, ImageFormat, SharedString, Task};
+use molf_proto::{SessionId, UPLOAD_MAX, WirePath};
 
 use crate::{
-    gui::{shell, table::HostId},
+    gui::{table::HostId, upload},
     t,
 };
 
 /// Pictures in one message at most: a handful of screenshots, not a folder
 /// dropped by mistake.
 pub const MOST: usize = 20;
-/// Pieces on their way at once: a few keep a link far away busy, and the
-/// connection's other messages wait behind one piece, not behind the file.
-const IN_FLIGHT: usize = 4;
 /// The tile's copy, in pixels on its longer side: sharp at twice the
 /// tile's size, a few kilobytes whatever the picture.
 const THUMB_PX: u32 = 192;
 
-/// Names a picture across this window: its token in the text, its upload.
+/// Names a picture across this window: its token in the text.
 static SERIAL: AtomicU64 = AtomicU64::new(1);
 
 /// Where a picture is on its way to the agent's host.
@@ -82,18 +77,9 @@ pub struct Picture {
     stage: Stage,
     /// What goes to the daemon, once made ready.
     bytes: Option<Arc<Vec<u8>>>,
-    sending: Option<Sending>,
-}
-
-/// One try at sending the picture.
-struct Sending {
-    /// The daemon's name for this try: a try begun again is another file.
-    upload: u64,
-    /// Where the next piece starts.
-    next: usize,
-    in_flight: usize,
-    /// How far the daemon has answered.
-    answered: u64,
+    /// The last try at sending it; a try begun again drops the one before,
+    /// and the daemon makes another file of it.
+    sending: Option<Task<()>>,
 }
 
 impl EventEmitter<PictureEvent> for Picture {}
@@ -154,78 +140,34 @@ impl Picture {
                 self.bytes = Some(Arc::new(bytes));
                 self.send(cx);
             }
-            Err(why) => {
-                self.stage = Stage::Failed(why);
-                cx.emit(PictureEvent::Moved);
-                cx.notify();
-            }
+            Err(why) => self.moved(Stage::Failed(why), cx),
         }
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
-        let size = self.bytes.as_ref().map_or(0, |bytes| bytes.len() as u64);
-        self.sending =
-            Some(Sending { upload: SERIAL.fetch_add(1, Ordering::Relaxed), next: 0, in_flight: 0, answered: 0 });
-        self.stage = Stage::Sending { sent: 0, size };
-        self.pump(cx);
-        cx.emit(PictureEvent::Moved);
-        cx.notify();
-    }
-
-    /// Pieces out until `IN_FLIGHT` are on their way or none is left.
-    fn pump(&mut self, cx: &mut Context<Self>) {
-        let (Some(bytes), Some(sending)) = (self.bytes.clone(), self.sending.as_mut()) else { return };
-        while sending.in_flight < IN_FLIGHT && sending.next < bytes.len() {
-            let offset = sending.next;
-            let end = (offset + UPLOAD_PIECE).min(bytes.len());
-            sending.next = end;
-            sending.in_flight += 1;
-            let piece = Upload {
-                session: self.session,
-                upload: sending.upload,
-                name: self.name.clone(),
-                size: bytes.len() as u64,
-                offset: offset as u64,
-                bytes: bytes[offset..end].to_vec(),
+        let Some(bytes) = self.bytes.clone() else { return };
+        let size = bytes.len() as u64;
+        let (host, session, name, serial) = (self.host, self.session, self.name.clone(), self.serial);
+        self.sending = Some(cx.spawn(async move |this, cx| {
+            let picture = this.clone();
+            let sent = upload::send(host, session, name, bytes, cx, move |sent, cx| {
+                let _ = picture.update(cx, |picture, cx| picture.moved(Stage::Sending { sent, size }, cx));
+            })
+            .await;
+            let stage = match sent {
+                Ok(path) => Stage::Ready(path),
+                Err(error) => {
+                    tracing::warn!(picture = serial, "not uploaded: {error}");
+                    Stage::Failed(crate::errors::describe(&error).into())
+                }
             };
-            let (host, upload, picture) = (self.host, sending.upload, cx.entity().downgrade());
-            shell::later(cx, move |shell, _| {
-                shell.request(host, Call::Upload(piece), move |_, result, cx| {
-                    if let Some(picture) = picture.upgrade() {
-                        picture.update(cx, |picture, cx| picture.answered(upload, end as u64, result, cx));
-                    }
-                });
-            });
-        }
+            let _ = this.update(cx, |picture, cx| picture.moved(stage, cx));
+        }));
+        self.moved(Stage::Sending { sent: 0, size }, cx);
     }
 
-    fn answered(&mut self, upload: u64, end: u64, result: CallResult, cx: &mut Context<Self>) {
-        // The answer to a try given up on: an error already ended it.
-        let Some(sending) = self.sending.as_mut().filter(|sending| sending.upload == upload) else { return };
-        sending.in_flight = sending.in_flight.saturating_sub(1);
-        match result {
-            CallResult::Ok => {
-                sending.answered = sending.answered.max(end);
-                let sent = sending.answered;
-                let size = self.bytes.as_ref().map_or(0, |bytes| bytes.len() as u64);
-                self.stage = Stage::Sending { sent, size };
-                self.pump(cx);
-            }
-            CallResult::Uploaded { path } => {
-                self.sending = None;
-                self.stage = Stage::Ready(path);
-            }
-            CallResult::Error(error) => {
-                tracing::warn!(picture = self.serial, "not uploaded: {error}");
-                self.sending = None;
-                self.stage = Stage::Failed(crate::errors::describe(&error).into());
-            }
-            other => {
-                tracing::warn!(picture = self.serial, "an upload answered with {other:?}");
-                self.sending = None;
-                self.stage = Stage::Failed(t!("error-failed").into());
-            }
-        }
+    fn moved(&mut self, stage: Stage, cx: &mut Context<Self>) {
+        self.stage = stage;
         cx.emit(PictureEvent::Moved);
         cx.notify();
     }
@@ -243,18 +185,32 @@ fn prepare(bytes: Vec<u8>) -> Result<Prepared, SharedString> {
     let not_a_picture = || SharedString::from(t!("chat-picture-unreadable"));
     let format = image::guess_format(&bytes).map_err(|_| not_a_picture())?;
     let decoded = image::load_from_memory_with_format(&bytes, format).map_err(|_| not_a_picture())?;
-    // What Claude Code takes from a pasted path by its extension (D365).
-    let bytes = match format {
-        image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::Gif | image::ImageFormat::WebP => {
-            bytes
-        }
-        _ => png(&decoded).ok_or_else(not_a_picture)?,
-    };
+    let bytes = if agent_takes(format) { bytes } else { png(&decoded).ok_or_else(not_a_picture)? };
     if bytes.len() as u64 > UPLOAD_MAX {
         return Err(t!("chat-picture-too-large", megabytes = (UPLOAD_MAX >> 20).to_string()).into());
     }
     let thumb = png(&decoded.thumbnail(THUMB_PX, THUMB_PX)).map(|thumb| Image::from_bytes(ImageFormat::Png, thumb));
     Ok(Prepared { bytes, thumb })
+}
+
+/// What Claude Code takes from a pasted path by its extension (D365).
+fn agent_takes(format: image::ImageFormat) -> bool {
+    matches!(
+        format,
+        image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::Gif | image::ImageFormat::WebP
+    )
+}
+
+/// A picture's bytes as the agent is handed them, with no tile to draw: as
+/// they are for a kind it takes, made a PNG for another (D451). `None` for
+/// bytes that are no picture the window can read. Slow for a big one made
+/// a PNG: off the main thread.
+pub fn for_agent(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    let format = image::guess_format(&bytes).ok()?;
+    if agent_takes(format) {
+        return Some(bytes);
+    }
+    png(&image::load_from_memory_with_format(&bytes, format).ok()?)
 }
 
 fn png(picture: &image::DynamicImage) -> Option<Vec<u8>> {
@@ -286,6 +242,10 @@ mod tests {
         let prepared = prepare(tiff).unwrap();
         assert_eq!(image::guess_format(&prepared.bytes).unwrap(), image::ImageFormat::Png);
         assert!(prepare(b"just some text".to_vec()).is_err());
+        assert_eq!(for_agent(png_bytes.clone()), Some(png_bytes), "with no tile, a PNG as it is");
+        let made = for_agent(tiny(image::ImageFormat::Bmp)).unwrap();
+        assert_eq!(image::guess_format(&made).unwrap(), image::ImageFormat::Png);
+        assert_eq!(for_agent(b"%PDF-1.7".to_vec()), None);
         assert!(is_picture(&tiny(image::ImageFormat::Bmp)) && !is_picture(b"%PDF-1.7"));
         assert!(named_as_picture(std::path::Path::new("/a/Screenshot 1.PNG")));
         assert!(!named_as_picture(std::path::Path::new("/a/main.rs")));

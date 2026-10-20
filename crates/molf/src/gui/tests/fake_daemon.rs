@@ -457,7 +457,9 @@ impl StandIn {
         if piece.offset + (piece.bytes.len() as u64) < piece.size {
             return CallResult::Ok;
         }
-        let path = format!("/r/uploads/{}/{}.png", piece.session.0, piece.upload);
+        // Named by the daemon, keeping only the kind the name says.
+        let kind = std::path::Path::new(&piece.name).extension().and_then(|kind| kind.to_str()).unwrap_or("bin");
+        let path = format!("/r/uploads/{}/{}.{kind}", piece.session.0, piece.upload);
         CallResult::Uploaded { path: molf_proto::WirePath::from(path.as_str()) }
     }
 

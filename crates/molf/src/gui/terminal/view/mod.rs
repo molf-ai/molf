@@ -47,6 +47,7 @@ use super::{
 };
 use molf_keymap::actions::{terminal::*, voice as voice_actions};
 
+mod files;
 mod find;
 mod ime;
 mod mouse;
@@ -101,10 +102,8 @@ fn terminal_menu(
             MenuItem::Copy => PopupMenuItem::new(t!("terminal-menu-copy"))
                 .disabled(!selected)
                 .on_click(move |_, _, cx| view.update(cx, |view, cx| view.copy_selection(cx))),
-            MenuItem::Paste => PopupMenuItem::new(t!("terminal-menu-paste")).on_click(move |_, window, cx| {
-                let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
-                view.update(cx, |view, cx| view.paste_text(text, window, cx));
-            }),
+            MenuItem::Paste => PopupMenuItem::new(t!("terminal-menu-paste"))
+                .on_click(move |_, window, cx| view.update(cx, |view, cx| view.paste_clipboard(window, cx))),
             MenuItem::Publish => PopupMenuItem::new(t!("terminal-menu-publish"))
                 .disabled(!selected)
                 .on_click(move |_, _, cx| view.update(cx, |view, cx| view.publish_selection(cx))),
@@ -204,6 +203,8 @@ pub struct TerminalView {
     /// shown, and whether it is shown in place of the screen.
     chat: Option<(gpui_kit::Entity<ChatView>, Subscription)>,
     chat_shown: bool,
+    /// Files dropped or pasted, on their way to another host (D451).
+    files: files::Files,
 }
 
 impl gpui_kit::EventEmitter<TerminalEvent> for TerminalView {}
@@ -285,6 +286,7 @@ impl TerminalView {
             compose_open: false,
             chat: None,
             chat_shown: false,
+            files: files::Files::default(),
         }
     }
 
@@ -544,6 +546,10 @@ impl TerminalView {
     // ------------------------------------------------------------ typing
 
     fn send(&self, event: InputEvent, cx: &App) {
+        #[cfg(test)]
+        if self.running() {
+            self.note_paste(&event);
+        }
         if let Some(client) = self.client(cx).filter(|_| self.running()) {
             client.input(self.session, self.info.incarnation, event);
         }
@@ -682,8 +688,7 @@ impl TerminalView {
     }
 
     fn on_paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
-        self.paste_text(text, window, cx);
+        self.paste_clipboard(window, cx);
     }
 
     /// A paste with line breaks runs commands the moment it lands; with
@@ -1067,6 +1072,7 @@ impl Render for TerminalView {
             )
         };
         let thumb = self.thumb();
+        let sending = self.sending_pill(pill.is_some(), cx);
         let element =
             TerminalElement::new(cx.entity(), self.focus.clone(), snapshot, self.geometry.clone(), self.rows.clone());
         // Where a link really goes, shown while it is hovered: the text over
@@ -1147,8 +1153,10 @@ impl Render for TerminalView {
                     .on_action(cx.listener(Self::on_scroll_to_bottom))
                     .on_action(cx.listener(Self::on_dictate))
                     .on_action(cx.listener(Self::on_cancel_dictation))
+                    .on_drop(cx.listener(Self::on_drop_files))
                     .child(element)
                     .children(pill)
+                    .children(sending)
                     // Only says where a link goes: clicks pass through it.
                     .children(target.map(|url| link_target(url, popover, popover_text, border)))
                     .children(thumb.map(|(start, length)| self.scrollbar(start, length, bar_color, cx)))

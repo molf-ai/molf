@@ -195,9 +195,9 @@ pub enum Call {
         /// was looking at. Required: a Stop always comes from a row that
         /// shows a particular process.
         incarnation: u32,
-        /// Closing a tab (D289): only a shell waiting at its prompt ends.
-        /// Anything else in the foreground is refused with
-        /// `program_running`, and the tab only hides. Asked here and not
+        /// Only a shell waiting at its prompt ends. Anything else in the
+        /// foreground is refused with `program_running`: closing a tab then
+        /// hides it (D289), Stop asks the person (D302). Asked here and not
         /// beforehand, so that what was checked is what gets killed.
         #[serde(default, skip_serializing_if = "is_false")]
         if_idle: bool,

@@ -8,18 +8,17 @@ use std::{
     hash::Hash,
 };
 
-use molf_proto::{SessionId, SessionInfo, Update};
+use molf_proto::{CallError, RefusedReason, SessionId, SessionInfo, Update};
 
 use crate::{list::SessionList, order::Order};
 
-/// What Stop does to a session (S2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stop {
-    /// A living agent ends with it: the person is asked first. A yes ends
-    /// this process — not a shell that replaced it meanwhile.
-    Ask { incarnation: u32 },
-    /// Nothing the person would miss: it ends at once.
-    Kill { incarnation: u32 },
+/// What a refused Stop asks of the client (S2, D302). Stop is a `Kill`
+/// with `if_idle` of the process the row shows: a shell at its prompt ends
+/// at once, and a program running there comes back named, for the person
+/// to be asked about; a yes is a `Kill` of the same process without it.
+/// `None`: another refusal, said as any is.
+pub fn stop_refused(error: &CallError) -> Option<String> {
+    (error.reason() == Some(RefusedReason::ProgramRunning)).then(|| error.program().unwrap_or_default().to_string())
 }
 
 /// How a client names a session: a host of its own naming, and that
@@ -180,16 +179,6 @@ impl<K: Key> Sessions<K> {
     /// The incarnation input to this session is stamped with (PR12).
     pub fn incarnation(&self, key: &K) -> Option<u32> {
         self.get(key).map(|s| s.incarnation)
-    }
-
-    /// What Stop does to this session, or `None` when it is gone: Stop
-    /// names the process the row showed, and a row already gone has none
-    /// left to name. A question, not an event — nothing here changes until
-    /// the daemon says the session ended.
-    pub fn stop(&self, key: &K) -> Option<Stop> {
-        let session = self.get(key)?;
-        let incarnation = session.incarnation;
-        Some(if session.agent.is_some() { Stop::Ask { incarnation } } else { Stop::Kill { incarnation } })
     }
 
     pub fn order(&self) -> &Order<K> {
@@ -364,10 +353,6 @@ mod tests {
         K::new(0, id)
     }
 
-    fn changed(session: SessionInfo) -> Event<K> {
-        Event::Update(0, Update::SessionChanged { session })
-    }
-
     fn shown(sessions: &Sessions<K>) -> Vec<K> {
         sessions.arranged().to_vec()
     }
@@ -433,23 +418,13 @@ mod tests {
         assert_eq!(s.arranged_of(&a), vec![(a.clone(), 2), (a.clone(), 1), (a, 3)], "counted among its own");
     }
 
-    /// S2: Stop asks first when an agent ends with the session, and names
-    /// the process the row shows either way.
+    /// S2, D302: a refused Stop asks about the program the daemon named;
+    /// any other refusal is said.
     #[test]
-    fn stop_asks_about_a_living_agent() {
-        let mut s = sessions(&[1, 2]);
-        assert_eq!(s.stop(&k(1)), Some(Stop::Kill { incarnation: 1 }));
-        let agent = molf_proto::AgentInfo {
-            name: "claude-code".into(),
-            state: molf_proto::AgentState::Working,
-            need: None,
-            message: None,
-            progress: None,
-            seen: true,
-        };
-        s.apply(changed(SessionInfo { agent: Some(agent), incarnation: 2, ..info(2) }));
-        assert_eq!(s.stop(&k(2)), Some(Stop::Ask { incarnation: 2 }));
-        assert_eq!(s.stop(&k(9)), None, "gone");
+    fn a_stop_refused_for_a_program_asks_about_it() {
+        assert_eq!(stop_refused(&CallError::program_running("vim")), Some("vim".into()));
+        assert_eq!(stop_refused(&CallError::refused(RefusedReason::LocalOnly)), None);
+        assert_eq!(stop_refused(&CallError::new(molf_proto::ErrorCode::NoSuchSession)), None);
     }
 
     /// S5, D201: a new session opens only where the link serves, in the

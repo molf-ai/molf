@@ -172,17 +172,18 @@ fn kill_removes_the_session_and_says_so() {
     );
 }
 
-/// D289: closing a tab asks the daemon to end its session only if nothing
-/// but a shell at its prompt would go.
+/// D289, D302: closing a tab or a Stop asks the daemon to end its session
+/// only if nothing but a shell at its prompt would go; the refusal names
+/// what runs.
 #[test]
 fn kill_if_idle_spares_a_running_program() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.call(Call::Subscribe);
-    let busy = |error: CallError| {
+    let busy = |error: CallError, program: &str| {
         assert_eq!(error.code, ErrorCode::Refused, "{error:?}");
-        let details = error.details.unwrap_or_default();
-        assert_eq!(details.reason, Some(RefusedReason::ProgramRunning));
+        assert_eq!(error.reason(), Some(RefusedReason::ProgramRunning));
+        assert!(error.program().is_some_and(|p| p.eq_ignore_ascii_case(program)), "{error:?}");
     };
 
     // An interactive shell has job control: what it runs is a group of its own.
@@ -191,19 +192,38 @@ fn kill_if_idle_spares_a_running_program() {
     // console of its own — this test — cannot read (molf-session checks
     // that part, from a process without one).
     #[cfg(unix)]
-    let (shell, typed) = (peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]), "sleep 30");
+    let (shell, typed, name) = (peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]), "sleep 30", "sleep");
     #[cfg(windows)]
-    let (shell, typed) = (peer.spawn_program(&common::tmp(), Some("cmd.exe"), &["/d", "/k"]), "ping -n 30 127.0.0.1");
+    let (shell, typed, name) =
+        (peer.spawn_program(&common::tmp(), Some("cmd.exe"), &["/d", "/k"]), "ping -n 30 127.0.0.1", "ping");
     peer.type_line(&shell, typed);
     // Asked too early the answer is "idle", and the session would go: the
     // shell is given time to start the program.
     std::thread::sleep(std::time::Duration::from_secs(1));
-    busy(peer.error(Call::Kill { session: shell.id, incarnation: 1, if_idle: true }));
+    busy(peer.error(Call::Kill { session: shell.id, incarnation: 1, if_idle: true }), name);
     assert!(listed(&peer).contains(&shell.id), "refused, and alive");
 
     // A session started with a program that is no shell is that program.
     let program = peer.spawn_program(&common::tmp(), Some(&common::tool("sleep")), &["30"]);
-    busy(peer.error(Call::Kill { session: program.id, incarnation: 1, if_idle: true }));
+    busy(peer.error(Call::Kill { session: program.id, incarnation: 1, if_idle: true }), "sleep");
+
+    // A shell inside the session's shell is a program until its prompt
+    // marks (OSC 133) say it waits: then it goes as its parent would.
+    #[cfg(unix)]
+    {
+        let plain = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]);
+        peer.type_line(&plain, "sh -i");
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        busy(peer.error(Call::Kill { session: plain.id, incarnation: 1, if_idle: true }), "sh");
+
+        // The prompt is assembled by the shell, so the typed line is not
+        // what the wait finds.
+        let marked = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]);
+        let mut screen = peer.attach(marked.id);
+        peer.type_line(&marked, r#"PS1="$(printf '\033]133;A\007')nes""ted> " sh -i"#);
+        assert!(peer.wait_for_text(marked.id, &mut screen, "nested>"), "{}", common::text_of(&screen));
+        peer.ok(Call::Kill { session: marked.id, incarnation: 1, if_idle: true });
+    }
 
     // A shell at its prompt goes without a question.
     let idle = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]);

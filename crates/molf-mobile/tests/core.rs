@@ -13,7 +13,7 @@ use std::{
 };
 
 use molf_client::{Client, Event};
-use molf_mobile::{Core, HostKind, HostReason, Listener, MemoryStorage, Notice, RunsOn, Stop};
+use molf_mobile::{Core, HostKind, HostReason, Listener, MemoryStorage, Notice, RunsOn};
 use molf_platform::Dirs;
 use molf_proto::*;
 
@@ -165,6 +165,7 @@ struct Noted {
     notices: Mutex<Vec<Notice>>,
     attention: Mutex<Vec<(u64, String, Option<molf_mobile::AgentDot>)>>,
     dictations: Mutex<Vec<Dictated>>,
+    stops: Mutex<Vec<(u64, u32, String)>>,
 }
 
 impl Listener for Noted {
@@ -207,6 +208,9 @@ impl Listener for Noted {
         daemon_on: Option<String>,
     ) {
         self.dictations.lock().unwrap().push((session, text, delivered, failure, daemon_on));
+    }
+    fn stop_asked(&self, _host: String, session: u64, incarnation: u32, program: String) {
+        self.stops.lock().unwrap().push((session, incarnation, program));
     }
 }
 
@@ -639,13 +643,41 @@ fn the_phone_starts_names_moves_and_stops_sessions() {
     core.reorder(host.clone(), other.id.0, 1);
     assert!(until(|| core.sessions(host.clone()).last().is_some_and(|s| s.id == other.id.0)));
 
-    // A shell at its prompt goes without a question (S2), and Stop names
-    // the process the row showed.
-    let Some(Stop::Kill { incarnation }) = core.stop_of(host.clone(), id) else { panic!("a shell is asked about") };
-    core.stop_session(host.clone(), id, incarnation);
-    assert!(until(|| !daemon.hub.has_session(SessionId(id))));
+    // A shell at its prompt goes without a question (S2, D302). One still
+    // reading its startup files may be running something there, and is
+    // asked about: the Stop is repeated until the shell waits.
+    assert!(until(|| {
+        core.stop(host.clone(), id);
+        std::thread::sleep(Duration::from_millis(100));
+        !daemon.hub.has_session(SessionId(id))
+    }));
     assert!(until(|| core.sessions(host.clone()).len() == 1));
-    assert_eq!(core.stop_of(host.clone(), id), None, "gone: nothing to stop");
+    core.stop(host.clone(), id);
+    noted.stops.lock().unwrap().clear();
+
+    // A program running is asked about by its name; a yes ends the
+    // process asked about.
+    let busy = match desk.call_blocking(
+        Call::Spawn(Spawn {
+            cwd: WirePath::new(&folder),
+            program: Some("sleep".into()),
+            args: vec!["30".into()],
+            cols: 80,
+            rows: 24,
+            name: None,
+        }),
+        WAIT,
+    ) {
+        CallResult::Spawned { session } => session,
+        other => panic!("spawn: {other:?}"),
+    };
+    assert!(until(|| core.sessions(host.clone()).iter().any(|s| s.id == busy.id.0)));
+    core.stop(host.clone(), busy.id.0);
+    assert!(until(|| !noted.stops.lock().unwrap().is_empty()));
+    assert_eq!(*noted.stops.lock().unwrap(), [(busy.id.0, busy.incarnation, "sleep".to_string())]);
+    assert!(daemon.hub.has_session(busy.id), "asked, not stopped");
+    core.stop_session(host.clone(), busy.id.0, busy.incarnation);
+    assert!(until(|| !daemon.hub.has_session(busy.id)));
     // A rename of a session that is gone says that, not that the
     // terminal did not take some input.
     core.rename(host.clone(), id, Some("gone".into()));
@@ -883,6 +915,7 @@ impl Listener for Echo {
         _daemon_on: Option<String>,
     ) {
     }
+    fn stop_asked(&self, _host: String, _session: u64, _incarnation: u32, _program: String) {}
 }
 
 #[test]

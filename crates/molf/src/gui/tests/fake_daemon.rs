@@ -140,7 +140,7 @@ impl StandIn {
             },
             Call::Kill { session, if_idle, .. } => {
                 if if_idle && self.busy.borrow().contains(&session.0) {
-                    let error = molf_proto::CallError::refused(molf_proto::RefusedReason::ProgramRunning);
+                    let error = molf_proto::CallError::program_running("vim");
                     return (CallResult::Error(error), Vec::new());
                 }
                 sessions.retain(|s| s.id != session);

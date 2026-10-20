@@ -50,7 +50,8 @@ pub(crate) fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Resul
     desk.wait_for_sessions("the automatic name", |list| list[0].user_name.is_none())?;
     emulator.wait_for_text(&name)?;
 
-    // An agent in the session: Stop asks, Cancel keeps, Stop ends.
+    // A program running in the session, here an agent: Stop asks (D302),
+    // Cancel keeps, Stop ends.
     let session = desk.sessions()?.remove(0);
     desk.type_line(&session, "claude")?;
     desk.wait_for_sessions("the agent at work", |list| list.iter().any(|s| s.agent.is_some()))?;
@@ -70,7 +71,7 @@ pub(crate) fn manage(emulator: &Emulator, out: &Path, workspace: &Path) -> Resul
     desk.wait_for_sessions("the session gone", |list| list.is_empty())?;
     emulator.wait_for_text("No sessions")?;
 
-    // A shell without an agent goes without a question.
+    // A shell at its prompt goes without a question.
     emulator.tap_tag("new-session")?;
     let plain = desk.wait_for_sessions("a second session", |list| list.len() == 1)?.remove(0);
     emulator.wait_for_tag("TerminalView")?;

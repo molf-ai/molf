@@ -144,15 +144,19 @@ impl Hub {
         }
     }
 
-    /// `Kill` with `if_idle` (D289): refused while something other than a
-    /// shell at its prompt is in the foreground.
+    /// `Kill` with `if_idle` (D289, D302): refused, naming the program,
+    /// while something other than a shell at its prompt is in the
+    /// foreground.
     pub fn refuse_if_busy(&self, id: SessionId, incarnation: u32) -> Result<(), CallError> {
         let entry = self.find(id)?;
         let current = entry.incarnation();
         if current != incarnation {
             return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
         }
-        if self.runs_a_program(&entry) { Err(CallError::refused(RefusedReason::ProgramRunning)) } else { Ok(()) }
+        match self.running_program(&entry) {
+            Some(program) => Err(CallError::program_running(program)),
+            None => Ok(()),
+        }
     }
 
     pub fn kill(self: &Arc<Self>, id: SessionId, incarnation: u32) -> Result<(), CallError> {
@@ -183,14 +187,21 @@ impl Hub {
         Ok(())
     }
 
-    /// Whether closing the tab of this session would end more than a shell
-    /// at its prompt (D289): the foreground group is not the session's own,
-    /// or the session's own program is not a shell. A pty that no longer
+    /// The program that ending this session would end besides a shell at
+    /// its prompt (D289, D302), by its process name. A pty that no longer
     /// says who owns it has nothing left to lose.
-    fn runs_a_program(&self, entry: &Entry) -> bool {
-        let Some(foreground) = entry.live().and_then(|live| live.foreground()) else { return false };
+    fn running_program(&self, entry: &Entry) -> Option<String> {
+        let live = entry.live()?;
+        let foreground = live.foreground()?;
         let shell = is_shell(&foreground.comm, self.config().terminal.shell.as_ref().map(|shell| shell.as_str()));
-        !(foreground.leader && shell)
+        // The session's own shell in front waits, marks or not: a shell
+        // without integration is still the common case. Any other shell —
+        // `nix develop`, `bash` in zsh — waits only where its marks say so,
+        // since `bash script.sh` is a shell too. Marks alone are not
+        // believed: `ssh` to a host with integration shows a prompt, and
+        // the connection is what a yes would end.
+        let idle = shell && (foreground.leader || live.at_prompt());
+        (!idle).then(|| program_name(&foreground.comm))
     }
 
     /// The person looked (P36): the agent's state is seen, and a program's
@@ -253,6 +264,12 @@ pub(super) fn is_shell(comm: &str, configured: Option<&str>) -> bool {
     let same = |name: &str| if cfg!(windows) { name.eq_ignore_ascii_case(comm) } else { name == comm };
     SHELLS.iter().any(|shell| same(shell))
         || configured.is_some_and(|s| Path::new(s).file_stem().and_then(|n| n.to_str()).is_some_and(same))
+}
+
+/// A process name as the question shows it: the kernel keeps what the
+/// program set, control characters included, and a name is one short line.
+fn program_name(comm: &str) -> String {
+    comm.chars().filter(|c| !c.is_control()).take(64).collect()
 }
 
 /// Random and below 2^53: see `SessionId`.

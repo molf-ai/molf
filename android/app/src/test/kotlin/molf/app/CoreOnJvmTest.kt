@@ -68,7 +68,6 @@ class CoreOnJvmTest {
     fun theCoreDecidesWhatThePhoneShows() {
         val core = Core(SavedStorage(), RecordingListener(), "jvm")
         assertNull(core.current(null))
-        assertNull(core.stopOf("ab".repeat(32), 1u))
         val rows = core.extraKeys("ab".repeat(32))
         assertEquals(defaultExtraKeys(), rows)
         assertEquals("ESC", rows[0].keys[0].key)
@@ -120,5 +119,6 @@ class CoreOnJvmTest {
         override fun attention(host: String, session: ULong, name: String, agent: AgentRow?, notice: NoticeRow?) { calls += "attention $host $session" }
         override fun attentionGone(host: String, session: ULong) { calls += "attentionGone $host $session" }
         override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, notice: Notice?, daemonOn: String?) { calls += "dictationDone $host $session" }
+        override fun stopAsked(host: String, session: ULong, incarnation: UInt, program: String) { calls += "stopAsked $host $session" }
     }
 }

@@ -68,6 +68,10 @@ pub trait Listener: Send + Sync {
         notice: Option<Notice>,
         daemon_on: Option<String>,
     );
+    /// A Stop found `program` running in the session (S2, D302): the
+    /// interface asks the person, and a yes is `stop_session` of this
+    /// `incarnation`.
+    fn stop_asked(&self, host: String, session: u64, incarnation: u32, program: String);
 }
 
 pub(crate) struct Inner {
@@ -451,15 +455,34 @@ impl Core {
         self.inner.lists_did(effects);
     }
 
-    /// What Stop does to this session (S2): ask first when an agent ends
-    /// with it, else end it. `None` when it is gone. A question: nothing
-    /// is sent.
-    pub fn stop_of(&self, host: String, session: u64) -> Option<Stop> {
-        self.inner.lists.lock().sessions().stop(&Key::new(host, session)).map(Stop::from)
+    /// Stop (S2, D302): a shell at its prompt ends at once; with a program
+    /// running the daemon refuses, naming it, and `Listener::stop_asked`
+    /// hands the question to the interface. The daemon checks, not the
+    /// phone: it knows what runs at the moment it would end it. Nothing
+    /// for a session gone.
+    pub fn stop(&self, host: String, session: u64) {
+        let Some(incarnation) = self.inner.lists.lock().sessions().incarnation(&Key::new(host.clone(), session)) else {
+            return;
+        };
+        let Some(fingerprint) = Fingerprint::parse(&host) else { return };
+        let Some(client) = self.inner.links.lock().get(&fingerprint).and_then(HostLink::client) else { return };
+        let listener = self.inner.listener.clone();
+        let call = Call::Kill { session: SessionId(session), incarnation, if_idle: true };
+        client.request_with(call, move |result| {
+            let CallResult::Error(error) = result else { return };
+            match sessions::stop_refused(&error) {
+                Some(program) => listener.stop_asked(host, session, incarnation, program),
+                None => {
+                    tracing::warn!("stop refused: {error}");
+                    listener.notice(host, Notice::refused(&error, Notice::StopRefused));
+                }
+            }
+        });
     }
 
-    /// Ends this incarnation of the session (DM10) — the one `stop_of`
-    /// named: a shell that replaced it meanwhile lives on.
+    /// Ends this incarnation of the session (DM10), whatever runs there —
+    /// the one the person was asked about: a shell that replaced it
+    /// meanwhile lives on.
     pub fn stop_session(&self, host: String, session: u64, incarnation: u32) {
         self.with_link(&host, |link| {
             link.send(Call::Kill { session: SessionId(session), incarnation, if_idle: false })
@@ -860,6 +883,7 @@ mod tests {
         fn attention(&self, _: String, _: u64, _: String, _: Option<AgentRow>, _: Option<NoticeRow>) {}
         fn attention_gone(&self, _: String, _: u64) {}
         fn dictation_done(&self, _: String, _: u64, _: String, _: bool, _: Option<Notice>, _: Option<String>) {}
+        fn stop_asked(&self, _: String, _: u64, _: u32, _: String) {}
     }
 
     /// Two threads both saw the order change, and the one that copied it

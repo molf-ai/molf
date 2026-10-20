@@ -142,7 +142,7 @@ fun App(bridge: CoreBridge) {
             }
             state.stopping?.let { stopping ->
                 bridge.sessionRow(stopping.session)?.let { row ->
-                    StopDialog(session = row, onDismiss = bridge::dismissDialog, onStop = { bridge.stopSession(stopping.session.host, row.id, stopping.incarnation) })
+                    StopDialog(session = row, program = stopping.program, onDismiss = bridge::dismissDialog, onStop = { bridge.stopSession(stopping.session.host, row.id, stopping.incarnation) })
                 }
             }
         }
@@ -212,6 +212,7 @@ internal fun noticeWords(notice: Notice, daemonOn: String?): String {
             Notice.SELECTION_MOVED -> R.string.notice_stale
             Notice.COPY_FAILED -> R.string.notice_copy_failed
             Notice.RENAME_REFUSED -> R.string.notice_rename_refused
+            Notice.STOP_REFUSED -> R.string.notice_stop_refused
             Notice.SPAWN_FAILED -> R.string.notice_spawn_failed
             Notice.VOICE_NOTHING_HEARD -> R.string.voice_nothing_heard
             Notice.VOICE_TERMINAL_GONE -> R.string.voice_terminal_gone

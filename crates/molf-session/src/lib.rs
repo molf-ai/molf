@@ -661,6 +661,13 @@ impl Session {
         self.exit().is_none()
     }
 
+    /// Whether the prompt marks (OSC 133) put the cursor at a prompt: a
+    /// shell with integration waits for a person. Never on the alternate
+    /// screen.
+    pub fn at_prompt(&self) -> bool {
+        self.shared.term.lock().unwrap().cursor_at_prompt()
+    }
+
     /// Resolve the foreground group through the platform, so changing a shell's
     /// directory does not depend on that shell emitting OSC 7.
     pub fn foreground(&self) -> Option<Foreground> {

@@ -27,7 +27,6 @@ import molf.core.ScrollPosition
 import molf.core.SelectionRead
 import molf.core.SelectionSnapshot
 import molf.core.SessionRow
-import molf.core.Stop
 import molf.core.Storage
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -560,7 +559,6 @@ class CoreBridgeTest {
             listener = l
             core
         }
-        core.stop = { _, _ -> Stop.Kill(4u) }
         listener.hostsChanged()
         core.calls.clear()
         // Whatever the pool holds runs backwards, as it may.
@@ -575,7 +573,7 @@ class CoreBridgeTest {
         assertEquals(emptyList<Runnable>(), pooled)
         while (lane.isNotEmpty()) lane.toList().also { lane.clear() }.forEach { it.run() }
         assertEquals(
-            listOf("rename a 2 x", "rename a 2 null", "reorder a 2 0", "setVoiceHost a", "stopSession a 2 4", "forget a"),
+            listOf("rename a 2 x", "rename a 2 null", "reorder a 2 0", "setVoiceHost a", "stop a 2", "forget a"),
             core.calls,
         )
     }
@@ -586,31 +584,24 @@ class CoreBridgeTest {
         assertEquals(listOf("reorder a 1 2"), core.calls)
     }
 
-    /// Whether Stop asks is the core's (`Sessions::stop`); the bridge
-    /// asks the person on `Ask` and ends that incarnation on a yes.
+    /// Whether Stop asks is the daemon's (D302): the bridge only sends it,
+    /// asks the person when the core comes back with a program, and ends
+    /// that incarnation on a yes.
     @Test
-    fun stopAsksOnlyWhenTheCoreSaysSo() {
+    fun stopAsksOnlyWhenTheCoreComesBack() {
         core.sessions["a"] = listOf(agent, shell)
-        core.stop = { _, id -> if (id == agent.id) Stop.Ask(3u) else Stop.Kill(1u) }
         onHost("a")
 
         bridge.askStop("a", shell.id)
-        assertEquals(listOf("stopSession a 2 1"), core.calls)
+        assertEquals(listOf("stop a 2"), core.calls)
         assertNull(state.stopping)
 
-        bridge.askStop("a", agent.id)
-        assertEquals(Stopping(SessionId("a", agent.id), 3u), state.stopping)
-        assertEquals(listOf("stopSession a 2 1"), core.calls)
+        listener.stopAsked("a", agent.id, 3u, "vim")
+        assertEquals(Stopping(SessionId("a", agent.id), 3u, "vim"), state.stopping)
 
         bridge.stopSession("a", agent.id, 3u)
         assertNull(state.stopping)
-        assertEquals(listOf("stopSession a 2 1", "stopSession a 1 3"), core.calls)
-
-        // Gone meanwhile: nothing to stop, nothing asked.
-        core.stop = { _, _ -> null }
-        bridge.askStop("a", 9u)
-        assertNull(state.stopping)
-        assertEquals(2, core.calls.size)
+        assertEquals(listOf("stop a 2", "stopSession a 1 3"), core.calls)
     }
 
     @Test
@@ -732,7 +723,6 @@ private class ScriptedCore : CoreInterface {
     /// What it answers when asked what home shows: by default what was
     /// asked for, else what it keeps, else the first.
     var answer: (String?) -> String? = { w -> w ?: kept ?: hosts.firstOrNull()?.id }
-    var stop: (String, ULong) -> Stop? = { _, _ -> null }
     val sessions = mutableMapOf<String, List<SessionRow>>()
     var screen: ScreenSnapshot? = null
     var extraKeys: List<ExtraKeyRow> = emptyList()
@@ -761,7 +751,7 @@ private class ScriptedCore : CoreInterface {
     }
     override fun rename(host: String, session: ULong, name: String?) { calls += "rename $host $session $name" }
     override fun reorder(host: String, session: ULong, index: UInt) { calls += "reorder $host $session $index" }
-    override fun stopOf(host: String, session: ULong): Stop? = stop(host, session)
+    override fun stop(host: String, session: ULong) { calls += "stop $host $session" }
     override fun stopSession(host: String, session: ULong, incarnation: UInt) { calls += "stopSession $host $session $incarnation" }
     override fun dictationStart(host: String, session: ULong) { calls += "dictationStart $host $session" }
     override fun dictationFeed(pcm: ByteArray): Float {

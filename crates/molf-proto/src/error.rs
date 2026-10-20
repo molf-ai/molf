@@ -48,7 +48,7 @@ pub enum RefusedReason {
     Observer,
     SessionRunning,
     /// `Kill` with `if_idle`: a program other than a shell at its prompt is
-    /// in the foreground.
+    /// in the foreground; `details.program` names it.
     ProgramRunning,
     ShuttingDown,
     /// A call only a window of the daemon's own machine may make: one not
@@ -104,13 +104,20 @@ pub struct ErrorDetails {
     pub expected: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actual: Option<u64>,
+    /// For `program_running`: the program's process name, so the question
+    /// says what a yes ends (D302). A name the kernel keeps, not its
+    /// command line: arguments may hold anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallError {
     pub code: ErrorCode,
+    /// Boxed: rare, and every `Result` that can fail with a `CallError`
+    /// carries its size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub details: Option<ErrorDetails>,
+    pub details: Option<Box<ErrorDetails>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -128,7 +135,20 @@ impl CallError {
     pub fn refused(reason: RefusedReason) -> Self {
         Self {
             code: ErrorCode::Refused,
-            details: Some(ErrorDetails { reason: Some(reason), ..Default::default() }),
+            details: Some(Box::new(ErrorDetails { reason: Some(reason), ..Default::default() })),
+            message: None,
+        }
+    }
+
+    /// `Kill` with `if_idle` found `program` in the foreground.
+    pub fn program_running(program: impl Into<String>) -> Self {
+        Self {
+            code: ErrorCode::Refused,
+            details: Some(Box::new(ErrorDetails {
+                reason: Some(RefusedReason::ProgramRunning),
+                program: Some(program.into()),
+                ..Default::default()
+            })),
             message: None,
         }
     }
@@ -136,11 +156,11 @@ impl CallError {
     pub fn mismatch(code: ErrorCode, expected: impl Into<u64>, actual: impl Into<u64>) -> Self {
         Self {
             code,
-            details: Some(ErrorDetails {
+            details: Some(Box::new(ErrorDetails {
                 expected: Some(expected.into()),
                 actual: Some(actual.into()),
                 ..Default::default()
-            }),
+            })),
             message: None,
         }
     }
@@ -152,7 +172,7 @@ impl CallError {
     pub fn voice(failure: VoiceFailure) -> Self {
         Self {
             code: ErrorCode::Failed,
-            details: Some(ErrorDetails { voice: Some(failure), ..Default::default() }),
+            details: Some(Box::new(ErrorDetails { voice: Some(failure), ..Default::default() })),
             message: None,
         }
     }
@@ -163,6 +183,10 @@ impl CallError {
 
     pub fn reason(&self) -> Option<RefusedReason> {
         self.details.as_ref().and_then(|d| d.reason)
+    }
+
+    pub fn program(&self) -> Option<&str> {
+        self.details.as_ref().and_then(|d| d.program.as_deref())
     }
 }
 

@@ -56,12 +56,6 @@ impl Shell {
         self.views.get(&session).map(|(view, _)| view)
     }
 
-    /// What Stop does to this session: asks first when an agent ends with
-    /// it (S2); `None` when it is gone.
-    pub fn stop_of(&self, session: Key) -> Option<sessions::Stop> {
-        self.table.sessions().stop(&session)
-    }
-
     /// The hosts a new session can open on, this one first (S5).
     pub fn spawn_targets(&self) -> Vec<HostId> {
         self.table.sessions().spawn_targets(self.hosts())
@@ -259,6 +253,29 @@ impl Shell {
                 });
             }
         }
+    }
+
+    /// Stop from the list (S2, D302): a shell at its prompt ends at once;
+    /// with a program running the daemon refuses, naming it, and `window`
+    /// asks the person. The daemon checks, not the window, as for a tab:
+    /// it is the one that knows what runs, at the moment it would end it.
+    pub fn stop(&mut self, session: Key, window: gpui_kit::AnyWindowHandle, _: &mut Context<Self>) {
+        let Some(incarnation) = self.table.sessions().incarnation(&session) else { return };
+        if !self.connected_to(session.host) {
+            return;
+        }
+        let call = Call::Kill { session: wire(session), incarnation, if_idle: true };
+        self.request(session.host, call, move |shell, result, cx| {
+            let CallResult::Error(error) = result else { return };
+            let Some(program) = sessions::stop_refused(&error) else {
+                shell.fail(session.host, &error, cx);
+                return;
+            };
+            let name = shell.session(session).map(|s| s.name.clone()).unwrap_or_default();
+            let _ = cx.update_window(window, |_, window, cx| {
+                crate::gui::sessions::ask_stop(session, incarnation, &name, &program, window, cx);
+            });
+        });
     }
 
     /// Stop exactly this process: the session leaves the list (S2, DM10): a question answered after the shell was

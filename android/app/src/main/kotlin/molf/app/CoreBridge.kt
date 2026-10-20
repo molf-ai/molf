@@ -24,7 +24,6 @@ import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
 import molf.core.SelectionSnapshot
 import molf.core.SessionRow
-import molf.core.Stop
 import molf.core.Storage
 
 /// Which screen is in front. One stack of at most two: home — the
@@ -47,7 +46,7 @@ data class SessionId(val host: String, val id: ULong)
 /// A Stop the person is asked about (S2): the session, and the process in
 /// it the question is about — a yes ends that one, not a shell that
 /// replaced it meanwhile.
-data class Stopping(val session: SessionId, val incarnation: UInt)
+data class Stopping(val session: SessionId, val incarnation: UInt, val program: String)
 
 /// Everything the interface draws, as one value: the core's snapshots and
 /// where the person is.
@@ -223,6 +222,10 @@ class CoreBridge(
 
         override fun attentionGone(host: String, session: ULong) {
             notifier?.retract(host, session)
+        }
+
+        override fun stopAsked(host: String, session: ULong, incarnation: UInt, program: String) {
+            _state.update { it.copy(renaming = null, stopping = Stopping(SessionId(host, session), incarnation, program)) }
         }
 
         override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, notice: Notice?, daemonOn: String?) {
@@ -427,14 +430,12 @@ class CoreBridge(
         control.launch { core.reorder(host, id, index.toUInt()) }
     }
 
-    /// Stop, as the core answers it (S2): a question first when an agent
-    /// ends with the session, otherwise at once; nothing for one gone.
+    /// Stop (S2, D302): the daemon ends a shell at its prompt at once, and
+    /// with a program running the core comes back with a question
+    /// (`stopAsked`).
     fun askStop(host: String, id: ULong) {
-        when (val stop = core.stopOf(host, id)) {
-            is Stop.Ask -> _state.update { it.copy(renaming = null, stopping = Stopping(SessionId(host, id), stop.incarnation)) }
-            is Stop.Kill -> stopSession(host, id, stop.incarnation)
-            null -> {}
-        }
+        _state.update { it.copy(renaming = null) }
+        control.launch { core.stop(host, id) }
     }
 
     /// Ends this incarnation of the session: the one the person saw.

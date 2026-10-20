@@ -351,25 +351,6 @@ pub fn current(wanted: Option<String>, kept: Option<String>, hosts: &[String]) -
     wanted.filter(stands).or_else(|| kept.filter(stands)).or_else(|| hosts.first().cloned())
 }
 
-/// What Stop does to a session (S2): `molf_core`'s answer, as Kotlin sees it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum Stop {
-    /// An agent ends with it: the person is asked first, and a yes ends
-    /// this incarnation — not a shell that replaced it meanwhile.
-    Ask { incarnation: u32 },
-    /// It ends at once.
-    Kill { incarnation: u32 },
-}
-
-impl From<molf_core::sessions::Stop> for Stop {
-    fn from(stop: molf_core::sessions::Stop) -> Self {
-        match stop {
-            molf_core::sessions::Stop::Ask { incarnation } => Stop::Ask { incarnation },
-            molf_core::sessions::Stop::Kill { incarnation } => Stop::Kill { incarnation },
-        }
-    }
-}
-
 /// Something that did not happen, for the person to hear (D91): what was
 /// refused, not the wire's code — the same refusal reads differently for a
 /// rename and for a keystroke. The interface finds the words.
@@ -386,6 +367,8 @@ pub enum Notice {
     CopyFailed,
     /// The daemon did not rename the session.
     RenameRefused,
+    /// The daemon did not stop the session.
+    StopRefused,
     /// A new session did not start.
     SpawnFailed,
     /// A dictation: nothing was recognised.

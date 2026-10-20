@@ -124,18 +124,17 @@ fun RenameDialog(session: SessionRow, onDismiss: () -> Unit, onRename: (String?)
     )
 }
 
-/// The question before ending a session with a living agent, as the
-/// window asks it (S2, D117 — only the explicit stop of the daemon goes
-/// without one).
+/// The question before ending a session with `program` running in it, as
+/// the window asks it (S2, D302 — the daemon decides whether to ask).
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun StopDialog(session: SessionRow, onDismiss: () -> Unit, onStop: () -> Unit) {
+fun StopDialog(session: SessionRow, program: String, onDismiss: () -> Unit, onStop: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         containerColor = Ayu.bar,
         title = { Text(stringResource(R.string.stop_confirm_title), style = MaterialTheme.typography.titleMedium) },
-        text = { Text(stringResource(R.string.stop_confirm_body, session.name), style = MaterialTheme.typography.bodyMedium) },
+        text = { Text(stringResource(R.string.stop_confirm_body, program, session.name), style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
             TextButton(onClick = onStop, modifier = Modifier.testTag("stop-ok")) { Text(stringResource(R.string.stop), color = Ayu.red) }
         },

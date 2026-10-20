@@ -186,38 +186,10 @@ impl SessionList {
         }
     }
 
-    /// Stop (S2): with a living agent, a question first; the answer "no"
-    /// leaves the session as it was.
+    /// Stop (S2, D302): the daemon decides whether to ask.
     fn stop(&mut self, session: Key, window: &mut Window, cx: &mut Context<Self>) {
-        let shell = shell::shell(cx);
-        let (stop, name) = {
-            let shell = shell.read(cx);
-            (shell.stop_of(session), shell.session(session).map(|s| s.name.clone()).unwrap_or_default())
-        };
-        let incarnation = match stop {
-            None => return,
-            Some(molf_core::sessions::Stop::Kill { incarnation }) => {
-                shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
-                return;
-            }
-            Some(molf_core::sessions::Stop::Ask { incarnation }) => incarnation,
-        };
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            alert
-                .confirm()
-                .title(SharedString::from(t!("stop-confirm-title")))
-                .description(SharedString::from(t!("stop-confirm-body", name = name.as_str())))
-                .button_props(
-                    DialogButtonProps::default()
-                        .show_cancel(true)
-                        .ok_text(t!("stop-confirm-ok"))
-                        .cancel_text(t!("dialog-cancel")),
-                )
-                .on_ok(move |_, _, cx| {
-                    shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
-                    true
-                })
-        });
+        let handle = window.window_handle();
+        shell::later(cx, move |shell, cx| shell.stop(session, handle, cx));
     }
 
     /// A row let go over the list: to where the pointer last said, or to
@@ -546,4 +518,34 @@ fn trouble_details(
             d.child(gpui_kit::component::h_flex().gap_2().justify_end().children(copy).children(actions))
         })
         .into_any_element()
+}
+
+/// The question before a Stop that would end `program` (S2, D302); "no"
+/// leaves the session as it was, a yes ends the process that was asked
+/// about, not one that replaced it meanwhile.
+pub(in crate::gui) fn ask_stop(
+    session: Key,
+    incarnation: u32,
+    name: &str,
+    program: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let body = t!("stop-confirm-body", name = name, program = program);
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        alert
+            .confirm()
+            .title(SharedString::from(t!("stop-confirm-title")))
+            .description(SharedString::from(body.clone()))
+            .button_props(
+                DialogButtonProps::default()
+                    .show_cancel(true)
+                    .ok_text(t!("stop-confirm-ok"))
+                    .cancel_text(t!("dialog-cancel")),
+            )
+            .on_ok(move |_, _, cx| {
+                shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
+                true
+            })
+    });
 }

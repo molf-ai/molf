@@ -54,6 +54,12 @@ impl Shell {
         if name.is_some() && !self.connected_to(host) {
             return;
         }
+        // A session that ended under a call — closed, deleted, gone with
+        // its host — leaves nothing to do: the list already says it is
+        // gone. Said for every view still holding it, it stacked up.
+        if error.code == molf_proto::ErrorCode::NoSuchSession {
+            return;
+        }
         let named = self.daemon_named(host);
         self.notice(crate::errors::describe_on(error, named.as_deref()), cx);
     }
@@ -105,6 +111,7 @@ pub(in crate::gui) fn show_notices(cx: &mut App) {
             // no screen reader sees — nor a live test (TS7): the words go in
             // as content of our own, each with its name.
             let (title, text) = (title.cloned().map(SharedString::from), SharedString::from(text.clone()));
+            let same = SharedString::from(format!("{}\n{text}", title.as_deref().unwrap_or_default()));
             let note = Notification::new().with_type(kind).content(move |_, _, _| {
                 div()
                     .flex()
@@ -115,6 +122,9 @@ pub(in crate::gui) fn show_notices(cx: &mut App) {
                     .child(words("notice-text", text.clone()))
                     .into_any_element()
             });
+            // One of each: the same words said again replace the toast
+            // showing them rather than stacking a second under it.
+            let note = note.id1::<Notice>(same);
             window.push_notification(note.autohide(!stays), cx);
         }
     });

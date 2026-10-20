@@ -489,3 +489,19 @@ fn account_threshold_edits_go_to_the_selected_host(cx: &mut TestAppContext) {
     assert_eq!(remote.0.daemon_settings().values["accounts"]["codex_auto_switch_at"], 0);
     assert_eq!(local.0.daemon_settings().values["accounts"]["codex_auto_switch_at"], 95);
 }
+
+/// A call about a session that has ended says nothing: every view still
+/// holding the session asked, and the owner's window stacked four "That
+/// session no longer exists." toasts. Another refusal is still said.
+#[gpui_kit::test]
+fn a_session_gone_under_a_call_is_not_said(cx: &mut TestAppContext) {
+    let _window = start(cx, 1);
+    let gone = molf_proto::CallError::new(molf_proto::ErrorCode::NoSuchSession);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.fail(crate::gui::table::LOCAL, &gone, cx)));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).said.clone()), Vec::<String>::new());
+    let refused = molf_proto::CallError::new(molf_proto::ErrorCode::Failed);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.fail(crate::gui::table::LOCAL, &refused, cx)));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).said.len()), 1, "another refusal is said");
+}

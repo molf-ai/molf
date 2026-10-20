@@ -319,15 +319,21 @@ impl Emulator {
     }
 
     /// Back, once or twice — the keyboard takes the first one when it is
-    /// open — until `text` is on screen.
-    pub fn back_until(&self, text: &str) -> Result<(), String> {
+    /// open — until the tagged view is on screen. A tag, not a word: the
+    /// list's title became the host's name (D149) and the word waited for
+    /// never came.
+    pub fn back_until(&self, tag: &str) -> Result<(), String> {
         for _ in 0..3 {
             self.key(4)?;
-            if self.wait_for_text_within(text, Duration::from_secs(3)).is_ok() {
-                return Ok(());
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if self.has_tag(tag)? {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(500));
             }
         }
-        Err(format!("{text:?} did not come back on screen"))
+        Err(format!("{tag:?} did not come back on screen"))
     }
 
     /// The ⋮ of the row whose text is `text`: of all the rows' ⋮, the one

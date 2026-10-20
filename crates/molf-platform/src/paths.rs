@@ -17,8 +17,9 @@ use crate::Platform;
 const CONFIG_FLAG: &str = "--config-dir";
 const STATE_FLAG: &str = "--state-dir";
 const RUNTIME_FLAG: &str = "--runtime-dir";
+const SUPPORT_FLAG: &str = "--support-dir";
 
-/// The three directories of one molf installation.
+/// The directories of one molf installation.
 #[derive(Clone, Debug)]
 pub struct Dirs {
     /// `settings.json`, `keymap.json`, `daemon.json`, `schemas/`.
@@ -29,6 +30,13 @@ pub struct Dirs {
     /// unix socket path is capped at ~108 bytes, and a state directory under a
     /// deep home would not fit.
     pub runtime: PathBuf,
+    /// What the daemon writes for the processes it starts — shell
+    /// integration, agent shims, hook settings — and rewrites at will. Not
+    /// the runtime directory: a temporary directory keeps sockets and locked
+    /// files, but a cleaner takes plain files nobody wrote for days (macOS
+    /// `dirhelper`, `tmpreaper`), and a zsh pointed at a vanished `.zshenv`
+    /// starts without the person's own config (D292).
+    pub support: PathBuf,
     /// The person's home, read once with the rest of the environment. `None`
     /// in an environment without one, and in tests, which must not depend on
     /// whose machine they run on.
@@ -43,6 +51,7 @@ struct Env {
     home: Option<PathBuf>,
     xdg_config_home: Option<PathBuf>,
     xdg_state_home: Option<PathBuf>,
+    xdg_data_home: Option<PathBuf>,
     /// macOS's per-user temporary directory, from `confstr` rather than
     /// `$TMPDIR`: the same answer whatever the environment of the process.
     darwin_temp: Option<PathBuf>,
@@ -69,6 +78,7 @@ impl Env {
             home: absolute("HOME"),
             xdg_config_home: absolute("XDG_CONFIG_HOME"),
             xdg_state_home: absolute("XDG_STATE_HOME"),
+            xdg_data_home: absolute("XDG_DATA_HOME"),
             darwin_temp: darwin_user_temp_dir().or_else(|| absolute("TMPDIR")),
             roaming: None,
             local: None,
@@ -90,20 +100,22 @@ impl Env {
 }
 
 impl Dirs {
-    /// Platform defaults, overridden by `--config-dir DIR`, `--state-dir DIR`
-    /// and `--runtime-dir DIR` (also spelled `--flag=DIR`) found anywhere in
-    /// `args`. Unrelated arguments are ignored: every role has its own.
+    /// Platform defaults, overridden by `--config-dir DIR`, `--state-dir DIR`,
+    /// `--runtime-dir DIR` and `--support-dir DIR` (also spelled
+    /// `--flag=DIR`) found anywhere in `args`. Unrelated arguments are
+    /// ignored: every role has its own.
     pub fn resolve(args: &[String]) -> Dirs {
         resolve_with(Platform::current(), &Env::from_process(), args)
     }
 
     /// Explicit directories, for tests.
     pub fn new(config: impl Into<PathBuf>, state: impl Into<PathBuf>, runtime: impl Into<PathBuf>) -> Dirs {
-        Dirs { config: config.into(), state: state.into(), runtime: runtime.into(), home: None }
+        let runtime = runtime.into();
+        Dirs { config: config.into(), state: state.into(), support: runtime.clone(), runtime, home: None }
     }
 
-    /// The three flags that reproduce these directories in another process.
-    /// All three always, even when they are the defaults: the sibling may run
+    /// The four flags that reproduce these directories in another process.
+    /// All four always, even when they are the defaults: the sibling may run
     /// with a different environment, and the point is that it must not matter.
     pub fn as_args(&self) -> Vec<String> {
         let text = |path: &Path| path.to_string_lossy().into_owned();
@@ -114,6 +126,8 @@ impl Dirs {
             text(&self.state),
             RUNTIME_FLAG.to_string(),
             text(&self.runtime),
+            SUPPORT_FLAG.to_string(),
+            text(&self.support),
         ]
     }
 
@@ -162,12 +176,12 @@ impl Dirs {
 
     /// The agent shim, put first on a session's `PATH`.
     pub fn shim_dir(&self) -> PathBuf {
-        self.runtime.join("bin")
+        self.support.join("bin")
     }
 
     /// Shell integration scripts.
     pub fn shell_dir(&self) -> PathBuf {
-        self.runtime.join("shell")
+        self.support.join("shell")
     }
 
     /// Create the runtime directory, private to this user.
@@ -226,10 +240,15 @@ impl Dirs {
 }
 
 fn resolve_with(platform: Platform, env: &Env, args: &[String]) -> Dirs {
-    let runtime = flag(args, RUNTIME_FLAG).unwrap_or_else(|| default_runtime(platform, env));
+    let chosen = flag(args, RUNTIME_FLAG);
+    // A runtime directory given by hand without a support one — a test, a
+    // portable install — keeps everything of the daemon's together and
+    // touches nothing of the person's.
+    let support = flag(args, SUPPORT_FLAG).or_else(|| chosen.clone()).unwrap_or_else(|| default_support(platform, env));
+    let runtime = chosen.unwrap_or_else(|| default_runtime(platform, env));
     let config = flag(args, CONFIG_FLAG).unwrap_or_else(|| default_config(platform, env, &runtime));
     let state = flag(args, STATE_FLAG).unwrap_or_else(|| default_state(platform, env, &runtime));
-    Dirs { config, state, runtime, home: env.home.clone() }
+    Dirs { config, state, runtime, support, home: env.home.clone() }
 }
 
 // A process without a home is a broken environment, not a reason to scatter
@@ -275,12 +294,36 @@ fn default_runtime(platform: Platform, env: &Env) -> PathBuf {
         Platform::Linux => PathBuf::from("/tmp").join(per_user),
         Platform::MacOs => env.darwin_temp.clone().unwrap_or_else(|| PathBuf::from("/tmp")).join(per_user),
         // Not `%TEMP%`: Storage Sense and Disk Cleanup empty it, and with it
-        // the hooks and shims the sessions run (plan/temp-cleanup.md tells
-        // the same story on macOS). Local is the machine's and is left alone.
+        // the hooks and shims the sessions run (D292 tells the same story
+        // on macOS). Local is the machine's and is left alone.
         Platform::Windows => env
             .local
             .as_ref()
             .map_or_else(|| std::env::temp_dir().join(per_user), |local| local.join("molf").join("run")),
+    }
+}
+
+/// Where the daemon writes what its sessions read, kept for as long as the
+/// person keeps the machine: each system's place for an application's own
+/// files. Nothing from the environment matters for finding the daemon here —
+/// only the daemon reads this, and hands the paths to what it starts.
+fn default_support(platform: Platform, env: &Env) -> PathBuf {
+    match platform {
+        // Where mise keeps its shims; `~/.cache` is emptied by cleaners
+        // that mean to lose nothing but time.
+        Platform::Linux => match (&env.xdg_data_home, &env.home) {
+            (Some(base), _) => base.join("molf"),
+            (None, Some(home)) => home.join(".local").join("share").join("molf"),
+            (None, None) => default_runtime(platform, env),
+        },
+        // Beside the settings, as Orca keeps its shell wrappers; a space in
+        // the path is no trouble (`molf-agents`, quote.rs).
+        Platform::MacOs => match &env.home {
+            Some(home) => home.join("Library").join("Application Support").join("molf"),
+            None => default_runtime(platform, env),
+        },
+        // Already out of `%TEMP%`.
+        Platform::Windows => default_runtime(platform, env),
     }
 }
 
@@ -344,6 +387,7 @@ mod tests {
             home: Some(PathBuf::from("/home/ada")),
             xdg_config_home: None,
             xdg_state_home: None,
+            xdg_data_home: None,
             darwin_temp: Some(PathBuf::from("/var/folders/xy/T")),
             roaming: Some(PathBuf::from("C:\\Users\\ada\\AppData\\Roaming")),
             local: Some(PathBuf::from("C:\\Users\\ada\\AppData\\Local")),
@@ -359,6 +403,7 @@ mod tests {
         assert_eq!(dirs.config, PathBuf::from("C:\\Users\\ada\\AppData\\Roaming").join("molf"));
         assert_eq!(dirs.state, PathBuf::from("C:\\Users\\ada\\AppData\\Local").join("molf"));
         assert_eq!(dirs.runtime, PathBuf::from("C:\\Users\\ada\\AppData\\Local").join("molf").join("run"));
+        assert_eq!(dirs.support, dirs.runtime, "Local is left alone already");
         assert_eq!(daemon_log_with(Platform::Windows, &env(), &dirs.state), dirs.state.join("daemon.log"));
     }
 
@@ -368,11 +413,18 @@ mod tests {
         assert_eq!(dirs.config, PathBuf::from("/home/ada/.config/molf"));
         assert_eq!(dirs.state, PathBuf::from("/home/ada/.local/state/molf"));
         assert_eq!(dirs.runtime, PathBuf::from("/tmp/molf-1000"), "never XDG_RUNTIME_DIR (D207)");
+        assert_eq!(dirs.support, PathBuf::from("/home/ada/.local/share/molf"));
+        assert_eq!(dirs.shell_dir(), PathBuf::from("/home/ada/.local/share/molf/shell"));
         assert_eq!(dirs.home, Some(PathBuf::from("/home/ada")));
 
-        let custom =
-            Env { xdg_config_home: Some(PathBuf::from("/cfg")), xdg_state_home: Some(PathBuf::from("/st")), ..env() };
+        let custom = Env {
+            xdg_config_home: Some(PathBuf::from("/cfg")),
+            xdg_state_home: Some(PathBuf::from("/st")),
+            xdg_data_home: Some(PathBuf::from("/data")),
+            ..env()
+        };
         let dirs = resolve_with(Platform::Linux, &custom, &[]);
+        assert_eq!(dirs.support, PathBuf::from("/data/molf"));
         assert_eq!(dirs.config, PathBuf::from("/cfg/molf"));
         assert_eq!(dirs.state, PathBuf::from("/st/molf"));
         assert_eq!(dirs.runtime, PathBuf::from("/tmp/molf-1000"));
@@ -384,6 +436,7 @@ mod tests {
         assert_eq!(dirs.config, PathBuf::from("/home/ada/Library/Application Support/molf"));
         assert_eq!(dirs.state, PathBuf::from("/home/ada/Library/Application Support/molf/state"));
         assert_eq!(dirs.runtime, PathBuf::from("/var/folders/xy/T/molf-1000"));
+        assert_eq!(dirs.support, PathBuf::from("/home/ada/Library/Application Support/molf"), "not T/: dirhelper");
         assert_eq!(
             daemon_log_with(Platform::MacOs, &env(), &dirs.state),
             PathBuf::from("/home/ada/Library/Logs/molf/daemon.log"),
@@ -408,9 +461,18 @@ mod tests {
         assert_eq!(dirs.config, PathBuf::from("/c"));
         assert_eq!(dirs.state, PathBuf::from("/s"));
         assert_eq!(dirs.runtime, PathBuf::from("/r"));
+        assert_eq!(dirs.support, PathBuf::from("/r"), "a runtime given by hand takes the support files along");
+
+        // What the window hands the daemon it starts: the defaults, all four.
+        let defaults = resolve_with(Platform::Linux, &env(), &[]);
+        let daemon = resolve_with(Platform::Linux, &Env::default(), &defaults.as_args());
+        assert_eq!(daemon.support, PathBuf::from("/home/ada/.local/share/molf"));
 
         let again = resolve_with(Platform::MacOs, &Env::default(), &dirs.as_args());
-        assert_eq!((again.config, again.state, again.runtime), (dirs.config, dirs.state, dirs.runtime));
+        assert_eq!(
+            (again.config, again.state, again.runtime, again.support),
+            (dirs.config, dirs.state, dirs.runtime, dirs.support)
+        );
     }
 
     #[test]
@@ -434,6 +496,7 @@ mod tests {
         let dirs = resolve_with(Platform::Linux, &homeless, &[]);
         assert_eq!(dirs.config, PathBuf::from("/tmp/molf-1000/config"));
         assert_eq!(dirs.state, PathBuf::from("/tmp/molf-1000/state"));
+        assert_eq!(dirs.support, PathBuf::from("/tmp/molf-1000"));
     }
 
     #[cfg(unix)]

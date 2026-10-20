@@ -80,9 +80,14 @@ fn bench() -> Bench {
         system::stand_in(&real, name, version);
     }
     let (sender, reports) = std::sync::mpsc::channel();
-    molf_agents::install_with_path(&shims, &runtime, Path::new(SERVER), real.clone().into(), move |reports| {
-        sender.send(reports).unwrap()
-    })
+    molf_agents::install_with_path(
+        &shims,
+        &runtime,
+        &runtime,
+        Path::new(SERVER),
+        real.clone().into(),
+        move |reports| sender.send(reports).unwrap(),
+    )
     .unwrap();
     let reports = reports.recv().unwrap();
     system::warm(&runtime);

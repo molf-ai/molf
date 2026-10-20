@@ -32,7 +32,6 @@ import molf.app.ui.SessionMenu
 import molf.app.ui.RenameDialog
 import molf.app.ui.StopDialog
 import molf.app.ui.TerminalScreen
-import molf.core.Current
 import molf.core.Notice
 
 /// The whole interface: one screen at a time from the bridge's state.
@@ -81,8 +80,7 @@ fun App(bridge: CoreBridge) {
             }
             when (val screen = state.screen) {
                 Screen.Home -> {
-                    val shown = state.current
-                    val current = (shown as? Current.Host)?.let { c -> state.hosts.firstOrNull { it.id == c.id } }
+                    val current = state.hosts.firstOrNull { it.id == state.current }
                     HomeScreen(
                         hosts = state.hosts,
                         current = current,
@@ -95,12 +93,8 @@ fun App(bridge: CoreBridge) {
                         onOpen = { host, row -> bridge.openTerminal(host, row.id) },
                         menuFor = menuFor,
                         onReorder = { host, session, index -> bridge.reorder(host, session.id, index) },
-                        all = shown is Current.All,
-                        sessionsOf = { state.sessions[it].orEmpty() },
                         onSettings = { bridge.show(Screen.Settings) },
                         onRetry = bridge::retry,
-                        targets = state.targets,
-                        allHosts = state.allHosts,
                     )
                 }
                 Screen.Settings -> molf.app.ui.SettingsScreen(

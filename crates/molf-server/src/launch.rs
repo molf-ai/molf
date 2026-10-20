@@ -3,8 +3,9 @@
 //!
 //! Shell integration is injected through the pty's environment and never by
 //! editing a file of the person's. The scripts are ordinary files in this
-//! crate, compiled into the binary and written into the runtime directory when
-//! the daemon starts. Foreign integration already in the environment (kitty,
+//! crate, compiled into the binary and written into the support directory
+//! (`Dirs::support`) when the daemon starts, and again before any shell that
+//! would find one missing. Foreign integration already in the environment (kitty,
 //! VS Code) is left alone: what we fix is how we read other people's input,
 //! not other people's environment.
 
@@ -53,7 +54,9 @@ pub struct Launcher {
     shim_dir: PathBuf,
     hooks_socket: PathBuf,
     ssh_agent_link: PathBuf,
-    installed: bool,
+    /// One writer of the scripts at a time: two shells starting together
+    /// would share the temporary file `write_if_changed` names by pid.
+    writing: Mutex<()>,
     /// Where the desktop is, as this machine's window last said (D208);
     /// `None` until a window has.
     desktop: Mutex<Option<Vec<(String, String)>>>,
@@ -63,17 +66,27 @@ impl Launcher {
     /// Writes the integration scripts. A failure is not fatal: sessions then
     /// start without integration and their folder comes from polling (T18).
     pub fn install(dirs: &Dirs) -> Self {
-        let shell_dir = dirs.shell_dir();
-        let installed =
-            write_scripts(&shell_dir).map_err(|e| tracing::warn!("shell integration not installed: {e}")).is_ok();
-        Self {
-            shell_dir,
+        let launcher = Self {
+            shell_dir: dirs.shell_dir(),
             shim_dir: dirs.shim_dir(),
             hooks_socket: dirs.hooks_socket(),
             ssh_agent_link: dirs.ssh_agent_link(),
-            installed,
+            writing: Mutex::new(()),
             desktop: Mutex::new(None),
-        }
+        };
+        launcher.scripts_ready();
+        launcher
+    }
+
+    /// The scripts are on disk as this build wrote them — written again if
+    /// anything took them. Asked before every shell, as VS Code and Orca do:
+    /// the directory is the daemon's, but a cleaner or a hand may empty it,
+    /// and a zsh sent to a `ZDOTDIR` without its `.zshenv` silently reads
+    /// none of the person's files. Four small reads per shell; when even a
+    /// write fails, the shell starts without integration rather than broken.
+    fn scripts_ready(&self) -> bool {
+        let _writing = self.writing.lock().unwrap();
+        write_scripts(&self.shell_dir).map_err(|e| tracing::warn!("shell integration not installed: {e}")).is_ok()
     }
 
     /// A window of this machine said where its desktop is: what new
@@ -143,7 +156,7 @@ impl Launcher {
                 .collect();
         }
 
-        if is_shell && config.terminal.shell_integration && self.installed {
+        if is_shell && config.terminal.shell_integration && self.scripts_ready() {
             self.integrate(&mut launch, &mut env);
         }
         launch.env = env;
@@ -238,5 +251,72 @@ fn option_as_alt(setting: OptionAsAlt) -> molf_session::OptionAsAlt {
         OptionAsAlt::Both(true) => molf_session::OptionAsAlt::True,
         OptionAsAlt::Side(OptionSide::Left) => molf_session::OptionAsAlt::Left,
         OptionAsAlt::Side(OptionSide::Right) => molf_session::OptionAsAlt::Right,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zdotdir(launch: &Launch) -> Option<&str> {
+        launch.env.iter().find(|(name, _)| name == "ZDOTDIR").map(|(_, value)| value.as_str())
+    }
+
+    /// Integration is only for the shell (`program: None`); which one is
+    /// the setting's, so zsh is named there.
+    fn shell_config(temp: &tempfile::TempDir) -> DaemonSettings {
+        let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+        let mut config = crate::settings::open(&dirs).config();
+        config.terminal.shell = Some("/bin/zsh".to_string().try_into().unwrap());
+        config
+    }
+
+    /// What `dirhelper` did on the laptop (D292): the
+    /// scripts went while the daemon ran. The next shell finds them again.
+    #[test]
+    fn a_shell_after_a_cleaner_finds_its_scripts_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+        let launcher = Launcher::install(&dirs);
+        let config = shell_config(&temp);
+        let zshenv = dirs.shell_dir().join("zsh/.zshenv");
+        assert!(zshenv.exists());
+
+        std::fs::remove_dir_all(dirs.shell_dir()).unwrap();
+        let launch = launcher.launch(&config, Start { program: None, ..start() });
+        assert_eq!(zdotdir(&launch), Some(dirs.shell_dir().join("zsh").to_str().unwrap()));
+        assert_eq!(std::fs::read_to_string(&zshenv).unwrap(), ZSHENV);
+    }
+
+    /// When the scripts cannot be written again, zsh starts clean — with the
+    /// person's own files — rather than pointed at a `ZDOTDIR` that is empty.
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_without_its_scripts_starts_without_integration() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+        let launcher = Launcher::install(&dirs);
+        let config = shell_config(&temp);
+
+        std::fs::remove_dir_all(dirs.shell_dir()).unwrap();
+        std::fs::set_permissions(&dirs.support, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let launch = launcher.launch(&config, Start { program: None, ..start() });
+        std::fs::set_permissions(&dirs.support, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(zdotdir(&launch), None);
+        assert!(!launch.env.iter().any(|(name, _)| name == "MOLF_SHELL_DIR"));
+    }
+
+    fn start() -> Start {
+        Start {
+            session: SessionId(1),
+            incarnation: 1,
+            cwd: PathBuf::from("/"),
+            program: None,
+            args: Vec::new(),
+            cols: 80,
+            rows: 24,
+            theme: None,
+        }
     }
 }

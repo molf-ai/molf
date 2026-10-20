@@ -55,7 +55,6 @@ import molf.app.R
 import molf.core.HostInfo
 import molf.core.HostKind
 import molf.core.HostStatus
-import molf.core.Current
 
 // What both homes share: the sheet of hosts, a host's badge
 // and lines, its state in words and the bar's ⋮.
@@ -80,10 +79,8 @@ internal fun kindWord(status: HostStatus): Pair<String, Color>? = when (status.k
 @Composable
 internal fun HostsSheet(
     hosts: List<HostInfo>,
-    /// `null` while all hosts are shown.
-    current: HostInfo?,
-    allHosts: Boolean,
-    onPick: (Current) -> Unit,
+    current: HostInfo,
+    onPick: (String) -> Unit,
     onPair: () -> Unit,
     onForget: () -> Unit,
     onDismiss: () -> Unit,
@@ -102,17 +99,14 @@ internal fun HostsSheet(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
     ) {
         Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 16.dp).testTag("hosts")) {
-            // On top while there are two to put together (spec/remote.md
-            // RM16): the core's rule, the one home's current is kept by.
-            if (allHosts) AllHostsRow(selected = current == null, onClick = { onPick(Current.All) })
-            current?.let { CurrentHost(it, onForget) }
-            hosts.filter { it.id != current?.id }.forEach { host ->
+            CurrentHost(current, onForget)
+            hosts.filter { it.id != current.id }.forEach { host ->
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = { onPick(Current.Host(host.id)) })
+                        .clickable(onClick = { onPick(host.id) })
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                         .testTag("host"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -279,25 +273,3 @@ private val HostIcon: ImageVector = ImageVector.Builder("Host", 24.dp, 24.dp, 24
 
 /// The first address without its port.
 internal fun address(host: HostInfo): String = host.addrs.firstOrNull()?.substringBeforeLast(':')?.trim('[', ']') ?: ""
-
-/// "All hosts" at the top of the sheet: a row like a host's, the
-/// accent when it is what home shows.
-@Composable
-private fun AllHostsRow(selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .padding(start = 4.dp, end = 4.dp, bottom = 8.dp)
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Ayu.row else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .testTag("all-hosts"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        HostBadge(if (selected) Ayu.badge else Ayu.row, if (selected) Ayu.accent else Ayu.muted)
-        Text(stringResource(R.string.all_hosts), style = MaterialTheme.typography.bodyLarge)
-    }
-}

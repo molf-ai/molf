@@ -44,7 +44,6 @@ import molf.core.SelectionSnapshot
 import molf.core.SpanSnapshot
 import molf.core.AgentDot
 import molf.core.AgentRow
-import molf.core.Current
 import molf.core.defaultExtraKeys
 import molf.core.HostInfo
 import molf.core.RunsOn
@@ -131,23 +130,19 @@ class ScreensTest {
         hosts: List<HostInfo> = listOf(workstation),
         current: HostInfo? = hosts.firstOrNull(),
         sessions: List<SessionRow> = homeRows,
-        onChoose: (Current) -> Unit = {},
+        onChoose: (String) -> Unit = {},
         onOpen: (SessionRow) -> Unit = {},
         menu: SessionMenu = noMenu,
         onReorder: (SessionRow, Int) -> Unit = { _, _ -> },
         sheetUp: Boolean = false,
-        all: Boolean = false,
-        sessionsOf: (String) -> List<SessionRow> = { emptyList() },
         onRetry: (String) -> Unit = {},
         onPair: () -> Unit = {},
-        /// The core's rule (D149), which the screen is given, not asked.
-        allHosts: Boolean = hosts.size > 1,
     ) = MolfTheme {
         HomeScreen(
             hosts = hosts, current = current, sessions = sessions, onChoose = onChoose, onPair = onPair, onLink = {}, onForget = {},
             onNew = {}, onOpen = { _, row -> onOpen(row) }, menuFor = { menu },
-            onReorder = { _, row, index -> onReorder(row, index) }, all = all, sessionsOf = sessionsOf,
-            sheetUp = sheetUp, onRetry = onRetry, allHosts = allHosts,
+            onReorder = { _, row, index -> onReorder(row, index) },
+            sheetUp = sheetUp, onRetry = onRetry,
         )
     }
 
@@ -229,7 +224,7 @@ class ScreensTest {
     /// their state in words, Pair last; a pick switches.
     @Test
     fun homeHosts() {
-        val chosen = mutableListOf<Current>()
+        val chosen = mutableListOf<String>()
         compose.setContent { Home(hosts = listOf(workstation, laptop2, mac), onChoose = { chosen += it }, sheetUp = true) }
         compose.onNodeWithTag("current-host").assertIsDisplayed()
         compose.onNodeWithText("Waiting for you · 3 sessions").assertIsDisplayed()
@@ -237,44 +232,20 @@ class ScreensTest {
         captureScreenRoboImage("screenshots/home-hosts.png")
         compose.onNodeWithText("Waiting for you · 3 sessions").performClick()
         compose.waitForIdle()
-        assertEquals(listOf<Current>(Current.Host(laptop2.id)), chosen)
+        assertEquals(listOf(laptop2.id), chosen)
         compose.onAllNodesWithTag("hosts").assertCountEquals(0)
     }
 
-    /// With one host the name opens the list too: the host and
-    /// Pair a host.
-    /// Plan/remote.md, step 8: every host's sessions, a section each,
-    /// in the person's order; an unreachable one dimmed.
+    /// The current one's ⋮ holds Forget and nothing of the phone's own
+    /// choices (D214).
     @Test
-    fun homeAll() {
-        compose.setContent {
-            Home(
-                hosts = listOf(workstation, laptop2, mac),
-                current = null,
-                all = true,
-                sessionsOf = { id ->
-                    when (id) {
-                        workstation.id -> homeRows.take(3)
-                        laptop2.id -> homeRows.drop(3)
-                        else -> listOf(homeRows[1].copy(id = 9u))
-                    }
-                },
-            )
-        }
-        compose.onRoot().captureRoboImage("screenshots/home-all.png")
-    }
-
-    /// "All hosts" heads the sheet while there are two; the current
-    /// one's ⋮ holds Forget and nothing of the phone's own choices (D214).
-    @Test
-    fun homeHostsWithAll() {
+    fun homeHostsMore() {
         compose.setContent { Home(hosts = listOf(workstation.copy(voiceHost = true), laptop2), sheetUp = true) }
-        compose.onNodeWithTag("all-hosts").assertExists()
         compose.onNodeWithTag("host-more").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("forget").assertExists()
         compose.onAllNodesWithTag("use-for-voice").assertCountEquals(0)
-        captureScreenRoboImage("screenshots/home-hosts-all.png")
+        captureScreenRoboImage("screenshots/home-hosts-more.png")
     }
 
     /// D214, D255: which host hears the phone is the phone's setting —

@@ -44,7 +44,6 @@ import molf.core.HostAction
 import molf.core.HostInfo
 import molf.core.HostKind
 import molf.core.HostReason
-import molf.core.Current
 import molf.core.SessionRow
 
 /// Home (D149): the sessions of the current host, straight away —
@@ -53,40 +52,28 @@ import molf.core.SessionRow
 /// agent waiting, else its address. The name is always the switch: it
 /// raises the list of hosts, which also holds Pair and Forget, so the
 /// bar keeps "+" and ⋮, which leads to the phone's settings (D150, D214).
-/// With none paired, the first-launch screen; with all hosts shown,
-/// their sessions together.
+/// With none paired, the first-launch screen.
 @Composable
 fun HomeScreen(
     hosts: List<HostInfo>,
     current: HostInfo?,
     sessions: List<SessionRow>,
-    onChoose: (Current) -> Unit,
+    onChoose: (String) -> Unit,
     onPair: () -> Unit,
     onLink: (String) -> Unit,
     onForget: (String) -> Unit,
-    onNew: (String?) -> Unit,
+    onNew: () -> Unit,
     onOpen: (String, SessionRow) -> Unit,
     menuFor: (String) -> SessionMenu,
     onReorder: (String, SessionRow, Int) -> Unit,
-    /// Every host's sessions, a section each (spec/remote.md RM16).
-    all: Boolean = false,
-    sessionsOf: (String) -> List<SessionRow> = { emptyList() },
     onSettings: () -> Unit = {},
     /// The list of hosts is up from the start: for the screenshots.
     sheetUp: Boolean = false,
     /// Try again on a host out of reach (D250).
     onRetry: (String) -> Unit = {},
-    /// The hosts a new session can open on, as the core says (S5).
-    targets: List<String> = emptyList(),
-    /// "All hosts" is offered, as the core says (D149).
-    allHosts: Boolean = false,
 ) {
-    if (current == null && !all) {
+    if (current == null) {
         ConnectScreen(onScan = onPair, onLink = onLink)
-        return
-    }
-    if (all || current == null) {
-        AllHostsScreen(hosts, sessionsOf, onChoose, onPair, onNew, onOpen, menuFor, onSettings, sheetUp, targets, allHosts)
         return
     }
     var sheet by remember { mutableStateOf(sheetUp) }
@@ -98,7 +85,7 @@ fun HomeScreen(
             Spacer(Modifier.width(4.dp))
             HostTitle(current, hosts, onClick = { sheet = true }, modifier = Modifier.weight(1f))
             // A shell in the host's home, right away (MB-4).
-            IconButton(onClick = { onNew(null) }, modifier = Modifier.testTag("new-session")) {
+            IconButton(onClick = onNew, modifier = Modifier.testTag("new-session")) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
             }
             Overflow(onSettings)
@@ -130,7 +117,6 @@ fun HomeScreen(
         HostsSheet(
             hosts,
             current,
-            allHosts,
             onPick = {
                 sheet = false
                 onChoose(it)

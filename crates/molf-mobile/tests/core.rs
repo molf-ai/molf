@@ -13,7 +13,7 @@ use std::{
 };
 
 use molf_client::{Client, Event};
-use molf_mobile::{Core, Current, HostKind, HostReason, Listener, MemoryStorage, Notice, RunsOn, Stop};
+use molf_mobile::{Core, HostKind, HostReason, Listener, MemoryStorage, Notice, RunsOn, Stop};
 use molf_platform::Dirs;
 use molf_proto::*;
 
@@ -330,14 +330,14 @@ fn the_stored_state_brings_identity_and_hosts_back() {
     let (core, _) = phone(storage.clone());
     let host = core.pair(link_of(&desk)).expect("paired");
     let fingerprint = core.fingerprint().unwrap();
-    core.set_current(Current::Host { id: host.clone() });
+    core.set_current(host.clone());
     drop(core);
 
     let (again, _) = phone(MemoryStorage::with(storage.bytes().unwrap()));
     assert_eq!(again.fingerprint(), Some(fingerprint), "a new identity: a second device");
     assert_eq!(again.hosts().len(), 1);
     assert_eq!(again.hosts()[0].id, host);
-    assert_eq!(again.current(None), Some(Current::Host { id: host.clone() }), "the app opens on it (D149)");
+    assert_eq!(again.current(None), Some(host.clone()), "the app opens on it (D149)");
     // And it logs in with the certificate alone: no pairing, one device.
     assert!(until(|| again.hosts()[0].status.kind == HostKind::Connected), "{:?}", again.hosts());
     assert_eq!(devices(&desk), 1);
@@ -606,7 +606,6 @@ fn the_phone_starts_names_moves_and_stops_sessions() {
 
     // A new shell in the daemon's home, at the phone's size: the desk
     // sees it too. The phone shows it from `~`, the daemon's.
-    assert_eq!(core.spawn_targets(), vec![host.clone()], "a new session can open there (S5)");
     let id = core.spawn(host.clone(), 40, 12).expect("spawned");
     assert!(until(|| daemon.hub.has_session(SessionId(id))));
     assert!(until(|| core.sessions(host.clone()).iter().any(|s| s.id == id && s.cwd == "~")));
@@ -660,7 +659,6 @@ fn rows_of_a_host_away_still_move() {
     assert!(until(|| core.hosts()[0].status.kind != HostKind::Connected));
     let before = core.sessions(host.clone());
     assert_eq!(before.len(), 2, "the rows stay while the host is away");
-    assert!(core.spawn_targets().is_empty(), "nothing opens on a host away (S5)");
 
     core.reorder(host.clone(), two.id.0, 0);
     assert_eq!(core.sessions(host.clone())[0].id, two.id.0);
@@ -1090,7 +1088,6 @@ fn a_dictation_is_heard_by_the_host_chosen_for_it() {
     let two = core.pair(link_of(&desk2)).expect("paired");
     assert!(until(|| core.hosts().iter().all(|h| h.status.kind == HostKind::Connected)));
     assert_eq!(core.dictation_host(one.clone()), None, "nobody has voice on");
-    assert!(core.all_stands(), "two hosts: All hosts is offered");
 
     let port = second.hub.net_addrs()[0].port();
     daemon_json_with(&second.dirs.config, port, r#", "voice": { "enabled": true }"#);
@@ -1131,7 +1128,6 @@ fn a_dictation_is_heard_by_the_host_chosen_for_it() {
     assert!(until(|| voice(&again, &one)));
     assert_eq!(again.dictation_host(one.clone()), Some(one.clone()), "Automatic again");
     assert_eq!(again.runs_on(), None, "one host left");
-    assert!(!again.all_stands(), "one host: no All hosts");
 }
 
 /// D218: the host's own name replaces the one it was paired under, live,
@@ -1225,7 +1221,7 @@ fn the_state_is_read_while_the_blob_is_written() {
     let storage = Arc::new(Asking::default());
     let core = Core::new(storage.clone(), Arc::new(Noted::default()), "Pixel 8".into());
     storage.core.set(Arc::downgrade(&core)).ok();
-    core.set_current(Current::Host { id: "a".into() });
+    core.set_current("a".into());
     core.set_voice_host(Some("a".into()));
     assert_eq!(*storage.answered.lock().unwrap(), vec![true, true]);
 }
@@ -1249,7 +1245,7 @@ fn the_last_state_is_what_stays_written() {
             let core = core.clone();
             std::thread::spawn(move || {
                 for name in names(t) {
-                    core.set_current(Current::Host { id: name });
+                    core.set_current(name);
                 }
             })
         })

@@ -48,6 +48,7 @@ pub use listen::{ListenerHandle, listen};
 use molf_platform::install;
 
 pub use adapter::Agent;
+pub use shim::is_shim;
 use version::Version;
 
 /// What an agent's hook said, in molf's terms.
@@ -150,17 +151,22 @@ impl std::fmt::Display for Report {
     }
 }
 
-/// The name of the link to `molf-hook` inside `runtime_dir`. Hooks name this
+/// The name of the link to `molf-hook` inside `link_dir`. Not beside the
+/// shims: Codex's hook is a shell string for any `$SHELL`, and no quoting
+/// reads alike in all of them — nushell takes a quoted word for a value, not
+/// a command (D90) — so the link wants a directory with a plain path, which
+/// `Application Support` is not. Hooks name this
 /// path and not the binary's real one, so that a hook's definition — which
 /// Codex hashes to remember that the user trusted it — survives an update that
 /// moves the binary. On Windows it is a hard link (a symlink needs Developer
 /// Mode), or a copy where the two are on different volumes.
-fn hook_link(runtime_dir: &Path) -> PathBuf {
-    runtime_dir.join(format!("molf-hook{}", std::env::consts::EXE_SUFFIX))
+fn hook_link(link_dir: &Path) -> PathBuf {
+    link_dir.join(format!("molf-hook{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Writes a shim per CLI into `shim_dir` and the adapters' own files into
-/// `runtime_dir`, then returns at once. Idempotent, and touches only files
+/// Writes a shim per CLI into `shim_dir`, the adapters' own files into
+/// `support_dir` and the link to the hook into `link_dir`, then returns at
+/// once. Idempotent, and touches only files
 /// whose content would change — a shim may be executing while this runs.
 ///
 /// Which CLI is too old for its adapter is found out afterwards, on a thread
@@ -174,11 +180,12 @@ fn hook_link(runtime_dir: &Path) -> PathBuf {
 /// link to the hook.
 pub fn install(
     shim_dir: &Path,
-    runtime_dir: &Path,
+    support_dir: &Path,
+    link_dir: &Path,
     hook_bin: &Path,
     detected: impl FnOnce(Vec<Report>) + Send + 'static,
 ) -> io::Result<()> {
-    install_with_path(shim_dir, runtime_dir, hook_bin, std::env::var_os("PATH").unwrap_or_default(), detected)
+    install_with_path(shim_dir, support_dir, link_dir, hook_bin, std::env::var_os("PATH").unwrap_or_default(), detected)
 }
 
 /// [`install`], looking for the CLIs on `path` instead of this process's
@@ -186,30 +193,32 @@ pub fn install(
 /// of the terminal it runs in.
 pub fn install_with_path(
     shim_dir: &Path,
-    runtime_dir: &Path,
+    support_dir: &Path,
+    link_dir: &Path,
     hook_bin: &Path,
     path: OsString,
     detected: impl FnOnce(Vec<Report>) + Send + 'static,
 ) -> io::Result<()> {
     std::fs::create_dir_all(shim_dir)?;
-    std::fs::create_dir_all(runtime_dir)?;
-    let hook = hook_link(runtime_dir);
+    std::fs::create_dir_all(support_dir)?;
+    std::fs::create_dir_all(link_dir)?;
+    let hook = hook_link(link_dir);
     install::link_if_changed(&hook, &std::path::absolute(hook_bin)?)?;
 
     let (attached, generation) = {
         let mut generations = GENERATIONS.lock().unwrap();
         let generation = generations.entry(shim_dir.to_path_buf()).or_default();
         *generation += 1;
-        (Agent::ALL.map(|agent| (agent, attach(agent, shim_dir, runtime_dir, &hook, hook_bin))), *generation)
+        (Agent::ALL.map(|agent| (agent, attach(agent, shim_dir, support_dir, &hook, hook_bin))), *generation)
     };
-    let (shim_dir, runtime_dir) = (shim_dir.to_path_buf(), runtime_dir.to_path_buf());
+    let (shim_dir, support_dir) = (shim_dir.to_path_buf(), support_dir.to_path_buf());
     std::thread::Builder::new().name("agent-versions".into()).spawn(move || {
         // Both at once: each may take up to the deadline.
         let reports = std::thread::scope(|scope| {
             let asking = attached.map(|(agent, result)| {
-                let (shim_dir, runtime_dir, path) = (&shim_dir, &runtime_dir, &path);
+                let (shim_dir, support_dir, path) = (&shim_dir, &support_dir, &path);
                 let checking = scope.spawn(move || match result {
-                    Ok(()) => check(agent, shim_dir, runtime_dir, path, generation),
+                    Ok(()) => check(agent, shim_dir, support_dir, path, generation),
                     Err(error) => Outcome::Failed(error),
                 });
                 (agent, checking)
@@ -240,11 +249,11 @@ fn shim_path(agent: Agent, shim_dir: &Path) -> PathBuf {
 /// The adapter's own file and its shim. A failure leaves no shim behind: an
 /// old one would hand the CLI hooks that nothing maintains.
 /// `hook_bin` is `molf-server` itself, whose directory has the Windows shim.
-fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path, hook_bin: &Path) -> io::Result<()> {
+fn attach(agent: Agent, shim_dir: &Path, support_dir: &Path, hook: &Path, hook_bin: &Path) -> io::Result<()> {
     let shim_path = shim_path(agent, shim_dir);
     let written = (|| {
-        let injection = agent.prepare(runtime_dir, hook)?;
-        let needs_file = agent.file(runtime_dir);
+        let injection = agent.prepare(support_dir, hook)?;
+        let needs_file = agent.file(support_dir);
         let shim = shim::Shim {
             name: agent.name(),
             inject: &injection.words,
@@ -254,7 +263,7 @@ fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path, hook_b
         shim::write(&shim_path, &shim, hook_bin)
     })();
     if written.is_err() {
-        let _ = remove(agent, &shim_path, runtime_dir);
+        let _ = remove(agent, &shim_path, support_dir);
     }
     written
 }
@@ -262,7 +271,7 @@ fn attach(agent: Agent, shim_dir: &Path, runtime_dir: &Path, hook: &Path, hook_b
 /// Whether the CLI on `path` is new enough for the shim already installed;
 /// removes the shim if it is not, unless a later install than `generation`
 /// has taken the directory over: then the shim is that install's to judge.
-fn check(agent: Agent, shim_dir: &Path, runtime_dir: &Path, path: &OsStr, generation: u64) -> Outcome {
+fn check(agent: Agent, shim_dir: &Path, support_dir: &Path, path: &OsStr, generation: u64) -> Outcome {
     let Some(real) = find_real(agent.name(), shim_dir, path) else {
         return Outcome::Attached { version: None };
     };
@@ -275,7 +284,7 @@ fn check(agent: Agent, shim_dir: &Path, runtime_dir: &Path, path: &OsStr, genera
     if generations.get(shim_dir) != Some(&generation) {
         return outcome;
     }
-    match remove(agent, &shim_path(agent, shim_dir), runtime_dir) {
+    match remove(agent, &shim_path(agent, shim_dir), support_dir) {
         Ok(()) => outcome,
         Err(error) => Outcome::Failed(error),
     }
@@ -284,16 +293,16 @@ fn check(agent: Agent, shim_dir: &Path, runtime_dir: &Path, path: &OsStr, genera
 /// Removes everything [`install`] wrote. Running agents are not disturbed:
 /// they hold their hooks in argv and keep reporting to the socket while it
 /// lives.
-pub fn uninstall(shim_dir: &Path, runtime_dir: &Path) -> io::Result<()> {
+pub fn uninstall(shim_dir: &Path, support_dir: &Path, link_dir: &Path) -> io::Result<()> {
     for agent in Agent::ALL {
-        remove(agent, &shim_path(agent, shim_dir), runtime_dir)?;
+        remove(agent, &shim_path(agent, shim_dir), support_dir)?;
     }
-    install::remove_if_present(&hook_link(runtime_dir))
+    install::remove_if_present(&hook_link(link_dir))
 }
 
-fn remove(agent: Agent, shim_path: &Path, runtime_dir: &Path) -> io::Result<()> {
+fn remove(agent: Agent, shim_path: &Path, support_dir: &Path) -> io::Result<()> {
     shim::remove(shim_path)?;
-    agent.file(runtime_dir).map_or(Ok(()), |file| install::remove_if_present(&file))
+    agent.file(support_dir).map_or(Ok(()), |file| install::remove_if_present(&file))
 }
 
 /// The first executable of that name on `path` that is not our own shim — the

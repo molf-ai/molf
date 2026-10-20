@@ -14,7 +14,6 @@ import molf.core.AgentDot
 import molf.core.Core
 import molf.core.CoreException
 import molf.core.CoreInterface
-import molf.core.Current
 import molf.core.ExtraKeyRow
 import molf.core.HostInfo
 import molf.core.Listener
@@ -54,11 +53,9 @@ data class Stopping(val session: SessionId, val incarnation: UInt)
 data class AppState(
     val hosts: List<HostInfo> = emptyList(),
     val sessions: Map<String, List<SessionRow>> = emptyMap(),
-    /// What home shows, as the core decided (D149); none only while
+    /// The host home shows, as the core decided (D149); none only while
     /// nothing is paired.
-    val current: Current? = null,
-    /// The hosts a new session can open on (S5), as the core says.
-    val targets: List<String> = emptyList(),
+    val current: String? = null,
     val screen: Screen = Screen.Home,
     val pairing: Boolean = false,
     val pairError: PairError? = null,
@@ -70,9 +67,6 @@ data class AppState(
     /// The line under Runs on in Settings, as the core decides it (D255);
     /// none while there is nothing to choose from, and then no row.
     val runsOn: RunsOn? = null,
-    /// "All hosts" is offered: the rule the core keeps what home
-    /// shows by (D149).
-    val allHosts: Boolean = false,
     val textLine: Boolean = false,
     /// What the core told, for the interface to put in words (D91);
     /// cleared once shown.
@@ -144,21 +138,15 @@ class CoreBridge(
     /// What is kept per host goes with a host no longer paired: a host
     /// forgotten and paired again starts from its fresh list, not the one
     /// it had; a new one gets its key rows once.
-    private fun withHosts(state: AppState, hosts: List<HostInfo>, wanted: Current? = state.current): AppState {
+    private fun withHosts(state: AppState, hosts: List<HostInfo>, wanted: String? = state.current): AppState {
         val current = core.current(wanted)
-        val shown = when (current) {
-            is Current.All -> hosts.map { it.id }
-            is Current.Host -> listOf(current.id)
-            null -> emptyList()
-        }
+        val shown = listOfNotNull(current)
         val paired = hosts.mapTo(HashSet()) { it.id }
         val kept = state.sessions.filterKeys { it in paired }
         val sessions = kept + shown.filter { it !in kept }.associateWith { core.sessions(it) }
         return state.copy(
             hosts = hosts,
             current = current,
-            targets = core.spawnTargets(),
-            allHosts = core.allStands(),
             runsOn = core.runsOn(),
             sessions = sessions,
             extraKeys = hosts.associate { it.id to (state.extraKeys[it.id] ?: core.extraKeys(it.id)) },
@@ -400,18 +388,18 @@ class CoreBridge(
 
     // ---------------------------------------------------------------- managing (MB-4)
 
-    /// The host a new session goes to without asking: the one shown.
+    /// The host a new session goes to: the one shown.
     private fun host(): String? = when (val screen = _state.value.screen) {
         is Screen.Terminal -> screen.host
-        else -> (_state.value.current as? Current.Host)?.id
+        else -> _state.value.current
     }
 
     fun sessionRow(ref: SessionId): SessionRow? = _state.value.sessions[ref.host].orEmpty().firstOrNull { it.id == ref.id }
 
-    /// A shell in the home of `host` — the one shown when none is named —
-    /// then straight into it. A failure the core has told already.
-    fun newSession(on: String? = null) {
-        val host = on ?: host() ?: return
+    /// A shell in the home of the host shown, then straight into it. A
+    /// failure the core has told already.
+    fun newSession() {
+        val host = host() ?: return
         scope.launch {
             try {
                 val id = core.spawn(host, cells.first.toUShort(), cells.second.toUShort())
@@ -466,7 +454,7 @@ class CoreBridge(
         val hosts = core.hosts()
         // An earlier build's choice, if there is one, is asked for once;
         // otherwise the core opens on the one it kept.
-        _state.update { withHosts(it, hosts, formerCurrent?.let { id -> Current.Host(id) }) }
+        _state.update { withHosts(it, hosts, formerCurrent) }
         // Kept by the core between launches: the app opens on it (D149).
         // Written from the state, by one collector: not from inside
         // `update`, whose function runs again when another update wins the
@@ -505,10 +493,9 @@ class CoreBridge(
         return true
     }
 
-    /// Another host picked in home's bar, or all of them; kept for the
-    /// next launch.
-    fun choose(current: Current) {
-        _state.update { withHosts(it, it.hosts, wanted = current) }
+    /// Another host picked in home's bar; kept for the next launch.
+    fun choose(host: String) {
+        _state.update { withHosts(it, it.hosts, wanted = host) }
     }
 
     /// An agent's notification tapped: its session, on its host, which
@@ -521,7 +508,7 @@ class CoreBridge(
             if (shown.host == host && shown.session == session) return
             pty.launch { core.detach(shown.host, shown.session) }
         }
-        choose(Current.Host(host))
+        choose(host)
         openTerminal(host, session)
     }
 
@@ -542,7 +529,7 @@ class CoreBridge(
             _state.update { state ->
                 outcome.fold(
                     onSuccess = { host ->
-                        withHosts(state.copy(pairing = false, screen = Screen.Home), core.hosts(), wanted = Current.Host(host))
+                        withHosts(state.copy(pairing = false, screen = Screen.Home), core.hosts(), wanted = host)
                     },
                     onFailure = { error ->
                         val kind = when (error) {

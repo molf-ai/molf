@@ -51,21 +51,21 @@ impl Agent {
         }
     }
 
-    /// The one file of this adapter's own in `runtime_dir`, if it has one.
+    /// The one file of this adapter's own in `support_dir`, if it has one.
     /// `prepare` writes it, the shim runs the CLI bare when it is gone, and
     /// uninstalling removes it — all three ask here.
-    pub(crate) fn file(self, runtime_dir: &Path) -> Option<PathBuf> {
+    pub(crate) fn file(self, support_dir: &Path) -> Option<PathBuf> {
         match self {
-            Agent::Claude => Some(claude::settings_file(runtime_dir)),
+            Agent::Claude => Some(claude::settings_file(support_dir)),
             Agent::Codex => None,
         }
     }
 
     /// Writes this adapter's own file, if any, and says what the shim adds to
     /// a launch.
-    pub(crate) fn prepare(self, runtime_dir: &Path, hook: &Path) -> std::io::Result<Injection> {
+    pub(crate) fn prepare(self, support_dir: &Path, hook: &Path) -> std::io::Result<Injection> {
         match self {
-            Agent::Claude => claude::prepare(runtime_dir, hook),
+            Agent::Claude => claude::prepare(support_dir, hook),
             Agent::Codex => codex::prepare(hook),
         }
     }

@@ -12,7 +12,6 @@ import molf.core.AgentRow
 import molf.core.CoreException
 import molf.core.CoreInterface
 import molf.core.RunsOn
-import molf.core.Current
 import molf.core.CursorSnapshot
 import molf.core.ExtraKeyInfo
 import molf.core.KeyRole
@@ -93,7 +92,7 @@ class CoreBridgeTest {
         listener.sessionsChanged("b")
         // The workstation, current as the first paired, has its list too.
         assertEquals(mapOf(workstation.id to emptyList(), "a" to listOf(shell), "b" to listOf(agent)), state.sessions)
-        assertEquals(on(workstation.id), state.current)
+        assertEquals(workstation.id, state.current)
         // A host not paired keeps no list.
         core.sessions["x"] = listOf(shell)
         listener.sessionsChanged("x")
@@ -110,12 +109,12 @@ class CoreBridgeTest {
         core.extraKeys = rows
         listener.settingsChanged("b")
         listener.hostsChanged()
-        bridge.choose(on("b"))
+        bridge.choose("b")
         assertEquals(listOf(shell), state.sessions["b"])
         assertEquals(rows, state.extraKeys["b"])
 
         core.hosts = listOf(host("a"))
-        core.answer = { on("a") }
+        core.answer = { "a" }
         listener.hostsChanged()
         assertEquals(setOf("a"), state.sessions.keys)
         assertEquals(setOf("a"), state.extraKeys.keys)
@@ -124,7 +123,7 @@ class CoreBridgeTest {
         core.sessions["b"] = listOf(agent)
         core.hosts = listOf(host("a"), host("b"))
         listener.hostsChanged()
-        bridge.choose(on("b"))
+        bridge.choose("b")
         assertEquals(listOf(agent), state.sessions["b"])
     }
 
@@ -228,13 +227,12 @@ class CoreBridgeTest {
         assertEquals(setOf("a"), state.hearing)
     }
 
-    /// Runs on and "All hosts" are the core's answers, taken as they
-    /// move (D255, D149): Kotlin does not count hosts itself.
+    /// Runs on is the core's answer, taken as it moves (D255): Kotlin
+    /// does not count hosts itself.
     @Test
-    fun runsOnAndAllHostsAreTheCores() {
+    fun runsOnIsTheCores() {
         core.hosts = listOf(host("a"), host("b"))
         listener.hostsChanged()
-        assertTrue(state.allHosts)
         assertNull(state.runsOn)
         core.runsOn = RunsOn.Automatic
         listener.settingsChanged("b")
@@ -242,7 +240,6 @@ class CoreBridgeTest {
         core.hosts = listOf(host("a"))
         core.runsOn = null
         listener.hostsChanged()
-        assertFalse(state.allHosts)
         assertNull(state.runsOn)
     }
 
@@ -308,33 +305,33 @@ class CoreBridgeTest {
         assertFalse(state.pairing)
         assertNull(state.pairError)
         assertEquals(Screen.Home, state.screen)
-        assertEquals(on("h"), state.current)
-        assertEquals(on("h"), core.kept)
+        assertEquals("h", state.current)
+        assertEquals("h", core.kept)
         assertEquals(listOf(shell), state.sessions["h"])
     }
 
     // ------------------------------------------------------------ the current host (D149)
 
-    /// Which host stands is the core's rule (`Current::resolve`, layer
+    /// Which host stands is the core's rule (`types::current`, layer
     /// 1); here: the bridge shows what the core answers and keeps it.
     @Test
     fun theKeptHostIsCurrentFromTheStart() {
         core.hosts = listOf(host("a"), host("b"))
-        core.kept = on("b")
+        core.kept = "b"
         core.wanted.clear()
         val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline) { _, _ -> core }
-        assertEquals(on("b"), bridge.state.value.current)
-        assertEquals(listOf<Current?>(null), core.wanted)
+        assertEquals("b", bridge.state.value.current)
+        assertEquals(listOf<String?>(null), core.wanted)
         assertEquals(Screen.Home, bridge.state.value.screen)
     }
 
     @Test
     fun whatTheCoreAnswersIsShownAndKept() {
         core.hosts = listOf(host("a"), host("b"))
-        core.answer = { on("a") }
+        core.answer = { "a" }
         val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline) { _, _ -> core }
-        assertEquals(on("a"), bridge.state.value.current)
-        assertEquals(on("a"), core.kept)
+        assertEquals("a", bridge.state.value.current)
+        assertEquals("a", core.kept)
     }
 
     /// D239: what an earlier build kept in its preferences is asked for
@@ -344,9 +341,9 @@ class CoreBridgeTest {
         core.hosts = listOf(host("a"), host("b"))
         core.wanted.clear()
         val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline, formerCurrent = "b") { _, _ -> core }
-        assertEquals(listOf<Current?>(on("b")), core.wanted)
-        assertEquals(on("b"), bridge.state.value.current)
-        assertEquals(on("b"), core.kept)
+        assertEquals(listOf<String?>("b"), core.wanted)
+        assertEquals("b", bridge.state.value.current)
+        assertEquals("b", core.kept)
     }
 
     @Test
@@ -361,16 +358,16 @@ class CoreBridgeTest {
         core.hosts = listOf(host("a"), host("b"))
         core.sessions["b"] = listOf(shell)
         listener.hostsChanged()
-        assertEquals(on("a"), state.current)
-        bridge.choose(on("b"))
-        assertEquals(on("b"), state.current)
-        assertEquals(on("b"), core.kept)
+        assertEquals("a", state.current)
+        bridge.choose("b")
+        assertEquals("b", state.current)
+        assertEquals("b", core.kept)
         assertEquals(listOf(shell), state.sessions["b"])
         // The choice is the core's to judge: what it answers is shown.
-        core.answer = { on("a") }
-        bridge.choose(on("x"))
-        assertEquals(on("x"), core.wanted.last())
-        assertEquals(on("a"), state.current)
+        core.answer = { "a" }
+        bridge.choose("x")
+        assertEquals("x", core.wanted.last())
+        assertEquals("a", state.current)
     }
 
     /// The IO pool runs what was launched in any order: whatever order the
@@ -389,14 +386,14 @@ class CoreBridgeTest {
         core.hosts = listOf(host("a"), host("b"))
         val bridge = CoreBridge(NoStorage, "jvm", scope = pool, pty = inline, control = inline) { _, _ -> core }
         drainBackwards()
-        assertEquals(on("a"), core.kept)
-        bridge.choose(on("b"))
-        bridge.choose(on("a"))
-        bridge.choose(on("b"))
-        bridge.choose(on("a"))
+        assertEquals("a", core.kept)
+        bridge.choose("b")
+        bridge.choose("a")
+        bridge.choose("b")
+        bridge.choose("a")
         drainBackwards()
-        assertEquals(on("a"), bridge.state.value.current)
-        assertEquals(on("a"), core.kept)
+        assertEquals("a", bridge.state.value.current)
+        assertEquals("a", core.kept)
     }
 
     /// The hosts moved: the core is asked again with what is shown.
@@ -404,12 +401,12 @@ class CoreBridgeTest {
     fun forgettingTheCurrentHostAsksTheCoreAgain() {
         core.hosts = listOf(host("a"), host("b"))
         listener.hostsChanged()
-        bridge.choose(on("b"))
+        bridge.choose("b")
         core.hosts = listOf(host("a"))
-        core.answer = { on("a") }
+        core.answer = { "a" }
         listener.hostsChanged()
-        assertEquals(on("b"), core.wanted.last())
-        assertEquals(on("a"), state.current)
+        assertEquals("b", core.wanted.last())
+        assertEquals("a", state.current)
         core.answer = { null }
         core.hosts = emptyList()
         listener.hostsChanged()
@@ -423,13 +420,13 @@ class CoreBridgeTest {
         showTerminal("a", 1u)
         core.calls.clear()
         bridge.openFromNotification("b", 2u)
-        assertEquals(on("b"), state.current)
+        assertEquals("b", state.current)
         assertEquals(Screen.Terminal("b", 2u), state.screen)
         assertEquals(listOf("detach a 1", "sessions b", "markSeen b 2", "attach b 2 40x20"), core.calls)
         // Back lands among that host's sessions.
         bridge.back()
         assertEquals(Screen.Home, state.screen)
-        assertEquals(on("b"), state.current)
+        assertEquals("b", state.current)
         // A host no longer paired: nothing opens.
         bridge.openFromNotification("x", 1u)
         assertEquals(Screen.Home, state.screen)
@@ -589,27 +586,6 @@ class CoreBridgeTest {
         assertEquals(listOf("reorder a 1 2"), core.calls)
     }
 
-    /// Plan/remote.md, step 8: all hosts at once while there are two,
-    /// each one's sessions loaded; a new session there names its host.
-    @Test
-    fun allHostsShowsEveryHostAndAsksWhereANewSessionGoes() {
-        core.hosts = listOf(host("a"), host("b"))
-        core.sessions["a"] = listOf(shell)
-        core.sessions["b"] = listOf(agent)
-        // Where a new session can go is the core's word (S5).
-        core.targets = listOf("b")
-        listener.hostsChanged()
-        bridge.choose(Current.All)
-        assertEquals(Current.All, state.current)
-        assertEquals(listOf("b"), state.targets)
-        assertEquals(setOf("a", "b"), state.sessions.keys)
-        core.spawn = { 9u }
-        bridge.newSession()
-        assertEquals("no host named, none chosen", emptyList<String>(), core.calls.filter { it.startsWith("spawn") })
-        bridge.newSession("b")
-        assertEquals(Screen.Terminal("b", 9u), state.screen)
-    }
-
     /// Whether Stop asks is the core's (`Sessions::stop`); the bridge
     /// asks the person on `Ask` and ends that incarnation on a yes.
     @Test
@@ -708,13 +684,12 @@ class CoreBridgeTest {
 
     private fun host(id: String) = HostInfo(id, id, listOf("10.0.0.1:7337"), HostStatus(HostKind.CONNECTED, HostReason.CONNECTED, null), 0u, 0u, false, false, false)
 
-    private fun on(id: String) = Current.Host(id)
 
     /// `id` paired and current, with nothing asked of the core yet.
     private fun onHost(id: String) {
         core.hosts = core.hosts.filter { it.id != id } + host(id)
         listener.hostsChanged()
-        bridge.choose(on(id))
+        bridge.choose(id)
         core.calls.clear()
     }
 
@@ -752,12 +727,11 @@ private class ScriptedCore : CoreInterface {
     val calls = mutableListOf<String>()
     var hosts: List<HostInfo> = emptyList()
     /// What the core keeps as shown, and what it was asked for.
-    var kept: Current? = null
-    val wanted = mutableListOf<Current?>()
+    var kept: String? = null
+    val wanted = mutableListOf<String?>()
     /// What it answers when asked what home shows: by default what was
     /// asked for, else what it keeps, else the first.
-    var answer: (Current?) -> Current? = { w -> w ?: kept ?: hosts.firstOrNull()?.let { Current.Host(it.id) } }
-    var targets: List<String> = emptyList()
+    var answer: (String?) -> String? = { w -> w ?: kept ?: hosts.firstOrNull()?.id }
     var stop: (String, ULong) -> Stop? = { _, _ -> null }
     val sessions = mutableMapOf<String, List<SessionRow>>()
     var screen: ScreenSnapshot? = null
@@ -789,7 +763,6 @@ private class ScriptedCore : CoreInterface {
     override fun reorder(host: String, session: ULong, index: UInt) { calls += "reorder $host $session $index" }
     override fun stopOf(host: String, session: ULong): Stop? = stop(host, session)
     override fun stopSession(host: String, session: ULong, incarnation: UInt) { calls += "stopSession $host $session $incarnation" }
-    override fun spawnTargets(): List<String> = targets
     override fun dictationStart(host: String, session: ULong) { calls += "dictationStart $host $session" }
     override fun dictationFeed(pcm: ByteArray): Float {
         calls += "dictationFeed"
@@ -847,12 +820,11 @@ private class ScriptedCore : CoreInterface {
     override fun setVoiceHost(host: String?) { calls += "setVoiceHost $host" }
     var runsOn: RunsOn? = null
     override fun runsOn(): RunsOn? = runsOn
-    override fun allStands(): Boolean = hosts.size > 1
-    override fun current(wanted: Current?): Current? {
+    override fun current(wanted: String?): String? {
         this.wanted += wanted
         return answer(wanted)
     }
-    override fun setCurrent(current: Current) { kept = current }
+    override fun setCurrent(host: String) { kept = host }
 }
 
 /// Storage the scripted core never reads.

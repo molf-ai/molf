@@ -302,38 +302,12 @@ impl molf_core::sessions::Key for SessionId {
     }
 }
 
-/// What home shows (D149, spec/remote.md RM16): one host's sessions,
-/// or every host's, a section each.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
-pub enum Current {
-    /// Every host: only while there are two or more.
-    All,
-    /// One host, by its fingerprint.
-    Host { id: String },
-}
-
-impl Current {
-    /// The host home shows (D149): the one asked for, else the one
-    /// kept, else the first — each only while it still stands: a host
-    /// still paired, "all" while there are two or more to put together.
-    /// `None` only while nothing is paired.
-    pub fn resolve(wanted: Option<Current>, kept: Option<Current>, hosts: &[String]) -> Option<Current> {
-        let stands = |c: &Current| c.stands(hosts);
-        wanted
-            .filter(stands)
-            .or_else(|| kept.filter(stands))
-            .or_else(|| hosts.first().map(|id| Current::Host { id: id.clone() }))
-    }
-
-    /// Whether it can be shown among `hosts`: a host still paired,
-    /// "all" while there are two or more to put together. The sheet offers
-    /// "All hosts" by the same rule.
-    pub fn stands(&self, hosts: &[String]) -> bool {
-        match self {
-            Current::All => hosts.len() > 1,
-            Current::Host { id } => hosts.contains(id),
-        }
-    }
+/// The host home shows (D149), by fingerprint: the one asked for, else
+/// the one kept, else the first — each only while it is still paired.
+/// `None` only while nothing is paired.
+pub fn current(wanted: Option<String>, kept: Option<String>, hosts: &[String]) -> Option<String> {
+    let stands = |id: &String| hosts.contains(id);
+    wanted.filter(stands).or_else(|| kept.filter(stands)).or_else(|| hosts.first().cloned())
 }
 
 /// What Stop does to a session (S2): `molf_core`'s answer, as Kotlin sees it.
@@ -627,19 +601,15 @@ mod tests {
         assert_eq!(rows[1].keys[1].role, KeyRole::Ctrl);
     }
 
-    /// D149: the host home shows — asked, else kept, else the first;
-    /// "all" only while there are two or more.
+    /// D149: the host home shows — asked, else kept, else the first.
     #[test]
     fn the_current_host_falls_back_to_one_that_stands() {
-        let host = |id: &str| Current::Host { id: id.into() };
+        let id = |id: &str| Some(id.to_string());
         let two = ["a".to_string(), "b".to_string()];
-        assert_eq!(Current::resolve(Some(host("b")), Some(host("a")), &two), Some(host("b")), "asked");
-        assert_eq!(Current::resolve(Some(host("x")), Some(host("b")), &two), Some(host("b")), "asked is gone: kept");
-        assert_eq!(Current::resolve(None, Some(host("x")), &two), Some(host("a")), "kept is gone: the first");
-        assert_eq!(Current::resolve(Some(Current::All), None, &two), Some(Current::All));
-        let one = ["a".to_string()];
-        assert_eq!(Current::resolve(Some(Current::All), Some(Current::All), &one), Some(host("a")), "all of one");
-        assert_eq!(Current::resolve(Some(host("a")), None, &[]), None, "nothing paired");
+        assert_eq!(current(id("b"), id("a"), &two), id("b"), "asked");
+        assert_eq!(current(id("x"), id("b"), &two), id("b"), "asked is gone: kept");
+        assert_eq!(current(None, id("x"), &two), id("a"), "kept is gone: the first");
+        assert_eq!(current(id("a"), None, &[]), None, "nothing paired");
     }
 
     /// The phone takes the core's kind and action as they are; of the

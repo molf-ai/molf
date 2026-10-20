@@ -108,6 +108,8 @@ pub(super) struct StandIn {
     /// while the person writes on.
     pub(super) hold_uploads: std::cell::Cell<bool>,
     pub(super) upload_replies: RefCell<Vec<Box<dyn FnOnce()>>>,
+    /// An upload destination with spaces or shell metacharacters.
+    pub(super) upload_path: RefCell<Option<String>>,
 
     /// paste.dev.su as this host has it (D400): `None` is not connected.
     /// The stand-in speaks no HTTP: any token connects.
@@ -481,7 +483,13 @@ impl StandIn {
         if piece.offset + (piece.bytes.len() as u64) < piece.size {
             return CallResult::Ok;
         }
-        let path = format!("/r/uploads/{}/{}.png", piece.session.0, piece.upload);
+        // Named by the daemon, keeping only the kind the name says.
+        let kind = std::path::Path::new(&piece.name).extension().and_then(|kind| kind.to_str()).unwrap_or("bin");
+        let path = self
+            .upload_path
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| format!("/r/uploads/{}/{}.{kind}", piece.session.0, piece.upload));
         CallResult::Uploaded { path: molf_proto::WirePath::from(path.as_str()) }
     }
 

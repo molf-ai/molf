@@ -29,6 +29,7 @@ mod table;
 mod terminal;
 mod theme_picker;
 mod themes;
+mod upload;
 pub(crate) mod voice;
 mod window;
 mod worktrees;

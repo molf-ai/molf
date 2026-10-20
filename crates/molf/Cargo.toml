@@ -42,6 +42,8 @@ png = "0.18"
 # kind the agent cannot take (a TIFF off the Mac's clipboard) made a PNG.
 # The version and the decoders GPUI already builds.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+# Clipboard screenshots staged as PNGs, removed when their upload ends.
+tempfile = "3"
 
 # A session's name cut for the tray's menu on a whole character as a person
 # counts them (D410); already in the lock through GPUI.
@@ -87,6 +89,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSCell", "libc",
     # `MOLF_TRAY_SNAP`, the item drawn to a file in a debug build.
     "NSBitmapImageRep", "NSImageRep",
+    # GPUI 0.3.8 only reads legacy filename lists, not URL-only clipboards.
+    "NSPasteboard", "NSPasteboardItem",
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",
@@ -115,7 +119,6 @@ windows-sys = { workspace = true, features = [
 libc.workspace = true
 fluent-syntax = "0.12"
 gpui-kit = { workspace = true, features = ["test-support"] }
-tempfile = "3"
 
 # The icon resource of `molf.exe` (build.rs); the same crate GPUI already
 # builds with.

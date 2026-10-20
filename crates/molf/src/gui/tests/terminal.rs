@@ -159,6 +159,7 @@ fn a_file_dropped_on_a_far_terminal_is_pasted_as_its_path_there(cx: &mut TestApp
     let file = temp.path().join("build log.txt");
     std::fs::write(&file, b"error[E0308]: mismatched types").unwrap();
     devbox.0.hold_uploads.set(true);
+    *devbox.0.upload_path.borrow_mut() = Some("/remote runtime/upload\'s/build log.txt".into());
     drop_files(cx, window, std::slice::from_ref(&file));
 
     let sent = uploads(&devbox);
@@ -175,7 +176,7 @@ fn a_file_dropped_on_a_far_terminal_is_pasted_as_its_path_there(cx: &mut TestApp
         reply();
     }
     cx.run_until_parked();
-    assert_eq!(pasted(cx, session), [format!("/r/uploads/1/{}.txt", sent[0].upload)], "its path on devbox, bare");
+    assert_eq!(pasted(cx, session), [r"/remote\ runtime/upload\'s/build\ log.txt"], "the host path, shell escaped");
     assert!(!has(cx, window, "terminal-upload"));
 }
 
@@ -227,8 +228,8 @@ fn a_picture_pasted_into_a_far_terminal_is_pasted_as_its_path_there(cx: &mut Tes
 }
 
 /// D451: text on the clipboard is pasted as it always was, whatever the
-/// host; files copied in a file manager are pasted as a drop of them —
-/// on another host, by their paths there, not by the name beside them.
+/// host; real text wins even alongside files or pictures. Without text,
+/// a copied file goes to the session host.
 #[gpui_kit::test]
 fn a_text_paste_is_as_it_was_and_copied_files_go_as_a_drop(cx: &mut TestAppContext) {
     let (devbox, window, session) = far_terminal(cx, Daemon::default());
@@ -241,11 +242,30 @@ fn a_text_paste_is_as_it_was_and_copied_files_go_as_a_drop(cx: &mut TestAppConte
     std::fs::write(&file, png()).unwrap();
     let mut copied = gpui_kit::ClipboardItem::new_string("Screenshot.png".into());
     let paths = gpui_kit::ExternalPaths([file].into_iter().collect());
-    copied.entries.insert(0, gpui_kit::ClipboardEntry::ExternalPaths(paths));
+    copied.entries.insert(0, gpui_kit::ClipboardEntry::ExternalPaths(paths.clone()));
     paste_item(cx, window, copied);
+    assert_eq!(pasted(cx, session)[1], "Screenshot.png");
+    assert!(uploads(&devbox).is_empty(), "real text retains its old priority");
+
+    let mut mixed = gpui_kit::ClipboardItem::new_image(&gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png()));
+    mixed.entries.extend(gpui_kit::ClipboardItem::new_string("caption".into()).entries);
+    paste_item(cx, window, mixed);
+    assert_eq!(pasted(cx, session)[2], "caption");
+    assert!(uploads(&devbox).is_empty());
+
+    paste_item(cx, window, gpui_kit::ClipboardItem { entries: vec![gpui_kit::ClipboardEntry::ExternalPaths(paths)] });
     let sent = uploads(&devbox);
     assert_eq!(sent.len(), 1);
-    assert_eq!(pasted(cx, session)[1], format!("/r/uploads/1/{}.png", sent[0].upload));
+    assert_eq!(pasted(cx, session)[3], format!("/r/uploads/1/{}.png", sent[0].upload));
+
+    paste_item(cx, window, gpui_kit::ClipboardItem::new_string("first line\nsecond line".into()));
+    assert!(dialog_open(cx, window), "multiline text still asks");
+    assert_eq!(pasted(cx, session).len(), 4, "nothing pasted before confirmation");
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    assert!(!dialog_open(cx, window));
+    assert_eq!(pasted(cx, session).len(), 4, "cancel still pastes nothing");
+    assert_eq!(uploads(&devbox).len(), 1, "text does not become an upload");
 }
 
 /// D451: a terminal of this machine is handed the paths here, escaped for
@@ -262,4 +282,164 @@ fn a_terminal_here_is_handed_the_paths_here(cx: &mut TestAppContext) {
     assert_eq!(pasted(cx, SessionId::new(0, 1)), [path], "the path here");
     assert!(uploads(&here).is_empty(), "nothing sent");
     assert!(terminal_focused(window, 1, cx), "the keyboard is where the file went");
+    let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png());
+    paste_item(cx, window, gpui_kit::ClipboardItem::new_image(&image));
+    assert_eq!(pasted(cx, SessionId::new(0, 1)).len(), 1, "local image-only paste is unchanged");
+    let local = file.to_string_lossy().into_owned();
+    paste_item(
+        cx,
+        window,
+        gpui_kit::ClipboardItem {
+            entries: vec![gpui_kit::ClipboardEntry::ExternalPaths(gpui_kit::ExternalPaths(
+                [file].into_iter().collect(),
+            ))],
+        },
+    );
+    assert_eq!(pasted(cx, SessionId::new(0, 1))[1], local, "local clipboard paths retain their old text handling");
+    assert!(uploads(&here).is_empty());
+}
+
+/// The platform exposes clipboard file URLs as ExternalPaths. Images are
+/// normalized to PNG; other files keep their bytes, exactly as a drop does.
+#[gpui_kit::test]
+fn clipboard_tiff_and_file_urls_reach_the_remote_host(cx: &mut TestAppContext) {
+    let (devbox, window, session) = far_terminal(cx, Daemon::default());
+    let mut tiff = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(3, 2).write_to(&mut tiff, image::ImageFormat::Tiff).unwrap();
+    let tiff = tiff.into_inner();
+    let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Tiff, tiff.clone());
+    paste_item(cx, window, gpui_kit::ClipboardItem::new_image(&image));
+
+    let temp = tempfile::tempdir().unwrap();
+    let picture = temp.path().join("Screenshot 2.tiff");
+    let document = temp.path().join("notes 2.txt");
+    std::fs::write(&picture, &tiff).unwrap();
+    std::fs::write(&document, b"notes from here").unwrap();
+    for path in [&picture, &document] {
+        paste_item(
+            cx,
+            window,
+            gpui_kit::ClipboardItem {
+                entries: vec![gpui_kit::ClipboardEntry::ExternalPaths(gpui_kit::ExternalPaths(
+                    [path.clone()].into_iter().collect(),
+                ))],
+            },
+        );
+    }
+    let sent = uploads(&devbox);
+    assert_eq!(sent.len(), 3);
+    for piece in &sent[..2] {
+        assert_eq!(piece.name, "clipboard.png");
+        assert_eq!(image::guess_format(&piece.bytes).unwrap(), image::ImageFormat::Png);
+        assert_eq!(image::load_from_memory(&piece.bytes).unwrap().width(), 3);
+    }
+    assert_eq!(sent[2].bytes, b"notes from here");
+    assert_eq!(
+        pasted(cx, session),
+        [
+            format!("/r/uploads/1/{}.png", sent[0].upload),
+            format!("/r/uploads/1/{}.png", sent[1].upload),
+            format!("/r/uploads/1/{}.txt", sent[2].upload),
+        ]
+    );
+    assert_eq!(std::fs::read(&picture).unwrap(), tiff, "the original is never converted in place");
+}
+
+#[gpui_kit::test]
+fn huge_missing_empty_and_invalid_files_paste_nothing(cx: &mut TestAppContext) {
+    let (devbox, window, session) = far_terminal(cx, Daemon::default());
+    let temp = tempfile::tempdir().unwrap();
+    let huge = temp.path().join("too big.bin");
+    std::fs::File::create(&huge).unwrap().set_len(molf_proto::UPLOAD_MAX + 1).unwrap();
+    let empty = temp.path().join("empty");
+    std::fs::write(&empty, []).unwrap();
+    for path in [huge, empty, temp.path().join("missing")] {
+        drop_files(cx, window, &[path]);
+    }
+    let broken = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, b"not a picture".to_vec());
+    paste_item(cx, window, gpui_kit::ClipboardItem::new_image(&broken));
+    assert!(uploads(&devbox).is_empty());
+    assert!(pasted(cx, session).is_empty());
+    assert!(!has(cx, window, "terminal-upload"));
+    let said = cx.update(|cx| shell::shell(cx).read(cx).said.clone());
+    assert_eq!(
+        said,
+        [
+            crate::t!("terminal-upload-too-large", name = "too big.bin", megabytes = "20"),
+            crate::t!("terminal-upload-empty", name = "empty"),
+            crate::t!("terminal-upload-unreadable", name = "missing"),
+            crate::t!("terminal-upload-picture-unreadable"),
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn uploads_are_chunked_and_a_failed_later_file_pastes_no_paths(cx: &mut TestAppContext) {
+    let (devbox, window, session) = far_terminal(cx, Daemon::default());
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("big.bin");
+    let second = temp.path().join("second.txt");
+    let bytes = vec![42; molf_proto::UPLOAD_PIECE * 5 + 7];
+    std::fs::write(&file, &bytes).unwrap();
+    std::fs::write(&second, b"second").unwrap();
+    devbox.0.hold_uploads.set(true);
+    drop_files(cx, window, &[file, second]);
+    assert_eq!(uploads(&devbox).len(), 4, "four chunks in flight at most");
+    assert!(pasted(cx, session).is_empty());
+    for reply in devbox.0.upload_replies.take() {
+        reply();
+    }
+    cx.run_until_parked();
+    let sent = uploads(&devbox);
+    assert_eq!(sent.len(), 6);
+    assert!(sent.iter().all(|piece| piece.upload == sent[0].upload && piece.size == bytes.len() as u64));
+    assert_eq!(sent.iter().flat_map(|piece| piece.bytes.clone()).collect::<Vec<_>>(), bytes);
+    for (i, piece) in sent.iter().enumerate() {
+        assert_eq!(piece.offset, (i * molf_proto::UPLOAD_PIECE) as u64);
+    }
+    devbox.0.refuse_upload.set(true);
+    devbox.0.hold_uploads.set(false);
+    for reply in devbox.0.upload_replies.take() {
+        reply();
+    }
+    cx.run_until_parked();
+    assert_eq!(uploads(&devbox).len(), 7, "the second file was attempted");
+    assert!(pasted(cx, session).is_empty(), "the first file's path is also withheld");
+    assert!(!has(cx, window, "terminal-upload"));
+}
+
+/// A queued drop belongs to the process it was made for; skipping an old
+/// drop must still allow one made after the restart to reach the new shell.
+#[gpui_kit::test]
+fn a_restart_discards_old_upload_paths_but_keeps_new_drops(cx: &mut TestAppContext) {
+    let (devbox, window, session) = far_terminal(cx, Daemon::default());
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("note.txt");
+    std::fs::write(&file, b"note").unwrap();
+    devbox.0.hold_uploads.set(true);
+    drop_files(cx, window, std::slice::from_ref(&file));
+    drop_files(cx, window, std::slice::from_ref(&file));
+    assert_eq!(uploads(&devbox).len(), 1, "the second drop waits");
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            let mut info = shell.session(session).unwrap().clone();
+            info.incarnation += 1;
+            shell.on_update(1, Update::SessionChanged { session: info }, cx);
+        })
+    });
+    cx.run_until_parked();
+    drop_files(cx, window, std::slice::from_ref(&file));
+    for reply in devbox.0.upload_replies.take() {
+        reply();
+    }
+    cx.run_until_parked();
+    assert_eq!(uploads(&devbox).len(), 2, "the new drop follows, the stale queued drop never uploads");
+    assert!(pasted(cx, session).is_empty(), "the in-flight old drop never pastes");
+    for reply in devbox.0.upload_replies.take() {
+        reply();
+    }
+    cx.run_until_parked();
+    let sent = uploads(&devbox);
+    assert_eq!(pasted(cx, session), [format!("/r/uploads/1/{}.txt", sent[1].upload)]);
+    assert!(!has(cx, window, "terminal-upload"));
 }

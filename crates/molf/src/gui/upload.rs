@@ -13,7 +13,7 @@ use std::sync::{
 
 use futures::{StreamExt as _, channel::oneshot, stream::FuturesUnordered};
 use gpui_kit::AsyncApp;
-use molf_proto::{Call, CallError, CallResult, SessionId, UPLOAD_PIECE, Upload, WirePath};
+use molf_proto::{Call, CallError, CallResult, ErrorCode, SessionId, UPLOAD_MAX, UPLOAD_PIECE, Upload, WirePath};
 
 use crate::gui::{shell, table::HostId};
 
@@ -40,6 +40,9 @@ pub async fn send(
     // The daemon does not take an empty file (D364).
     if bytes.is_empty() {
         return Err(CallError::failed("an empty file"));
+    }
+    if bytes.len() as u64 > UPLOAD_MAX {
+        return Err(CallError::new(ErrorCode::TooLarge));
     }
     let upload = SERIAL.fetch_add(1, Ordering::Relaxed);
     let size = bytes.len() as u64;
@@ -78,7 +81,10 @@ pub async fn send(
                 answered = answered.max(end);
                 progress(answered, cx);
             }
-            Ok(CallResult::Uploaded { path }) => return Ok(path),
+            Ok(CallResult::Uploaded { path }) => {
+                progress(size, cx);
+                return Ok(path);
+            }
             Ok(CallResult::Error(error)) => return Err(error),
             Ok(other) => {
                 tracing::warn!(upload, "an upload answered with {other:?}");

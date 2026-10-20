@@ -1523,11 +1523,12 @@ chat-picture-too-many = { $most ->
 terminal-upload-progress = Sending to { $host }: { $percent }%
 # Why nothing was pasted. $reason is a whole sentence about the failure.
 terminal-upload-failed = { $name } could not be sent to { $host }: { $reason } Nothing was pasted.
-terminal-upload-picture-failed = The picture could not be sent to { $host }: { $reason } Nothing was pasted.
-# A picture pasted into a terminal of this machine, kept by its daemon.
-terminal-upload-picture-failed-here = The picture could not be saved for the session: { $reason } Nothing was pasted.
+terminal-upload-picture-unreadable = The clipboard picture could not be read. Nothing was pasted.
+terminal-upload-picture-save-failed = The clipboard picture could not be saved temporarily. Nothing was pasted.
 terminal-upload-too-large = { $name } is larger than { $megabytes } MB. Nothing was pasted.
 terminal-upload-folder = { $name } is a folder, and only files can be sent to { $host }. Nothing was pasted.
+terminal-upload-not-file = { $name } is not a regular file. Nothing was pasted.
+terminal-upload-empty = { $name } is empty. Nothing was pasted.
 terminal-upload-unreadable = { $name } could not be read. Nothing was pasted.
 terminal-upload-too-many = { $most ->
     [one] One file can be sent at a time. Nothing was pasted.

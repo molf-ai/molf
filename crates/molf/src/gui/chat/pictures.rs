@@ -201,16 +201,16 @@ fn agent_takes(format: image::ImageFormat) -> bool {
     )
 }
 
-/// A picture's bytes as the agent is handed them, with no tile to draw: as
-/// they are for a kind it takes, made a PNG for another (D451). `None` for
-/// bytes that are no picture the window can read. Slow for a big one made
-/// a PNG: off the main thread.
-pub fn for_agent(bytes: Vec<u8>) -> Option<Vec<u8>> {
+/// A clipboard screenshot staged as a PNG for a remote terminal (D451).
+/// Decode even PNGs so corrupt clipboard data is refused before uploading.
+/// Run off the main thread, as for a chat picture's tile.
+pub fn as_png(bytes: Vec<u8>) -> Option<Vec<u8>> {
     let format = image::guess_format(&bytes).ok()?;
-    if agent_takes(format) {
+    let decoded = image::load_from_memory_with_format(&bytes, format).ok()?;
+    if format == image::ImageFormat::Png {
         return Some(bytes);
     }
-    png(&image::load_from_memory_with_format(&bytes, format).ok()?)
+    png(&decoded)
 }
 
 fn png(picture: &image::DynamicImage) -> Option<Vec<u8>> {
@@ -242,10 +242,10 @@ mod tests {
         let prepared = prepare(tiff).unwrap();
         assert_eq!(image::guess_format(&prepared.bytes).unwrap(), image::ImageFormat::Png);
         assert!(prepare(b"just some text".to_vec()).is_err());
-        assert_eq!(for_agent(png_bytes.clone()), Some(png_bytes), "with no tile, a PNG as it is");
-        let made = for_agent(tiny(image::ImageFormat::Bmp)).unwrap();
+        assert_eq!(as_png(png_bytes.clone()), Some(png_bytes), "with no tile, a PNG as it is");
+        let made = as_png(tiny(image::ImageFormat::Bmp)).unwrap();
         assert_eq!(image::guess_format(&made).unwrap(), image::ImageFormat::Png);
-        assert_eq!(for_agent(b"%PDF-1.7".to_vec()), None);
+        assert_eq!(as_png(b"%PDF-1.7".to_vec()), None);
         assert!(is_picture(&tiny(image::ImageFormat::Bmp)) && !is_picture(b"%PDF-1.7"));
         assert!(named_as_picture(std::path::Path::new("/a/Screenshot 1.PNG")));
         assert!(!named_as_picture(std::path::Path::new("/a/main.rs")));

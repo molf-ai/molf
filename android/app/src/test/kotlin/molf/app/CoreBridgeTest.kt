@@ -678,7 +678,7 @@ class CoreBridgeTest {
     // ------------------------------------------------------------ fixtures
 
     private val workstation = HostInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), HostStatus(HostKind.CONNECTED, HostReason.CONNECTED, null), 2u, 1u, false, false, false)
-    private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
+    private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", running = true, agent = AgentRow("claude-code", AgentDot.WAITING, seen = false))
     private val shell = SessionRow(2u, 1u, "~", "/home/me", running = true, agent = null)
     private val picture = ScreenSnapshot(3u, 40u, emptyList(), 0u, ScrollPosition(0u, 0f), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
 

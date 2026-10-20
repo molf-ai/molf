@@ -23,15 +23,10 @@ impl AgentTrack {
         self.agent.as_ref().map(|agent| agent.name.as_str()).filter(|name| !name.is_empty())
     }
 
-    /// A new process in the session: whatever agent ran in the old one is
-    /// not in the new one (D62).
+    /// The session's process ended or a new one took its place: whatever
+    /// agent ran in the old one is not in the new one (D62).
     pub fn reset(&mut self) {
         *self = Self::default();
-    }
-
-    /// The session's process ended.
-    pub fn exited(&mut self) {
-        self.agent = None;
     }
 
     /// One report. Only the root record is the program itself; a child

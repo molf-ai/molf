@@ -4655,7 +4655,6 @@ dependencies = [
  "i18n-embed",
  "i18n-embed-fl",
  "ksni",
- "libc",
  "molf-client",
  "molf-core",
  "molf-keymap",
@@ -4808,7 +4807,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml 1.1.8+spec-1.1.0",
  "tracing",
  "tungstenite",
  "windows-sys 0.61.2",
@@ -4852,7 +4850,6 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "sha2 0.11.0",
- "tracing",
 ]
 
 [[package]]

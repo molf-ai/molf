@@ -62,7 +62,7 @@ pub struct SessionInfo {
     pub id: SessionId,
     /// Grows with every new pty in this session.
     pub incarnation: u32,
-    /// The name the ladder chose (S4): person > first prompt > folder.
+    /// The name the ladder chose (S4): person > agent > folder.
     pub name: String,
     #[serde(default)]
     pub user_name: Option<String>,

@@ -114,8 +114,8 @@ class ScreensTest {
         hears = false,
     )
     private val homeRows = listOf(
-        SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false)),
-        SessionRow(2u, 1u, "nixos", "/home/me/nixos", running = true, agent = AgentRow("claude", AgentDot.WORKING, seen = false)),
+        SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = AgentRow("claude-code", AgentDot.WAITING, seen = false)),
+        SessionRow(2u, 1u, "nixos", "/home/me/nixos", running = true, agent = AgentRow("claude-code", AgentDot.WORKING, seen = false)),
         SessionRow(3u, 1u, "review voice plan", "/home/me/projects/molf", running = true, agent = AgentRow("codex", AgentDot.DONE, seen = false)),
         SessionRow(4u, 1u, "build", "/home/me/projects/molf", running = true, agent = null),
         SessionRow(5u, 1u, "~", "/home/me", running = true, agent = null),
@@ -541,7 +541,7 @@ class ScreensTest {
         scrollLen = 14u,
         mouse = false,
     )
-    private val fixing = SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = AgentRow("claude", AgentDot.WAITING, seen = false))
+    private val fixing = SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = AgentRow("claude-code", AgentDot.WAITING, seen = false))
     private val noActions = object : TerminalActions {
         override fun resize(cols: Int, rows: Int) {}
         override fun text(text: String) {}

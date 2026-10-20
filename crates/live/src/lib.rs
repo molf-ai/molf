@@ -61,7 +61,7 @@ pub const POLL: Duration = Duration::from_millis(25);
 /// daemon to start.
 pub const STARTUP: Duration = Duration::from_secs(20);
 
-/// Everything after the start: a keystroke's echo, a layout write, a hook.
+/// Everything after the start: a keystroke's echo, a layout write, an agent's report.
 pub const SOON: Duration = Duration::from_secs(8);
 
 /// Polls `probe` until it has an answer, or panics with `what` after

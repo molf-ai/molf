@@ -7,16 +7,15 @@ publish.workspace = true
 # The daemon (A2) and the program that runs it (spec/remote.md RM1, D202).
 #
 # The library is the daemon: everything that must outlive the window — ptys
-# and the terminal engine, the list of sessions, agent hooks and the daemon's
-# own settings. No GPUI here — nothing in it knows a window exists. It is a
+# and the terminal engine, the list of sessions, what agents report and the
+# daemon's own settings. No GPUI here — nothing in it knows a window exists. It is a
 # library and not only the binary's modules because tests (here and the
 # phone's core in `molf-mobile`) run the same daemon inside their own process
 # (DM7).
 #
 # The binary is that daemon as a program of its own and the commands beside
 # it: no GPUI, no D-Bus, no sound — static under musl, so the file that runs
-# here every day is the one that goes to a server. The agents' hook is the
-# same file under another name.
+# here every day is the one that goes to a server.
 [lib]
 name = "molf_server"
 path = "src/lib.rs"
@@ -62,10 +61,9 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Threading",
 ] }
 
-# The hook's tests live here because cargo hands the path of a built binary
-# (`CARGO_BIN_EXE_molf-server`) only to the tests of the package that owns
-# it. The end-to-end path — shim, generated hooks, this binary, the socket —
-# can only be driven from where the binary is.
+# The command line's tests (`login`, `proxy`) live here because cargo hands
+# the path of a built binary (`CARGO_BIN_EXE_molf-server`) only to the tests
+# of the package that owns it.
 [dev-dependencies]
 # Signals the tests send a daemon of their own.
 libc.workspace = true
@@ -74,9 +72,6 @@ libc.workspace = true
 molf-client = { workspace = true, features = ["tls", "testing"] }
 serde_json.workspace = true
 tempfile = "3"
-# What Codex itself parses `-c` values with; the tests read the generated
-# overrides the way the CLI will.
-toml = "1"
 
 [lints]
 workspace = true

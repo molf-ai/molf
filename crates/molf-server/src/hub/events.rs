@@ -92,7 +92,7 @@ impl Hub {
                 if registry.shutting_down {
                     return;
                 }
-                entry.meta.lock().unwrap().agent.exited();
+                entry.meta.lock().unwrap().agent.reset();
                 if registry.remove(id) == Removed::Listed {
                     registry.broadcast(Update::SessionRemoved { session: id });
                 }

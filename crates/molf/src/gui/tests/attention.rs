@@ -9,7 +9,7 @@ fn agent_changed(cx: &mut TestAppContext, daemon: &Daemon, id: u64, state: molf_
     let info = {
         let mut sessions = daemon.0.sessions.borrow_mut();
         let info = sessions.iter_mut().find(|s| s.id.0 == id).expect("a made-up session");
-        info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen: false });
+        info.agent = Some(molf_proto::AgentInfo { name: "claude-code".into(), state, what: None, seen: false });
         info.clone()
     };
     cx.update(|cx| {
@@ -34,7 +34,7 @@ fn start_focused(cx: &mut TestAppContext, daemon: &Daemon) -> AnyWindowHandle {
 
 /// S11: one system notification per transition into "waiting" and into
 /// "finished" of a session out of sight, naming it; none for "working",
-/// none for a hook that repeats the state, none for the session in front of
+/// none for a report that repeats the state, none for the session in front of
 /// the focused window.
 #[gpui_kit::test]
 fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
@@ -51,7 +51,7 @@ fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
     assert_eq!(titles(cx).len(), 1);
     assert!(titles(cx)[0].contains("session 1"), "names the session: {:?}", titles(cx));
     agent_changed(cx, &daemon, 1, AgentState::Waiting);
-    assert_eq!(titles(cx).len(), 1, "a repeated hook is not a new request");
+    assert_eq!(titles(cx).len(), 1, "a repeated report is not a new request");
     agent_changed(cx, &daemon, 1, AgentState::Done);
     assert_eq!(titles(cx).len(), 2);
     assert!(titles(cx)[1].contains("session 1"), "{:?}", titles(cx));
@@ -103,7 +103,7 @@ fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
     // Session 2 is the tab in front; its agent finished while nobody heard.
     if let Some(info) = daemon.0.sessions.borrow_mut().iter_mut().find(|s| s.id.0 == 2) {
         info.agent = Some(molf_proto::AgentInfo {
-            name: "claude".into(),
+            name: "claude-code".into(),
             state: molf_proto::AgentState::Done,
             what: None,
             seen: false,

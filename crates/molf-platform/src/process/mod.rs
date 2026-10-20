@@ -34,13 +34,6 @@ pub fn alive(pid: u32) -> bool {
     imp::alive(pid)
 }
 
-/// Whether `pid` is proven gone. Never for `0`, nor on Unix for a number
-/// `kill(2)` would read as a process group: a pid from an untrusted source —
-/// a hook's run token — must not turn into `kill(0)`.
-pub fn gone(pid: u32) -> bool {
-    imp::gone(pid)
-}
-
 /// Ends `pid` at once: `SIGKILL`, `TerminateProcess`. The last resort.
 pub fn kill(pid: u32) -> io::Result<()> {
     imp::kill(pid)
@@ -184,13 +177,13 @@ mod tests {
     fn a_child_is_alive_until_killed() {
         let mut child = sleeper(30).spawn().unwrap();
         let pid = child.id();
-        assert!(alive(pid) && !gone(pid));
+        assert!(alive(pid));
         kill(pid).unwrap();
         child.wait().unwrap();
-        assert!(within(|| gone(pid)));
-        assert!(!alive(0) && !gone(0));
+        assert!(within(|| !alive(pid)));
+        assert!(!alive(0));
         #[cfg(unix)]
-        assert!(!gone(u32::MAX), "a negative group, never proven gone");
+        assert!(!alive(u32::MAX), "a negative group is no process");
     }
 
     #[test]

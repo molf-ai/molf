@@ -219,7 +219,7 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
     let window = start(cx, 4);
     change(cx, 1, |info| {
         info.agent = Some(molf_proto::AgentInfo {
-            name: "claude".into(),
+            name: "claude-code".into(),
             state: molf_proto::AgentState::Working,
             what: None,
             seen: true,

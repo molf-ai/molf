@@ -371,7 +371,7 @@ pub fn chip(
         )
 }
 
-/// A tile with a letter, standing for an agent or a provider.
+/// A tile with a letter, standing for a provider.
 pub fn letter(colors: Colors, text: impl Into<SharedString>, side: f32) -> impl IntoElement {
     div()
         .size(rems_from_px(side))

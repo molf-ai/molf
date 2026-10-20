@@ -54,7 +54,7 @@ libc = "0.2"
 # features it calls.
 windows-sys = "0.61"
 # AF_UNIX on Windows: the same socket, readiness and half-close as on Unix,
-# which the order of agent hooks rests on (plan/windows.md, slice 2).
+# which the ssh proxy's relay rests on (plan/windows.md, slice 2).
 uds_windows = "1.2"
 # The microphone (V3, D135). From master until 0.19 is released: the PipeWire host's
 # capture fixes (buffer offset, detection without XDG_RUNTIME_DIR) are not

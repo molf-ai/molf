@@ -564,7 +564,7 @@ settings-try-it = Try it
 settings-send-test = Send test notification
 settings-test-about = Shows one now, with the sound above.
 settings-test-sent = Sent. If nothing showed up, the desktop blocks molf’s notifications.
-settings-notify-note = Only agents molf tracks can notify: see Daemon · Agents. A session you are looking at never notifies.
+settings-notify-note = Only agents that report their state can notify: see Daemon · Agents. A session you are looking at never notifies.
 notify-test-title = molf
 notify-test-body = This is how an agent’s notification looks.
 

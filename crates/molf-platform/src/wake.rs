@@ -3,7 +3,7 @@
 //! Both ends use this: the daemon's thread per client, and the client's one
 //! thread for its socket. A connection blocks in `poll` on two descriptors:
 //! its socket and the read end of a pipe. Anybody with something for that
-//! client — the screen pump, the hook listener — writes a byte.
+//! client — the screen pump, a session's event — writes a byte.
 //! The alternative the spike used was a 16 ms read timeout as a frame clock,
 //! which is sixty wake-ups a second per client with nothing to say (A8).
 //!

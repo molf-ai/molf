@@ -33,7 +33,7 @@ impl Ask {
     }
 
     /// A new request, worth one note: the agent moved into waiting or
-    /// finished, unseen, or waits for something else now. A repeated hook
+    /// finished, unseen, or waits for something else now. A repeated report
     /// that changes nothing is not one.
     pub fn new_in(before: Option<&AgentInfo>, now: Option<&AgentInfo>) -> Option<Self> {
         let agent = now?;
@@ -246,7 +246,7 @@ mod tests {
             cols: 80,
             rows: 24,
             lifecycle: Lifecycle::Running,
-            agent: Some(AgentInfo { name: "claude".into(), state, what: None, seen }),
+            agent: Some(AgentInfo { name: "claude-code".into(), state, what: None, seen }),
         }
     }
 
@@ -264,14 +264,14 @@ mod tests {
         attention
     }
 
-    /// One note per transition, as configured; a repeated hook is none;
+    /// One note per transition, as configured; a repeated report is none;
     /// the note goes once the agent moves on.
     #[test]
     fn a_transition_is_news_once() {
         let mut a = attention();
         a.apply(changed(with_agent(1, AgentState::Working, false)));
         assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [Effect::Note(k(1), Ask::Waiting)]);
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [], "a repeated hook");
+        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [], "a repeated report");
         let mut asks_else = with_agent(1, AgentState::Waiting, false);
         asks_else.agent.as_mut().unwrap().what = Some("another question".into());
         assert_eq!(a.apply(changed(asks_else)), [Effect::Note(k(1), Ask::Waiting)]);

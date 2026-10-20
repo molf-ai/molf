@@ -90,8 +90,6 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
-# A child that leads a terminal, as a session does, for counting them (D223).
-libc.workspace = true
 fluent-syntax = "0.12"
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"

@@ -155,6 +155,18 @@ pub struct AutomaticSwitch {
     pub window: UsageWindow,
     pub percent: f32,
     pub at: u64,
+    /// Enrolled sessions; completion is published after startup and submit.
+    /// A boxed slice keeps the two providers' state small on the wire enum stack.
+    #[serde(default, skip_serializing_if = "<[AutomaticMove]>::is_empty")]
+    pub moves: Box<[AutomaticMove]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutomaticMove {
+    pub session: SessionId,
+    pub folder: WirePath,
+    /// None while pending; true only after the continuation was submitted.
+    pub continued: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -263,13 +275,15 @@ pub enum MoveState {
     AfterTurn,
     /// Claude Code is being stopped and started again on the account.
     Moving,
-    /// It could not be moved; it runs on where it was.
+    /// The move could not finish; startup failures need attention on the target.
     Failed { why: MoveFailure },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MoveFailure {
+    /// The resumed CLI did not reach a recognized input prompt in time.
+    Startup,
     /// Claude Code is the session's own program, not something a shell
     /// started: there would be no prompt to start it again at.
     NoShell,

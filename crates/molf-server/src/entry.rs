@@ -44,6 +44,8 @@ pub struct Meta {
     pub ports: Vec<molf_proto::ListeningPort>,
     pub queue: crate::queue::Queue,
     pub last_reply: Option<String>,
+    /// The run working when an automatic account move was requested (D453).
+    pub move_working_run: Option<String>,
 }
 
 impl Meta {
@@ -112,6 +114,8 @@ pub struct Entry {
     /// copy the program makes goes to that client's machine (OSC 52), not
     /// to whichever window happens to hold this machine's seat.
     pub last_typist: AtomicU64,
+    /// Any person's input cancels startup automation in that terminal.
+    pub input_epoch: AtomicU64,
     /// The client whose theme answers a program here (T11): who typed last,
     /// or started the session; 0 for nobody. Not `last_typist`, which a
     /// session's creator is not until it types.
@@ -148,6 +152,7 @@ impl Entry {
             history_touched: AtomicBool::new(false),
             history_read: AtomicBool::new(false),
             last_typist: AtomicU64::new(0),
+            input_epoch: AtomicU64::new(0),
             theme_of: AtomicU64::new(0),
             render: Mutex::new(None),
             published: Mutex::new(Published::default()),

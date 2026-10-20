@@ -198,6 +198,7 @@ pub struct MoveFailed {
 /// the daemon's log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum MoveWhy {
+    Startup,
     /// Claude Code is the session's own program, or behind tmux or ssh:
     /// there is no shell to start it again at.
     NoShell,
@@ -341,6 +342,7 @@ impl From<Limit> for UsageLimit {
 impl From<&MoveFailure> for MoveWhy {
     fn from(why: &MoveFailure) -> Self {
         match why {
+            MoveFailure::Startup => MoveWhy::Startup,
             MoveFailure::NoShell => MoveWhy::NoShell,
             MoveFailure::NotInteractive => MoveWhy::NotInteractive,
             MoveFailure::NoTranscript => MoveWhy::NoTranscript,
@@ -392,6 +394,7 @@ mod tests {
             list: vec![account("/a", None, Some(report(NOW, 96.0, 20.0)))],
             active: WirePath::from("/a"),
             automatic: Some(molf_proto::AutomaticSwitch {
+                moves: Box::default(),
                 from: WirePath::from("/b"),
                 to: WirePath::from("/a"),
                 window: molf_proto::UsageWindow::SevenDay,

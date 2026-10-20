@@ -65,6 +65,8 @@ pub struct Timing {
     /// How long a server stopped from its port's chip has to let go of the
     /// port after SIGTERM before what still holds it gets SIGKILL (D432).
     pub port_grace: Duration,
+    /// Startup consents after an account move; never watched indefinitely.
+    pub move_startup: Duration,
 }
 
 impl Default for Timing {
@@ -79,6 +81,7 @@ impl Default for Timing {
             submit_picture: Duration::from_secs(5),
             submit_confirm: Duration::from_millis(1500),
             port_grace: Duration::from_secs(3),
+            move_startup: Duration::from_secs(20),
         }
     }
 }
@@ -98,7 +101,7 @@ impl Timing {
     pub fn to_env(&self) -> String {
         let ms = |d: Duration| d.as_millis();
         format!(
-            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},submit_settle={},submit_picture={},submit_confirm={},port_grace={}",
+            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},submit_settle={},submit_picture={},submit_confirm={},port_grace={},move_startup={}",
             ms(self.net_handshake),
             ms(self.guest_wait),
             ms(self.login_shell),
@@ -108,6 +111,7 @@ impl Timing {
             ms(self.submit_picture),
             ms(self.submit_confirm),
             ms(self.port_grace),
+            ms(self.move_startup),
         )
     }
 
@@ -131,6 +135,7 @@ impl Timing {
                 "submit_picture" => &mut self.submit_picture,
                 "submit_confirm" => &mut self.submit_confirm,
                 "port_grace" => &mut self.port_grace,
+                "move_startup" => &mut self.move_startup,
                 _ => {
                     tracing::warn!("{ENV}: no wait called {name}");
                     continue;

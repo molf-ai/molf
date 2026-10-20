@@ -100,17 +100,39 @@ struct Stage {
 /// it: the stand-in runs behind molf's shim, on the default account, and
 /// its run says which conversation it is in, as `SessionStart` would.
 fn stage() -> Stage {
-    let (daemon, home) = start_at_home();
+    stage_with("plain")
+}
+
+fn stage_with(mode: &str) -> Stage {
+    let temp = temp_dir("molf-a");
+    let home = home(temp.path());
+    let mut dirs =
+        molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    dirs.home = Some(home.clone());
+    let hub = molf_server::run_in_process_with(
+        dirs.clone(),
+        Box::new(molf_server::SystemAddresses),
+        molf_server::Timing { move_startup: Duration::from_secs(4), ..Default::default() },
+    )
+    .unwrap();
+    let daemon = Daemon { hub, dirs, _temp: temp };
     let peer = connect(&daemon);
     accounts_until(&peer, |a| a.list.len() == 2);
     let root = daemon._temp.path().to_path_buf();
     let (bin, reports) = (root.join("fake bin"), root.join("reports"));
     stand_in(&bin, &reports);
+    std::fs::write(bin.join("claude"), include_str!("fixtures/account-startup.py")).unwrap();
+    std::fs::write(reports.join("mode"), mode).unwrap();
     shims_for(&daemon, &bin);
     let project = folder(&root, "project");
     let shell = shell_in_front(&bin, &daemon.dirs.shim_dir());
     let session = peer.spawn_program(&project, Some(shell.to_str().unwrap()), &[]);
-    peer.type_line(&session, "claude --model opus 'fix it'");
+    let command = if mode == "plain" {
+        "claude --model opus 'fix it'"
+    } else {
+        "claude --model opus --dangerously-skip-permissions 'fix it'"
+    };
+    peer.type_line(&session, command);
     if !until(|| launches(&reports).len() == 1) {
         let mut replica = peer.attach(session.id);
         peer.settle(session.id, &mut replica);
@@ -400,4 +422,109 @@ fn a_new_claude_account_is_started_in_its_folder_and_then_listed() {
     let report = std::fs::read_to_string(reports.join("claude")).unwrap();
     assert_eq!(report.trim_end(), format!("config={}", b.display()));
     assert!(Path::new(&b).is_dir());
+}
+
+impl Stage {
+    fn automatic(&self) {
+        let mut state = accounts(&self.peer);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        for account in &mut state.list {
+            account.usage = Usage {
+                problem: None,
+                report: Some(UsageReport {
+                    at: now,
+                    five_hour: Some(Limit {
+                        percent: if account.default { 95.0 } else { 10.0 },
+                        resets_at: Some(now + 3600),
+                    }),
+                    seven_day: Some(Limit { percent: 10.0, resets_at: Some(now + 86400) }),
+                    scoped: Vec::new(),
+                }),
+            };
+        }
+        // The background poller can publish its tokenless snapshot between
+        // this injected report and policy evaluation. Wait for the choice,
+        // not for an assumed ordering between those two producers.
+        assert!(until(|| {
+            self.daemon.hub.publish_accounts(
+                Provider::Claude,
+                state.list.clone(),
+                Some((self.home.join(".claude"), true)),
+            );
+            accounts(&self.peer).automatic.is_some()
+        }));
+    }
+
+    fn keys(&self) -> Vec<u8> {
+        let (pid, _) = launches(&self.reports).into_iter().find(|(pid, _)| *pid != self.pid).unwrap();
+        std::fs::read(self.reports.join(format!("keys-{pid}"))).unwrap_or_default()
+    }
+}
+
+#[test]
+fn automatic_move_answers_startup_consents_and_continues_a_working_turn() {
+    let stage = stage_with("consents");
+    stage.hook(Signal::Working);
+    stage.automatic();
+    assert_eq!(accounts(&stage.peer).moves[0].state, MoveState::AfterTurn);
+    stage.hook(Signal::Done);
+    accounts_until(&stage.peer, |a| a.moves.is_empty());
+    assert_eq!(stage.keys(), b"\x1b[B\r\x1b[B\r\x1b[200~Continue where you left off.\x1b[201~\r");
+    assert_eq!(std::fs::read_to_string(stage.reports.join("submitted")).unwrap(), "Continue where you left off.\n");
+    assert!(!stage.reports.join("unexpected-key").exists());
+    assert_eq!(accounts(&stage.peer).automatic.unwrap().moves[0].continued, Some(true));
+}
+
+#[test]
+fn automatic_move_leaves_an_unknown_screen_untouched() {
+    let stage = stage_with("unknown");
+    stage.hook(Signal::Working);
+    stage.automatic();
+    stage.hook(Signal::Done);
+    accounts_until(&stage.peer, |a| a.moves.iter().any(|m| m.state == MoveState::Failed { why: MoveFailure::Startup }));
+    assert!(stage.keys().is_empty());
+    assert!(!stage.reports.join("submitted").exists());
+    assert_eq!(accounts(&stage.peer).automatic.unwrap().moves[0].continued, None);
+}
+
+#[test]
+fn automatic_move_answers_consents_but_does_not_submit_to_an_idle_agent() {
+    let stage = stage_with("consents");
+    stage.hook(Signal::Done);
+    stage.automatic();
+    accounts_until(&stage.peer, |a| a.moves.is_empty());
+    assert_eq!(stage.keys(), b"\x1b[B\r\x1b[B\r");
+    assert!(!stage.reports.join("submitted").exists());
+    assert_eq!(accounts(&stage.peer).automatic.unwrap().moves[0].continued, Some(false));
+}
+
+#[test]
+fn a_limit_record_continues_even_if_the_stop_hook_already_made_the_agent_idle() {
+    let stage = stage_with("consents");
+    std::fs::write(&stage.transcript, "{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\"}\n")
+        .unwrap();
+    stage.hook(Signal::Done);
+    stage.automatic();
+    accounts_until(&stage.peer, |a| a.moves.is_empty());
+    assert_eq!(std::fs::read_to_string(stage.reports.join("submitted")).unwrap(), "Continue where you left off.\n");
+}
+
+#[test]
+fn a_choice_changed_during_startup_continues_only_on_the_final_account() {
+    let stage = stage_with("consents");
+    stage.hook(Signal::Working);
+    stage.automatic();
+    stage.hook(Signal::Done);
+    stage.relaunch();
+    stage.peer.ok(Call::SetAccount { dir: stage.home.join(".claude").into(), provider: Provider::Claude });
+    accounts_until(&stage.peer, |a| a.moves.is_empty());
+    assert_eq!(launches(&stage.reports).len(), 3);
+    let records: Vec<_> = std::fs::read_dir(&stage.reports)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("keys-"))
+        .map(|entry| std::fs::read(entry.path()).unwrap())
+        .collect();
+    assert_eq!(records.iter().filter(|keys| keys.windows(8).any(|w| w == b"Continue")).count(), 1);
+    assert_eq!(std::fs::read_to_string(stage.reports.join("submitted")).unwrap(), "Continue where you left off.\n");
 }

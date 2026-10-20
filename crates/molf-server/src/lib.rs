@@ -176,6 +176,16 @@ impl InProcess {
         self.hub.agent_event(event);
     }
 
+    /// The account poller's result, supplied by an in-process daemon test.
+    pub fn publish_accounts(
+        &self,
+        provider: molf_proto::Provider,
+        list: Vec<molf_proto::Account>,
+        active: Option<(std::path::PathBuf, bool)>,
+    ) {
+        self.hub.publish_accounts(provider, list, active);
+    }
+
     /// The local recogniser's process while its model is loaded (D385).
     pub fn whisper_pid(&self) -> Option<u32> {
         self.hub.whisper().pid()

@@ -529,8 +529,14 @@ fn automatic(accounts: &mut Accounts, at: u64) {
     let from = accounts.active.clone();
     let to = accounts.list.iter().find(|account| account.dir != from).unwrap().dir.clone();
     accounts.active = to.clone();
-    accounts.automatic =
-        Some(molf_proto::AutomaticSwitch { from, to, window: molf_proto::UsageWindow::SevenDay, percent: 95.0, at });
+    accounts.automatic = Some(molf_proto::AutomaticSwitch {
+        from,
+        to,
+        window: molf_proto::UsageWindow::SevenDay,
+        percent: 95.0,
+        at,
+        moves: Box::default(),
+    });
 }
 
 #[gpui_kit::test]
@@ -644,4 +650,46 @@ fn a_session_gone_under_a_call_is_not_said(cx: &mut TestAppContext) {
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.fail(crate::gui::table::LOCAL, &refused, cx)));
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).said.len()), 1, "another refusal is said");
+}
+
+#[gpui_kit::test]
+fn an_automatic_move_is_toasted_once_after_its_continuation(cx: &mut TestAppContext) {
+    let daemon = daemon_with_both(30.0);
+    start_with(cx, 1, daemon);
+    let publish = |cx: &mut TestAppContext, accounts| {
+        cx.update(|cx| {
+            shell::shell(cx).update(cx, |shell, cx| {
+                shell.on_update(
+                    0,
+                    Update::StateChanged(molf_proto::StateChange::of_accounts(Provider::Claude, accounts)),
+                    cx,
+                );
+            })
+        });
+        cx.run_until_parked();
+    };
+    let mut accounts = claude_accounts(95.0);
+    automatic(&mut accounts, 100);
+    accounts.automatic.as_mut().unwrap().moves = vec![molf_proto::AutomaticMove {
+        session: molf_proto::SessionId(1),
+        folder: "/work/project".into(),
+        continued: None,
+    }]
+    .into();
+    let second = molf_proto::AutomaticMove {
+        session: molf_proto::SessionId(2),
+        folder: "/work/project".into(),
+        continued: None,
+    };
+    accounts.automatic.as_mut().unwrap().moves =
+        vec![accounts.automatic.as_ref().unwrap().moves[0].clone(), second].into();
+    publish(cx, accounts.clone());
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).informed.is_empty()), "the choice is not yet a completed move");
+    accounts.automatic.as_mut().unwrap().moves[0].continued = Some(true);
+    publish(cx, accounts.clone());
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).informed.is_empty()), "the other session still needs startup");
+    accounts.automatic.as_mut().unwrap().moves[1].continued = Some(false);
+    publish(cx, accounts.clone());
+    publish(cx, accounts);
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).informed.clone()), ["project: moved to second and continued"]);
 }

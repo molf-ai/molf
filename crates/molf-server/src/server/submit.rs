@@ -68,6 +68,9 @@ impl Connection {
     /// answer would take the message's Enter for one.
     fn submittable(&self, session: SessionId, incarnation: u32) -> Result<(Arc<Entry>, Arc<Session>), CallError> {
         let entry = self.hub.find(session)?;
+        if self.hub.accounts().claude.shown.lock().unwrap().moves.iter().any(|m| m.session == session) {
+            return Err(CallError::refused(RefusedReason::Busy));
+        }
         let current = entry.incarnation();
         if current != incarnation {
             return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));

@@ -58,7 +58,9 @@ enum Place {
 
 /// What came of one attempt to move a session.
 enum Moved {
-    Done,
+    Done {
+        continued: bool,
+    },
     /// A turn began meanwhile: it moves when that one ends.
     NotNow,
     /// Nothing to move any more: the agent ended, the session is gone, or
@@ -169,6 +171,7 @@ impl Hub {
         if policy.writer.is_none() {
             return;
         }
+        let entries = self.entries();
         let registry = self.registry.lock().unwrap();
         let mut shown = side.shown.lock().unwrap();
         let before = shown.clone();
@@ -177,7 +180,31 @@ impl Hub {
         match decide(&shown, &policy.history.cooldowns, threshold, now) {
             Decision::None => shown.auto_switch_blocked = None,
             Decision::Blocked(reason) => shown.auto_switch_blocked = Some(reason),
-            Decision::Switch { reason, until } => {
+            Decision::Switch { mut reason, until } => {
+                let mut moving = Vec::new();
+                if provider == Provider::Claude {
+                    for entry in &entries {
+                        let mut meta = entry.meta.lock().unwrap();
+                        if meta.agent.running() == Some(Agent::Claude)
+                            && shown.project_for(meta.cwd.cwd()).is_none()
+                            && meta.agent.conversation().is_some_and(|c| {
+                                account_of(&c.transcript).is_some_and(|from| !same_dir(from, reason.to.as_path()))
+                            })
+                        {
+                            meta.move_working_run = meta
+                                .agent
+                                .info()
+                                .filter(|a| a.state == molf_proto::AgentState::Working)
+                                .and_then(|_| meta.agent.run().map(str::to_owned));
+                            moving.push(molf_proto::AutomaticMove {
+                                session: entry.id,
+                                folder: meta.cwd.cwd().into(),
+                                continued: None,
+                            });
+                        }
+                    }
+                }
+                reason.moves = moving.into();
                 policy.history.cooldowns.retain(|c| c.until > now && c.dir != reason.from);
                 policy.history.cooldowns.push(Cooldown { dir: reason.from.clone(), until });
                 // The exclusion reaches disk before the choice: a crash
@@ -230,6 +257,11 @@ impl Hub {
             let mut shown = side.shown.lock().unwrap();
             choose(side, &mut shown, dir, None)?;
             registry.tell_changed(&StateChange::of_accounts(provider, shown.clone()));
+        }
+        if provider == Provider::Claude {
+            for entry in self.entries() {
+                entry.meta.lock().unwrap().move_working_run = None;
+            }
         }
         self.follow_account_choice(provider);
         Ok(())
@@ -293,6 +325,7 @@ impl Hub {
                         .project_for(&cwd)
                         .is_none_or(|p| !p.folder.as_path().starts_with(&folder) || p.folder.as_path() == folder);
                 if affected {
+                    entry.meta.lock().unwrap().move_working_run = None;
                     self.revisit_move(&entry, true);
                 }
             }
@@ -301,7 +334,7 @@ impl Hub {
         Ok(())
     }
 
-    fn session_account(&self, entry: &Entry) -> WirePath {
+    pub(super) fn session_account(&self, entry: &Entry) -> WirePath {
         let cwd = entry.meta.lock().unwrap().cwd.cwd().to_path_buf();
         self.accounts.claude.shown.lock().unwrap().account_for(&cwd).clone()
     }
@@ -388,13 +421,19 @@ impl Hub {
                 .any(|a| a.default && same_dir(a.dir.as_path(), &to));
             let outcome = hub.carry_move(&entry, &to, default);
             match outcome {
-                Moved::Done => {
+                Moved::Done { continued } => {
                     tracing::info!(session = %entry.id, account = %to.display(), "Claude Code moved");
                     // Chosen again while it moved: it moves on once the run
                     // just started there says which conversation it is.
                     let chosen = hub.session_account(&entry);
                     let again = !same_dir(chosen.as_path(), &to);
+                    if !again {
+                        hub.complete_automatic_move(&entry, &to, continued);
+                    }
                     hub.set_move(entry.id, again.then_some(MoveState::AfterTurn));
+                    if again {
+                        hub.revisit_move(&entry, false);
+                    }
                 }
                 Moved::Gone => hub.set_move(entry.id, None),
                 Moved::NotNow => hub.set_move(entry.id, Some(MoveState::AfterTurn)),
@@ -412,7 +451,7 @@ impl Hub {
 
     /// One move, start to end, on its own thread: blocks for as long as
     /// Claude Code takes to stop.
-    fn carry_move(&self, entry: &Entry, to: &Path, default: bool) -> Moved {
+    fn carry_move(self: &Arc<Self>, entry: &Arc<Entry>, to: &Path, default: bool) -> Moved {
         // What runs, as of now: a turn may have begun since it was decided.
         let (incarnation, run, conversation) = {
             let meta = entry.meta.lock().unwrap();
@@ -427,6 +466,7 @@ impl Hub {
             }
             (entry.incarnation(), run.to_string(), conversation.clone())
         };
+        let continue_turn = entry.meta.lock().unwrap().move_working_run.as_deref() == Some(&run);
         match account_of(&conversation.transcript) {
             None => return Moved::Failed(MoveFailure::NoTranscript),
             Some(from) if same_dir(from, to) => return Moved::Gone,
@@ -470,6 +510,7 @@ impl Hub {
         if !wait(STOP_WAIT, || molf_platform::process::gone(pid)) {
             return Moved::Failed(MoveFailure::DidNotStop);
         }
+        let continue_turn = continue_turn || accounts::startup::interrupted(&conversation.transcript);
         // And again now that it has stopped: its last lines were written
         // after the first copy. Should this one fail, it starts again where
         // it was rather than not at all.
@@ -504,14 +545,35 @@ impl Hub {
             return Moved::Gone;
         }
         std::thread::sleep(PROMPT_SETTLE);
+        let before = accounts::startup::screen(&session);
+        let epoch = entry.input_epoch.load(std::sync::atomic::Ordering::Acquire);
         let line = moves::claude_line(&shell, &to, default, &args);
         if session.write(format!("{line}\r").as_bytes()).is_err() {
             return Moved::Gone;
         }
-        match failed {
-            Some(why) => Moved::Failed(why),
-            None => Moved::Done,
+        let Some(run) = self.finish_move_startup(
+            entry,
+            &session,
+            super::account_startup::Startup {
+                account: &to,
+                conversation: &conversation.id,
+                args: &args,
+                incarnation,
+                epoch,
+                before: &before,
+            },
+        ) else {
+            return Moved::Failed(failed.unwrap_or(MoveFailure::Startup));
+        };
+        if let Some(why) = failed {
+            return Moved::Failed(why);
         }
+        let again = !same_dir(self.session_account(entry).as_path(), &to);
+        if continue_turn && !again && !self.continue_move(entry, &session, &run, &to, incarnation, epoch) {
+            return Moved::Failed(MoveFailure::Startup);
+        }
+        entry.meta.lock().unwrap().move_working_run = (continue_turn && again).then_some(run);
+        Moved::Done { continued: continue_turn && !again }
     }
 }
 

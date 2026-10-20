@@ -79,6 +79,7 @@ impl Shell {
         let link = self.link_mut(host);
         let event =
             accounts.automatic.as_ref().filter(|event| link.automatic_seen[index].as_ref() != Some(event)).cloned();
+        let completed = completed_moves(event.as_ref(), link.automatic_seen[index].as_ref());
         if let Some(event) = &event {
             link.automatic_seen[index] = Some(event.clone());
         }
@@ -124,7 +125,36 @@ impl Shell {
                 )
             })
             .collect();
-        let said = event.map(|event| {
+        let moved: Vec<_> = completed
+            .into_iter()
+            .map(|moved| {
+                let project = self.folder_at(host, moved.folder.as_path()).map(|f| f.name).unwrap_or_else(|| {
+                    moved
+                        .folder
+                        .as_path()
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| moved.folder.display())
+                });
+                let account = accounts
+                    .list
+                    .iter()
+                    .find(|a| a.dir == accounts.active)
+                    .map(short_label)
+                    .unwrap_or_else(|| accounts.active.display());
+                match (moved.continued == Some(true), self.far_name(host)) {
+                    (true, None) => t!("accounts-moved-continued", project = project, account = account),
+                    (false, None) => t!("accounts-moved-idle", project = project, account = account),
+                    (true, Some(host)) => {
+                        t!("accounts-moved-continued-on", project = project, account = account, host = host)
+                    }
+                    (false, Some(host)) => {
+                        t!("accounts-moved-idle-on", project = project, account = account, host = host)
+                    }
+                }
+            })
+            .collect();
+        let said = event.filter(|event| event.moves.is_empty()).map(|event| {
             let name = |dir: &molf_proto::WirePath| {
                 accounts
                     .list
@@ -146,7 +176,7 @@ impl Shell {
         if let Some(said) = said {
             self.inform(said, cx);
         }
-        for notice in notices {
+        for notice in notices.into_iter().chain(moved) {
             self.inform(notice, cx);
         }
     }
@@ -727,4 +757,33 @@ fn bar(percent: f32, theme: &Theme) -> impl IntoElement {
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// One result per project, after all its enrolled sessions finished. A
+/// pending or failed sibling must not be announced as successfully moved.
+fn completed_moves(
+    event: Option<&molf_proto::AutomaticSwitch>,
+    seen: Option<&molf_proto::AutomaticSwitch>,
+) -> Vec<molf_proto::AutomaticMove> {
+    let Some(event) = event else { return Vec::new() };
+    let seen = seen.filter(|old| old.at == event.at && old.from == event.from && old.to == event.to);
+    let mut completed = Vec::new();
+    for (index, moved) in event.moves.iter().enumerate() {
+        if event.moves[..index].iter().any(|m| m.folder == moved.folder) {
+            continue;
+        }
+        let siblings: Vec<_> = event.moves.iter().filter(|m| m.folder == moved.folder).collect();
+        if siblings.iter().any(|m| m.continued.is_none()) {
+            continue;
+        }
+        if seen.is_some_and(|old| {
+            siblings.iter().all(|m| old.moves.iter().any(|was| was.session == m.session && was.continued.is_some()))
+        }) {
+            continue;
+        }
+        let mut result = moved.clone();
+        result.continued = Some(siblings.iter().any(|m| m.continued == Some(true)));
+        completed.push(result);
+    }
+    completed
 }

@@ -287,6 +287,7 @@ struct AccountsSheet: View {
 
     private func failure(_ failed: MoveFailed) -> LocalizedStringResource {
         switch failed.why {
+        case .startup: .accountsFailedStartup(session: failed.name)
         case .noShell: .accountsFailedNoShell(session: failed.name)
         case .notInteractive: .accountsFailedPrint(session: failed.name)
         case .noTranscript: .accountsFailedNoTranscript(session: failed.name)

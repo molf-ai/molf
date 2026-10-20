@@ -29,6 +29,7 @@ pub mod codex_usage;
 pub mod moves;
 pub mod poll;
 pub mod projects;
+pub mod startup;
 pub mod usage;
 
 use std::{

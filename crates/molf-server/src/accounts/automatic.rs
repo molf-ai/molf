@@ -153,6 +153,7 @@ pub fn decide(accounts: &Accounts, cooldowns: &[Cooldown], threshold: f32, now: 
                 window,
                 percent: limit.percent,
                 at: now,
+                moves: Box::default(),
             },
             until: crossed.iter().map(|c| c.2).max().unwrap(),
         },

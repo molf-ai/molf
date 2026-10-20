@@ -618,6 +618,7 @@ fn queue_preview_and_automatic_switch_fields_are_additive_in_both_encodings() {
     }
     let mut state = accounts();
     state.automatic = Some(AutomaticSwitch {
+        moves: Box::default(),
         from: WirePath::from("/a"),
         to: WirePath::from("/b"),
         window: UsageWindow::SevenDay,
@@ -842,5 +843,23 @@ fn reading_a_file_is_a_call_and_its_refusal_is_typed() {
         for back in round_trip(&CallResult::FileRefused(failure.clone())) {
             assert!(matches!(back, CallResult::FileRefused(f) if f == failure));
         }
+    }
+}
+
+#[test]
+fn automatic_move_completion_is_additive_and_round_trips() {
+    let old = json!({"from":"/a", "to":"/b", "window":"five_hour", "percent":95.0, "at":123});
+    for encoding in BOTH {
+        let event: AutomaticSwitch = encoding.decode(&encoding.encode(&old).unwrap()).unwrap();
+        assert!(event.moves.is_empty());
+    }
+    let mut event: AutomaticSwitch = serde_json::from_value(old).unwrap();
+    event.moves =
+        vec![AutomaticMove { session: SessionId(1), folder: "/project".into(), continued: Some(true) }].into();
+    for back in round_trip(&event) {
+        assert_eq!(back, event);
+    }
+    for back in round_trip(&MoveState::Failed { why: MoveFailure::Startup }) {
+        assert_eq!(back, MoveState::Failed { why: MoveFailure::Startup });
     }
 }

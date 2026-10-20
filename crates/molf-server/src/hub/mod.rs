@@ -35,6 +35,7 @@
 //! the other way round; and `registry` then `config`, which is written under
 //! it so that a subscriber's snapshot and every change after it agree (D259).
 
+mod account_startup;
 mod accounts;
 mod agents;
 pub(crate) mod chat;

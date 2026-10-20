@@ -56,6 +56,17 @@
         }
       }
     },
+    "accountsFailedStartup" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%(session)@: Claude Code needs attention after moving"
+          }
+        }
+      }
+    },
     "accountsFailedDidNotStop" : {
       "extractionState" : "manual",
       "localizations" : {

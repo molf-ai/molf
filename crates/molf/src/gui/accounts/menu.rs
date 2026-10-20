@@ -299,6 +299,7 @@ fn moves(shown: &Shown, theme: &Theme) -> Option<AnyElement> {
 
 fn failure(session: &str, why: &MoveFailure) -> String {
     match why {
+        MoveFailure::Startup => t!("accounts-failed-startup", session = session),
         MoveFailure::NoShell => t!("accounts-failed-no-shell", session = session),
         MoveFailure::NotInteractive => t!("accounts-failed-print", session = session),
         MoveFailure::NoTranscript => t!("accounts-failed-no-transcript", session = session),

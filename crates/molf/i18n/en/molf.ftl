@@ -1637,3 +1637,9 @@ project-switch-open-here = { $host } · open here
 project-switch-unsorted = Unsorted
 project-fold = Fold or unfold project
 project-needs-you = An agent here is waiting for you
+
+accounts-failed-startup = { $session }: Claude Code needs attention after moving
+accounts-moved-continued = { $project }: moved to { $account } and continued
+accounts-moved-idle = { $project }: moved to { $account }
+accounts-moved-continued-on = { $project } on { $host }: moved to { $account } and continued
+accounts-moved-idle-on = { $project } on { $host }: moved to { $account }

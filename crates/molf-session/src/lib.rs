@@ -249,7 +249,10 @@ impl Shared {
     /// Bytes from the pty, into the scanner and then the engine. The answer
     /// to a status query is queued before the engine sees the DA1 behind it:
     /// a program that gets the DA1 answer first takes the protocol as
-    /// unsupported.
+    /// unsupported. For the same reason of order, a chunk's status reports
+    /// and prompt marks go out before its titles and folders: a title that
+    /// names the conversation then finds the agent it belongs to already
+    /// known (S4).
     fn feed(&self, bytes: &[u8]) {
         let mut found = Vec::new();
         self.status.lock().unwrap().scan(bytes, &mut found);

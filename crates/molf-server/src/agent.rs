@@ -1,119 +1,189 @@
 //! What a session's agent is doing (S7, S8): the reducer from what the
-//! program reports about itself (OSC 7501, D297) to what the list shows.
+//! program reports about itself (OSC 7501, D297, D299) to what the list
+//! shows.
 //!
 //! Pure: the hub hands in what the pty said, one event at a time, so the
 //! rules can be tested without a pty.
 
-use molf_proto::{AgentInfo, AgentState};
+use std::collections::BTreeMap;
+
+use molf_proto::{AgentInfo, AgentNeed, AgentState};
 use molf_session::{ProgramStatus, StatusState};
+
+/// Child records kept at most: the protocol's own floor for a terminal.
+/// Only blocked ones are kept at all, so this is never reached in practice.
+const MAX_CHILDREN: usize = 64;
 
 #[derive(Debug, Default)]
 pub struct AgentTrack {
-    agent: Option<AgentInfo>,
+    /// The root record: the program itself.
+    root: Option<Record>,
+    /// Child records that wait for the person, by id. A subagent or a
+    /// background task that asks is the session asking (D299); the other
+    /// states of children are the program's inside, not the list's.
+    blocked: BTreeMap<String, Record>,
+    /// What the list shows, derived from the two above; `seen` lives here.
+    shown: Option<AgentInfo>,
+}
+
+/// One record as reported, after the protocol's rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Record {
+    name: String,
+    state: AgentState,
+    need: Option<AgentNeed>,
+    message: Option<String>,
+    progress: Option<u8>,
+    /// The record's own label (the protocol's `title`).
+    title: Option<String>,
 }
 
 impl AgentTrack {
     pub fn info(&self) -> Option<&AgentInfo> {
-        self.agent.as_ref()
+        self.shown.as_ref()
     }
 
     /// The program that reported, as it calls itself (`claude-code`,
     /// `codex`); `None` when nothing reports or it gave no name.
     pub fn app(&self) -> Option<&str> {
-        self.agent.as_ref().map(|agent| agent.name.as_str()).filter(|name| !name.is_empty())
+        self.root.as_ref().map(|root| root.name.as_str()).filter(|name| !name.is_empty())
     }
 
-    /// The session's process ended or a new one took its place: whatever
-    /// agent ran in the old one is not in the new one (D62).
+    /// The label the program gave its root record, if it gave one.
+    pub fn title(&self) -> Option<&str> {
+        self.root.as_ref()?.title.as_deref()
+    }
+
+    /// A new process in the session, or its end: whatever agent ran is not
+    /// there any more (D62).
     pub fn reset(&mut self) {
         *self = Self::default();
     }
 
-    /// One report. Only the root record is the program itself; a child
-    /// record — a subagent, a background task — is the program's detail, and
-    /// the list shows sessions, not their insides. Returns whether what is
-    /// shown changed.
+    /// One report. Returns whether what is shown changed.
     pub fn status(&mut self, report: &ProgramStatus) -> bool {
-        if report.id.is_some() {
-            return false;
-        }
-        let before = self.agent.clone();
-        if report.state == StatusState::Clear {
-            self.agent = None;
-            return before.is_some();
-        }
-        // Each report replaces its record whole, so a missing `app` is no
-        // name, not the old one; but a record that names nobody is still the
-        // same program's, and keeps what was seen of it.
-        let name = report.app.clone().unwrap_or_default();
-        let mut agent = before.clone().filter(|a| a.name == name).unwrap_or(AgentInfo {
-            name,
-            state: AgentState::Present,
-            what: None,
-            seen: true,
-        });
-        match report.state {
-            // At rest. A finished turn stays finished until seen: Codex says
-            // `idle` at the first key after `done`, and a key is not a look.
-            StatusState::Idle => {
-                if agent.state != AgentState::Done || agent.seen {
-                    agent.state = AgentState::Present;
-                    agent.what = None;
-                    agent.seen = true;
+        match (&report.id, report.state) {
+            (None, StatusState::Clear) => {
+                self.root = None;
+                self.blocked.clear();
+            }
+            (None, _) => {
+                let record = record(report);
+                // A finished turn stays finished until seen: Codex says
+                // `idle` at the first key after `done`, and a key is not a
+                // look.
+                let unseen_end = self.shown.as_ref().is_some_and(|a| ended(a.state) && !a.seen);
+                match &mut self.root {
+                    Some(root) if record.state == AgentState::Present && unseen_end => root.title = record.title,
+                    _ => self.root = Some(record),
                 }
             }
-            StatusState::Working => {
-                agent.state = AgentState::Working;
-                agent.what = None;
-                agent.seen = true;
-            }
-            StatusState::Blocked => {
-                // Claude Code says what it asks; Codex only what kind of
-                // thing. The same request again is not a new request for
-                // attention (S11): `seen` survives a repeated report.
-                let what = report.msg.clone().or_else(|| report.kind.clone());
-                if agent.state != AgentState::Waiting || agent.what != what {
-                    agent.seen = false;
+            (Some(id), state) => {
+                // A record goes with its children: `build` clears `build/test`.
+                let prefix = format!("{id}/");
+                self.blocked.retain(|key, _| key != id && !key.starts_with(&prefix));
+                if state == StatusState::Blocked && self.blocked.len() < MAX_CHILDREN {
+                    self.blocked.insert(id.clone(), record(report));
                 }
-                agent.state = AgentState::Waiting;
-                agent.what = what;
             }
-            // A failed turn is a finished one to the person: something to
-            // look at (D297, допущение).
-            StatusState::Done | StatusState::Error => {
-                if agent.state != AgentState::Done {
-                    agent.seen = false;
-                }
-                agent.state = AgentState::Done;
-                agent.what = None;
-            }
-            StatusState::Clear => unreachable!("handled above"),
         }
-        self.agent = Some(agent);
-        self.agent != before
+        self.derive()
     }
 
     /// A shell prompt began (OSC 133 A). Working and blocked records end
     /// there, idle ones too; a finished turn nobody has seen survives it
     /// (the protocol's rule) and goes at the first prompt after it was seen.
     pub fn prompt(&mut self) -> bool {
-        let keep = self.agent.as_ref().is_some_and(|a| a.state == AgentState::Done && !a.seen);
-        if keep || self.agent.is_none() {
-            return false;
+        self.blocked.clear();
+        let keep = self.shown.as_ref().is_some_and(|a| ended(a.state) && !a.seen);
+        if !keep {
+            self.root = None;
         }
-        self.agent = None;
-        true
+        self.derive()
     }
 
     /// The person looked (P36).
     pub fn mark_seen(&mut self) -> bool {
-        match self.agent.as_mut() {
+        match self.shown.as_mut() {
             Some(agent) if !agent.seen => {
                 agent.seen = true;
                 true
             }
             _ => false,
         }
+    }
+
+    /// What the list shows now: the root, or — while the root does not wait
+    /// itself — the first child that does, under the root's name.
+    fn derive(&mut self) -> bool {
+        let before = self.shown.take();
+        let now = self.root.as_ref().map(|root| {
+            let asking = self.blocked.values().next().filter(|_| root.state != AgentState::Waiting);
+            match asking {
+                Some(child) => Record {
+                    name: root.name.clone(),
+                    state: AgentState::Waiting,
+                    need: child.need,
+                    // A child says what it is by its title; its own message,
+                    // when it has one, answers "what does it want" better.
+                    message: child.message.clone().or_else(|| child.title.clone()),
+                    progress: child.progress,
+                    title: None,
+                },
+                None => root.clone(),
+            }
+        });
+        self.shown = now.map(|now| {
+            // The same request again is not a new request for attention
+            // (S11): `seen` survives a report that changes nothing a person
+            // would look at again.
+            let same = before.as_ref().filter(|b| (b.state, b.need, &b.message) == (now.state, now.need, &now.message));
+            let seen = same.map_or(!asks(now.state), |b| b.seen);
+            AgentInfo {
+                name: now.name,
+                state: now.state,
+                need: now.need,
+                message: now.message,
+                progress: now.progress,
+                seen,
+            }
+        });
+        self.shown != before
+    }
+}
+
+/// A turn that is over: done or failed.
+fn ended(state: AgentState) -> bool {
+    matches!(state, AgentState::Done | AgentState::Failed)
+}
+
+/// A state the person has to look at before it counts as seen.
+fn asks(state: AgentState) -> bool {
+    state == AgentState::Waiting || ended(state)
+}
+
+fn record(report: &ProgramStatus) -> Record {
+    let state = match report.state {
+        StatusState::Idle | StatusState::Clear => AgentState::Present,
+        StatusState::Working => AgentState::Working,
+        StatusState::Blocked => AgentState::Waiting,
+        StatusState::Done => AgentState::Done,
+        StatusState::Error => AgentState::Failed,
+    };
+    let need = match report.kind.as_deref() {
+        Some("permission") => Some(AgentNeed::Permission),
+        Some("question") => Some(AgentNeed::Question),
+        Some("auth") => Some(AgentNeed::Auth),
+        _ => None,
+    };
+    Record {
+        name: report.app.clone().unwrap_or_default(),
+        state,
+        // `kind` means something only while blocked.
+        need: need.filter(|_| state == AgentState::Waiting),
+        message: report.msg.clone(),
+        progress: report.progress,
+        title: report.title.clone(),
     }
 }
 
@@ -137,6 +207,16 @@ mod tests {
         ProgramStatus { kind: Some("permission".into()), msg: Some(msg.into()), ..report(StatusState::Blocked) }
     }
 
+    fn child(id: &str, state: StatusState, title: &str) -> ProgramStatus {
+        ProgramStatus {
+            id: Some(id.into()),
+            kind: Some("question".into()),
+            title: Some(title.into()),
+            app: None,
+            ..report(state)
+        }
+    }
+
     fn state(track: &AgentTrack) -> Option<(AgentState, bool)> {
         track.info().map(|a| (a.state, a.seen))
     }
@@ -147,9 +227,12 @@ mod tests {
         assert!(track.status(&report(StatusState::Idle)));
         assert_eq!(state(&track), Some((AgentState::Present, true)));
         assert_eq!(track.app(), Some("claude-code"));
-        assert!(track.status(&report(StatusState::Working)));
-        assert!(track.status(&report(StatusState::Done)));
+        assert!(track.status(&ProgramStatus { progress: Some(40), ..report(StatusState::Working) }));
+        assert_eq!(track.info().unwrap().progress, Some(40));
+        let summary = ProgramStatus { msg: Some("Fixed the build".into()), ..report(StatusState::Done) };
+        assert!(track.status(&summary));
         assert_eq!(state(&track), Some((AgentState::Done, false)));
+        assert_eq!(track.info().unwrap().message.as_deref(), Some("Fixed the build"));
         assert!(track.mark_seen());
         assert!(!track.mark_seen(), "seen once is seen");
     }
@@ -158,7 +241,8 @@ mod tests {
     fn the_same_request_again_keeps_seen_and_a_new_one_asks_again() {
         let mut track = AgentTrack::default();
         track.status(&blocked("Allow Bash?"));
-        assert_eq!(track.info().unwrap().what.as_deref(), Some("Allow Bash?"));
+        let agent = track.info().unwrap();
+        assert_eq!((agent.need, agent.message.as_deref()), (Some(AgentNeed::Permission), Some("Allow Bash?")));
         assert!(track.mark_seen());
         assert!(!track.status(&blocked("Allow Bash?")), "a repeated report is not news");
         assert_eq!(state(&track), Some((AgentState::Waiting, true)));
@@ -167,35 +251,58 @@ mod tests {
     }
 
     #[test]
-    fn a_kind_stands_in_for_a_missing_question() {
+    fn an_unknown_kind_is_no_need_and_a_kind_counts_only_when_blocked() {
         let mut track = AgentTrack::default();
-        let codex =
-            ProgramStatus { app: Some("codex".into()), kind: Some("question".into()), ..report(StatusState::Blocked) };
-        track.status(&codex);
-        assert_eq!(track.info().unwrap().what.as_deref(), Some("question"));
+        track.status(&ProgramStatus { kind: Some("payment".into()), ..report(StatusState::Blocked) });
+        assert_eq!(track.info().unwrap().need, None);
+        track.status(&ProgramStatus { kind: Some("question".into()), ..report(StatusState::Working) });
+        assert_eq!(track.info().unwrap().need, None);
     }
 
     #[test]
-    fn idle_ends_working_but_leaves_an_unseen_done_and_an_error_is_done() {
+    fn an_error_is_a_failed_turn_with_its_words_and_idle_leaves_it_until_seen() {
         let mut track = AgentTrack::default();
         track.status(&report(StatusState::Working));
+        track.status(&ProgramStatus { msg: Some("API error".into()), ..report(StatusState::Error) });
+        assert_eq!(state(&track), Some((AgentState::Failed, false)));
+        assert_eq!(track.info().unwrap().message.as_deref(), Some("API error"));
         track.status(&report(StatusState::Idle));
-        assert_eq!(state(&track), Some((AgentState::Present, true)));
-        track.status(&report(StatusState::Error));
-        track.status(&report(StatusState::Idle));
-        assert_eq!(state(&track), Some((AgentState::Done, false)));
+        assert_eq!(state(&track), Some((AgentState::Failed, false)));
         track.mark_seen();
         track.status(&report(StatusState::Idle));
         assert_eq!(state(&track), Some((AgentState::Present, true)));
     }
 
     #[test]
-    fn clear_ends_it_and_child_records_change_nothing() {
+    fn a_waiting_child_makes_the_session_wait_and_its_clear_ends_that() {
         let mut track = AgentTrack::default();
         track.status(&report(StatusState::Working));
-        let child = ProgramStatus { id: Some("task-1".into()), ..report(StatusState::Done) };
-        assert!(!track.status(&child));
+        assert!(track.status(&child("task-1", StatusState::Blocked, "Plan the migration")));
+        let agent = track.info().unwrap();
+        assert_eq!((agent.state, agent.seen), (AgentState::Waiting, false));
+        assert_eq!(agent.message.as_deref(), Some("Plan the migration"));
+        assert_eq!(agent.name, "claude-code", "under the root's name");
+        // The child goes back to work: the session works again.
+        assert!(track.status(&child("task-1", StatusState::Working, "Plan the migration")));
         assert_eq!(state(&track), Some((AgentState::Working, true)));
+        track.status(&child("task-1/sub", StatusState::Blocked, "Pick a database"));
+        assert!(track.status(&ProgramStatus { id: Some("task-1".into()), ..report(StatusState::Clear) }));
+        assert_eq!(state(&track), Some((AgentState::Working, true)), "a record goes with its children");
+    }
+
+    #[test]
+    fn the_roots_own_question_comes_before_a_childs_and_no_root_is_no_agent() {
+        let mut track = AgentTrack::default();
+        track.status(&child("task-1", StatusState::Blocked, "Plan the migration"));
+        assert!(track.info().is_none());
+        track.status(&blocked("Allow Bash?"));
+        assert_eq!(track.info().unwrap().message.as_deref(), Some("Allow Bash?"));
+    }
+
+    #[test]
+    fn clear_ends_it() {
+        let mut track = AgentTrack::default();
+        track.status(&report(StatusState::Working));
         assert!(track.status(&report(StatusState::Clear)));
         assert!(track.info().is_none());
     }
@@ -206,10 +313,17 @@ mod tests {
         track.status(&blocked("Allow Bash?"));
         assert!(track.prompt());
         assert!(track.info().is_none());
-        track.status(&report(StatusState::Done));
-        assert!(!track.prompt(), "nobody saw it finish");
+        track.status(&report(StatusState::Error));
+        assert!(!track.prompt(), "nobody saw it end");
         assert!(track.mark_seen());
         assert!(track.prompt());
         assert!(!track.prompt());
+    }
+
+    #[test]
+    fn the_roots_title_is_kept_for_naming() {
+        let mut track = AgentTrack::default();
+        track.status(&ProgramStatus { title: Some("Fix the build".into()), ..report(StatusState::Working) });
+        assert_eq!(track.title(), Some("Fix the build"));
     }
 }

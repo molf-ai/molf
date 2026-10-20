@@ -123,7 +123,7 @@ impl Shell {
         let note = notify::Note {
             title: t!("notify-test-title"),
             status: t!("notify-test-body"),
-            folder: self.home_of(LOCAL).map(|_| "~".to_string()).unwrap_or_default(),
+            detail: self.home_of(LOCAL).map(|_| "~".to_string()).unwrap_or_default(),
             quiet: self.settings().agent.sound == Sound::None,
         };
         if let Some(desktop) = &self.desktop {

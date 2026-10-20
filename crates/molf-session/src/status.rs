@@ -10,6 +10,11 @@
 //! The protocol: <https://superlogical.com/rex/docs/build/program-status>
 //! (revision 0.4). Claude Code reports through it once the terminal answers
 //! its query; Codex reports unasked (D297).
+//!
+//! A program inside tmux wraps what it sends in tmux's passthrough
+//! (`ESC P tmux; …`), and tmux unwraps it before it reaches us — when its
+//! `allow-passthrough` lets it; without that tmux drops the OSC and there is
+//! nothing here to recover. So the wrapper is never seen on this side.
 
 use base64::{
     Engine, alphabet,

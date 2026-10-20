@@ -27,7 +27,7 @@ fn a_turn_reported_by_the_program_shows_in_the_list() {
     // "Allow Bash?" in base64: what it waits for is the question itself.
     peer.type_line(&session, r"\033]7501;state=blocked:app=claude-code:kind=permission:msg=QWxsb3cgQmFzaD8=\033\\");
     assert!(until(|| agent_of(&daemon, session.id)
-        .is_some_and(|a| a.state == AgentState::Waiting && a.what.as_deref() == Some("Allow Bash?") && !a.seen)));
+        .is_some_and(|a| a.state == AgentState::Waiting && a.message.as_deref() == Some("Allow Bash?") && !a.seen)));
 
     peer.type_line(&session, r"\033]7501;state=done:app=claude-code\007");
     assert!(until(|| agent_of(&daemon, session.id).is_some_and(|a| a.state == AgentState::Done && !a.seen)));

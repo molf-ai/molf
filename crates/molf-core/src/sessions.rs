@@ -441,7 +441,9 @@ mod tests {
         let agent = molf_proto::AgentInfo {
             name: "claude-code".into(),
             state: molf_proto::AgentState::Working,
-            what: None,
+            need: None,
+            message: None,
+            progress: None,
             seen: true,
         };
         s.apply(changed(SessionInfo { agent: Some(agent), incarnation: 2, ..info(2) }));

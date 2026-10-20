@@ -46,7 +46,7 @@ impl Summary {
                     summary.waiting += 1;
                     summary.attention = true;
                 }
-                (AgentState::Done, false) => summary.attention = true,
+                (AgentState::Done | AgentState::Failed, false) => summary.attention = true,
                 _ => {}
             }
         }
@@ -242,7 +242,14 @@ mod tests {
             cols: 80,
             rows: 24,
             lifecycle: Default::default(),
-            agent: agent.map(|(state, seen)| AgentInfo { name: "claude-code".into(), state, what: None, seen }),
+            agent: agent.map(|(state, seen)| AgentInfo {
+                name: "claude-code".into(),
+                state,
+                need: None,
+                message: None,
+                progress: None,
+                seen,
+            }),
         }
     }
 

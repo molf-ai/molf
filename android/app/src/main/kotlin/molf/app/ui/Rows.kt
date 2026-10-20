@@ -50,8 +50,8 @@ fun Dot(color: Color, hollow: Boolean, thick: Boolean) {
 }
 
 /// The agent's state as a dot, the desktop's rules (S8): waiting is a
-/// thick ring, a finished turn not yet seen a filled dot, working the
-/// accent, anything else a thin ring.
+/// thick ring, a finished turn not yet seen a filled dot — red when it
+/// ended in an error (D299) — working the accent, anything else a thin ring.
 @Composable
 fun AgentDotView(agent: AgentRow?) {
     if (agent == null) {
@@ -61,6 +61,7 @@ fun AgentDotView(agent: AgentRow?) {
     when {
         agent.state == AgentDot.WAITING -> Dot(Ayu.orange, hollow = true, thick = true)
         agent.state == AgentDot.DONE && !agent.seen -> Dot(Ayu.green, hollow = false, thick = false)
+        agent.state == AgentDot.FAILED && !agent.seen -> Dot(Ayu.red, hollow = false, thick = false)
         agent.state == AgentDot.WORKING -> Dot(Ayu.accent, hollow = false, thick = false)
         else -> Dot(Ayu.dim, hollow = true, thick = false)
     }

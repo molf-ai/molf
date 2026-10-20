@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use futures::StreamExt as _;
 use gpui_kit::{AppContext as _, Context, Entity};
 use molf_layout::Place;
-use molf_proto::{Call, CallResult, SessionInfo, Spawn, WirePath};
+use molf_proto::{AgentNeed, AgentState, Call, CallResult, SessionInfo, Spawn, WirePath};
 use molf_settings::gui::Sound;
 
 use molf_core::{
@@ -278,13 +278,20 @@ impl Shell {
     /// desktop shows it.
     fn note(&mut self, session: Key, ask: Ask, cx: &mut Context<Self>) {
         let Some(info) = self.session(session) else { return };
+        let agent = info.agent.as_ref();
+        let status = match (ask, agent.map(|a| (a.state, a.need))) {
+            (Ask::Waiting, Some((_, Some(AgentNeed::Permission)))) => t!("notify-permission"),
+            (Ask::Waiting, Some((_, Some(AgentNeed::Question)))) => t!("notify-question"),
+            (Ask::Waiting, Some((_, Some(AgentNeed::Auth)))) => t!("notify-auth"),
+            (Ask::Waiting, _) => t!("notify-waiting"),
+            (Ask::Done, Some((AgentState::Failed, _))) => t!("notify-failed"),
+            (Ask::Done, _) => t!("notify-done"),
+        };
+        let words = agent.and_then(|a| a.message.as_deref()).map(notify::shorten);
         let note = notify::Note {
             title: info.name.clone(),
-            status: match ask {
-                Ask::Waiting => t!("notify-waiting"),
-                Ask::Done => t!("notify-done"),
-            },
-            folder: info.cwd.display_from(self.home_of(session.host)),
+            status,
+            detail: words.unwrap_or_else(|| info.cwd.display_from(self.home_of(session.host))),
             quiet: self.settings().agent.sound == Sound::None,
         };
         if let Some(desktop) = &self.desktop {

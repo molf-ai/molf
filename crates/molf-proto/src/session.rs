@@ -33,7 +33,8 @@ impl Lifecycle {
     }
 }
 
-/// P21, as the program reports it (OSC 7501, D297): `Present` is at rest.
+/// P21, as the program reports it (OSC 7501, D297, D299): `Present` is at
+/// rest, `Failed` is a turn that ended in an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
@@ -41,18 +42,37 @@ pub enum AgentState {
     Working,
     Waiting,
     Done,
+    Failed,
 }
 
+/// What a waiting agent needs: the protocol's `kind`. A client names it from
+/// its catalogue; a kind this build does not know arrives as none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentNeed {
+    Permission,
+    Question,
+    Auth,
+}
+
+/// The program's own report, kept as it said it (D299): the label is the
+/// client's to choose, the message is data to show as it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentInfo {
     /// What the program calls itself (`claude-code`, `codex`); empty when it
     /// gave no name.
     pub name: String,
     pub state: AgentState,
-    /// What it waits for: the question when the program said it, else the
-    /// kind of thing (`permission`, `question`, `auth`). Data, not a label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub what: Option<String>,
+    pub need: Option<AgentNeed>,
+    /// The program's words for what it is doing, waits for, or how its turn
+    /// ended — the question itself, a summary, the error. Untrusted text,
+    /// already checked for control characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Percent done, when the program knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u8>,
     /// Whether the person has looked since the state last changed (P36).
     pub seen: bool,
 }

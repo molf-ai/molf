@@ -221,7 +221,9 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
         info.agent = Some(molf_proto::AgentInfo {
             name: "claude-code".into(),
             state: molf_proto::AgentState::Working,
-            what: None,
+            need: None,
+            message: None,
+            progress: None,
             seen: true,
         })
     });

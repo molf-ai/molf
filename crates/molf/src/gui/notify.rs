@@ -16,7 +16,9 @@
 pub struct Note {
     pub title: String,
     pub status: String,
-    pub folder: String,
+    /// The agent's own words when it said what it wants or how its turn
+    /// ended; else the session's folder.
+    pub detail: String,
     /// Shown without the desktop's sound (`agent.sound`).
     pub quiet: bool,
 }
@@ -24,8 +26,23 @@ pub struct Note {
 impl Note {
     /// The body as plain text, one fact per line.
     pub fn body(&self) -> String {
-        format!("{}\n{}", self.status, self.folder)
+        format!("{}\n{}", self.status, self.detail)
     }
+}
+
+/// How much of an agent's words a note carries: a notification is a
+/// glance, and the session holds the rest.
+const WORDS: usize = 200;
+
+/// An agent's words for one line of a note: on one line, cut to size.
+pub fn shorten(words: &str) -> String {
+    let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= WORDS {
+        return line;
+    }
+    let mut cut: String = line.chars().take(WORDS).collect();
+    cut.push('…');
+    cut
 }
 
 #[cfg(target_os = "linux")]

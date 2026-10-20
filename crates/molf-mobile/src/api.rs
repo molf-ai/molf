@@ -46,8 +46,9 @@ pub trait Listener: Send + Sync {
     /// Something did not happen (D91); the interface finds the words.
     fn notice(&self, host: String, notice: Notice);
     /// An agent waits for an answer or has finished, unseen (MB9): the
-    /// interface posts a notification, one per session, replaced.
-    fn attention(&self, host: String, session: u64, name: String, state: AgentDot);
+    /// interface posts a notification, one per session, replaced; `agent`
+    /// says what it needs and in its own words (D299).
+    fn attention(&self, host: String, session: u64, name: String, agent: AgentRow);
     /// The person looked, or the agent moved on: the note is taken back.
     fn attention_gone(&self, host: String, session: u64);
     /// A dictation ended (MB12): `text` recognised, or empty when nothing
@@ -687,14 +688,17 @@ impl Inner {
         }
         for effect in notes {
             match effect {
-                attention::Effect::Note(key, ask) => {
-                    let name = self.lists.lock().sessions().get(&key).map(|s| s.name.clone());
-                    let Key { host, id: session } = key;
-                    let dot = match ask {
-                        Ask::Waiting => AgentDot::Waiting,
-                        Ask::Done => AgentDot::Done,
+                attention::Effect::Note(key, _) => {
+                    let (name, agent) = {
+                        let lists = self.lists.lock();
+                        let session = lists.sessions().get(&key);
+                        (session.map(|s| s.name.clone()), session.and_then(|s| s.agent.as_ref()).map(AgentRow::from))
                     };
-                    self.listener.attention(host, session, name.unwrap_or_default(), dot);
+                    // The note is about the agent as it stands; one gone by
+                    // now leaves nothing to say.
+                    let Some(agent) = agent else { continue };
+                    let Key { host, id: session } = key;
+                    self.listener.attention(host, session, name.unwrap_or_default(), agent);
                 }
                 attention::Effect::Retract(Key { host, id }) => self.listener.attention_gone(host, id),
                 attention::Effect::MarkSeen(Key { host, id }) => {
@@ -806,7 +810,7 @@ mod tests {
         fn screen_changed(&self, _: String, _: u64) {}
         fn settings_changed(&self, _: String) {}
         fn notice(&self, _: String, _: Notice) {}
-        fn attention(&self, _: String, _: u64, _: String, _: AgentDot) {}
+        fn attention(&self, _: String, _: u64, _: String, _: AgentRow) {}
         fn attention_gone(&self, _: String, _: u64) {}
         fn dictation_done(&self, _: String, _: u64, _: String, _: bool, _: Option<Notice>, _: Option<String>) {}
     }

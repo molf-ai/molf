@@ -329,7 +329,11 @@ paste-confirm-body = { $lines ->
 paste-confirm-ok = Paste
 # A system notification's body, under the session's name.
 notify-waiting = Waiting for you
+notify-permission = Needs your permission
+notify-question = Has a question for you
+notify-auth = Needs you to sign in
 notify-done = Finished its turn
+notify-failed = Stopped with an error
 # The click on a notification, where the desktop shows it as a button.
 notify-show = Show
 settings-not-saved-conflict = settings.json changed on disk at the same moment, so it was not changed. Try again.

@@ -6,10 +6,30 @@ use super::*;
 /// `state` and nobody has looked since. The stand-in learns it too, so its
 /// answer to `MarkSeen` carries the agent on.
 fn agent_changed(cx: &mut TestAppContext, daemon: &Daemon, id: u64, state: molf_proto::AgentState) {
+    agent_said(cx, daemon, id, state, None, None);
+}
+
+/// As [`agent_changed`], with what the agent needs and its own words.
+fn agent_said(
+    cx: &mut TestAppContext,
+    daemon: &Daemon,
+    id: u64,
+    state: molf_proto::AgentState,
+    need: Option<molf_proto::AgentNeed>,
+    message: Option<&str>,
+) {
     let info = {
         let mut sessions = daemon.0.sessions.borrow_mut();
         let info = sessions.iter_mut().find(|s| s.id.0 == id).expect("a made-up session");
-        info.agent = Some(molf_proto::AgentInfo { name: "claude-code".into(), state, what: None, seen: false });
+        let message = message.map(str::to_string);
+        info.agent = Some(molf_proto::AgentInfo {
+            name: "claude-code".into(),
+            state,
+            need,
+            message,
+            progress: None,
+            seen: false,
+        });
         info.clone()
     };
     cx.update(|cx| {
@@ -67,6 +87,22 @@ fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
     assert_eq!(titles(cx).len(), 2, "the person is looking at it: {:?}", titles(cx));
 }
 
+/// D299: the note says what the agent needs, in the catalogue's words, and
+/// then the agent's own; a turn that ended in an error says so.
+#[gpui_kit::test]
+fn a_note_says_what_the_agent_needs_and_in_its_own_words(cx: &mut TestAppContext) {
+    use molf_proto::{AgentNeed, AgentState};
+    let daemon = Daemon::default();
+    start_focused(cx, &daemon);
+    let bodies = |cx: &mut TestAppContext| -> Vec<String> {
+        cx.shown_system_notifications().into_iter().map(|n| n.body.to_string()).collect()
+    };
+    agent_said(cx, &daemon, 1, AgentState::Waiting, Some(AgentNeed::Permission), Some("Allow Bash(cargo test)?"));
+    assert_eq!(bodies(cx)[0], "Needs your permission\nAllow Bash(cargo test)?");
+    agent_said(cx, &daemon, 1, AgentState::Failed, None, Some("API error:\n  overloaded"));
+    assert_eq!(bodies(cx)[1], "Stopped with an error\nAPI error: overloaded", "on one line");
+}
+
 /// S10: a finished turn out of sight is seen when its tab comes to the front
 /// of the focused window — said to the daemon once, not on every return.
 #[gpui_kit::test]
@@ -105,7 +141,9 @@ fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
         info.agent = Some(molf_proto::AgentInfo {
             name: "claude-code".into(),
             state: molf_proto::AgentState::Done,
-            what: None,
+            need: None,
+            message: None,
+            progress: None,
             seen: false,
         });
     }

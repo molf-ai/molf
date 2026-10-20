@@ -14,10 +14,6 @@
 /// A character ceiling for a name, since a model's title can be long.
 const NAME_CHARS: usize = 48;
 
-/// The glyphs Claude Code leads its title with while it does not report
-/// through OSC 7501; with the protocol it drops them (D297).
-const CLAUDE_GLYPHS: [char; 3] = ['✳', '◐', '◑'];
-
 /// What Claude Code shows before the conversation has a name.
 const CLAUDE_PLACEHOLDER: &str = "Claude Code";
 
@@ -27,8 +23,10 @@ const CLAUDE_PLACEHOLDER: &str = "Claude Code";
 /// it (research/codex-terminal-title).
 pub fn agent_title<'a>(app: &str, title: &'a str) -> Option<&'a str> {
     match app {
+        // With the protocol Claude Code drops the status glyph it otherwise
+        // leads its title with (D297), so the title is the name as it is.
         "claude-code" => {
-            let name = title.strip_prefix(CLAUDE_GLYPHS).map(str::trim_start).unwrap_or(title).trim();
+            let name = title.trim();
             (!name.is_empty() && name != CLAUDE_PLACEHOLDER).then_some(name)
         }
         _ => None,
@@ -106,11 +104,9 @@ mod tests {
     }
 
     #[test]
-    fn claude_codes_title_names_with_or_without_its_glyph() {
+    fn claude_codes_title_names_unless_it_is_the_placeholder() {
         assert_eq!(agent_title("claude-code", "Shim loop fix"), Some("Shim loop fix"));
-        assert_eq!(agent_title("claude-code", "◐ Shim loop fix"), Some("Shim loop fix"));
-        assert_eq!(agent_title("claude-code", "✳ Claude Code"), None);
-        assert_eq!(agent_title("claude-code", "Claude Code"), None);
+        assert_eq!(agent_title("claude-code", " Claude Code "), None);
         assert_eq!(agent_title("codex", "⠋ molf"), None);
     }
 }

@@ -237,13 +237,41 @@ pub enum AgentDot {
     Working,
     Waiting,
     Done,
+    Failed,
+}
+
+/// What a waiting agent needs; the interface names it (D299).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AgentNeedKind {
+    Permission,
+    Question,
+    Auth,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AgentRow {
     pub name: String,
     pub state: AgentDot,
+    pub need: Option<AgentNeedKind>,
+    /// The agent's own words: its question, summary or error. Data.
+    pub message: Option<String>,
     pub seen: bool,
+}
+
+impl From<&molf_proto::AgentInfo> for AgentRow {
+    fn from(agent: &molf_proto::AgentInfo) -> Self {
+        AgentRow {
+            name: agent.name.clone(),
+            state: agent.state.into(),
+            need: agent.need.map(|need| match need {
+                molf_proto::AgentNeed::Permission => AgentNeedKind::Permission,
+                molf_proto::AgentNeed::Question => AgentNeedKind::Question,
+                molf_proto::AgentNeed::Auth => AgentNeedKind::Auth,
+            }),
+            message: agent.message.clone(),
+            seen: agent.seen,
+        }
+    }
 }
 
 /// One row of the Sessions screen.
@@ -408,6 +436,7 @@ impl From<AgentState> for AgentDot {
             AgentState::Working => AgentDot::Working,
             AgentState::Waiting => AgentDot::Waiting,
             AgentState::Done => AgentDot::Done,
+            AgentState::Failed => AgentDot::Failed,
         }
     }
 }
@@ -421,7 +450,7 @@ impl SessionRow {
             name: s.name.clone(),
             cwd: s.cwd.display_from(home),
             running: s.lifecycle.is_running(),
-            agent: s.agent.as_ref().map(|a| AgentRow { name: a.name.clone(), state: a.state.into(), seen: a.seen }),
+            agent: s.agent.as_ref().map(AgentRow::from),
         }
     }
 }

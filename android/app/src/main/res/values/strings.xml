@@ -76,13 +76,18 @@
     <!-- Notifications (MB9) -->
     <string name="channel_agents">Agents</string>
     <string name="notify_waiting">Waiting for you</string>
-    <string name="notify_done">Finished</string>
+    <string name="notify_permission">Needs your permission</string>
+    <string name="notify_question">Has a question for you</string>
+    <string name="notify_auth">Needs you to sign in</string>
+    <string name="notify_done">Finished its turn</string>
+    <string name="notify_failed">Stopped with an error</string>
 
     <!-- Terminal -->
     <string name="agent_waiting">Waiting for you</string>
     <string name="agent_working">Working</string>
     <string name="agent_done">Done</string>
-    <string name="agent_present">%1$s</string>
+    <string name="agent_failed">Stopped with an error</string>
+    <string name="agent_present">Ready</string>
     <string name="enter_sends">⏎ sends</string>
     <string name="text_line">Text line</string>
     <string name="dictate">Dictate</string>

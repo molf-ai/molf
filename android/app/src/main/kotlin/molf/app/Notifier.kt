@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import molf.core.AgentDot
+import molf.core.AgentNeedKind
+import molf.core.AgentRow
 
 /// Local notifications of the agents (MB9): one per session, replaced
 /// when its state moves on, taken back when the person looked. Only
@@ -24,14 +26,21 @@ class Notifier(private val context: Context) {
         )
     }
 
-    fun show(host: String, session: ULong, name: String, state: AgentDot) {
+    fun show(host: String, session: ULong, name: String, agent: AgentRow) {
         val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        android.util.Log.i("molf", "notification for $name ($state), allowed=$allowed")
+        android.util.Log.i("molf", "notification for $name (${agent.state}), allowed=$allowed")
         if (!allowed) return
-        val text = when (state) {
-            AgentDot.WAITING -> context.getString(R.string.notify_waiting)
-            else -> context.getString(R.string.notify_done)
+        // What it needs in the catalogue's words; its own words under them
+        // (D299), as on the desktop.
+        val status = when {
+            agent.state == AgentDot.WAITING && agent.need == AgentNeedKind.PERMISSION -> R.string.notify_permission
+            agent.state == AgentDot.WAITING && agent.need == AgentNeedKind.QUESTION -> R.string.notify_question
+            agent.state == AgentDot.WAITING && agent.need == AgentNeedKind.AUTH -> R.string.notify_auth
+            agent.state == AgentDot.WAITING -> R.string.notify_waiting
+            agent.state == AgentDot.FAILED -> R.string.notify_failed
+            else -> R.string.notify_done
         }
+        val text = context.getString(status)
         val open = PendingIntent.getActivity(
             context,
             id(host, session),
@@ -46,7 +55,9 @@ class Notifier(private val context: Context) {
         val note = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(name)
-            .setContentText(text)
+            .setContentText(agent.message ?: text)
+            .setSubText(text)
+            .setStyle(agent.message?.let { NotificationCompat.BigTextStyle().bigText(it) })
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

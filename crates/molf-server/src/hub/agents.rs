@@ -36,16 +36,19 @@ impl Hub {
     }
 }
 
-/// The name the session's agent put into the terminal title, taken onto the
-/// ladder (S4, D106). Returns whether the name changed. Called for every
-/// title, and an agent redraws its title often while it works: the same name
-/// again is no news.
+/// The name the session's agent gave the conversation, taken onto the
+/// ladder (S4, D106): the label of its own report when it gives one — any
+/// program that speaks the protocol — else what it put into the terminal
+/// title, for the programs known to put the name there. Returns whether the
+/// name changed. Called for every title and report, and an agent redraws
+/// often while it works: the same name again is no news.
 pub(super) fn name_from_agent(meta: &mut Meta, enabled: bool) -> bool {
     if !enabled {
         return false;
     }
     let Some(app) = meta.agent.app() else { return false };
-    let Some(name) = names::agent_title(app, &meta.title).and_then(names::from_title) else { return false };
+    let given = meta.agent.title().or_else(|| names::agent_title(app, &meta.title));
+    let Some(name) = given.and_then(names::from_title) else { return false };
     if meta.agent_name.as_ref() == Some(&name) {
         return false;
     }

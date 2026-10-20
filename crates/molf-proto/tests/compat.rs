@@ -17,9 +17,11 @@ fn session() -> SessionInfo {
         rows: 40,
         lifecycle: Lifecycle::Failed { reason: "no such file".into() },
         agent: Some(AgentInfo {
-            name: "claude".into(),
+            name: "claude-code".into(),
             state: AgentState::Waiting,
-            what: Some("permission".into()),
+            need: Some(AgentNeed::Permission),
+            message: Some("Allow Bash(cargo test)?".into()),
+            progress: Some(40),
             seen: false,
         }),
     }

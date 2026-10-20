@@ -27,7 +27,9 @@ impl Ask {
     pub fn of(agent: Option<&AgentInfo>) -> Option<Self> {
         match agent.filter(|a| !a.seen)?.state {
             AgentState::Waiting => Some(Ask::Waiting),
-            AgentState::Done => Some(Ask::Done),
+            // A turn that ended in an error ended too: the same note, its
+            // own words (D299).
+            AgentState::Done | AgentState::Failed => Some(Ask::Done),
             _ => None,
         }
     }
@@ -37,11 +39,17 @@ impl Ask {
     /// that changes nothing is not one.
     pub fn new_in(before: Option<&AgentInfo>, now: Option<&AgentInfo>) -> Option<Self> {
         let agent = now?;
-        if before.map(|a| (a.state, &a.what)) == Some((agent.state, &agent.what)) {
+        if before.map(asked) == Some(asked(agent)) {
             return None;
         }
         Self::of(Some(agent))
     }
+}
+
+/// What an agent asks, as far as a person would look again: the same state,
+/// need and words again is the same request.
+fn asked(agent: &AgentInfo) -> (AgentState, Option<molf_proto::AgentNeed>, Option<&str>) {
+    (agent.state, agent.need, agent.message.as_deref())
 }
 
 /// Which requests become notes, as the person asked (`agent.notify`).
@@ -195,7 +203,7 @@ impl<K: Key + Hash> Attention<K> {
         let answered = match (before, agent.as_ref()) {
             (_, None) => true,
             (_, Some(now)) if now.seen => true,
-            (Some(was), Some(now)) => (was.state, &was.what) != (now.state, &now.what),
+            (Some(was), Some(now)) => asked(was) != asked(now),
             (None, Some(_)) => false,
         };
         if answered {
@@ -246,7 +254,14 @@ mod tests {
             cols: 80,
             rows: 24,
             lifecycle: Lifecycle::Running,
-            agent: Some(AgentInfo { name: "claude-code".into(), state, what: None, seen }),
+            agent: Some(AgentInfo {
+                name: "claude-code".into(),
+                state,
+                need: None,
+                message: None,
+                progress: None,
+                seen,
+            }),
         }
     }
 
@@ -273,7 +288,7 @@ mod tests {
         assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [Effect::Note(k(1), Ask::Waiting)]);
         assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [], "a repeated report");
         let mut asks_else = with_agent(1, AgentState::Waiting, false);
-        asks_else.agent.as_mut().unwrap().what = Some("another question".into());
+        asks_else.agent.as_mut().unwrap().message = Some("another question".into());
         assert_eq!(a.apply(changed(asks_else)), [Effect::Note(k(1), Ask::Waiting)]);
         assert_eq!(a.apply(changed(with_agent(1, AgentState::Working, false))), [Effect::Retract(k(1))]);
         a.apply(Event::Wanted(Wanted::Waiting));

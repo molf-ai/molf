@@ -802,7 +802,6 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
         state,
         kind: Some("permission".into()),
         app: Some("claude-code".into()),
-        progress: None,
         title: None,
         msg: None,
     };
@@ -823,7 +822,8 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
     // Seen from the phone: the note is taken back.
     core.mark_seen(host.clone(), session.id.0);
     assert!(until(|| noted.attention.lock().unwrap().iter().any(|(s, _, k)| *s == session.id.0 && k.is_none())));
-    assert_eq!(core.hosts()[0].waiting, 0);
+    // Seen, it still waits for its answer: counted as the desk counts it.
+    assert_eq!(core.hosts()[0].waiting, 1);
 }
 
 #[test]

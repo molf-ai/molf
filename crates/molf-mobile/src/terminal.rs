@@ -7,7 +7,7 @@ use molf_client::selection::Side;
 use molf_proto::{InputEvent, KeyAction, KeyInput, Pos, SessionId};
 
 use crate::{
-    api::Core,
+    api::{Core, Key},
     types::{ExtraKeyRow, ScreenSnapshot, ScrollPosition, SelectionSnapshot, engine_key},
 };
 
@@ -24,12 +24,28 @@ fn point(col: f32, row: u64) -> (Pos, Side) {
 impl Core {
     /// Starts showing a session at this many cells; the first screen and
     /// every change after it come as `screen_changed`.
+    /// It is in front of the person: what arrives there is seen (S10).
     pub fn attach(&self, host: String, session: u64, cols: u16, rows: u16) {
         self.with_link(&host, |link| link.attach(SessionId(session), cols, rows));
+        let key = Key::new(host, session);
+        *self.inner.showing.lock() = Some(key.clone());
+        self.inner.front(Some(key));
     }
 
     pub fn detach(&self, host: String, session: u64) {
         self.with_link(&host, |link| link.detach(SessionId(session)));
+        let key = Key::new(host, session);
+        let was = {
+            let mut showing = self.inner.showing.lock();
+            let was = showing.as_ref() == Some(&key);
+            if was {
+                *showing = None;
+            }
+            was
+        };
+        if was {
+            self.inner.front(None);
+        }
     }
 
     /// The showing changed size — rotation, the keyboard, a pinch (MB7):

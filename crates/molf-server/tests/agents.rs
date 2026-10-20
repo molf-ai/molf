@@ -91,8 +91,25 @@ fn a_programs_notice_stays_until_seen() {
     peer.ok(Call::Shutdown);
 }
 
+/// Notices within one second: the newest is said when the second is up,
+/// not dropped — "build started" then "build done" ends on "done".
+#[test]
+fn the_newest_notice_within_a_second_is_said_after_it() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = shell(&peer);
+    peer.call(Call::Subscribe);
+    peer.type_line(&session, r"\033]9;build started\007\033]9;build done\007");
+    let said = peer.wait_for(|u| match u {
+        Update::SessionChanged { session: s } if s.notice.as_ref().is_some_and(|n| n.body == "build done") => Some(()),
+        _ => None,
+    });
+    assert!(said.is_some());
+    peer.ok(Call::Shutdown);
+}
+
 /// D300: the client the person was at last is the one to notify; the others
-/// hear so, and hear that every client notifies once it leaves.
+/// hear so.
 #[test]
 fn the_last_active_client_is_the_one_to_notify() {
     let daemon = start();
@@ -106,8 +123,8 @@ fn the_last_active_client_is_the_one_to_notify() {
     assert_eq!((presence(&desk), presence(&phone)), (Some(true), Some(false)));
     phone.ok(Call::Active);
     assert_eq!((presence(&desk), presence(&phone)), (Some(false), Some(true)));
-    drop(phone);
-    assert_eq!(presence(&desk), Some(true), "the one gone: everyone");
+    // The one gone is everyone only after `presence::GRACE`: its rules are
+    // tested in `presence.rs`, without half a minute's wait here.
 }
 
 /// D301: a program's notification with a filtered text in it is dropped.

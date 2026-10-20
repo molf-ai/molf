@@ -97,14 +97,7 @@ mod tests {
 
     fn with_agent(id: u64, state: AgentState) -> SessionInfo {
         SessionInfo {
-            agent: Some(AgentInfo {
-                name: "claude-code".into(),
-                state,
-                need: None,
-                message: None,
-                progress: None,
-                seen: false,
-            }),
+            agent: Some(AgentInfo { name: "claude-code".into(), state, need: None, message: None, seen: false }),
             notice: None,
             ..info(id)
         }

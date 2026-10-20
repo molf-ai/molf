@@ -29,6 +29,13 @@ pub struct AgentTrack {
     /// `ssh` into a host without integration, in a shell molf has none for
     /// (D301).
     process: Option<u32>,
+    /// The program that reported has left — a prompt came, or its process
+    /// is gone — though its record stays for the person to see: it names
+    /// nothing any more, and the shell's title after it is not its.
+    left: bool,
+    /// A Codex `idle` that came over a finished turn nobody has seen yet:
+    /// what the record becomes once seen.
+    after_seen: Option<Record>,
 }
 
 /// One record as reported, after the protocol's rules.
@@ -38,7 +45,6 @@ struct Record {
     state: AgentState,
     need: Option<AgentNeed>,
     message: Option<String>,
-    progress: Option<u8>,
     /// The record's own label (the protocol's `title`).
     title: Option<String>,
 }
@@ -51,12 +57,12 @@ impl AgentTrack {
     /// The program that reported, as it calls itself (`claude-code`,
     /// `codex`); `None` when nothing reports or it gave no name.
     pub fn app(&self) -> Option<&str> {
-        self.root.as_ref().map(|root| root.name.as_str()).filter(|name| !name.is_empty())
+        self.root.as_ref().filter(|_| !self.left).map(|root| root.name.as_str()).filter(|name| !name.is_empty())
     }
 
     /// The label the program gave its root record, if it gave one.
     pub fn title(&self) -> Option<&str> {
-        self.root.as_ref()?.title.as_deref()
+        self.root.as_ref().filter(|_| !self.left)?.title.as_deref()
     }
 
     /// A new process in the session, or its end: whatever agent ran is not
@@ -70,17 +76,25 @@ impl AgentTrack {
         match (&report.id, report.state) {
             (None, StatusState::Clear) => {
                 self.root = None;
+                self.after_seen = None;
                 self.blocked.clear();
             }
             (None, _) => {
                 let record = record(report);
+                self.left = false;
                 // A finished turn stays finished until seen: Codex says
                 // `idle` at the first key after `done`, and a key is not a
-                // look.
+                // look. The `idle` is what it becomes then.
                 let unseen_end = self.shown.as_ref().is_some_and(|a| ended(a.state) && !a.seen);
                 match &mut self.root {
-                    Some(root) if record.state == AgentState::Present && unseen_end => root.title = record.title,
-                    _ => self.root = Some(record),
+                    Some(root) if record.state == AgentState::Present && unseen_end => {
+                        root.title = record.title.clone();
+                        self.after_seen = Some(record);
+                    }
+                    _ => {
+                        self.root = Some(record);
+                        self.after_seen = None;
+                    }
                 }
             }
             (Some(id), state) => {
@@ -100,17 +114,22 @@ impl AgentTrack {
         self.process.filter(|_| self.root.is_some())
     }
 
-    /// Whether a report should say which process sends it: the first one
-    /// does, and later ones while the record lives do not need to look.
-    pub fn wants_process(&self) -> bool {
-        self.process.is_none() || self.root.is_none()
+    /// Whether `report` should say which process sends it: the first one
+    /// does, and later ones of the same program while the record lives do
+    /// not need to look. Another program reporting is another process — a
+    /// `codex` after a `claude` that died with no prompt to say so — and
+    /// the dead one's pid kept for it would make its life the dead one's.
+    pub fn wants_process(&self, report: &ProgramStatus) -> bool {
+        let other = report.id.is_none()
+            && report.app.as_deref().is_some_and(|app| self.root.as_ref().is_some_and(|root| root.name != app));
+        self.process.is_none() || self.root.is_none() || self.left || other
     }
 
-    /// The process in front as the first report came. Kept while the
-    /// record lives: a later look may see one of the program's children in
-    /// front (Windows names the newest descendant).
-    pub fn reporting(&mut self, pid: Option<u32>) {
-        if self.wants_process() {
+    /// The process in front as `report` came. Kept while the record lives:
+    /// a later look may see one of the program's children in front (Windows
+    /// names the newest descendant).
+    pub fn reporting(&mut self, report: &ProgramStatus, pid: Option<u32>) {
+        if self.wants_process(report) {
             self.process = pid;
         }
     }
@@ -141,6 +160,7 @@ impl AgentTrack {
         // one's.
         self.process = None;
         self.blocked.clear();
+        self.left = true;
         if let Some(root) = &mut self.root {
             // What was shown is the root's only when it is the root's state:
             // a child asking shows as the root waiting.
@@ -148,8 +168,7 @@ impl AgentTrack {
             match root.state {
                 state if ended(state) && !seen => {}
                 AgentState::Working | AgentState::Waiting => {
-                    *root =
-                        Record { state: AgentState::Failed, need: None, message: None, progress: None, ..root.clone() };
+                    *root = Record { state: AgentState::Failed, need: None, message: None, ..root.clone() };
                 }
                 _ => self.root = None,
             }
@@ -159,6 +178,12 @@ impl AgentTrack {
 
     /// The person looked (P36).
     pub fn mark_seen(&mut self) -> bool {
+        if let Some(idle) = self.after_seen.take()
+            && self.root.is_some()
+        {
+            self.root = Some(idle);
+            return self.derive();
+        }
         match self.shown.as_mut() {
             Some(agent) if !agent.seen => {
                 agent.seen = true;
@@ -182,7 +207,6 @@ impl AgentTrack {
                     // A child says what it is by its title; its own message,
                     // when it has one, answers "what does it want" better.
                     message: child.message.clone().or_else(|| child.title.clone()),
-                    progress: child.progress,
                     title: None,
                 },
                 None => root.clone(),
@@ -194,14 +218,7 @@ impl AgentTrack {
             // would look at again.
             let same = before.as_ref().filter(|b| (b.state, b.need, &b.message) == (now.state, now.need, &now.message));
             let seen = same.map_or(!asks(now.state), |b| b.seen);
-            AgentInfo {
-                name: now.name,
-                state: now.state,
-                need: now.need,
-                message: now.message,
-                progress: now.progress,
-                seen,
-            }
+            AgentInfo { name: now.name, state: now.state, need: now.need, message: now.message, seen }
         });
         self.shown != before
     }
@@ -237,7 +254,6 @@ fn record(report: &ProgramStatus) -> Record {
         // `kind` means something only while blocked.
         need: need.filter(|_| state == AgentState::Waiting),
         message: report.msg.clone(),
-        progress: report.progress,
         title: report.title.clone(),
     }
 }
@@ -247,15 +263,7 @@ mod tests {
     use super::*;
 
     fn report(state: StatusState) -> ProgramStatus {
-        ProgramStatus {
-            id: None,
-            state,
-            kind: None,
-            app: Some("claude-code".into()),
-            progress: None,
-            title: None,
-            msg: None,
-        }
+        ProgramStatus { id: None, state, kind: None, app: Some("claude-code".into()), title: None, msg: None }
     }
 
     fn blocked(msg: &str) -> ProgramStatus {
@@ -282,8 +290,7 @@ mod tests {
         assert!(track.status(&report(StatusState::Idle)));
         assert_eq!(state(&track), Some((AgentState::Present, true)));
         assert_eq!(track.app(), Some("claude-code"));
-        assert!(track.status(&ProgramStatus { progress: Some(40), ..report(StatusState::Working) }));
-        assert_eq!(track.info().unwrap().progress, Some(40));
+        assert!(track.status(&report(StatusState::Working)));
         let summary = ProgramStatus { msg: Some("Fixed the build".into()), ..report(StatusState::Done) };
         assert!(track.status(&summary));
         assert_eq!(state(&track), Some((AgentState::Done, false)));
@@ -397,9 +404,9 @@ mod tests {
     #[test]
     fn the_reporting_process_gone_is_a_prompt() {
         let mut track = AgentTrack::default();
-        track.reporting(Some(42));
+        track.reporting(&report(StatusState::Working), Some(42));
         track.status(&report(StatusState::Working));
-        track.reporting(Some(43));
+        track.reporting(&report(StatusState::Working), Some(43));
         assert_eq!(track.process(), Some(42), "the first one is kept");
         assert!(track.gone());
         assert_eq!(state(&track), Some((AgentState::Failed, false)));
@@ -428,7 +435,7 @@ mod tests {
     #[test]
     fn a_prompt_over_a_living_reporter_changes_nothing() {
         let mut track = AgentTrack::default();
-        track.reporting(Some(42));
+        track.reporting(&report(StatusState::Working), Some(42));
         track.status(&report(StatusState::Working));
         assert!(!track.prompt(true));
         assert_eq!(state(&track), Some((AgentState::Working, true)));
@@ -440,12 +447,50 @@ mod tests {
     #[test]
     fn the_next_agent_is_not_judged_by_the_last_ones_pid() {
         let mut track = AgentTrack::default();
-        track.reporting(Some(42));
+        track.reporting(&report(StatusState::Working), Some(42));
         track.status(&report(StatusState::Working));
         track.prompt(false);
         assert_eq!(state(&track), Some((AgentState::Failed, false)));
-        track.reporting(Some(77));
+        track.reporting(&report(StatusState::Working), Some(77));
         track.status(&report(StatusState::Working));
         assert_eq!(track.process(), Some(77));
+    }
+
+    /// Another program reporting with no prompt between — a `claude` that
+    /// died silently, then a `codex` — is another process.
+    #[test]
+    fn another_program_reporting_is_another_process() {
+        let mut track = AgentTrack::default();
+        track.reporting(&report(StatusState::Working), Some(42));
+        track.status(&report(StatusState::Working));
+        let codex = ProgramStatus { app: Some("codex".into()), ..report(StatusState::Working) };
+        track.reporting(&codex, Some(77));
+        track.status(&codex);
+        assert_eq!(track.process(), Some(77));
+    }
+
+    /// A program that left names nothing: the shell's title after a crash
+    /// is not the conversation's.
+    #[test]
+    fn a_program_that_left_names_nothing() {
+        let mut track = AgentTrack::default();
+        track.status(&ProgramStatus { title: Some("Fix the build".into()), ..report(StatusState::Working) });
+        track.prompt(false);
+        assert_eq!(state(&track), Some((AgentState::Failed, false)), "its record stays to be seen");
+        assert_eq!((track.app(), track.title()), (None, None));
+        track.status(&report(StatusState::Working));
+        assert_eq!(track.app(), Some("claude-code"), "a new report is a program here again");
+    }
+
+    /// Codex says `idle` at the first key after `done`: the turn stays
+    /// finished until seen, and is idle — "Ready" — after it.
+    #[test]
+    fn an_idle_over_an_unseen_end_is_what_it_becomes_once_seen() {
+        let mut track = AgentTrack::default();
+        track.status(&report(StatusState::Done));
+        track.status(&report(StatusState::Idle));
+        assert_eq!(state(&track), Some((AgentState::Done, false)));
+        assert!(track.mark_seen());
+        assert_eq!(state(&track), Some((AgentState::Present, true)));
     }
 }

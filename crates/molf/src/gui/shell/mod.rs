@@ -129,7 +129,8 @@ pub struct Shell {
     /// Sessions whose end was already said, by run (D217).
     pub(super) told_ended: HashSet<(Key, u32)>,
     /// When each host last heard that the person is at this window (D300).
-    pub(super) told_active: HashMap<HostId, std::time::Instant>,
+    /// When to tell the daemons the person is here (D300).
+    pub(super) presence: molf_core::presence::Presence<HostId>,
     /// Every problem said, headline first, for the tests to read.
     #[cfg(test)]
     pub(super) said: Vec<String>,
@@ -261,7 +262,7 @@ impl Shell {
                 views: HashMap::new(),
                 notices: Vec::new(),
                 told_ended: HashSet::new(),
-                told_active: HashMap::new(),
+                presence: Default::default(),
                 #[cfg(test)]
                 said: Vec::new(),
                 launch,
@@ -395,7 +396,7 @@ impl Shell {
                 // Another device is the one: the next key here says so at
                 // once, not half a minute after the last time it did.
                 if !notify {
-                    self.told_active.remove(&host);
+                    self.presence.forget(&host);
                 }
                 let changes = self.table.update(host, &update);
                 self.carry_out_table(changes, cx);

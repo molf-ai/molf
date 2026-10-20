@@ -205,7 +205,8 @@ pub struct HostInfo {
     pub addrs: Vec<String>,
     pub status: HostStatus,
     pub sessions: u32,
-    /// Sessions whose agent waits for an answer and has not been seen.
+    /// Sessions that wait for the person — an agent's answer, seen or not,
+    /// or a program asking (`SessionMark::Waiting`), as the desk counts.
     pub waiting: u32,
     /// Its daemon has voice input on (V8).
     pub voice: bool,
@@ -229,6 +230,33 @@ pub enum RunsOn {
     Away { name: String },
     /// Chosen, on the line, with dictation off there.
     Off { name: String },
+}
+
+/// How a row's dot looks: `molf_core::attention::mark`, the desk's rule,
+/// so that the phone and the window say the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SessionMark {
+    Rest,
+    Working,
+    /// An agent waits, or a program asked for a look (D300).
+    Waiting,
+    /// A finished turn nobody has seen.
+    Done,
+    /// A failed turn nobody has seen.
+    Failed,
+}
+
+impl From<molf_core::attention::Mark> for SessionMark {
+    fn from(mark: molf_core::attention::Mark) -> Self {
+        use molf_core::attention::Mark;
+        match mark {
+            Mark::Rest => SessionMark::Rest,
+            Mark::Working => SessionMark::Working,
+            Mark::Waiting => SessionMark::Waiting,
+            Mark::Done => SessionMark::Done,
+            Mark::Failed => SessionMark::Failed,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -297,6 +325,8 @@ pub struct SessionRow {
     pub cwd: String,
     pub running: bool,
     pub agent: Option<AgentRow>,
+    /// Its dot; none with neither an agent nor a program's notice.
+    pub mark: Option<SessionMark>,
 }
 
 /// A session as the phone names it (D210): its host's fingerprint and
@@ -448,6 +478,7 @@ impl SessionRow {
             cwd: s.cwd.display_from(home),
             running: s.lifecycle.is_running(),
             agent: s.agent.as_ref().map(AgentRow::from),
+            mark: molf_core::attention::mark(s).map(SessionMark::from),
         }
     }
 }

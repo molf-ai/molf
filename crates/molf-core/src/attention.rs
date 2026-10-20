@@ -32,10 +32,51 @@ pub const DELAY: Duration = Duration::from_secs(1);
 pub enum Ask {
     /// An answer to its agent.
     Waiting,
-    /// A look at what its agent finished, or how it failed.
+    /// A look at what its agent finished.
     Done,
+    /// A look at how its agent's turn failed (D299).
+    Failed,
     /// A look at what a program in it said (OSC 9, OSC 777).
     Notice,
+}
+
+/// How a session shows in the list, on its tab, in the tray and in a host's
+/// count (S8, TR5): one rule for every client, so that the desk and the
+/// phone say the same. Colour is never the only signal; each client draws
+/// these its own way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// An agent there, at rest — or past a turn already seen.
+    Rest,
+    Working,
+    /// Its agent waits for an answer, seen or not — it still waits — or a
+    /// program there asked for a look nobody gave yet (D300).
+    Waiting,
+    /// A finished turn nobody has seen.
+    Done,
+    /// A failed turn nobody has seen.
+    Failed,
+}
+
+impl Mark {
+    /// Something there wants the person: the tray's dot (TR5).
+    pub fn wants_a_look(self) -> bool {
+        matches!(self, Mark::Waiting | Mark::Done | Mark::Failed)
+    }
+}
+
+/// The session's mark; `None` with neither an agent nor a program's notice.
+pub fn mark(session: &SessionInfo) -> Option<Mark> {
+    let agent = session.agent.as_ref();
+    if agent.is_some_and(|a| a.state == AgentState::Waiting) || session.notice.is_some() {
+        return Some(Mark::Waiting);
+    }
+    Some(match agent.map(|a| (a.state, a.seen))? {
+        (AgentState::Done, false) => Mark::Done,
+        (AgentState::Failed, false) => Mark::Failed,
+        (AgentState::Working, _) => Mark::Working,
+        _ => Mark::Rest,
+    })
 }
 
 /// What a session asks with, as far as attention goes: its agent and its
@@ -76,9 +117,8 @@ impl Asking {
 fn agent_ask(agent: Option<&AgentInfo>) -> Option<Ask> {
     match agent.filter(|a| !a.seen)?.state {
         AgentState::Waiting => Some(Ask::Waiting),
-        // A turn that ended in an error ended too: the same note, its own
-        // words (D299).
-        AgentState::Done | AgentState::Failed => Some(Ask::Done),
+        AgentState::Done => Some(Ask::Done),
+        AgentState::Failed => Some(Ask::Failed),
         _ => None,
     }
 }
@@ -101,9 +141,11 @@ fn news(before: Option<&Asking>, now: Option<&Asking>) -> Option<Ask> {
     agent_news.or(notice_news)
 }
 
-/// Which agents' requests become notes, as the person asked (`agent.notify`).
-/// A program's notices are the daemon's to let through or not
-/// (`terminal.notifications`).
+/// Which requests become notes, as the person asked (`agent.notify`) — the
+/// same grouping as `agent.sound` (D301): `Waiting` is what waits for the
+/// person — an agent's question, a failed turn, a program asking —
+/// `Done` adds a finished turn, `Never` is nothing at all. Whether a
+/// program may ask is also the daemon's (`terminal.notifications`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Wanted {
     Never,
@@ -115,9 +157,8 @@ pub enum Wanted {
 impl Wanted {
     fn wants(self, ask: Ask) -> bool {
         match ask {
-            Ask::Waiting => matches!(self, Wanted::Waiting | Wanted::Done),
             Ask::Done => self == Wanted::Done,
-            Ask::Notice => true,
+            Ask::Waiting | Ask::Failed | Ask::Notice => self != Wanted::Never,
         }
     }
 }
@@ -129,8 +170,10 @@ pub enum Event<K: Key> {
     Update(K::HostId, Update),
     Online(K::HostId, bool),
     Dropped(K::HostId),
-    /// The session the person looks at now, in the window that has the
-    /// desktop's focus, or none.
+    /// The session the person looks at now — in the window that has the
+    /// desktop's focus, on the phone's screen — or none. It is seen only
+    /// while this client is the one to notify: a window left focused on a
+    /// desk the person walked away from sees nothing (D300).
     Front(Option<K>),
     /// The person looked at this session: typed into it, opened it.
     Looked(K),
@@ -153,8 +196,8 @@ pub enum Effect<K: Key> {
     Wait(K, u64),
 }
 
-/// The number of a wait whose second ran out while its host was away:
-/// counted waits start at one.
+/// The number of a wait whose second ran out while the link to its host was
+/// down: the list that comes back decides. Counted waits start at one.
 const LAPSED: u64 = 0;
 
 pub struct Attention<K: Key> {
@@ -162,8 +205,8 @@ pub struct Attention<K: Key> {
     /// Hosts whose daemon said another client is the one to notify (D300):
     /// their requests show as dots here, not as notes.
     elsewhere: BTreeSet<K::HostId>,
-    /// Sessions whose note is up on this client.
-    noted: HashSet<K>,
+    /// Sessions whose note is up on this client, and what it says.
+    noted: HashMap<K, Ask>,
     /// Requests waiting out their [`DELAY`], with what was asked last and
     /// the number of their wait.
     due: HashMap<K, (Ask, u64)>,
@@ -182,7 +225,7 @@ impl<K: Key> Default for Attention<K> {
         Attention {
             sessions: HashMap::new(),
             elsewhere: BTreeSet::new(),
-            noted: HashSet::new(),
+            noted: HashMap::new(),
             due: HashMap::new(),
             waits: 0,
             online: BTreeSet::new(),
@@ -203,12 +246,6 @@ impl<K: Key + Hash> Attention<K> {
         let mut out = Vec::new();
         match event {
             Event::Listed(host, sessions) => {
-                let asking: Vec<K> = self
-                    .sessions
-                    .iter()
-                    .filter(|(k, asking)| k.host() == host && asking.ask().is_some())
-                    .map(|(k, _)| k.clone())
-                    .collect();
                 self.sessions.retain(|k, _| k.host() != host);
                 // A request made over the old connection may never be
                 // answered. A wait is kept: the list says whether what it
@@ -230,20 +267,26 @@ impl<K: Key + Hash> Attention<K> {
                 for key in lapsed {
                     self.due(key, LAPSED, &mut out);
                 }
-                // Answered elsewhere while the link was down — on the phone,
-                // in another window — or gone: its note goes. Nothing in
-                // the list is news.
-                for key in asking {
-                    if self.ask(&key).is_none() {
-                        {
+                // A note up here says what the list says now: answered
+                // elsewhere while the link was down — on the phone, in another
+                // window — or gone, it goes; moved on to another request, it
+                // says that one. Nothing else in the list is news.
+                let noted: Vec<(K, Ask)> =
+                    self.noted.iter().filter(|(k, _)| k.host() == host).map(|(k, a)| (k.clone(), *a)).collect();
+                for (key, was) in noted {
+                    match self.ask(&key) {
+                        Some(ask) if ask == was => {}
+                        Some(ask) if self.tells(&key, ask) => {
+                            self.noted.insert(key.clone(), ask);
+                            out.push(Effect::Note(key, ask));
+                        }
+                        _ => {
                             self.noted.remove(&key);
                             out.push(Effect::Retract(key));
                         }
                     }
                 }
-                if let Some(front) = self.front.clone() {
-                    self.look(front, &mut out);
-                }
+                self.look_front(&mut out);
             }
             Event::Update(host, Update::SessionAdded { session } | Update::SessionChanged { session }) => {
                 let key = K::new(host, session.id);
@@ -253,11 +296,8 @@ impl<K: Key + Hash> Attention<K> {
                 let key = K::new(host, session);
                 self.asked.remove(&key);
                 self.due.remove(&key);
-                if self.sessions.remove(&key).and_then(|a| a.ask()).is_some() {
-                    {
-                        self.noted.remove(&key);
-                        out.push(Effect::Retract(key));
-                    }
+                if self.sessions.remove(&key).is_some() && self.noted.remove(&key).is_some() {
+                    out.push(Effect::Retract(key));
                 }
             }
             Event::Update(host, Update::Presence { notify }) => {
@@ -269,18 +309,18 @@ impl<K: Key + Hash> Attention<K> {
                             .sessions
                             .iter()
                             .filter(|(k, _)| {
-                                k.host() == host
-                                    && !self.noted.contains(*k)
-                                    && !self.due.contains_key(*k)
-                                    && self.front.as_ref() != Some(*k)
+                                k.host() == host && !self.noted.contains_key(*k) && !self.due.contains_key(*k)
                             })
                             .filter_map(|(k, asking)| asking.ask().map(|ask| (k.clone(), ask)))
-                            .filter(|(_, ask)| self.wanted.wants(*ask))
+                            .filter(|(k, ask)| self.tells(k, *ask))
                             .collect();
                         for (key, ask) in pending {
-                            self.noted.insert(key.clone());
+                            self.noted.insert(key.clone(), ask);
                             out.push(Effect::Note(key, ask));
                         }
+                        // What is in front here is looked at again, now that
+                        // the person is taken to be here.
+                        self.look_front(&mut out);
                     }
                 } else {
                     self.elsewhere.insert(host);
@@ -294,28 +334,22 @@ impl<K: Key + Hash> Attention<K> {
                     self.online.remove(&host);
                 }
             }
+            // The host is out of the client: everything of it goes.
             Event::Dropped(host) => {
                 self.online.remove(&host);
-                // A new connection hears again which client notifies.
                 self.elsewhere.remove(&host);
                 self.asked.retain(|k| k.host() != host);
-                // Its waits are kept: a request made just before the drop is
-                // told once the list is back, not lost with the connection.
-                let gone: Vec<K> = self.sessions.keys().filter(|k| k.host() == host).cloned().collect();
+                self.due.retain(|k, _| k.host() != host);
+                self.sessions.retain(|k, _| k.host() != host);
+                let gone: Vec<K> = self.noted.keys().filter(|k| k.host() == host).cloned().collect();
                 for key in gone {
-                    if self.sessions.remove(&key).and_then(|a| a.ask()).is_some() {
-                        {
-                            self.noted.remove(&key);
-                            out.push(Effect::Retract(key));
-                        }
-                    }
+                    self.noted.remove(&key);
+                    out.push(Effect::Retract(key));
                 }
             }
             Event::Front(front) => {
-                self.front = front.clone();
-                if let Some(front) = front {
-                    self.look(front, &mut out);
-                }
+                self.front = front;
+                self.look_front(&mut out);
             }
             Event::Looked(key) => self.look(key, &mut out),
             Event::Wanted(wanted) => self.wanted = wanted,
@@ -332,23 +366,24 @@ impl<K: Key + Hash> Attention<K> {
             return;
         }
         let Some((asked, _)) = self.due.remove(&key) else { return };
-        let Some(asking) = self.sessions.get(&key) else {
-            // The host is away: the list it sends on its return decides.
-            if !self.online.contains(&key.host()) {
-                self.due.insert(key, (asked, LAPSED));
-            }
+        // The link is down: what was asked may have been answered meanwhile,
+        // and the list it sends on its return decides.
+        if !self.online.contains(&key.host()) {
+            self.due.insert(key, (asked, LAPSED));
             return;
-        };
+        }
+        let Some(asking) = self.sessions.get(&key) else { return };
         let ask = if asking.still(asked) { Some(asked) } else { asking.ask() };
-        let looking = self.front.as_ref() == Some(&key);
-        let here = !self.elsewhere.contains(&key.host());
-        if let Some(ask) = ask.filter(|ask| self.wanted.wants(*ask))
-            && !looking
-            && here
-        {
-            self.noted.insert(key.clone());
+        if let Some(ask) = ask.filter(|ask| self.tells(&key, *ask)) {
+            self.noted.insert(key.clone(), ask);
             out.push(Effect::Note(key, ask));
         }
+    }
+
+    /// Whether `ask` of `key` is a note on this client: wanted, not what
+    /// the person looks at, and this is the client to notify (D300).
+    fn tells(&self, key: &K, ask: Ask) -> bool {
+        self.wanted.wants(ask) && self.front.as_ref() != Some(key) && !self.elsewhere.contains(&key.host())
     }
 
     fn changed(&mut self, key: K, now: Option<Asking>, out: &mut Vec<Effect<K>>) {
@@ -373,11 +408,10 @@ impl<K: Key + Hash> Attention<K> {
             None => self.sessions.remove(&key),
         };
         let looking = self.front.as_ref() == Some(&key);
-        let here = !self.elsewhere.contains(&key.host());
         match news {
             // Unless the person is looking at that very session, or is at
             // another device (D300).
-            Some(ask) if self.wanted.wants(ask) && !looking && here => {
+            Some(ask) if self.tells(&key, ask) => {
                 // A second request within the first's second rides on its
                 // wait: the newest is what `due` finds.
                 match self.due.get_mut(&key) {
@@ -392,7 +426,7 @@ impl<K: Key + Hash> Attention<K> {
             // A new request that is not told here — not wanted, looked at,
             // told on another device — still makes the older note here
             // stale: it says what no longer stands.
-            Some(_) if self.noted.contains(&key) || self.due.contains_key(&key) => {
+            Some(_) if self.noted.contains_key(&key) || self.due.contains_key(&key) => {
                 self.due.remove(&key);
                 self.noted.remove(&key);
                 out.push(Effect::Retract(key.clone()))
@@ -406,7 +440,18 @@ impl<K: Key + Hash> Attention<K> {
             _ => {}
         }
         if looking {
-            self.look(key, out);
+            self.look_front(out);
+        }
+    }
+
+    /// The session in front is looked at — while this is the client to
+    /// notify. Elsewhere, the person is at another device, and a window
+    /// left in focus here is not them looking.
+    fn look_front(&mut self, out: &mut Vec<Effect<K>>) {
+        if let Some(front) = self.front.clone()
+            && !self.elsewhere.contains(&front.host())
+        {
+            self.look(front, out);
         }
     }
 
@@ -439,14 +484,7 @@ mod tests {
             cols: 80,
             rows: 24,
             lifecycle: Lifecycle::Running,
-            agent: Some(AgentInfo {
-                name: "claude-code".into(),
-                state,
-                need: None,
-                message: None,
-                progress: None,
-                seen,
-            }),
+            agent: Some(AgentInfo { name: "claude-code".into(), state, need: None, message: None, seen }),
             notice: None,
         }
     }
@@ -494,7 +532,13 @@ mod tests {
         assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Done, false))), [], "only waiting was asked for");
         assert_eq!(
             now(&mut a, Event::Update("a".into(), Update::SessionRemoved { session: SessionId(1) })),
-            [Effect::Retract(k(1))]
+            [],
+            "no note was up"
+        );
+        now(&mut a, changed(with_agent(2, AgentState::Waiting, false)));
+        assert_eq!(
+            now(&mut a, Event::Update("a".into(), Update::SessionRemoved { session: SessionId(2) })),
+            [Effect::Retract(k(2))]
         );
     }
 
@@ -558,12 +602,8 @@ mod tests {
     #[test]
     fn a_programs_notice_is_one_note_until_seen_and_replaces_the_agents() {
         let mut a = attention();
-        now(&mut a, Event::Wanted(Wanted::Never));
-        assert_eq!(
-            now(&mut a, changed(with_notice(1, "build done"))),
-            [Effect::Note(k(1), Ask::Notice)],
-            "not the agent's setting"
-        );
+        now(&mut a, Event::Wanted(Wanted::Waiting));
+        assert_eq!(now(&mut a, changed(with_notice(1, "build done"))), [Effect::Note(k(1), Ask::Notice)]);
         assert_eq!(now(&mut a, changed(with_notice(1, "build done"))), [], "the same words again");
         assert_eq!(now(&mut a, changed(with_notice(1, "tests done"))), [Effect::Note(k(1), Ask::Notice)]);
         let mut seen = with_notice(1, "x");
@@ -625,22 +665,22 @@ mod tests {
         assert_eq!(a.apply(Event::Due(k(3), 5)), [Effect::Note(k(3), Ask::Waiting)]);
     }
 
-    /// A request made just before the connection dropped is told once the
+    /// A request made just before the link went down is told once the
     /// list is back, if it still stands — whether its second ran out while
-    /// the host was away or after.
+    /// the link was down or after.
     #[test]
     fn a_wait_outlives_a_reconnect() {
         let waiting = || vec![with_agent(1, AgentState::Waiting, false)];
         let mut a = attention();
         assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [Effect::Wait(k(1), 1)]);
-        a.apply(Event::Dropped("a".into()));
+        a.apply(Event::Online("a".into(), false));
         assert_eq!(a.apply(Event::Due(k(1), 1)), [], "away: nothing to say yet");
         a.apply(Event::Online("a".into(), true));
         assert_eq!(a.apply(Event::Listed("a".into(), waiting())), [Effect::Note(k(1), Ask::Waiting)]);
 
         let mut a = attention();
         a.apply(changed(with_agent(1, AgentState::Waiting, false)));
-        a.apply(Event::Dropped("a".into()));
+        a.apply(Event::Online("a".into(), false));
         a.apply(Event::Online("a".into(), true));
         assert_eq!(a.apply(Event::Listed("a".into(), waiting())), [], "its second is not up");
         assert_eq!(a.apply(Event::Due(k(1), 1)), [Effect::Note(k(1), Ask::Waiting)]);
@@ -648,21 +688,83 @@ mod tests {
         // Answered elsewhere while away: nothing.
         let mut a = attention();
         a.apply(changed(with_agent(1, AgentState::Waiting, false)));
-        a.apply(Event::Dropped("a".into()));
+        a.apply(Event::Online("a".into(), false));
         a.apply(Event::Due(k(1), 1));
         a.apply(Event::Online("a".into(), true));
         assert_eq!(a.apply(Event::Listed("a".into(), vec![with_agent(1, AgentState::Working, false)])), []);
     }
 
+    /// A host taken out of the client takes its waits along: paired again,
+    /// it says nothing of what the old one asked.
+    #[test]
+    fn a_host_dropped_takes_its_waits() {
+        let mut a = attention();
+        a.apply(changed(with_agent(1, AgentState::Waiting, false)));
+        a.apply(Event::Dropped("a".into()));
+        assert_eq!(a.apply(Event::Due(k(1), 1)), []);
+        a.apply(Event::Online("a".into(), true));
+        assert_eq!(a.apply(Event::Listed("a".into(), vec![with_agent(1, AgentState::Working, false)])), []);
+    }
+
+    /// A note up over a reconnect says what the list says now.
+    #[test]
+    fn a_list_rewords_a_note_that_moved_on() {
+        let mut a = attention();
+        now(&mut a, changed(with_agent(1, AgentState::Waiting, false)));
+        assert_eq!(
+            now(&mut a, Event::Listed("a".into(), vec![with_agent(1, AgentState::Done, false)])),
+            [Effect::Note(k(1), Ask::Done)]
+        );
+        assert_eq!(now(&mut a, Event::Listed("a".into(), vec![with_agent(1, AgentState::Done, false)])), []);
+    }
+
+    /// D300: a window left in focus on a desk the person walked away from
+    /// is not them looking — the device they are at has the note.
+    #[test]
+    fn the_front_elsewhere_is_not_seen() {
+        let mut a = attention();
+        now(&mut a, Event::Front(Some(k(1))));
+        now(&mut a, presence(false));
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Done, false))), []);
+        assert_eq!(now(&mut a, Event::Looked(k(1))), [Effect::MarkSeen(k(1))], "typing here is looking");
+        let mut a = attention();
+        now(&mut a, Event::Front(Some(k(1))));
+        now(&mut a, presence(false));
+        now(&mut a, changed(with_agent(1, AgentState::Done, false)));
+        assert_eq!(now(&mut a, presence(true)), [Effect::MarkSeen(k(1))], "back here: in front, seen");
+    }
+
+    /// `Waiting` is what waits for the person: a failed turn is in it, as
+    /// in `agent.sound` (D301); `Never` is no note at all, a program's too.
+    #[test]
+    fn what_each_setting_lets_through() {
+        let mut a = attention();
+        now(&mut a, Event::Wanted(Wanted::Waiting));
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Failed, false))), [Effect::Note(k(1), Ask::Failed)]);
+        now(&mut a, Event::Wanted(Wanted::Never));
+        assert_eq!(now(&mut a, changed(with_notice(2, "build done"))), []);
+    }
+
+    #[test]
+    fn a_mark_per_session() {
+        assert_eq!(mark(&with_agent(1, AgentState::Waiting, true)), Some(Mark::Waiting), "still waits once seen");
+        assert_eq!(mark(&with_agent(1, AgentState::Done, false)), Some(Mark::Done));
+        assert_eq!(mark(&with_agent(1, AgentState::Failed, true)), Some(Mark::Rest));
+        assert_eq!(mark(&with_notice(1, "build done")), Some(Mark::Waiting), "a program asks");
+        let mut plain = with_notice(1, "x");
+        plain.notice = None;
+        assert_eq!(mark(&plain), None);
+    }
+
     /// A request not told here takes the older note with it: "needs your
-    /// permission" does not stay up over a turn that failed meanwhile when
-    /// only waiting is wanted.
+    /// permission" does not stay up over a turn that finished meanwhile
+    /// when only waiting is wanted.
     #[test]
     fn an_unwanted_request_takes_the_older_note_back() {
         let mut a = attention();
         now(&mut a, Event::Wanted(Wanted::Waiting));
         assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Waiting, false))), [Effect::Note(k(1), Ask::Waiting)]);
-        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Failed, false))), [Effect::Retract(k(1))]);
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Done, false))), [Effect::Retract(k(1))]);
         assert_eq!(a.ask(&k(1)), Some(Ask::Done), "the dot stays");
     }
 }

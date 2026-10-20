@@ -108,10 +108,13 @@ impl Hub {
     }
 
     /// A program asked for a notification (OSC 9, OSC 777, D300). It stays
-    /// on the session until someone looks; a newer one replaces it. At most
-    /// one a second per session, as ghostty does: a loop that prints them
-    /// must not become a stream of notes on every device.
-    fn notice(&self, entry: &Entry, title: &str, body: &str) {
+    /// on the session until someone looks; a newer one replaces it. Said at
+    /// most once a second per session, as ghostty does: a loop that prints
+    /// them must not become a stream of notes on every device. What comes
+    /// within the second replaces the one held and goes out when the second
+    /// is up — "build started" then "build done" ends on "done", not on the
+    /// older words.
+    fn notice(self: &Arc<Self>, entry: &Arc<Entry>, title: &str, body: &str) {
         let config = self.config();
         // An empty text is in every notice: it filters nothing rather
         // than everything.
@@ -126,17 +129,39 @@ impl Hub {
         }
         let Some(notice) = crate::names::notice(title, body) else { return };
         let now = std::time::Instant::now();
-        {
+        let held = {
             let mut meta = entry.meta.lock().unwrap();
-            if meta.notice_at.is_some_and(|at| now.duration_since(at) < NOTICE_EVERY)
-                || meta.notice.as_ref() == Some(&notice)
-            {
+            if meta.notice.as_ref() == Some(&notice) {
                 return;
             }
-            meta.notice_at = Some(now);
             meta.notice = Some(notice);
-        }
-        self.changed(entry);
+            match meta.notice_at.map(|at| now.duration_since(at)).filter(|since| *since < NOTICE_EVERY) {
+                // The end of this second is set already, and says the newest.
+                Some(_) if meta.notice_held => return,
+                Some(since) => {
+                    meta.notice_held = true;
+                    Some(NOTICE_EVERY - since)
+                }
+                None => {
+                    meta.notice_at = Some(now);
+                    None
+                }
+            }
+        };
+        let Some(wait) = held else {
+            self.changed(entry);
+            return;
+        };
+        let (hub, entry) = (Arc::downgrade(self), Arc::downgrade(entry));
+        self.clock.after(wait, move || {
+            let (Some(hub), Some(entry)) = (hub.upgrade(), entry.upgrade()) else { return };
+            {
+                let mut meta = entry.meta.lock().unwrap();
+                meta.notice_held = false;
+                meta.notice_at = Some(std::time::Instant::now());
+            }
+            hub.changed(&entry);
+        });
     }
 
     /// The shell said where it is (OSC 7). Believed after it has stayed put.

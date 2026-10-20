@@ -296,7 +296,7 @@ private fun LazyItemScope.SessionRowView(
             .testTag("session"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AgentDotView(session.agent)
+        AgentDotView(session.mark)
         Spacer(Modifier.width(12.dp))
         TwoLines(session.name, session.cwd)
         SessionMenuButton(session, menu)

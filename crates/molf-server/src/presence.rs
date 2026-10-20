@@ -5,6 +5,12 @@
 
 use std::time::{Duration, Instant};
 
+/// How long the device the person was at may be gone before every client
+/// notifies: a Wi-Fi blip or a lid closed for a moment is not the person
+/// leaving, and a device that comes back says `Active` and is the one again.
+/// Without it every other device would say at once all that waits.
+pub const GRACE: Duration = Duration::from_secs(30);
+
 #[derive(Debug, Default)]
 pub struct Presence {
     /// The client the person was at last, and when.
@@ -44,13 +50,13 @@ impl Presence {
         Some(Told::Everyone)
     }
 
-    /// `client` went away: if the person was there, nobody is the one any
-    /// more and every client notifies.
-    pub fn gone(&mut self, client: u64) -> Option<Told> {
+    /// `client` went away. If the person was there, it stays the one for
+    /// [`GRACE`]: the generation returned is for that timer, which ends it
+    /// through [`away`](Self::away) unless the person shows up meanwhile.
+    pub fn gone(&mut self, client: u64) -> Option<u64> {
         if self.latest.is_some_and(|(c, _)| c == client) {
-            self.latest = None;
             self.generation += 1;
-            return Some(Told::Everyone);
+            return Some(self.generation);
         }
         None
     }
@@ -98,12 +104,26 @@ mod tests {
     }
 
     #[test]
-    fn the_last_active_client_leaving_is_everyone() {
+    fn the_last_active_client_leaving_is_everyone_after_a_grace() {
         let mut presence = Presence::default();
         let now = Instant::now();
         presence.active(1, now, AWAY);
         assert_eq!(presence.gone(2), None);
-        assert_eq!(presence.gone(1), Some(Told::Everyone));
+        let grace = presence.gone(1).unwrap();
+        assert!(!presence.notifies(2, now, AWAY), "still the one meanwhile");
+        assert_eq!(presence.away(grace), Some(Told::Everyone));
         assert!(presence.notifies(2, now, AWAY));
+    }
+
+    /// The device back within the grace — a new connection, a new id — is
+    /// the one again, and nobody was told to notify meanwhile.
+    #[test]
+    fn a_device_back_within_the_grace_is_the_one_again() {
+        let mut presence = Presence::default();
+        let now = Instant::now();
+        presence.active(1, now, AWAY);
+        let grace = presence.gone(1).unwrap();
+        assert_eq!(presence.active(3, now, AWAY).0, Some(Told::Only(3)));
+        assert_eq!(presence.away(grace), None);
     }
 }

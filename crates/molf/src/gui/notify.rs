@@ -250,8 +250,14 @@ mod linux {
                     let replaces = shown.lock().0.get(&session).copied();
                     let body = if markup { escape(&note.body()) } else { note.body() };
                     let mut hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from(APP))]);
+                    // A server plays nothing without a sound named — GNOME
+                    // Shell, mako and dunst alike — so a note that sounds
+                    // names the theme's one for a message that wants an
+                    // answer (the freedesktop sound naming spec).
                     if note.quiet {
                         hints.insert("suppress-sound", zbus::zvariant::Value::from(true));
+                    } else {
+                        hints.insert("sound-name", zbus::zvariant::Value::from("message-new-instant"));
                     }
                     let show = t!("notify-show");
                     let actions = [DEFAULT_ACTION, show.as_str()];

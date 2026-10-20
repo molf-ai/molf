@@ -1,5 +1,5 @@
 //! What the settings window exchanges with the daemon about the daemon's own
-//! side: `daemon.json`, the agents it found, the network (settings.md C13).
+//! side: `daemon.json` and the network (settings.md C13).
 //!
 //! The daemon is the one reader and the one writer of `daemon.json`; a
 //! window asks it for the values and hands it edits. Local clients only: a

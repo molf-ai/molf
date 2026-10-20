@@ -215,6 +215,11 @@ impl Shell {
                 Effect::Link(common::Effect::Subscribe(attempt)) => self.subscribe(host, attempt),
                 Effect::Link(common::Effect::Changed) => {
                     let online = link.core.connected();
+                    if !online {
+                        // A new connection is a new client to the daemon:
+                        // it hears the person anew.
+                        self.presence.forget(&host);
+                    }
                     let changes = self.table.set_online(host, online);
                     self.carry_out_table(changes, cx);
                 }
@@ -343,6 +348,9 @@ impl Shell {
         link.problems = state.problems.clone();
         link.voice = state.voice;
         link.machine.name = state.name.clone();
+        // What is in front now, before the list goes in: the front it held
+        // may be of a window that has lost the focus since.
+        self.mark_seen_if_looked_at(cx);
         // Online before the list goes in: what the list says to tell its
         // daemon ("seen") waits for the link (D244).
         let mut changes = self.table.set_online(host, true);
@@ -363,6 +371,12 @@ impl Shell {
         // answered while the link was down go; the session in front is seen.
         self.carry_out_table(changes, cx);
         self.mark_seen_if_looked_at(cx);
+        // The person showed up before the link did: a window raised at
+        // start, a laptop opened (D300).
+        self.presence.set_notifies(self.notifies());
+        if self.presence.online(host, std::time::Instant::now()) {
+            self.call(host, Call::Active, cx);
+        }
         cx.notify();
     }
 

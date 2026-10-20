@@ -30,7 +30,7 @@ impl Hub {
             .lock()
             .unwrap()
             .agent
-            .wants_process()
+            .wants_process(report)
             .then(|| entry.live().and_then(|s| s.foreground()))
             .flatten()
             .filter(|f| !f.leader)
@@ -39,7 +39,7 @@ impl Hub {
         let front = None;
         let shown = {
             let mut meta = entry.meta.lock().unwrap();
-            meta.agent.reporting(front);
+            meta.agent.reporting(report, front);
             let changed = meta.agent.status(report);
             // A title set before the first report — a resumed conversation
             // shows its name at once — is looked at again now that there is

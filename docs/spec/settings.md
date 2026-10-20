@@ -101,8 +101,8 @@ V3); `voice.host` — на каком хосте распознаётся дик
 RM14, D203, D214); `hosts` — другие хосты окна, по имени для
 `ssh` ([remote.md](remote.md) RM4, D201); `name` в `daemon.json` — как
 этот хост называется во всех окнах и на телефонах, `null` — имя
-машины в ОС ([remote.md](remote.md) RM7a, D218); `agents.names_from_agent` — имя
-разговора из заголовка Claude Code называет сессию ([sessions.md](sessions.md) S4;
+машины в ОС ([remote.md](remote.md) RM7a, D218); `agents.names_from_agent` — имя,
+которое агент дал разговору, называет сессию ([sessions.md](sessions.md) S4;
 `agents.track` и `agents.names_from_prompt` ушли с хуками, D297). Секция
 `sessions` из первой версии стала `agents` (D155): совместимости нет, в
 старом файле она — неизвестный ключ.

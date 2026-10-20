@@ -119,7 +119,6 @@ mod tests {
                 state,
                 need: None,
                 message: None,
-                progress: None,
                 seen: false,
             }),
             notice: None,
@@ -170,8 +169,17 @@ mod tests {
     #[test]
     fn a_new_list_and_a_host_gone_take_their_notes_back() {
         let mut lists: Lists<K> = Lists::default();
-        lists.apply(synced(host(), vec![info(1, Some(AgentState::Waiting)), info(2, Some(AgentState::Done))]));
         lists.apply(Event::Online(host(), true));
+        lists.apply(synced(host(), vec![info(1, Some(AgentState::Working)), info(2, Some(AgentState::Working))]));
+        // Both noted: a wait each, and its second up.
+        for (id, state) in [(1, AgentState::Waiting), (2, AgentState::Done)] {
+            let change = Update::SessionChanged { session: info(id, Some(state)) };
+            for note in notes(&lists.apply(Event::Update(host(), change))) {
+                if let attention::Effect::Wait(key, wait) = note {
+                    lists.apply(Event::Attention(attention::Event::Due(key, wait)));
+                }
+            }
+        }
         lists.apply(Event::Online(host(), false));
         let effects =
             lists.apply(synced(host(), vec![info(1, Some(AgentState::Working)), info(2, Some(AgentState::Done))]));

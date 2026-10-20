@@ -51,6 +51,7 @@ import molf.core.HostAction
 import molf.core.HostKind
 import molf.core.HostReason
 import molf.core.HostStatus
+import molf.core.SessionMark
 import molf.core.SessionRow
 import org.junit.Rule
 import org.junit.Test
@@ -114,11 +115,11 @@ class ScreensTest {
         hears = false,
     )
     private val homeRows = listOf(
-        SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = AgentRow("claude-code", AgentDot.WAITING, need = null, message = null, seen = false)),
-        SessionRow(2u, 1u, "nixos", "/home/me/nixos", running = true, agent = AgentRow("claude-code", AgentDot.WORKING, need = null, message = null, seen = false)),
-        SessionRow(3u, 1u, "review voice plan", "/home/me/projects/molf", running = true, agent = AgentRow("codex", AgentDot.DONE, need = null, message = null, seen = false)),
-        SessionRow(4u, 1u, "build", "/home/me/projects/molf", running = true, agent = null),
-        SessionRow(5u, 1u, "~", "/home/me", running = true, agent = null),
+        SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = AgentRow("claude-code", AgentDot.WAITING, need = null, message = null, seen = false), mark = SessionMark.WAITING),
+        SessionRow(2u, 1u, "nixos", "/home/me/nixos", running = true, agent = AgentRow("claude-code", AgentDot.WORKING, need = null, message = null, seen = false), mark = SessionMark.WORKING),
+        SessionRow(3u, 1u, "review voice plan", "/home/me/projects/molf", running = true, agent = AgentRow("codex", AgentDot.DONE, need = null, message = null, seen = false), mark = SessionMark.DONE),
+        SessionRow(4u, 1u, "build", "/home/me/projects/molf", running = true, agent = null, mark = null),
+        SessionRow(5u, 1u, "~", "/home/me", running = true, agent = null, mark = null),
     )
     /// The rows a host shows before its daemon's: daemon.jsonc's, from
     /// the core (MB6).
@@ -399,10 +400,10 @@ class ScreensTest {
     }
 
     private val reorderRows = listOf(
-        SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = null),
-        SessionRow(2u, 1u, "nixos", "/home/me/nixos", running = true, agent = null),
-        SessionRow(3u, 1u, "review voice plan", "/home/me/projects/molf", running = true, agent = null),
-        SessionRow(4u, 1u, "build", "/home/me/projects/molf", running = true, agent = null),
+        SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = null, mark = null),
+        SessionRow(2u, 1u, "nixos", "/home/me/nixos", running = true, agent = null, mark = null),
+        SessionRow(3u, 1u, "review voice plan", "/home/me/projects/molf", running = true, agent = null, mark = null),
+        SessionRow(4u, 1u, "build", "/home/me/projects/molf", running = true, agent = null, mark = null),
     )
 
     /// A tap opens; ⋮ drops the session's menu, the same items everywhere
@@ -479,7 +480,7 @@ class ScreensTest {
     /// did not, and the row landed at 12).
     @Test
     fun homeRowHeldAtTheEdgeScrolls() {
-        val many = (1..30).map { SessionRow(it.toULong(), 1u, "row $it", "/home/me", running = true, agent = null) }
+        val many = (1..30).map { SessionRow(it.toULong(), 1u, "row $it", "/home/me", running = true, agent = null, mark = null) }
         val moves = mutableListOf<Pair<String, Int>>()
         compose.setContent { Home(sessions = many, onReorder = { row, index -> moves += Pair(row.name, index) }) }
         val listBottom = compose.onRoot().fetchSemanticsNode().size.height
@@ -541,7 +542,7 @@ class ScreensTest {
         scrollLen = 14u,
         mouse = false,
     )
-    private val fixing = SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = AgentRow("claude-code", AgentDot.WAITING, need = null, message = null, seen = false))
+    private val fixing = SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = AgentRow("claude-code", AgentDot.WAITING, need = null, message = null, seen = false), mark = SessionMark.WAITING)
     private val noActions = object : TerminalActions {
         override fun resize(cols: Int, rows: Int) {}
         override fun text(text: String) {}

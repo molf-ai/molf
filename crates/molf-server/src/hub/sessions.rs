@@ -110,6 +110,8 @@ impl Hub {
             // polled again until it speaks for itself (T14).
             meta.cwd.restart(cwd.clone());
             meta.agent.reset();
+            // What the old program asked to see is not the new one's.
+            meta.notice = None;
             meta.title.clear();
             (incarnation, meta.cols, meta.rows, meta.theme)
         };

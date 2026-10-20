@@ -32,16 +32,17 @@
   },
   "agents": {
     // The name an agent gives the conversation names a session that has no
-    // name of yours, and follows it when it changes. Claude Code only: the
-    // others put no conversation name in the terminal title.
+    // name of yours, and follows it when it changes: the title of its own
+    // report, or — Claude Code — the one it puts in the terminal title.
     "names_from_agent": true
   },
   "notify": {
     // Which of your devices shows a system notification when an agent
     // waits or a program asks: "last_active" — the one you used last (a
-    // key, a click, the window raised, the app opened); every device once
-    // you have been away from all of them for away_minutes. "all" — every
-    // device, always. The others still show the dot.
+    // key, the window raised, the app opened), among those that show
+    // notifications; every device once you have been away from all of them
+    // for away_minutes, or that one has been gone half a minute. "all" —
+    // every device, always. The others still show the dot.
     "devices": "last_active",
     "away_minutes": 5
   },

@@ -19,7 +19,7 @@ use molf_core::{
     link::{Link, LinkState, Refusal},
     status::Standing,
 };
-use molf_proto::{AgentState, SessionInfo};
+use molf_proto::SessionInfo;
 
 use super::driver::Failure;
 use crate::t;
@@ -153,7 +153,7 @@ pub fn of(link: &Link, facts: &Context) -> Status {
             let waiting = facts
                 .sessions
                 .iter()
-                .filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Waiting))
+                .filter(|s| molf_core::attention::mark(s) == Some(molf_core::attention::Mark::Waiting))
                 .count();
             let detail = Some(t!("host-sessions", count = facts.sessions.len(), waiting = waiting));
             Status { detail, ..blank(word.clone()) }

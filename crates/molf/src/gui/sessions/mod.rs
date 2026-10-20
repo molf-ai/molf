@@ -19,8 +19,9 @@ use gpui_kit::{
     AnyElement, App, Context, DragMoveEvent, Entity, FocusHandle, Focusable, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
+use molf_core::attention::Mark;
 use molf_keymap::actions::sessions::*;
-use molf_proto::{AgentState, SessionInfo};
+use molf_proto::SessionInfo;
 
 use super::{
     host::status::{Action, Status},
@@ -34,21 +35,19 @@ mod row;
 
 use row::Row;
 
-/// The agent's state as a dot (S8), on the row and on the tab alike; nothing
-/// when there is no agent. Colour is never the only signal: waiting is a
-/// thick ring, a finished turn not yet seen a filled dot — of the danger
-/// colour when it ended in an error (D299) — working a filled dot of the
-/// accent, anything else a thin ring.
+/// The session's mark as a dot (S8, `molf_core::attention::mark`), on the
+/// row and on the tab alike; nothing with neither an agent nor a program's
+/// notice. Colour is never the only signal: waiting — or a program asking —
+/// is a thick ring, a finished turn not yet seen a filled dot — of the
+/// danger colour when it ended in an error (D299) — working a filled dot of
+/// the accent, anything else a thin ring.
 pub fn agent_dot(info: &SessionInfo, theme: &gpui_kit::component::Theme) -> Option<gpui_kit::Div> {
-    let agent = info.agent.as_ref()?;
-    let (color, hollow, thick) = match (agent.state, agent.seen) {
-        (AgentState::Waiting, _) => (theme.warning, true, true),
-        (AgentState::Done, false) => (theme.success, false, false),
-        (AgentState::Failed, false) => (theme.danger, false, false),
-        (AgentState::Working, _) => (theme.primary, false, false),
-        (AgentState::Done | AgentState::Failed, true) | (AgentState::Present, _) => {
-            (theme.muted_foreground, true, false)
-        }
+    let (color, hollow, thick) = match molf_core::attention::mark(info)? {
+        Mark::Waiting => (theme.warning, true, true),
+        Mark::Done => (theme.success, false, false),
+        Mark::Failed => (theme.danger, false, false),
+        Mark::Working => (theme.primary, false, false),
+        Mark::Rest => (theme.muted_foreground, true, false),
     };
     Some(
         div()

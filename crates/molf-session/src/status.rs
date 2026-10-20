@@ -49,7 +49,6 @@ pub struct ProgramStatus {
     /// word a later revision adds.
     pub kind: Option<String>,
     pub app: Option<String>,
-    pub progress: Option<u8>,
     pub title: Option<String>,
     pub msg: Option<String>,
 }
@@ -189,15 +188,8 @@ fn ours(buf: &[u8]) -> bool {
 /// taken whole or not at all.
 fn parse(body: &[u8]) -> Option<ProgramStatus> {
     let body = std::str::from_utf8(body).ok()?;
-    let mut status = ProgramStatus {
-        id: None,
-        state: StatusState::Clear,
-        kind: None,
-        app: None,
-        progress: None,
-        title: None,
-        msg: None,
-    };
+    let mut status =
+        ProgramStatus { id: None, state: StatusState::Clear, kind: None, app: None, title: None, msg: None };
     let mut state = None;
     // `id` and `app` are names, not text: anything but a printable ASCII
     // word voids the report, as a control character in `msg` does — `app`
@@ -242,7 +234,6 @@ fn parse(body: &[u8]) -> Option<ProgramStatus> {
                 }
                 status.app = Some(value.to_string());
             }
-            "progress" => status.progress = value.parse().ok().filter(|p| *p <= 100),
             "msg" => status.msg = Some(text(value, MAX_MSG_ENCODED, MAX_MSG)?),
             "title" => status.title = Some(text(value, MAX_TITLE_ENCODED, MAX_TITLE)?),
             // Unknown keys are how the protocol grows.
@@ -293,7 +284,7 @@ mod tests {
     }
 
     fn status(state: StatusState) -> ProgramStatus {
-        ProgramStatus { id: None, state, kind: None, app: None, progress: None, title: None, msg: None }
+        ProgramStatus { id: None, state, kind: None, app: None, title: None, msg: None }
     }
 
     #[test]

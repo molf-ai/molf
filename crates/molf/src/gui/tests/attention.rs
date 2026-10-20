@@ -22,14 +22,7 @@ fn agent_said(
         let mut sessions = daemon.0.sessions.borrow_mut();
         let info = sessions.iter_mut().find(|s| s.id.0 == id).expect("a made-up session");
         let message = message.map(str::to_string);
-        info.agent = Some(molf_proto::AgentInfo {
-            name: "claude-code".into(),
-            state,
-            need,
-            message,
-            progress: None,
-            seen: false,
-        });
+        info.agent = Some(molf_proto::AgentInfo { name: "claude-code".into(), state, need, message, seen: false });
         info.clone()
     };
     told(cx, info);
@@ -167,7 +160,6 @@ fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
             state: molf_proto::AgentState::Done,
             need: None,
             message: None,
-            progress: None,
             seen: false,
         });
     }
@@ -212,7 +204,6 @@ fn a_request_gone_within_its_second_is_no_note(cx: &mut TestAppContext) {
                 state,
                 need: None,
                 message: None,
-                progress: None,
                 seen: false,
             });
             info.clone()

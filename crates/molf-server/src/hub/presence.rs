@@ -10,7 +10,7 @@ use molf_proto::Update;
 use molf_settings::daemon::NotifyDevices;
 
 use super::Hub;
-use crate::presence::Told;
+use crate::presence::{GRACE, Told};
 
 impl Hub {
     /// The person is at `client` now.
@@ -25,8 +25,14 @@ impl Hub {
         }
         let (told, generation) = self.presence.lock().unwrap().active(client, Instant::now(), away);
         self.tell(told);
+        self.away_after(away, generation);
+    }
+
+    /// Every client notifies after `delay`, unless the person shows up
+    /// meanwhile.
+    fn away_after(self: &Arc<Self>, delay: Duration, generation: u64) {
         let hub = Arc::downgrade(self);
-        self.clock.after(away, move || {
+        self.clock.after(delay, move || {
             if let Some(hub) = hub.upgrade() {
                 let told = hub.presence.lock().unwrap().away(generation);
                 hub.tell(told);
@@ -40,9 +46,11 @@ impl Hub {
         devices == NotifyDevices::All || self.presence.lock().unwrap().notifies(client, Instant::now(), away)
     }
 
-    pub(super) fn client_gone(&self, client: u64) {
-        let told = self.presence.lock().unwrap().gone(client);
-        self.tell(told);
+    pub(super) fn client_gone(self: &Arc<Self>, client: u64) {
+        let grace = self.presence.lock().unwrap().gone(client);
+        if let Some(generation) = grace {
+            self.away_after(GRACE, generation);
+        }
     }
 
     fn tell(&self, told: Option<Told>) {

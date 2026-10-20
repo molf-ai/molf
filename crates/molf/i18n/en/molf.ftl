@@ -556,12 +556,12 @@ settings-option-left = Left
 settings-option-right = Right
 
 settings-notifications = Notifications
-settings-notifications-about = When an agent may interrupt you.
+settings-notifications-about = When an agent or a program may interrupt you.
 settings-notify-me = Notify me
 settings-notify-done = When an agent is done or waits for you
-settings-notify-done-about = Finishing a turn counts, and so does a question.
-settings-notify-waiting = Only when an agent waits for you
-settings-notify-waiting-about = A question or a permission prompt.
+settings-notify-done-about = Finishing a turn counts, and so does everything below.
+settings-notify-waiting = Only when something waits for you
+settings-notify-waiting-about = A question, a permission prompt, a turn that failed, a program asking.
 settings-notify-never = Never
 settings-notify-never-about = Watch the session list instead.
 settings-how = How
@@ -576,7 +576,7 @@ settings-try-it = Try it
 settings-send-test = Send test notification
 settings-test-about = Shows one now, with the sound above.
 settings-test-sent = Sent. If nothing showed up, the desktop blocks molf’s notifications.
-settings-notify-note = Only agents that report their state can notify: see Daemon · Agents. A session you are looking at never notifies.
+settings-notify-note = Only agents that report their state can notify. A session you are looking at never notifies, and only the device you used last does.
 notify-test-title = molf
 notify-test-body = This is how an agent’s notification looks.
 
@@ -675,8 +675,8 @@ settings-both-ask = Both ask first and say what is running.
 
 settings-agents = Agents
 settings-agents-about = The coding agents molf follows: their state and their names.
-settings-follow-title = Follow Claude’s own title
-settings-follow-title-about = When Claude names the conversation, the session takes that name and keeps up with it.
+settings-follow-title = Follow the agent’s own title
+settings-follow-title-about = When an agent names the conversation, the session takes that name and keeps up with it.
 settings-agents-note = molf learns what an agent is doing from what the agent itself reports: Claude Code 2.1.295 or later, Codex, and any other program that speaks the Program Status Protocol. An older version runs as an ordinary program: no state, no notifications. A name you gave by hand always wins.
 
 settings-dictation = Dictation

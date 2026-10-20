@@ -21,7 +21,6 @@ fn session() -> SessionInfo {
             state: AgentState::Waiting,
             need: Some(AgentNeed::Permission),
             message: Some("Allow Bash(cargo test)?".into()),
-            progress: Some(40),
             seen: false,
         }),
         notice: None,

@@ -105,8 +105,11 @@ pub(crate) struct Inner {
     /// Whether the app is in front: a line is started only then (MB7). One
     /// already running keeps its connection for the grace on its own.
     active: std::sync::atomic::AtomicBool,
-    /// When each host last heard that the person is at this phone (D300).
-    told_active: Mutex<HashMap<Fingerprint, std::time::Instant>>,
+    /// When to tell the hosts the person is at this phone (D300).
+    presence: Mutex<molf_core::presence::Presence<Fingerprint>>,
+    /// The session on the screen, kept while the app is in the background,
+    /// when nothing is in front of the person.
+    pub(crate) showing: Mutex<Option<Key>>,
     /// The recording under way: its target, and the PCM so far (MB12).
     pub(crate) dictation: Mutex<Option<crate::dictation::Dictation>>,
 }
@@ -139,7 +142,8 @@ impl Core {
                 order_kept: std::sync::atomic::AtomicU64::new(0),
                 links: Mutex::new(HashMap::new()),
                 active: std::sync::atomic::AtomicBool::new(false),
-                told_active: Mutex::new(HashMap::new()),
+                presence: Mutex::new(Default::default()),
+                showing: Mutex::new(None),
                 dictation: Mutex::new(None),
             }),
         })
@@ -170,10 +174,7 @@ impl Core {
                 .map(|fp| {
                     let host = fp.to_string();
                     let all = lists.sessions().of(&host);
-                    let waiting = all
-                        .iter()
-                        .filter(|s| lists.attention().ask(&Key::new(host.clone(), s.id.0)) == Some(Ask::Waiting))
-                        .count();
+                    let waiting = all.iter().filter(|s| attention::mark(s) == Some(attention::Mark::Waiting)).count();
                     (fp.to_string(), (all.len(), waiting))
                 })
                 .collect()
@@ -361,10 +362,14 @@ impl Core {
     /// kills the sockets underneath.
     pub fn background(&self) {
         self.inner.active.store(false, std::sync::atomic::Ordering::Release);
-        let links = self.inner.links.lock();
-        for link in links.values() {
-            link.tell(link::phone::Event::Backgrounded);
+        {
+            let links = self.inner.links.lock();
+            for link in links.values() {
+                link.tell(link::phone::Event::Backgrounded);
+            }
         }
+        // Nothing on the screen is in front of the person now.
+        self.inner.front(None);
     }
 
     /// The app is in front again: connections still held are proved alive
@@ -383,6 +388,8 @@ impl Core {
         // Hosts without a link yet.
         self.connect_all();
         self.inner.person_here();
+        let showing = self.inner.showing.lock().clone();
+        self.inner.front(showing);
     }
 
     /// The network changed (MB7): every connection is made anew at once
@@ -538,6 +545,10 @@ impl Core {
     /// selection, as on the desk (T5).
     pub(crate) fn input(&self, host: &str, session: u64, event: InputEvent) {
         self.inner.person_here();
+        // Typing into it is looking at it (S10), as on the desk.
+        let looked = attention::Event::Looked(Key::new(host, session));
+        let effects = self.inner.lists.lock().apply(lists::Event::Attention(looked));
+        self.inner.lists_did(effects);
         let incarnation = self.incarnation(host, session);
         self.with_link(host, |link| {
             link.select(SessionId(session), |showing| showing.selection = None);
@@ -670,6 +681,17 @@ impl Inner {
     /// `host`'s daemon as `Subscribe` answered (D259).
     pub(crate) fn synced(self: &Arc<Self>, host: &str, state: DaemonState) {
         self.lists_take(lists::Event::Synced(host.to_string(), state));
+        // The app came to the front before this link did (D300).
+        let Some(fingerprint) = Fingerprint::parse(host) else { return };
+        if self.presence.lock().online(fingerprint, std::time::Instant::now()) {
+            self.send(host, Call::Active);
+        }
+    }
+
+    /// The session in front of the person on the phone's screen, or none:
+    /// what arrives there is seen, not a note (S10).
+    pub(crate) fn front(self: &Arc<Self>, key: Option<Key>) {
+        self.lists_take(lists::Event::Attention(attention::Event::Front(key)));
     }
 
     /// An update of `host`'s list.
@@ -679,7 +701,7 @@ impl Inner {
         if let Update::Presence { notify: false } = update
             && let Some(fingerprint) = Fingerprint::parse(host)
         {
-            self.told_active.lock().remove(&fingerprint);
+            self.presence.lock().forget(&fingerprint);
         }
         self.lists_take(lists::Event::Update(host.to_string(), update));
     }
@@ -785,24 +807,15 @@ impl Inner {
         self.write(write);
     }
 
-    /// The person is at this phone (D300): every host it reaches hears so,
-    /// at most every half minute — the daemon's "away" is minutes, and the
-    /// phone sends on every key.
+    /// The person is at this phone (D300): the hosts it reaches hear so,
+    /// as `molf_core::presence` paces it.
     pub(crate) fn person_here(&self) {
-        const EVERY: std::time::Duration = std::time::Duration::from_secs(30);
-        let now = std::time::Instant::now();
         let clients: Vec<_> = {
             let links = self.links.lock();
-            let mut told = self.told_active.lock();
-            let mut due = Vec::new();
-            for (fingerprint, link) in links.iter() {
-                let Some(client) = link.client() else { continue };
-                if told.get(fingerprint).is_none_or(|at| now.duration_since(*at) >= EVERY) {
-                    told.insert(*fingerprint, now);
-                    due.push(client);
-                }
-            }
-            due
+            let online: Vec<(Fingerprint, Arc<Client>)> =
+                links.iter().filter_map(|(fp, link)| Some((*fp, link.client()?))).collect();
+            let told = self.presence.lock().here(std::time::Instant::now(), online.iter().map(|(fp, _)| *fp));
+            online.into_iter().filter(|(fp, _)| told.contains(fp)).map(|(_, client)| client).collect()
         };
         for client in clients {
             client.send(Call::Active);

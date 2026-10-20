@@ -88,6 +88,11 @@ impl WindowView {
                         shell.mark_seen_if_looked_at(cx);
                     }
                 });
+            } else {
+                // Nothing of it is in front of the person any more: news in
+                // the session it showed is a note, and a reconnect does not
+                // take it for seen.
+                shell::later(cx, |shell, cx| shell.mark_seen_if_looked_at(cx));
             }
         });
         let bounds = cx.observe_window_bounds(window, |this, window, cx| Self::record_bounds(this.id, window, cx));

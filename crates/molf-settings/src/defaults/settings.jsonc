@@ -41,8 +41,9 @@
     "side": "left"
   },
   "agent": {
-    // When to notify: an agent is "waiting" for an answer, has "done" its
-    // turn (which includes waiting), or "never".
+    // When to notify: something "waiting" for you — an agent's question, a
+    // turn that failed, a program asking — or "done", a finished turn too;
+    // or "never".
     "notify": "done",
     // Which notifications play the desktop's sound: "waiting" — an agent
     // waits, failed, or a program asks; "done" — a finished turn too;

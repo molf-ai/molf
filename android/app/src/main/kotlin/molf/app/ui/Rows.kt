@@ -18,8 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import molf.core.AgentDot
-import molf.core.AgentRow
+import molf.core.SessionMark
 
 /// The top strip of every screen: 64dp, the mockup's bar colour and a
 /// hairline under it.
@@ -49,21 +48,19 @@ fun Dot(color: Color, hollow: Boolean, thick: Boolean) {
     }
 }
 
-/// The agent's state as a dot, the desktop's rules (S8): waiting is a
-/// thick ring, a finished turn not yet seen a filled dot — red when it
-/// ended in an error (D299) — working the accent, anything else a thin ring.
+/// The session's mark as a dot, the core's rule (S8): waiting — or a
+/// program asking — is a thick ring, a finished turn not yet seen a filled
+/// dot — red when it ended in an error (D299) — working the accent,
+/// anything else a thin ring.
 @Composable
-fun AgentDotView(agent: AgentRow?) {
-    if (agent == null) {
-        Spacer(Modifier.width(10.dp))
-        return
-    }
-    when {
-        agent.state == AgentDot.WAITING -> Dot(Ayu.orange, hollow = true, thick = true)
-        agent.state == AgentDot.DONE && !agent.seen -> Dot(Ayu.green, hollow = false, thick = false)
-        agent.state == AgentDot.FAILED && !agent.seen -> Dot(Ayu.red, hollow = false, thick = false)
-        agent.state == AgentDot.WORKING -> Dot(Ayu.accent, hollow = false, thick = false)
-        else -> Dot(Ayu.dim, hollow = true, thick = false)
+fun AgentDotView(mark: SessionMark?) {
+    when (mark) {
+        null -> Spacer(Modifier.width(10.dp))
+        SessionMark.WAITING -> Dot(Ayu.orange, hollow = true, thick = true)
+        SessionMark.DONE -> Dot(Ayu.green, hollow = false, thick = false)
+        SessionMark.FAILED -> Dot(Ayu.red, hollow = false, thick = false)
+        SessionMark.WORKING -> Dot(Ayu.accent, hollow = false, thick = false)
+        SessionMark.REST -> Dot(Ayu.dim, hollow = true, thick = false)
     }
 }
 

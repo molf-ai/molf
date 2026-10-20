@@ -70,9 +70,6 @@ pub struct AgentInfo {
     /// already checked for control characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// Percent done, when the program knows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub progress: Option<u8>,
     /// Whether the person has looked since the state last changed (P36).
     pub seen: bool,
 }

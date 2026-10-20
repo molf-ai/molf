@@ -23,15 +23,15 @@ use std::{
 
 use molf_client::{Client, Event};
 use molf_platform::Dirs;
-use molf_proto::{AgentState, Call, CallResult, ClientHello, Encoding, Role, SessionId, SessionInfo, Update};
+use molf_proto::{Call, CallResult, ClientHello, Encoding, Role, SessionId, SessionInfo, Update};
 
 /// What the icon and its menu show. Recomputed from the list on every change.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Summary {
     pub sessions: usize,
     pub waiting: usize,
-    /// Something wants a look (TR5): the same states that draw a strong dot
-    /// in the list — an agent waiting, or a finished turn nobody has seen.
+    /// Something wants a look (TR5): the same marks that draw a strong dot
+    /// in the list — waiting, a program asking, a turn nobody has seen end.
     pub attention: bool,
 }
 
@@ -40,17 +40,9 @@ impl Summary {
         let mut summary = Summary::default();
         for session in sessions {
             summary.sessions += 1;
-            // A program's notice is something to look at too (D300).
-            summary.attention |= session.notice.is_some();
-            let Some(agent) = &session.agent else { continue };
-            match (agent.state, agent.seen) {
-                (AgentState::Waiting, _) => {
-                    summary.waiting += 1;
-                    summary.attention = true;
-                }
-                (AgentState::Done | AgentState::Failed, false) => summary.attention = true,
-                _ => {}
-            }
+            let Some(mark) = molf_core::attention::mark(session) else { continue };
+            summary.waiting += usize::from(mark == molf_core::attention::Mark::Waiting);
+            summary.attention |= mark.wants_a_look();
         }
         summary
     }
@@ -229,7 +221,7 @@ fn run_platform(_: Arc<Actions>, _: Receiver<Message>) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use molf_proto::{AgentInfo, WirePath};
+    use molf_proto::{AgentInfo, AgentState, WirePath};
 
     use super::*;
 
@@ -249,7 +241,6 @@ mod tests {
                 state,
                 need: None,
                 message: None,
-                progress: None,
                 seen,
             }),
             notice: None,

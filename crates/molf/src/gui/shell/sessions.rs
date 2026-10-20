@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use futures::StreamExt as _;
 use gpui_kit::{AppContext as _, Context, Entity};
 use molf_layout::Place;
-use molf_proto::{AgentNeed, AgentState, Call, CallResult, SessionInfo, Spawn, WirePath};
+use molf_proto::{AgentNeed, Call, CallResult, ErrorCode, SessionInfo, Spawn, WirePath};
 use molf_settings::gui::Sound;
 
 use molf_core::{
@@ -278,10 +278,19 @@ impl Shell {
         });
     }
 
-    /// Stop exactly this process: the session leaves the list (S2, DM10): a question answered after the shell was
-    /// replaced does not end the new one.
-    pub fn stop_incarnation(&mut self, session: Key, incarnation: u32, cx: &mut Context<Self>) {
-        self.call(session.host, Call::Kill { session: wire(session), incarnation, if_idle: false }, cx);
+    /// Stop exactly the process the person was asked about, whatever runs
+    /// there now (S2, DM10): a shell that replaced it meanwhile lives on. A
+    /// session that ended or was replaced while the question was open is
+    /// what Stop wanted, or what it must not touch — neither is an error.
+    pub fn stop_incarnation(&mut self, session: Key, incarnation: u32, _: &mut Context<Self>) {
+        let call = Call::Kill { session: wire(session), incarnation, if_idle: false };
+        self.request(session.host, call, move |shell, result, cx| {
+            if let CallResult::Error(error) = result
+                && !matches!(error.code, ErrorCode::NoSuchSession | ErrorCode::StaleIncarnation)
+            {
+                shell.fail(session.host, &error, cx);
+            }
+        });
     }
 
     /// "Open in new window": the session's tab, wherever it was or wasn't,
@@ -303,19 +312,21 @@ impl Shell {
         self.carry_out_table(changes, cx);
     }
 
-    /// The person is at this window (D300): every host it reaches hears so,
-    /// at most every half minute — the daemon's "away" is minutes, and this
-    /// is called on every key.
+    /// The person is at this window (D300): the hosts it reaches hear so,
+    /// as `molf_core::presence` paces it.
     pub(in crate::gui) fn person_here(&mut self, cx: &mut Context<Self>) {
-        const EVERY: std::time::Duration = std::time::Duration::from_secs(30);
-        let now = std::time::Instant::now();
-        for host in self.hosts() {
-            let due = self.told_active.get(&host).is_none_or(|at| now.duration_since(*at) >= EVERY);
-            if due && self.connected_to(host) {
-                self.told_active.insert(host, now);
-                self.call(host, Call::Active, cx);
-            }
+        self.presence.set_notifies(self.notifies());
+        let online: Vec<HostId> = self.hosts().into_iter().filter(|h| self.connected_to(*h)).collect();
+        for host in self.presence.here(std::time::Instant::now(), online) {
+            self.call(host, Call::Active, cx);
         }
+    }
+
+    /// Whether this window shows notes at all: a desktop that takes them,
+    /// and a person who wants some. One that does not never claims the
+    /// person, or the device that can would stay quiet.
+    pub(in crate::gui) fn notifies(&self) -> bool {
+        self.desktop.is_some() && self.settings().agent.notify != molf_settings::gui::Notify::Never
     }
 
     /// One system notification per transition into "waiting" or "finished"
@@ -331,7 +342,7 @@ impl Shell {
             (Ask::Waiting, Some((_, Some(AgentNeed::Question))), _) => (t!("notify-question"), agent_words),
             (Ask::Waiting, Some((_, Some(AgentNeed::Auth))), _) => (t!("notify-auth"), agent_words),
             (Ask::Waiting, ..) => (t!("notify-waiting"), agent_words),
-            (Ask::Done, Some((AgentState::Failed, _)), _) => (t!("notify-failed"), agent_words),
+            (Ask::Failed, ..) => (t!("notify-failed"), agent_words),
             (Ask::Done, ..) => (t!("notify-done"), agent_words),
             // A program's own words, its title first when it gave one
             // (D300); nothing of the catalogue's is needed.
@@ -348,12 +359,11 @@ impl Shell {
         } else {
             t!("notify-title-host", session = info.name.as_str(), host = self.host_name(session.host))
         };
-        let failed = agent.is_some_and(|a| a.state == AgentState::Failed);
         let agent_settings = &self.settings().agent;
         // D301: a finished turn — the most frequent of them — is quiet
         // unless every note is to sound.
-        let sounds = match (ask, failed) {
-            (Ask::Done, false) => agent_settings.sound == Sound::Done,
+        let sounds = match ask {
+            Ask::Done => agent_settings.sound == Sound::Done,
             _ => agent_settings.sound != Sound::Never,
         };
         let attention = ask == Ask::Waiting && agent_settings.attention;

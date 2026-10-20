@@ -204,7 +204,8 @@ fun TerminalScreen(
 
 @Composable
 private fun AgentLine(session: SessionRow?) {
-    val agent = session?.agent ?: return
+    val row = session ?: return
+    val agent = row.agent ?: return
     // A waiting agent's own question says more than any label (D299).
     val (text, color) = when (agent.state) {
         AgentDot.WAITING -> (agent.message ?: stringResource(R.string.agent_waiting)) to Ayu.orange
@@ -214,7 +215,7 @@ private fun AgentLine(session: SessionRow?) {
         AgentDot.PRESENT -> stringResource(R.string.agent_present) to Ayu.muted
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        AgentDotView(agent)
+        AgentDotView(row.mark)
         Spacer(Modifier.width(6.dp))
         Text(text, style = MaterialTheme.typography.bodySmall, color = color)
     }

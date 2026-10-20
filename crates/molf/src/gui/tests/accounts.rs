@@ -693,3 +693,38 @@ fn an_automatic_move_is_toasted_once_after_its_continuation(cx: &mut TestAppCont
     publish(cx, accounts);
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).informed.clone()), ["project: moved to second and continued"]);
 }
+
+#[gpui_kit::test]
+fn a_restored_continuation_is_toasted_once_even_if_it_precedes_the_window(cx: &mut TestAppContext) {
+    let daemon = daemon_with_both(30.0);
+    let event =
+        molf_proto::RestartedSession { event: 10, session: molf_proto::SessionId(1), folder: "/work/project".into() };
+    *daemon.0.restarted.borrow_mut() = vec![event.clone()];
+    start_with(cx, 1, daemon.clone());
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).informed.clone()), ["project: restarted and continued"]);
+    let publish = |cx: &mut TestAppContext, events| {
+        cx.update(|cx| {
+            shell::shell(cx).update(cx, |shell, cx| {
+                shell.on_update(
+                    0,
+                    Update::StateChanged(molf_proto::StateChange { restarted: Some(events), ..Default::default() }),
+                    cx,
+                );
+            })
+        });
+        cx.run_until_parked();
+    };
+    publish(cx, vec![event.clone()]);
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).informed.len()), 1);
+    let events = daemon.0.events.borrow().clone().unwrap();
+    events.send(DriverEvent::Closed { intended: false });
+    events.send(DriverEvent::Connected(None, Box::new(daemon.machine())));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).informed.len()), 1, "the reconnect snapshot repeats no toast");
+    // The same session after another daemon restart is a new event.
+    publish(cx, vec![molf_proto::RestartedSession { event: 11, ..event }]);
+    assert_eq!(
+        cx.update(|cx| shell::shell(cx).read(cx).informed.clone()),
+        ["project: restarted and continued", "project: restarted and continued"]
+    );
+}

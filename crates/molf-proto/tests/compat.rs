@@ -193,6 +193,7 @@ fn the_daemon_state_and_its_changes_round_trip_and_a_problem_nobody_knows_is_an_
         accounts: Some(accounts()),
         integrations: None,
         codex_accounts: Some(Accounts::default()),
+        restarted: None,
     };
     let message = ServerMessage::Reply(Reply { id: 3, result: CallResult::State(state.clone()) });
     for back in round_trip(&message) {
@@ -862,4 +863,32 @@ fn automatic_move_completion_is_additive_and_round_trips() {
     for back in round_trip(&MoveState::Failed { why: MoveFailure::Startup }) {
         assert_eq!(back, MoveState::Failed { why: MoveFailure::Startup });
     }
+}
+
+#[test]
+fn restored_continuations_round_trip_and_old_snapshots_have_none() {
+    let restored = RestartedSession { event: 42, session: SessionId(7), folder: "/work/project".into() };
+    for message in [
+        ServerMessage::Reply(Reply {
+            id: 1,
+            result: CallResult::State(DaemonState {
+                restarted: Some(Box::new(vec![restored.clone()])),
+                ..Default::default()
+            }),
+        }),
+        ServerMessage::Update(Update::StateChanged(StateChange {
+            restarted: Some(vec![restored]),
+            ..Default::default()
+        })),
+    ] {
+        for back in round_trip(&message) {
+            assert_eq!(serde_json::to_value(back).unwrap(), serde_json::to_value(&message).unwrap());
+        }
+    }
+    let old: DaemonState =
+        serde_json::from_value(serde_json::json!({"sessions": [], "problems": [], "voice": false, "name": "host"}))
+            .unwrap();
+    assert!(old.restarted.is_none());
+    let old: StateChange = serde_json::from_str("{}").unwrap();
+    assert!(old.restarted.is_none());
 }

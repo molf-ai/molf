@@ -17,6 +17,7 @@ pub(super) struct StandIn {
     /// News sent ahead of the answer to `Subscribe`: what reaches the
     /// window between taking the seat and having the list.
     pub(super) before_list: RefCell<Vec<Update>>,
+    pub(super) restarted: RefCell<Vec<molf_proto::RestartedSession>>,
     /// Every call, in the order it was made.
     pub(super) calls: RefCell<Vec<Call>>,
     /// Sessions with a program in the foreground, and its command line:
@@ -229,6 +230,7 @@ impl StandIn {
             Call::Subscribe => {
                 let state = molf_proto::DaemonState {
                     sessions: sessions.clone(),
+                    restarted: Some(Box::new(self.restarted.borrow().clone())),
                     voice: !self.voice_off.get(),
                     name: self.machine().name,
                     accounts: self.accounts.borrow().clone(),

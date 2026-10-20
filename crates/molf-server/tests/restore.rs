@@ -199,3 +199,216 @@ fn restored_upload_attachments_stay_queued_as_failed_when_the_runtime_files_are_
     assert_eq!(kept["sessions"][0]["queue"]["items"][0]["attachments"], serde_json::to_value(attachments).unwrap());
     peer.ok(Call::Dequeue { session: restored.id, id });
 }
+
+/// Leave a real interrupted process behind, then inspect the shutdown snapshot
+/// before the next daemon can consume it. The fake emits the resumed hooks itself.
+fn interrupted_snapshot(signal: Signal, mode: &str) -> (tempfile::TempDir, SessionId) {
+    let (daemon, home) = start_at_home();
+    let peer = connect(&daemon);
+    let root = daemon._temp.path().to_path_buf();
+    let (bin, reports) = (root.join("fake bin"), root.join("reports"));
+    stand_in(&bin, &reports);
+    std::fs::write(bin.join("claude"), include_str!("fixtures/account-startup.py")).unwrap();
+    std::fs::write(reports.join("mode"), mode).unwrap();
+    shims_for(&daemon, &bin);
+    let shell = shell_in_front(&bin, &daemon.dirs.shim_dir());
+    let session = peer.spawn_program(&folder(&root, "project"), Some(shell.to_str().unwrap()), &[]);
+    peer.type_line(&session, "claude --model opus --dangerously-skip-permissions 'fix it'");
+    assert!(until(|| launches(&reports).len() == 1));
+    let pid = launches(&reports)[0].0;
+    let transcript = home.join(".claude/projects/-project").join(format!("{ID}.jsonl"));
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, "{\"type\":\"user\"}\n").unwrap();
+    for signal in [Signal::Started, Signal::Conversation { id: ID.into(), transcript }, signal] {
+        daemon.hub.agent_event(HookEvent {
+            session: session.id.0,
+            incarnation: session.incarnation,
+            agent: molf_agents::Agent::Claude,
+            run: format!("{pid}-1"),
+            signal,
+        });
+    }
+    peer.ok(Call::Shutdown);
+    assert!(until(|| daemon.hub.has_left()));
+    drop(peer);
+    (daemon.into_temp(), session.id)
+}
+
+fn change_snapshot(temp: &tempfile::TempDir, change: impl FnOnce(&mut serde_json::Value)) {
+    let file = temp.path().join("state/sessions.json");
+    let mut kept: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    change(&mut kept["sessions"][0]);
+    std::fs::write(file, serde_json::to_vec(&kept).unwrap()).unwrap();
+}
+
+fn resume_snapshot(temp: tempfile::TempDir) -> Daemon {
+    let home = molf_platform::system::canonical(temp.path().join("home")).unwrap();
+    let mut dirs =
+        molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    dirs.home = Some(home);
+    let hub = molf_server::run_in_process_with(
+        dirs.clone(),
+        Box::new(molf_server::SystemAddresses),
+        molf_server::Timing { move_startup: std::time::Duration::from_secs(4), ..Default::default() },
+    )
+    .unwrap();
+    let daemon = Daemon { hub, dirs, _temp: temp };
+    shims_for(&daemon, &daemon._temp.path().join("fake bin"));
+    std::fs::write(daemon._temp.path().join("reports/hooks-ready"), "").unwrap();
+    daemon
+}
+
+fn restored_results(peer: &Peer) -> Vec<RestartedSession> {
+    let CallResult::State(state) = peer.call(Call::Subscribe) else { panic!() };
+    state.restarted.map(|events| *events).unwrap_or_default()
+}
+
+fn wait_continued(peer: &Peer, id: SessionId) {
+    if !until(|| restored_results(peer).iter().any(|result| result.session == id)) {
+        let mut screen = peer.attach(id);
+        peer.settle(id, &mut screen);
+        panic!("restore did not continue: {}", text_of(&screen));
+    }
+}
+
+#[test]
+fn working_and_waiting_turns_are_saved_at_shutdown_and_continued_once_at_the_prompt() {
+    for signal in [Signal::Working, Signal::Waiting { what: "Bash".into() }] {
+        let (temp, id) = interrupted_snapshot(signal, "consents");
+        change_snapshot(&temp, |kept| assert_eq!(kept["mid_turn"], true));
+        let next = resume_snapshot(temp);
+        let peer = connect(&next);
+        wait_continued(&peer, id);
+        let reports = next._temp.path().join("reports");
+        let text = "Continue where you left off — the session was restarted mid-turn.\n";
+        assert_eq!(std::fs::read_to_string(reports.join("submitted")).unwrap(), text);
+        assert!(!reports.join("unexpected-key").exists());
+        let result = restored_results(&peer);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].session, id);
+        // A late subscriber receives the same event, never another delivery.
+        assert_eq!(restored_results(&connect(&next)), result);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(std::fs::read_to_string(reports.join("submitted")).unwrap(), text);
+        assert!(until(|| serde_json::from_str::<serde_json::Value>(&kept_file(&next))
+            .is_ok_and(|kept| kept["sessions"][0]["mid_turn"] == false)));
+    }
+}
+
+#[test]
+fn idle_and_legacy_sessions_resume_without_a_continuation() {
+    for legacy in [false, true] {
+        let (temp, id) = interrupted_snapshot(Signal::Done, "plain");
+        change_snapshot(&temp, |kept| {
+            assert_eq!(kept["mid_turn"], false);
+            if legacy {
+                kept.as_object_mut().unwrap().remove("mid_turn");
+            }
+        });
+        let next = resume_snapshot(temp);
+        let peer = connect(&next);
+        let mut screen = peer.attach(id);
+        assert!(peer.wait_for_text(id, &mut screen, "Claude Code v2.1.305"), "{}", text_of(&screen));
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        assert!(!next._temp.path().join("reports/submitted").exists());
+        assert!(restored_results(&peer).is_empty());
+    }
+}
+
+#[test]
+fn user_input_at_the_restored_prompt_cancels_the_continuation() {
+    let (temp, id) = interrupted_snapshot(Signal::Working, "plain");
+    let next = resume_snapshot(temp);
+    let peer = connect(&next);
+    let mut screen = peer.attach(id);
+    assert!(peer.wait_for_text(id, &mut screen, "Claude Code v2.1.305"), "{}", text_of(&screen));
+    peer.client.input(id, 1, InputEvent::Text { text: "my own request".into() });
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    assert!(!next._temp.path().join("reports/submitted").exists());
+    assert!(restored_results(&peer).is_empty());
+}
+
+#[test]
+fn user_input_before_claude_starts_cancels_restoration_automation() {
+    let (temp, id) = interrupted_snapshot(Signal::Working, "consents");
+    let next = resume_snapshot(temp);
+    let peer = connect(&next);
+    peer.client.input(id, 1, InputEvent::Text { text: "echo mine".into() });
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    assert_eq!(launches(&next._temp.path().join("reports")).len(), 1);
+    assert!(restored_results(&peer).is_empty());
+}
+
+#[test]
+fn an_unknown_restore_screen_times_out_without_keys_or_a_continuation() {
+    let (temp, id) = interrupted_snapshot(Signal::Working, "unknown");
+    let next = resume_snapshot(temp);
+    let peer = connect(&next);
+    let mut screen = peer.attach(id);
+    assert!(peer.wait_for_text(id, &mut screen, "Switch model?"));
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    let reports = next._temp.path().join("reports");
+    for file in std::fs::read_dir(&reports).unwrap().flatten() {
+        if file.file_name().to_string_lossy().starts_with("keys-") {
+            assert!(std::fs::read(file.path()).unwrap().is_empty());
+        }
+    }
+    assert!(!reports.join("submitted").exists());
+    assert!(restored_results(&peer).is_empty());
+}
+
+#[test]
+fn the_continuation_precedes_messages_saved_in_the_queue() {
+    let (temp, id) = interrupted_snapshot(Signal::Working, "plain");
+    change_snapshot(&temp, |kept| {
+        kept["queue"] =
+            serde_json::json!({"next_id": 2, "items": [{"id": 1, "text": "queued request", "attachments": []}]});
+    });
+    let next = resume_snapshot(temp);
+    let peer = connect(&next);
+    wait_continued(&peer, id);
+    assert_eq!(
+        std::fs::read_to_string(next._temp.path().join("reports/submitted")).unwrap(),
+        "Continue where you left off — the session was restarted mid-turn.\n"
+    );
+    let back = sessions(&peer).into_iter().find(|s| s.id == id).unwrap();
+    assert_eq!(back.queued.len(), 1);
+    assert_eq!(back.queued[0].preview, "queued request");
+}
+
+#[test]
+fn claude_as_the_session_program_also_continues_on_its_saved_account() {
+    let (temp, id) = interrupted_snapshot(Signal::Working, "plain");
+    change_snapshot(&temp, |kept| {
+        let launcher = folder(temp.path(), "direct").join("claude");
+        std::fs::write(
+            &launcher,
+            format!(
+                "#!/bin/sh\nPATH='{}':\"$PATH\"\nexport PATH\nwhile [ ! -f '{}' ]; do sleep 0.02; done\nexec '{}' \"$@\"\n",
+                temp.path().join("fake bin").display(),
+                temp.path().join("reports/hooks-ready").display(),
+                molf_platform::Dirs::new(
+                    temp.path().join("config"),
+                    temp.path().join("state"),
+                    temp.path().join("run")
+                )
+                .shim_dir()
+                .join("claude")
+                .display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        kept["program"] = launcher.to_str().unwrap().into();
+        kept["claude"]["account"] = temp.path().join("home/.claude-secondary").to_str().unwrap().into();
+    });
+    let next = resume_snapshot(temp);
+    let peer = connect(&next);
+    wait_continued(&peer, id);
+    assert_eq!(
+        std::fs::read_to_string(next._temp.path().join("reports/submitted")).unwrap(),
+        "Continue where you left off — the session was restarted mid-turn.\n"
+    );
+    assert_eq!(restored_results(&peer).len(), 1);
+}

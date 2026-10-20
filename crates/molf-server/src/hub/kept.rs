@@ -2,16 +2,16 @@
 //! as they change, and how a new daemon starts them again.
 
 use std::{
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
 
 use molf_agents::Agent;
-use molf_proto::SessionId;
+use molf_proto::{AgentState, SessionId, StateChange, Update};
 
 use super::{Hub, sessions::Born};
 use crate::{
-    accounts::{account_of, moves, same_dir},
+    accounts::{account_of, moves, same_dir, startup},
     entry::Entry,
     keep::{self, Kept, KeptClaude, KeptSession},
 };
@@ -43,9 +43,34 @@ impl Hub {
             if registry.shutting_down {
                 return;
             }
-            if restore { registry.listed().filter_map(|entry| kept(entry)).collect() } else { Vec::new() }
+            if restore { registry.listed().filter_map(|entry| kept(entry, false)).collect() } else { Vec::new() }
         };
         writer.save_owned(Kept { version: <Kept as molf_platform::persist::Versioned>::VERSION, sessions });
+    }
+
+    /// Freeze the last live statuses before shutdown's hooks can erase them.
+    pub(super) fn begin_shutdown(&self) -> Option<Vec<Arc<Entry>>> {
+        let keeper = self.keeper.lock().unwrap();
+        let mut registry = self.registry.lock().unwrap();
+        if registry.shutting_down {
+            return None;
+        }
+        registry.shutting_down = true;
+        if let Some(writer) = keeper.as_ref() {
+            let sessions = if self.config().terminal.restore {
+                registry.listed().filter_map(|entry| kept(entry, true)).collect()
+            } else {
+                Vec::new()
+            };
+            writer.save_owned(Kept { version: <Kept as molf_platform::persist::Versioned>::VERSION, sessions });
+        }
+        registry.tell_everyone(Update::ShuttingDown);
+        let entries = registry.all().cloned().collect();
+        drop(registry);
+        if let Some(writer) = keeper.as_ref() {
+            writer.flush();
+        }
+        Some(entries)
     }
 
     /// What is still on its way to the disk, written now: the daemon is
@@ -82,6 +107,10 @@ impl Hub {
                 continue;
             };
             let revival = keep::revival(&session, default_account.as_deref(), is_shell);
+            let continuing = session.mid_turn
+                && session.claude.is_some()
+                && (revival.typed.is_some() || revival.env.iter().any(|(key, _)| key == "MOLF_CLAUDE_ACCOUNT"));
+            let typed = revival.typed.is_some();
             let born = Born {
                 id: Some(SessionId(session.id)),
                 name: session.name.clone(),
@@ -92,6 +121,7 @@ impl Hub {
                 env: revival.env,
                 cols: 80,
                 rows: 24,
+                restoring: continuing,
             };
             match self.bear(born, None) {
                 Ok(entry) => {
@@ -105,7 +135,9 @@ impl Hub {
                     entry.meta.lock().unwrap().queue = session.queue;
                     self.changed(&entry);
                     tracing::info!(session = %entry.id, claude = session.claude.is_some(), "session restored");
-                    if let Some((account, args)) = revival.typed {
+                    if continuing {
+                        self.restore_claude(entry, session.claude.unwrap(), typed);
+                    } else if let Some((account, args)) = revival.typed {
                         let default = default_account.as_deref().is_some_and(|d| same_dir(d, &account));
                         self.type_at_prompt(entry, "Claude Code", move |shell| {
                             moves::claude_line(shell, &account, default, &args)
@@ -129,48 +161,139 @@ impl Hub {
         line: impl FnOnce(&str) -> String + Send + 'static,
     ) {
         let hub = Arc::downgrade(self);
+        let epoch = entry.input_epoch.load(Ordering::Acquire);
+        let incarnation = entry.incarnation();
         let spawned = std::thread::Builder::new().name("type-at-prompt".into()).spawn(move || {
             let Some(hub) = hub.upgrade() else { return };
             let Some(session) = entry.live() else { return };
-            let configured = hub.config().terminal.shell;
-            let configured = configured.as_ref().map(|shell| shell.as_str());
-            drop(hub);
-            let deadline = Instant::now() + SHELL_UP;
-            let mut shell = None;
-            let mut quiet = (session.meta().bytes, Instant::now());
-            while Instant::now() < deadline && session.is_alive() {
-                std::thread::sleep(Duration::from_millis(50));
-                if shell.is_none() {
-                    shell = session
-                        .foreground()
-                        .filter(|front| front.leader && super::sessions::is_shell(&front.comm, configured))
-                        .map(|front| front.comm);
-                }
-                let bytes = session.meta().bytes;
-                if bytes != quiet.0 {
-                    quiet = (bytes, Instant::now());
-                } else if bytes > 0 && shell.is_some() && quiet.1.elapsed() >= SHELL_QUIET {
-                    break;
-                }
-            }
-            let Some(shell) = shell else {
-                tracing::warn!(session = %entry.id, what, "not typed: no shell came up");
-                return;
-            };
-            let line = line(&shell);
-            if session.write(format!("{line}\r").as_bytes()).is_err() {
-                tracing::warn!(session = %entry.id, what, "not typed: the session ended");
+            if !hub.type_at_shell(&entry, &session, incarnation, epoch, line) {
+                tracing::warn!(session = %entry.id, what, "not typed: shell startup ended or input intervened");
             }
         });
         if let Err(error) = spawned {
             tracing::warn!(what, "not typed, no thread for it: {error}");
         }
     }
+
+    fn type_at_shell(
+        &self,
+        entry: &Entry,
+        session: &molf_session::Session,
+        incarnation: u32,
+        epoch: u64,
+        line: impl FnOnce(&str) -> String,
+    ) -> bool {
+        let configured = self.config().terminal.shell;
+        let configured = configured.as_ref().map(|shell| shell.as_str());
+        let deadline = Instant::now() + SHELL_UP;
+        let mut quiet = (session.meta().bytes, Instant::now());
+        let mut shell = None;
+        while Instant::now() < deadline && session.is_alive() {
+            if entry.incarnation() != incarnation || entry.input_epoch.load(Ordering::Acquire) != epoch {
+                return false;
+            }
+            shell =
+                session.foreground().filter(|front| front.leader && super::sessions::is_shell(&front.comm, configured));
+            let bytes = session.meta().bytes;
+            if bytes != quiet.0 {
+                quiet = (bytes, Instant::now());
+            } else if bytes > 0 && quiet.1.elapsed() >= SHELL_QUIET && shell.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Some configured shells never print a prompt; D296 still starts
+        // their saved command after the bounded shell wait.
+        let Some(shell) = shell else { return false };
+        let _meta = entry.meta.lock().unwrap();
+        if entry.incarnation() != incarnation
+            || entry.input_epoch.load(Ordering::Acquire) != epoch
+            || !session.is_alive()
+        {
+            return false;
+        }
+        session.write(format!("{}\r", line(&shell.comm)).as_bytes()).is_ok()
+    }
+
+    fn restore_claude(self: &Arc<Self>, entry: Arc<Entry>, claude: KeptClaude, typed: bool) {
+        let hub = self.clone();
+        let target = entry.clone();
+        let incarnation = entry.incarnation();
+        // Zero belongs to the new Entry, even if a client typed before this thread starts.
+        let epoch = 0;
+        let spawned = std::thread::Builder::new().name("restore-claude".into()).spawn(move || {
+            let continued = (|| {
+                let session = target.live()?;
+                let before = if typed { startup::screen(&session) } else { String::new() };
+                if typed {
+                    let default =
+                        hub.accounts.home.as_ref().is_some_and(|home| same_dir(&home.join(".claude"), &claude.account));
+                    if !hub.type_at_shell(&target, &session, incarnation, epoch, |shell| {
+                        moves::claude_line(shell, &claude.account, default, &claude.resume)
+                    }) {
+                        return None;
+                    }
+                }
+                let conversation = claude.resume.windows(2).find(|args| args[0] == "--resume")?.get(1)?;
+                let run = hub.finish_claude_startup(
+                    &target,
+                    &session,
+                    super::account_startup::Startup {
+                        account: &claude.account,
+                        conversation,
+                        args: &claude.resume,
+                        incarnation,
+                        epoch,
+                        before: &before,
+                    },
+                )?;
+                hub.continue_claude(
+                    &target,
+                    &session,
+                    super::account_startup::Continuation {
+                        run: &run,
+                        account: &claude.account,
+                        incarnation,
+                        epoch,
+                        text: startup::RESTART_CONTINUATION,
+                        require_selected_account: false,
+                    },
+                )
+                .then_some(())
+            })()
+            .is_some();
+            if continued {
+                let mut registry = hub.registry.lock().unwrap();
+                let folder = target.meta.lock().unwrap().cwd.cwd().to_path_buf().into();
+                registry.restarted.push(molf_proto::RestartedSession {
+                    event: super::random_u64(),
+                    session: target.id,
+                    folder,
+                });
+                registry
+                    .tell_changed(&StateChange { restarted: Some(registry.restarted.clone()), ..Default::default() });
+                tracing::info!(session = %target.id, "restored Claude turn continued");
+            } else {
+                tracing::warn!(session = %target.id, "restored Claude turn was not continued");
+            }
+            hub.finish_restore(&target);
+        });
+        if let Err(error) = spawned {
+            tracing::warn!(session = %entry.id, "no thread for restored continuation: {error}");
+            self.finish_restore(&entry);
+        }
+    }
+
+    fn finish_restore(self: &Arc<Self>, entry: &Arc<Entry>) {
+        entry.meta.lock().unwrap().restoring = false;
+        self.revisit_move(entry, false);
+        self.drain_queue(entry);
+    }
 }
 
 /// What is written down of one session; nothing for one whose process
 /// never started.
-fn kept(entry: &Entry) -> Option<KeptSession> {
+fn kept(entry: &Entry, stopping: bool) -> Option<KeptSession> {
     let meta = entry.meta.lock().unwrap();
     if !meta.lifecycle.is_running() && meta.queue.items.is_empty() {
         return None;
@@ -195,5 +318,7 @@ fn kept(entry: &Entry) -> Option<KeptSession> {
         args: meta.args.clone(),
         claude,
         queue: meta.queue.clone(),
+        mid_turn: stopping
+            && meta.agent.info().is_some_and(|agent| matches!(agent.state, AgentState::Working | AgentState::Waiting)),
     })
 }

@@ -181,3 +181,31 @@ fn link(text: &str, url: &str) -> gpui_kit::component::notification::Notificatio
 fn words(id: &'static str, text: SharedString) -> Stateful<Div> {
     div().id(id).role(Role::Label).aria_label(text.clone()).aria_value(text.clone()).text_sm().child(text)
 }
+
+impl super::Shell {
+    pub(in crate::gui) fn take_restarted(
+        &mut self,
+        host: crate::gui::table::HostId,
+        restarted: &[molf_proto::RestartedSession],
+        cx: &mut gpui_kit::Context<Self>,
+    ) {
+        for restored in restarted {
+            if !self.told_restarted.insert((host, restored.event)) {
+                continue;
+            }
+            let project = self.folder_at(host, restored.folder.as_path()).map(|f| f.name).unwrap_or_else(|| {
+                restored
+                    .folder
+                    .as_path()
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| restored.folder.display())
+            });
+            let said = match self.far_name(host) {
+                None => crate::t!("session-restarted-continued", project = project),
+                Some(host) => crate::t!("session-restarted-continued-on", project = project, host = host),
+            };
+            self.inform(said, cx);
+        }
+    }
+}

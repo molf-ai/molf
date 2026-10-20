@@ -323,19 +323,9 @@ impl Hub {
     }
 
     /// `Shutdown` (DM4): ptys get SIGHUP, and the process ends once they are
-    /// gone. The next daemon starts with none (DM13).
+    /// gone. Its sessions are saved before those ends arrive (D296, D454).
     pub fn shutdown(self: &Arc<Self>) {
-        let entries = {
-            let mut registry = self.registry.lock().unwrap();
-            if registry.shutting_down {
-                return;
-            }
-            registry.shutting_down = true;
-            // To everyone, subscribed or not: a client that sees this must
-            // not start a new daemon (PR7).
-            registry.tell_everyone(Update::ShuttingDown);
-            registry.all().cloned().collect::<Vec<Arc<Entry>>>()
-        };
+        let Some(entries) = self.begin_shutdown() else { return };
         for entry in &entries {
             if let Some(session) = entry.live() {
                 session.kill();

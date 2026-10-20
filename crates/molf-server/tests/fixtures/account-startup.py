@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """A Claude stand-in: real PTY, startup choices, hooks, and recorded input."""
+import codecs
 import json
 import os
 from pathlib import Path
@@ -106,6 +107,7 @@ def prompt(text=''):
 
 prompt()
 text = ''
+decoder = codecs.getincrementaldecoder('utf-8')()
 while True:
     key = read_key()
     if key == b'\x1b[200~':
@@ -119,4 +121,4 @@ while True:
         draw('Working…')
         text = ''
     else:
-        text += key.decode('utf-8')
+        text += decoder.decode(key)

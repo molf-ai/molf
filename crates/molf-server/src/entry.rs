@@ -46,6 +46,8 @@ pub struct Meta {
     pub last_reply: Option<String>,
     /// The run working when an automatic account move was requested (D453).
     pub move_working_run: Option<String>,
+    /// Startup owns the prompt until its one continuation finishes or cancels.
+    pub restoring: bool,
 }
 
 impl Meta {

@@ -64,6 +64,7 @@ impl Hub {
             accounts: Some(self.accounts.claude.shown.lock().unwrap().clone()),
             codex_accounts: Some(self.accounts.codex.shown.lock().unwrap().clone()),
             integrations: Some(self.integrations.list()),
+            restarted: (!registry.restarted.is_empty()).then(|| Box::new(registry.restarted.clone())),
         };
         registry.subscribe(client, reply_id, state);
         drop(registry);

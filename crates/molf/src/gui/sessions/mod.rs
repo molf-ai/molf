@@ -44,9 +44,7 @@ pub fn agent_dot(info: &SessionInfo, theme: &gpui_kit::component::Theme) -> Opti
         (AgentState::Waiting, _) => (theme.warning, true, true),
         (AgentState::Done, false) => (theme.success, false, false),
         (AgentState::Working, _) => (theme.primary, false, false),
-        (AgentState::Done, true) | (AgentState::Present, _) | (AgentState::Unknown, _) => {
-            (theme.muted_foreground, true, false)
-        }
+        (AgentState::Done, true) | (AgentState::Present, _) => (theme.muted_foreground, true, false),
     };
     Some(
         div()

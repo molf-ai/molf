@@ -114,7 +114,7 @@ impl Hub {
             (incarnation, meta.cols, meta.rows, meta.theme)
         };
 
-        let start = Start { session: entry.id, incarnation, cwd, program, args, cols, rows, theme };
+        let start = Start { cwd, program, args, cols, rows, theme };
         let launch = self.launcher.launch(&config, start);
         let (hub, weak_entry) = (Arc::downgrade(self), Arc::downgrade(entry));
         // Holds neither the hub nor the entry: a session that is gone must

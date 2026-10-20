@@ -1,9 +1,9 @@
 //! Writing files that something may be running or reading at this moment —
-//! the agents' shims and hooks, which molf installs at every start — so that
-//! a second install is a no-op.
+//! the shell integration, which molf writes before every shell — so that a
+//! second install is a no-op.
 //!
-//! A shim may be running at the very moment the daemon restarts and installs
-//! again: `/bin/sh` reads a script as it goes, so a file rewritten in place
+//! A shell may be reading a script at the very moment the daemon writes it
+//! again: a shell reads a script as it goes, so a file rewritten in place
 //! under it is a script that changes mid-sentence. Hence rename-into-place, and
 //! not even that when the content is already right.
 
@@ -30,10 +30,8 @@ pub fn write_if_changed(path: &Path, content: &[u8], _mode: u32) -> io::Result<(
 /// On Unix one hazard stays, and it is the caller's to avoid: while the file
 /// is open for writing, a `fork` on another thread copies that descriptor
 /// into the child, where it lives until the child's `exec`. An `exec` of the new script
-/// in that window fails with `ETXTBSY`. The window is milliseconds and a person
-/// typing `claude` is not that fast, but a daemon should install before it
-/// starts spawning, and the tests — which do launch a shim the instant it is
-/// written, next to other tests that fork — retry on exactly that error.
+/// in that window fails with `ETXTBSY`. The window is milliseconds; a caller
+/// that execs what it just wrote retries on exactly that error.
 #[cfg(unix)]
 pub fn write_if_changed(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
     if fs::read(path).is_ok_and(|existing| existing == content) {
@@ -47,8 +45,8 @@ pub fn write_if_changed(path: &Path, content: &[u8], mode: u32) -> io::Result<()
     let _ = fs::remove_file(&temp);
     let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&temp)?;
     file.write_all(content)?;
-    // The mode given to `open` is filtered through the umask; a shim that is
-    // not executable is no shim.
+    // The mode given to `open` is filtered through the umask, and the mode
+    // asked for is the one meant.
     file.set_permissions(fs::Permissions::from_mode(mode))?;
     drop(file);
     fs::rename(&temp, path)

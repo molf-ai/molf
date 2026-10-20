@@ -738,19 +738,37 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
     let host = core.pair(link_of(&desk)).expect("paired");
     assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
-    let session = spawn(&desk, &folder, "agent");
+    // A program of its own, not the shell: the shell's first prompt (OSC 133
+    // A) may arrive after the reports below, and a prompt ends an agent.
+    let program = if cfg!(windows) { ("cmd.exe", vec!["/d", "/k"]) } else { ("/bin/sh", vec!["-c", "exec sleep 600"]) };
+    let session = match desk.call_blocking(
+        Call::Spawn(Spawn {
+            cwd: WirePath::new(&folder),
+            program: Some(program.0.into()),
+            args: program.1.into_iter().map(String::from).collect(),
+            cols: 80,
+            rows: 24,
+            name: Some("agent".into()),
+        }),
+        WAIT,
+    ) {
+        CallResult::Spawned { session } => session,
+        other => panic!("spawn: {other:?}"),
+    };
     assert!(until(|| !names(&core, &host).is_empty()));
 
-    let event = |signal| molf_agents::HookEvent {
-        session: session.id.0,
-        incarnation: session.incarnation,
-        run: "r1".into(),
-        agent: molf_agents::Agent::Claude,
-        signal,
+    let report = |state| molf_session::ProgramStatus {
+        id: None,
+        state,
+        kind: Some("permission".into()),
+        app: Some("claude-code".into()),
+        progress: None,
+        title: None,
+        msg: None,
     };
-    daemon.hub.agent_event(event(molf_agents::Signal::Started));
-    daemon.hub.agent_event(event(molf_agents::Signal::Working));
-    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into() }));
+    use molf_session::StatusState::{Blocked, Working};
+    daemon.hub.agent_status(session.id, report(Working));
+    daemon.hub.agent_status(session.id, report(Blocked));
     assert!(until(|| noted
         .attention
         .lock()
@@ -759,9 +777,9 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
         .any(|(s, _, k)| *s == session.id.0 && *k == Some(molf_mobile::AgentDot::Waiting))));
     let count = noted.attention.lock().unwrap().len();
     // The same state again: no second note.
-    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into() }));
+    daemon.hub.agent_status(session.id, report(Blocked));
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(noted.attention.lock().unwrap().len(), count);
+    assert_eq!(noted.attention.lock().unwrap().len(), count, "{:?}", noted.attention.lock().unwrap());
     // Seen from the phone: the note is taken back.
     core.mark_seen(host.clone(), session.id.0);
     assert!(until(|| noted.attention.lock().unwrap().iter().any(|(s, _, k)| *s == session.id.0 && k.is_none())));

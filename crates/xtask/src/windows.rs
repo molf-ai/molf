@@ -321,7 +321,7 @@ fn layer1(ssh: &Ssh, _out: &Path) -> Result<(), String> {
 /// desktop and its keyboard are one for all of them.
 fn layer3(ssh: &Ssh, _out: &Path) -> Result<(), String> {
     ssh.check(&in_tree(
-        "cargo build --locked -p molf -p molf-server -p molf-com -p molf-shim && \
+        "cargo build --locked -p molf -p molf-server -p molf-com && \
          cargo test --locked -p live --test live --no-run",
     ))?;
     let env = [("MOLF_APP_BIN", "M:\\target\\debug\\molf.exe")];
@@ -342,7 +342,7 @@ fn package(home: &Home) -> Result<(), String> {
     let ssh = home.ssh();
     let result = (|| {
         sync(&ssh)?;
-        ssh.check(&in_tree("cargo build --locked --release -p molf -p molf-server -p molf-com -p molf-shim"))?;
+        ssh.check(&in_tree("cargo build --locked --release -p molf -p molf-server -p molf-com"))?;
         ssh.check(&in_tree(
             "powershell -NoProfile -ExecutionPolicy Bypass -File crates\\xtask\\src\\windows\\package.ps1 \
              -Out C:\\stand\\molf-windows-x86_64.zip",
@@ -492,7 +492,7 @@ fn hosts(ssh: &Ssh, out: &Path) -> Result<(), String> {
         ssh.put(&far_files.join("id-locked"), "C:/Users/molf/.ssh/molftest_locked")?;
         ssh.put(&far_files.join("config"), "C:/Users/molf/.ssh/config")?;
         ssh.check(&in_tree(
-            "cargo build --locked -q -p molf -p molf-server -p molf-com -p molf-shim && \
+            "cargo build --locked -q -p molf -p molf-server -p molf-com && \
              cargo test --locked -q -p live --test live --no-run",
         ))?;
         // First the host behind a passphrase: the plain one ends the far

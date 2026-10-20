@@ -9,9 +9,9 @@ DirectX 11, трей — иконка в области уведомлений. 
 
 ## Программы
 
-**WIN1. Пять файлов в одной папке.** `molf.exe` — окно, трей, `--status` и
+**WIN1. Четыре файла в одной папке.** `molf.exe` — окно, трей, `--status` и
 прочие команды; `molf.com` — то же, набранное в терминале; `molf-server.exe`
-— демон и `proxy`; `molf-shim.exe` — шим агентов; `conpty.dll` и
+— демон и `proxy`; `conpty.dll` и
 `OpenConsole.exe` — своя ConPTY. Рядом `molf.png` — картинка уведомлений.
 Все находят друг друга по своей папке (D202). Поставка — zip,
 `cargo xtask windows-package` (A10c).
@@ -40,7 +40,7 @@ Windows при сборке либо консольная, либо оконна
 **WIN4. Каталоги** (D277, D207). Через `SHGetKnownFolderPath`, не
 переменные: настройки — `%APPDATA%\molf`; состояние, `windows.json`,
 журнал — `%LOCALAPPDATA%\molf` (это машины, а не человека); сокеты, замок,
-шимы, хуки — `%LOCALAPPDATA%\molf\run`, не `%TEMP%`, который чистит
+скрипты интеграции — `%LOCALAPPDATA%\molf\run`, не `%TEMP%`, который чистит
 «Контроль памяти». Права — ACL профиля.
 
 **WIN5. Запуск и жизнь** (D277). Окно запускает демон своим
@@ -96,8 +96,8 @@ ConPTY наследуемые, пока программа сессии не с�
 
 **WIN10. Окружение** (D266). Не демона, а человека — из реестра, заново на
 каждую сессию (`CreateEnvironmentBlock`): поставленное через winget видно
-новой вкладке без перезапуска molf. Сверху — переменные molf и `PATH` с
-шимами первыми. Окружение окна и демона в сессию не попадает.
+новой вкладке без перезапуска molf. Сверху — переменные molf. Окружение
+окна и демона в сессию не попадает.
 
 **WIN11. Оболочка по умолчанию** — `terminal.shell`, иначе `pwsh.exe`,
 `powershell.exe`, `%COMSPEC%`; `SHELL` не читается. Интеграция:
@@ -135,17 +135,9 @@ Windows нет. Передний план — верхний потомок об
 
 ## Агенты
 
-**WIN14. Шим** (D270). `molf-shim.exe` — свой маленький exe; демон кладёт
-его копии `claude.exe` и `codex.exe` в каталог шимов, настройки копии —
-`.shim` рядом. `exec` нет: шим ищет настоящий CLI по `PATH` и `PATHEXT`
-мимо себя (`.cmd` из npm — по полному пути), запускает его в job
-`KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY_OK`, ждёт и отдаёт код целиком
-(32 бита); Ctrl+C сам не обрабатывает. `run_pid` — pid шима: он живёт ровно
-столько, сколько агент.
-
-**WIN15. Хуки.** `molf-hook.exe` — жёсткая ссылка на `molf-server.exe` (или
-копия) в каталоге хуков. Claude Code зовёт его в exec-форме, Codex — строкой
-через `%COMSPEC% /C`; путь с пробелом Codex получает 8.3-именем.
+**WIN14, WIN15.** Удалены (D297): шима `molf-shim.exe` и `molf-hook.exe`
+больше нет — агент сообщает о себе через ConPTY тем же OSC 7501, что и на
+Unix ([sessions.md](sessions.md) S7).
 
 ## Окно и трей
 
@@ -216,9 +208,7 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
 exe — Smart App Control во включённом состоянии блокирует неподписанный
 `molf.com` без обхода (D269 под сомнением; варианты — Azure Trusted Signing
 около $10 в месяц или сертификат, MSIX через Store, или строка в README);
-срок `--version` у шима — 3 с, холодный `claude.cmd` из npm на нагруженном
-стенде однажды не уложился, и агенты остались без хуков до следующей
-установки; ответ темой под ConPTY (WIN13a).
+ответ темой под ConPTY (WIN13a).
 
 ## Проверено
 
@@ -229,14 +219,12 @@ exe — Smart App Control во включённом состоянии блок�
 оставленный ребёнок (DM10), тишина молчащей программы, ввод после выхода,
 история, поиск, мягкий перенос, тема и цвета. На Windows ConPTY один раз
 рисует пустой экран при старте — молчание проверяется после него.
-`end_to_end` — один набор на обе системы (`tests/end_to_end/`), на Windows
-добавились тесты самого хука: неполный адрес, мёртвый и зависший сокет,
-незакрытый stdin, заголовок и полезная нагрузка. Хук против зависшего
-демона на Windows выходит за 0,22 с. Первый запуск программы по новому
-пути стоит там 2 с и больше, а пятнадцать тестов бок о бок на свежем стенде
-растягивали каждый запуск до секунд: ссылка хука каждого стенда
-прогревается до замеров, сборка `molf-shim` идёт до первого хука, тесты
-набора — по одному. Слои 1 и 3 целиком (`windows-live layer`) — зелёные.
+Набор `end_to_end` шима и хука (до D297) был зелёным на обеих системах;
+с хуками он удалён. Слои 1 и 3 целиком (`windows-live layer`) — зелёные.
+После D297 на стенде не прогонялось: `agent` и
+`an_agent_waiting_out_of_sight_is_a_toast` теперь на подменном
+`claude.cmd`, который сообщает ход по OSC 7501 через ConPTY, — дойдут ли
+его отчёты сквозь ConPTY, проверит первый прогон.
 
 2026-10-18, после переноса вызовов ОС в `molf-platform` (D284): слои 1 и 3
 снова зелёные на стенде целиком (`windows-live layer`); два теста темы в
@@ -258,9 +246,7 @@ exe — Smart App Control во включённом состоянии блок�
   - `molf-server`: сессии, список (папка из интеграции PowerShell 7,
     Windows PowerShell 5.1 и cmd, WIN11), экраны, медленный клиент, сеть
     с TLS и отказом телефону (WIN19), голос, настройки, рабочий стол;
-    `end_to_end_windows.rs` (ныне `tests/end_to_end/windows.rs`) — шим, `.cmd`
-    в духе npm с пробелом и кавычкой в пути, exec-хук Claude и строка
-    Codex через `%COMSPEC% /C` (WIN14, WIN15).
+    тогда же — шим и хуки (WIN14, WIN15; удалены D297).
   - `molf-mobile` `tests/core.rs` — ядро телефона против демона на Windows
     по TLS на loopback; `molf-client` `reach` — `ssh` с подменой `.cmd`
     (WIN19); `molf-platform`, `molf-keymap` (слой Windows, WIN16),
@@ -273,8 +259,8 @@ exe — Smart App Control во включённом состоянии блок�
   `restore` — `TerminateProcess` окна оставляет демон и `ping` в сессии,
   падение демона уводит `ping` (WIN9); `tray` — помощник ребёнок демона,
   иконка добавлена, `"tray": false` убирает его без перезапуска;
-  `agent` — подменный `claude.cmd` за шимом: имя из промпта, состояние,
-  заголовок, конец; `an_agent_waiting_out_of_sight_is_a_toast` — агент во
+  `agent` — подменный `claude.cmd` (тогда за шимом, с хуками): имя из
+  промпта, состояние, заголовок, конец; `an_agent_waiting_out_of_sight_is_a_toast` — агент во
   вкладке в фоне ждёт: toast с именем сессии есть в истории уведомлений
   оболочки, конец агента его снимает (WIN17); `layout_and_paste` —
   вкладка, сплит, отрыв вкладки в окно и его закрытие клавишами слоя
@@ -336,7 +322,7 @@ exe — Smart App Control во включённом состоянии блок�
   Block на текущий вид, и следующий запуск уже не спрашивает.
 
 Замеры по ходу: первый запуск программы по новому пути стоит Windows
-0,6–1,6 с (`CreateProcess`, проверка образа), сам хук — 10 мс; ConPTY
+0,6–1,6 с (`CreateProcess`, проверка образа); ConPTY
 молча глотает `CSI 27;2;13~` и понимает записи win32-input-mode; консоль
 Cygwin под ConPTY не отображает эхом мышиные последовательности.
 
@@ -361,9 +347,7 @@ toast) — ни `SetForegroundWindow` (и с присоединённым вво
 | AF_UNIX на Windows | WezTerm `wezterm-mux-server-impl/src/local.rs`, Zed `references/zed/crates/net/src/` (`smol::Async`) |
 | Демон вне job | Zed `crates/remote_server/src/windows.rs` (`ShellExecute`), herdr (WMI) |
 | Окружение из реестра | microsoft/terminal `src/inc/til/env.h` |
-| Шим без `exec` | uv-trampoline `bounce.rs`, Scoop `rust/shim.rs`, mise `windows_shim_mode` |
 | Интеграция PowerShell | VS Code `terminalEnvironment.ts`, `shellIntegration.ps1`; orca `windows-powershell-hook-launcher.ts` |
-| Хуки Codex на Windows | openai/codex `codex-rs/hooks/src/engine/command_runner.rs` |
 | Трей | tauri-apps/tray-icon `src/platform_impl/windows/mod.rs` |
 | Уведомления | `gpui-pre-windows` `system_notifications.rs` |
 | ssh на Windows | Zed `remote/src/transport/ssh.rs`; Win32-OpenSSH #405, #1726, #2115 |

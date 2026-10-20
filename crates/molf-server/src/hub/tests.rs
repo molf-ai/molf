@@ -2,7 +2,7 @@
 //! holds last is what the file says, whichever comes first.
 
 use std::{
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, mpsc},
     thread,
     time::Duration,
 };
@@ -29,7 +29,6 @@ fn hub(temp: &tempfile::TempDir) -> Arc<Hub> {
         leaving: mpsc::channel().0,
         addresses: Box::new(crate::SystemAddresses),
         settings: file.file(),
-        agents: Arc::new(Mutex::new(Vec::new())),
         timing: Default::default(),
     })
 }

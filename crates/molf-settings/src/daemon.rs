@@ -124,16 +124,11 @@ pub enum OptionSide {
     Right,
 }
 
-/// The coding agents molf follows (DM15, S4).
+/// The coding agents molf follows by what they report (S4, D297).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Agents {
-    /// New sessions get the shims that start an agent with molf's hooks.
-    /// Off: an agent runs as an ordinary program — no state, no names.
-    pub track: bool,
-    /// The first prompt of an agent run names the session (S4).
-    pub names_from_prompt: bool,
     /// The agent's own name for the conversation renames the session as it
-    /// changes, over the prompt's (D106).
+    /// changes (D106).
     pub names_from_agent: bool,
 }
 

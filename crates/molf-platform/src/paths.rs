@@ -1,6 +1,6 @@
 //! Where molf keeps its files (spec architecture.md, A9).
 //!
-//! All three roles — window, daemon, hook — resolve their directories here, so
+//! Both roles — window and daemon — resolve their directories here, so
 //! a process that spawns its sibling can hand over exactly the directories it
 //! was given itself (`as_args`).
 
@@ -31,7 +31,7 @@ pub struct Dirs {
     /// deep home would not fit.
     pub runtime: PathBuf,
     /// What the daemon writes for the processes it starts — shell
-    /// integration, agent shims, hook settings — and rewrites at will. Not
+    /// integration — and rewrites at will. Not
     /// the runtime directory: a temporary directory keeps sockets and locked
     /// files, but a cleaner takes plain files nobody wrote for days (macOS
     /// `dirhelper`, `tmpreaper`), and a zsh pointed at a vanished `.zshenv`
@@ -170,15 +170,6 @@ impl Dirs {
         self.runtime.join("ssh-agent.sock")
     }
 
-    pub fn hooks_socket(&self) -> PathBuf {
-        self.runtime.join("hooks.sock")
-    }
-
-    /// The agent shim, put first on a session's `PATH`.
-    pub fn shim_dir(&self) -> PathBuf {
-        self.support.join("bin")
-    }
-
     /// Shell integration scripts.
     pub fn shell_dir(&self) -> PathBuf {
         self.support.join("shell")
@@ -294,7 +285,7 @@ fn default_runtime(platform: Platform, env: &Env) -> PathBuf {
         Platform::Linux => PathBuf::from("/tmp").join(per_user),
         Platform::MacOs => env.darwin_temp.clone().unwrap_or_else(|| PathBuf::from("/tmp")).join(per_user),
         // Not `%TEMP%`: Storage Sense and Disk Cleanup empty it, and with it
-        // the hooks and shims the sessions run (D292 tells the same story
+        // the scripts the sessions run (D292 tells the same story
         // on macOS). Local is the machine's and is left alone.
         Platform::Windows => env
             .local
@@ -316,8 +307,8 @@ fn default_support(platform: Platform, env: &Env) -> PathBuf {
             (None, Some(home)) => home.join(".local").join("share").join("molf"),
             (None, None) => default_runtime(platform, env),
         },
-        // Beside the settings, as Orca keeps its shell wrappers; a space in
-        // the path is no trouble (`molf-agents`, quote.rs).
+        // Beside the settings, as Orca keeps its shell wrappers; the space
+        // in the path reaches the shells as an environment value, unquoted.
         Platform::MacOs => match &env.home {
             Some(home) => home.join("Library").join("Application Support").join("molf"),
             None => default_runtime(platform, env),
@@ -395,7 +386,7 @@ mod tests {
         }
     }
 
-    /// Settings roam with the person; state, sockets and shims stay with
+    /// Settings roam with the person; state, sockets and scripts stay with
     /// the machine, out of `%TEMP%` (plan/windows.md).
     #[test]
     fn windows_defaults_split_roaming_and_local() {
@@ -485,8 +476,6 @@ mod tests {
         assert_eq!(dirs.windows_state_file(), PathBuf::from("/s/windows.json"));
         assert_eq!(dirs.socket(), PathBuf::from("/r/daemon.sock"));
         assert_eq!(dirs.lock(), PathBuf::from("/r/daemon.lock"));
-        assert_eq!(dirs.hooks_socket(), PathBuf::from("/r/hooks.sock"));
-        assert_eq!(dirs.shim_dir(), PathBuf::from("/r/bin"));
         assert_eq!(dirs.shell_dir(), PathBuf::from("/r/shell"));
     }
 

@@ -22,7 +22,7 @@ use crate::{
     path::WirePath,
     screen::ScreenDelta,
     session::{SessionId, SessionInfo, SessionMeta},
-    settings::{DaemonSettingsState, InstalledAgent, NetStatus, SettingEdit},
+    settings::{DaemonSettingsState, NetStatus, SettingEdit},
 };
 
 // ---------------------------------------------------------------- client → daemon
@@ -264,12 +264,6 @@ pub enum Call {
     EditDaemonSettings {
         edits: Vec<SettingEdit>,
     },
-    /// The agent CLIs molf has adapters for, as found on the daemon's
-    /// `PATH`; `rescan` looks again first.
-    Agents {
-        #[serde(default, skip_serializing_if = "is_false")]
-        rescan: bool,
-    },
     /// What the network side listens on now, and who is connected.
     NetStatus,
     // ---- the phone (spec/mobile.md, MB4)
@@ -463,9 +457,6 @@ pub enum CallResult {
         devices: Vec<DeviceInfo>,
     },
     DaemonSettings(DaemonSettingsState),
-    Agents {
-        agents: Vec<InstalledAgent>,
-    },
     NetStatus(NetStatus),
     Error(CallError),
 }

@@ -129,27 +129,28 @@ impl WindowView {
         let tab_count = group.tabs().len();
         let theme: &Theme = cx.theme();
         let strip_of = Strip { group: gid, selected: group.selected_index(), active, shell, targets };
-        let strip = div()
-            .id(("strip", gid.0))
-            .debug_selector(move || format!("strip-{}", gid.0))
-            .h(rems_from_px(STRIP))
-            .flex_none()
-            .flex()
-            .flex_row()
-            .overflow_x_hidden()
-            .bg(theme.tab_bar)
-            .border_b_1()
-            .border_color(theme.border)
-            .drag_over::<Dragged>(move |style, _, _, cx| style.bg(cx.theme().drop_target))
-            .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
-                this.drop_on_strip(gid, tab_count, drag, window, cx)
-            }))
-            .children(group.tabs().iter().enumerate().map(|(i, tab)| self.tab(&strip_of, i, tab, cx)))
-            // `+` above the list is a new terminal, as `NewTerminal` from
-            // here (S2): it goes beside the list, not into its group.
-            .when(group.tabs().iter().any(|t| t.is_list()), |strip| {
-                strip.child(div().flex_1()).child(self.new_terminal_buttons(gid, shell))
-            });
+        let strip =
+            div()
+                .id(("strip", gid.0))
+                .debug_selector(move || format!("strip-{}", gid.0))
+                .h(rems_from_px(STRIP))
+                .flex_none()
+                .flex()
+                .flex_row()
+                .overflow_x_hidden()
+                .bg(theme.tab_bar)
+                .border_b_1()
+                .border_color(theme.border)
+                .drag_over::<Dragged>(move |style, _, _, cx| style.bg(cx.theme().drop_target))
+                .on_drop(cx.listener(move |this, drag: &Dragged, window, cx| {
+                    this.drop_on_strip(gid, tab_count, drag, window, cx)
+                }))
+                .children(group.tabs().iter().enumerate().map(|(i, tab)| self.tab(&strip_of, i, tab, cx)))
+                // `+` above the list is a new terminal, as `NewTerminal` from
+                // here (S2): it goes beside the list, not into its group.
+                .when(group.tabs().iter().any(|t| t.is_list()), |strip| {
+                    strip.child(div().flex_1()).child(self.new_terminal_buttons(gid, shell))
+                });
 
         let content = match group.selected().map(|tab| tab.content) {
             Some(Content::SessionList) => {

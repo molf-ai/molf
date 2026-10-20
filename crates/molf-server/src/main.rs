@@ -13,15 +13,12 @@
 //!                         daemon of another build
 //!   molf-server print-env FILE
 //!                         this environment into FILE, for `login.rs`
-//!   molf-server hook …    an agent's hook event (also as `molf-hook`, the
-//!                         name of the link agents call; see
-//!                         `molf-agents/src/hook.rs`)
 //!   molf-server version   this build
 //!   molf-server wire      the fingerprint of its protocol (D286): a window
 //!                         of another build looks for it through ssh
 //!
-//! `molf --status` and its kin run these. Every command but `hook`,
-//! `version` and `wire` takes `--config-dir`, `--state-dir`, `--runtime-dir`
+//! `molf --status` and its kin run these. Every command but `version` and
+//! `wire` takes `--config-dir`, `--state-dir`, `--runtime-dir`
 //! and `--support-dir`, as every role of `molf` does, so a test never
 //! touches the person's own files.
 //!
@@ -32,8 +29,6 @@ mod cli;
 mod i18n;
 mod login;
 mod proxy;
-
-use std::path::Path;
 
 use molf_platform::{Dirs, logging};
 
@@ -49,19 +44,12 @@ const VIA_MOLF: &str = "--via-molf";
 
 fn main() {
     let mut args = std::env::args();
-    let program = args.next().unwrap_or_default();
-    // First and before anything else: an agent waits for its hooks, and the
-    // hook needs neither a subscriber nor a directory.
-    if Path::new(&program).file_stem().is_some_and(|name| name == "molf-hook") {
-        molf_agents::hook::run(args);
-        return;
-    }
+    args.next();
     let Some(command) = args.next() else {
         eprintln!("{}", t!("server-no-command"));
         std::process::exit(2);
     };
     match command.as_str() {
-        "hook" => molf_agents::hook::run(args),
         "version" => println!("{}", BUILD),
         "wire" => println!("{}", molf_proto::WIRE),
         "daemon" => {

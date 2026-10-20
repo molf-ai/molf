@@ -25,16 +25,9 @@
     "option_as_alt": false
   },
   "agents": {
-    // Claude Code and Codex started in a session get molf's hooks for that
-    // run, which is how the list learns working, waiting and done. No file
-    // of yours is changed. false: they run as ordinary programs. New
-    // sessions only.
-    "track": true,
-    // The first prompt of an agent run names a session that has no name of
-    // yours.
-    "names_from_prompt": true,
-    // The name the agent gives the conversation replaces the prompt's words
-    // once there is one, and follows it when it changes. Claude Code only.
+    // The name an agent gives the conversation names a session that has no
+    // name of yours, and follows it when it changes. Claude Code only: the
+    // others put no conversation name in the terminal title.
     "names_from_agent": true
   },
   "voice": {

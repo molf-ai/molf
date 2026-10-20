@@ -39,7 +39,6 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::Ordering,
         mpsc::{self, Receiver, Sender},
     },
     time::Duration,
@@ -654,9 +653,7 @@ fn read_until_end(shared: &Shared, mut output: File) {
             Err(_) => break,
         };
         tracing::trace!(target: "molf_session::pty", session = shared.id.0, bytes = n, head = ?String::from_utf8_lossy(&buf[..n.min(80)]), "read");
-        shared.term.lock().unwrap().feed(&buf[..n]);
-        shared.bytes.fetch_add(n as u64, Ordering::Relaxed);
-        shared.deliver_reported();
+        shared.feed(&buf[..n]);
         shared.emit(Event::Output);
     }
 }

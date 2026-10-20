@@ -1,6 +1,6 @@
 # The zip as a person gets it (plan/windows.md, slice 10): unpacked into a
 # folder of their own, `molf` typed in cmd, which PATHEXT makes molf.com;
-# the daemon, the shim and molf's ConPTY found beside the programs, with no
+# the daemon and molf's ConPTY found beside the programs, with no
 # MOLF_CONPTY to help. Run in the desktop session by `windows-package`.
 param([Parameter(Mandatory = $true)][string]$Zip)
 $ErrorActionPreference = 'Stop'

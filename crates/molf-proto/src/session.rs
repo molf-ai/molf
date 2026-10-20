@@ -33,24 +33,24 @@ impl Lifecycle {
     }
 }
 
-/// P21. `Unknown` is the honest answer when the adapter gives no signal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// P21, as the program reports it (OSC 7501, D297): `Present` is at rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
     Present,
     Working,
     Waiting,
     Done,
-    #[default]
-    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentInfo {
-    /// `claude`, `codex`.
+    /// What the program calls itself (`claude-code`, `codex`); empty when it
+    /// gave no name.
     pub name: String,
     pub state: AgentState,
-    /// What it waits for, as the adapter put it. Data, not a label.
+    /// What it waits for: the question when the program said it, else the
+    /// kind of thing (`permission`, `question`, `auth`). Data, not a label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub what: Option<String>,
     /// Whether the person has looked since the state last changed (P36).

@@ -15,7 +15,7 @@ use std::{
 };
 
 use molf_platform::Dirs;
-use molf_proto::{DESKTOP_VARS, SessionId};
+use molf_proto::DESKTOP_VARS;
 use molf_session::Launch;
 
 use molf_settings::{
@@ -26,8 +26,6 @@ use molf_settings::{
 /// One process of one session, as the hub asks for it: everything
 /// [`Launcher::launch`] needs that is not the daemon's settings.
 pub struct Start {
-    pub session: SessionId,
-    pub incarnation: u32,
     pub cwd: PathBuf,
     /// `None` is the shell: the setting's, else the login shell.
     pub program: Option<String>,
@@ -51,8 +49,6 @@ const CMD_PROMPT: &str = "$e]9;9;$P$e\\$e]133;A$e\\";
 
 pub struct Launcher {
     shell_dir: PathBuf,
-    shim_dir: PathBuf,
-    hooks_socket: PathBuf,
     ssh_agent_link: PathBuf,
     /// One writer of the scripts at a time: two shells starting together
     /// would share the temporary file `write_if_changed` names by pid.
@@ -68,8 +64,6 @@ impl Launcher {
     pub fn install(dirs: &Dirs) -> Self {
         let launcher = Self {
             shell_dir: dirs.shell_dir(),
-            shim_dir: dirs.shim_dir(),
-            hooks_socket: dirs.hooks_socket(),
             ssh_agent_link: dirs.ssh_agent_link(),
             writing: Mutex::new(()),
             desktop: Mutex::new(None),
@@ -98,7 +92,7 @@ impl Launcher {
     }
 
     pub fn launch(&self, config: &DaemonSettings, start: Start) -> Launch {
-        let Start { session, incarnation, cwd, program, args, cols, rows, theme } = start;
+        let Start { cwd, program, args, cols, rows, theme } = start;
         let mut launch = Launch::shell(cwd);
         let is_shell = program.is_none();
         launch.program = program
@@ -114,26 +108,10 @@ impl Launcher {
             launch.palette = Some(theme.ansi.map(crate::convert::to_rgb));
         }
 
-        // The environment is the daemon's own plus what identifies this
-        // session to a hook (DM11). A client's PATH or env is never mixed in.
-        let mut env = vec![
-            ("MOLF_SESSION".to_string(), session.0.to_string()),
-            ("MOLF_INCARNATION".to_string(), incarnation.to_string()),
-            ("MOLF_SOCKET".to_string(), self.hooks_socket.to_string_lossy().into_owned()),
-        ];
-        // Without the shims first on the PATH an agent is an ordinary
-        // program: no hooks, no state, no names (`agents.track`). The PATH
-        // is the session's own: on Windows the registry's of this moment
-        // (D266), elsewhere the daemon's.
-        let path = session_path();
-        let path = if config.agents.track {
-            std::env::join_paths(std::iter::once(self.shim_dir.clone()).chain(std::env::split_paths(&path)))
-                .map(|joined| joined.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| path.to_string_lossy().into_owned())
-        } else {
-            path.to_string_lossy().into_owned()
-        };
-        env.push(("PATH".to_string(), path));
+        // The environment is the daemon's own (DM11); a client's PATH or env
+        // is never mixed in. The PATH is the session's own: on Windows the
+        // registry's of this moment (D266), elsewhere the daemon's.
+        let mut env = vec![("PATH".to_string(), session_path().to_string_lossy().into_owned())];
         // The desktop of the window that spoke last; one it did not name is
         // taken out, or a session would be told of the window before it.
         let desktop = self.desktop.lock().unwrap().clone();
@@ -308,15 +286,6 @@ mod tests {
     }
 
     fn start() -> Start {
-        Start {
-            session: SessionId(1),
-            incarnation: 1,
-            cwd: PathBuf::from("/"),
-            program: None,
-            args: Vec::new(),
-            cols: 80,
-            rows: 24,
-            theme: None,
-        }
+        Start { cwd: PathBuf::from("/"), program: None, args: Vec::new(), cols: 80, rows: 24, theme: None }
     }
 }

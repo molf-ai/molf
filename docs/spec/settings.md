@@ -77,7 +77,7 @@
   "tray": true,
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true,
                 "option_as_alt": false },   // macOS only: true, "left", "right" — Option как Alt (D133)
-  "agents": { "track": true, "names_from_prompt": true, "names_from_agent": true },
+  "agents": { "names_from_agent": true },
   "voice": { "enabled": false, "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
              "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } },
   "net": { "enabled": false, "listen": ["tailscale0:7337"] },
@@ -96,8 +96,9 @@ V3); `voice.host` — на каком хосте распознаётся дик
 RM14, D203, D214); `hosts` — другие хосты окна, по имени для
 `ssh` ([remote.md](remote.md) RM4, D201); `name` в `daemon.json` — как
 этот хост называется во всех окнах и на телефонах, `null` — имя
-машины в ОС ([remote.md](remote.md) RM7a, D218); `agents.track: false` — новые сессии без шимов агентов, агент
-работает как обычная программа ([sessions.md](sessions.md)). Секция
+машины в ОС ([remote.md](remote.md) RM7a, D218); `agents.names_from_agent` — имя
+разговора из заголовка Claude Code называет сессию ([sessions.md](sessions.md) S4;
+`agents.track` и `agents.names_from_prompt` ушли с хуками, D297). Секция
 `sessions` из первой версии стала `agents` (D155): совместимости нет, в
 старом файле она — неизвестный ключ.
 
@@ -257,11 +258,12 @@ host…». Страница самого хоста — вид одной стр
 сессий и сколько агентов работает; Restart… (демон останавливается как по
 `Shutdown`, окно на этот раз не уходит, а запускает новый и
 переподключается) и Stop all… (каждая сессия по своему `Kill`), оба с
-вопросом, называющим, что работает. Agents — «Every agent» (`agents.track`,
-`agents.names_from_prompt`), найденные на `PATH` демона (`Agents { rescan }`:
-путь мимо шимов любого molf, версия, что стало с адаптером; Refresh ищет
-заново); страница агента — путь и состояние, у Claude Code —
-`names_from_agent`. Dictation — выключатель, модель (выбор только из
+вопросом, называющим, что работает. Agents — одна страница (D297):
+выключатель `names_from_agent` и строка о том, откуда molf знает
+состояние агента — из его собственных отчётов, Claude Code с 2.1.295,
+Codex и любая программа, говорящая этим протоколом. Страниц отдельных
+агентов, поиска CLI на `PATH` и Refresh больше нет: ставить нечего.
+Dictation — выключатель, модель (выбор только из
 построенного: пока одна модель Google), её параметры — ключ API скрытым
 полем с Show, Smart/Verbatim, языки фишками — общий словарь фишками и
 пробная запись: микрофон окна, `Transcribe`, текст и время ответа на
@@ -298,9 +300,7 @@ V9); `voice.host`: Automatic или хост
 Предложение макета с пометкой «proposal» — выбор команды агента — не
 сделано: оно ждёт решения владельца. Размер интерфейса из того же макета
 решён иначе, одним масштабом на всё (C18, D159): строка Zoom на
-Appearance. Проверка доверия
-Codex к хукам (плашка «has not trusted molf's hooks yet») не сделана:
-владелец разрешил её выкинуть.
+Appearance.
 
 ## Приёмка
 

@@ -663,38 +663,9 @@ settings-both-ask = Both ask first and say what is running.
 
 settings-agents = Agents
 settings-agents-about = The coding agents molf follows: their state and their names.
-settings-every-agent = Every agent
-settings-track = Track state
-settings-track-about = molf starts each agent with its hooks for that run and learns working, waiting and done. No file of yours is changed. New sessions only.
-settings-names-from-prompt = Name sessions from the first prompt
-settings-names-from-prompt-about = A session you have not named takes the first thing you ask.
-settings-found = Found on this host · { $count }
-settings-refresh = Refresh
-settings-refresh-about = Look through the daemon’s PATH again
-settings-agent-checking = Checking its version…
-settings-agent-untracked = Not tracked: tracking is off for every agent.
-settings-agent-not-found = Not on the daemon’s PATH; tracked wherever a terminal finds it.
-settings-agent-tracked = { $sessions ->
-    [0] Tracked
-    [one] Tracked · one session now
-   *[other] Tracked · { $sessions } sessions now
-}
-settings-agent-too-old = Older than { $minimum }: runs as an ordinary program.
-settings-agent-unreadable = Its version could not be read: runs as an ordinary program.
-settings-agent-failed = Not set up: { $detail }
-settings-agents-note = molf knows Claude Code and Codex. Any other agent runs as an ordinary program: no state, no names, no notifications. A name you gave by hand always wins.
-settings-agent-about = Tracked by molf through its hooks.
-settings-program = Program
-settings-agent-command = Command
-settings-agent-command-about = What runs when you type { $command } in a session. molf adds its hooks for that run and changes no file of yours.
-settings-agent-not-on-path = Not on the daemon’s PATH
-settings-agent-state = State
-settings-names = Names
 settings-follow-title = Follow Claude’s own title
 settings-follow-title-about = When Claude names the conversation, the session takes that name and keeps up with it.
-settings-codex-names = From your first prompt only
-settings-codex-names-about = Codex gives its conversations no title, so there is nothing more to follow.
-settings-agent-note = What holds for every agent — tracking, names from the first prompt — is set once, on the Agents page.
+settings-agents-note = molf learns what an agent is doing from what the agent itself reports: Claude Code 2.1.295 or later, Codex, and any other program that speaks the Program Status Protocol. An older version runs as an ordinary program: no state, no notifications. A name you gave by hand always wins.
 
 settings-dictation = Dictation
 settings-dictation-about = Speech to text, done by the daemon for every window and device.

@@ -419,6 +419,31 @@ mod queue {
         assert!(screen.contains("033   [   1   ;   4   R"), "{screen}");
         probe.session.kill();
     }
+
+    /// Claude Code asks for the status protocol and sends DA1 behind the
+    /// question: the answer must come first, or the protocol reads as
+    /// unsupported (D297).
+    #[test]
+    fn the_status_query_is_answered_before_the_da1_behind_it() {
+        let mut probe = Probe::start(
+            "stty raw -echo; printf '\\033]7501;?\\007\\033[c'; dd bs=1 count=10 2>/dev/null | od -c | head -n 1; \
+             echo end; exec sleep 30",
+        );
+        let screen = probe.wait_text("end");
+        assert!(screen.contains("033   ]   7   5   0   1   ;   ?"), "{screen}");
+        probe.session.kill();
+    }
+
+    #[test]
+    fn a_status_report_and_a_prompt_mark_arrive_as_events() {
+        let mut probe =
+            Probe::start("printf '\\033]7501;state=working:app=codex\\033\\\\\\033]133;A\\007'; exec sleep 30");
+        let status = probe.wait_event(|event| matches!(event, Event::Status(_)));
+        let Event::Status(report) = status else { unreachable!() };
+        assert_eq!((report.state, report.app.as_deref()), (StatusState::Working, Some("codex")));
+        probe.wait_event(|event| *event == Event::Prompt);
+        probe.session.kill();
+    }
 }
 
 #[cfg(target_os = "linux")]

@@ -30,7 +30,6 @@ molf-proto.workspace = true
 molf-session.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
-molf-agents.workspace = true
 # The speech request behind `Transcribe` (D101): the provider and its key are
 # the daemon's, so any client dictates through one configuration.
 molf-voice = { workspace = true, features = ["service"] }

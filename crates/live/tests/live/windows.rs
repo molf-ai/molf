@@ -409,16 +409,14 @@ fn identities(sessions: &[SessionInfo]) -> Vec<(SessionId, u32, String)> {
 }
 
 /// An agent's turn as the daemon sees it (S8–S11), on Windows: the stand-in
-/// `claude.cmd` from `fixtures/fake-bin`, found through `PATHEXT` by the
-/// daemon's `molf-shim.exe`; its hooks travel the real path — the shim's
-/// `--settings`, `molf-hook.exe`, the hook socket. The first prompt names
-/// the session, the state follows the hooks, the title renames it (D106),
-/// and the end of the process ends the agent.
+/// `claude.cmd` from `fixtures/fake-bin` reports through OSC 7501 (D297),
+/// through ConPTY. The state follows its reports, the title names the
+/// session (D106), and its last report ends the agent.
 ///
 /// A session's environment on Windows is the person's from the registry
 /// (D266), not the window's: the stand-in and its gates are named in the
-/// shell itself, after the shims, as an agent installed in a folder of the
-/// person's own would be.
+/// shell itself, as an agent installed in a folder of the person's own
+/// would be.
 #[test]
 fn agent() {
     let fake_bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join("fake-bin");
@@ -432,15 +430,13 @@ fn agent() {
         fake_bin.display(),
         gates.display()
     ));
-    let working = live::poll(SOON, || {
-        with_agent(&app, session)
-            .filter(|s| s.name == "fix the tests" && state(s) == Some(molf_proto::AgentState::Working))
-    });
+    let working =
+        live::poll(SOON, || with_agent(&app, session).filter(|s| state(s) == Some(molf_proto::AgentState::Working)));
     if working.is_none() {
         let info = app.observer().session(session);
         let screen = app.screen(session).unwrap_or_default();
         panic!(
-            "the prompt never named the session with the agent at work: {info:?}\nThe screen:\n{screen}\nThe daemon's log:\n{}",
+            "the agent never showed at work: {info:?}\nThe screen:\n{screen}\nThe daemon's log:\n{}",
             app.daemon_log()
         );
     }
@@ -460,8 +456,7 @@ fn agent() {
         app.observer().session(session).filter(|s| s.name == "Flaky tests in session.rs")
     });
 
-    // The process ends: its hook says so, and so would the daemon's own
-    // watch of the shim's process had the hook not.
+    // Its last report clears it, as Claude Code does on its way out.
     open(&gates, 4);
     app.wait_output("bye", SOON);
     wait_until("the agent gone with its process", SOON, || {
@@ -489,7 +484,7 @@ fn an_agent_waiting_out_of_sight_is_a_toast() {
         session,
         &format!("set \"PATH=%PATH%;{}\" & set \"FAKE_AGENT_GATE={}\" & claude", fake_bin.display(), gates.display()),
     );
-    wait_until("the agent at work", SOON, || with_agent(&app, session).filter(|s| s.name == "fix the tests"));
+    wait_until("the agent at work", SOON, || with_agent(&app, session));
     // A name of this run's own: the shell keeps other runs' toasts.
     let name = format!("toast-{}", nonce());
     app.observer().call(molf_proto::Call::Rename { session, name: Some(name.clone()) });

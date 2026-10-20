@@ -10,7 +10,7 @@ use std::{
         unix::process::CommandExt,
     },
     process::Command,
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -331,9 +331,7 @@ fn read_until_exit(shared: &Shared, mut master: File, child: libc::pid_t, waker:
         };
         // `MOLF_LOG=molf_session::pty=trace`; the head is built only then.
         tracing::trace!(target: "molf_session::pty", session = shared.id.0, bytes = n, head = ?String::from_utf8_lossy(&buf[..n.min(80)]), "read");
-        shared.term.lock().unwrap().feed(&buf[..n]);
-        shared.bytes.fetch_add(n as u64, Ordering::Relaxed);
-        shared.deliver_reported();
+        shared.feed(&buf[..n]);
         shared.emit(Event::Output);
     }
     shared.input.close();

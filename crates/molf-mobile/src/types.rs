@@ -237,7 +237,6 @@ pub enum AgentDot {
     Working,
     Waiting,
     Done,
-    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -409,7 +408,6 @@ impl From<AgentState> for AgentDot {
             AgentState::Working => AgentDot::Working,
             AgentState::Waiting => AgentDot::Waiting,
             AgentState::Done => AgentDot::Done,
-            AgentState::Unknown => AgentDot::Unknown,
         }
     }
 }

@@ -1,6 +1,6 @@
 //! What a pty says on its own — output, title, bell, folder, clipboard,
-//! exit — and the look at the foreground processes that stands in for a
-//! shell that says nothing (T14).
+//! a program's status, a prompt, exit — and the look at the foreground
+//! processes that stands in for a shell that says nothing (T14).
 
 use std::{
     path::PathBuf,
@@ -79,6 +79,8 @@ impl Hub {
                     registry.send_to(to, Update::Clipboard { session: id, primary, text });
                 }
             }
+            Event::Status(report) => self.agent_status(entry, &report),
+            Event::Prompt => self.prompt_began(entry),
             Event::Pwd(None) | Event::Notification { .. } => {}
             // The leading process ended on its own: the session goes, with
             // its output and its tab (DM10).
@@ -156,14 +158,7 @@ impl Hub {
             if !(active || waiting) || !entry.has_process() {
                 continue;
             }
-            if entry.meta.lock().unwrap().agent.reap(molf_platform::process::gone) {
-                self.changed(&entry);
-            }
             let Some(foreground) = entry.live().and_then(|s| s.foreground()) else { continue };
-            // An adapter's CLI name is also its process name: the shim `exec`s it.
-            if entry.meta.lock().unwrap().agent.presence(molf_agents::Agent::from_name(&foreground.comm)) {
-                self.changed(&entry);
-            }
             let is_shell = is_shell(&foreground.comm, configured_shell);
             let reading = {
                 let mut meta = entry.meta.lock().unwrap();

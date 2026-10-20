@@ -321,4 +321,3 @@ fn a_link_survives_both_encodings() {
         assert_eq!(back.rows[0].1[0].link.as_deref(), Some("https://example.com"));
     }
 }
-

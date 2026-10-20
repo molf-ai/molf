@@ -191,9 +191,13 @@ fn processes(wanted: impl Fn(&[String]) -> bool) -> Vec<u32> {
         .collect()
 }
 
+/// Set to the test's root in the environment of every `molf` a test starts,
+/// and so inherited by every session's processes.
+pub const ROOT_VAR: &str = "MOLF_LIVE_ROOT";
+
 /// Kills whatever still runs out of `root`: the daemon by its directories in
-/// its command line, the shells it started by the shim directory on their
-/// `PATH`. Returns how many it found.
+/// its command line, the shells it started by [`ROOT_VAR`] in their
+/// environment. Returns how many it found.
 pub fn sweep(root: &Path) -> usize {
     let found = processes(|parts| parts.iter().any(|part| mentions(part, root)));
     for pid in &found {
@@ -227,11 +231,12 @@ pub fn with_cmdline(wanted: impl Fn(&[String]) -> bool) -> Vec<u32> {
         .collect()
 }
 
-/// Processes started out of `root` (by their environment: a session's `PATH`
-/// begins with the root's shim directory) whose command line is exactly
-/// `args` — to find the `sleep` a test left running in a session.
+/// Processes started out of `root` (by [`ROOT_VAR`] in their environment)
+/// whose command line is exactly `args` — to find the `sleep` a test left
+/// running in a session.
 pub fn started_in(root: &Path, args: &[&str]) -> Vec<u32> {
-    processes(|parts| parts.iter().any(|part| part.starts_with("PATH=") && mentions(part, root)))
+    let var = format!("{ROOT_VAR}=");
+    processes(|parts| parts.iter().any(|part| part.starts_with(&var) && mentions(part, root)))
         .into_iter()
         .filter(|pid| {
             let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();

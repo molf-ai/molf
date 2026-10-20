@@ -154,18 +154,6 @@ fn label_block(colors: Colors, label: impl IntoElement, description: Option<Shar
         )
 }
 
-/// A row that is only text: what cannot be changed here, said.
-pub fn text_row(colors: Colors, label: impl IntoElement, description: Option<SharedString>) -> AnyElement {
-    div()
-        .min_h(rems_from_px(56.))
-        .px_4()
-        .py(rems_from_px(10.))
-        .flex()
-        .items_center()
-        .child(label_block(colors, label, description))
-        .into_any_element()
-}
-
 pub type Pick<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
 /// One of a few, all on view: the mode, the cursor, the bell.

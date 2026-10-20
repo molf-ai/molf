@@ -209,7 +209,7 @@ private fun AgentLine(session: SessionRow?) {
         AgentDot.WAITING -> stringResource(R.string.agent_waiting) to Ayu.orange
         AgentDot.WORKING -> stringResource(R.string.agent_working) to Ayu.accent
         AgentDot.DONE -> stringResource(R.string.agent_done) to Ayu.green
-        AgentDot.PRESENT, AgentDot.UNKNOWN -> stringResource(R.string.agent_present, agent.name) to Ayu.muted
+        AgentDot.PRESENT -> stringResource(R.string.agent_present, agent.name) to Ayu.muted
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         AgentDotView(agent)

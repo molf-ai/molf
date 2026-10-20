@@ -165,7 +165,6 @@ impl StandIn {
                 self.edit_daemon_settings(edits);
                 (CallResult::Ok, vec![Update::DaemonSettings(self.daemon_settings())])
             }
-            Call::Agents { .. } => (CallResult::Agents { agents: Vec::new() }, Vec::new()),
             Call::NetStatus => (
                 CallResult::NetStatus(molf_proto::NetStatus {
                     listening: Vec::new(),

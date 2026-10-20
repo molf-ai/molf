@@ -1,6 +1,255 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "chatActivityCommands": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ran %(count)lld command"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ran %(count)lld commands"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "chatActivityReads": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Read %(count)lld file"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Read %(count)lld files"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "chatActivityEdits": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Edited %(count)lld file"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Edited %(count)lld files"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "chatActivitySearches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Made %(count)lld search"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Made %(count)lld searches"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "chatActivityAgents": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Called %(count)lld agent"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Called %(count)lld agents"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "chatActivityWeb": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Made %(count)lld web request"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Made %(count)lld web requests"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "chatActivityTools": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Used %(count)lld tool"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Used %(count)lld tools"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "chatActivityFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%(count)lld failed"
+          }
+        }
+      }
+    },
+    "chatActivityRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running %(step)@"
+          }
+        }
+      }
+    },
+    "chatActivityReading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading %(step)@"
+          }
+        }
+      }
+    },
+    "chatActivityEditing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editing %(step)@"
+          }
+        }
+      }
+    },
+    "chatActivitySearching": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Searching %(step)@"
+          }
+        }
+      }
+    },
+    "chatActivityDelegating": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delegating %(step)@"
+          }
+        }
+      }
+    },
+    "chatActivityBrowsing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browsing %(step)@"
+          }
+        }
+      }
+    },
+    "chatActivityUsing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using %(name)@: %(step)@"
+          }
+        }
+      }
+    },
     "stopBackgroundMessage": {
       "extractionState": "manual",
       "localizations": {

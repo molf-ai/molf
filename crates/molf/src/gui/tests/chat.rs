@@ -1084,6 +1084,7 @@ fn text_in_the_chat_is_selected_and_copied(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx), "make the build green", "nothing of the answer");
 
     // A tool's output, opened.
+    press(cx, window, "chat-activity-2");
     press(cx, window, "chat-tool-2");
     drag_along(cx, window, "chat-tool-output-2", 10.);
     cx.simulate_keystrokes(window, "secondary-c");
@@ -1243,6 +1244,7 @@ fn drag_through(cx: &mut TestAppContext, window: AnyWindowHandle, points: &[Poin
 fn a_drag_begun_beside_the_text_stays_in_its_message(cx: &mut TestAppContext) {
     let (_, window) = chat_shown(cx, molf_proto::AgentState::Present);
     drag_conversation(cx);
+    press(cx, window, "chat-activity-4");
     press(cx, window, "chat-tool-4");
     press(cx, window, "Thinking");
     let mut vcx = VisualTestContext::from_window(window, cx);
@@ -1386,6 +1388,7 @@ fn bench_frames_of_a_long_chat(cx: &mut TestAppContext) {
     }
     chat_update(cx, true, 0, items, ChatLive::default());
     for number in [390, 394, 398] {
+        press(cx, window, leak(format!("chat-activity-{number}")));
         press(cx, window, leak(format!("chat-tool-{number}")));
     }
     let mut vcx = VisualTestContext::from_window(window, cx);
@@ -1431,4 +1434,98 @@ fn bench_frames_of_a_long_chat(cx: &mut TestAppContext) {
         frame(&mut VisualTestContext::from_window(window, cx));
     }
     eprintln!("the last answer grows, and its frame: {:?}", started.elapsed() / runs);
+}
+
+/// D456: a whole run of calls occupies one line; opening the group and
+/// opening a call are independent, and neither is lost on an update.
+#[gpui_kit::test]
+fn consecutive_tools_are_one_quiet_line_until_opened(cx: &mut TestAppContext) {
+    use molf_proto::{ChatItem, ChatLive};
+    let (_, window) = chat_shown(cx, molf_proto::AgentState::Done);
+    cx.simulate_window_resize(window, gpui_kit::size(px(1200.), px(1400.)));
+    let mut items = vec![ChatItem::Assistant { text: "Checking the project.".into() }];
+    for n in 0..12 {
+        items.push(ChatItem::Tool {
+            id: format!("command-{n}"),
+            name: "Bash".into(),
+            summary: format!("echo {n}"),
+            detail: vec![],
+        });
+        items.push(ChatItem::Result { id: format!("command-{n}"), text: format!("result {n}"), error: n == 5 });
+    }
+    items.push(ChatItem::Thinking { text: "Considering the result.".into() });
+    items.push(ChatItem::Assistant { text: "Checked.".into() });
+    chat_update(cx, true, 0, items.clone(), ChatLive::default());
+    assert!(has(cx, window, "Ran 12 commands · 1 failed"));
+    assert!(has(cx, window, "chat-activity-1"));
+    assert!(!has(cx, window, "chat-activity-spinner-1"));
+    assert!(!has(cx, window, "chat-tool-1"));
+    assert!(!has(cx, window, "Thinking"));
+    assert!(has(cx, window, "chat-assistant-0"));
+    assert!(has(cx, window, "chat-assistant-26"));
+    let height = VisualTestContext::from_window(window, cx).debug_bounds("chat-activity-1").unwrap().size.height;
+    assert!(height <= px(26.), "one quiet line: {height:?}");
+
+    press(cx, window, "chat-activity-1");
+    for number in (1..24).step_by(2) {
+        assert!(has(cx, window, leak(format!("chat-tool-{number}"))), "tool {number} is visible");
+    }
+    assert!(has(cx, window, "Thinking"));
+    assert!(!has(cx, window, "chat-tool-output-11"));
+    press(cx, window, "chat-tool-11");
+    assert!(has(cx, window, "chat-tool-output-11"), "the failed call still has its output");
+    press(cx, window, "chat-activity-1");
+    assert!(!has(cx, window, "chat-tool-11"));
+    press(cx, window, "chat-activity-1");
+    assert!(has(cx, window, "chat-tool-output-11"), "the tool stays open within the group");
+    chat_update(cx, true, 0, items, ChatLive::default());
+    assert!(has(cx, window, "chat-tool-output-11"), "a refreshed snapshot keeps both folds");
+}
+
+#[gpui_kit::test]
+fn the_current_tool_replaces_the_activity_summary_while_working(cx: &mut TestAppContext) {
+    use molf_proto::{AgentState, ChatItem, ChatLive};
+    let (_, window) = chat_shown(cx, AgentState::Working);
+    chat_update(
+        cx,
+        true,
+        0,
+        vec![
+            ChatItem::Thinking { text: "Looking for matches.".into() },
+            ChatItem::Tool {
+                id: "search".into(),
+                name: "Bash".into(),
+                summary: "grep -rn needle\n src".into(),
+                detail: vec![],
+            },
+        ],
+        ChatLive::default(),
+    );
+    assert!(has(cx, window, "Running grep -rn needle src"));
+    assert!(has(cx, window, "chat-activity-spinner-0"));
+    assert!(!has(cx, window, "chat-tool-1"));
+    press(cx, window, "chat-activity-0");
+    assert!(has(cx, window, "chat-tool-1"));
+    chat_update(
+        cx,
+        false,
+        2,
+        vec![ChatItem::Result { id: "search".into(), text: "found".into(), error: false }],
+        ChatLive::default(),
+    );
+    assert!(has(cx, window, "Ran 1 command"));
+    assert!(!has(cx, window, "chat-activity-spinner-0"));
+    assert!(has(cx, window, "chat-tool-1"), "a result keeps the group open");
+    chat_update(
+        cx,
+        false,
+        3,
+        vec![ChatItem::Tool { id: "next".into(), name: "Read".into(), summary: "src/main.rs".into(), detail: vec![] }],
+        ChatLive::default(),
+    );
+    assert!(has(cx, window, "Reading src/main.rs"));
+    assert!(has(cx, window, "chat-tool-3"), "the growing group keeps its identity");
+    claude(cx, AgentState::Done);
+    assert!(!has(cx, window, "chat-activity-spinner-0"), "an interrupted call must stop spinning");
+    assert!(has(cx, window, "Ran 1 command, Read 1 file"));
 }

@@ -1655,3 +1655,41 @@ agent-state-background =
        *[other] Done · { $count } background shells running
     }
 stop-confirm-background = Background shells will be stopped too.
+
+# Compact tool activity (D456). Each count is a complete clause in a list.
+chat-activity-commands = { $count ->
+    [one] Ran { $count } command
+   *[other] Ran { $count } commands
+    }
+chat-activity-reads = { $count ->
+    [one] Read { $count } file
+   *[other] Read { $count } files
+    }
+chat-activity-edits = { $count ->
+    [one] Edited { $count } file
+   *[other] Edited { $count } files
+    }
+chat-activity-searches = { $count ->
+    [one] Made { $count } search
+   *[other] Made { $count } searches
+    }
+chat-activity-agents = { $count ->
+    [one] Called { $count } agent
+   *[other] Called { $count } agents
+    }
+chat-activity-web = { $count ->
+    [one] Made { $count } web request
+   *[other] Made { $count } web requests
+    }
+chat-activity-tools = { $count ->
+    [one] Used { $count } tool
+   *[other] Used { $count } tools
+    }
+chat-activity-failed = { $count } failed
+chat-activity-running = Running { $step }
+chat-activity-reading = Reading { $step }
+chat-activity-editing = Editing { $step }
+chat-activity-searching = Searching { $step }
+chat-activity-delegating = Delegating { $step }
+chat-activity-browsing = Browsing { $step }
+chat-activity-using = Using { $name }: { $step }

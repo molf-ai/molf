@@ -36,7 +36,10 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, ElementId, Entity, ExternalPaths, FocusHandle, Focusable, Hsla, Image,
     MouseButton, ObjectFit, Role, SharedString, Subscription, WeakEntity, Window, div, img, prelude::*,
 };
-use molf_core::chat::{Again, Applied, ChatStore, Sending};
+use molf_core::chat::{
+    Again, Applied, ChatStore, Sending,
+    activity::{ActivityGroup, Entry, ToolKind},
+};
 use molf_proto::{
     AgentState, Attachment, Call, CallResult, ChatAsk, ChatItem, ChatLine, ChatLive, InputEvent, LineMark, NoteKind,
     PasteKind, SessionId,
@@ -122,6 +125,13 @@ enum Row {
         number: u64,
         text: SharedString,
     },
+    Activity {
+        number: u64,
+        label: SharedString,
+        failed: Option<SharedString>,
+        running: bool,
+        open: bool,
+    },
     Thinking {
         number: u64,
         text: SharedString,
@@ -202,6 +212,7 @@ impl Row {
             Row::Loading | Row::Empty => None,
             Row::User { number, .. }
             | Row::Assistant { number, .. }
+            | Row::Activity { number, .. }
             | Row::Thinking { number, .. }
             | Row::Tool { number, .. }
             | Row::Note { number, .. }
@@ -223,6 +234,7 @@ pub struct ChatView {
     refusals: Vec<(u64, SharedString)>,
     /// Rows opened by the person, by tool id or thinking's number.
     opened: HashSet<SharedString>,
+    opened_groups: HashSet<u64>,
     rows: Rc<Vec<Row>>,
     /// While the left button is down, the message it went down in — `None`
     /// when it went down anywhere else in the window (D443): meanwhile the
@@ -280,6 +292,7 @@ impl ChatView {
             store: ChatStore::default(),
             refusals: Vec::new(),
             opened: HashSet::new(),
+            opened_groups: HashSet::new(),
             rows,
             pressed: None,
             held: None,
@@ -708,22 +721,38 @@ impl ChatView {
 
     fn rows(&self, cx: &App) -> Vec<Row> {
         let items = self.store.items();
-        let results: std::collections::HashMap<&str, (&str, bool)> = items
-            .iter()
-            .filter_map(|item| match item {
-                ChatItem::Result { id, text, error } => Some((id.as_str(), (text.as_str(), *error))),
-                _ => None,
-            })
-            .collect();
+        let activity = self.store.activity();
         let skip = items.len().saturating_sub(SHOWN);
-        let mut rows: Vec<Row> = items
-            .iter()
-            .enumerate()
-            .skip(skip)
-            .filter_map(|(i, item)| {
+        let mut rows = Vec::new();
+        for entry in &activity.entries {
+            let indices = match entry {
+                Entry::Item(i) if *i >= skip => *i..*i + 1,
+                Entry::Group(group) if group.items.end > skip => {
+                    let open = self.opened_groups.contains(&group.number);
+                    let current = group.current.filter(|_| self.working());
+                    let label = match current.map(|i| &items[i]) {
+                        Some(ChatItem::Tool { name, summary, .. }) => activity_step(name, summary),
+                        _ => activity_summary(group),
+                    };
+                    rows.push(Row::Activity {
+                        number: group.number,
+                        label: label.into(),
+                        failed: (group.failed > 0).then(|| t!("chat-activity-failed", count = group.failed).into()),
+                        running: current.is_some(),
+                        open,
+                    });
+                    if !open {
+                        continue;
+                    }
+                    group.items.clone()
+                }
+                _ => continue,
+            };
+            for i in indices {
+                let item = &items[i];
                 let number = self.store.first() + i as u64;
                 let opened = |kind: &str| self.opened.contains(&SharedString::from(format!("{kind}-{number}")));
-                Some(match item {
+                rows.push(match item {
                     ChatItem::User { text, images } => Row::User {
                         number,
                         text: text.clone().into(),
@@ -740,20 +769,21 @@ impl ChatView {
                     }
                     ChatItem::Tool { id, name, summary, detail } => {
                         let id: SharedString = id.clone().into();
-                        let result = results.get(id.as_ref()).map(|(text, error)| ((*text).to_string().into(), *error));
+                        let result =
+                            activity.result(items, id.as_ref()).map(|(text, error)| (text.to_string().into(), error));
                         Row::Tool {
                             number,
                             open: self.opened.contains(&id),
-                            running: result.is_none() && self.working(),
+                            running: self.working() && matches!(entry, Entry::Group(group) if group.current == Some(i)),
                             result,
                             id,
                             name: name.clone().into(),
-                            summary: summary.clone().into(),
+                            summary: summary.split_whitespace().collect::<Vec<_>>().join(" ").into(),
                             detail: detail.clone().into(),
                         }
                     }
                     // Drawn on its tool's row.
-                    ChatItem::Result { .. } => return None,
+                    ChatItem::Result { .. } => continue,
                     ChatItem::Note { note, text, detail } => match note {
                         NoteKind::Command => Row::Command { number, text: text.clone().into() },
                         NoteKind::Output => Row::Output { number, text: text.clone().into(), open: opened("output") },
@@ -772,9 +802,9 @@ impl ChatView {
                             Row::Note { number, note: *note, text: text.clone().into() }
                         }
                     },
-                })
-            })
-            .collect();
+                });
+            }
+        }
         rows.extend(self.store.pending().iter().map(|pending| Row::Pending {
             id: pending.id,
             text: pending.text.clone().into(),
@@ -836,6 +866,48 @@ fn refuse(view: &WeakEntity<ChatView>, id: u64, error: &molf_proto::CallError, c
 fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> AnyElement {
     let mono = theme.mono_font_family.clone();
     match row {
+        Row::Activity { number, label, failed, running, open } => {
+            let number = *number;
+            let target = view.clone();
+            let accessible = match failed {
+                Some(failed) => format!("{label} · {failed}"),
+                None => label.to_string(),
+            };
+            let header = quiet_fold(("chat-activity", number as usize), accessible, *open, theme)
+                .aria_expanded(*open)
+                .when(*running, |el| {
+                    el.child(
+                        div()
+                            .debug_selector(move || format!("chat-activity-spinner-{number}"))
+                            .flex_none()
+                            .child(Spinner::new().xsmall().color(theme.muted_foreground)),
+                    )
+                })
+                .child(
+                    div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.clone()),
+                )
+                .when_some(failed.clone(), |el, failed| {
+                    el.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .gap(rems_from_px(4.))
+                            .child("·")
+                            .child(div().text_color(theme.danger).child(failed)),
+                    )
+                })
+                .on_click(move |_, _, cx| {
+                    if let Some(view) = target.upgrade() {
+                        view.update(cx, |view, cx| {
+                            if !view.opened_groups.remove(&number) {
+                                view.opened_groups.insert(number);
+                            }
+                            view.rebuild(cx);
+                        });
+                    }
+                });
+            div().debug_selector(move || format!("chat-activity-{number}")).child(header).into_any_element()
+        }
         Row::Loading => quiet(t!("chat-loading"), theme),
         Row::Empty => quiet(t!("chat-empty"), theme),
         Row::User { number, text, images, thumbs } => {
@@ -881,7 +953,7 @@ fn row(row: &Row, view: &WeakEntity<ChatView>, theme: &Theme, cx: &mut App) -> A
         Row::Assistant { number, text } => answer_row(*number, text, view, cx),
         Row::Thinking { number, text, open } => {
             let key: SharedString = format!("thinking-{number}").into();
-            let header = fold(("chat-thinking", *number as usize), t!("chat-thinking"), *open, theme)
+            let header = quiet_fold(("chat-thinking", *number as usize), t!("chat-thinking"), *open, theme)
                 .child(div().text_color(theme.muted_foreground).italic().child(SharedString::from(t!("chat-thinking"))))
                 .on_click(toggle(view, key));
             div()
@@ -1137,13 +1209,11 @@ fn tool_row(tool: ToolRow, view: &WeakEntity<ChatView>, theme: &Theme) -> AnyEle
         Some((_, true)) => {
             div().text_color(theme.danger).child(SharedString::from(t!("chat-tool-failed"))).into_any_element()
         }
-        Some(_) => {
-            gpui_kit::component::Icon::new(IconName::Check).xsmall().text_color(theme.success).into_any_element()
-        }
+        Some(_) => div().into_any_element(),
     };
-    let header = fold(("chat-tool", number as usize), name.clone(), open, theme)
+    let header = quiet_fold(("chat-tool", number as usize), name.clone(), open, theme)
         .debug_selector(move || format!("chat-tool-{number}"))
-        .child(div().flex_none().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(name.clone()))
+        .child(div().flex_none().child(name.clone()))
         .child(
             div()
                 .flex_1()
@@ -1583,6 +1653,57 @@ fn lines(id: ElementId, order: u64, lines: &[ChatLine], theme: &Theme) -> impl I
         })))
 }
 
+/// Complete localized clauses, joined as a list; tool data never supplies grammar.
+fn activity_summary(group: &ActivityGroup) -> String {
+    let clauses: Vec<String> = ToolKind::ALL
+        .into_iter()
+        .filter_map(|kind| {
+            let count = group.count(kind);
+            if count == 0 {
+                return None;
+            }
+            Some(match kind {
+                ToolKind::Commands => t!("chat-activity-commands", count = count),
+                ToolKind::Reads => t!("chat-activity-reads", count = count),
+                ToolKind::Edits => t!("chat-activity-edits", count = count),
+                ToolKind::Searches => t!("chat-activity-searches", count = count),
+                ToolKind::Agents => t!("chat-activity-agents", count = count),
+                ToolKind::Web => t!("chat-activity-web", count = count),
+                ToolKind::Other => t!("chat-activity-tools", count = count),
+            })
+        })
+        .collect();
+    if clauses.is_empty() { t!("chat-thinking") } else { clauses.join(", ") }
+}
+
+fn activity_step(name: &str, summary: &str) -> String {
+    let step = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+    let step = if step.is_empty() { name } else { &step };
+    match ToolKind::of(name) {
+        ToolKind::Commands => t!("chat-activity-running", step = step),
+        ToolKind::Reads => t!("chat-activity-reading", step = step),
+        ToolKind::Edits => t!("chat-activity-editing", step = step),
+        ToolKind::Searches => t!("chat-activity-searching", step = step),
+        ToolKind::Agents => t!("chat-activity-delegating", step = step),
+        ToolKind::Web => t!("chat-activity-browsing", step = step),
+        ToolKind::Other => t!("chat-activity-using", name = name, step = step),
+    }
+}
+
+fn quiet_fold(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    open: bool,
+    theme: &Theme,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    fold(id, label, open, theme)
+        .aria_expanded(open)
+        .bg(gpui_kit::transparent_black())
+        .min_h(rems_from_px(22.))
+        .text_xs()
+        .text_color(theme.muted_foreground)
+}
+
 /// A row that opens and closes on a click: its chevron, then what it holds.
 fn fold(
     id: impl Into<gpui_kit::ElementId>,
@@ -1720,14 +1841,35 @@ impl Render for ChatView {
                 // in a row as wide as the list: the margins beside it and
                 // half the gap to each neighbour are the message's own
                 // (`one_message`).
+                let compact = matches!(found, Some(Row::Tool { .. } | Row::Thinking { .. }));
+                let after = matches!(rows.get(ix + 1), Some(Row::Tool { .. } | Row::Thinking { .. }));
                 let row = div()
                     .w_full()
                     .px(rems_from_px(12.))
-                    .pt(rems_from_px(if ix > 0 { GAP / 2. } else { 0. }))
-                    .pb(rems_from_px(if ix + 1 < count { GAP / 2. } else { GAP }))
+                    .pt(rems_from_px(if compact {
+                        1.
+                    } else if ix > 0 {
+                        GAP / 2.
+                    } else {
+                        0.
+                    }))
+                    .pb(rems_from_px(if after {
+                        1.
+                    } else if ix + 1 < count {
+                        GAP / 2.
+                    } else {
+                        GAP
+                    }))
                     .flex()
                     .justify_center()
-                    .child(div().w_full().max_w(rems_from_px(COLUMN)).min_w_0().child(content));
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(rems_from_px(COLUMN))
+                            .min_w_0()
+                            .when(compact, |el| el.pl(rems_from_px(20.)))
+                            .child(content),
+                    );
                 match found.and_then(Row::owner) {
                     Some(owner) => {
                         let scope = reach.filter(|reach| *reach != Some(owner)).map(|_| parked);

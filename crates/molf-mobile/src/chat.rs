@@ -5,9 +5,10 @@
 //! tool's row, the messages still on their way after the conversation — the
 //! rules of the copy are `molf_core::chat`'s, the same as the window's.
 
-use std::collections::HashMap;
-
-use molf_core::chat::{ChatStore, Sending};
+use molf_core::chat::{
+    ChatStore, Sending,
+    activity::{ActivityGroup, Entry, ToolKind},
+};
 use molf_proto::{
     Attachment, Call, CallResult, ChatItem, ChatLine, ErrorCode, InputEvent, KeyAction, KeyInput, LineMark, NoteKind,
     SessionId, UPLOAD_MAX, UPLOAD_PIECE, Upload, WirePath,
@@ -70,6 +71,54 @@ pub enum ChatRow {
     User { number: u64, text: String, images: u32 },
     /// Markdown.
     Assistant { number: u64, text: String },
+    /// A quiet line, collapsed by default; thoughts do not contribute to counts.
+    Activity { group: ChatActivity },
+    /// `detail`: what opens under it — a background task's result.
+    Note { number: u64, kind: ChatNote, text: String, detail: String },
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChatActivity {
+    pub number: u64,
+    pub counts: Vec<ChatActivityCount>,
+    pub failed: u32,
+    pub current: Option<u64>,
+    pub items: Vec<ChatActivityItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatActivityCount {
+    pub kind: ChatToolKind,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatToolKind {
+    Commands,
+    Reads,
+    Edits,
+    Searches,
+    Agents,
+    Web,
+    Other,
+}
+
+impl From<ToolKind> for ChatToolKind {
+    fn from(kind: ToolKind) -> Self {
+        match kind {
+            ToolKind::Commands => Self::Commands,
+            ToolKind::Reads => Self::Reads,
+            ToolKind::Edits => Self::Edits,
+            ToolKind::Searches => Self::Searches,
+            ToolKind::Agents => Self::Agents,
+            ToolKind::Web => Self::Web,
+            ToolKind::Other => Self::Other,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum ChatActivityItem {
     /// Shown folded.
     Thinking { number: u64, text: String },
     /// `output` once the tool answered; `failed` when it answered with an
@@ -78,13 +127,54 @@ pub enum ChatRow {
         number: u64,
         id: String,
         name: String,
+        kind: ChatToolKind,
         summary: String,
         detail: Vec<ChatDetailLine>,
         output: Option<String>,
         failed: bool,
     },
-    /// `detail`: what opens under it — a background task's result.
-    Note { number: u64, kind: ChatNote, text: String, detail: String },
+}
+
+impl ChatActivity {
+    fn of(group: &ActivityGroup, store: &ChatStore) -> Self {
+        let items = store.items();
+        Self {
+            number: group.number,
+            counts: ToolKind::ALL
+                .into_iter()
+                .filter_map(|kind| {
+                    let count = group.count(kind);
+                    (count > 0).then_some(ChatActivityCount { kind: kind.into(), count })
+                })
+                .collect(),
+            failed: group.failed,
+            current: group.current.map(|i| store.first() + i as u64),
+            items: group
+                .items
+                .clone()
+                .filter_map(|i| {
+                    let number = store.first() + i as u64;
+                    match &items[i] {
+                        ChatItem::Thinking { text } => Some(ChatActivityItem::Thinking { number, text: text.clone() }),
+                        ChatItem::Tool { id, name, summary, detail } => {
+                            let result = store.activity().result(items, id);
+                            Some(ChatActivityItem::Tool {
+                                number,
+                                id: id.clone(),
+                                name: name.clone(),
+                                kind: ToolKind::of(name).into(),
+                                summary: summary.split_whitespace().collect::<Vec<_>>().join(" "),
+                                detail: lines(detail),
+                                output: result.map(|(text, _)| text.to_string()),
+                                failed: result.is_some_and(|(_, error)| error),
+                            })
+                        }
+                        _ => None,
+                    }
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -172,36 +262,22 @@ fn lines(lines: &[ChatLine]) -> Vec<ChatDetailLine> {
 impl ChatSnapshot {
     pub(crate) fn of(store: &ChatStore) -> Self {
         let items = store.items();
-        let results: HashMap<&str, (&str, bool)> = items
+        let rows = store
+            .activity()
+            .entries
             .iter()
-            .filter_map(|item| match item {
-                ChatItem::Result { id, text, error } => Some((id.as_str(), (text.as_str(), *error))),
-                _ => None,
-            })
-            .collect();
-        let rows = items
-            .iter()
-            .enumerate()
-            .filter_map(|(i, item)| {
+            .filter_map(|entry| {
+                let i = match entry {
+                    Entry::Group(group) => return Some(ChatRow::Activity { group: ChatActivity::of(group, store) }),
+                    Entry::Item(i) => *i,
+                };
+                let item = &items[i];
                 let number = store.first() + i as u64;
                 Some(match item {
                     ChatItem::User { text, images } => ChatRow::User { number, text: text.clone(), images: *images },
                     ChatItem::Assistant { text } => ChatRow::Assistant { number, text: text.clone() },
-                    ChatItem::Thinking { text } => ChatRow::Thinking { number, text: text.clone() },
-                    ChatItem::Tool { id, name, summary, detail } => {
-                        let result = results.get(id.as_str());
-                        ChatRow::Tool {
-                            number,
-                            id: id.clone(),
-                            name: name.clone(),
-                            summary: summary.clone(),
-                            detail: lines(detail),
-                            output: result.map(|(text, _)| text.to_string()),
-                            failed: result.is_some_and(|(_, error)| *error),
-                        }
-                    }
-                    // On its tool's row.
-                    ChatItem::Result { .. } => return None,
+                    // Activity and results are represented by the shared groups.
+                    ChatItem::Thinking { .. } | ChatItem::Tool { .. } | ChatItem::Result { .. } => return None,
                     ChatItem::Note { note, text, detail } => ChatRow::Note {
                         number,
                         kind: match note {
@@ -384,6 +460,46 @@ mod tests {
     use molf_proto::{AgentState, ChatLive};
 
     use super::*;
+
+    #[test]
+    fn the_phone_exposes_the_shared_groups_and_their_current_call() {
+        let mut store = ChatStore::default();
+        let mut items =
+            vec![ChatItem::Assistant { text: "start".into() }, ChatItem::Thinking { text: "thinking".into() }];
+        for n in 0..12 {
+            items.push(ChatItem::Tool {
+                id: n.to_string(),
+                name: "Bash".into(),
+                summary: "grep -rn\n src".into(),
+                detail: vec![],
+            });
+            if n != 11 {
+                items.push(ChatItem::Result { id: n.to_string(), text: "result".into(), error: n == 3 });
+            }
+        }
+        store.apply(true, 100, items, ChatLive::default());
+        let snapshot = ChatSnapshot::of(&store);
+        assert_eq!(snapshot.rows.len(), 2);
+        let ChatRow::Activity { group } = &snapshot.rows[1] else { panic!("activity expected") };
+        assert_eq!(group.number, 101);
+        assert_eq!(group.counts, [ChatActivityCount { kind: ChatToolKind::Commands, count: 12 }]);
+        assert_eq!(group.failed, 1);
+        assert_eq!(group.current, Some(124));
+        assert_eq!(group.items.len(), 13, "thinking folded, results attached to their calls");
+        assert!(
+            matches!(&group.items[12], ChatActivityItem::Tool { summary, output: None, .. } if summary == "grep -rn src")
+        );
+        store.apply(
+            false,
+            125,
+            vec![ChatItem::Result { id: "11".into(), text: "done".into(), error: false }],
+            ChatLive::default(),
+        );
+        let snapshot = ChatSnapshot::of(&store);
+        let ChatRow::Activity { group } = &snapshot.rows[1] else { panic!("activity expected") };
+        assert_eq!(group.current, None);
+        assert!(matches!(&group.items[12], ChatActivityItem::Tool { output: Some(text), .. } if text == "done"));
+    }
 
     #[test]
     fn a_message_the_agent_did_not_take_is_shown_with_its_way_out() {

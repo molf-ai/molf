@@ -11,6 +11,7 @@ struct ChatScreen: View {
     let ref: SessionRef
     @State private var draft = ""
     @State private var open: Set<UInt64> = []
+    @State private var openGroups: Set<UInt64> = []
     @FocusState private var composing: Bool
 
     var body: some View {
@@ -66,7 +67,7 @@ struct ChatScreen: View {
                         .frame(maxWidth: .infinity)
                 }
                 ForEach(chat.rows, id: \.number) { row in
-                    ChatRowView(row: row, open: $open)
+                    ChatRowView(row: row, working: model.row(ref)?.agent?.state == .working, open: $open, openGroups: $openGroups)
                 }
                 ForEach(chat.pending, id: \.id) { pending in
                     PendingBubble(pending: pending) {
@@ -150,8 +151,8 @@ extension ChatRow {
     /// The item's place in the conversation: a key that stays.
     var number: UInt64 {
         switch self {
-        case .user(let number, _, _), .assistant(let number, _), .thinking(let number, _): number
-        case .tool(let number, _, _, _, _, _, _): number
+        case .user(let number, _, _), .assistant(let number, _): number
+        case .activity(let group): group.number
         case .note(let number, _, _, _): number
         }
     }
@@ -159,44 +160,125 @@ extension ChatRow {
 
 struct ChatRowView: View {
     let row: ChatRow
+    let working: Bool
     @Binding var open: Set<UInt64>
+    @Binding var openGroups: Set<UInt64>
 
     var body: some View {
         switch row {
         case .user(_, let text, _):
-            // The pictures' own tiles come with the chat's second part
-            // (D361); the text names them `[Image #N]`.
             UserBubble(text: text)
         case .assistant(_, let text):
             MarkdownText(text: text)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        case .thinking(let number, let text):
-            Folded(open: isOpen(number)) {
-                Label {
-                    Text(.chatThinking)
-                } icon: {
-                    Image(systemName: "brain")
-                }
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Theme.muted)
-            } content: {
-                Text(verbatim: text)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.secondary)
-                    .textSelection(.enabled)
-            }
-        case .tool(let number, _, let name, let summary, let detail, let output, let failed):
-            ToolRow(name: name, summary: summary, detail: detail, output: output, failed: failed, open: isOpen(number))
+        case .activity(let group):
+            ActivityRow(group: group, working: working, open: $open, openGroups: $openGroups)
         case .note(_, let kind, let text, _):
             NoteRow(kind: kind, text: text)
         }
     }
+}
 
-    private func isOpen(_ number: UInt64) -> Binding<Bool> {
-        Binding(
-            get: { open.contains(number) },
-            set: { if $0 { open.insert(number) } else { open.remove(number) } }
-        )
+extension ChatActivityItem {
+    var number: UInt64 {
+        switch self {
+        case .thinking(let number, _): number
+        case .tool(let number, _, _, _, _, _, _, _): number
+        }
+    }
+}
+
+struct ActivityRow: View {
+    let group: ChatActivity
+    let working: Bool
+    @Binding var open: Set<UInt64>
+    @Binding var openGroups: Set<UInt64>
+
+    private var expanded: Binding<Bool> {
+        Binding(get: { openGroups.contains(group.number) }, set: {
+            if $0 { openGroups.insert(group.number) } else { openGroups.remove(group.number) }
+        })
+    }
+
+    private func itemOpen(_ number: UInt64) -> Binding<Bool> {
+        Binding(get: { open.contains(number) }, set: {
+            if $0 { open.insert(number) } else { open.remove(number) }
+        })
+    }
+
+    private var step: String? {
+        guard working, let current = group.current,
+              let item = group.items.last(where: { $0.number == current }),
+              case .tool(_, _, let name, let kind, let summary, _, _, _) = item else { return nil }
+        let value = summary.isEmpty ? name : summary
+        switch kind {
+        case .commands: return String(localized: .chatActivityRunning(step: value))
+        case .reads: return String(localized: .chatActivityReading(step: value))
+        case .edits: return String(localized: .chatActivityEditing(step: value))
+        case .searches: return String(localized: .chatActivitySearching(step: value))
+        case .agents: return String(localized: .chatActivityDelegating(step: value))
+        case .web: return String(localized: .chatActivityBrowsing(step: value))
+        case .other: return String(localized: .chatActivityUsing(name: name, step: value))
+        }
+    }
+
+    private var summary: String {
+        if group.counts.isEmpty { return String(localized: .chatThinking) }
+        return group.counts.map { entry in
+            let count = Int(entry.count)
+            switch entry.kind {
+            case .commands: return String(localized: .chatActivityCommands(count: count))
+            case .reads: return String(localized: .chatActivityReads(count: count))
+            case .edits: return String(localized: .chatActivityEdits(count: count))
+            case .searches: return String(localized: .chatActivitySearches(count: count))
+            case .agents: return String(localized: .chatActivityAgents(count: count))
+            case .web: return String(localized: .chatActivityWeb(count: count))
+            case .other: return String(localized: .chatActivityTools(count: count))
+            }
+        }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        let currentStep = step
+        Folded(open: expanded) {
+            HStack(spacing: 6) {
+                if currentStep != nil { WorkingRing(size: 12) }
+                Text(verbatim: currentStep ?? summary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if group.failed > 0 {
+                    Text(verbatim: "·")
+                    Text(.chatActivityFailed(count: Int(group.failed)))
+                        .foregroundStyle(Theme.error)
+                        .fixedSize()
+                }
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(Theme.muted)
+        } content: {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(group.items, id: \.number) { item in
+                    switch item {
+                    case .thinking(let number, let text):
+                        Folded(open: itemOpen(number)) {
+                            Text(.chatThinking)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.muted)
+                        } content: {
+                            Text(verbatim: text)
+                                .font(.system(size: 14))
+                                .foregroundStyle(Theme.secondary)
+                                .textSelection(.enabled)
+                        }
+                    case .tool(let number, _, let name, _, let summary, let detail, let output, let failed):
+                        ToolRow(name: name, summary: summary, detail: detail, output: output,
+                                failed: failed, running: working && group.current == number, open: itemOpen(number))
+                    }
+                }
+            }
+            .padding(.leading, 16)
+        }
+        .accessibilityIdentifier("chat-activity-\(group.number)")
     }
 }
 
@@ -293,18 +375,19 @@ struct Folded<Header: View, Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
             Button {
                 withAnimation(.snappy) { open.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    header()
-                    Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Theme.muted)
                         .rotationEffect(.degrees(open ? 90 : 0))
+                    header()
+                    Spacer(minLength: 0)
                 }
+                .frame(minHeight: 24)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -315,27 +398,22 @@ struct Folded<Header: View, Content: View>: View {
     }
 }
 
-/// A tool call as a compact card: its name and what it was given on one
-/// line, and how it went. A running tool turns the working ring; a finished
-/// one is a muted check — only a failure is coloured, so a long turn of
-/// tool calls does not light the chat up.
+/// Expanded activity keeps each call on one quiet line; only its input
+/// and output need a surface when opened.
 struct ToolRow: View {
     let name: String
     let summary: String
     let detail: [ChatDetailLine]
     let output: String?
     let failed: Bool
+    let running: Bool
     @Binding var open: Bool
 
     var body: some View {
         Folded(open: $open) {
             HStack(spacing: 8) {
-                Image(systemName: toolSymbol(name))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.muted)
-                    .frame(width: 16)
                 Text(verbatim: name)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13))
                     .foregroundStyle(Theme.secondary)
                 if !summary.isEmpty {
                     Text(verbatim: summary)
@@ -346,17 +424,13 @@ struct ToolRow: View {
                 }
                 Spacer(minLength: 4)
                 Group {
-                    if output == nil {
-                        WorkingRing(size: 14)
+                    if running {
+                        WorkingRing(size: 12)
                     } else if failed {
                         Image(systemName: "xmark")
                             .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(Theme.error)
                             .accessibilityLabel(Text(.chatToolFailed))
-                    } else {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(Theme.muted)
                     }
                 }
                 .frame(width: 16, height: 16)
@@ -378,13 +452,6 @@ struct ToolRow: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Theme.edge, lineWidth: 0.5)
-        }
     }
 }
 
@@ -394,19 +461,6 @@ private func firstLines(_ text: String, limit: Int = 80) -> String {
     let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
     guard lines.count > limit else { return text }
     return lines.prefix(limit).joined(separator: "\n") + "\n…"
-}
-
-func toolSymbol(_ name: String) -> String {
-    switch name {
-    case "Bash", "BashOutput", "KillShell": "terminal"
-    case "Edit", "MultiEdit", "Write", "NotebookEdit": "pencil"
-    case "Read": "doc.text"
-    case "Grep", "Glob": "magnifyingglass"
-    case "WebFetch", "WebSearch": "globe"
-    case "Task", "Agent": "person.2"
-    case "TodoWrite": "checklist"
-    default: "wrench.and.screwdriver"
-    }
 }
 
 struct DiffLines: View {

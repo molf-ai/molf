@@ -16,6 +16,7 @@
 //! the rule is the same in the window and on the phone, and a test moves the
 //! clock.
 
+pub mod activity;
 pub mod models;
 
 use std::time::{Duration, Instant};
@@ -100,6 +101,7 @@ pub struct ChatStore {
     /// The number of `items[0]` in the conversation.
     first: u64,
     items: Vec<ChatItem>,
+    activity: activity::Activity,
     live: ChatLive,
     /// Moves with every change of what is shown: a view keeps what it
     /// derived against it.
@@ -121,6 +123,11 @@ pub struct ChatStore {
 impl ChatStore {
     pub fn items(&self) -> &[ChatItem] {
         &self.items
+    }
+
+    /// Presentation shared by the window and phone, rebuilt only on item updates.
+    pub fn activity(&self) -> &activity::Activity {
+        &self.activity
     }
 
     /// The number of the first item held.
@@ -149,6 +156,7 @@ impl ChatStore {
     /// One `Update::Chat`.
     pub fn apply(&mut self, reset: bool, first: u64, items: Vec<ChatItem>, live: ChatLive) -> Applied {
         let end = self.first + self.items.len() as u64;
+        let items_changed = reset || !items.is_empty() || first < end;
         // What is news, and the number of the first of it.
         let (from, new): (u64, Vec<ChatItem>) = if reset {
             // What a fresh copy has that the old one had already said is
@@ -170,7 +178,10 @@ impl ChatStore {
         } else {
             return Applied::Gap;
         };
-        let changed = reset || !new.is_empty() || live != self.live || !self.received;
+        if items_changed {
+            self.activity = activity::Activity::of(&self.items, self.first);
+        }
+        let changed = items_changed || live != self.live || !self.received;
         self.received = true;
         self.live = live;
         self.settle(from, &new);

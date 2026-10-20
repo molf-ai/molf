@@ -391,7 +391,12 @@ impl Shell {
                 self.take_list_update(host, update, cx)
             }
             // Whether this window is the one to notify (D300).
-            update @ Update::Presence { .. } => {
+            update @ Update::Presence { notify } => {
+                // Another device is the one: the next key here says so at
+                // once, not half a minute after the last time it did.
+                if !notify {
+                    self.told_active.remove(&host);
+                }
                 let changes = self.table.update(host, &update);
                 self.carry_out_table(changes, cx);
             }

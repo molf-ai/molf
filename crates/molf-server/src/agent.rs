@@ -24,6 +24,11 @@ pub struct AgentTrack {
     blocked: BTreeMap<String, Record>,
     /// What the list shows, derived from the two above; `seen` lives here.
     shown: Option<AgentInfo>,
+    /// The process in front when the program first reported: once it is
+    /// gone the program is, whether or not a prompt came to say so — over
+    /// `ssh` into a host without integration, in a shell molf has none for
+    /// (D301).
+    process: Option<u32>,
 }
 
 /// One record as reported, after the protocol's rules.
@@ -88,6 +93,27 @@ impl AgentTrack {
             }
         }
         self.derive()
+    }
+
+    /// The process that reports, once known.
+    pub fn process(&self) -> Option<u32> {
+        self.process.filter(|_| self.root.is_some())
+    }
+
+    /// The process in front as the first report came. Kept while the
+    /// record lives: a later look may see one of the program's children in
+    /// front (Windows names the newest descendant).
+    pub fn reporting(&mut self, pid: Option<u32>) {
+        if self.process.is_none() || self.root.is_none() {
+            self.process = pid;
+        }
+    }
+
+    /// The reporting process is gone: as a prompt after it — a turn it was
+    /// in the middle of failed, a finished one nobody saw stays.
+    pub fn gone(&mut self) -> bool {
+        self.process = None;
+        self.prompt()
     }
 
     /// A shell prompt began (OSC 133 A). Working and blocked records end
@@ -348,5 +374,17 @@ mod tests {
             assert_eq!((agent.state, agent.seen, agent.message.as_deref()), (AgentState::Failed, false, None));
             assert!(!track.prompt(), "nobody saw it fail");
         }
+    }
+
+    #[test]
+    fn the_reporting_process_gone_is_a_prompt() {
+        let mut track = AgentTrack::default();
+        track.reporting(Some(42));
+        track.status(&report(StatusState::Working));
+        track.reporting(Some(43));
+        assert_eq!(track.process(), Some(42), "the first one is kept");
+        assert!(track.gone());
+        assert_eq!(state(&track), Some((AgentState::Failed, false)));
+        assert_eq!(track.process(), None);
     }
 }

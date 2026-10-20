@@ -131,3 +131,20 @@ fn a_filtered_notice_is_dropped() {
     assert!(until(|| notice(&daemon).is_some_and(|n| n.body == "after")));
     peer.ok(Call::Shutdown);
 }
+
+/// D301: a program that reported and died without a word — no `clear`, no
+/// prompt mark from a shell without integration — is a turn that failed
+/// once its process is gone.
+#[cfg(unix)]
+#[test]
+fn a_program_gone_mid_turn_without_a_prompt_mark_failed() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    // An interactive shell gives the program a process group of its own,
+    // as a terminal's shell does; it prints no OSC 133.
+    let session = peer.spawn_program(&tmp(), Some(sh()), &["-i"]);
+    peer.type_line(&session, r#"sh -c 'printf "\033]7501;state=working:app=codex\007"; sleep 1'"#);
+    assert!(until(|| agent_of(&daemon, session.id).is_some_and(|a| a.state == AgentState::Working)));
+    assert!(until(|| agent_of(&daemon, session.id).is_some_and(|a| a.state == AgentState::Failed)));
+    peer.ok(Call::Shutdown);
+}

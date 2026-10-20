@@ -199,6 +199,10 @@ fn parse(body: &[u8]) -> Option<ProgramStatus> {
         msg: None,
     };
     let mut state = None;
+    // `id`, `kind` and `app` are names, not text: anything but a printable
+    // ASCII word voids the report, as a control character in `msg` does —
+    // `app` reaches every client as the agent's name.
+    let word = |value: &str| value.bytes().all(|b| b.is_ascii_graphic());
     for pair in body.split(':') {
         // A malformed pair is skipped; the rest of the report still counts.
         let Some((key, value)) = pair.split_once('=') else { continue };
@@ -221,6 +225,7 @@ fn parse(body: &[u8]) -> Option<ProgramStatus> {
             "id" => {
                 let segments: Vec<&str> = value.split('/').collect();
                 if value.len() > MAX_ID
+                    || !word(value)
                     || segments.len() > MAX_ID_DEPTH
                     || segments.iter().any(|s| s.is_empty() || s.len() > MAX_ID_SEGMENT)
                 {
@@ -228,9 +233,14 @@ fn parse(body: &[u8]) -> Option<ProgramStatus> {
                 }
                 status.id = Some(value.to_string());
             }
-            "kind" => status.kind = Some(value.to_string()),
+            "kind" => {
+                if value.len() > MAX_KEY || !word(value) {
+                    return None;
+                }
+                status.kind = Some(value.to_string())
+            }
             "app" => {
-                if value.len() > MAX_APP {
+                if value.len() > MAX_APP || !word(value) {
                     return None;
                 }
                 status.app = Some(value.to_string());
@@ -328,6 +338,10 @@ mod tests {
         let control = b"\x1b]7501;state=done:msg=YQdi\x07"; // "a\x07b"
         let deep = b"\x1b]7501;state=done:id=a/b/c/d/e/f/g/h/i\x07";
         assert!(scan_all(&[b"\x1b]7501;state=sleeping\x07", control, deep]).is_empty());
+        // A name with a line break or a bidi mark in it.
+        let app = "\x1b]7501;state=done:app=co\ndex\x07";
+        let kind = "\x1b]7501;state=blocked:kind=perm\u{202e}ission\x07";
+        assert!(scan_all(&[app.as_bytes(), kind.as_bytes()]).is_empty());
         // No state at all.
         assert!(scan_all(&[b"\x1b]7501;app=x\x07"]).is_empty());
     }

@@ -194,6 +194,13 @@ impl Hub {
             if !(active || waiting) || !entry.has_process() {
                 continue;
             }
+            // The program that reported died without a word: the shell
+            // printing behind it is what brought this look (D301).
+            let died =
+                entry.meta.lock().unwrap().agent.process().is_some_and(|pid| !molf_platform::process::alive(pid));
+            if died && entry.meta.lock().unwrap().agent.gone() {
+                self.changed(&entry);
+            }
             let Some(foreground) = entry.live().and_then(|s| s.foreground()) else { continue };
             let is_shell = is_shell(&foreground.comm, configured_shell);
             let reading = {

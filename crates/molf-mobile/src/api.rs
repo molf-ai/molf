@@ -674,6 +674,13 @@ impl Inner {
 
     /// An update of `host`'s list.
     pub(crate) fn updated(self: &Arc<Self>, host: &str, update: Update) {
+        // Another device is the one: the next touch here says so at once,
+        // not half a minute after the last time it did (D300).
+        if let Update::Presence { notify: false } = update
+            && let Some(fingerprint) = Fingerprint::parse(host)
+        {
+            self.told_active.lock().remove(&fingerprint);
+        }
         self.lists_take(lists::Event::Update(host.to_string(), update));
     }
 

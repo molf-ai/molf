@@ -15,8 +15,17 @@ impl Hub {
     /// A program in the session reported its state (OSC 7501).
     pub fn agent_status(self: &Arc<Self>, entry: &Entry, report: &ProgramStatus) {
         let names_from_agent = self.config().agents.names_from_agent;
+        // On Unix the process in front is the terminal's foreground group,
+        // the program itself whatever it runs; Windows names the newest
+        // descendant, which may be a tool the agent started and is about to
+        // leave — taken for the agent, its end would read as a crash.
+        #[cfg(unix)]
+        let front = entry.live().and_then(|s| s.foreground()).and_then(|f| u32::try_from(f.pid).ok());
+        #[cfg(not(unix))]
+        let front = None;
         let shown = {
             let mut meta = entry.meta.lock().unwrap();
+            meta.agent.reporting(front);
             let changed = meta.agent.status(report);
             // A title set before the first report — a resumed conversation
             // shows its name at once — is looked at again now that there is

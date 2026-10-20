@@ -46,7 +46,7 @@ pub enum AgentState {
 }
 
 /// What a waiting agent needs: the protocol's `kind`. A client names it from
-/// its catalogue; a kind this build does not know arrives as none.
+/// its catalogue; the daemon sends a kind it does not know as none, since a client would reject an unknown variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentNeed {

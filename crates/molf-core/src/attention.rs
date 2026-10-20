@@ -367,6 +367,14 @@ impl<K: Key + Hash> Attention<K> {
                     }
                 }
             }
+            // A new request that is not told here — not wanted, looked at,
+            // told on another device — still makes the older note here
+            // stale: it says what no longer stands.
+            Some(_) if self.noted.contains(&key) || self.due.contains_key(&key) => {
+                self.due.remove(&key);
+                self.noted.remove(&key);
+                out.push(Effect::Retract(key.clone()))
+            }
             // Over: looked at, or moved on.
             None if was.is_some() && self.ask(&key).is_none() => {
                 self.due.remove(&key);
@@ -593,5 +601,17 @@ mod tests {
         assert_eq!(a.apply(changed(with_agent(3, AgentState::Waiting, false))), [Effect::Wait(k(3), 5)]);
         assert_eq!(a.apply(Event::Due(k(3), 4)), [], "the wait taken back");
         assert_eq!(a.apply(Event::Due(k(3), 5)), [Effect::Note(k(3), Ask::Waiting)]);
+    }
+
+    /// A request not told here takes the older note with it: "needs your
+    /// permission" does not stay up over a turn that failed meanwhile when
+    /// only waiting is wanted.
+    #[test]
+    fn an_unwanted_request_takes_the_older_note_back() {
+        let mut a = attention();
+        now(&mut a, Event::Wanted(Wanted::Waiting));
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Waiting, false))), [Effect::Note(k(1), Ask::Waiting)]);
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Failed, false))), [Effect::Retract(k(1))]);
+        assert_eq!(a.ask(&k(1)), Some(Ask::Done), "the dot stays");
     }
 }

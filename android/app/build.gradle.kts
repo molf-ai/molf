@@ -77,21 +77,6 @@ android {
     // release core carried it into the APK ("Unable to strip").
     ndkVersion = "29.0.14206865"
 
-    // The release key is the owner's and never enters the repository: its
-    // path and passwords come from the environment. Without them the release
-    // APK is built unsigned, which Android will not install.
-    val keystore = System.getenv("MOLF_ANDROID_KEYSTORE")
-    signingConfigs {
-        if (keystore != null) {
-            create("release") {
-                storeFile = file(keystore)
-                storePassword = System.getenv("MOLF_ANDROID_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("MOLF_ANDROID_KEY_ALIAS")
-                keyPassword = System.getenv("MOLF_ANDROID_KEY_PASSWORD")
-            }
-        }
-    }
-
     defaultConfig {
         applicationId = "molf.app"
         minSdk = 28
@@ -108,7 +93,6 @@ android {
             // JNA's AAR carries its native library for every ABI; the phone
             // needs one.
             ndk { abiFilters += releaseAbis }
-            signingConfig = signingConfigs.findByName("release")
         }
     }
 

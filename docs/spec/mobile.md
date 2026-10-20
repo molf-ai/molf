@@ -532,9 +532,8 @@ KVM; `rust-toolchain.toml` держит цели `aarch64-linux-android`
 `app/build/intermediates/merged_native_libs`. Релиз (`gradle
 :app:assembleRelease`, D295) — APK только под `arm64-v8a` (`abiFilters`
 режет и библиотеку JNA), R8 с ужатием ресурсов и правилами
-`proguard-rules.pro` для JNA и `molf.core`; ключ подписи — из переменных
-`MOLF_ANDROID_KEYSTORE`, `…_KEYSTORE_PASSWORD`, `…_KEY_ALIAS`,
-`…_KEY_PASSWORD`, без них APK собирается неподписанным. Размер
+`proguard-rules.pro` для JNA и `molf.core`; подписи у релиза пока нет —
+`app-release-unsigned.apk`, телефон его не ставит. Размер
 2026-10-20: 11,2 МБ (ядро 6,7 МБ, dex 3,3 МБ) против 298 МБ debug
 2026-09-26. Compose BOM 2025.10.01 и core-ktx 1.17 — последние, собранные
 под SDK 36; более новые просят compileSdk 37, а платформа 37 в nixpkgs

@@ -32,11 +32,19 @@ fn agent_said(
         });
         info.clone()
     };
+    told(cx, info);
+}
+
+/// The shell hears `info` changed, and the second a note waits (D301)
+/// passes.
+fn told(cx: &mut TestAppContext, info: SessionInfo) {
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             shell.on_update(crate::gui::table::LOCAL, Update::SessionChanged { session: info }, cx)
         })
     });
+    cx.run_until_parked();
+    cx.executor().advance_clock(molf_core::attention::DELAY);
     cx.run_until_parked();
 }
 
@@ -47,6 +55,7 @@ fn agent_said(
 fn start_focused(cx: &mut TestAppContext, daemon: &Daemon) -> AnyWindowHandle {
     let window = start_with(cx, 2, daemon.clone());
     cx.update(|cx| cx.set_app_identity("molf", "molf"));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.connect_desktop(cx)));
     VisualTestContext::from_window(window, cx).update(|window, _| window.activate_window());
     cx.run_until_parked();
     window
@@ -101,6 +110,21 @@ fn a_note_says_what_the_agent_needs_and_in_its_own_words(cx: &mut TestAppContext
     assert_eq!(bodies(cx)[0], "Needs your permission\nAllow Bash(cargo test)?");
     agent_said(cx, &daemon, 1, AgentState::Failed, None, Some("API error:\n  overloaded"));
     assert_eq!(bodies(cx)[1], "Stopped with an error\nAPI error: overloaded", "on one line");
+}
+
+/// D301: by default a request and an error sound, a finished turn is
+/// quiet.
+#[gpui_kit::test]
+fn a_finished_turn_is_quiet_and_a_request_sounds(cx: &mut TestAppContext) {
+    use molf_proto::AgentState;
+    let daemon = Daemon::default();
+    start_focused(cx, &daemon);
+    agent_changed(cx, &daemon, 1, AgentState::Waiting);
+    agent_changed(cx, &daemon, 1, AgentState::Done);
+    agent_changed(cx, &daemon, 1, AgentState::Working);
+    agent_changed(cx, &daemon, 1, AgentState::Failed);
+    let sounds: Vec<bool> = cx.shown_system_notifications().into_iter().map(|n| n.sound).collect();
+    assert_eq!(sounds, [true, false, true]);
 }
 
 /// S10: a finished turn out of sight is seen when its tab comes to the front
@@ -167,12 +191,42 @@ fn a_programs_notice_is_a_note_in_its_own_words(cx: &mut TestAppContext) {
         info.notice = Some(Box::new(molf_proto::ProgramNotice { title: "cargo".into(), body: "tests passed".into() }));
         info.clone()
     };
-    cx.update(|cx| {
-        shell::shell(cx).update(cx, |shell, cx| {
-            shell.on_update(crate::gui::table::LOCAL, Update::SessionChanged { session: info }, cx)
-        })
-    });
-    cx.run_until_parked();
+    told(cx, info);
     let bodies: Vec<String> = cx.shown_system_notifications().into_iter().map(|n| n.body.to_string()).collect();
     assert_eq!(bodies, ["cargo\ntests passed"]);
+}
+
+/// D301: a request the agent took back within its second — a permission
+/// it granted itself, a question answered elsewhere — is no note.
+#[gpui_kit::test]
+fn a_request_gone_within_its_second_is_no_note(cx: &mut TestAppContext) {
+    use molf_proto::AgentState;
+    let daemon = Daemon::default();
+    start_focused(cx, &daemon);
+    let set = |cx: &mut TestAppContext, state| {
+        let info = {
+            let mut sessions = daemon.0.sessions.borrow_mut();
+            let info = sessions.iter_mut().find(|s| s.id.0 == 1).expect("a made-up session");
+            info.agent = Some(molf_proto::AgentInfo {
+                name: "claude-code".into(),
+                state,
+                need: None,
+                message: None,
+                progress: None,
+                seen: false,
+            });
+            info.clone()
+        };
+        cx.update(|cx| {
+            shell::shell(cx).update(cx, |shell, cx| {
+                shell.on_update(crate::gui::table::LOCAL, Update::SessionChanged { session: info }, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+    set(cx, AgentState::Waiting);
+    set(cx, AgentState::Working);
+    cx.executor().advance_clock(molf_core::attention::DELAY);
+    cx.run_until_parked();
+    assert!(cx.shown_system_notifications().is_empty());
 }

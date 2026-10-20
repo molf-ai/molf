@@ -60,7 +60,7 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 objc2 = "0.6"
 dispatch2 = "0.3"
 objc2-foundation = { version = "0.3", default-features = false, features = [
-    "std", "NSString", "NSData", "NSObject", "NSGeometry", "NSThread",
+    "std", "NSString", "NSData", "NSObject", "NSGeometry", "NSThread", "NSBundle",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std", "NSApplication", "NSResponder", "NSStatusBar", "NSStatusItem", "NSStatusBarButton",
@@ -70,6 +70,12 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",
 ] }
+# Whether macOS lets molf notify, for "Send test" (D301): GPUI posts the
+# notifications but does not say when they are turned off.
+objc2-user-notifications = { version = "0.3", default-features = false, features = [
+    "std", "block2", "UNUserNotificationCenter", "UNNotificationSettings",
+] }
+block2 = "0.6"
 
 # Windows: the console a command role speaks to (`main.rs`), the tray in the
 # notification area (`tray/windows.rs`).

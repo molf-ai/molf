@@ -122,7 +122,10 @@ libghostty, а демон держит на сессии как «програм
 прежнее, одно и то же второй раз — не новость, чаще раза в секунду на
 сессию — отбрасывается (как у ghostty). Взгляд на сессию (`MarkSeen`)
 убирает его. Уведомление — по правилам S11. `terminal.notifications:
-false` в `daemon.json` — демон их не берёт. OSC 99 (kitty), OSC 9;4
+false` в `daemon.json` — демон их не берёт; `terminal.notification_filters`
+— тексты: уведомление, в заголовке или тексте которого есть любой,
+выбрасывается (D301, как `notification_filters` у tern, без языка правил
+kitty). OSC 99 (kitty), OSC 9;4
 (прогресс) и `BEL` как уведомление — нет ([план](../plan/notifications.md)).
 Ловушка ghostty: `OSC 9;5…` и `OSC 9;12…` — команды ConEmu, не текст.
 

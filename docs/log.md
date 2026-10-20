@@ -1308,3 +1308,24 @@ DA1 нет: незнакомые OSC проходят, на запросы ConPT
 `gradle testDebugUnitTest verifyRoborazziDebug lintDebug` — зелёные.
 Вживую (Xvfb, стенд Windows, ноутбук, телефон) после этих срезов не
 запускалось.
+
+## 2026-10-21 — уведомления: что говорят, как звучат, macOS через GPUI
+
+Ресёрч (tern по бинарнику; VS Code, Codex, zed, Warp, cmux, herdr,
+paneflow, ghostty, kitty, Claude Code; HIG GNOME и Microsoft) и четыре
+ответа владельца — D301. Посылка шага плана «свой
+`UNUserNotificationCenter`» оказалась неверной: GPUI уже говорит с ним,
+заменяет, снимает и ловит клики, а двойное неснимаемое уведомление на
+macOS давал запасной путь Kit в molf; второй delegate отнял бы клики у
+GPUI. Сделано: секунда задержки в ядре внимания (окно и телефон), звук по
+событию (`agent.sound: waiting | done | never`, «закончил» тихий),
+`request_attention` на «ждёт» без окна в фокусе, «имя · хост», «упал
+посреди хода» — ошибка, фильтры уведомлений программ; патчи GPUI — поле
+`sound`, звук на macOS и Windows, разрешение macOS при подключении; Send
+test на macOS говорит о запрете; на телефоне два канала и экран
+блокировки без слов агента; тест Linux на поддельном сервере уведомлений
+поверх настоящего `dbus-daemon`. `cargo test --workspace --exclude live
+--exclude xtask`, clippy, fmt, `gradle testDebugUnitTest
+verifyRoborazziDebug lintDebug`, живой `agent` под Xvfb — зелёные. Не
+собрано на macOS (ноутбук не отвечал по ssh), стенд Windows и телефон не
+запускались.

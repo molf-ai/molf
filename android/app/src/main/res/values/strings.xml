@@ -74,7 +74,8 @@
     <string name="stop_confirm_body">An agent is running in “%1$s”. Stopping the session ends it too.</string>
 
     <!-- Notifications (MB9) -->
-    <string name="channel_agents">Agents</string>
+    <string name="channel_waiting">Agents waiting for you</string>
+    <string name="channel_done">Finished turns</string>
     <string name="notify_waiting">Waiting for you</string>
     <string name="notify_permission">Needs your permission</string>
     <string name="notify_question">Has a question for you</string>

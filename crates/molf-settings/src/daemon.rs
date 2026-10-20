@@ -114,6 +114,11 @@ pub struct TerminalService {
     /// Programs' notifications (OSC 9, OSC 777, D300) become notes, like an
     /// agent waiting; off, they are ignored.
     pub notifications: bool,
+    /// A program's notification whose title or body contains any of these
+    /// is dropped (D301): tern's `notification_filters`, without kitty's
+    /// rule language — a piece of text is what a person copies off a note
+    /// they no longer want.
+    pub notification_filters: Vec<String>,
     /// macOS only, absent on Linux where Alt is Alt; absent reads as
     /// `false`. New sessions only, like `shell`.
     #[serde(default)]

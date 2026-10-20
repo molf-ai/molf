@@ -357,8 +357,9 @@ impl SettingsView {
             "sound",
             220.,
             match agent.sound {
-                Sound::System => t!("settings-sound-system"),
-                Sound::None => t!("settings-sound-none"),
+                Sound::Waiting => t!("settings-sound-waiting"),
+                Sound::Done => t!("settings-sound-done"),
+                Sound::Never => t!("settings-sound-never"),
             },
             move |menu, _, _| {
                 let pick = |sound: Sound| {
@@ -368,10 +369,14 @@ impl SettingsView {
                         })
                     }
                 };
-                menu.item(choice(t!("settings-sound-system"), agent.sound == Sound::System, pick(Sound::System)))
-                    .item(choice(t!("settings-sound-none"), agent.sound == Sound::None, pick(Sound::None)))
+                menu.item(choice(t!("settings-sound-waiting"), agent.sound == Sound::Waiting, pick(Sound::Waiting)))
+                    .item(choice(t!("settings-sound-done"), agent.sound == Sound::Done, pick(Sound::Done)))
+                    .item(choice(t!("settings-sound-never"), agent.sound == Sound::Never, pick(Sound::Never)))
             },
         );
+        let attention = switch("attention", t!("settings-attention"), agent.attention, |on, _, cx| {
+            with_shell(cx, move |shell, cx| shell.edit_settings(vec![Edit::set(&["agent", "attention"], on)], cx))
+        });
         let view = cx.entity();
         let test = gpui_kit::component::button::Button::new("send-test")
             .label(t!("settings-send-test"))
@@ -396,6 +401,12 @@ impl SettingsView {
                         colors,
                         [
                             row(colors, t!("settings-sound"), Some(t!("settings-sound-about").into()), sound),
+                            row(
+                                colors,
+                                t!("settings-attention"),
+                                Some(t!("settings-attention-about").into()),
+                                attention,
+                            ),
                             row(colors, t!("settings-try-it"), Some(tested.into()), test),
                         ],
                     ))

@@ -115,6 +115,12 @@ impl SessionTable {
         self.lists.apply(lists::Event::Attention(attention::Event::Looked(key)))
     }
 
+    /// A request's second is up (D301).
+    #[must_use]
+    pub fn due(&mut self, key: Key) -> Vec<Change> {
+        self.lists.apply(lists::Event::Attention(attention::Event::Due(key)))
+    }
+
     /// What the window kept of sessions that are gone goes with them.
     fn forget_gone(&mut self) {
         let sessions = self.lists.sessions();

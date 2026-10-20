@@ -112,7 +112,9 @@ impl Hub {
     /// one a second per session, as ghostty does: a loop that prints them
     /// must not become a stream of notes on every device.
     fn notice(&self, entry: &Entry, title: &str, body: &str) {
-        if !self.config().terminal.notifications {
+        let config = self.config();
+        let filtered = config.terminal.notification_filters.iter().any(|f| title.contains(f) || body.contains(f));
+        if !config.terminal.notifications || filtered {
             return;
         }
         let Some(notice) = crate::names::notice(title, body) else { return };

@@ -336,6 +336,10 @@ notify-done = Finished its turn
 notify-failed = Stopped with an error
 # The click on a notification, where the desktop shows it as a button.
 notify-show = Show
+# A notification's title for a session of another machine.
+notify-title-host = { $session } · { $host }
+notify-unavailable = This desktop shows no notifications from molf.
+notify-denied = macOS keeps molf from notifying. Allow it in System Settings, Notifications.
 settings-not-saved-conflict = settings.json changed on disk at the same moment, so it was not changed. Try again.
 settings-not-saved-broken = settings.json was not changed: it has an error of its own. Fix that first; it is listed under the problems.
 settings-not-saved-not-an-object = settings.json was not changed: “{ $key }” holds something other than a section.
@@ -561,9 +565,12 @@ settings-notify-never = Never
 settings-notify-never-about = Watch the session list instead.
 settings-how = How
 settings-sound = Sound
-settings-sound-about = Played with each notification. System default is the desktop’s own.
-settings-sound-system = System default
-settings-sound-none = No sound
+settings-sound-about = The desktop’s own notification sound. A finished turn is quiet unless you choose every notification.
+settings-sound-waiting = When an agent waits or fails
+settings-sound-done = With every notification
+settings-sound-never = No sound
+settings-attention = Ask for attention
+settings-attention-about = While an agent waits and molf is not in front, its Dock icon bounces or its taskbar button flashes.
 settings-try-it = Try it
 settings-send-test = Send test notification
 settings-test-about = Shows one now, with the sound above.

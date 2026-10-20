@@ -44,8 +44,13 @@
     // When to notify: an agent is "waiting" for an answer, has "done" its
     // turn (which includes waiting), or "never".
     "notify": "done",
-    // "system" plays the desktop's notification sound, "none" none.
-    "sound": "system"
+    // Which notifications play the desktop's sound: "waiting" — an agent
+    // waits, failed, or a program asks; "done" — a finished turn too;
+    // "never".
+    "sound": "waiting",
+    // The Dock icon bounces, the taskbar button flashes, while an agent
+    // waits and no window of molf has the focus.
+    "attention": true
   },
   "microphone": {
     // The input dictation records from, by the name the sound system gives

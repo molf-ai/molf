@@ -72,8 +72,13 @@ parking_lot = "0.12"
 # patches and the pins, vendor/patch-crates.sh puts the patched crate here
 # (the dev shell runs it), flake.nix does the same for the package.
 # gpui-pre-macos: closing a window aborts on Touch Bar Macs (zed#65186).
+# gpui-pre, gpui-pre-macos, gpui-pre-windows, gpui-component: a system
+# notification says whether it sounds (D301).
 [patch.crates-io]
+gpui-pre = { path = "vendor/crates/gpui-pre" }
 gpui-pre-macos = { path = "vendor/crates/gpui-pre-macos" }
+gpui-pre-windows = { path = "vendor/crates/gpui-pre-windows" }
+gpui-component = { path = "vendor/crates/gpui-component" }
 
 [profile.dev.package.gpui-pre]
 opt-level = 3

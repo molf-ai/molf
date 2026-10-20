@@ -18,12 +18,21 @@ import molf.core.NoticeRow
 /// when its state moves on, taken back when the person looked. Only
 /// while the app is open — there is no connection otherwise, and no
 /// server in between.
+///
+/// Two channels (D157, D301): what waits for the person — a question, an
+/// error, a program's notice — pops up and sounds; a finished turn, the
+/// most frequent of them, lands in the shade quietly. Each can be moved
+/// or silenced in the system's settings, which own a channel's importance
+/// once it exists.
 class Notifier(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     init {
-        manager?.createNotificationChannel(
-            NotificationChannel(CHANNEL, context.getString(R.string.channel_agents), NotificationManager.IMPORTANCE_DEFAULT),
+        manager?.createNotificationChannels(
+            listOf(
+                NotificationChannel(WAITING, context.getString(R.string.channel_waiting), NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(DONE, context.getString(R.string.channel_done), NotificationManager.IMPORTANCE_LOW),
+            ),
         )
     }
 
@@ -50,12 +59,23 @@ class Notifier(private val context: Context) {
                 .putExtra(EXTRA_SESSION, session.toLong()),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val note = NotificationCompat.Builder(context, CHANNEL)
+        val finished = agent != null && agent.state == AgentDot.DONE
+        val channel = if (finished) DONE else WAITING
+        // On the lock screen: what happened, not the agent's words or the
+        // session's name — they say what the person works on.
+        val public = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(if (agent != null) text else null)
+            .build()
+        val note = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(name)
             .setContentText(words ?: text)
             .setSubText(if (words != null) text else null)
             .setStyle(words?.let { NotificationCompat.BigTextStyle().bigText(it) })
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(public)
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
@@ -78,7 +98,8 @@ class Notifier(private val context: Context) {
     private fun id(host: String, session: ULong): Int = (host.hashCode() * 31 + session.toLong().hashCode()) and 0x7fffffff
 
     companion object {
-        private const val CHANNEL = "agents"
+        private const val WAITING = "waiting"
+        private const val DONE = "done"
         const val EXTRA_HOST = "molf.host"
         const val EXTRA_SESSION = "molf.session"
     }

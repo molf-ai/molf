@@ -93,11 +93,22 @@ impl AgentTrack {
     /// A shell prompt began (OSC 133 A). Working and blocked records end
     /// there, idle ones too; a finished turn nobody has seen survives it
     /// (the protocol's rule) and goes at the first prompt after it was seen.
+    ///
+    /// A program that leaves says so first (`clear`, or `idle`); one that
+    /// was still working or asking when the shell came back died mid-turn,
+    /// and that is a turn that failed (D301), not nothing.
     pub fn prompt(&mut self) -> bool {
         self.blocked.clear();
-        let keep = self.shown.as_ref().is_some_and(|a| ended(a.state) && !a.seen);
-        if !keep {
-            self.root = None;
+        let shown = self.shown.as_ref().map(|a| (a.state, a.seen));
+        match shown {
+            Some((state, false)) if ended(state) => {}
+            Some((AgentState::Working | AgentState::Waiting, _)) => {
+                if let Some(root) = &mut self.root {
+                    *root =
+                        Record { state: AgentState::Failed, need: None, message: None, progress: None, ..root.clone() };
+                }
+            }
+            _ => self.root = None,
         }
         self.derive()
     }
@@ -310,7 +321,7 @@ mod tests {
     #[test]
     fn a_prompt_ends_all_but_an_unseen_finished_turn() {
         let mut track = AgentTrack::default();
-        track.status(&blocked("Allow Bash?"));
+        track.status(&report(StatusState::Idle));
         assert!(track.prompt());
         assert!(track.info().is_none());
         track.status(&report(StatusState::Error));
@@ -325,5 +336,17 @@ mod tests {
         let mut track = AgentTrack::default();
         track.status(&ProgramStatus { title: Some("Fix the build".into()), ..report(StatusState::Working) });
         assert_eq!(track.title(), Some("Fix the build"));
+    }
+
+    #[test]
+    fn a_prompt_while_it_works_or_asks_is_a_turn_that_failed() {
+        for before in [report(StatusState::Working), blocked("Allow Bash?")] {
+            let mut track = AgentTrack::default();
+            track.status(&before);
+            assert!(track.prompt());
+            let agent = track.info().unwrap();
+            assert_eq!((agent.state, agent.seen, agent.message.as_deref()), (AgentState::Failed, false, None));
+            assert!(!track.prompt(), "nobody saw it fail");
+        }
     }
 }

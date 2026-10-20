@@ -1,0 +1,23 @@
+A toast plays the system's default sound unless the notification asks for
+none (gpui-pre 0001, D301); it was silent always.
+
+diff --color -ruN '--exclude=.patched' '--exclude=Cargo.toml' a/gpui-pre-windows-0.3.8/src/system_notifications.rs b/gpui-pre-windows-0.3.8/src/system_notifications.rs
+--- a/src/system_notifications.rs	2026-10-20 23:52:28.687010216 +0300
++++ b/src/system_notifications.rs	2026-10-20 23:52:28.702247256 +0300
+@@ -181,9 +181,13 @@
+         }
+     }
+ 
+-    let audio = document.CreateElement(h!("audio"))?;
+-    audio.SetAttribute(h!("silent"), h!("true"))?;
+-    toast.AppendChild(&audio)?;
++    // Without an `audio` element the toast plays the system's default
++    // notification sound.
++    if !notification.sound {
++        let audio = document.CreateElement(h!("audio"))?;
++        audio.SetAttribute(h!("silent"), h!("true"))?;
++        toast.AppendChild(&audio)?;
++    }
+     Ok(document)
+ }
+ 

@@ -56,8 +56,16 @@ fn a_prompt_ends_the_agent_but_not_a_finished_turn_nobody_saw() {
     let daemon = start();
     let peer = connect(&daemon);
     let session = shell(&peer);
+    peer.type_line(&session, r"\033]7501;state=idle:app=codex\033\\\033]133;A\007");
+    assert!(until(|| agent_of(&daemon, session.id).is_none()), "a prompt after idle ends it");
     peer.type_line(&session, r"\033]7501;state=working:app=codex\033\\\033]133;A\007");
-    assert!(until(|| agent_of(&daemon, session.id).is_none()), "a prompt after working ends it");
+    assert!(
+        until(|| agent_of(&daemon, session.id).is_some_and(|a| a.state == AgentState::Failed)),
+        "a prompt while it works: it died mid-turn (D301)"
+    );
+    peer.ok(Call::MarkSeen { session: session.id });
+    peer.type_line(&session, r"\033]133;A\007");
+    assert!(until(|| agent_of(&daemon, session.id).is_none()));
     peer.type_line(&session, r"\033]7501;state=done:app=codex\033\\\033]133;A\007");
     assert!(until(|| agent_of(&daemon, session.id).is_some_and(|a| a.state == AgentState::Done)));
     peer.ok(Call::Shutdown);
@@ -100,4 +108,23 @@ fn the_last_active_client_is_the_one_to_notify() {
     assert_eq!((presence(&desk), presence(&phone)), (Some(false), Some(true)));
     drop(phone);
     assert_eq!(presence(&desk), Some(true), "the one gone: everyone");
+}
+
+/// D301: a program's notification with a filtered text in it is dropped.
+#[test]
+fn a_filtered_notice_is_dropped() {
+    let temp = temp_dir("molf-t");
+    let config = temp.path().join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("daemon.json"), r#"{ "terminal": { "notification_filters": ["Build succeeded"] } }"#)
+        .unwrap();
+    let daemon = start_in(temp);
+    let peer = connect(&daemon);
+    let session = shell(&peer);
+    let notice =
+        |daemon: &Daemon| daemon.hub.sessions().into_iter().find(|s| s.id == session.id).and_then(|s| s.notice);
+    peer.type_line(&session, r"\033]777;notify;cargo;Build succeeded\007");
+    peer.type_line(&session, r"\033]9;after\007");
+    assert!(until(|| notice(&daemon).is_some_and(|n| n.body == "after")));
+    peer.ok(Call::Shutdown);
 }

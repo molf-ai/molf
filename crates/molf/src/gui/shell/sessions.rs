@@ -21,7 +21,7 @@ use crate::{
     gui::{
         notify::{self, Desktop},
         shell::Shell,
-        table::{Change, HostId, Key, key, wire},
+        table::{Change, HostId, Key, LOCAL, key, wire},
         terminal::{TerminalEvent, TerminalView},
     },
     t,
@@ -185,6 +185,16 @@ impl Shell {
                 Change::Attention(molf_core::attention::Effect::MarkSeen(session)) => {
                     self.call(session.host, Call::MarkSeen { session: wire(session) }, cx)
                 }
+                Change::Attention(molf_core::attention::Effect::Wait(session)) => {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(molf_core::attention::DELAY).await;
+                        let _ = this.update(cx, |shell: &mut Shell, cx| {
+                            let changes = shell.table.due(session);
+                            shell.carry_out_table(changes, cx);
+                        });
+                    })
+                    .detach();
+                }
             }
         }
         // Wherever a row went, every strip shows its sessions in the list's
@@ -314,27 +324,42 @@ impl Shell {
             (Ask::Notice, _, Some(notice)) => (notify::shorten(&notice.body), None),
             (Ask::Notice, _, None) => return,
         };
-        let note = notify::Note {
-            title: info.name.clone(),
-            status,
-            detail: detail.unwrap_or(folder),
-            quiet: self.settings().agent.sound == Sound::None,
+        // A session of another machine says which (D301): two hosts may
+        // well have a session of the same name.
+        let title = if session.host == LOCAL {
+            info.name.clone()
+        } else {
+            t!("notify-title-host", session = info.name.as_str(), host = self.host_name(session.host))
         };
+        let failed = agent.is_some_and(|a| a.state == AgentState::Failed);
+        let agent_settings = &self.settings().agent;
+        // D301: a finished turn — the most frequent of them — is quiet
+        // unless every note is to sound.
+        let sounds = match (ask, failed) {
+            (Ask::Done, false) => agent_settings.sound == Sound::Done,
+            _ => agent_settings.sound != Sound::Never,
+        };
+        let attention = ask == Ask::Waiting && agent_settings.attention;
+        let note = notify::Note { title, status, detail: detail.unwrap_or(folder), quiet: !sounds };
         if let Some(desktop) = &self.desktop {
             desktop.show(session, note, cx);
+        }
+        if attention {
+            self.ask_for_attention(session, cx);
+        }
+    }
+
+    /// The Dock icon, the taskbar button (D301): once per request, and only
+    /// while no window of molf has the focus — the person at one sees the
+    /// dot.
+    fn ask_for_attention(&self, session: Key, cx: &mut Context<Self>) {
+        if cx.active_window().is_some() {
             return;
         }
-        let Some(handle) = self.handle(self.layout.model().active_window()) else { return };
-        let _ = handle.update(cx, |_, window, cx| {
-            use gpui_kit::component::WindowExt as _;
-            let note = gpui_kit::component::notification::Notification::info(note.body())
-                .title(note.title)
-                .in_app_and_system()
-                .on_click(move |_, _, cx| {
-                    crate::gui::shell::later(cx, move |shell, cx| shell.open_from_note(session, cx))
-                });
-            window.push_notification(note, cx);
-        });
+        let window = self.window_of_session(session).unwrap_or(self.layout.model().active_window());
+        if let Some(handle) = self.handle(window) {
+            let _ = handle.update(cx, |_, window, _| window.request_attention());
+        }
     }
 
     /// The notification's session shown, by its id: one that ended meanwhile

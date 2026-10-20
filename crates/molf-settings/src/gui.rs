@@ -110,15 +110,20 @@ pub enum Side {
 pub struct Agent {
     pub notify: Notify,
     pub sound: Sound,
+    /// The Dock icon bounces, the taskbar button flashes, while an agent
+    /// waits and no window of molf has the focus (D301).
+    pub attention: bool,
 }
 
-/// What a notification sounds like. The desktop owns the sounds; molf only
-/// says whether to play its default one.
+/// Which notifications sound (D301). The desktop owns the sound; molf only
+/// says whether to play its default one. `Done` includes `Waiting`, and a
+/// turn that failed and a program's notice sound with `Waiting`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Sound {
-    System,
-    None,
+    Waiting,
+    Done,
+    Never,
 }
 
 /// Whose daemon turns dictation into text (D203).

@@ -60,7 +60,7 @@
     "copy_on_select": false, "clipboard_write": true, "primary_selection": true
   },
   "sidebar": { "side": "left" },
-  "agent": { "notify": "done", "sound": "system" },
+  "agent": { "notify": "done", "sound": "waiting", "attention": true },
   "microphone": { "device": null },
   "voice": { "host": null },
   "hosts": []
@@ -77,6 +77,7 @@
   "tray": true,
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true,
                 "notifications": true,      // OSC 9 / 777 программ (T10a, D300)
+                "notification_filters": [], // текст, по которому их выбросить (D301)
                 "option_as_alt": false },   // macOS only: true, "left", "right" — Option как Alt (D133)
   "agents": { "names_from_agent": true },
   "notify": { "devices": "last_active", "away_minutes": 5 },   // кому уведомление (S11, D300)
@@ -90,8 +91,10 @@
 
 `appearance.zoom` — масштаб всего окна (C18); `copy_on_select` кладёт законченное выделение в буфер, как
 `Copy`; `clipboard_write: false` не даёт программам писать в буфер (OSC 52,
-[terminal.md](terminal.md) T5); `agent.sound: "none"` — уведомление без звука рабочего стола
-(подсказка `suppress-sound`); `microphone.device` — вход по имени, которое
+[terminal.md](terminal.md) T5); `agent.sound` — у каких уведомлений звук рабочего стола:
+`"waiting"` — «ждёт», «ошибка», уведомление программы, `"done"` — и
+«закончил», `"never"` (S11, D301); `agent.attention` — прыжок иконки,
+мигание кнопки, пока агент ждёт, а окно molf не в фокусе; `microphone.device` — вход по имени, которое
 даёт звуковой стек, `null` — системный по умолчанию ([voice.md](voice.md)
 V3); `voice.host` — на каком хосте распознаётся диктовка, по имени
 хоста в окне, `null` — само ([voice.md](voice.md), [remote.md](remote.md)

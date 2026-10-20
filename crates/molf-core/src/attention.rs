@@ -5,15 +5,27 @@
 //! the newest request replaces the one before (D157). The same for the
 //! window, which knows what is in front of the person, and the phone, which
 //! is told when the person opened a session.
+//!
+//! A note waits a second ([`DELAY`], D301) and goes only if the session
+//! still asks: a permission the agent took back on its own, a question
+//! answered on another device, "waiting" right before "finished" — one note
+//! or none, not a note per flicker. The automaton has no clock: it says
+//! [`Effect::Wait`], and the client hands [`Event::Due`] back.
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     hash::Hash,
+    time::Duration,
 };
 
 use molf_proto::{AgentInfo, AgentNeed, AgentState, ProgramNotice, SessionInfo, Update};
 
 use crate::sessions::Key;
+
+/// How long a request waits before it becomes a note (D301): herdr's
+/// toast delay, long enough for an agent's own flicker, short enough that
+/// nobody waits on it.
+pub const DELAY: Duration = Duration::from_secs(1);
 
 /// What a session asks of the person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +60,15 @@ impl Asking {
 
     fn unseen(&self) -> bool {
         self.agent.as_ref().is_some_and(|a| !a.seen) || self.notice.is_some()
+    }
+
+    /// Whether `ask` still stands: the agent asks it, or — a notice — the
+    /// program's words are still there.
+    fn still(&self, ask: Ask) -> bool {
+        match ask {
+            Ask::Notice => self.notice.is_some(),
+            ask => agent_ask(self.agent.as_ref()) == Some(ask),
+        }
     }
 }
 
@@ -114,6 +135,8 @@ pub enum Event<K: Key> {
     /// The person looked at this session: typed into it, opened it.
     Looked(K),
     Wanted(Wanted),
+    /// [`DELAY`] has passed since [`Effect::Wait`] for this session.
+    Due(K),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +147,8 @@ pub enum Effect<K: Key> {
     Retract(K),
     /// Tell the daemon the person has seen it (P36).
     MarkSeen(K),
+    /// Hand [`Event::Due`] for this session back after [`DELAY`].
+    Wait(K),
 }
 
 pub struct Attention<K: Key> {
@@ -133,6 +158,8 @@ pub struct Attention<K: Key> {
     elsewhere: BTreeSet<K::HostId>,
     /// Sessions whose note is up on this client.
     noted: HashSet<K>,
+    /// Requests waiting out their [`DELAY`], with what was asked last.
+    due: HashMap<K, Ask>,
     online: BTreeSet<K::HostId>,
     front: Option<K>,
     wanted: Wanted,
@@ -147,6 +174,7 @@ impl<K: Key> Default for Attention<K> {
             sessions: HashMap::new(),
             elsewhere: BTreeSet::new(),
             noted: HashSet::new(),
+            due: HashMap::new(),
             online: BTreeSet::new(),
             front: None,
             wanted: Wanted::default(),
@@ -175,6 +203,7 @@ impl<K: Key + Hash> Attention<K> {
                 // A request made over the old connection may never be
                 // answered.
                 self.asked.retain(|k| k.host() != host);
+                self.due.retain(|k, _| k.host() != host);
                 for session in sessions {
                     if let Some(asking) = Asking::of(&session) {
                         self.sessions.insert(K::new(host.clone(), session.id), asking);
@@ -202,6 +231,7 @@ impl<K: Key + Hash> Attention<K> {
             Event::Update(host, Update::SessionRemoved { session }) => {
                 let key = K::new(host, session);
                 self.asked.remove(&key);
+                self.due.remove(&key);
                 if self.sessions.remove(&key).and_then(|a| a.ask()).is_some() {
                     {
                         self.noted.remove(&key);
@@ -218,7 +248,10 @@ impl<K: Key + Hash> Attention<K> {
                             .sessions
                             .iter()
                             .filter(|(k, _)| {
-                                k.host() == host && !self.noted.contains(*k) && self.front.as_ref() != Some(*k)
+                                k.host() == host
+                                    && !self.noted.contains(*k)
+                                    && !self.due.contains_key(*k)
+                                    && self.front.as_ref() != Some(*k)
                             })
                             .filter_map(|(k, asking)| asking.ask().map(|ask| (k.clone(), ask)))
                             .filter(|(_, ask)| self.wanted.wants(*ask))
@@ -245,6 +278,7 @@ impl<K: Key + Hash> Attention<K> {
                 // A new connection hears again which client notifies.
                 self.elsewhere.remove(&host);
                 self.asked.retain(|k| k.host() != host);
+                self.due.retain(|k, _| k.host() != host);
                 let gone: Vec<K> = self.sessions.keys().filter(|k| k.host() == host).cloned().collect();
                 for key in gone {
                     if self.sessions.remove(&key).and_then(|a| a.ask()).is_some() {
@@ -263,8 +297,27 @@ impl<K: Key + Hash> Attention<K> {
             }
             Event::Looked(key) => self.look(key, &mut out),
             Event::Wanted(wanted) => self.wanted = wanted,
+            Event::Due(key) => self.due(key, &mut out),
         }
         out
+    }
+
+    /// A request's second is up: it becomes a note if it still stands — or
+    /// what the session asks now, if that moved on to another request —
+    /// and nothing has taken the note away meanwhile.
+    fn due(&mut self, key: K, out: &mut Vec<Effect<K>>) {
+        let Some(asked) = self.due.remove(&key) else { return };
+        let Some(asking) = self.sessions.get(&key) else { return };
+        let ask = if asking.still(asked) { Some(asked) } else { asking.ask() };
+        let looking = self.front.as_ref() == Some(&key);
+        let here = !self.elsewhere.contains(&key.host());
+        if let Some(ask) = ask.filter(|ask| self.wanted.wants(*ask))
+            && !looking
+            && here
+        {
+            self.noted.insert(key.clone());
+            out.push(Effect::Note(key, ask));
+        }
     }
 
     fn changed(&mut self, key: K, now: Option<Asking>, out: &mut Vec<Effect<K>>) {
@@ -294,11 +347,16 @@ impl<K: Key + Hash> Attention<K> {
             // Unless the person is looking at that very session, or is at
             // another device (D300).
             Some(ask) if self.wanted.wants(ask) && !looking && here => {
-                self.noted.insert(key.clone());
-                out.push(Effect::Note(key.clone(), ask))
+                // A second request within the first's second rides on its
+                // wait: the newest is what `due` finds.
+                let first = self.due.insert(key.clone(), ask).is_none();
+                if first {
+                    out.push(Effect::Wait(key.clone()))
+                }
             }
             // Over: looked at, or moved on.
             None if was.is_some() && self.ask(&key).is_none() => {
+                self.due.remove(&key);
                 self.noted.remove(&key);
                 out.push(Effect::Retract(key.clone()))
             }
@@ -358,6 +416,19 @@ mod tests {
         ("a".into(), id)
     }
 
+    /// `event` applied, and every wait it starts already over: what the
+    /// tests below look at is what is said, not when.
+    fn now(a: &mut Attention<K>, event: Event<K>) -> Vec<Effect<K>> {
+        let mut out = Vec::new();
+        for effect in a.apply(event) {
+            match effect {
+                Effect::Wait(key) => out.extend(a.apply(Event::Due(key))),
+                effect => out.push(effect),
+            }
+        }
+        out
+    }
+
     fn attention() -> Attention<K> {
         let mut attention = Attention::default();
         attention.apply(Event::Online("a".into(), true));
@@ -369,17 +440,17 @@ mod tests {
     #[test]
     fn a_transition_is_news_once() {
         let mut a = attention();
-        a.apply(changed(with_agent(1, AgentState::Working, false)));
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [Effect::Note(k(1), Ask::Waiting)]);
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [], "a repeated report");
+        now(&mut a, changed(with_agent(1, AgentState::Working, false)));
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Waiting, false))), [Effect::Note(k(1), Ask::Waiting)]);
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Waiting, false))), [], "a repeated report");
         let mut asks_else = with_agent(1, AgentState::Waiting, false);
         asks_else.agent.as_mut().unwrap().message = Some("another question".into());
-        assert_eq!(a.apply(changed(asks_else)), [Effect::Note(k(1), Ask::Waiting)]);
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Working, false))), [Effect::Retract(k(1))]);
-        a.apply(Event::Wanted(Wanted::Waiting));
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Done, false))), [], "only waiting was asked for");
+        assert_eq!(now(&mut a, changed(asks_else)), [Effect::Note(k(1), Ask::Waiting)]);
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Working, false))), [Effect::Retract(k(1))]);
+        now(&mut a, Event::Wanted(Wanted::Waiting));
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Done, false))), [], "only waiting was asked for");
         assert_eq!(
-            a.apply(Event::Update("a".into(), Update::SessionRemoved { session: SessionId(1) })),
+            now(&mut a, Event::Update("a".into(), Update::SessionRemoved { session: SessionId(1) })),
             [Effect::Retract(k(1))]
         );
     }
@@ -389,18 +460,18 @@ mod tests {
     #[test]
     fn what_the_person_looks_at_is_seen_once() {
         let mut a = attention();
-        a.apply(changed(with_agent(1, AgentState::Working, false)));
-        a.apply(Event::Front(Some(k(1))));
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Done, false))), [Effect::MarkSeen(k(1))]);
+        now(&mut a, changed(with_agent(1, AgentState::Working, false)));
+        now(&mut a, Event::Front(Some(k(1))));
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Done, false))), [Effect::MarkSeen(k(1))]);
         let mut titled = with_agent(1, AgentState::Done, false);
         titled.title = "vim".into();
-        assert_eq!(a.apply(changed(titled)), [], "asked already");
-        assert_eq!(a.apply(Event::Looked(k(1))), []);
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Done, true))), [Effect::Retract(k(1))], "seen: over");
-        a.apply(Event::Front(None));
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [Effect::Note(k(1), Ask::Waiting)]);
-        assert_eq!(a.apply(Event::Looked(k(1))), [Effect::MarkSeen(k(1))]);
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, true))), [Effect::Retract(k(1))]);
+        assert_eq!(now(&mut a, changed(titled)), [], "asked already");
+        assert_eq!(now(&mut a, Event::Looked(k(1))), []);
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Done, true))), [Effect::Retract(k(1))], "seen: over");
+        now(&mut a, Event::Front(None));
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Waiting, false))), [Effect::Note(k(1), Ask::Waiting)]);
+        assert_eq!(now(&mut a, Event::Looked(k(1))), [Effect::MarkSeen(k(1))]);
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Waiting, true))), [Effect::Retract(k(1))]);
     }
 
     /// A note of a request answered while the link was down goes with the
@@ -408,24 +479,24 @@ mod tests {
     #[test]
     fn a_list_takes_back_what_was_answered_meanwhile() {
         let mut a = attention();
-        a.apply(changed(with_agent(1, AgentState::Waiting, false)));
-        a.apply(changed(with_agent(2, AgentState::Done, false)));
-        let effects = a.apply(Event::Listed("a".into(), vec![with_agent(1, AgentState::Working, false)]));
+        now(&mut a, changed(with_agent(1, AgentState::Waiting, false)));
+        now(&mut a, changed(with_agent(2, AgentState::Done, false)));
+        let effects = now(&mut a, Event::Listed("a".into(), vec![with_agent(1, AgentState::Working, false)]));
         assert!(effects.contains(&Effect::Retract(k(1))) && effects.contains(&Effect::Retract(k(2))), "{effects:?}");
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Working, false))), []);
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Working, false))), []);
     }
 
     /// Without the link nothing is told; the list after it asks anew.
     #[test]
     fn seen_waits_for_the_line() {
         let mut a = attention();
-        a.apply(Event::Online("a".into(), false));
-        a.apply(changed(with_agent(1, AgentState::Done, false)));
-        assert_eq!(a.apply(Event::Looked(k(1))), []);
-        a.apply(Event::Online("a".into(), true));
-        a.apply(Event::Front(Some(k(1))));
+        now(&mut a, Event::Online("a".into(), false));
+        now(&mut a, changed(with_agent(1, AgentState::Done, false)));
+        assert_eq!(now(&mut a, Event::Looked(k(1))), []);
+        now(&mut a, Event::Online("a".into(), true));
+        now(&mut a, Event::Front(Some(k(1))));
         assert_eq!(
-            a.apply(Event::Listed("a".into(), vec![with_agent(1, AgentState::Done, false)])),
+            now(&mut a, Event::Listed("a".into(), vec![with_agent(1, AgentState::Done, false)])),
             [Effect::MarkSeen(k(1))]
         );
     }
@@ -444,23 +515,23 @@ mod tests {
     #[test]
     fn a_programs_notice_is_one_note_until_seen_and_replaces_the_agents() {
         let mut a = attention();
-        a.apply(Event::Wanted(Wanted::Never));
+        now(&mut a, Event::Wanted(Wanted::Never));
         assert_eq!(
-            a.apply(changed(with_notice(1, "build done"))),
+            now(&mut a, changed(with_notice(1, "build done"))),
             [Effect::Note(k(1), Ask::Notice)],
             "not the agent's setting"
         );
-        assert_eq!(a.apply(changed(with_notice(1, "build done"))), [], "the same words again");
-        assert_eq!(a.apply(changed(with_notice(1, "tests done"))), [Effect::Note(k(1), Ask::Notice)]);
+        assert_eq!(now(&mut a, changed(with_notice(1, "build done"))), [], "the same words again");
+        assert_eq!(now(&mut a, changed(with_notice(1, "tests done"))), [Effect::Note(k(1), Ask::Notice)]);
         let mut seen = with_notice(1, "x");
         seen.notice = None;
-        assert_eq!(a.apply(changed(seen)), [Effect::Retract(k(1))]);
+        assert_eq!(now(&mut a, changed(seen)), [Effect::Retract(k(1))]);
 
-        a.apply(Event::Wanted(Wanted::Done));
-        a.apply(changed(with_agent(2, AgentState::Waiting, false)));
+        now(&mut a, Event::Wanted(Wanted::Done));
+        now(&mut a, changed(with_agent(2, AgentState::Waiting, false)));
         let mut both = with_agent(2, AgentState::Waiting, false);
         both.notice = Some(Box::new(ProgramNotice { title: String::new(), body: "ping".into() }));
-        assert_eq!(a.apply(changed(both)), [Effect::Note(k(2), Ask::Notice)], "one note per session, the newest");
+        assert_eq!(now(&mut a, changed(both)), [Effect::Note(k(2), Ask::Notice)], "one note per session, the newest");
         assert_eq!(a.ask(&k(2)), Some(Ask::Waiting), "the agent still waits");
     }
 
@@ -474,13 +545,32 @@ mod tests {
     #[test]
     fn another_device_in_use_takes_the_note_until_the_person_leaves_it() {
         let mut a = attention();
-        assert_eq!(a.apply(presence(false)), []);
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [], "told elsewhere");
+        assert_eq!(now(&mut a, presence(false)), []);
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Waiting, false))), [], "told elsewhere");
         assert_eq!(a.ask(&k(1)), Some(Ask::Waiting), "and still asked here: the dot");
-        assert_eq!(a.apply(presence(true)), [Effect::Note(k(1), Ask::Waiting)]);
-        assert_eq!(a.apply(presence(true)), [], "once");
-        a.apply(presence(false));
-        a.apply(presence(true));
-        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [], "noted already");
+        assert_eq!(now(&mut a, presence(true)), [Effect::Note(k(1), Ask::Waiting)]);
+        assert_eq!(now(&mut a, presence(true)), [], "once");
+        now(&mut a, presence(false));
+        now(&mut a, presence(true));
+        assert_eq!(now(&mut a, changed(with_agent(1, AgentState::Waiting, false))), [], "noted already");
+    }
+
+    /// D301: a request becomes a note a second later, if it still stands;
+    /// one that came and went in that second is none, and the newest of
+    /// several is the one said.
+    #[test]
+    fn a_note_waits_its_second_and_says_what_still_stands() {
+        let mut a = attention();
+        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [Effect::Wait(k(1))]);
+        assert_eq!(a.apply(changed(with_agent(1, AgentState::Working, false))), [Effect::Retract(k(1))]);
+        assert_eq!(a.apply(Event::Due(k(1))), [], "taken back within its second");
+
+        assert_eq!(a.apply(changed(with_agent(1, AgentState::Waiting, false))), [Effect::Wait(k(1))]);
+        assert_eq!(a.apply(changed(with_agent(1, AgentState::Done, false))), [], "rides on the first wait");
+        assert_eq!(a.apply(Event::Due(k(1))), [Effect::Note(k(1), Ask::Done)]);
+
+        a.apply(changed(with_agent(2, AgentState::Waiting, false)));
+        a.apply(Event::Front(Some(k(2))));
+        assert_eq!(a.apply(Event::Due(k(2))), [], "the person came to it");
     }
 }

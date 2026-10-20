@@ -21,6 +21,9 @@
     // A program's own notifications (OSC 9, OSC 777): a note on the device
     // you used last, like an agent waiting for you. false: ignored.
     "notifications": true,
+    // A program's notification whose title or body contains any of these
+    // texts is dropped, e.g. ["Build succeeded"].
+    "notification_filters": [],
     // macOS: whether Option is Alt — true, "left" or "right" — or types the
     // layout's characters, as it does in every other Mac terminal (false).
     // alt-b, alt-. and alt-enter in a shell want true. New sessions only.

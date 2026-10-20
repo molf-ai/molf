@@ -640,29 +640,29 @@ impl Inner {
 
     /// The link to `host` serves, or no longer does: "seen" waits for it
     /// (D244).
-    pub(crate) fn online(&self, host: &str, online: bool) {
+    pub(crate) fn online(self: &Arc<Self>, host: &str, online: bool) {
         self.lists_take(lists::Event::Online(host.to_string(), online));
     }
 
     /// `host`'s daemon as `Subscribe` answered (D259).
-    pub(crate) fn synced(&self, host: &str, state: DaemonState) {
+    pub(crate) fn synced(self: &Arc<Self>, host: &str, state: DaemonState) {
         self.lists_take(lists::Event::Synced(host.to_string(), state));
     }
 
     /// An update of `host`'s list.
-    pub(crate) fn updated(&self, host: &str, update: Update) {
+    pub(crate) fn updated(self: &Arc<Self>, host: &str, update: Update) {
         self.lists_take(lists::Event::Update(host.to_string(), update));
     }
 
     /// One event of the lists, under their lock; its effects after it.
-    fn lists_take(&self, event: lists::Event<Key>) {
+    fn lists_take(self: &Arc<Self>, event: lists::Event<Key>) {
         let effects = self.lists.lock().apply(event);
         self.lists_did(effects);
     }
 
     /// What the list and the attention said, carried out with no lock of
     /// the core held: the list's first, then the attention's.
-    pub(crate) fn lists_did(&self, effects: Vec<lists::Effect<Key>>) {
+    pub(crate) fn lists_did(self: &Arc<Self>, effects: Vec<lists::Effect<Key>>) {
         let mut changed: Vec<String> = Vec::new();
         let mut order = false;
         let mut notes = Vec::new();
@@ -715,6 +715,17 @@ impl Inner {
                 attention::Effect::Retract(Key { host, id }) => self.listener.attention_gone(host, id),
                 attention::Effect::MarkSeen(Key { host, id }) => {
                     self.send(&host, Call::MarkSeen { session: SessionId(id) })
+                }
+                // A thread per wait: they are a person's worth of requests,
+                // and a core gone by then hears nothing.
+                attention::Effect::Wait(key) => {
+                    let inner = Arc::downgrade(self);
+                    let _ = std::thread::Builder::new().name("note".into()).spawn(move || {
+                        std::thread::sleep(attention::DELAY);
+                        if let Some(inner) = inner.upgrade() {
+                            inner.lists_take(lists::Event::Attention(attention::Event::Due(key)));
+                        }
+                    });
                 }
             }
         }

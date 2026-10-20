@@ -101,21 +101,10 @@ pub fn interrupted(path: &Path) -> bool {
             if value["isSidechain"] == true || !matches!(value["type"].as_str(), Some("assistant" | "user")) {
                 continue;
             }
-            return Some(
-                (value["isApiErrorMessage"] == true && value["error"] == "rate_limit")
-                    || value["isAbortedMidStream"] == true
-                    || value["message"]["content"].as_array().is_some_and(|blocks| {
-                        blocks.iter().any(|b| {
-                            b["type"] == "text"
-                                && matches!(
-                                    b["text"].as_str(),
-                                    Some(
-                                        "[Request interrupted by user]" | "[Request interrupted by user for tool use]"
-                                    )
-                                )
-                        })
-                    }),
-            );
+            // Only the limit's own cut: a move waits for the agent to be
+            // idle, so an interruption on record is the person's own Esc —
+            // continuing it would undo their stop, however long ago.
+            return Some(value["isApiErrorMessage"] == true && value["error"] == "rate_limit");
         }
         None
     };
@@ -187,20 +176,18 @@ mod tests {
     }
 
     #[test]
-    fn only_a_final_interrupted_or_limit_record_needs_continuation() {
+    fn only_a_final_limit_record_needs_continuation() {
         let file = tempfile::NamedTempFile::new().unwrap();
         let limit = r#"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit"}"#;
-        for last in [
-            limit,
-            r#"{"type":"assistant","isAbortedMidStream":true}"#,
-            r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#,
-        ] {
-            std::fs::write(file.path(), format!("{last}\n{{\"type\":\"progress\"}}\n")).unwrap();
-            assert!(interrupted(file.path()));
-        }
+        std::fs::write(file.path(), format!("{limit}\n{{\"type\":\"progress\"}}\n")).unwrap();
+        assert!(interrupted(file.path()));
+        // The person's own Esc, or a stream they cut: not the limit's, and
+        // not to be undone by a move.
         for last in [
             r#"{"type":"assistant","message":{"content":"Done"}}"#,
             r#"{"type":"user","message":{"content":"rate_limit"}}"#,
+            r#"{"type":"assistant","isAbortedMidStream":true}"#,
+            r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#,
         ] {
             std::fs::write(file.path(), format!("{limit}\n{last}\n")).unwrap();
             assert!(!interrupted(file.path()));

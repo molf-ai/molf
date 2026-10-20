@@ -284,6 +284,13 @@ impl Registry {
         }
     }
 
+    /// To every client that subscribed, each its own.
+    pub fn broadcast_each(&self, update: impl Fn(u64) -> Update) {
+        for (id, client) in self.clients.iter().filter(|(_, c)| c.subscribed) {
+            client.outbox.update(update(*id));
+        }
+    }
+
     /// To every client, subscribed or not.
     pub fn tell_everyone(&self, update: Update) {
         for client in self.clients.values() {

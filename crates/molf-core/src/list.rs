@@ -91,6 +91,7 @@ mod tests {
             rows: 24,
             lifecycle: Lifecycle::Running,
             agent: None,
+            notice: None,
         }
     }
 
@@ -104,6 +105,7 @@ mod tests {
                 progress: None,
                 seen: false,
             }),
+            notice: None,
             ..info(id)
         }
     }

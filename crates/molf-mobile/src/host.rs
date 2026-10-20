@@ -715,6 +715,7 @@ impl Worker {
             update @ (Update::SessionAdded { .. }
             | Update::SessionChanged { .. }
             | Update::SessionRemoved { .. }
+            | Update::Presence { .. }
             | Update::Meta(_)) => {
                 if let Update::SessionRemoved { session } = &update {
                     self.model.lock().showings.remove(session);

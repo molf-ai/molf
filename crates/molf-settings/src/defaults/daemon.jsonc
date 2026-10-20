@@ -18,6 +18,9 @@
     // Scripts for zsh, bash and fish that report the folder (OSC 7) and the
     // prompt (OSC 133). No file of yours is touched. New sessions only.
     "shell_integration": true,
+    // A program's own notifications (OSC 9, OSC 777): a note on the device
+    // you used last, like an agent waiting for you. false: ignored.
+    "notifications": true,
     // macOS: whether Option is Alt — true, "left" or "right" — or types the
     // layout's characters, as it does in every other Mac terminal (false).
     // alt-b, alt-. and alt-enter in a shell want true. New sessions only.
@@ -29,6 +32,15 @@
     // name of yours, and follows it when it changes. Claude Code only: the
     // others put no conversation name in the terminal title.
     "names_from_agent": true
+  },
+  "notify": {
+    // Which of your devices shows a system notification when an agent
+    // waits or a program asks: "last_active" — the one you used last (a
+    // key, a click, the window raised, the app opened); every device once
+    // you have been away from all of them for away_minutes. "all" — every
+    // device, always. The others still show the dot.
+    "devices": "last_active",
+    "away_minutes": 5
   },
   "voice": {
     // Off until you say so: without true, the window's dictation key

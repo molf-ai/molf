@@ -76,8 +76,10 @@
   "idle_exit_seconds": 1,
   "tray": true,
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true,
+                "notifications": true,      // OSC 9 / 777 программ (T10a, D300)
                 "option_as_alt": false },   // macOS only: true, "left", "right" — Option как Alt (D133)
   "agents": { "names_from_agent": true },
+  "notify": { "devices": "last_active", "away_minutes": 5 },   // кому уведомление (S11, D300)
   "voice": { "enabled": false, "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
              "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } },
   "net": { "enabled": false, "listen": ["tailscale0:7337"] },

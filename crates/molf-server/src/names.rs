@@ -33,6 +33,36 @@ pub fn agent_title<'a>(app: &str, title: &'a str) -> Option<&'a str> {
     }
 }
 
+/// How much of a program's notification is kept: a title is a line, a body
+/// a few; the note on a desktop shows less still.
+const NOTICE_TITLE_CHARS: usize = 128;
+const NOTICE_BODY_CHARS: usize = 1024;
+
+/// A program's notification, cleaned like a name — invisible and control
+/// characters out, whitespace folded — and cut to size; `None` when nothing
+/// readable is left.
+pub fn notice(title: &str, body: &str) -> Option<molf_proto::ProgramNotice> {
+    let clean = |text: &str, max: usize| {
+        let folded = text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty());
+        let line: String =
+            folded.map(|w| w.chars().filter(|c| !is_invisible(*c)).collect::<String>()).collect::<Vec<_>>().join(" ");
+        if line.chars().count() > max {
+            let mut cut: String = line.chars().take(max).collect();
+            cut.push('…');
+            cut
+        } else {
+            line
+        }
+    };
+    let (title, body) = (clean(title, NOTICE_TITLE_CHARS), clean(body, NOTICE_BODY_CHARS));
+    // OSC 777 with a title and no body: the title is what there is to say.
+    match (title.is_empty(), body.is_empty()) {
+        (true, true) => None,
+        (false, true) => Some(molf_proto::ProgramNotice { title: String::new(), body: title }),
+        _ => Some(molf_proto::ProgramNotice { title, body }),
+    }
+}
+
 /// A name from the agent's own name for the conversation, or `None` when
 /// nothing readable is left — the caller keeps the name it has rather than
 /// blanking it.
@@ -101,6 +131,21 @@ mod tests {
     fn a_word_keeps_its_opening_punctuation() {
         assert_eq!(from_title("\"quoted\" start").as_deref(), Some("\"quoted\" start"));
         assert_eq!(from_title("./scripts/run.sh fails").as_deref(), Some("./scripts/run.sh fails"));
+    }
+
+    #[test]
+    fn a_notice_is_cleaned_and_a_title_alone_becomes_the_body() {
+        let notice = notice("", "Build\n\tdone\u{202e} ok").unwrap();
+        assert_eq!((notice.title.as_str(), notice.body.as_str()), ("", "Build done ok"));
+        let titled = notice_of("Tests", "");
+        assert_eq!((titled.title.as_str(), titled.body.as_str()), ("", "Tests"));
+        assert!(super::notice(" ", "\u{200b}").is_none());
+        let long = super::notice("", &"word ".repeat(400)).unwrap();
+        assert!(long.body.ends_with('…') && long.body.chars().count() == NOTICE_BODY_CHARS + 1);
+    }
+
+    fn notice_of(title: &str, body: &str) -> molf_proto::ProgramNotice {
+        super::notice(title, body).unwrap()
     }
 
     #[test]

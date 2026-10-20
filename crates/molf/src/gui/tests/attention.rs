@@ -154,3 +154,25 @@ fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(marked(&daemon), 1, "{:?}", daemon.0.calls.borrow());
 }
+
+/// D300: a program's notification out of sight is a note in its own words,
+/// its title first when it gave one.
+#[gpui_kit::test]
+fn a_programs_notice_is_a_note_in_its_own_words(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    start_focused(cx, &daemon);
+    let info = {
+        let mut sessions = daemon.0.sessions.borrow_mut();
+        let info = sessions.iter_mut().find(|s| s.id.0 == 1).expect("a made-up session");
+        info.notice = Some(Box::new(molf_proto::ProgramNotice { title: "cargo".into(), body: "tests passed".into() }));
+        info.clone()
+    };
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| {
+            shell.on_update(crate::gui::table::LOCAL, Update::SessionChanged { session: info }, cx)
+        })
+    });
+    cx.run_until_parked();
+    let bodies: Vec<String> = cx.shown_system_notifications().into_iter().map(|n| n.body.to_string()).collect();
+    assert_eq!(bodies, ["cargo\ntests passed"]);
+}

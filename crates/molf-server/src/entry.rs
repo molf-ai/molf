@@ -26,6 +26,10 @@ pub struct Meta {
     pub cols: u16,
     pub rows: u16,
     pub agent: AgentTrack,
+    /// What a program here asked the person to see (OSC 9, 777, D300),
+    /// until a look; and when the last one came, for the rate.
+    pub notice: Option<molf_proto::ProgramNotice>,
+    pub notice_at: Option<std::time::Instant>,
     /// What a program here is told its colours are when it asks (T11): the
     /// theme of `Entry::theme_of`. Kept so that a restart of the process
     /// starts in it; not written down.
@@ -264,6 +268,7 @@ impl Entry {
             rows: meta.rows,
             lifecycle: meta.lifecycle.clone(),
             agent: meta.agent.info().cloned(),
+            notice: meta.notice.clone().map(Box::new),
         }
     }
 }

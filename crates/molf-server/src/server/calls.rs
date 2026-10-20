@@ -40,6 +40,10 @@ impl Connection {
             Call::Rename { session, name } => ok(hub.rename(session, name)),
             Call::Kill { session, incarnation, if_idle } => self.kill(session, incarnation, if_idle),
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
+            Call::Active => {
+                hub.active(self.client);
+                CallResult::Ok
+            }
             Call::SetTheme(theme) => {
                 self.set_theme(theme);
                 CallResult::Ok

@@ -24,6 +24,7 @@ fn session() -> SessionInfo {
             progress: Some(40),
             seen: false,
         }),
+        notice: None,
     }
 }
 

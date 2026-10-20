@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import molf.app.ui.TerminalActions
 import molf.core.AgentRow
+import molf.core.NoticeRow
 import molf.core.Core
 import molf.core.CoreException
 import molf.core.CoreInterface
@@ -216,8 +217,8 @@ class CoreBridge(
             _state.update { it.copy(notice = notice, noticeOn = null) }
         }
 
-        override fun attention(host: String, session: ULong, name: String, agent: AgentRow) {
-            notifier?.show(host, session, name, agent)
+        override fun attention(host: String, session: ULong, name: String, agent: AgentRow?, notice: NoticeRow?) {
+            notifier?.show(host, session, name, agent, notice)
         }
 
         override fun attentionGone(host: String, session: ULong) {

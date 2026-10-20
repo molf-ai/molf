@@ -258,6 +258,20 @@ pub struct AgentRow {
     pub seen: bool,
 }
 
+/// A program's own notification (OSC 9, OSC 777, D300), its words as data.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NoticeRow {
+    /// Empty when the program gave none.
+    pub title: String,
+    pub body: String,
+}
+
+impl From<&molf_proto::ProgramNotice> for NoticeRow {
+    fn from(notice: &molf_proto::ProgramNotice) -> Self {
+        NoticeRow { title: notice.title.clone(), body: notice.body.clone() }
+    }
+}
+
 impl From<&molf_proto::AgentInfo> for AgentRow {
     fn from(agent: &molf_proto::AgentInfo) -> Self {
         AgentRow {

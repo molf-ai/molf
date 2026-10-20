@@ -78,6 +78,8 @@ impl WindowView {
             if window.is_window_active() {
                 let id = this.id;
                 shell::later(cx, move |shell, cx| {
+                    // Raising a window is being here (D300).
+                    shell.person_here(cx);
                     if shell.model().active_window() != id {
                         let _ = shell.apply(cx, |ws| ws.set_active_window(id));
                     } else {

@@ -93,6 +93,20 @@ pub struct SessionInfo {
     pub lifecycle: Lifecycle,
     #[serde(default)]
     pub agent: Option<AgentInfo>,
+    /// What a program here asked the person to see (OSC 9, OSC 777, D300),
+    /// until someone has: a look takes it away. Boxed: rare, and every
+    /// update about a session carries the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Box<ProgramNotice>>,
+}
+
+/// A program's notification (OSC 9 has a body only; OSC 777 a title and a
+/// body). Untrusted text, cleaned and cut to size by the daemon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramNotice {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    pub body: String,
 }
 
 /// Total rows of scrollable area, where the viewport starts, and how tall it

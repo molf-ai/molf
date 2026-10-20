@@ -22,6 +22,7 @@ mod launch;
 mod lifecycle;
 mod names;
 mod net;
+mod presence;
 mod pump;
 mod registry;
 mod seat;

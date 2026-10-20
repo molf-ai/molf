@@ -222,6 +222,7 @@ mod tests {
             rows: 24,
             lifecycle: molf_proto::Lifecycle::Running,
             agent: None,
+            notice: None,
         }
     }
 

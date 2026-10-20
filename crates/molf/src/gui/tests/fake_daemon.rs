@@ -120,6 +120,7 @@ impl StandIn {
                     rows: 24,
                     lifecycle: molf_proto::Lifecycle::Running,
                     agent: None,
+                    notice: None,
                 };
                 if self.exit_at_once.get() {
                     return (CallResult::Spawned { session: info }, Vec::new());

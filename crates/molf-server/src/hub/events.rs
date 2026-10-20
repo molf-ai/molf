@@ -22,6 +22,9 @@ use crate::{cwd::ProcReading, entry::Entry, registry::Removed};
 /// that `cd`s through five folders must not repaint the list five times (T14).
 const CWD_SETTLE: Duration = Duration::from_millis(500);
 
+/// The fastest a session's program notices are taken.
+const NOTICE_EVERY: Duration = Duration::from_secs(1);
+
 impl Hub {
     pub(super) fn on_session_event(self: &Arc<Self>, entry: &Arc<Entry>, incarnation: u32, event: Event) {
         let id = entry.id;
@@ -81,7 +84,8 @@ impl Hub {
             }
             Event::Status(report) => self.agent_status(entry, &report),
             Event::Prompt => self.prompt_began(entry),
-            Event::Pwd(None) | Event::Notification { .. } => {}
+            Event::Notification { title, body } => self.notice(entry, &title, &body),
+            Event::Pwd(None) => {}
             // The leading process ended on its own: the session goes, with
             // its output and its tab (DM10).
             Event::Exited(_) => {
@@ -101,6 +105,29 @@ impl Hub {
                 self.consider_idle_exit();
             }
         }
+    }
+
+    /// A program asked for a notification (OSC 9, OSC 777, D300). It stays
+    /// on the session until someone looks; a newer one replaces it. At most
+    /// one a second per session, as ghostty does: a loop that prints them
+    /// must not become a stream of notes on every device.
+    fn notice(&self, entry: &Entry, title: &str, body: &str) {
+        if !self.config().terminal.notifications {
+            return;
+        }
+        let Some(notice) = crate::names::notice(title, body) else { return };
+        let now = std::time::Instant::now();
+        {
+            let mut meta = entry.meta.lock().unwrap();
+            if meta.notice_at.is_some_and(|at| now.duration_since(at) < NOTICE_EVERY)
+                || meta.notice.as_ref() == Some(&notice)
+            {
+                return;
+            }
+            meta.notice_at = Some(now);
+            meta.notice = Some(notice);
+        }
+        self.changed(entry);
     }
 
     /// The shell said where it is (OSC 7). Believed after it has stayed put.

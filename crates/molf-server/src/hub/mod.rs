@@ -31,6 +31,7 @@ mod agents;
 mod clients;
 mod events;
 mod net;
+mod presence;
 mod sessions;
 mod settings;
 #[cfg(test)]
@@ -91,6 +92,10 @@ pub struct Hub {
     /// Whether a look at the foreground processes is already scheduled.
     proc_poll_armed: AtomicBool,
 
+    // presence
+    /// Which client is the one to notify (D300).
+    presence: Mutex<crate::presence::Presence>,
+
     // settings
     /// What every hello says of this machine (spec/remote.md RM7).
     machine: molf_proto::Machine,
@@ -139,6 +144,7 @@ impl Hub {
                 pump: Signal::default(),
                 compress: Signal::default(),
                 proc_poll_armed: AtomicBool::new(false),
+                presence: Mutex::new(Default::default()),
                 leaving,
                 tray,
                 dirs,

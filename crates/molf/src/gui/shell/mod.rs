@@ -128,6 +128,8 @@ pub struct Shell {
     pub(super) notices: Vec<Notice>,
     /// Sessions whose end was already said, by run (D217).
     pub(super) told_ended: HashSet<(Key, u32)>,
+    /// When each host last heard that the person is at this window (D300).
+    pub(super) told_active: HashMap<HostId, std::time::Instant>,
     /// Every problem said, headline first, for the tests to read.
     #[cfg(test)]
     pub(super) said: Vec<String>,
@@ -259,6 +261,7 @@ impl Shell {
                 views: HashMap::new(),
                 notices: Vec::new(),
                 told_ended: HashSet::new(),
+                told_active: HashMap::new(),
                 #[cfg(test)]
                 said: Vec::new(),
                 launch,
@@ -386,6 +389,11 @@ impl Shell {
             }
             update @ (Update::SessionAdded { .. } | Update::SessionChanged { .. } | Update::SessionRemoved { .. }) => {
                 self.take_list_update(host, update, cx)
+            }
+            // Whether this window is the one to notify (D300).
+            update @ Update::Presence { .. } => {
+                let changes = self.table.update(host, &update);
+                self.carry_out_table(changes, cx);
             }
             Update::InputRejected { session, incarnation, error, .. } => {
                 // What was typed did not reach the program. Said, never

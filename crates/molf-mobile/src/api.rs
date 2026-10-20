@@ -45,10 +45,11 @@ pub trait Listener: Send + Sync {
     fn settings_changed(&self, host: String);
     /// Something did not happen (D91); the interface finds the words.
     fn notice(&self, host: String, notice: Notice);
-    /// An agent waits for an answer or has finished, unseen (MB9): the
-    /// interface posts a notification, one per session, replaced; `agent`
-    /// says what it needs and in its own words (D299).
-    fn attention(&self, host: String, session: u64, name: String, agent: AgentRow);
+    /// An agent waits for an answer or has finished, unseen, or a program
+    /// asked for a notification (MB9): the interface posts one per session,
+    /// replaced. One of `agent` — what it needs and in its own words (D299)
+    /// — and `notice` — the program's words (D300) — says what about.
+    fn attention(&self, host: String, session: u64, name: String, agent: Option<AgentRow>, notice: Option<NoticeRow>);
     /// The person looked, or the agent moved on: the note is taken back.
     fn attention_gone(&self, host: String, session: u64);
     /// A dictation ended (MB12): `text` recognised, or empty when nothing
@@ -100,6 +101,8 @@ pub(crate) struct Inner {
     /// Whether the app is in front: a line is started only then (MB7). One
     /// already running keeps its connection for the grace on its own.
     active: std::sync::atomic::AtomicBool,
+    /// When each host last heard that the person is at this phone (D300).
+    told_active: Mutex<HashMap<Fingerprint, std::time::Instant>>,
     /// The recording under way: its target, and the PCM so far (MB12).
     pub(crate) dictation: Mutex<Option<crate::dictation::Dictation>>,
 }
@@ -132,6 +135,7 @@ impl Core {
                 order_kept: std::sync::atomic::AtomicU64::new(0),
                 links: Mutex::new(HashMap::new()),
                 active: std::sync::atomic::AtomicBool::new(false),
+                told_active: Mutex::new(HashMap::new()),
                 dictation: Mutex::new(None),
             }),
         })
@@ -374,6 +378,7 @@ impl Core {
         }
         // Hosts without a link yet.
         self.connect_all();
+        self.inner.person_here();
     }
 
     /// The network changed (MB7): every connection is made anew at once
@@ -464,6 +469,7 @@ impl Core {
     /// The person looked at this session (P36): told once until its daemon
     /// answers.
     pub fn mark_seen(&self, host: String, session: u64) {
+        self.inner.person_here();
         let looked = attention::Event::Looked(Key::new(host, session));
         let effects = self.inner.lists.lock().apply(lists::Event::Attention(looked));
         self.inner.lists_did(effects);
@@ -508,6 +514,7 @@ impl Core {
     /// What the person typed or pasted: it goes to the pty and ends a
     /// selection, as on the desk (T5).
     pub(crate) fn input(&self, host: &str, session: u64, event: InputEvent) {
+        self.inner.person_here();
         let incarnation = self.incarnation(host, session);
         self.with_link(host, |link| {
             link.select(SessionId(session), |showing| showing.selection = None);
@@ -688,17 +695,22 @@ impl Inner {
         }
         for effect in notes {
             match effect {
-                attention::Effect::Note(key, _) => {
-                    let (name, agent) = {
+                attention::Effect::Note(key, ask) => {
+                    let (name, agent, notice) = {
                         let lists = self.lists.lock();
                         let session = lists.sessions().get(&key);
-                        (session.map(|s| s.name.clone()), session.and_then(|s| s.agent.as_ref()).map(AgentRow::from))
+                        let name = session.map(|s| s.name.clone()).unwrap_or_default();
+                        match ask {
+                            Ask::Notice => (name, None, session.and_then(|s| s.notice.as_deref()).map(NoticeRow::from)),
+                            _ => (name, session.and_then(|s| s.agent.as_ref()).map(AgentRow::from), None),
+                        }
                     };
-                    // The note is about the agent as it stands; one gone by
-                    // now leaves nothing to say.
-                    let Some(agent) = agent else { continue };
+                    // About what stands now; gone by now leaves nothing to say.
+                    if agent.is_none() && notice.is_none() {
+                        continue;
+                    }
                     let Key { host, id: session } = key;
-                    self.listener.attention(host, session, name.unwrap_or_default(), agent);
+                    self.listener.attention(host, session, name, agent, notice);
                 }
                 attention::Effect::Retract(Key { host, id }) => self.listener.attention_gone(host, id),
                 attention::Effect::MarkSeen(Key { host, id }) => {
@@ -730,6 +742,30 @@ impl Inner {
             self.snapshot(&stored)
         };
         self.write(write);
+    }
+
+    /// The person is at this phone (D300): every host it reaches hears so,
+    /// at most every half minute — the daemon's "away" is minutes, and the
+    /// phone sends on every key.
+    pub(crate) fn person_here(&self) {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+        let now = std::time::Instant::now();
+        let clients: Vec<_> = {
+            let links = self.links.lock();
+            let mut told = self.told_active.lock();
+            let mut due = Vec::new();
+            for (fingerprint, link) in links.iter() {
+                let Some(client) = link.client() else { continue };
+                if told.get(fingerprint).is_none_or(|at| now.duration_since(*at) >= EVERY) {
+                    told.insert(*fingerprint, now);
+                    due.push(client);
+                }
+            }
+            due
+        };
+        for client in clients {
+            client.send(Call::Active);
+        }
     }
 
     fn send(&self, host: &str, call: Call) {
@@ -810,7 +846,7 @@ mod tests {
         fn screen_changed(&self, _: String, _: u64) {}
         fn settings_changed(&self, _: String) {}
         fn notice(&self, _: String, _: Notice) {}
-        fn attention(&self, _: String, _: u64, _: String, _: AgentRow) {}
+        fn attention(&self, _: String, _: u64, _: String, _: Option<AgentRow>, _: Option<NoticeRow>) {}
         fn attention_gone(&self, _: String, _: u64) {}
         fn dictation_done(&self, _: String, _: u64, _: String, _: bool, _: Option<Notice>, _: Option<String>) {}
     }

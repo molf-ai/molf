@@ -129,8 +129,11 @@ impl Shell {
 
     fn on_terminal_event(&mut self, session: Key, event: &TerminalEvent, cx: &mut Context<Self>) {
         match event {
-            // Typing into it is looking at it (S10).
-            TerminalEvent::Typed => self.mark_seen(session, cx),
+            // Typing into it is looking at it (S10), and being here (D300).
+            TerminalEvent::Typed => {
+                self.person_here(cx);
+                self.mark_seen(session, cx)
+            }
             // Start or try again; another build is never replaced from a
             // terminal — its page asks, with the count of what closes.
             TerminalEvent::Reconnect => self.retry_host(session.host, false, cx),
@@ -273,25 +276,48 @@ impl Shell {
         self.carry_out_table(changes, cx);
     }
 
+    /// The person is at this window (D300): every host it reaches hears so,
+    /// at most every half minute — the daemon's "away" is minutes, and this
+    /// is called on every key.
+    pub(in crate::gui) fn person_here(&mut self, cx: &mut Context<Self>) {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+        let now = std::time::Instant::now();
+        for host in self.hosts() {
+            let due = self.told_active.get(&host).is_none_or(|at| now.duration_since(*at) >= EVERY);
+            if due && self.connected_to(host) {
+                self.told_active.insert(host, now);
+                self.call(host, Call::Active, cx);
+            }
+        }
+    }
+
     /// One system notification per transition into "waiting" or "finished"
     /// (S11). The mark in the list and on the tab stays whether or not the
     /// desktop shows it.
     fn note(&mut self, session: Key, ask: Ask, cx: &mut Context<Self>) {
         let Some(info) = self.session(session) else { return };
+        let folder = info.cwd.display_from(self.home_of(session.host));
         let agent = info.agent.as_ref();
-        let status = match (ask, agent.map(|a| (a.state, a.need))) {
-            (Ask::Waiting, Some((_, Some(AgentNeed::Permission)))) => t!("notify-permission"),
-            (Ask::Waiting, Some((_, Some(AgentNeed::Question)))) => t!("notify-question"),
-            (Ask::Waiting, Some((_, Some(AgentNeed::Auth)))) => t!("notify-auth"),
-            (Ask::Waiting, _) => t!("notify-waiting"),
-            (Ask::Done, Some((AgentState::Failed, _))) => t!("notify-failed"),
-            (Ask::Done, _) => t!("notify-done"),
+        let agent_words = agent.and_then(|a| a.message.as_deref()).map(notify::shorten);
+        let (status, detail) = match (ask, agent.map(|a| (a.state, a.need)), &info.notice) {
+            (Ask::Waiting, Some((_, Some(AgentNeed::Permission))), _) => (t!("notify-permission"), agent_words),
+            (Ask::Waiting, Some((_, Some(AgentNeed::Question))), _) => (t!("notify-question"), agent_words),
+            (Ask::Waiting, Some((_, Some(AgentNeed::Auth))), _) => (t!("notify-auth"), agent_words),
+            (Ask::Waiting, ..) => (t!("notify-waiting"), agent_words),
+            (Ask::Done, Some((AgentState::Failed, _)), _) => (t!("notify-failed"), agent_words),
+            (Ask::Done, ..) => (t!("notify-done"), agent_words),
+            // A program's own words, its title first when it gave one
+            // (D300); nothing of the catalogue's is needed.
+            (Ask::Notice, _, Some(notice)) if !notice.title.is_empty() => {
+                (notify::shorten(&notice.title), Some(notify::shorten(&notice.body)))
+            }
+            (Ask::Notice, _, Some(notice)) => (notify::shorten(&notice.body), None),
+            (Ask::Notice, _, None) => return,
         };
-        let words = agent.and_then(|a| a.message.as_deref()).map(notify::shorten);
         let note = notify::Note {
             title: info.name.clone(),
             status,
-            detail: words.unwrap_or_else(|| info.cwd.display_from(self.home_of(session.host))),
+            detail: detail.unwrap_or(folder),
             quiet: self.settings().agent.sound == Sound::None,
         };
         if let Some(desktop) = &self.desktop {

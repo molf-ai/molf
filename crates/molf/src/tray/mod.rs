@@ -40,6 +40,8 @@ impl Summary {
         let mut summary = Summary::default();
         for session in sessions {
             summary.sessions += 1;
+            // A program's notice is something to look at too (D300).
+            summary.attention |= session.notice.is_some();
             let Some(agent) = &session.agent else { continue };
             match (agent.state, agent.seen) {
                 (AgentState::Waiting, _) => {
@@ -250,6 +252,7 @@ mod tests {
                 progress: None,
                 seen,
             }),
+            notice: None,
         }
     }
 

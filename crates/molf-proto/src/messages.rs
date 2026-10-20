@@ -207,6 +207,11 @@ pub enum Call {
     MarkSeen {
         session: SessionId,
     },
+    /// The person is at this client now (D300): they typed, clicked, raised
+    /// the window, opened the app. The daemon tells every client whether
+    /// it is the one to notify (`Update::Presence`). Sent to every host the
+    /// client reaches, at most every half minute.
+    Active,
     /// This client's theme (T11): what a program in a session it types
     /// into is told when it asks for its colours. Nothing is drawn with it —
     /// every client draws with its own. Sent again when the theme changes;
@@ -496,6 +501,13 @@ pub enum Update {
         session: SessionId,
         incarnation: u32,
         error: CallError,
+    },
+    /// To each client: whether it is the one to show a system notification
+    /// (D300) — the client where the person was last active, or every
+    /// client once they have been away everywhere for a while. Sent when
+    /// that changes and right after `SubscribeState`.
+    Presence {
+        notify: bool,
     },
     /// To the registered GUI: somebody ran `molf DIR` (A1/A4).
     OpenWindow {

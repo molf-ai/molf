@@ -3,7 +3,7 @@
 
 mod common;
 use common::*;
-use molf_proto::{AgentState, Call, SessionId, SessionInfo};
+use molf_proto::{AgentState, Call, SessionId, SessionInfo, Update};
 
 fn agent_of(daemon: &Daemon, session: SessionId) -> Option<molf_proto::AgentInfo> {
     daemon.hub.sessions().into_iter().find(|s| s.id == session)?.agent
@@ -61,4 +61,43 @@ fn a_prompt_ends_the_agent_but_not_a_finished_turn_nobody_saw() {
     peer.type_line(&session, r"\033]7501;state=done:app=codex\033\\\033]133;A\007");
     assert!(until(|| agent_of(&daemon, session.id).is_some_and(|a| a.state == AgentState::Done)));
     peer.ok(Call::Shutdown);
+}
+
+/// D300: a program's notification (OSC 9, OSC 777) stays on its session
+/// until someone looks, a newer one replacing it.
+#[test]
+fn a_programs_notice_stays_until_seen() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = shell(&peer);
+    let notice = |daemon: &Daemon| {
+        daemon.hub.sessions().into_iter().find(|s| s.id == session.id).and_then(|s| s.notice).map(|n| (n.title, n.body))
+    };
+    peer.type_line(&session, r"\033]9;build done\007");
+    assert!(until(|| notice(&daemon) == Some((String::new(), "build done".into()))));
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    peer.type_line(&session, r"\033]777;notify;cargo;tests passed\033\\");
+    assert!(until(|| notice(&daemon) == Some(("cargo".into(), "tests passed".into()))));
+    peer.ok(Call::MarkSeen { session: session.id });
+    assert!(until(|| notice(&daemon).is_none()));
+    peer.ok(Call::Shutdown);
+}
+
+/// D300: the client the person was at last is the one to notify; the others
+/// hear so, and hear that every client notifies once it leaves.
+#[test]
+fn the_last_active_client_is_the_one_to_notify() {
+    let daemon = start();
+    let (desk, phone) = (connect(&daemon), connect(&daemon));
+    let presence =
+        |peer: &Peer| peer.wait_for(|u| if let Update::Presence { notify } = u { Some(*notify) } else { None });
+    desk.call(Call::Subscribe);
+    phone.call(Call::Subscribe);
+    assert_eq!((presence(&desk), presence(&phone)), (Some(true), Some(true)), "nobody yet: everyone");
+    desk.ok(Call::Active);
+    assert_eq!((presence(&desk), presence(&phone)), (Some(true), Some(false)));
+    phone.ok(Call::Active);
+    assert_eq!((presence(&desk), presence(&phone)), (Some(false), Some(true)));
+    drop(phone);
+    assert_eq!(presence(&desk), Some(true), "the one gone: everyone");
 }

@@ -183,9 +183,16 @@ impl Listener for Noted {
     fn notice(&self, _host: String, notice: Notice) {
         self.notices.lock().unwrap().push(notice);
     }
-    fn attention(&self, _host: String, session: u64, name: String, agent: molf_mobile::AgentRow) {
-        let state = agent.state;
-        self.attention.lock().unwrap().push((session, name, Some(state)));
+    fn attention(
+        &self,
+        _host: String,
+        session: u64,
+        name: String,
+        agent: Option<molf_mobile::AgentRow>,
+        _notice: Option<molf_mobile::NoticeRow>,
+    ) {
+        let state = agent.map(|a| a.state);
+        self.attention.lock().unwrap().push((session, name, state));
     }
     fn attention_gone(&self, _host: String, session: u64) {
         self.attention.lock().unwrap().push((session, String::new(), None));
@@ -856,7 +863,15 @@ impl Listener for Echo {
     fn screen_changed(&self, _host: String, _session: u64) {}
     fn settings_changed(&self, _host: String) {}
     fn notice(&self, _host: String, _notice: Notice) {}
-    fn attention(&self, _host: String, _session: u64, _name: String, _agent: molf_mobile::AgentRow) {}
+    fn attention(
+        &self,
+        _host: String,
+        _session: u64,
+        _name: String,
+        _agent: Option<molf_mobile::AgentRow>,
+        _notice: Option<molf_mobile::NoticeRow>,
+    ) {
+    }
     fn attention_gone(&self, _host: String, _session: u64) {}
     fn dictation_done(
         &self,

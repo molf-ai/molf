@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import molf.core.AgentDot
 import molf.core.AgentNeedKind
 import molf.core.AgentRow
+import molf.core.NoticeRow
 
 /// Local notifications of the agents (MB9): one per session, replaced
 /// when its state moves on, taken back when the person looked. Only
@@ -26,21 +27,18 @@ class Notifier(private val context: Context) {
         )
     }
 
-    fun show(host: String, session: ULong, name: String, agent: AgentRow) {
+    fun show(host: String, session: ULong, name: String, agent: AgentRow?, notice: NoticeRow?) {
         val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        android.util.Log.i("molf", "notification for $name (${agent.state}), allowed=$allowed")
+        android.util.Log.i("molf", "notification for $name (${agent?.state ?: "notice"}), allowed=$allowed")
         if (!allowed) return
-        // What it needs in the catalogue's words; its own words under them
-        // (D299), as on the desktop.
-        val status = when {
-            agent.state == AgentDot.WAITING && agent.need == AgentNeedKind.PERMISSION -> R.string.notify_permission
-            agent.state == AgentDot.WAITING && agent.need == AgentNeedKind.QUESTION -> R.string.notify_question
-            agent.state == AgentDot.WAITING && agent.need == AgentNeedKind.AUTH -> R.string.notify_auth
-            agent.state == AgentDot.WAITING -> R.string.notify_waiting
-            agent.state == AgentDot.FAILED -> R.string.notify_failed
-            else -> R.string.notify_done
+        // An agent: what it needs in the catalogue's words, its own words
+        // under them (D299). A program: its own words only (D300).
+        val (text, words) = when {
+            agent != null -> context.getString(statusOf(agent)) to agent.message
+            notice != null && notice.title.isNotEmpty() -> notice.title to notice.body
+            notice != null -> notice.body to null
+            else -> return
         }
-        val text = context.getString(status)
         val open = PendingIntent.getActivity(
             context,
             id(host, session),
@@ -55,13 +53,22 @@ class Notifier(private val context: Context) {
         val note = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(name)
-            .setContentText(agent.message ?: text)
-            .setSubText(text)
-            .setStyle(agent.message?.let { NotificationCompat.BigTextStyle().bigText(it) })
+            .setContentText(words ?: text)
+            .setSubText(if (words != null) text else null)
+            .setStyle(words?.let { NotificationCompat.BigTextStyle().bigText(it) })
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
         manager?.notify(id(host, session), note)
+    }
+
+    private fun statusOf(agent: AgentRow): Int = when {
+        agent.state == AgentDot.WAITING && agent.need == AgentNeedKind.PERMISSION -> R.string.notify_permission
+        agent.state == AgentDot.WAITING && agent.need == AgentNeedKind.QUESTION -> R.string.notify_question
+        agent.state == AgentDot.WAITING && agent.need == AgentNeedKind.AUTH -> R.string.notify_auth
+        agent.state == AgentDot.WAITING -> R.string.notify_waiting
+        agent.state == AgentDot.FAILED -> R.string.notify_failed
+        else -> R.string.notify_done
     }
 
     fun retract(host: String, session: ULong) {

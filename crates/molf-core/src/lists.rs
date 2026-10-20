@@ -122,6 +122,7 @@ mod tests {
                 progress: None,
                 seen: false,
             }),
+            notice: None,
         }
     }
 

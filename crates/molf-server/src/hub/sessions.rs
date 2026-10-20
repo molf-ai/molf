@@ -193,9 +193,15 @@ impl Hub {
         !(foreground.leader && shell)
     }
 
+    /// The person looked (P36): the agent's state is seen, and a program's
+    /// notice, having been seen, is gone.
     pub fn mark_seen(&self, id: SessionId) -> Result<(), CallError> {
         let entry = self.find(id)?;
-        if entry.meta.lock().unwrap().agent.mark_seen() {
+        let changed = {
+            let mut meta = entry.meta.lock().unwrap();
+            meta.agent.mark_seen() | meta.notice.take().is_some()
+        };
+        if changed {
             self.changed(&entry);
         }
         Ok(())

@@ -349,6 +349,7 @@ mod tests {
             rows: 24,
             lifecycle: Lifecycle::Running,
             agent: None,
+            notice: None,
         }
     }
 

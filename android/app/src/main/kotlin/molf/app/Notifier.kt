@@ -10,7 +10,6 @@ import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import molf.core.AgentDot
-import molf.core.AgentNeedKind
 import molf.core.AgentRow
 import molf.core.NoticeRow
 
@@ -44,12 +43,14 @@ class Notifier(private val context: Context) {
         val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         android.util.Log.i("molf", "notification for $name (${agent?.state ?: "notice"}), allowed=$allowed")
         if (!allowed) return
-        // An agent: what it needs in the catalogue's words, its own words
-        // under them (D299). A program: its own words only (D300).
-        val (text, words) = when {
-            agent != null -> context.getString(statusOf(agent)) to agent.message
-            notice != null && notice.title.isNotEmpty() -> notice.title to notice.body
-            notice != null -> notice.body to null
+        // One line (D304). An agent: its own words, else what happened in
+        // the catalogue's — the kind it reports is not put over its words,
+        // Claude Code calls its own question a `permission`. A program: its
+        // own words, its title beside them (D300).
+        val status = agent?.let { context.getString(statusOf(it)) }
+        val (text, programTitle) = when {
+            agent != null -> (agent.message ?: status) to null
+            notice != null -> notice.body to notice.title.ifEmpty { null }
             else -> return
         }
         val open = PendingIntent.getActivity(
@@ -70,14 +71,14 @@ class Notifier(private val context: Context) {
         val public = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(context.getString(R.string.app_name))
-            .setContentText(if (agent != null) text else null)
+            .setContentText(status)
             .build()
         val note = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(name)
-            .setContentText(words ?: text)
-            .setSubText(if (words != null) text else null)
-            .setStyle(words?.let { NotificationCompat.BigTextStyle().bigText(it) })
+            .setContentText(text)
+            .setSubText(programTitle)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
             .setContentIntent(open)
@@ -86,12 +87,9 @@ class Notifier(private val context: Context) {
         manager?.notify(id(host, session), note)
     }
 
-    private fun statusOf(agent: AgentRow): Int = when {
-        agent.state == AgentDot.WAITING && agent.need == AgentNeedKind.PERMISSION -> R.string.notify_permission
-        agent.state == AgentDot.WAITING && agent.need == AgentNeedKind.QUESTION -> R.string.notify_question
-        agent.state == AgentDot.WAITING && agent.need == AgentNeedKind.AUTH -> R.string.notify_auth
-        agent.state == AgentDot.WAITING -> R.string.notify_waiting
-        agent.state == AgentDot.FAILED -> R.string.notify_failed
+    private fun statusOf(agent: AgentRow): Int = when (agent.state) {
+        AgentDot.WAITING -> R.string.notify_waiting
+        AgentDot.FAILED -> R.string.notify_failed
         else -> R.string.notify_done
     }
 

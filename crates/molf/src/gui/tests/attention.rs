@@ -77,32 +77,33 @@ fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
     agent_changed(cx, &daemon, 1, AgentState::Done);
     assert_eq!(titles(cx).len(), 2);
     assert!(titles(cx)[1].contains("session 1"), "{:?}", titles(cx));
-    // The name is the title as it is, and the body says what happened
-    // and where, one line each.
+    // The name is the title as it is, and the body one line of what
+    // happened: an agent without words of its own gets the catalogue's.
     let bodies: Vec<String> = cx.shown_system_notifications().into_iter().map(|n| n.body.to_string()).collect();
-    assert_eq!(bodies[0].lines().next(), Some("Waiting for you"), "{bodies:?}");
-    assert_eq!(bodies[1].lines().next(), Some("Finished its turn"), "{bodies:?}");
-    assert_eq!(bodies[1].lines().count(), 2, "and the folder: {bodies:?}");
+    assert_eq!(bodies, ["Waiting for you", "Finished its turn"], "no folder under it");
 
     // Session 2 is the tab in front of the only, focused window.
     agent_changed(cx, &daemon, 2, AgentState::Waiting);
     assert_eq!(titles(cx).len(), 2, "the person is looking at it: {:?}", titles(cx));
 }
 
-/// D299: the note says what the agent needs, in the catalogue's words, and
-/// then the agent's own; a turn that ended in an error says so.
+/// D304: an agent's own words are the whole body — the kind it reports
+/// is not put over them, since Claude Code calls its own question a
+/// `permission`.
 #[gpui_kit::test]
-fn a_note_says_what_the_agent_needs_and_in_its_own_words(cx: &mut TestAppContext) {
+fn a_note_says_what_the_agent_needs_in_its_own_words(cx: &mut TestAppContext) {
     use molf_proto::{AgentNeed, AgentState};
     let daemon = Daemon::default();
     start_focused(cx, &daemon);
     let bodies = |cx: &mut TestAppContext| -> Vec<String> {
         cx.shown_system_notifications().into_iter().map(|n| n.body.to_string()).collect()
     };
-    agent_said(cx, &daemon, 1, AgentState::Waiting, Some(AgentNeed::Permission), Some("Allow Bash(cargo test)?"));
-    assert_eq!(bodies(cx)[0], "Needs your permission\nAllow Bash(cargo test)?");
+    agent_said(cx, &daemon, 1, AgentState::Waiting, Some(AgentNeed::Permission), Some("answer: Ship it? (Yes · No)"));
+    assert_eq!(bodies(cx)[0], "answer: Ship it? (Yes · No)");
     agent_said(cx, &daemon, 1, AgentState::Failed, None, Some("API error:\n  overloaded"));
-    assert_eq!(bodies(cx)[1], "Stopped with an error\nAPI error: overloaded", "on one line");
+    assert_eq!(bodies(cx)[1], "API error: overloaded", "on one line");
+    agent_said(cx, &daemon, 1, AgentState::Waiting, Some(AgentNeed::Question), None);
+    assert_eq!(bodies(cx)[2], "Waiting for you", "a kind alone says nothing more than waiting");
 }
 
 /// D301: by default a request and an error sound, a finished turn is

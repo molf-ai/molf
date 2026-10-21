@@ -10,24 +10,18 @@
 //! Here a session's newer note replaces its older one, and a note goes once
 //! the session has been seen or has ended.
 
-/// What a note says: the session as the list names it, what happened, and
-/// where. The name leads because it is what tells one note from the next.
+/// What a note says: the session as the list names it, and one line of
+/// what happened. The name leads because it is what tells one note from
+/// the next; anything more — the folder, the kind of request over the
+/// agent's own words — is read once and skipped ever after (D304).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub title: String,
-    pub status: String,
     /// The agent's own words when it said what it wants or how its turn
-    /// ended; else the session's folder.
-    pub detail: String,
+    /// ended; else what happened, in the catalogue's words.
+    pub body: String,
     /// Shown without the desktop's sound (`agent.sound`).
     pub quiet: bool,
-}
-
-impl Note {
-    /// The body as plain text, one fact per line.
-    pub fn body(&self) -> String {
-        format!("{}\n{}", self.status, self.detail)
-    }
 }
 
 /// How much of an agent's words a note carries: a notification is a
@@ -90,7 +84,7 @@ mod system {
             cx.show_system_notification(gpui_kit::SystemNotification {
                 tag: note_tag(session).into(),
                 title: note.title.clone().into(),
-                body: note.body().into(),
+                body: note.body.clone().into(),
                 actions: Vec::new(),
                 sound: !note.quiet,
             });
@@ -248,7 +242,7 @@ mod linux {
             match command {
                 Command::Show(session, note) => {
                     let replaces = shown.lock().0.get(&session).copied();
-                    let body = if markup { escape(&note.body()) } else { note.body() };
+                    let body = if markup { escape(&note.body) } else { note.body.clone() };
                     let mut hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from(APP))]);
                     // A server plays nothing without a sound named — GNOME
                     // Shell, mako and dunst alike — so a note that sounds
@@ -412,8 +406,8 @@ mod linux {
             false
         }
 
-        fn note(status: &str, quiet: bool) -> Note {
-            Note { title: "build".into(), status: status.into(), detail: "~/molf".into(), quiet }
+        fn note(body: &str, quiet: bool) -> Note {
+            Note { title: "build".into(), body: body.into(), quiet }
         }
 
         /// D301: a session's note replaces its older one, goes when taken
@@ -457,10 +451,7 @@ mod linux {
             assert!(said(2));
             assert_eq!(
                 calls.lock()[..],
-                [
-                    "notify 1 build: Waiting for you\n~/molf quiet=false",
-                    "notify 1 build: Finished its turn\n~/molf quiet=true",
-                ],
+                ["notify 1 build: Waiting for you quiet=false", "notify 1 build: Finished its turn quiet=true",],
                 "the newer replaces the older"
             );
 

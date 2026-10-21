@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use futures::StreamExt as _;
 use gpui_kit::{AppContext as _, Context, Entity};
 use molf_layout::Place;
-use molf_proto::{AgentNeed, Call, CallResult, ErrorCode, SessionInfo, Spawn, WirePath};
+use molf_proto::{Call, CallResult, ErrorCode, SessionInfo, Spawn, WirePath};
 use molf_settings::gui::Sound;
 
 use molf_core::{
@@ -334,23 +334,23 @@ impl Shell {
     /// desktop shows it.
     fn note(&mut self, session: Key, ask: Ask, cx: &mut Context<Self>) {
         let Some(info) = self.session(session) else { return };
-        let folder = info.cwd.display_from(self.home_of(session.host));
-        let agent = info.agent.as_ref();
-        let agent_words = agent.and_then(|a| a.message.as_deref()).map(notify::shorten);
-        let (status, detail) = match (ask, agent.map(|a| (a.state, a.need)), &info.notice) {
-            (Ask::Waiting, Some((_, Some(AgentNeed::Permission))), _) => (t!("notify-permission"), agent_words),
-            (Ask::Waiting, Some((_, Some(AgentNeed::Question))), _) => (t!("notify-question"), agent_words),
-            (Ask::Waiting, Some((_, Some(AgentNeed::Auth))), _) => (t!("notify-auth"), agent_words),
-            (Ask::Waiting, ..) => (t!("notify-waiting"), agent_words),
-            (Ask::Failed, ..) => (t!("notify-failed"), agent_words),
-            (Ask::Done, ..) => (t!("notify-done"), agent_words),
+        // One line (D304): the agent's words when it gave some — they say
+        // what it asks better than the catalogue can, and the kind it
+        // reports is not always the truth (Claude Code says `permission`
+        // for its own question) — else what happened, which is all a
+        // locked screen or a quiet agent has.
+        let words = info.agent.as_ref().and_then(|a| a.message.as_deref()).map(notify::shorten);
+        let body = match (ask, &info.notice) {
+            (Ask::Waiting, _) => words.unwrap_or_else(|| t!("notify-waiting")),
+            (Ask::Failed, _) => words.unwrap_or_else(|| t!("notify-failed")),
+            (Ask::Done, _) => words.unwrap_or_else(|| t!("notify-done")),
             // A program's own words, its title first when it gave one
             // (D300); nothing of the catalogue's is needed.
-            (Ask::Notice, _, Some(notice)) if !notice.title.is_empty() => {
-                (notify::shorten(&notice.title), Some(notify::shorten(&notice.body)))
+            (Ask::Notice, Some(notice)) if !notice.title.is_empty() => {
+                format!("{}\n{}", notify::shorten(&notice.title), notify::shorten(&notice.body))
             }
-            (Ask::Notice, _, Some(notice)) => (notify::shorten(&notice.body), None),
-            (Ask::Notice, _, None) => return,
+            (Ask::Notice, Some(notice)) => notify::shorten(&notice.body),
+            (Ask::Notice, None) => return,
         };
         // A session of another machine says which (D301): two hosts may
         // well have a session of the same name.
@@ -367,7 +367,7 @@ impl Shell {
             _ => agent_settings.sound != Sound::Never,
         };
         let attention = ask == Ask::Waiting && agent_settings.attention;
-        let note = notify::Note { title, status, detail: detail.unwrap_or(folder), quiet: !sounds };
+        let note = notify::Note { title, body, quiet: !sounds };
         if let Some(desktop) = &self.desktop {
             desktop.show(session, note, cx);
         }

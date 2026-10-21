@@ -625,7 +625,8 @@ class ScreensTest {
             MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = defaultKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}) }
         }
         compose.onNodeWithTag("key-ESC").assertIsDisplayed()
-        compose.onNodeWithText("Waiting for you").assertIsDisplayed()
+        compose.onNodeWithText("fix the tests").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for you").assertDoesNotExist()
         compose.onRoot().captureRoboImage("screenshots/terminal.png")
     }
 

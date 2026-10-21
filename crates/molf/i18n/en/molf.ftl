@@ -328,11 +328,9 @@ paste-confirm-body = { $lines ->
    *[other] The text has { $lines } lines; each line runs as a command.
 }
 paste-confirm-ok = Paste
-# A system notification's body, under the session's name.
+# A system notification's body, under the session's name, when the agent
+# gave no words of its own.
 notify-waiting = Waiting for you
-notify-permission = Needs your permission
-notify-question = Has a question for you
-notify-auth = Needs you to sign in
 notify-done = Finished its turn
 notify-failed = Stopped with an error
 # The click on a notification, where the desktop shows it as a button.

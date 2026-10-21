@@ -10,7 +10,7 @@ use crate::{
         notify,
         settings::SettingsView,
         shell::Shell,
-        table::{HostId, Key, LOCAL, key},
+        table::{HostId, Key, key},
     },
     t,
 };
@@ -124,8 +124,7 @@ impl Shell {
     pub fn test_notification(&mut self, cx: &mut Context<Self>) {
         let note = notify::Note {
             title: t!("notify-test-title"),
-            status: t!("notify-test-body"),
-            detail: self.home_of(LOCAL).map(|_| "~".to_string()).unwrap_or_default(),
+            body: t!("notify-test-body"),
             quiet: self.settings().agent.sound == Sound::Never,
         };
         let Some(desktop) = &self.desktop else {

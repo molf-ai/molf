@@ -10,25 +10,25 @@
 //! Here a session's newer note replaces its older one, and a note goes once
 //! the session has been seen or has ended.
 
-/// What a note says: the session as the list names it, and one line of
-/// what happened. The name leads because it is what tells one note from
-/// the next; anything more — the folder, the kind of request over the
-/// agent's own words — is read once and skipped ever after (D304).
+/// What a note says: the session as the list names it, and what happened.
+/// The name leads because it is what tells one note from the next;
+/// anything more — the folder, the agent's words — is read once and
+/// skipped ever after (D305).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub title: String,
-    /// The agent's own words when it said what it wants or how its turn
-    /// ended; else what happened, in the catalogue's words.
+    /// The event in the catalogue's words; a program's own words for its
+    /// notice.
     pub body: String,
     /// Shown without the desktop's sound (`agent.sound`).
     pub quiet: bool,
 }
 
-/// How much of an agent's words a note carries: a notification is a
+/// How much of a program's words a note carries: a notification is a
 /// glance, and the session holds the rest.
 const WORDS: usize = 200;
 
-/// An agent's words for one line of a note: on one line, cut to size.
+/// A program's words for one line of a note: on one line, cut to size.
 pub fn shorten(words: &str) -> String {
     let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= WORDS {

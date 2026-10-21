@@ -87,11 +87,10 @@ fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
     assert_eq!(titles(cx).len(), 2, "the person is looking at it: {:?}", titles(cx));
 }
 
-/// D304: an agent's own words are the whole body — the kind it reports
-/// is not put over them, since Claude Code calls its own question a
-/// `permission`.
+/// D305: the note tells the event, not the agent's words or the kind of
+/// request it reports.
 #[gpui_kit::test]
-fn a_note_says_what_the_agent_needs_in_its_own_words(cx: &mut TestAppContext) {
+fn a_note_tells_the_event_not_the_agents_words(cx: &mut TestAppContext) {
     use molf_proto::{AgentNeed, AgentState};
     let daemon = Daemon::default();
     start_focused(cx, &daemon);
@@ -99,11 +98,8 @@ fn a_note_says_what_the_agent_needs_in_its_own_words(cx: &mut TestAppContext) {
         cx.shown_system_notifications().into_iter().map(|n| n.body.to_string()).collect()
     };
     agent_said(cx, &daemon, 1, AgentState::Waiting, Some(AgentNeed::Permission), Some("answer: Ship it? (Yes · No)"));
-    assert_eq!(bodies(cx)[0], "answer: Ship it? (Yes · No)");
-    agent_said(cx, &daemon, 1, AgentState::Failed, None, Some("API error:\n  overloaded"));
-    assert_eq!(bodies(cx)[1], "API error: overloaded", "on one line");
-    agent_said(cx, &daemon, 1, AgentState::Waiting, Some(AgentNeed::Question), None);
-    assert_eq!(bodies(cx)[2], "Waiting for you", "a kind alone says nothing more than waiting");
+    agent_said(cx, &daemon, 1, AgentState::Failed, None, Some("API error: overloaded"));
+    assert_eq!(bodies(cx), ["Waiting for you", "Stopped with an error"]);
 }
 
 /// D301: by default a request and an error sound, a finished turn is

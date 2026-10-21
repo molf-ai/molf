@@ -334,16 +334,15 @@ impl Shell {
     /// desktop shows it.
     fn note(&mut self, session: Key, ask: Ask, cx: &mut Context<Self>) {
         let Some(info) = self.session(session) else { return };
-        // One line (D304): the agent's words when it gave some — they say
-        // what it asks better than the catalogue can, and the kind it
-        // reports is not always the truth (Claude Code says `permission`
-        // for its own question) — else what happened, which is all a
-        // locked screen or a quiet agent has.
-        let words = info.agent.as_ref().and_then(|a| a.message.as_deref()).map(notify::shorten);
+        // The event in the catalogue's words, not the agent's (D305): what
+        // Claude Code sends is a tab's status line — a preamble, then the
+        // question, then the choices — and cut to a note's size it loses
+        // the question. The kind of request is not told either: Claude
+        // reports its own question as a permission.
         let body = match (ask, &info.notice) {
-            (Ask::Waiting, _) => words.unwrap_or_else(|| t!("notify-waiting")),
-            (Ask::Failed, _) => words.unwrap_or_else(|| t!("notify-failed")),
-            (Ask::Done, _) => words.unwrap_or_else(|| t!("notify-done")),
+            (Ask::Waiting, _) => t!("notify-waiting"),
+            (Ask::Failed, _) => t!("notify-failed"),
+            (Ask::Done, _) => t!("notify-done"),
             // A program's own words, its title first when it gave one
             // (D300); nothing of the catalogue's is needed.
             (Ask::Notice, Some(notice)) if !notice.title.is_empty() => {

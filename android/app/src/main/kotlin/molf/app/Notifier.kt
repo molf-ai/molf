@@ -43,13 +43,13 @@ class Notifier(private val context: Context) {
         val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         android.util.Log.i("molf", "notification for $name (${agent?.state ?: "notice"}), allowed=$allowed")
         if (!allowed) return
-        // One line (D304). An agent: its own words, else what happened in
-        // the catalogue's — the kind it reports is not put over its words,
-        // Claude Code calls its own question a `permission`. A program: its
-        // own words, its title beside them (D300).
+        // An agent: the event in the catalogue's words, not its own (D305)
+        // — Claude Code's are a tab's status line, cut to a glance they
+        // lose the question. A program: its own words, its title beside
+        // them (D300).
         val status = agent?.let { context.getString(statusOf(it)) }
         val (text, programTitle) = when {
-            agent != null -> (agent.message ?: status) to null
+            status != null -> status to null
             notice != null -> notice.body to notice.title.ifEmpty { null }
             else -> return
         }
@@ -66,8 +66,8 @@ class Notifier(private val context: Context) {
         )
         val finished = agent != null && agent.state == AgentDot.DONE
         val channel = if (finished) DONE else WAITING
-        // On the lock screen: what happened, not the agent's words or the
-        // session's name — they say what the person works on.
+        // On the lock screen: what happened, not the session's name or a
+        // program's words — they say what the person works on.
         val public = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(context.getString(R.string.app_name))

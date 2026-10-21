@@ -582,8 +582,15 @@ kitty keyboard, совместимость с `kitten ssh`, пресет кла�
   протокола (serde, `daemon_handshake`) не опознан (факт).
 - **Обновление без потери программ**: «restarting the session daemon hands its
   panes to the new version in place»; строки «cannot keep the daemon's
-  descriptors open», «cannot decode the daemon handoff» (факт). Вывод:
-  дескрипторы pty передаются новому процессу.
+  descriptors open», «cannot decode the daemon handoff» (факт). Разобрано
+  по дизассемблеру 2026-10-22: это `execve` на месте, pid тот же — демон
+  пишет `<socket>.handoff` (метка `TDH1`: панели с мастером и pid, сокет,
+  замок, экраны и scrollback), снимает `CLOEXEC` с мастеров, сокета и
+  замка и запускает себя с `daemon --handoff <файл>`; `SCM_RIGHTS`,
+  memfd и subreaper нет. Запасной путь — `<socket>.state` (`TDS9`) раз в
+  ~10 с: раскладка, папки, сжатый scrollback; после `kill -9` демона
+  программы умирают, панели возвращаются со старым выводом и свежей
+  оболочкой (проверено вживую в песочнице). На Windows передачи нет.
 - **Scrollback** (комментарий к `scrollback_lines`, факт): по умолчанию
   200 000 строк; последние несколько сотен — как есть, остальное — сжатыми
   страницами по 128 строк, и в демоне, и в окне; на диск — последние 2 MiB
@@ -706,7 +713,7 @@ vocabulary)» (факт). Со стороны tern под Hermes только у
 ### Что у tern лучше там, где есть у обоих
 
 1. **Демон переживает обновление и падение** — самый весомый разрыв. У нас
-   после перезапуска демона сессий нет (D216), `live-upgrade.md` и
+   после перезапуска демона сессий нет (D216), [`holders.md`](plan/holders.md) и
    `restore.md` — в плане.
 2. **Статус агентов — открытым протоколом, а не адаптерами.** OSC 7501 от
    любой программы, шимы для `claude`, `codex`, `copilot`, inbox и баннеры с

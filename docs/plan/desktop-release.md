@@ -28,7 +28,7 @@
   Signing).
 - Обновление: свой апдейтер (как у Zed), Sparkle на Mac и winget/MSIX на
   Windows, или только «вышла новая версия» со ссылкой. Обновление окна
-  при живом демоне упирается в D209/D286 и [live-upgrade.md](live-upgrade.md).
+  при живом демоне упирается в D209/D286 и [сторожей](holders.md).
 - Каналы: Homebrew cask, winget, AUR, nixpkgs — какие к релизу.
 - Где публиковать — GitHub Releases `molf-ai/molf` (то же открыто в
   server-builds.md).

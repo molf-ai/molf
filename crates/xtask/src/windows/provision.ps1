@@ -65,7 +65,7 @@ if (-not (Test-Path "$env:USERPROFILE\.cargo\bin\rustup.exe")) {
     Invoke-Installer "$dl\rustup-init.exe" @('-y', '--default-toolchain', 'none', '--profile', 'minimal')
 }
 
-# Defender stays on — the shims must be checked the way a person's are — and
+# Defender stays on — the programs must be checked the way a person's are — and
 # only the build output and cargo's own directories are excluded.
 Add-MpPreference -ExclusionPath 'M:\target', 'M:\cargo', 'M:\rustup'
 

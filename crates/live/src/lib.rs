@@ -24,7 +24,7 @@
 //! the accessibility tree need permissions a process from ssh or a runner
 //! does not have. The scenarios are `tests/live/macos.rs`.
 //!
-//! On Windows ([`win`], plan/windows.md slice 3) the application runs on the
+//! On Windows ([`win`], spec/windows.md slice 3) the application runs on the
 //! desktop of the stand's logged-on user, reached through the stand's
 //! bridge; it is driven over the protocol and, where a key is the point,
 //! with `SendInput`, and observed through the protocol, its files and UI
@@ -61,7 +61,7 @@ pub const POLL: Duration = Duration::from_millis(25);
 /// daemon to start.
 pub const STARTUP: Duration = Duration::from_secs(20);
 
-/// Everything after the start: a keystroke's echo, a layout write, a hook.
+/// Everything after the start: a keystroke's echo, a layout write, an agent's report.
 pub const SOON: Duration = Duration::from_secs(8);
 
 /// Polls `probe` until it has an answer, or panics with `what` after

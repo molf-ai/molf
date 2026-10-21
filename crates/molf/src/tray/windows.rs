@@ -1,4 +1,4 @@
-//! The icon in the notification area (TR1, plan/windows.md slice 5), on the
+//! The icon in the notification area (TR1, spec/windows.md slice 5), on the
 //! Win32 shell API itself. `tray-icon` was the other candidate and fell: it
 //! brings `muda` and channels of its own for one icon and two menu items.
 //! What it does was read for the traps, which are these:

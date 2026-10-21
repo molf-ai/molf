@@ -12,7 +12,7 @@
 //!   colours (`launcher`);
 //! - `events` — what a pty says on its own: output, title, folder, exit, and
 //!   the look at the foreground processes (`proc_poll_armed`);
-//! - `agents` — agents' hooks and the adapters found (`agents`);
+//! - `agents` — what agents report about themselves (`agents`);
 //! - `clients` — connections, subscriptions and the GUI seat;
 //! - `settings` — `daemon.json` as the daemon reads and serves it (`config`,
 //!   `settings`, `tray`, `machine`);
@@ -31,6 +31,7 @@ mod agents;
 mod clients;
 mod events;
 mod net;
+mod presence;
 mod sessions;
 mod settings;
 #[cfg(test)]
@@ -46,7 +47,7 @@ use std::{
 };
 
 use molf_platform::Dirs;
-use molf_proto::{InstalledAgent, Update};
+use molf_proto::Update;
 use molf_settings::DaemonSettings;
 
 use crate::{
@@ -91,9 +92,9 @@ pub struct Hub {
     /// Whether a look at the foreground processes is already scheduled.
     proc_poll_armed: AtomicBool,
 
-    // agents
-    /// What became of each agent adapter, as last looked at (DM15).
-    agents: Arc<Mutex<Vec<InstalledAgent>>>,
+    // presence
+    /// Which client is the one to notify (D300).
+    presence: Mutex<crate::presence::Presence>,
 
     // settings
     /// What every hello says of this machine (spec/remote.md RM7).
@@ -121,13 +122,12 @@ pub struct Parts {
     pub leaving: Sender<()>,
     pub addresses: Box<dyn AddressSource>,
     pub settings: Arc<SettingsFile>,
-    pub agents: Arc<Mutex<Vec<InstalledAgent>>>,
     pub timing: Timing,
 }
 
 impl Hub {
     pub fn new(parts: Parts) -> Arc<Self> {
-        let Parts { dirs, config, launcher, tray, leaving, addresses, settings, agents, timing } = parts;
+        let Parts { dirs, config, launcher, tray, leaving, addresses, settings, timing } = parts;
         let clock = Clock::start();
         Arc::new_cyclic(|hub: &Weak<Hub>| {
             let net = Arc::new(Net::new(hub.clone(), &dirs, addresses));
@@ -144,11 +144,11 @@ impl Hub {
                 pump: Signal::default(),
                 compress: Signal::default(),
                 proc_poll_armed: AtomicBool::new(false),
+                presence: Mutex::new(Default::default()),
                 leaving,
                 tray,
                 dirs,
                 settings,
-                agents,
             }
         })
     }

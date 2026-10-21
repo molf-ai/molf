@@ -74,14 +74,9 @@ fn a_broken_file_is_not_edited() {
 }
 
 #[test]
-fn the_agents_and_the_network_are_told() {
+fn the_network_is_told() {
     let daemon = start();
     let peer = connect(&daemon);
-    let CallResult::Agents { agents } = peer.call(Call::Agents { rescan: true }) else { panic!() };
-    let names: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();
-    assert_eq!(names, ["claude", "codex"]);
-    assert!(agents.iter().all(|a| a.hooks != AgentHooks::Checking), "a rescan answers once it knows: {agents:?}");
-
     let CallResult::NetStatus(status) = peer.call(Call::NetStatus) else { panic!() };
     assert!(status.listening.is_empty(), "off by default: nothing listens");
     assert_eq!(status.connected, 0);

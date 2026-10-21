@@ -45,9 +45,11 @@ pub trait Listener: Send + Sync {
     fn settings_changed(&self, host: String);
     /// Something did not happen (D91); the interface finds the words.
     fn notice(&self, host: String, notice: Notice);
-    /// An agent waits for an answer or has finished, unseen (MB9): the
-    /// interface posts a notification, one per session, replaced.
-    fn attention(&self, host: String, session: u64, name: String, state: AgentDot);
+    /// An agent waits for an answer or has finished, unseen, or a program
+    /// asked for a notification (MB9): the interface posts one per session,
+    /// replaced. One of `agent` — what it needs and in its own words (D299)
+    /// — and `notice` — the program's words (D300) — says what about.
+    fn attention(&self, host: String, session: u64, name: String, agent: Option<AgentRow>, notice: Option<NoticeRow>);
     /// The person looked, or the agent moved on: the note is taken back.
     fn attention_gone(&self, host: String, session: u64);
     /// A dictation ended (MB12): `text` recognised, or empty when nothing
@@ -66,6 +68,10 @@ pub trait Listener: Send + Sync {
         notice: Option<Notice>,
         daemon_on: Option<String>,
     );
+    /// A Stop found `program` running in the session (S2, D302) — empty
+    /// when the daemon could not read its name: the interface asks the
+    /// person, and a yes is `stop_session` of this `incarnation`.
+    fn stop_asked(&self, host: String, session: u64, incarnation: u32, program: String);
 }
 
 pub(crate) struct Inner {
@@ -99,6 +105,11 @@ pub(crate) struct Inner {
     /// Whether the app is in front: a line is started only then (MB7). One
     /// already running keeps its connection for the grace on its own.
     active: std::sync::atomic::AtomicBool,
+    /// When to tell the hosts the person is at this phone (D300).
+    presence: Mutex<molf_core::presence::Presence<Fingerprint>>,
+    /// The session on the screen, kept while the app is in the background,
+    /// when nothing is in front of the person.
+    pub(crate) showing: Mutex<Option<Key>>,
     /// The recording under way: its target, and the PCM so far (MB12).
     pub(crate) dictation: Mutex<Option<crate::dictation::Dictation>>,
 }
@@ -131,6 +142,8 @@ impl Core {
                 order_kept: std::sync::atomic::AtomicU64::new(0),
                 links: Mutex::new(HashMap::new()),
                 active: std::sync::atomic::AtomicBool::new(false),
+                presence: Mutex::new(Default::default()),
+                showing: Mutex::new(None),
                 dictation: Mutex::new(None),
             }),
         })
@@ -161,10 +174,7 @@ impl Core {
                 .map(|fp| {
                     let host = fp.to_string();
                     let all = lists.sessions().of(&host);
-                    let waiting = all
-                        .iter()
-                        .filter(|s| lists.attention().ask(&Key::new(host.clone(), s.id.0)) == Some(Ask::Waiting))
-                        .count();
+                    let waiting = all.iter().filter(|s| attention::mark(s) == Some(attention::Mark::Waiting)).count();
                     (fp.to_string(), (all.len(), waiting))
                 })
                 .collect()
@@ -352,10 +362,14 @@ impl Core {
     /// kills the sockets underneath.
     pub fn background(&self) {
         self.inner.active.store(false, std::sync::atomic::Ordering::Release);
-        let links = self.inner.links.lock();
-        for link in links.values() {
-            link.tell(link::phone::Event::Backgrounded);
+        {
+            let links = self.inner.links.lock();
+            for link in links.values() {
+                link.tell(link::phone::Event::Backgrounded);
+            }
         }
+        // Nothing on the screen is in front of the person now.
+        self.inner.front(None);
     }
 
     /// The app is in front again: connections still held are proved alive
@@ -373,6 +387,9 @@ impl Core {
         }
         // Hosts without a link yet.
         self.connect_all();
+        self.inner.person_here();
+        let showing = self.inner.showing.lock().clone();
+        self.inner.front(showing);
     }
 
     /// The network changed (MB7): every connection is made anew at once
@@ -445,15 +462,34 @@ impl Core {
         self.inner.lists_did(effects);
     }
 
-    /// What Stop does to this session (S2): ask first when an agent ends
-    /// with it, else end it. `None` when it is gone. A question: nothing
-    /// is sent.
-    pub fn stop_of(&self, host: String, session: u64) -> Option<Stop> {
-        self.inner.lists.lock().sessions().stop(&Key::new(host, session)).map(Stop::from)
+    /// Stop (S2, D302): a shell at its prompt ends at once; with a program
+    /// running the daemon refuses, naming it, and `Listener::stop_asked`
+    /// hands the question to the interface. The daemon checks, not the
+    /// phone: it knows what runs at the moment it would end it. Nothing
+    /// for a session gone.
+    pub fn stop(&self, host: String, session: u64) {
+        let Some(incarnation) = self.inner.lists.lock().sessions().incarnation(&Key::new(host.clone(), session)) else {
+            return;
+        };
+        let Some(fingerprint) = Fingerprint::parse(&host) else { return };
+        let Some(client) = self.inner.links.lock().get(&fingerprint).and_then(HostLink::client) else { return };
+        let listener = self.inner.listener.clone();
+        let call = Call::Kill { session: SessionId(session), incarnation, if_idle: true };
+        client.request_with(call, move |result| {
+            let CallResult::Error(error) = result else { return };
+            match sessions::stop_refused(&error) {
+                Some(program) => listener.stop_asked(host, session, incarnation, program),
+                None => {
+                    tracing::warn!("stop refused: {error}");
+                    listener.notice(host, Notice::refused(&error, Notice::StopRefused));
+                }
+            }
+        });
     }
 
-    /// Ends this incarnation of the session (DM10) — the one `stop_of`
-    /// named: a shell that replaced it meanwhile lives on.
+    /// Ends this incarnation of the session (DM10), whatever runs there —
+    /// the one the person was asked about: a shell that replaced it
+    /// meanwhile lives on.
     pub fn stop_session(&self, host: String, session: u64, incarnation: u32) {
         self.with_link(&host, |link| {
             link.send(Call::Kill { session: SessionId(session), incarnation, if_idle: false })
@@ -463,6 +499,7 @@ impl Core {
     /// The person looked at this session (P36): told once until its daemon
     /// answers.
     pub fn mark_seen(&self, host: String, session: u64) {
+        self.inner.person_here();
         let looked = attention::Event::Looked(Key::new(host, session));
         let effects = self.inner.lists.lock().apply(lists::Event::Attention(looked));
         self.inner.lists_did(effects);
@@ -507,6 +544,11 @@ impl Core {
     /// What the person typed or pasted: it goes to the pty and ends a
     /// selection, as on the desk (T5).
     pub(crate) fn input(&self, host: &str, session: u64, event: InputEvent) {
+        self.inner.person_here();
+        // Typing into it is looking at it (S10), as on the desk.
+        let looked = attention::Event::Looked(Key::new(host, session));
+        let effects = self.inner.lists.lock().apply(lists::Event::Attention(looked));
+        self.inner.lists_did(effects);
         let incarnation = self.incarnation(host, session);
         self.with_link(host, |link| {
             link.select(SessionId(session), |showing| showing.selection = None);
@@ -632,29 +674,47 @@ impl Inner {
 
     /// The link to `host` serves, or no longer does: "seen" waits for it
     /// (D244).
-    pub(crate) fn online(&self, host: &str, online: bool) {
+    pub(crate) fn online(self: &Arc<Self>, host: &str, online: bool) {
         self.lists_take(lists::Event::Online(host.to_string(), online));
     }
 
     /// `host`'s daemon as `Subscribe` answered (D259).
-    pub(crate) fn synced(&self, host: &str, state: DaemonState) {
+    pub(crate) fn synced(self: &Arc<Self>, host: &str, state: DaemonState) {
         self.lists_take(lists::Event::Synced(host.to_string(), state));
+        // The app came to the front before this link did (D300).
+        let Some(fingerprint) = Fingerprint::parse(host) else { return };
+        if self.presence.lock().online(fingerprint, std::time::Instant::now()) {
+            self.send(host, Call::Active);
+        }
+    }
+
+    /// The session in front of the person on the phone's screen, or none:
+    /// what arrives there is seen, not a note (S10).
+    pub(crate) fn front(self: &Arc<Self>, key: Option<Key>) {
+        self.lists_take(lists::Event::Attention(attention::Event::Front(key)));
     }
 
     /// An update of `host`'s list.
-    pub(crate) fn updated(&self, host: &str, update: Update) {
+    pub(crate) fn updated(self: &Arc<Self>, host: &str, update: Update) {
+        // Another device is the one: the next touch here says so at once,
+        // not half a minute after the last time it did (D300).
+        if let Update::Presence { notify: false } = update
+            && let Some(fingerprint) = Fingerprint::parse(host)
+        {
+            self.presence.lock().forget(&fingerprint);
+        }
         self.lists_take(lists::Event::Update(host.to_string(), update));
     }
 
     /// One event of the lists, under their lock; its effects after it.
-    fn lists_take(&self, event: lists::Event<Key>) {
+    fn lists_take(self: &Arc<Self>, event: lists::Event<Key>) {
         let effects = self.lists.lock().apply(event);
         self.lists_did(effects);
     }
 
     /// What the list and the attention said, carried out with no lock of
     /// the core held: the list's first, then the attention's.
-    pub(crate) fn lists_did(&self, effects: Vec<lists::Effect<Key>>) {
+    pub(crate) fn lists_did(self: &Arc<Self>, effects: Vec<lists::Effect<Key>>) {
         let mut changed: Vec<String> = Vec::new();
         let mut order = false;
         let mut notes = Vec::new();
@@ -688,17 +748,36 @@ impl Inner {
         for effect in notes {
             match effect {
                 attention::Effect::Note(key, ask) => {
-                    let name = self.lists.lock().sessions().get(&key).map(|s| s.name.clone());
-                    let Key { host, id: session } = key;
-                    let dot = match ask {
-                        Ask::Waiting => AgentDot::Waiting,
-                        Ask::Done => AgentDot::Done,
+                    let (name, agent, notice) = {
+                        let lists = self.lists.lock();
+                        let session = lists.sessions().get(&key);
+                        let name = session.map(|s| s.name.clone()).unwrap_or_default();
+                        match ask {
+                            Ask::Notice => (name, None, session.and_then(|s| s.notice.as_deref()).map(NoticeRow::from)),
+                            _ => (name, session.and_then(|s| s.agent.as_ref()).map(AgentRow::from), None),
+                        }
                     };
-                    self.listener.attention(host, session, name.unwrap_or_default(), dot);
+                    // About what stands now; gone by now leaves nothing to say.
+                    if agent.is_none() && notice.is_none() {
+                        continue;
+                    }
+                    let Key { host, id: session } = key;
+                    self.listener.attention(host, session, name, agent, notice);
                 }
                 attention::Effect::Retract(Key { host, id }) => self.listener.attention_gone(host, id),
                 attention::Effect::MarkSeen(Key { host, id }) => {
                     self.send(&host, Call::MarkSeen { session: SessionId(id) })
+                }
+                // A thread per wait: they are a person's worth of requests,
+                // and a core gone by then hears nothing.
+                attention::Effect::Wait(key, wait) => {
+                    let inner = Arc::downgrade(self);
+                    let _ = std::thread::Builder::new().name("note".into()).spawn(move || {
+                        std::thread::sleep(attention::DELAY);
+                        if let Some(inner) = inner.upgrade() {
+                            inner.lists_take(lists::Event::Attention(attention::Event::Due(key, wait)));
+                        }
+                    });
                 }
             }
         }
@@ -726,6 +805,21 @@ impl Inner {
             self.snapshot(&stored)
         };
         self.write(write);
+    }
+
+    /// The person is at this phone (D300): the hosts it reaches hear so,
+    /// as `molf_core::presence` paces it.
+    pub(crate) fn person_here(&self) {
+        let clients: Vec<_> = {
+            let links = self.links.lock();
+            let online: Vec<(Fingerprint, Arc<Client>)> =
+                links.iter().filter_map(|(fp, link)| Some((*fp, link.client()?))).collect();
+            let told = self.presence.lock().here(std::time::Instant::now(), online.iter().map(|(fp, _)| *fp));
+            online.into_iter().filter(|(fp, _)| told.contains(fp)).map(|(_, client)| client).collect()
+        };
+        for client in clients {
+            client.send(Call::Active);
+        }
     }
 
     fn send(&self, host: &str, call: Call) {
@@ -806,9 +900,10 @@ mod tests {
         fn screen_changed(&self, _: String, _: u64) {}
         fn settings_changed(&self, _: String) {}
         fn notice(&self, _: String, _: Notice) {}
-        fn attention(&self, _: String, _: u64, _: String, _: AgentDot) {}
+        fn attention(&self, _: String, _: u64, _: String, _: Option<AgentRow>, _: Option<NoticeRow>) {}
         fn attention_gone(&self, _: String, _: u64) {}
         fn dictation_done(&self, _: String, _: u64, _: String, _: bool, _: Option<Notice>, _: Option<String>) {}
+        fn stop_asked(&self, _: String, _: u64, _: u32, _: String) {}
     }
 
     /// Two threads both saw the order change, and the one that copied it

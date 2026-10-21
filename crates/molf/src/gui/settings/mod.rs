@@ -56,45 +56,9 @@ pub enum Section {
     Host,
     Sessions,
     Agents,
-    Agent(Agent),
     Dictation,
     Devices,
     Background,
-}
-
-/// The agents molf has adapters for, each a page of its own under Agents.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Agent {
-    Claude,
-    Codex,
-}
-
-impl Agent {
-    pub const ALL: [Agent; 2] = [Agent::Claude, Agent::Codex];
-
-    /// The word on the wire and the command a person types.
-    pub fn command(self) -> &'static str {
-        match self {
-            Agent::Claude => "claude",
-            Agent::Codex => "codex",
-        }
-    }
-
-    /// The letter on its tile.
-    pub fn letter(self) -> &'static str {
-        match self {
-            Agent::Claude => "C",
-            Agent::Codex => "X",
-        }
-    }
-
-    /// Product names: not translated.
-    pub fn name(self) -> &'static str {
-        match self {
-            Agent::Claude => "Claude Code",
-            Agent::Codex => "Codex",
-        }
-    }
 }
 
 /// Which file a section's values live in, for the button that opens it.
@@ -114,7 +78,6 @@ impl Section {
             Section::Host
             | Section::Sessions
             | Section::Agents
-            | Section::Agent(_)
             | Section::Dictation
             | Section::Devices
             | Section::Background => Some(File::Daemon),
@@ -131,8 +94,6 @@ impl Section {
             Section::Host => "host",
             Section::Sessions => "sessions",
             Section::Agents => "agents",
-            Section::Agent(Agent::Claude) => "agent-claude",
-            Section::Agent(Agent::Codex) => "agent-codex",
             Section::Dictation => "dictation",
             Section::Devices => "devices",
             Section::Background => "background",
@@ -298,7 +259,6 @@ impl SettingsView {
 
     fn entered(&mut self, cx: &mut Context<Self>) {
         match self.section {
-            Section::Agents | Section::Agent(_) => self.daemon.ask_agents(false, cx),
             Section::Devices => self.devices.ask(cx),
             Section::Microphone => self.microphone.enter(cx),
             _ => {}
@@ -421,14 +381,8 @@ impl SettingsView {
             if host != current {
                 continue;
             }
-            let agents_open = matches!(self.section, Section::Agents | Section::Agent(_));
             out.push(self.sub_item(Section::Sessions, t!("settings-sessions").into(), colors, cx));
             out.push(self.sub_item(Section::Agents, t!("settings-agents").into(), colors, cx));
-            if agents_open {
-                for agent in Agent::ALL {
-                    out.push(self.sub_item(Section::Agent(agent), agent.name().into(), colors, cx));
-                }
-            }
             out.push(self.sub_item(Section::Dictation, t!("settings-dictation").into(), colors, cx));
             out.push(self.sub_item(Section::Devices, t!("settings-devices").into(), colors, cx));
             out.push(self.sub_item(Section::Background, t!("settings-background").into(), colors, cx));
@@ -436,17 +390,16 @@ impl SettingsView {
         out
     }
 
-    /// A page under a host, or an agent under Agents, a step further in.
+    /// A page under a host, a step further in.
     fn sub_item(&self, section: Section, label: SharedString, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let on = self.section == section;
-        let deeper = matches!(section, Section::Agent(_));
         let view = cx.entity();
         div()
             .id(SharedString::from(format!("nav-{}", section.id())))
             .debug_selector(move || format!("nav-{}", section.id()))
             .h(rems_from_px(28.))
             .flex_none()
-            .pl(rems_from_px(if deeper { 51. } else { 37. }))
+            .pl(rems_from_px(37.))
             .pr_3()
             .flex()
             .items_center()
@@ -475,7 +428,6 @@ impl SettingsView {
             }
             Section::Sessions => (t!("settings-sessions"), t!("settings-sessions-about")),
             Section::Agents => (t!("settings-agents"), t!("settings-agents-about")),
-            Section::Agent(agent) => (agent.name().to_string(), t!("settings-agent-about")),
             Section::Dictation => (t!("settings-dictation"), t!("settings-dictation-about")),
             Section::Devices => (t!("settings-devices"), t!("settings-devices-about")),
             Section::Background => (t!("settings-background"), t!("settings-background-about")),
@@ -544,7 +496,6 @@ impl SettingsView {
             Section::Host => self.host_page(colors, window, cx),
             Section::Sessions => self.sessions_page(colors, window, cx),
             Section::Agents => self.agents_page(colors, cx),
-            Section::Agent(agent) => self.agent_page(agent, colors, cx),
             Section::Dictation => self.dictation_page(colors, window, cx),
             Section::Devices => self.devices_page(colors, window, cx),
             Section::Background => self.background_page(colors, window, cx),

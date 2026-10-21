@@ -475,6 +475,7 @@ fn row(id: u64) -> SessionInfo {
         rows: 24,
         lifecycle: Lifecycle::Running,
         agent: None,
+        notice: None,
     }
 }
 

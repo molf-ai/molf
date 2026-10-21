@@ -1,7 +1,7 @@
 //! Layer 3 on macOS (TS9): everything assembled on the real desktop, driven
 //! over the protocol. What Linux checks through the accessibility tree and
 //! synthetic input is layer 2's here; the daemon, the pty, the shell, the
-//! state files, the second start, the crashes, the agent's hooks and the
+//! state files, the second start, the crashes, the agent's reports and the
 //! tray are the real thing.
 
 use std::{path::Path, time::Duration};
@@ -184,11 +184,9 @@ fn tray() {
 }
 
 /// An agent's turn as the daemon sees it (S8–S11): the stand-in `claude`
-/// from `fixtures/fake-bin`, found on `PATH` by the daemon's shim; its hooks
-/// travel the real path — shim, the `molf-hook` link to `molf-server`, the
-/// hook socket. The first prompt names the session, the state follows the
-/// hooks, the title renames it (D106), and the end of the process ends the
-/// agent.
+/// from `fixtures/fake-bin` asks for OSC 7501 and reports through it (D297).
+/// The state follows its reports, the title names the session (D106), and
+/// its last report ends the agent.
 #[test]
 fn agent() {
     let fake_bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/fake-bin");
@@ -201,8 +199,8 @@ fn agent() {
 
     let session = app.front_session();
     app.command("claude");
-    wait_until("the prompt to name the session, and the agent at work", SOON, || {
-        with_agent(&app, session).filter(|s| s.name == "fix the tests" && state(s) == Some(AgentState::Working))
+    wait_until("the agent at work", SOON, || {
+        with_agent(&app, session).filter(|s| state(s) == Some(AgentState::Working))
     });
 
     open(&gates, 1);
@@ -222,8 +220,7 @@ fn agent() {
         app.observer().session(session).filter(|s| s.name == "Flaky tests in session.rs")
     });
 
-    // The process ends: its hook says so, and so would the daemon's own
-    // watch of the process had the hook not (kqueue here, pidfd on Linux).
+    // Its last report clears it, as Claude Code does on its way out.
     open(&gates, 4);
     app.wait_output("bye", SOON);
     wait_until("the agent gone with its process", SOON, || {

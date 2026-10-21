@@ -6,12 +6,11 @@
 //! crosses the wire is codes and data (L3).
 //!
 //! This library is the daemon; `main.rs` is the program that runs it and the
-//! commands beside it (`cli.rs`, `proxy.rs`, `login.rs`, the hook), whose
+//! commands beside it (`cli.rs`, `proxy.rs`, `login.rs`), whose
 //! modules it declares itself. The library is a library so that tests — this
 //! package's and the phone core's — can run the same daemon inside their own
 //! process (`run_in_process`).
 
-mod adapters;
 mod agent;
 mod clock;
 mod compress;
@@ -23,6 +22,7 @@ mod launch;
 mod lifecycle;
 mod names;
 mod net;
+mod presence;
 mod pump;
 mod registry;
 mod seat;
@@ -152,9 +152,12 @@ impl InProcess {
         self.hub.find(id).is_ok()
     }
 
-    /// A hook event, as if an agent adapter had delivered it.
-    pub fn agent_event(&self, event: molf_agents::HookEvent) {
-        self.hub.agent_event(event);
+    /// A status report, as if a program in the session had printed it
+    /// (OSC 7501). Ignored for a session that does not exist.
+    pub fn agent_status(&self, session: SessionId, report: molf_session::ProgramStatus) {
+        if let Ok(entry) = self.hub.find(session) {
+            self.hub.agent_status(&entry, &report);
+        }
     }
 
     /// Whether the daemon has decided to leave and closed what it owns.
@@ -179,13 +182,12 @@ impl InProcess {
     }
 }
 
-/// Everything that lives as long as the daemon, in one place: the hub, the
-/// watch on `daemon.json` and the listener for agent hooks. Dropped nowhere
-/// by accident, and closed in one order.
+/// Everything that lives as long as the daemon, in one place: the hub and
+/// the watch on `daemon.json`. Dropped nowhere by accident, and closed in
+/// one order.
 struct Daemon {
     hub: Arc<Hub>,
     _config: DaemonConfigFile,
-    hooks: Option<molf_agents::ListenerHandle>,
 }
 
 impl Daemon {
@@ -198,10 +200,6 @@ impl Daemon {
         timing: Timing,
     ) -> (Self, Receiver<()>) {
         let config = settings::open(&dirs);
-        // The shim and the hook socket before any session: a pty started without
-        // them would run an agent nobody hears from (DM15).
-        let agents = Arc::new(std::sync::Mutex::new(Vec::new()));
-        adapters::install(&dirs, agents.clone(), |_| {});
         let launcher = Launcher::install(&dirs);
         let (leave, leaving) = channel();
         let hub = Hub::new(hub::Parts {
@@ -212,11 +210,9 @@ impl Daemon {
             leaving: leave,
             addresses,
             settings: config.file(),
-            agents,
             timing,
         });
         config.attach(&hub);
-        let hooks = adapters::listen(&hub);
         hub.net().start();
 
         let pumping = hub.clone();
@@ -229,18 +225,14 @@ impl Daemon {
         // A daemon started by a command that then never connects must not stay
         // for ever; one started by a window is kept alive by its connection.
         hub.consider_idle_exit();
-        (Self { hub, _config: config, hooks }, leaving)
+        (Self { hub, _config: config }, leaving)
     }
 
-    /// The socket first, so that nobody new arrives; then the hooks, whose
-    /// listener is taken out of the hub's reach before it is stopped; then
-    /// what is still to be written to the clients.
+    /// The socket first, so that nobody new arrives; then what is still to
+    /// be written to the clients.
     fn close(self) {
         let _ = std::fs::remove_file(self.hub.dirs.socket());
         self.hub.net().stop();
-        if let Some(hooks) = self.hooks {
-            hooks.shutdown();
-        }
         self.hub.drain_outboxes();
         tracing::info!("leaving");
     }

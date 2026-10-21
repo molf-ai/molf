@@ -17,11 +17,13 @@ fn session() -> SessionInfo {
         rows: 40,
         lifecycle: Lifecycle::Failed { reason: "no such file".into() },
         agent: Some(AgentInfo {
-            name: "claude".into(),
+            name: "claude-code".into(),
             state: AgentState::Waiting,
-            what: Some("permission".into()),
+            need: Some(AgentNeed::Permission),
+            message: Some("Allow Bash(cargo test)?".into()),
             seen: false,
         }),
+        notice: None,
     }
 }
 
@@ -321,4 +323,3 @@ fn a_link_survives_both_encodings() {
         assert_eq!(back.rows[0].1[0].link.as_deref(), Some("https://example.com"));
     }
 }
-

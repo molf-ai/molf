@@ -205,7 +205,8 @@ pub struct HostInfo {
     pub addrs: Vec<String>,
     pub status: HostStatus,
     pub sessions: u32,
-    /// Sessions whose agent waits for an answer and has not been seen.
+    /// Sessions that wait for the person — an agent's answer, seen or not,
+    /// or a program asking (`SessionMark::Waiting`), as the desk counts.
     pub waiting: u32,
     /// Its daemon has voice input on (V8).
     pub voice: bool,
@@ -231,20 +232,88 @@ pub enum RunsOn {
     Off { name: String },
 }
 
+/// How a row's dot looks: `molf_core::attention::mark`, the desk's rule,
+/// so that the phone and the window say the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SessionMark {
+    Rest,
+    Working,
+    /// An agent waits, or a program asked for a look (D300).
+    Waiting,
+    /// A finished turn nobody has seen.
+    Done,
+    /// A failed turn nobody has seen.
+    Failed,
+}
+
+impl From<molf_core::attention::Mark> for SessionMark {
+    fn from(mark: molf_core::attention::Mark) -> Self {
+        use molf_core::attention::Mark;
+        match mark {
+            Mark::Rest => SessionMark::Rest,
+            Mark::Working => SessionMark::Working,
+            Mark::Waiting => SessionMark::Waiting,
+            Mark::Done => SessionMark::Done,
+            Mark::Failed => SessionMark::Failed,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AgentDot {
     Present,
     Working,
     Waiting,
     Done,
-    Unknown,
+    Failed,
+}
+
+/// What a waiting agent needs; the interface names it (D299).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AgentNeedKind {
+    Permission,
+    Question,
+    Auth,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AgentRow {
     pub name: String,
     pub state: AgentDot,
+    pub need: Option<AgentNeedKind>,
+    /// The agent's own words: its question, summary or error. Data.
+    pub message: Option<String>,
     pub seen: bool,
+}
+
+/// A program's own notification (OSC 9, OSC 777, D300), its words as data.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NoticeRow {
+    /// Empty when the program gave none.
+    pub title: String,
+    pub body: String,
+}
+
+impl From<&molf_proto::ProgramNotice> for NoticeRow {
+    fn from(notice: &molf_proto::ProgramNotice) -> Self {
+        NoticeRow { title: notice.title.clone(), body: notice.body.clone() }
+    }
+}
+
+impl From<&molf_proto::AgentInfo> for AgentRow {
+    fn from(agent: &molf_proto::AgentInfo) -> Self {
+        AgentRow {
+            name: agent.name.clone(),
+            state: agent.state.into(),
+            need: agent.need.map(|need| match need {
+                molf_proto::AgentNeed::Permission => AgentNeedKind::Permission,
+                molf_proto::AgentNeed::Question => AgentNeedKind::Question,
+                molf_proto::AgentNeed::Auth => AgentNeedKind::Auth,
+            }),
+            message: agent.message.clone(),
+            seen: agent.seen,
+        }
+    }
 }
 
 /// One row of the Sessions screen.
@@ -256,6 +325,8 @@ pub struct SessionRow {
     pub cwd: String,
     pub running: bool,
     pub agent: Option<AgentRow>,
+    /// Its dot; none with neither an agent nor a program's notice.
+    pub mark: Option<SessionMark>,
 }
 
 /// A session as the phone names it (D210): its host's fingerprint and
@@ -310,25 +381,6 @@ pub fn current(wanted: Option<String>, kept: Option<String>, hosts: &[String]) -
     wanted.filter(stands).or_else(|| kept.filter(stands)).or_else(|| hosts.first().cloned())
 }
 
-/// What Stop does to a session (S2): `molf_core`'s answer, as Kotlin sees it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum Stop {
-    /// An agent ends with it: the person is asked first, and a yes ends
-    /// this incarnation — not a shell that replaced it meanwhile.
-    Ask { incarnation: u32 },
-    /// It ends at once.
-    Kill { incarnation: u32 },
-}
-
-impl From<molf_core::sessions::Stop> for Stop {
-    fn from(stop: molf_core::sessions::Stop) -> Self {
-        match stop {
-            molf_core::sessions::Stop::Ask { incarnation } => Stop::Ask { incarnation },
-            molf_core::sessions::Stop::Kill { incarnation } => Stop::Kill { incarnation },
-        }
-    }
-}
-
 /// Something that did not happen, for the person to hear (D91): what was
 /// refused, not the wire's code — the same refusal reads differently for a
 /// rename and for a keystroke. The interface finds the words.
@@ -345,6 +397,8 @@ pub enum Notice {
     CopyFailed,
     /// The daemon did not rename the session.
     RenameRefused,
+    /// The daemon did not stop the session.
+    StopRefused,
     /// A new session did not start.
     SpawnFailed,
     /// A dictation: nothing was recognised.
@@ -409,7 +463,7 @@ impl From<AgentState> for AgentDot {
             AgentState::Working => AgentDot::Working,
             AgentState::Waiting => AgentDot::Waiting,
             AgentState::Done => AgentDot::Done,
-            AgentState::Unknown => AgentDot::Unknown,
+            AgentState::Failed => AgentDot::Failed,
         }
     }
 }
@@ -423,7 +477,8 @@ impl SessionRow {
             name: s.name.clone(),
             cwd: s.cwd.display_from(home),
             running: s.lifecycle.is_running(),
-            agent: s.agent.as_ref().map(|a| AgentRow { name: a.name.clone(), state: a.state.into(), seen: a.seen }),
+            agent: s.agent.as_ref().map(AgentRow::from),
+            mark: molf_core::attention::mark(s).map(SessionMark::from),
         }
     }
 }

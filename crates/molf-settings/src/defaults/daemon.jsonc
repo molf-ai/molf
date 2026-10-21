@@ -18,6 +18,12 @@
     // Scripts for zsh, bash and fish that report the folder (OSC 7) and the
     // prompt (OSC 133). No file of yours is touched. New sessions only.
     "shell_integration": true,
+    // A program's own notifications (OSC 9, OSC 777): a note on the device
+    // you used last, like an agent waiting for you. false: ignored.
+    "notifications": true,
+    // A program's notification whose title or body contains any of these
+    // texts is dropped, e.g. ["Build succeeded"].
+    "notification_filters": [],
     // macOS: whether Option is Alt — true, "left" or "right" — or types the
     // layout's characters, as it does in every other Mac terminal (false).
     // alt-b, alt-. and alt-enter in a shell want true. New sessions only.
@@ -25,17 +31,20 @@
     "option_as_alt": false
   },
   "agents": {
-    // Claude Code and Codex started in a session get molf's hooks for that
-    // run, which is how the list learns working, waiting and done. No file
-    // of yours is changed. false: they run as ordinary programs. New
-    // sessions only.
-    "track": true,
-    // The first prompt of an agent run names a session that has no name of
-    // yours.
-    "names_from_prompt": true,
-    // The name the agent gives the conversation replaces the prompt's words
-    // once there is one, and follows it when it changes. Claude Code only.
+    // The name an agent gives the conversation names a session that has no
+    // name of yours, and follows it when it changes: the title of its own
+    // report, or — Claude Code — the one it puts in the terminal title.
     "names_from_agent": true
+  },
+  "notify": {
+    // Which of your devices shows a system notification when an agent
+    // waits or a program asks: "last_active" — the one you used last (a
+    // key, the window raised, the app opened), among those that show
+    // notifications; every device once you have been away from all of them
+    // for away_minutes, or that one has been gone half a minute. "all" —
+    // every device, always. The others still show the dot.
+    "devices": "last_active",
+    "away_minutes": 5
   },
   "voice": {
     // Off until you say so: without true, the window's dictation key

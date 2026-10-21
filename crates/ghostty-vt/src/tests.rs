@@ -662,6 +662,24 @@ mod frames {
 mod grid_access {
     use super::*;
 
+    /// D302: a shell waits only on the row its prompt began. The engine's
+    /// own "at a prompt" stays true after Enter until 133;C, which cmd and
+    /// our PowerShell never send.
+    #[test]
+    fn a_shell_waits_only_on_the_row_its_prompt_began() {
+        let mut term = term();
+        assert!(!term.at_prompt_line(), "no marks, no prompt");
+        term.feed(b"\x1b]133;A\x07$ ");
+        assert!(term.at_prompt_line());
+        term.feed(b"long-script\r\n");
+        assert!(term.cursor_at_prompt(), "the engine still says prompt");
+        assert!(!term.at_prompt_line(), "Enter left the prompt's row");
+        term.feed(b"working\r\n\x1b]133;A\x07$ ");
+        assert!(term.at_prompt_line(), "a new prompt");
+        term.feed(b"\r\n\x1b]133;A\x07two\r\nlines $ ");
+        assert!(!term.at_prompt_line(), "a second prompt line reads as busy");
+    }
+
     /// Rows of history above the screen.
     fn scrollback_rows(term: &Term) -> u64 {
         term.scrollbar().total - u64::from(term.size().1)

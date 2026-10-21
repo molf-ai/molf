@@ -33,10 +33,6 @@ pub fn alive(pid: u32) -> bool {
     unsafe { WaitForSingleObject(process.raw(), 0) == WAIT_TIMEOUT }
 }
 
-pub fn gone(pid: u32) -> bool {
-    pid != 0 && !alive(pid)
-}
-
 pub fn kill(pid: u32) -> io::Result<()> {
     // SAFETY: a plain call; the handle is owned right after.
     let process = Handle::checked(unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) })?;

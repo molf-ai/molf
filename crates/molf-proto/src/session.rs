@@ -33,26 +33,43 @@ impl Lifecycle {
     }
 }
 
-/// P21. `Unknown` is the honest answer when the adapter gives no signal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// P21, as the program reports it (OSC 7501, D297, D299): `Present` is at
+/// rest, `Failed` is a turn that ended in an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
     Present,
     Working,
     Waiting,
     Done,
-    #[default]
-    Unknown,
+    Failed,
 }
 
+/// What a waiting agent needs: the protocol's `kind`. A client names it from
+/// its catalogue; the daemon sends a kind it does not know as none, since a client would reject an unknown variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentNeed {
+    Permission,
+    Question,
+    Auth,
+}
+
+/// The program's own report, kept as it said it (D299): the label is the
+/// client's to choose, the message is data to show as it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentInfo {
-    /// `claude`, `codex`.
+    /// What the program calls itself (`claude-code`, `codex`); empty when it
+    /// gave no name.
     pub name: String,
     pub state: AgentState,
-    /// What it waits for, as the adapter put it. Data, not a label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub what: Option<String>,
+    pub need: Option<AgentNeed>,
+    /// The program's words for what it is doing, waits for, or how its turn
+    /// ended — the question itself, a summary, the error. Untrusted text,
+    /// already checked for control characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
     /// Whether the person has looked since the state last changed (P36).
     pub seen: bool,
 }
@@ -62,7 +79,7 @@ pub struct SessionInfo {
     pub id: SessionId,
     /// Grows with every new pty in this session.
     pub incarnation: u32,
-    /// The name the ladder chose (S4): person > first prompt > folder.
+    /// The name the ladder chose (S4): person > agent > folder.
     pub name: String,
     #[serde(default)]
     pub user_name: Option<String>,
@@ -73,6 +90,20 @@ pub struct SessionInfo {
     pub lifecycle: Lifecycle,
     #[serde(default)]
     pub agent: Option<AgentInfo>,
+    /// What a program here asked the person to see (OSC 9, OSC 777, D300),
+    /// until someone has: a look takes it away. Boxed: rare, and every
+    /// update about a session carries the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Box<ProgramNotice>>,
+}
+
+/// A program's notification (OSC 9 has a body only; OSC 777 a title and a
+/// body). Untrusted text, cleaned and cut to size by the daemon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramNotice {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    pub body: String,
 }
 
 /// Total rows of scrollable area, where the viewport starts, and how tall it

@@ -21,9 +21,28 @@ pub struct DaemonSettings {
     pub tray: bool,
     pub terminal: TerminalService,
     pub agents: Agents,
+    pub notify: Notify,
     pub voice: Voice,
     pub net: Net,
     pub mobile: Mobile,
+}
+
+/// Which of the devices a person uses shows a system notification (D300).
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Notify {
+    pub devices: NotifyDevices,
+    /// How long after the last sign of the person anywhere every device
+    /// notifies again, in minutes.
+    pub away_minutes: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyDevices {
+    /// The device used last; every device once the person has been away.
+    LastActive,
+    /// Every device, always.
+    All,
 }
 
 /// The network listener for the phone (MB5, D126). Off by default: there
@@ -92,6 +111,14 @@ pub struct TerminalService {
     pub shell: Option<Program>,
     pub scrollback: u32,
     pub shell_integration: bool,
+    /// Programs' notifications (OSC 9, OSC 777, D300) become notes, like an
+    /// agent waiting; off, they are ignored.
+    pub notifications: bool,
+    /// A program's notification whose title or body contains any of these
+    /// is dropped (D301): tern's `notification_filters`, without kitty's
+    /// rule language — a piece of text is what a person copies off a note
+    /// they no longer want.
+    pub notification_filters: Vec<String>,
     /// macOS only, absent on Linux where Alt is Alt; absent reads as
     /// `false`. New sessions only, like `shell`.
     #[serde(default)]
@@ -124,16 +151,11 @@ pub enum OptionSide {
     Right,
 }
 
-/// The coding agents molf follows (DM15, S4).
+/// The coding agents molf follows by what they report (S4, D297).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Agents {
-    /// New sessions get the shims that start an agent with molf's hooks.
-    /// Off: an agent runs as an ordinary program — no state, no names.
-    pub track: bool,
-    /// The first prompt of an agent run names the session (S4).
-    pub names_from_prompt: bool,
     /// The agent's own name for the conversation renames the session as it
-    /// changes, over the prompt's (D106).
+    /// changes (D106).
     pub names_from_agent: bool,
 }
 

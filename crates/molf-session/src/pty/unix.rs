@@ -10,7 +10,7 @@ use std::{
         unix::process::CommandExt,
     },
     process::Command,
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -56,13 +56,17 @@ impl Terminal {
         unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &ws) };
     }
 
-    /// The foreground process group, from the kernel.
+    /// The foreground process group, from the kernel. A group whose
+    /// process cannot be read — another user's, under `sudo`, or one whose
+    /// leader left while the group lives — is still something in front,
+    /// with no name: taken for nothing, Stop would end it unasked (D302).
     pub(crate) fn foreground(&self) -> Option<Foreground> {
         let pgid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
         if pgid <= 0 {
             return None;
         }
-        foreground_process(pgid).map(|foreground| Foreground { leader: pgid == self.child, ..foreground })
+        let unread = || Foreground { pid: pgid, comm: String::new(), cwd: None, leader: false };
+        Some(Foreground { leader: pgid == self.child, ..foreground_process(pgid).unwrap_or_else(unread) })
     }
 
     /// What the kernel does when a real terminal hangs up (see
@@ -331,9 +335,7 @@ fn read_until_exit(shared: &Shared, mut master: File, child: libc::pid_t, waker:
         };
         // `MOLF_LOG=molf_session::pty=trace`; the head is built only then.
         tracing::trace!(target: "molf_session::pty", session = shared.id.0, bytes = n, head = ?String::from_utf8_lossy(&buf[..n.min(80)]), "read");
-        shared.term.lock().unwrap().feed(&buf[..n]);
-        shared.bytes.fetch_add(n as u64, Ordering::Relaxed);
-        shared.deliver_reported();
+        shared.feed(&buf[..n]);
         shared.emit(Event::Output);
     }
     shared.input.close();

@@ -24,7 +24,7 @@
           inherit system;
           overlays = [ rust-overlay.overlays.default ];
           # The Android SDK is Google's and comes under Google's licence; the
-          # phone client (plan/mobile.md, MB-0) is built with it, and this is
+          # phone client (spec/mobile.md, MB-0) is built with it, and this is
           # the consent nix asks for before it fetches anything of it.
           config = {
             allowUnfree = true;

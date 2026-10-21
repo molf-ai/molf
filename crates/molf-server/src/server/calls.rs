@@ -40,6 +40,10 @@ impl Connection {
             Call::Rename { session, name } => ok(hub.rename(session, name)),
             Call::Kill { session, incarnation, if_idle } => self.kill(session, incarnation, if_idle),
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
+            Call::Active => {
+                hub.active(self.client);
+                CallResult::Ok
+            }
             Call::SetTheme(theme) => {
                 self.set_theme(theme);
                 CallResult::Ok
@@ -85,14 +89,6 @@ impl Connection {
                 return None;
             }
             Call::EditDaemonSettings { edits } => ok(hub.settings().edit(edits)),
-            Call::Agents { rescan: false } => CallResult::Agents { agents: hub.agents() },
-            Call::Agents { rescan: true } => {
-                // `--version` of a node CLI takes a while: answered from the
-                // thread that asks it.
-                let outbox = self.outbox.clone();
-                hub.rescan_agents(move |agents| outbox.reply(id, CallResult::Agents { agents }));
-                return None;
-            }
             Call::NetStatus => CallResult::NetStatus(hub.net_status()),
 
             // The phones (MB4).

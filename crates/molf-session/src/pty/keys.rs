@@ -17,7 +17,7 @@
 //! that asked for modifyOtherKeys gets the record too — the same bytes as
 //! the engine's default, and ConPTY would drop them either way. herdr does the same
 //! (`encode_windows_conpty_fallback`), and the bytes are theirs; that ConPTY
-//! reads them as these keys is the stand's to show (plan/windows.md, slice
+//! reads them as these keys is the stand's to show (spec/windows.md, slice
 //! 4).
 
 use crate::{KeyAction, mods};

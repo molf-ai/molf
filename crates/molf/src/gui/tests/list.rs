@@ -74,7 +74,7 @@ fn delete_in_the_name_field_is_not_stop(cx: &mut TestAppContext) {
     // Out of the field, Delete is Stop.
     cx.simulate_keystrokes(window, "ctrl-shift-b");
     cx.simulate_keystrokes(window, "delete");
-    assert_eq!(sessions(cx).len(), 1, "no agent there, so no question");
+    assert_eq!(sessions(cx).len(), 1, "a shell at its prompt, so no question");
 }
 
 /// S2, S3: a row dragged above another moves there.
@@ -212,22 +212,17 @@ fn a_session_is_brought_here_and_a_lone_window_goes_back(cx: &mut TestAppContext
 }
 
 /// A question asked in a dialog keeps the keyboard while the layout changes
-/// behind it: here the Stop question about an agent, and another session
-/// ending — with a tab and without one.
+/// behind it: here the Stop question about a running program (D302), and
+/// another session ending — with a tab and without one.
 #[gpui_kit::test]
 fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext) {
-    let window = start(cx, 4);
-    change(cx, 1, |info| {
-        info.agent = Some(molf_proto::AgentInfo {
-            name: "claude".into(),
-            state: molf_proto::AgentState::Working,
-            what: None,
-            seen: true,
-        })
-    });
+    let daemon = Daemon::default();
+    let window = start_with(cx, 4, daemon.clone());
     // Session 3 hidden: its tab closed, the session alive.
     hide(cx, 3);
-    // Into the list, up to the first row, Stop: the agent makes it a question.
+    daemon.0.busy.borrow_mut().insert(1);
+    // Into the list, up to the first row, Stop: the daemon refuses, naming
+    // the program, and the refusal makes it a question.
     cx.simulate_keystrokes(window, "ctrl-shift-b");
     for _ in 0..3 {
         cx.simulate_keystrokes(window, "up");
@@ -242,6 +237,8 @@ fn a_dialog_keeps_the_keyboard_while_the_layout_changes(cx: &mut TestAppContext)
     let (open, asked) = focus(cx);
     assert!(open, "the question is asked");
     assert_eq!(sessions(cx).len(), 4, "and nothing is stopped yet");
+    let last = daemon.0.calls.borrow().last().cloned();
+    assert!(matches!(last, Some(Call::Kill { session: molf_proto::SessionId(1), if_idle: true, .. })), "{last:?}");
 
     for gone in [3, 4] {
         cx.update(|cx| {

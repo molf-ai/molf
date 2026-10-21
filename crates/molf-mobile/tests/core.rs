@@ -13,7 +13,7 @@ use std::{
 };
 
 use molf_client::{Client, Event};
-use molf_mobile::{Core, HostKind, HostReason, Listener, MemoryStorage, Notice, RunsOn, Stop};
+use molf_mobile::{Core, HostKind, HostReason, Listener, MemoryStorage, Notice, RunsOn};
 use molf_platform::Dirs;
 use molf_proto::*;
 
@@ -165,6 +165,7 @@ struct Noted {
     notices: Mutex<Vec<Notice>>,
     attention: Mutex<Vec<(u64, String, Option<molf_mobile::AgentDot>)>>,
     dictations: Mutex<Vec<Dictated>>,
+    stops: Mutex<Vec<(u64, u32, String)>>,
 }
 
 impl Listener for Noted {
@@ -183,8 +184,16 @@ impl Listener for Noted {
     fn notice(&self, _host: String, notice: Notice) {
         self.notices.lock().unwrap().push(notice);
     }
-    fn attention(&self, _host: String, session: u64, name: String, state: molf_mobile::AgentDot) {
-        self.attention.lock().unwrap().push((session, name, Some(state)));
+    fn attention(
+        &self,
+        _host: String,
+        session: u64,
+        name: String,
+        agent: Option<molf_mobile::AgentRow>,
+        _notice: Option<molf_mobile::NoticeRow>,
+    ) {
+        let state = agent.map(|a| a.state);
+        self.attention.lock().unwrap().push((session, name, state));
     }
     fn attention_gone(&self, _host: String, session: u64) {
         self.attention.lock().unwrap().push((session, String::new(), None));
@@ -199,6 +208,9 @@ impl Listener for Noted {
         daemon_on: Option<String>,
     ) {
         self.dictations.lock().unwrap().push((session, text, delivered, failure, daemon_on));
+    }
+    fn stop_asked(&self, _host: String, session: u64, incarnation: u32, program: String) {
+        self.stops.lock().unwrap().push((session, incarnation, program));
     }
 }
 
@@ -631,13 +643,41 @@ fn the_phone_starts_names_moves_and_stops_sessions() {
     core.reorder(host.clone(), other.id.0, 1);
     assert!(until(|| core.sessions(host.clone()).last().is_some_and(|s| s.id == other.id.0)));
 
-    // A shell at its prompt goes without a question (S2), and Stop names
-    // the process the row showed.
-    let Some(Stop::Kill { incarnation }) = core.stop_of(host.clone(), id) else { panic!("a shell is asked about") };
-    core.stop_session(host.clone(), id, incarnation);
-    assert!(until(|| !daemon.hub.has_session(SessionId(id))));
+    // A shell at its prompt goes without a question (S2, D302). One still
+    // reading its startup files may be running something there, and is
+    // asked about: the Stop is repeated until the shell waits.
+    assert!(until(|| {
+        core.stop(host.clone(), id);
+        std::thread::sleep(Duration::from_millis(100));
+        !daemon.hub.has_session(SessionId(id))
+    }));
     assert!(until(|| core.sessions(host.clone()).len() == 1));
-    assert_eq!(core.stop_of(host.clone(), id), None, "gone: nothing to stop");
+    core.stop(host.clone(), id);
+    noted.stops.lock().unwrap().clear();
+
+    // A program running is asked about by its name; a yes ends the
+    // process asked about.
+    let busy = match desk.call_blocking(
+        Call::Spawn(Spawn {
+            cwd: WirePath::new(&folder),
+            program: Some("sleep".into()),
+            args: vec!["30".into()],
+            cols: 80,
+            rows: 24,
+            name: None,
+        }),
+        WAIT,
+    ) {
+        CallResult::Spawned { session } => session,
+        other => panic!("spawn: {other:?}"),
+    };
+    assert!(until(|| core.sessions(host.clone()).iter().any(|s| s.id == busy.id.0)));
+    core.stop(host.clone(), busy.id.0);
+    assert!(until(|| !noted.stops.lock().unwrap().is_empty()));
+    assert_eq!(*noted.stops.lock().unwrap(), [(busy.id.0, busy.incarnation, "sleep".to_string())]);
+    assert!(daemon.hub.has_session(busy.id), "asked, not stopped");
+    core.stop_session(host.clone(), busy.id.0, busy.incarnation);
+    assert!(until(|| !daemon.hub.has_session(busy.id)));
     // A rename of a session that is gone says that, not that the
     // terminal did not take some input.
     core.rename(host.clone(), id, Some("gone".into()));
@@ -738,19 +778,36 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
     let host = core.pair(link_of(&desk)).expect("paired");
     assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
-    let session = spawn(&desk, &folder, "agent");
+    // A program of its own, not the shell: the shell's first prompt (OSC 133
+    // A) may arrive after the reports below, and a prompt ends an agent.
+    let program = if cfg!(windows) { ("cmd.exe", vec!["/d", "/k"]) } else { ("/bin/sh", vec!["-c", "exec sleep 600"]) };
+    let session = match desk.call_blocking(
+        Call::Spawn(Spawn {
+            cwd: WirePath::new(&folder),
+            program: Some(program.0.into()),
+            args: program.1.into_iter().map(String::from).collect(),
+            cols: 80,
+            rows: 24,
+            name: Some("agent".into()),
+        }),
+        WAIT,
+    ) {
+        CallResult::Spawned { session } => session,
+        other => panic!("spawn: {other:?}"),
+    };
     assert!(until(|| !names(&core, &host).is_empty()));
 
-    let event = |signal| molf_agents::HookEvent {
-        session: session.id.0,
-        incarnation: session.incarnation,
-        run: "r1".into(),
-        agent: molf_agents::Agent::Claude,
-        signal,
+    let report = |state| molf_session::ProgramStatus {
+        id: None,
+        state,
+        kind: Some("permission".into()),
+        app: Some("claude-code".into()),
+        title: None,
+        msg: None,
     };
-    daemon.hub.agent_event(event(molf_agents::Signal::Started));
-    daemon.hub.agent_event(event(molf_agents::Signal::Working));
-    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into() }));
+    use molf_session::StatusState::{Blocked, Working};
+    daemon.hub.agent_status(session.id, report(Working));
+    daemon.hub.agent_status(session.id, report(Blocked));
     assert!(until(|| noted
         .attention
         .lock()
@@ -759,13 +816,14 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
         .any(|(s, _, k)| *s == session.id.0 && *k == Some(molf_mobile::AgentDot::Waiting))));
     let count = noted.attention.lock().unwrap().len();
     // The same state again: no second note.
-    daemon.hub.agent_event(event(molf_agents::Signal::Waiting { what: "permission".into() }));
+    daemon.hub.agent_status(session.id, report(Blocked));
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(noted.attention.lock().unwrap().len(), count);
+    assert_eq!(noted.attention.lock().unwrap().len(), count, "{:?}", noted.attention.lock().unwrap());
     // Seen from the phone: the note is taken back.
     core.mark_seen(host.clone(), session.id.0);
     assert!(until(|| noted.attention.lock().unwrap().iter().any(|(s, _, k)| *s == session.id.0 && k.is_none())));
-    assert_eq!(core.hosts()[0].waiting, 0);
+    // Seen, it still waits for its answer: counted as the desk counts it.
+    assert_eq!(core.hosts()[0].waiting, 1);
 }
 
 #[test]
@@ -837,7 +895,15 @@ impl Listener for Echo {
     fn screen_changed(&self, _host: String, _session: u64) {}
     fn settings_changed(&self, _host: String) {}
     fn notice(&self, _host: String, _notice: Notice) {}
-    fn attention(&self, _host: String, _session: u64, _name: String, _state: molf_mobile::AgentDot) {}
+    fn attention(
+        &self,
+        _host: String,
+        _session: u64,
+        _name: String,
+        _agent: Option<molf_mobile::AgentRow>,
+        _notice: Option<molf_mobile::NoticeRow>,
+    ) {
+    }
     fn attention_gone(&self, _host: String, _session: u64) {}
     fn dictation_done(
         &self,
@@ -849,6 +915,7 @@ impl Listener for Echo {
         _daemon_on: Option<String>,
     ) {
     }
+    fn stop_asked(&self, _host: String, _session: u64, _incarnation: u32, _program: String) {}
 }
 
 #[test]

@@ -1,9 +1,9 @@
-//! The daemon's pages that are its own configuration: Sessions, Agents and
-//! each agent, Background (C13). Values come from the daemon and edits go
+//! The daemon's pages that are its own configuration: Sessions, Agents,
+//! Background (C13). Values come from the daemon and edits go
 //! to it; nothing here reads `daemon.json` itself.
 
 use gpui_kit::component::{
-    Disableable as _, Sizable as _, WindowExt as _,
+    Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::DialogFooter,
     h_flex,
@@ -14,16 +14,16 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
     Subscription, Window, div, prelude::*,
 };
-use molf_proto::{AgentHooks, AgentState, Call, CallResult, InstalledAgent};
+use molf_proto::AgentState;
 use serde_json::Value;
 
 use super::{
-    Agent, Section, SettingsView, daemon_set, mono,
-    widgets::{Colors, card, choice, danger_button, letter, note, row, section, select, switch, tag, text_row},
+    SettingsView, daemon_set, mono,
+    widgets::{Colors, card, choice, danger_button, note, row, select, switch, tag},
     with_shell,
 };
 use crate::gui::scale::rems_from_px;
-use crate::gui::{assets::Glyph, shell};
+use crate::gui::shell;
 use crate::t;
 
 pub struct State {
@@ -32,9 +32,6 @@ pub struct State {
     /// A shell by path, for "Other…".
     other_shell: Entity<InputState>,
     other: bool,
-    /// The agents as the daemon last said; `None` until it has.
-    agents: Option<Vec<InstalledAgent>>,
-    rescanning: bool,
 }
 
 impl State {
@@ -59,23 +56,7 @@ impl State {
         subscriptions.push(commit(&scrollback, |view, _, cx| view.commit_scrollback(cx))(cx, window));
         subscriptions.push(commit(&idle, |view, _, cx| view.commit_idle(cx))(cx, window));
         subscriptions.push(commit(&other_shell, |view, _, cx| view.commit_other_shell(cx))(cx, window));
-        Self { scrollback, idle, other_shell, other: false, agents: None, rescanning: false }
-    }
-
-    pub fn ask_agents(&mut self, rescan: bool, cx: &mut Context<SettingsView>) {
-        let view = cx.weak_entity();
-        self.rescanning = rescan;
-        shell::later(cx, move |shell, _| {
-            shell.request(shell.settings_host(), Call::Agents { rescan }, move |_, result, cx| {
-                let _ = view.update(cx, |view, cx| {
-                    view.daemon.rescanning = false;
-                    if let CallResult::Agents { agents } = result {
-                        view.daemon.agents = Some(agents);
-                    }
-                    cx.notify();
-                });
-            });
-        });
+        Self { scrollback, idle, other_shell, other: false }
     }
 }
 
@@ -243,207 +224,18 @@ impl SettingsView {
     pub(super) fn agents_page(&mut self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return self.waiting(colors, cx) };
-        let agents = daemon.settings.agents.clone();
-        let every = card(
-            colors,
-            [
-                row(
-                    colors,
-                    t!("settings-track"),
-                    Some(t!("settings-track-about").into()),
-                    switch("agents-track", t!("settings-track"), agents.track, |on, _, cx| {
-                        with_shell(cx, move |shell, cx| {
-                            shell.edit_daemon(vec![daemon_set(&["agents", "track"], on)], cx)
-                        })
-                    }),
-                ),
-                row(
-                    colors,
-                    t!("settings-names-from-prompt"),
-                    Some(t!("settings-names-from-prompt-about").into()),
-                    switch(
-                        "names-from-prompt",
-                        t!("settings-names-from-prompt"),
-                        agents.names_from_prompt,
-                        |on, _, cx| {
-                            with_shell(cx, move |shell, cx| {
-                                shell.edit_daemon(vec![daemon_set(&["agents", "names_from_prompt"], on)], cx)
-                            })
-                        },
-                    ),
-                ),
-            ],
-        );
-        let font = mono(cx);
-        let found = self.daemon.agents.clone().unwrap_or_default();
-        let on_path = found.iter().filter(|agent| agent.path.is_some()).count();
-        let view = cx.entity();
-        let rows = Agent::ALL.into_iter().map(|agent| {
-            let info = found.iter().find(|found| found.name == agent.command());
-            let (state, warn) = self.agent_state(agent, info, cx);
-            let view = view.clone();
-            h_flex()
-                .id(SharedString::from(format!("agent-row-{}", agent.command())))
-                .debug_selector(move || format!("agent-row-{}", agent.command()))
-                .min_h(rems_from_px(56.))
-                .px_4()
-                .py(rems_from_px(10.))
-                .gap_3()
-                .items_center()
-                .cursor_pointer()
-                .hover(|this| this.bg(colors.selected.opacity(0.5)))
-                .on_click(move |_, _, cx| view.update(cx, |view, cx| view.go(Section::Agent(agent), cx)))
-                .child(letter(colors, agent.letter(), 28.))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .gap(rems_from_px(2.))
-                        .child(
-                            h_flex().gap(rems_from_px(6.)).items_center().text_sm().child(agent.name()).child(
-                                div()
-                                    .font_family(font.clone())
-                                    .text_xs()
-                                    .text_color(colors.description)
-                                    .child(agent.command()),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .line_height(rems_from_px(17.))
-                                .text_color(if warn { colors.warning } else { colors.description })
-                                .child(state),
-                        ),
-                )
-                .child(gpui_kit::component::Icon::new(Glyph::ChevronRight).size_3p5().text_color(colors.description))
-                .into_any_element()
-        });
-        let refresh = Button::new("agents-refresh")
-            .label(t!("settings-refresh"))
-            .small()
-            .outline()
-            .tooltip(t!("settings-refresh-about"))
-            .loading(self.daemon.rescanning)
-            .on_click(cx.listener(|view, _, _, cx| view.daemon.ask_agents(true, cx)));
-        v_flex()
-            .gap_6()
-            .child(section(colors, t!("settings-every-agent"), every))
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .px_1()
-                            .items_center()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .child(super::widgets::caption_text(colors, t!("settings-found", count = on_path))),
-                            )
-                            .child(refresh),
-                    )
-                    .child(card(colors, rows))
-                    .child(note(colors, t!("settings-agents-note"))),
-            )
-            .into_any_element()
-    }
-
-    /// What an agent's row says about it, and whether it wants attention.
-    fn agent_state(&self, agent: Agent, info: Option<&InstalledAgent>, cx: &App) -> (String, bool) {
-        let shell = shell::shell(cx);
-        let track =
-            shell.read(cx).daemon_settings_of(self.about(cx)).is_some_and(|daemon| daemon.settings.agents.track);
-        let now = shell
-            .read(cx)
-            .sessions_of(shell.read(cx).settings_host())
-            .iter()
-            .filter(|s| s.agent.as_ref().is_some_and(|a| a.name == agent.command()))
-            .count();
-        let Some(info) = info else { return (t!("settings-agent-checking"), false) };
-        match &info.hooks {
-            _ if !track => (t!("settings-agent-untracked"), false),
-            AgentHooks::Checking => (t!("settings-agent-checking"), false),
-            AgentHooks::Attached if info.path.is_none() => (t!("settings-agent-not-found"), false),
-            AgentHooks::Attached => (t!("settings-agent-tracked", sessions = now), false),
-            AgentHooks::TooOld { minimum } => (t!("settings-agent-too-old", minimum = minimum.as_str()), true),
-            AgentHooks::Unreadable => (t!("settings-agent-unreadable"), true),
-            AgentHooks::Failed { detail } => (t!("settings-agent-failed", detail = detail.as_str()), true),
-        }
-    }
-
-    pub(super) fn agent_page(&mut self, agent: Agent, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
-        let shell = shell::shell(cx);
-        let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return self.waiting(colors, cx) };
         let names_from_agent = daemon.settings.agents.names_from_agent;
-        let font = mono(cx);
-        let info =
-            self.daemon.agents.as_ref().and_then(|found| found.iter().find(|f| f.name == agent.command()).cloned());
-        let (state, warn) = self.agent_state(agent, info.as_ref(), cx);
-        let path: AnyElement = match info.as_ref().and_then(|info| info.path.as_ref()) {
-            Some(path) => div()
-                .max_w(rems_from_px(300.))
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .font_family(font.clone())
-                .text_size(rems_from_px(13.))
-                .child(path.display_from(shell.read(cx).home_of(self.about(cx))))
-                .into_any_element(),
-            None => div()
-                .text_xs()
-                .text_color(colors.description)
-                .child(t!("settings-agent-not-on-path"))
-                .into_any_element(),
-        };
-        let version = info.as_ref().and_then(|info| info.version.clone());
-        let program = card(
+        let names = row(
             colors,
-            [
-                row(
-                    colors,
-                    t!("settings-agent-command"),
-                    Some(t!("settings-agent-command-about", command = agent.command()).into()),
-                    path,
-                ),
-                h_flex()
-                    .min_h(rems_from_px(48.))
-                    .px_4()
-                    .py(rems_from_px(10.))
-                    .gap_4()
-                    .items_center()
-                    .child(div().flex_1().text_sm().child(t!("settings-agent-state")))
-                    .children(
-                        version
-                            .map(|v| div().font_family(font.clone()).text_xs().text_color(colors.description).child(v)),
-                    )
-                    .child(
-                        div()
-                            .text_size(rems_from_px(13.))
-                            .text_color(if warn { colors.warning } else { colors.description })
-                            .child(state),
-                    )
-                    .into_any_element(),
-            ],
+            t!("settings-follow-title"),
+            Some(t!("settings-follow-title-about").into()),
+            switch("names-from-agent", t!("settings-follow-title"), names_from_agent, |on, _, cx| {
+                with_shell(cx, move |shell, cx| {
+                    shell.edit_daemon(vec![daemon_set(&["agents", "names_from_agent"], on)], cx)
+                })
+            }),
         );
-        let names = match agent {
-            Agent::Claude => row(
-                colors,
-                t!("settings-follow-title"),
-                Some(t!("settings-follow-title-about").into()),
-                switch("names-from-agent", t!("settings-follow-title"), names_from_agent, |on, _, cx| {
-                    with_shell(cx, move |shell, cx| {
-                        shell.edit_daemon(vec![daemon_set(&["agents", "names_from_agent"], on)], cx)
-                    })
-                }),
-            ),
-            Agent::Codex => text_row(colors, t!("settings-codex-names"), Some(t!("settings-codex-names-about").into())),
-        };
-        v_flex()
-            .gap_6()
-            .child(section(colors, t!("settings-program"), program))
-            .child(section(colors, t!("settings-names"), card(colors, [names])))
-            .child(note(colors, t!("settings-agent-note")))
-            .into_any_element()
+        v_flex().gap_6().child(card(colors, [names])).child(note(colors, t!("settings-agents-note"))).into_any_element()
     }
 
     pub(super) fn background_page(

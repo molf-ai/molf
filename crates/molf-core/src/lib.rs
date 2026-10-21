@@ -14,7 +14,10 @@
 //! - [`status`] — how a host stands, as a function of its link;
 //! - [`sessions`] — every host's sessions as one list and the person's
 //!   order;
-//! - [`attention`] — what agents ask of the person: notes and "seen";
+//! - [`attention`] — what agents and programs ask of the person: notes
+//!   after their second, "seen", and the mark every client draws;
+//! - [`presence`] — when to tell a daemon the person is here, so that only
+//!   the device they are at notifies;
 //! - [`lists`] — the two above held together: a daemon's news reaches
 //!   both through one `apply`;
 //! - [`layout`] — the window's windows and tabs against the sessions: the
@@ -28,7 +31,7 @@
 //!   that may run anywhere (voice), and whether there is a choice to show.
 //!
 //! No GPUI, UniFFI, threads, sockets or clock here: time comes in as
-//! events, and a try's number makes news of an older one stale by type.
+//! events or arguments, and a try's number makes news of an older one stale by type.
 
 pub mod attention;
 pub mod hosts;
@@ -37,6 +40,7 @@ pub mod link;
 mod list;
 pub mod lists;
 pub mod order;
+pub mod presence;
 pub mod provider;
 pub mod retry;
 pub mod sessions;

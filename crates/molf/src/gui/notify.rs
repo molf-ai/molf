@@ -1,6 +1,6 @@
 //! Agent notifications on the desktop (S11), one per session: the
-//! freedesktop server on Linux, the shell's toasts on Windows, the Kit's own
-//! elsewhere.
+//! freedesktop server on Linux, GPUI's system notifications on Windows and
+//! macOS — the shell's toasts, `UNUserNotificationCenter` (D301).
 //!
 //! On Linux they go to `org.freedesktop.Notifications` from here rather than
 //! through GPUI's system notifications: those carry a title and a body and
@@ -10,60 +10,68 @@
 //! Here a session's newer note replaces its older one, and a note goes once
 //! the session has been seen or has ended.
 
-/// What a note says: the session as the list names it, what happened, and
-/// where. The name leads because it is what tells one note from the next.
+/// What a note says: the session as the list names it, and what happened.
+/// The name leads because it is what tells one note from the next;
+/// anything more — the folder, the agent's words — is read once and
+/// skipped ever after (D305).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub title: String,
-    pub status: String,
-    pub folder: String,
+    /// The event in the catalogue's words; a program's own words for its
+    /// notice.
+    pub body: String,
     /// Shown without the desktop's sound (`agent.sound`).
     pub quiet: bool,
 }
 
-impl Note {
-    /// The body as plain text, one fact per line.
-    pub fn body(&self) -> String {
-        format!("{}\n{}", self.status, self.folder)
+/// How much of a program's words a note carries: a notification is a
+/// glance, and the session holds the rest.
+const WORDS: usize = 200;
+
+/// A program's words for one line of a note: on one line, cut to size.
+pub fn shorten(words: &str) -> String {
+    let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= WORDS {
+        return line;
     }
+    let mut cut: String = line.chars().take(WORDS).collect();
+    cut.push('…');
+    cut
 }
 
-#[cfg(target_os = "linux")]
+// The tests show notes through GPUI's on every platform: the test platform
+// records them, and a session bus is not the tests' to talk to.
+#[cfg(all(target_os = "linux", not(test)))]
 pub use linux::Desktop;
-#[cfg(windows)]
-pub use windows::Desktop;
+#[cfg(any(windows, target_os = "macos", test))]
+pub use system::Desktop;
+#[cfg(target_os = "macos")]
+pub use system::allowed;
 
-#[cfg(not(any(target_os = "linux", windows)))]
-use super::table::Key;
-
-/// Elsewhere — macOS — none: `Shell` falls back to the Kit's notifications
-/// when this is `None`.
-#[cfg(not(any(target_os = "linux", windows)))]
-pub struct Desktop;
-
-#[cfg(not(any(target_os = "linux", windows)))]
-impl Desktop {
-    pub fn connect(_clicked: impl Fn(Key) + Send + 'static, _cx: &gpui_kit::App) -> Option<Self> {
-        None
-    }
-    pub fn show(&self, _session: Key, _note: Note, _cx: &gpui_kit::App) {}
-    pub fn retract(&self, _session: Key, _cx: &gpui_kit::App) {}
-}
-
-/// The shell's own toast through GPUI, which on Windows can take one back
-/// (`Hide`) — tagged with the session, so a newer note replaces its older
-/// one and a seen or ended session takes it away, as on Linux. A note the
-/// Kit pushes stays until it times out, and a toast left on screen is what
-/// the shell gives the front to when a window goes (seen on the stand).
-#[cfg(any(windows, test))]
-#[cfg_attr(not(windows), allow(dead_code))]
-mod windows {
+/// The system's own notifications through GPUI, which can take one back —
+/// `Hide` of the toast on Windows, the delivered request on macOS — tagged
+/// with the session, so a newer note replaces its older one and a seen or
+/// ended session takes it away, as on Linux. A note the Kit pushes
+/// (`in_app_and_system`) did neither: on macOS it came twice, a toast and
+/// the system's, and stayed; on Windows a toast left on screen is what the
+/// shell gives the front to when a window goes (seen on the stand).
+///
+/// No delegate of molf's on macOS: the notification center has one, GPUI's,
+/// and a second would take the clicks from it (D301).
+#[cfg(any(windows, target_os = "macos", test))]
+mod system {
     use super::{super::table::Key, Note};
 
     pub struct Desktop;
 
     impl Desktop {
+        /// `None` where the system would show nothing: on macOS outside a
+        /// bundle (`cargo run`), where GPUI turns its notifications off.
         pub fn connect(clicked: impl Fn(Key) + Send + 'static, cx: &gpui_kit::App) -> Option<Self> {
+            #[cfg(target_os = "macos")]
+            if objc2_foundation::NSBundle::mainBundle().bundleIdentifier().is_none() {
+                return None;
+            }
             cx.on_system_notification_response(move |response, _| {
                 if let Some(session) = session_of_tag(&response.tag) {
                     clicked(session);
@@ -76,14 +84,34 @@ mod windows {
             cx.show_system_notification(gpui_kit::SystemNotification {
                 tag: note_tag(session).into(),
                 title: note.title.clone().into(),
-                body: note.body().into(),
+                body: note.body.clone().into(),
                 actions: Vec::new(),
+                sound: !note.quiet,
             });
         }
 
         pub fn retract(&self, session: Key, cx: &gpui_kit::App) {
             cx.dismiss_system_notification(&note_tag(session));
         }
+    }
+
+    /// Whether macOS lets molf notify: `false` once the person said no, in
+    /// the prompt or in System Settings. Posting says nothing either way —
+    /// a turned-off notification is accepted and never shown (orca met the
+    /// same). Reading the settings needs no delegate, so GPUI's stays.
+    #[cfg(target_os = "macos")]
+    pub fn allowed(answer: impl FnOnce(bool) + Send + 'static) {
+        use objc2_user_notifications::{UNAuthorizationStatus, UNNotificationSettings, UNUserNotificationCenter};
+        let answer = parking_lot::Mutex::new(Some(answer));
+        let block = block2::RcBlock::new(move |settings: std::ptr::NonNull<UNNotificationSettings>| {
+            // SAFETY: the center hands a valid settings object for the
+            // duration of the call.
+            let status = unsafe { settings.as_ref() }.authorizationStatus();
+            if let Some(answer) = answer.lock().take() {
+                answer(status != UNAuthorizationStatus::Denied);
+            }
+        });
+        UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&block);
     }
 
     /// A session's note: its tag, and the session back from it when the
@@ -112,6 +140,7 @@ mod windows {
 }
 
 #[cfg(target_os = "linux")]
+#[cfg_attr(test, allow(dead_code))]
 mod linux {
     use std::{
         collections::HashMap,
@@ -167,6 +196,10 @@ mod linux {
             let connection = Connection::session()
                 .inspect_err(|error| tracing::warn!("notifications: no session bus: {error}"))
                 .ok()?;
+            Self::over(connection, clicked)
+        }
+
+        fn over(connection: Connection, clicked: impl Fn(Key) + Send + 'static) -> Option<Self> {
             let shown = Arc::new(Mutex::new(Shown::default()));
             let (commands, received) = mpsc::channel();
             let sender = {
@@ -209,10 +242,16 @@ mod linux {
             match command {
                 Command::Show(session, note) => {
                     let replaces = shown.lock().0.get(&session).copied();
-                    let body = if markup { escape(&note.body()) } else { note.body() };
+                    let body = if markup { escape(&note.body) } else { note.body.clone() };
                     let mut hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from(APP))]);
+                    // A server plays nothing without a sound named — GNOME
+                    // Shell, mako and dunst alike — so a note that sounds
+                    // names the theme's one for a message that wants an
+                    // answer (the freedesktop sound naming spec).
                     if note.quiet {
                         hints.insert("suppress-sound", zbus::zvariant::Value::from(true));
+                    } else {
+                        hints.insert("sound-name", zbus::zvariant::Value::from("message-new-instant"));
                     }
                     let show = t!("notify-show");
                     let actions = [DEFAULT_ACTION, show.as_str()];
@@ -292,11 +331,136 @@ mod linux {
 
     #[cfg(test)]
     mod tests {
+        use std::{
+            io::{BufRead as _, BufReader},
+            process::{self, Child, Stdio},
+            time::{Duration, Instant},
+        };
+
         use super::*;
 
         #[test]
         fn markup_characters_in_a_body_are_text() {
             assert_eq!(escape("~/a<b>&c"), "~/a&lt;b&gt;&amp;c");
+        }
+
+        /// A notification server of the test's own, on a bus of its own:
+        /// what it was asked, and the ids it gave.
+        #[derive(Default)]
+        struct Server {
+            calls: Arc<Mutex<Vec<String>>>,
+            next: u32,
+        }
+
+        #[zbus::interface(name = "org.freedesktop.Notifications")]
+        impl Server {
+            fn get_capabilities(&self) -> Vec<String> {
+                vec!["body".into(), "actions".into()]
+            }
+
+            #[allow(clippy::too_many_arguments)]
+            fn notify(
+                &mut self,
+                _app: String,
+                replaces: u32,
+                _icon: String,
+                summary: String,
+                body: String,
+                _actions: Vec<String>,
+                hints: HashMap<String, zbus::zvariant::OwnedValue>,
+                _timeout: i32,
+            ) -> u32 {
+                let id = if replaces == 0 {
+                    self.next += 1;
+                    self.next
+                } else {
+                    replaces
+                };
+                let quiet = hints.contains_key("suppress-sound");
+                self.calls.lock().push(format!("notify {id} {summary}: {body} quiet={quiet}"));
+                id
+            }
+
+            fn close_notification(&self, id: u32) {
+                self.calls.lock().push(format!("close {id}"));
+            }
+        }
+
+        struct Bus(Child);
+
+        impl Drop for Bus {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        fn until(what: impl Fn() -> bool) -> bool {
+            let end = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < end {
+                if what() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        }
+
+        fn note(body: &str, quiet: bool) -> Note {
+            Note { title: "build".into(), body: body.into(), quiet }
+        }
+
+        /// D301: a session's note replaces its older one, goes when taken
+        /// back, says whether it sounds, and a click names the session.
+        #[test]
+        fn a_note_is_replaced_closed_and_clicked_through_on_the_bus() {
+            let mut daemon = process::Command::new("dbus-daemon")
+                .args(["--session", "--nofork", "--print-address=1"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("dbus-daemon from the dev shell");
+            let mut address = String::new();
+            BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut address).unwrap();
+            let _bus = Bus(daemon);
+            let address = address.trim();
+
+            let server = Server::default();
+            let calls = server.calls.clone();
+            let served = zbus::blocking::connection::Builder::address(address)
+                .unwrap()
+                .name(DESTINATION)
+                .unwrap()
+                .serve_at(PATH, server)
+                .unwrap()
+                .build()
+                .unwrap();
+            let client = zbus::blocking::connection::Builder::address(address).unwrap().build().unwrap();
+            let clicks = Arc::new(Mutex::new(Vec::new()));
+            let desktop = {
+                let clicks = clicks.clone();
+                Desktop::over(client, move |session| clicks.lock().push(session)).unwrap()
+            };
+            let session = Key::new(0, 7);
+            let said = |n: usize| until(|| calls.lock().len() >= n);
+
+            desktop.commands.send(Command::Show(session, note("Waiting for you", false))).unwrap();
+            assert!(said(1));
+            desktop.commands.send(Command::Show(session, note("Finished its turn", true))).unwrap();
+            assert!(said(2));
+            assert_eq!(
+                calls.lock()[..],
+                ["notify 1 build: Waiting for you quiet=false", "notify 1 build: Finished its turn quiet=true",],
+                "the newer replaces the older"
+            );
+
+            served.emit_signal(None::<()>, PATH, DESTINATION, "ActionInvoked", &(1u32, DEFAULT_ACTION)).unwrap();
+            assert!(until(|| clicks.lock()[..] == [session]), "the click names the session");
+
+            desktop.commands.send(Command::Retract(session)).unwrap();
+            assert!(said(3));
+            assert_eq!(calls.lock()[2], "close 1");
         }
     }
 }

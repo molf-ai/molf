@@ -26,7 +26,7 @@ let
       ../crates/molf-keymap/keymaps
       ../crates/molf-settings/src/defaults
       ../crates/molf-server/i18n
-      # The musl build's linker (plan/remote.md).
+      # The musl build's linker (spec/remote.md).
       ../.cargo/config.toml
       ../tools/build-id.rs
     ];
@@ -96,7 +96,7 @@ let
     underscored = builtins.replaceStrings [ "-" ] [ "_" ] target;
   in {
     # Static, musl, baseline CPU — the same file that would go to a server
-    # (plan/remote.md, D202). The C of `ring` is compiled and the whole
+    # (spec/remote.md, D202). The C of `ring` is compiled and the whole
     # linked by the wrappers the dev shell uses (`.cargo/config.toml`), so no
     # nixpkgs cross stdenv is involved.
     nativeBuildInputs = [ pkgs.zig_0_16 ];

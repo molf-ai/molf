@@ -19,8 +19,9 @@ use gpui_kit::{
     AnyElement, App, Context, DragMoveEvent, Entity, FocusHandle, Focusable, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
+use molf_core::attention::Mark;
 use molf_keymap::actions::sessions::*;
-use molf_proto::{AgentState, SessionInfo};
+use molf_proto::SessionInfo;
 
 use super::{
     host::status::{Action, Status},
@@ -34,19 +35,19 @@ mod row;
 
 use row::Row;
 
-/// The agent's state as a dot (S8), on the row and on the tab alike; nothing
-/// when there is no agent. Colour is never the only signal: waiting is a
-/// thick ring, a finished turn not yet seen a filled dot, working a filled
-/// dot of the accent, anything else a thin ring.
+/// The session's mark as a dot (S8, `molf_core::attention::mark`), on the
+/// row and on the tab alike; nothing with neither an agent nor a program's
+/// notice. Colour is never the only signal: waiting — or a program asking —
+/// is a thick ring, a finished turn not yet seen a filled dot — of the
+/// danger colour when it ended in an error (D299) — working a filled dot of
+/// the accent, anything else a thin ring.
 pub fn agent_dot(info: &SessionInfo, theme: &gpui_kit::component::Theme) -> Option<gpui_kit::Div> {
-    let agent = info.agent.as_ref()?;
-    let (color, hollow, thick) = match (agent.state, agent.seen) {
-        (AgentState::Waiting, _) => (theme.warning, true, true),
-        (AgentState::Done, false) => (theme.success, false, false),
-        (AgentState::Working, _) => (theme.primary, false, false),
-        (AgentState::Done, true) | (AgentState::Present, _) | (AgentState::Unknown, _) => {
-            (theme.muted_foreground, true, false)
-        }
+    let (color, hollow, thick) = match molf_core::attention::mark(info)? {
+        Mark::Waiting => (theme.warning, true, true),
+        Mark::Done => (theme.success, false, false),
+        Mark::Failed => (theme.danger, false, false),
+        Mark::Working => (theme.primary, false, false),
+        Mark::Rest => (theme.muted_foreground, true, false),
     };
     Some(
         div()
@@ -184,38 +185,10 @@ impl SessionList {
         }
     }
 
-    /// Stop (S2): with a living agent, a question first; the answer "no"
-    /// leaves the session as it was.
+    /// Stop (S2, D302): the daemon decides whether to ask.
     fn stop(&mut self, session: Key, window: &mut Window, cx: &mut Context<Self>) {
-        let shell = shell::shell(cx);
-        let (stop, name) = {
-            let shell = shell.read(cx);
-            (shell.stop_of(session), shell.session(session).map(|s| s.name.clone()).unwrap_or_default())
-        };
-        let incarnation = match stop {
-            None => return,
-            Some(molf_core::sessions::Stop::Kill { incarnation }) => {
-                shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
-                return;
-            }
-            Some(molf_core::sessions::Stop::Ask { incarnation }) => incarnation,
-        };
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            alert
-                .confirm()
-                .title(SharedString::from(t!("stop-confirm-title")))
-                .description(SharedString::from(t!("stop-confirm-body", name = name.as_str())))
-                .button_props(
-                    DialogButtonProps::default()
-                        .show_cancel(true)
-                        .ok_text(t!("stop-confirm-ok"))
-                        .cancel_text(t!("dialog-cancel")),
-                )
-                .on_ok(move |_, _, cx| {
-                    shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
-                    true
-                })
-        });
+        let handle = window.window_handle();
+        shell::later(cx, move |shell, cx| shell.stop(session, handle, cx));
     }
 
     /// A row let go over the list: to where the pointer last said, or to
@@ -544,4 +517,38 @@ fn trouble_details(
             d.child(gpui_kit::component::h_flex().gap_2().justify_end().children(copy).children(actions))
         })
         .into_any_element()
+}
+
+/// The question before a Stop that would end `program` (S2, D302); "no"
+/// leaves the session as it was, a yes ends the process that was asked
+/// about, not one that replaced it meanwhile.
+pub(in crate::gui) fn ask_stop(
+    session: Key,
+    incarnation: u32,
+    name: &str,
+    program: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let body = if program.is_empty() {
+        t!("stop-confirm-body-unnamed", name = name)
+    } else {
+        t!("stop-confirm-body", name = name, program = program)
+    };
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        alert
+            .confirm()
+            .title(SharedString::from(t!("stop-confirm-title")))
+            .description(SharedString::from(body.clone()))
+            .button_props(
+                DialogButtonProps::default()
+                    .show_cancel(true)
+                    .ok_text(t!("stop-confirm-ok"))
+                    .cancel_text(t!("dialog-cancel")),
+            )
+            .on_ok(move |_, _, cx| {
+                shell::later(cx, move |shell, cx| shell.stop_incarnation(session, incarnation, cx));
+                true
+            })
+    });
 }

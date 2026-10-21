@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use futures::StreamExt as _;
 use gpui_kit::{AppContext as _, Context, Entity};
 use molf_layout::Place;
-use molf_proto::{Call, CallResult, SessionInfo, Spawn, WirePath};
+use molf_proto::{Call, CallResult, ErrorCode, SessionInfo, Spawn, WirePath};
 use molf_settings::gui::Sound;
 
 use molf_core::{
@@ -21,7 +21,7 @@ use crate::{
     gui::{
         notify::{self, Desktop},
         shell::Shell,
-        table::{Change, HostId, Key, key, wire},
+        table::{Change, HostId, Key, LOCAL, key, wire},
         terminal::{TerminalEvent, TerminalView},
     },
     t,
@@ -54,12 +54,6 @@ impl Shell {
 
     pub fn view(&self, session: Key) -> Option<&Entity<TerminalView>> {
         self.views.get(&session).map(|(view, _)| view)
-    }
-
-    /// What Stop does to this session: asks first when an agent ends with
-    /// it (S2); `None` when it is gone.
-    pub fn stop_of(&self, session: Key) -> Option<sessions::Stop> {
-        self.table.sessions().stop(&session)
     }
 
     /// The hosts a new session can open on, this one first (S5).
@@ -129,8 +123,11 @@ impl Shell {
 
     fn on_terminal_event(&mut self, session: Key, event: &TerminalEvent, cx: &mut Context<Self>) {
         match event {
-            // Typing into it is looking at it (S10).
-            TerminalEvent::Typed => self.mark_seen(session, cx),
+            // Typing into it is looking at it (S10), and being here (D300).
+            TerminalEvent::Typed => {
+                self.person_here(cx);
+                self.mark_seen(session, cx)
+            }
             // Start or try again; another build is never replaced from a
             // terminal — its page asks, with the count of what closes.
             TerminalEvent::Reconnect => self.retry_host(session.host, false, cx),
@@ -181,6 +178,16 @@ impl Shell {
                 }
                 Change::Attention(molf_core::attention::Effect::MarkSeen(session)) => {
                     self.call(session.host, Call::MarkSeen { session: wire(session) }, cx)
+                }
+                Change::Attention(molf_core::attention::Effect::Wait(session, wait)) => {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(molf_core::attention::DELAY).await;
+                        let _ = this.update(cx, |shell: &mut Shell, cx| {
+                            let changes = shell.table.due(session, wait);
+                            shell.carry_out_table(changes, cx);
+                        });
+                    })
+                    .detach();
                 }
             }
         }
@@ -248,10 +255,42 @@ impl Shell {
         }
     }
 
-    /// Stop exactly this process: the session leaves the list (S2, DM10): a question answered after the shell was
-    /// replaced does not end the new one.
-    pub fn stop_incarnation(&mut self, session: Key, incarnation: u32, cx: &mut Context<Self>) {
-        self.call(session.host, Call::Kill { session: wire(session), incarnation, if_idle: false }, cx);
+    /// Stop from the list (S2, D302): a shell at its prompt ends at once;
+    /// with a program running the daemon refuses, naming it, and `window`
+    /// asks the person. The daemon checks, not the window, as for a tab:
+    /// it is the one that knows what runs, at the moment it would end it.
+    pub fn stop(&mut self, session: Key, window: gpui_kit::AnyWindowHandle, _: &mut Context<Self>) {
+        let Some(incarnation) = self.table.sessions().incarnation(&session) else { return };
+        if !self.connected_to(session.host) {
+            return;
+        }
+        let call = Call::Kill { session: wire(session), incarnation, if_idle: true };
+        self.request(session.host, call, move |shell, result, cx| {
+            let CallResult::Error(error) = result else { return };
+            let Some(program) = sessions::stop_refused(&error) else {
+                shell.fail(session.host, &error, cx);
+                return;
+            };
+            let name = shell.session(session).map(|s| s.name.clone()).unwrap_or_default();
+            let _ = cx.update_window(window, |_, window, cx| {
+                crate::gui::sessions::ask_stop(session, incarnation, &name, &program, window, cx);
+            });
+        });
+    }
+
+    /// Stop exactly the process the person was asked about, whatever runs
+    /// there now (S2, DM10): a shell that replaced it meanwhile lives on. A
+    /// session that ended or was replaced while the question was open is
+    /// what Stop wanted, or what it must not touch — neither is an error.
+    pub fn stop_incarnation(&mut self, session: Key, incarnation: u32, _: &mut Context<Self>) {
+        let call = Call::Kill { session: wire(session), incarnation, if_idle: false };
+        self.request(session.host, call, move |shell, result, cx| {
+            if let CallResult::Error(error) = result
+                && !matches!(error.code, ErrorCode::NoSuchSession | ErrorCode::StaleIncarnation)
+            {
+                shell.fail(session.host, &error, cx);
+            }
+        });
     }
 
     /// "Open in new window": the session's tab, wherever it was or wasn't,
@@ -273,35 +312,80 @@ impl Shell {
         self.carry_out_table(changes, cx);
     }
 
+    /// The person is at this window (D300): the hosts it reaches hear so,
+    /// as `molf_core::presence` paces it.
+    pub(in crate::gui) fn person_here(&mut self, cx: &mut Context<Self>) {
+        self.presence.set_notifies(self.notifies());
+        let online: Vec<HostId> = self.hosts().into_iter().filter(|h| self.connected_to(*h)).collect();
+        for host in self.presence.here(std::time::Instant::now(), online) {
+            self.call(host, Call::Active, cx);
+        }
+    }
+
+    /// Whether this window shows notes at all: a desktop that takes them,
+    /// and a person who wants some. One that does not never claims the
+    /// person, or the device that can would stay quiet.
+    pub(in crate::gui) fn notifies(&self) -> bool {
+        self.desktop.is_some() && self.settings().agent.notify != molf_settings::gui::Notify::Never
+    }
+
     /// One system notification per transition into "waiting" or "finished"
     /// (S11). The mark in the list and on the tab stays whether or not the
     /// desktop shows it.
     fn note(&mut self, session: Key, ask: Ask, cx: &mut Context<Self>) {
         let Some(info) = self.session(session) else { return };
-        let note = notify::Note {
-            title: info.name.clone(),
-            status: match ask {
-                Ask::Waiting => t!("notify-waiting"),
-                Ask::Done => t!("notify-done"),
-            },
-            folder: info.cwd.display_from(self.home_of(session.host)),
-            quiet: self.settings().agent.sound == Sound::None,
+        // The event in the catalogue's words, not the agent's (D305): what
+        // Claude Code sends is a tab's status line — a preamble, then the
+        // question, then the choices — and cut to a note's size it loses
+        // the question. The kind of request is not told either: Claude
+        // reports its own question as a permission.
+        let body = match (ask, &info.notice) {
+            (Ask::Waiting, _) => t!("notify-waiting"),
+            (Ask::Failed, _) => t!("notify-failed"),
+            (Ask::Done, _) => t!("notify-done"),
+            // A program's own words, its title first when it gave one
+            // (D300); nothing of the catalogue's is needed.
+            (Ask::Notice, Some(notice)) if !notice.title.is_empty() => {
+                format!("{}\n{}", notify::shorten(&notice.title), notify::shorten(&notice.body))
+            }
+            (Ask::Notice, Some(notice)) => notify::shorten(&notice.body),
+            (Ask::Notice, None) => return,
         };
+        // A session of another machine says which (D301): two hosts may
+        // well have a session of the same name.
+        let title = if session.host == LOCAL {
+            info.name.clone()
+        } else {
+            t!("notify-title-host", session = info.name.as_str(), host = self.host_name(session.host))
+        };
+        let agent_settings = &self.settings().agent;
+        // D301: a finished turn — the most frequent of them — is quiet
+        // unless every note is to sound.
+        let sounds = match ask {
+            Ask::Done => agent_settings.sound == Sound::Done,
+            _ => agent_settings.sound != Sound::Never,
+        };
+        let attention = ask == Ask::Waiting && agent_settings.attention;
+        let note = notify::Note { title, body, quiet: !sounds };
         if let Some(desktop) = &self.desktop {
             desktop.show(session, note, cx);
+        }
+        if attention {
+            self.ask_for_attention(session, cx);
+        }
+    }
+
+    /// The Dock icon, the taskbar button (D301): once per request, and only
+    /// while no window of molf has the focus — the person at one sees the
+    /// dot.
+    fn ask_for_attention(&self, session: Key, cx: &mut Context<Self>) {
+        if cx.active_window().is_some() {
             return;
         }
-        let Some(handle) = self.handle(self.layout.model().active_window()) else { return };
-        let _ = handle.update(cx, |_, window, cx| {
-            use gpui_kit::component::WindowExt as _;
-            let note = gpui_kit::component::notification::Notification::info(note.body())
-                .title(note.title)
-                .in_app_and_system()
-                .on_click(move |_, _, cx| {
-                    crate::gui::shell::later(cx, move |shell, cx| shell.open_from_note(session, cx))
-                });
-            window.push_notification(note, cx);
-        });
+        let window = self.window_of_session(session).unwrap_or(self.layout.model().active_window());
+        if let Some(handle) = self.handle(window) {
+            let _ = handle.update(cx, |_, window, _| window.request_attention());
+        }
     }
 
     /// The notification's session shown, by its id: one that ended meanwhile

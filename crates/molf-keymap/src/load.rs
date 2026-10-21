@@ -392,7 +392,7 @@ fn range_of(value: &Ast<'_>) -> Range {
 mod tests {
     use super::*;
 
-    /// The Windows layer is Linux's and `ctrl-v` to paste (plan/windows.md):
+    /// The Windows layer is Linux's and `ctrl-v` to paste (spec/windows.md):
     /// a binding added to one file and forgotten in the other fails here.
     #[test]
     fn the_windows_layer_is_linuxs_and_ctrl_v() {

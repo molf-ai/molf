@@ -71,7 +71,7 @@ fn main() {
     };
     // Under MSVC Zig writes `ghostty-vt-static.lib` and, beside it,
     // `ghostty-vt.lib` — the import library of the DLL, which
-    // `static=ghostty-vt` would find without a word (plan/windows.md).
+    // `static=ghostty-vt` would find without a word (spec/windows.md).
     let msvc = std::env::var("TARGET").is_ok_and(|target| target.ends_with("windows-msvc"));
     let (file, name) =
         if msvc { ("ghostty-vt-static.lib", "ghostty-vt-static") } else { ("libghostty-vt.a", "ghostty-vt") };

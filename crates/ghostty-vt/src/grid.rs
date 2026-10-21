@@ -83,6 +83,13 @@ const FORMAT_PLAIN: c_int = 0;
 // GhosttyRowData
 const ROW_DATA_WRAP: c_int = 1;
 const ROW_DATA_HYPERLINK: c_int = 5;
+const ROW_DATA_SEMANTIC_PROMPT: c_int = 6;
+
+// GhosttyRowSemanticPrompt
+const ROW_SEMANTIC_PROMPT: c_int = 1;
+
+// GhosttyTerminalData: the cursor's row within the active area.
+const DATA_CURSOR_Y: c_int = 4;
 
 // GhosttyCellData
 const CELL_DATA_CODEPOINT: c_int = 1;
@@ -655,6 +662,32 @@ impl Term {
         out
     }
 
+    /// Whether a shell waits on the line its prompt began (D302): the prompt
+    /// marks (OSC 133) put the cursor at a prompt, and its row is the
+    /// prompt's own. The engine marks every row after a prompt as its
+    /// continuation until the shell says a command started (133;C), so a
+    /// shell that never says it — cmd, our PowerShell — would leave a
+    /// script it runs "at the prompt" for good; Enter always moves to a new
+    /// row. A prompt of two lines reads as busy: a question too many,
+    /// not a program ended unasked.
+    pub fn at_prompt_line(&self) -> bool {
+        if !self.cursor_at_prompt() {
+            return false;
+        }
+        let mut y = 0u16;
+        let mut grid_ref = GridRef::empty();
+        let mut row = 0u64;
+        let mut semantic: c_int = 0;
+        unsafe {
+            ghostty_terminal_get(self.raw, DATA_CURSOR_Y, &mut y as *mut u16 as *mut c_void) == SUCCESS
+                && ghostty_terminal_grid_ref(self.raw, Point::new(POINT_ACTIVE, 0, y as u32), &mut grid_ref) == SUCCESS
+                && !grid_ref.node.is_null()
+                && ghostty_grid_ref_row(&grid_ref, &mut row) == SUCCESS
+                && ghostty_row_get(row, ROW_DATA_SEMANTIC_PROMPT, &mut semantic as *mut c_int as *mut c_void) == SUCCESS
+                && semantic == ROW_SEMANTIC_PROMPT
+        }
+    }
+
     /// Hyperlinks of the rows on screen. Rows say whether they may hold one,
     /// so a screen without links — nearly every screen — costs a few calls
     /// per row and no walk over cells.
@@ -924,6 +957,9 @@ pub(crate) mod layout {
             ("GhosttyFormatterFormat", "PLAIN", FORMAT_PLAIN),
             ("GhosttyRowData", "WRAP", ROW_DATA_WRAP),
             ("GhosttyRowData", "HYPERLINK", ROW_DATA_HYPERLINK),
+            ("GhosttyRowData", "SEMANTIC_PROMPT", ROW_DATA_SEMANTIC_PROMPT),
+            ("GhosttyRowSemanticPrompt", "PROMPT", ROW_SEMANTIC_PROMPT),
+            ("GhosttyTerminalData", "CURSOR_Y", DATA_CURSOR_Y),
             ("GhosttyCellData", "CODEPOINT", CELL_DATA_CODEPOINT),
             ("GhosttyCellData", "CONTENT_TAG", CELL_DATA_CONTENT_TAG),
             ("GhosttyCellData", "WIDE", CELL_DATA_WIDE),

@@ -17,7 +17,7 @@ serde_bytes.workspace = true
 # holds a socket. `molf-core`, which only reads the types, goes without.
 tungstenite = { workspace = true, optional = true }
 
-# The local socket on Windows, which std does not have (plan/windows.md).
+# The local socket on Windows, which std does not have (spec/windows.md).
 [target.'cfg(windows)'.dependencies]
 uds_windows = { workspace = true, optional = true }
 

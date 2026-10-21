@@ -25,7 +25,7 @@ pub use paths::Dirs;
 /// Which platform's defaults and paths apply. A value rather than `cfg!`, so
 /// both sets are loaded and tested on one machine — otherwise the macOS half
 /// is only ever exercised on macOS, which is how it rots. Windows shares the
-/// Linux keymap (K8) and has paths of its own (plan/windows.md).
+/// Linux keymap (K8) and has paths of its own (spec/windows.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Platform {
     Linux,

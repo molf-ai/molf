@@ -22,7 +22,7 @@ const SOCKET_HANDSHAKE: Duration = Duration::from_secs(2);
 /// How long `serve` waits after a failed `accept` before the next one.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
-/// The unix socket's clients: the window, the command line, the hooks.
+/// The unix socket's clients: the window, the command line, the ssh proxy.
 pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
     for stream in listener.incoming() {
         let stream = match stream {

@@ -1,4 +1,4 @@
-# Runs a job in molf's desktop session (plan/windows.md, slice 1). Anything
+# Runs a job in molf's desktop session (spec/windows.md, slice 1). Anything
 # started from ssh lives in Session 0 and sees no desktop; a scheduled task
 # with an Interactive logon runs in the session of the logged-on molf, as Qt's
 # minicoin does it (run_helper.ps1). The job is a directory with job.cmd in

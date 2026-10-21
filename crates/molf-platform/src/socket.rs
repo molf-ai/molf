@@ -1,8 +1,8 @@
-//! The local socket every molf process speaks over: the daemon's, the
-//! hooks', the ssh proxy's. AF_UNIX on every system — on Windows through
+//! The local socket every molf process speaks over: the daemon's and the
+//! ssh proxy's. AF_UNIX on every system — on Windows through
 //! `uds_windows`, since std has none there — so a connection has the same
 //! readiness, the same half-close and the same path in the runtime
-//! directory everywhere (plan/windows.md, slice 2). Named pipes were the
+//! directory everywhere (spec/windows.md, slice 2). Named pipes were the
 //! alternative and fell: a DACL to get right, a name anybody can squat,
 //! reachable over SMB, instances made by hand, and no half-close.
 
@@ -186,7 +186,7 @@ mod tests {
     }
 
     /// Both ends carry bytes, and a half-close is seen by the other end as
-    /// the end of the stream — what the order of hooks rests on.
+    /// the end of the stream — what the ssh proxy's relay rests on.
     #[test]
     fn a_pair_carries_bytes_and_a_half_close() {
         let (mut a, mut b) = super::pair().unwrap();

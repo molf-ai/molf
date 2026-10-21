@@ -28,6 +28,7 @@ impl Hub {
         for entry in entries {
             entry.remove_watcher(client);
         }
+        self.client_gone(client);
         self.consider_idle_exit();
     }
 
@@ -60,6 +61,7 @@ impl Hub {
             extra_keys: Some(extra_keys(&config)),
         };
         registry.subscribe(client, reply_id, state);
+        registry.send_to(client, Update::Presence { notify: self.notifies(client) });
     }
 
     pub fn snapshot(&self) -> Vec<SessionInfo> {

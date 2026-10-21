@@ -12,3 +12,15 @@
 [gpui-pre-macos]
 version = "0.3.8"
 checksum = "0d756813ff1cd741a502af60fd18869e0677795936d7349642b41c49f43120c0"
+
+[gpui-pre]
+version = "0.3.8"
+checksum = "d7f0bc3ebba070f8981b3f8e905a12f47d27794a30d029e59cdb9edf7a4b3360"
+
+[gpui-pre-windows]
+version = "0.3.8"
+checksum = "371f9bb13f97e3bea2f8b8e5e81232bb74d735153c244ae67f7400e743925b1c"
+
+[gpui-component]
+version = "0.7.1"
+checksum = "bc8b7def8e74b0d822d3e96f6b28fb5a2c20eb7a83d30d22fa59ca8088d1159b"

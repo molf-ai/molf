@@ -120,6 +120,7 @@ impl StandIn {
                     rows: 24,
                     lifecycle: molf_proto::Lifecycle::Running,
                     agent: None,
+                    notice: None,
                 };
                 if self.exit_at_once.get() {
                     return (CallResult::Spawned { session: info }, Vec::new());
@@ -139,7 +140,7 @@ impl StandIn {
             },
             Call::Kill { session, if_idle, .. } => {
                 if if_idle && self.busy.borrow().contains(&session.0) {
-                    let error = molf_proto::CallError::refused(molf_proto::RefusedReason::ProgramRunning);
+                    let error = molf_proto::CallError::program_running("vim");
                     return (CallResult::Error(error), Vec::new());
                 }
                 sessions.retain(|s| s.id != session);
@@ -165,7 +166,6 @@ impl StandIn {
                 self.edit_daemon_settings(edits);
                 (CallResult::Ok, vec![Update::DaemonSettings(self.daemon_settings())])
             }
-            Call::Agents { .. } => (CallResult::Agents { agents: Vec::new() }, Vec::new()),
             Call::NetStatus => (
                 CallResult::NetStatus(molf_proto::NetStatus {
                     listening: Vec::new(),

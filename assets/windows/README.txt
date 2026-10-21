@@ -11,6 +11,5 @@ What is in the folder:
   molf.exe          the window
   molf.com          `molf` typed in a terminal: --status, --stop, --pair
   molf-server.exe   the daemon that keeps your terminals running
-  molf-shim.exe     tells molf when Claude Code or Codex is working
   conpty.dll, OpenConsole.exe   the pseudoconsole molf runs shells in
   molf.png          the icon of notifications

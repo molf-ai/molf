@@ -4,8 +4,9 @@
 use std::path::PathBuf;
 
 /// The process group that owns the terminal right now, from the kernel: the
-/// shell at a prompt, or whatever it is running. This is how a session knows
-/// an agent is present without the agent saying anything.
+/// shell at a prompt, or whatever it is running. This is how the daemon
+/// knows what a close or a Stop would end (D289, D302), and whether the
+/// program that reported its state is still there (D301).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Foreground {
     pub pid: i32,

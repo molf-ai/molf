@@ -22,7 +22,7 @@ use crate::{
     path::WirePath,
     screen::ScreenDelta,
     session::{SessionId, SessionInfo, SessionMeta},
-    settings::{DaemonSettingsState, InstalledAgent, NetStatus, SettingEdit},
+    settings::{DaemonSettingsState, NetStatus, SettingEdit},
 };
 
 // ---------------------------------------------------------------- client → daemon
@@ -195,9 +195,9 @@ pub enum Call {
         /// was looking at. Required: a Stop always comes from a row that
         /// shows a particular process.
         incarnation: u32,
-        /// Closing a tab (D289): only a shell waiting at its prompt ends.
-        /// Anything else in the foreground is refused with
-        /// `program_running`, and the tab only hides. Asked here and not
+        /// Only a shell waiting at its prompt ends. Anything else in the
+        /// foreground is refused with `program_running`: closing a tab then
+        /// hides it (D289), Stop asks the person (D302). Asked here and not
         /// beforehand, so that what was checked is what gets killed.
         #[serde(default, skip_serializing_if = "is_false")]
         if_idle: bool,
@@ -207,6 +207,11 @@ pub enum Call {
     MarkSeen {
         session: SessionId,
     },
+    /// The person is at this client now (D300): they typed, clicked, raised
+    /// the window, opened the app. The daemon tells every client whether
+    /// it is the one to notify (`Update::Presence`). Sent to every host the
+    /// client reaches, at most every half minute.
+    Active,
     /// This client's theme (T11): what a program in a session it types
     /// into is told when it asks for its colours. Nothing is drawn with it —
     /// every client draws with its own. Sent again when the theme changes;
@@ -263,12 +268,6 @@ pub enum Call {
     /// through the syntax tree, the person's comments kept. All or none.
     EditDaemonSettings {
         edits: Vec<SettingEdit>,
-    },
-    /// The agent CLIs molf has adapters for, as found on the daemon's
-    /// `PATH`; `rescan` looks again first.
-    Agents {
-        #[serde(default, skip_serializing_if = "is_false")]
-        rescan: bool,
     },
     /// What the network side listens on now, and who is connected.
     NetStatus,
@@ -463,9 +462,6 @@ pub enum CallResult {
         devices: Vec<DeviceInfo>,
     },
     DaemonSettings(DaemonSettingsState),
-    Agents {
-        agents: Vec<InstalledAgent>,
-    },
     NetStatus(NetStatus),
     Error(CallError),
 }
@@ -505,6 +501,13 @@ pub enum Update {
         session: SessionId,
         incarnation: u32,
         error: CallError,
+    },
+    /// To each client: whether it is the one to show a system notification
+    /// (D300) — the client where the person was last active, or every
+    /// client once they have been away everywhere for a while. Sent when
+    /// that changes and right after `SubscribeState`.
+    Presence {
+        notify: bool,
     },
     /// To the registered GUI: somebody ran `molf DIR` (A1/A4).
     OpenWindow {

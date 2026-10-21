@@ -46,6 +46,7 @@ fn allowed_to_phones(call: &Call) -> bool {
             | Call::Rename { .. }
             | Call::Kill { .. }
             | Call::MarkSeen { .. }
+            | Call::Active
             | Call::SetTheme(_)
             | Call::Scroll { .. }
             | Call::ReadSelection { .. }

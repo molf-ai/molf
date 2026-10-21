@@ -17,12 +17,6 @@ pub fn alive(pid: u32) -> bool {
     asked == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-pub fn gone(pid: u32) -> bool {
-    let Some(pid) = pid_t(pid) else { return false };
-    // SAFETY: as in `alive`.
-    (unsafe { libc::kill(pid, 0) }) == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-}
-
 fn signal(pid: u32, signal: libc::c_int) -> io::Result<()> {
     let pid = pid_t(pid).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
     // SAFETY: a plain syscall to one process, never a group.

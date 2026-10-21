@@ -1,4 +1,4 @@
-//! The pseudoconsole under a session on Windows (plan/windows.md, slice 2).
+//! The pseudoconsole under a session on Windows (spec/windows.md, slice 2).
 //!
 //! **Which ConPTY.** molf's own `conpty.dll` and `OpenConsole.exe` from the
 //! `Microsoft.Windows.Console.ConPTY` package, beside the program (or in
@@ -39,7 +39,6 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::Ordering,
         mpsc::{self, Receiver, Sender},
     },
     time::Duration,
@@ -290,7 +289,7 @@ impl Terminal {
     /// The program the person runs in the shell, if any: the newest child
     /// of the session's program, console hosts aside. Without one, the
     /// session's own program, its leader. Windows has no foreground group;
-    /// the tree is what there is (plan/windows.md).
+    /// the tree is what there is (spec/windows.md).
     pub(crate) fn foreground(&self) -> Option<Foreground> {
         let all = inspect::snapshot();
         let kids = |pid: u32| {
@@ -654,9 +653,7 @@ fn read_until_end(shared: &Shared, mut output: File) {
             Err(_) => break,
         };
         tracing::trace!(target: "molf_session::pty", session = shared.id.0, bytes = n, head = ?String::from_utf8_lossy(&buf[..n.min(80)]), "read");
-        shared.term.lock().unwrap().feed(&buf[..n]);
-        shared.bytes.fetch_add(n as u64, Ordering::Relaxed);
-        shared.deliver_reported();
+        shared.feed(&buf[..n]);
         shared.emit(Event::Output);
     }
 }

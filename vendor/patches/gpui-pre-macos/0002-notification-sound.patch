@@ -1,0 +1,77 @@
+Notifications on macOS (D301): the default sound when the notification asks
+for one (gpui-pre 0001) and while the app is frontmost too; the permission
+asked when the app first takes notifications rather than with the first one,
+which was lost while the prompt was up; Badge asked with it, without which
+System Settings shows no switch for the sound (kitty, cocoa_window.m).
+
+diff --color -ruN '--exclude=.patched' '--exclude=Cargo.toml' a/gpui-pre-macos/src/system_notifications.rs b/gpui-pre-macos/src/system_notifications.rs
+--- a/src/system_notifications.rs	2026-10-20 23:52:28.691916958 +0300
++++ b/src/system_notifications.rs	2026-10-20 23:52:59.497682749 +0300
+@@ -24,7 +24,7 @@
+     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
+     UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
+     UNNotificationDefaultActionIdentifier, UNNotificationPresentationOptions,
+-    UNNotificationRequest, UNNotificationResponse, UNUserNotificationCenter,
++    UNNotificationRequest, UNNotificationResponse, UNNotificationSound, UNUserNotificationCenter,
+     UNUserNotificationCenterDelegate,
+ };
+ 
+@@ -130,12 +130,17 @@
+         let delegate = NotificationResponseDelegate::new(sender);
+         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+ 
+-        Some(Self {
++        let this = Self {
+             center,
+             _delegate: delegate,
+             categories: RefCell::new(HashMap::new()),
+             authorization_requested: Cell::new(false),
+-        })
++        };
++        // Asked as soon as the app takes notifications at all, not with the
++        // first one: a notification posted while the prompt is still up is
++        // lost, and the first is the one that mattered.
++        this.request_authorization();
++        Some(this)
+     }
+ 
+     fn request_authorization(&self) {
+@@ -154,9 +159,13 @@
+                 log::info!("system notification authorization denied");
+             }
+         });
++        // Badge too, though nothing sets one: without it System Settings
++        // shows no switch for the sound (kitty found it, cocoa_window.m).
+         self.center
+             .requestAuthorizationWithOptions_completionHandler(
+-                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
++                UNAuthorizationOptions::Alert
++                    | UNAuthorizationOptions::Sound
++                    | UNAuthorizationOptions::Badge,
+                 &completion,
+             );
+     }
+@@ -167,6 +176,9 @@
+         let content = UNMutableNotificationContent::new();
+         content.setTitle(&NSString::from_str(&notification.title));
+         content.setBody(&NSString::from_str(&notification.body));
++        if notification.sound {
++            content.setSound(Some(&UNNotificationSound::defaultSound()));
++        }
+         if !notification.actions.is_empty() {
+             let category_identifier = self.register_category(&notification.actions);
+             content.setCategoryIdentifier(&NSString::from_str(&category_identifier));
+@@ -293,9 +305,10 @@
+             _notification: &UNNotification,
+             completion_handler: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+         ) {
+-            completion_handler
+-                .call((UNNotificationPresentationOptions::Banner
+-                    | UNNotificationPresentationOptions::List,));
++            // A notification without a sound plays none with this option.
++            completion_handler.call((UNNotificationPresentationOptions::Banner
++                | UNNotificationPresentationOptions::List
++                | UNNotificationPresentationOptions::Sound,));
+         }
+     }
+ );

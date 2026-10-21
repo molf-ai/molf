@@ -1,4 +1,4 @@
-//! Layer 3 on Windows (plan/windows.md, slice 3): the built application on
+//! Layer 3 on Windows (spec/windows.md, slice 3): the built application on
 //! the desktop of the stand's logged-on user, driven over the daemon's
 //! protocol and observed through it, its files, the desktop's list of
 //! windows and the accessibility tree GPUI gives UI Automation.
@@ -654,7 +654,7 @@ impl Finished {
 
 /// The application to test: `MOLF_APP_BIN` (what `windows-live` sets),
 /// otherwise built once per test binary — with the programs that lie beside
-/// it on Windows: the console `molf.com` and the agents' shim.
+/// it on Windows: the console `molf.com`.
 fn app_binary() -> PathBuf {
     static BUILT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     if let Some(named) = std::env::var_os("MOLF_APP_BIN").map(PathBuf::from) {
@@ -666,7 +666,7 @@ fn app_binary() -> PathBuf {
             let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let built = Command::new(cargo)
                 .current_dir(&workspace)
-                .args(["build", "-p", "molf", "-p", "molf-server", "-p", "molf-com", "-p", "molf-shim"])
+                .args(["build", "-p", "molf", "-p", "molf-server", "-p", "molf-com"])
                 .status()
                 .map_err(|err| format!("cargo did not run: {err}"))?;
             if !built.success() {

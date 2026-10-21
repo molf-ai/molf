@@ -147,6 +147,10 @@ impl App {
     fn apply(&self, command: &mut Command) {
         self.env.apply(command);
         let mut exports: Vec<(String, String)> = self.options.env.clone();
+        // Into every session through the login shell — the daemon asks it
+        // with a clean environment (D208): how a test finds what it left
+        // running (`procs::started_in`).
+        exports.push((crate::procs::ROOT_VAR.into(), self.root.display().to_string()));
         if let Some(dir) = &self.options.path_prepend {
             let path = std::env::var_os("PATH").unwrap_or_default();
             let joined = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&path)))
@@ -579,7 +583,7 @@ fn app_binary() -> PathBuf {
     static BUILT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     if let Some(named) = std::env::var_os("MOLF_APP_BIN").map(PathBuf::from) {
         // The server too: the window starts the one beside its own
-        // executable, and the hook is that file.
+        // executable.
         refuse_stale(&named);
         refuse_stale(&named.with_file_name("molf-server"));
         return named;

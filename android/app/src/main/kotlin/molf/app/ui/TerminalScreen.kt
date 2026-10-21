@@ -45,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import molf.app.R
-import molf.core.AgentDot
 import molf.core.ExtraKeyInfo
 import molf.core.KeyRole
 import molf.core.ExtraKeyRow
@@ -119,10 +118,9 @@ fun TerminalScreen(
             IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = Ayu.text)
             }
-            Column(Modifier.weight(1f)) {
-                Text(session?.name ?: "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                AgentLine(session)
-            }
+            // Only the name: what the agent does or asks is on the screen
+            // right below, larger and whole; its words are for a note.
+            Text(session?.name ?: "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (session != null && menu != null) SessionMenuButton(session, menu, tint = Ayu.text, tag = "session-actions")
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
@@ -199,22 +197,6 @@ fun TerminalScreen(
             onTextLine = { onTextLine(!textLine) },
             onSwipeRows = { onTextLine(!textLine) },
         )
-    }
-}
-
-@Composable
-private fun AgentLine(session: SessionRow?) {
-    val agent = session?.agent ?: return
-    val (text, color) = when (agent.state) {
-        AgentDot.WAITING -> stringResource(R.string.agent_waiting) to Ayu.orange
-        AgentDot.WORKING -> stringResource(R.string.agent_working) to Ayu.accent
-        AgentDot.DONE -> stringResource(R.string.agent_done) to Ayu.green
-        AgentDot.PRESENT, AgentDot.UNKNOWN -> stringResource(R.string.agent_present, agent.name) to Ayu.muted
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        AgentDotView(agent)
-        Spacer(Modifier.width(6.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = color)
     }
 }
 

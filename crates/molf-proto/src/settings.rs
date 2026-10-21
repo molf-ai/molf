@@ -1,13 +1,11 @@
 //! What the settings window exchanges with the daemon about the daemon's own
-//! side: `daemon.json`, the agents it found, the network (settings.md C13).
+//! side: `daemon.json` and the network (settings.md C13).
 //!
 //! The daemon is the one reader and the one writer of `daemon.json`; a
 //! window asks it for the values and hands it edits. Local clients only: a
 //! phone changes no setting of the host it reaches.
 
 use serde::{Deserialize, Serialize};
-
-use crate::path::WirePath;
 
 /// One change of `daemon.json`: the key by its path, and the value it gets.
 /// `None` removes the key, which gives its default back.
@@ -27,37 +25,6 @@ pub struct DaemonSettingsState {
     pub values: serde_json::Value,
     /// Dotted keys the file sets; everything else is a default.
     pub overridden: Vec<String>,
-}
-
-/// An agent CLI molf has an adapter for, as the daemon found it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InstalledAgent {
-    /// `claude`, `codex`: the word `AgentInfo::name` uses.
-    pub name: String,
-    /// Where the daemon's `PATH` has it; `None` when it has not. A shell's
-    /// startup files may still put it on a terminal's `PATH`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<WirePath>,
-    /// What `--version` printed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
-    pub hooks: AgentHooks,
-}
-
-/// What became of an agent's adapter.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AgentHooks {
-    /// Its version is still being asked.
-    Checking,
-    /// Every run started in a session gets molf's hooks.
-    Attached,
-    /// Older than the adapter's mechanism: runs as an ordinary program.
-    TooOld { minimum: String },
-    /// `--version` said nothing readable: runs as an ordinary program.
-    Unreadable,
-    /// Its files could not be written; the system's words.
-    Failed { detail: String },
 }
 
 /// The network side as it stands (MB5): what each `net.listen` entry is

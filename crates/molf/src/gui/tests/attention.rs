@@ -6,17 +6,38 @@ use super::*;
 /// `state` and nobody has looked since. The stand-in learns it too, so its
 /// answer to `MarkSeen` carries the agent on.
 fn agent_changed(cx: &mut TestAppContext, daemon: &Daemon, id: u64, state: molf_proto::AgentState) {
+    agent_said(cx, daemon, id, state, None, None);
+}
+
+/// As [`agent_changed`], with what the agent needs and its own words.
+fn agent_said(
+    cx: &mut TestAppContext,
+    daemon: &Daemon,
+    id: u64,
+    state: molf_proto::AgentState,
+    need: Option<molf_proto::AgentNeed>,
+    message: Option<&str>,
+) {
     let info = {
         let mut sessions = daemon.0.sessions.borrow_mut();
         let info = sessions.iter_mut().find(|s| s.id.0 == id).expect("a made-up session");
-        info.agent = Some(molf_proto::AgentInfo { name: "claude".into(), state, what: None, seen: false });
+        let message = message.map(str::to_string);
+        info.agent = Some(molf_proto::AgentInfo { name: "claude-code".into(), state, need, message, seen: false });
         info.clone()
     };
+    told(cx, info);
+}
+
+/// The shell hears `info` changed, and the second a note waits (D301)
+/// passes.
+fn told(cx: &mut TestAppContext, info: SessionInfo) {
     cx.update(|cx| {
         shell::shell(cx).update(cx, |shell, cx| {
             shell.on_update(crate::gui::table::LOCAL, Update::SessionChanged { session: info }, cx)
         })
     });
+    cx.run_until_parked();
+    cx.executor().advance_clock(molf_core::attention::DELAY);
     cx.run_until_parked();
 }
 
@@ -27,6 +48,7 @@ fn agent_changed(cx: &mut TestAppContext, daemon: &Daemon, id: u64, state: molf_
 fn start_focused(cx: &mut TestAppContext, daemon: &Daemon) -> AnyWindowHandle {
     let window = start_with(cx, 2, daemon.clone());
     cx.update(|cx| cx.set_app_identity("molf", "molf"));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.connect_desktop(cx)));
     VisualTestContext::from_window(window, cx).update(|window, _| window.activate_window());
     cx.run_until_parked();
     window
@@ -34,7 +56,7 @@ fn start_focused(cx: &mut TestAppContext, daemon: &Daemon) -> AnyWindowHandle {
 
 /// S11: one system notification per transition into "waiting" and into
 /// "finished" of a session out of sight, naming it; none for "working",
-/// none for a hook that repeats the state, none for the session in front of
+/// none for a report that repeats the state, none for the session in front of
 /// the focused window.
 #[gpui_kit::test]
 fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
@@ -51,20 +73,48 @@ fn an_agent_out_of_sight_notifies_once_per_transition(cx: &mut TestAppContext) {
     assert_eq!(titles(cx).len(), 1);
     assert!(titles(cx)[0].contains("session 1"), "names the session: {:?}", titles(cx));
     agent_changed(cx, &daemon, 1, AgentState::Waiting);
-    assert_eq!(titles(cx).len(), 1, "a repeated hook is not a new request");
+    assert_eq!(titles(cx).len(), 1, "a repeated report is not a new request");
     agent_changed(cx, &daemon, 1, AgentState::Done);
     assert_eq!(titles(cx).len(), 2);
     assert!(titles(cx)[1].contains("session 1"), "{:?}", titles(cx));
-    // The name is the title as it is, and the body says what happened
-    // and where, one line each.
+    // The name is the title as it is, and the body one line of what
+    // happened: an agent without words of its own gets the catalogue's.
     let bodies: Vec<String> = cx.shown_system_notifications().into_iter().map(|n| n.body.to_string()).collect();
-    assert_eq!(bodies[0].lines().next(), Some("Waiting for you"), "{bodies:?}");
-    assert_eq!(bodies[1].lines().next(), Some("Finished its turn"), "{bodies:?}");
-    assert_eq!(bodies[1].lines().count(), 2, "and the folder: {bodies:?}");
+    assert_eq!(bodies, ["Waiting for you", "Finished its turn"], "no folder under it");
 
     // Session 2 is the tab in front of the only, focused window.
     agent_changed(cx, &daemon, 2, AgentState::Waiting);
     assert_eq!(titles(cx).len(), 2, "the person is looking at it: {:?}", titles(cx));
+}
+
+/// D305: the note tells the event, not the agent's words or the kind of
+/// request it reports.
+#[gpui_kit::test]
+fn a_note_tells_the_event_not_the_agents_words(cx: &mut TestAppContext) {
+    use molf_proto::{AgentNeed, AgentState};
+    let daemon = Daemon::default();
+    start_focused(cx, &daemon);
+    let bodies = |cx: &mut TestAppContext| -> Vec<String> {
+        cx.shown_system_notifications().into_iter().map(|n| n.body.to_string()).collect()
+    };
+    agent_said(cx, &daemon, 1, AgentState::Waiting, Some(AgentNeed::Permission), Some("answer: Ship it? (Yes · No)"));
+    agent_said(cx, &daemon, 1, AgentState::Failed, None, Some("API error: overloaded"));
+    assert_eq!(bodies(cx), ["Waiting for you", "Stopped with an error"]);
+}
+
+/// D301: by default a request and an error sound, a finished turn is
+/// quiet.
+#[gpui_kit::test]
+fn a_finished_turn_is_quiet_and_a_request_sounds(cx: &mut TestAppContext) {
+    use molf_proto::AgentState;
+    let daemon = Daemon::default();
+    start_focused(cx, &daemon);
+    agent_changed(cx, &daemon, 1, AgentState::Waiting);
+    agent_changed(cx, &daemon, 1, AgentState::Done);
+    agent_changed(cx, &daemon, 1, AgentState::Working);
+    agent_changed(cx, &daemon, 1, AgentState::Failed);
+    let sounds: Vec<bool> = cx.shown_system_notifications().into_iter().map(|n| n.sound).collect();
+    assert_eq!(sounds, [true, false, true]);
 }
 
 /// S10: a finished turn out of sight is seen when its tab comes to the front
@@ -103,9 +153,10 @@ fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
     // Session 2 is the tab in front; its agent finished while nobody heard.
     if let Some(info) = daemon.0.sessions.borrow_mut().iter_mut().find(|s| s.id.0 == 2) {
         info.agent = Some(molf_proto::AgentInfo {
-            name: "claude".into(),
+            name: "claude-code".into(),
             state: molf_proto::AgentState::Done,
-            what: None,
+            need: None,
+            message: None,
             seen: false,
         });
     }
@@ -115,4 +166,55 @@ fn the_tab_in_front_is_seen_once_the_list_is_back(cx: &mut TestAppContext) {
     cx.executor().advance_clock(crate::gui::host::reach::RECONNECT_AFTER);
     cx.run_until_parked();
     assert_eq!(marked(&daemon), 1, "{:?}", daemon.0.calls.borrow());
+}
+
+/// D300: a program's notification out of sight is a note in its own words,
+/// its title first when it gave one.
+#[gpui_kit::test]
+fn a_programs_notice_is_a_note_in_its_own_words(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    start_focused(cx, &daemon);
+    let info = {
+        let mut sessions = daemon.0.sessions.borrow_mut();
+        let info = sessions.iter_mut().find(|s| s.id.0 == 1).expect("a made-up session");
+        info.notice = Some(Box::new(molf_proto::ProgramNotice { title: "cargo".into(), body: "tests passed".into() }));
+        info.clone()
+    };
+    told(cx, info);
+    let bodies: Vec<String> = cx.shown_system_notifications().into_iter().map(|n| n.body.to_string()).collect();
+    assert_eq!(bodies, ["cargo\ntests passed"]);
+}
+
+/// D301: a request the agent took back within its second — a permission
+/// it granted itself, a question answered elsewhere — is no note.
+#[gpui_kit::test]
+fn a_request_gone_within_its_second_is_no_note(cx: &mut TestAppContext) {
+    use molf_proto::AgentState;
+    let daemon = Daemon::default();
+    start_focused(cx, &daemon);
+    let set = |cx: &mut TestAppContext, state| {
+        let info = {
+            let mut sessions = daemon.0.sessions.borrow_mut();
+            let info = sessions.iter_mut().find(|s| s.id.0 == 1).expect("a made-up session");
+            info.agent = Some(molf_proto::AgentInfo {
+                name: "claude-code".into(),
+                state,
+                need: None,
+                message: None,
+                seen: false,
+            });
+            info.clone()
+        };
+        cx.update(|cx| {
+            shell::shell(cx).update(cx, |shell, cx| {
+                shell.on_update(crate::gui::table::LOCAL, Update::SessionChanged { session: info }, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+    set(cx, AgentState::Waiting);
+    set(cx, AgentState::Working);
+    cx.executor().advance_clock(molf_core::attention::DELAY);
+    cx.run_until_parked();
+    assert!(cx.shown_system_notifications().is_empty());
 }

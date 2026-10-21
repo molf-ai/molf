@@ -318,7 +318,8 @@ ask-not-kept = Asked by ssh. molf does not keep it.
 ask-connect = Connect
 ask-trust = Trust
 stop-confirm-title = Stop the session?
-stop-confirm-body = An agent is running in “{ $name }”. Stopping the session ends it too.
+stop-confirm-body = { $program } is running in “{ $name }”. Stopping the session ends it too.
+stop-confirm-body-unnamed = A program is running in “{ $name }”. Stopping the session ends it too.
 stop-confirm-ok = Stop
 dialog-cancel = Cancel
 paste-confirm-title = Paste several lines?
@@ -327,11 +328,17 @@ paste-confirm-body = { $lines ->
    *[other] The text has { $lines } lines; each line runs as a command.
 }
 paste-confirm-ok = Paste
-# A system notification's body, under the session's name.
+# A system notification's body, under the session's name, when the agent
+# gave no words of its own.
 notify-waiting = Waiting for you
 notify-done = Finished its turn
+notify-failed = Stopped with an error
 # The click on a notification, where the desktop shows it as a button.
 notify-show = Show
+# A notification's title for a session of another machine.
+notify-title-host = { $session } · { $host }
+notify-unavailable = This desktop shows no notifications from molf.
+notify-denied = macOS keeps molf from notifying. Allow it in System Settings, Notifications.
 settings-not-saved-conflict = settings.json changed on disk at the same moment, so it was not changed. Try again.
 settings-not-saved-broken = settings.json was not changed: it has an error of its own. Fix that first; it is listed under the problems.
 settings-not-saved-not-an-object = settings.json was not changed: “{ $key }” holds something other than a section.
@@ -547,24 +554,27 @@ settings-option-left = Left
 settings-option-right = Right
 
 settings-notifications = Notifications
-settings-notifications-about = When an agent may interrupt you.
+settings-notifications-about = When an agent or a program may interrupt you.
 settings-notify-me = Notify me
 settings-notify-done = When an agent is done or waits for you
-settings-notify-done-about = Finishing a turn counts, and so does a question.
-settings-notify-waiting = Only when an agent waits for you
-settings-notify-waiting-about = A question or a permission prompt.
+settings-notify-done-about = Finishing a turn counts, and so does everything below.
+settings-notify-waiting = Only when something waits for you
+settings-notify-waiting-about = A question, a permission prompt, a turn that failed, a program asking.
 settings-notify-never = Never
 settings-notify-never-about = Watch the session list instead.
 settings-how = How
 settings-sound = Sound
-settings-sound-about = Played with each notification. System default is the desktop’s own.
-settings-sound-system = System default
-settings-sound-none = No sound
+settings-sound-about = The desktop’s own notification sound. A finished turn is quiet unless you choose every notification.
+settings-sound-waiting = When an agent waits or fails
+settings-sound-done = With every notification
+settings-sound-never = No sound
+settings-attention = Ask for attention
+settings-attention-about = While an agent waits and molf is not in front, its Dock icon bounces or its taskbar button flashes.
 settings-try-it = Try it
 settings-send-test = Send test notification
 settings-test-about = Shows one now, with the sound above.
 settings-test-sent = Sent. If nothing showed up, the desktop blocks molf’s notifications.
-settings-notify-note = Only agents molf tracks can notify: see Daemon · Agents. A session you are looking at never notifies.
+settings-notify-note = Only agents that report their state can notify. A session you are looking at never notifies, and only the device you used last does.
 notify-test-title = molf
 notify-test-body = This is how an agent’s notification looks.
 
@@ -663,38 +673,9 @@ settings-both-ask = Both ask first and say what is running.
 
 settings-agents = Agents
 settings-agents-about = The coding agents molf follows: their state and their names.
-settings-every-agent = Every agent
-settings-track = Track state
-settings-track-about = molf starts each agent with its hooks for that run and learns working, waiting and done. No file of yours is changed. New sessions only.
-settings-names-from-prompt = Name sessions from the first prompt
-settings-names-from-prompt-about = A session you have not named takes the first thing you ask.
-settings-found = Found on this host · { $count }
-settings-refresh = Refresh
-settings-refresh-about = Look through the daemon’s PATH again
-settings-agent-checking = Checking its version…
-settings-agent-untracked = Not tracked: tracking is off for every agent.
-settings-agent-not-found = Not on the daemon’s PATH; tracked wherever a terminal finds it.
-settings-agent-tracked = { $sessions ->
-    [0] Tracked
-    [one] Tracked · one session now
-   *[other] Tracked · { $sessions } sessions now
-}
-settings-agent-too-old = Older than { $minimum }: runs as an ordinary program.
-settings-agent-unreadable = Its version could not be read: runs as an ordinary program.
-settings-agent-failed = Not set up: { $detail }
-settings-agents-note = molf knows Claude Code and Codex. Any other agent runs as an ordinary program: no state, no names, no notifications. A name you gave by hand always wins.
-settings-agent-about = Tracked by molf through its hooks.
-settings-program = Program
-settings-agent-command = Command
-settings-agent-command-about = What runs when you type { $command } in a session. molf adds its hooks for that run and changes no file of yours.
-settings-agent-not-on-path = Not on the daemon’s PATH
-settings-agent-state = State
-settings-names = Names
-settings-follow-title = Follow Claude’s own title
-settings-follow-title-about = When Claude names the conversation, the session takes that name and keeps up with it.
-settings-codex-names = From your first prompt only
-settings-codex-names-about = Codex gives its conversations no title, so there is nothing more to follow.
-settings-agent-note = What holds for every agent — tracking, names from the first prompt — is set once, on the Agents page.
+settings-follow-title = Follow the agent’s own title
+settings-follow-title-about = When an agent names the conversation, the session takes that name and keeps up with it.
+settings-agents-note = molf learns what an agent is doing from what the agent itself reports: Claude Code 2.1.295 or later, Codex, and any other program that speaks the Program Status Protocol. An older version runs as an ordinary program: no state, no notifications. A name you gave by hand always wins.
 
 settings-dictation = Dictation
 settings-dictation-about = Speech to text, done by the daemon for every window and device.

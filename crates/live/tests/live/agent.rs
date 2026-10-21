@@ -1,13 +1,12 @@
-//! An agent's turn as the person sees it (spec sessions.md, S8–S11):
-//! the first prompt names the session, the name the agent then gives the
-//! conversation in the terminal title replaces it, the state follows the hooks, a
-//! request made out of sight reaches the desktop as one notification, and
-//! looking at the session marks it seen.
+//! An agent's turn as the person sees it (spec sessions.md, S8–S11): the
+//! state follows what the agent reports, a request made out of sight reaches
+//! the desktop as one notification, looking at the session marks it seen,
+//! and the name the agent gives the conversation in the terminal title names
+//! the session.
 //!
-//! The agent is the stand-in `claude` from `fixtures/fake-bin`, found on
-//! `PATH` by the daemon's shim exactly as the real one is; its hooks travel
-//! the real path — shim, the `molf-hook` link to `molf-server`, the daemon's
-//! hook socket. The test opens each beat of its turn with a gate file.
+//! The agent is the stand-in `claude` from `fixtures/fake-bin`: it asks the
+//! terminal for OSC 7501 the way the real one does and reports through it
+//! (D297). The test opens each beat of its turn with a gate file.
 
 use std::{path::Path, time::Duration};
 
@@ -30,8 +29,8 @@ fn agent() {
 
     let session = app.front_session();
     app.command("claude");
-    let working = wait_until("the prompt to name the session, and the agent at work", SOON, || {
-        with_agent(&app, session).filter(|s| s.name == "fix the tests" && state(s) == Some(AgentState::Working))
+    let working = wait_until("the agent at work", SOON, || {
+        with_agent(&app, session).filter(|s| state(s) == Some(AgentState::Working))
     });
     assert!(app.notifications().is_empty(), "nothing to tell yet: {:?}", app.notifications());
 
@@ -67,7 +66,8 @@ fn agent() {
     assert_eq!(notes.len(), 1, "exactly one: {notes:?}");
     let note = &notes[0];
     assert_eq!(note.summary, working.name, "the session's name is the title: {note:?}");
-    assert_eq!(note.body.lines().next(), Some("Waiting for you"), "{note:?}");
+    // What it needs, then its own question (D299).
+    assert_eq!(note.body, "Needs your permission\nAllow Bash(cargo test)?", "{note:?}");
     assert_eq!((note.app_icon.as_str(), note.desktop_entry.as_deref()), ("molf", Some("molf")), "{note:?}");
 
     // The turn ends out of sight: one more notification, and no more.
@@ -93,6 +93,7 @@ fn agent() {
 
     // Claude Code names the conversation in the terminal title; before, its
     // placeholder there named nothing (D106).
+    assert_ne!(working.name, "Claude Code", "the placeholder is no name");
     open(&gates, 3);
     let named = live::named(role::LIST_ITEM, "Flaky tests in session.rs");
     wait_until("the agent's name for the conversation in the list", SOON, || {

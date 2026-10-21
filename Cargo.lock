@@ -2733,8 +2733,6 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc8b7def8e74b0d822d3e96f6b28fb5a2c20eb7a83d30d22fa59ca8088d1159b"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2818,8 +2816,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre"
 version = "0.3.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7f0bc3ebba070f8981b3f8e905a12f47d27794a30d029e59cdb9edf7a4b3360"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3272,8 +3268,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-windows"
 version = "0.3.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "371f9bb13f97e3bea2f8b8e5e81232bb74d735153c244ae67f7400e743925b1c"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -4645,6 +4639,7 @@ dependencies = [
 name = "molf"
 version = "0.1.0"
 dependencies = [
+ "block2 0.6.2",
  "chrono",
  "dispatch2",
  "embed-resource",
@@ -4655,7 +4650,6 @@ dependencies = [
  "i18n-embed",
  "i18n-embed-fl",
  "ksni",
- "libc",
  "molf-client",
  "molf-core",
  "molf-keymap",
@@ -4668,6 +4662,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
+ "objc2-user-notifications",
  "once_cell",
  "parking_lot",
  "png 0.18.1",
@@ -4681,16 +4676,6 @@ dependencies = [
  "unic-langid",
  "windows-sys 0.61.2",
  "zbus",
-]
-
-[[package]]
-name = "molf-agents"
-version = "0.1.0"
-dependencies = [
- "molf-platform",
- "serde",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -4750,12 +4735,12 @@ dependencies = [
 name = "molf-mobile"
 version = "0.1.0"
 dependencies = [
- "molf-agents",
  "molf-client",
  "molf-core",
  "molf-platform",
  "molf-proto",
  "molf-server",
+ "molf-session",
  "molf-settings",
  "molf-tls",
  "molf-voice",
@@ -4804,7 +4789,6 @@ dependencies = [
  "i18n-embed",
  "i18n-embed-fl",
  "libc",
- "molf-agents",
  "molf-client",
  "molf-platform",
  "molf-proto",
@@ -4819,7 +4803,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml 1.1.8+spec-1.1.0",
  "tracing",
  "tungstenite",
  "windows-sys 0.61.2",
@@ -4829,6 +4812,7 @@ dependencies = [
 name = "molf-session"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "ghostty-vt",
  "libc",
  "molf-platform",
@@ -4853,13 +4837,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "molf-shim"
-version = "0.1.0"
-dependencies = [
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "molf-tls"
 version = "0.1.0"
 dependencies = [
@@ -4869,7 +4846,6 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "sha2 0.11.0",
- "tracing",
 ]
 
 [[package]]

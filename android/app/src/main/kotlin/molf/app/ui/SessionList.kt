@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlin.math.sign
 import kotlinx.coroutines.flow.collectLatest
 import molf.app.BuildConfig
 import molf.app.R
@@ -80,9 +81,12 @@ fun SessionList(
     // A held row near an edge scrolls the list, faster the closer it is.
     // Frames are asked for only while the finger is in an edge band and
     // the list still goes that way: an idle loop would keep them coming.
+    // Keyed by which band, not by "in a band": a loop that stopped at the
+    // top of the list must start again when the finger is carried straight
+    // into the bottom band.
     LaunchedEffect(drag, edge, step) {
-        snapshotFlow { drag.edgeSpeed(edge) != 0f }.collectLatest { atEdge ->
-            while (atEdge) {
+        snapshotFlow { sign(drag.edgeSpeed(edge)) }.collectLatest { band ->
+            while (band != 0f) {
                 withFrameNanos {}
                 val by = drag.edgeSpeed(edge) * step
                 if (by == 0f || listState.scrollBy(by) == 0f) break
@@ -292,7 +296,7 @@ private fun LazyItemScope.SessionRowView(
             .testTag("session"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AgentDotView(session.agent)
+        AgentDotView(session.mark)
         Spacer(Modifier.width(12.dp))
         TwoLines(session.name, session.cwd)
         SessionMenuButton(session, menu)

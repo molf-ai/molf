@@ -1,46 +1,46 @@
 #!/bin/sh
-# A stand-in for Claude Code, for the `agent` live test. It honours
-# `--settings FILE` the way the real CLI does: by running the hook commands it
-# finds there, with the event's JSON on stdin, in the order a short turn fires
-# them. It parses nothing else and talks to no network.
+# A stand-in for Claude Code, for the `agent` live test. It asks the
+# terminal for the Program Status Protocol the way the real CLI does — the
+# query, then DA1 behind it — and reports its turn through it (OSC 7501,
+# D297) only when the answer to the query came first. It talks to no network.
 #
 # The turn advances only when the test says so: before each beat it waits for
 # the file `$FAKE_AGENT_GATE/<n>`. A pace in seconds (as the archive had) made
 # the test either slow or flaky; a gate makes it neither.
 #
-#   FAKE_AGENT_VERSION   what `--version` prints (the adapter reads it, DM15)
 #   FAKE_AGENT_GATE      the directory the gate files appear in
-#
-# jq and not python: jq is in the nix shell (A14), python is not.
-settings=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --version | -v)
-      echo "${FAKE_AGENT_VERSION:-2.1.278} (Claude Code)"
-      exit 0
-      ;;
-    --settings)
-      settings="$2"
-      shift
-      ;;
-    --settings=*) settings="${1#--settings=}" ;;
-  esac
-  shift
-done
-[ -n "$settings" ] || {
-  echo "fake claude: no --settings, so no hooks"
-  exit 0
-}
 [ -n "${FAKE_AGENT_GATE:-}" ] || {
   echo "fake claude: FAKE_AGENT_GATE is not set"
   exit 1
 }
 
-# hook EVENT JSON: every command registered for EVENT, fed JSON on stdin.
-hook() {
-  jq -r --arg event "$1" '.hooks[$event][]?.hooks[]? | if .args then ([.command] + .args | map(@sh) | join(" ")) else .command end' "$settings" | while IFS= read -r command; do
-    printf '%s' "$2" | sh -c "$command"
-  done
+# The probe: what comes back first is either the status reply
+# (ESC ] 7501 ; ? ESC \, ten bytes) or the DA1 answer (ESC [ ? … c).
+saved=$(stty -g)
+stty raw -echo
+printf '\033]7501;?\007\033[c'
+first=$(dd bs=1 count=3 2>/dev/null)
+supported=no
+case "$first" in
+  *']7'*)
+    supported=yes
+    dd bs=1 count=7 >/dev/null 2>&1
+    ;;
+esac
+# Whatever is left of DA1, up to its final `c`.
+while :; do
+  byte=$(dd bs=1 count=1 2>/dev/null)
+  [ "$byte" = c ] && break
+done
+stty "$saved"
+[ "$supported" = yes ] || {
+  echo "fake claude: the terminal does not speak OSC 7501"
+  exec sleep 600
+}
+
+# report STATE [EXTRA]: one report of the root record.
+report() {
+  printf '\033]7501;state=%s:app=claude-code%s\007' "$1" "${2:-}"
 }
 
 # gate N: wait until the test opens beat N.
@@ -48,26 +48,28 @@ gate() {
   while [ ! -e "$FAKE_AGENT_GATE/$1" ]; do sleep 0.05; done
 }
 
-# title TEXT: the terminal title, the way Claude Code sets it (D106).
+# title TEXT: the terminal title. With the protocol Claude Code drops its
+# status glyph from it (D297).
 title() {
   printf '\033]0;%s\007' "$1"
 }
 
-echo "fake claude, hooks from $settings"
-title "✳ Claude Code"
-hook SessionStart '{"session_id":"fake","source":"startup"}'
-hook UserPromptSubmit '{"session_id":"fake","prompt":"fix the tests"}'
+echo "fake claude, reporting"
+title "Claude Code"
+report idle
+report working
 echo "thinking..."
 gate 1
-hook Notification '{"session_id":"fake","notification_type":"permission_prompt","message":"Allow Bash(cargo test)?"}'
+# "Allow Bash(cargo test)?" in base64.
+report blocked ":kind=permission:msg=QWxsb3cgQmFzaChjYXJnbyB0ZXN0KT8="
 echo "waiting for permission..."
 gate 2
-hook PostToolUse '{"session_id":"fake","tool_name":"Bash"}'
-hook Stop '{"session_id":"fake"}'
+report working
+report done
 echo "turn done"
 gate 3
-title "◐ Flaky tests in session.rs"
+title "Flaky tests in session.rs"
 echo "named"
 gate 4
-hook SessionEnd '{"session_id":"fake","reason":"exit"}'
+printf '\033]7501;state=clear\007'
 echo "bye"

@@ -1,5 +1,5 @@
 // Windows defaults: Linux's (K8 in the archive — `secondary` is ctrl), and
-// what Windows Terminal taught people on top of them (plan/windows.md):
+// what Windows Terminal taught people on top of them (spec/windows.md):
 // `ctrl-v` pastes in a terminal, as there and in Zed — a program that wants
 // the key back gets it with a line in keymap.json. Kept the same as
 // default-linux.json otherwise; a test in molf-keymap compares the two.

@@ -27,6 +27,7 @@ mod input;
 mod process;
 mod pty;
 mod pwd;
+mod status;
 
 pub use ghostty_vt::{
     Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll, Scrollbar,
@@ -38,6 +39,7 @@ pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, Mouse
 pub use process::Foreground;
 use pty::{Terminal, spawn_threads};
 pub use pwd::{Location, decode_pwd};
+pub use status::{ProgramStatus, StatusState};
 
 /// One picture of a session and what it is drawn in: the viewport, where it
 /// sits, which row numbering it speaks, and the rows around it.
@@ -72,6 +74,10 @@ pub enum Event {
         title: String,
         body: String,
     },
+    /// A program reported its state (OSC 7501).
+    Status(ProgramStatus),
+    /// A shell prompt began (OSC 133 A): whatever ran before it is over.
+    Prompt,
     /// The program put text on a clipboard (OSC 52); empty clears it.
     Clipboard {
         clipboard: Clipboard,
@@ -220,6 +226,8 @@ struct Shared {
     /// ordering the daemon would have to know about). So the hooks only
     /// queue, and the reader delivers once the lock is released.
     reported: Mutex<Vec<Reported>>,
+    /// Only the reader feeds it; a mutex because `Shared` is shared.
+    status: Mutex<status::Scanner>,
     exit: Mutex<Option<Exit>>,
     /// Set by `kill`: whoever kills a session no longer wants to hear from
     /// it, and the reader thread must not wake anyone on its way out. GPUI's
@@ -238,6 +246,30 @@ enum Reported {
 }
 
 impl Shared {
+    /// Bytes from the pty, into the scanner and then the engine. The answer
+    /// to a status query is queued before the engine sees the DA1 behind it:
+    /// a program that gets the DA1 answer first takes the protocol as
+    /// unsupported. For the same reason of order, a chunk's status reports
+    /// and prompt marks go out before its titles and folders: a title that
+    /// names the conversation then finds the agent it belongs to already
+    /// known (S4).
+    fn feed(&self, bytes: &[u8]) {
+        let mut found = Vec::new();
+        self.status.lock().unwrap().scan(bytes, &mut found);
+        for item in found {
+            match item {
+                status::Found::Query => {
+                    let _ = self.input.push(status::QUERY_REPLY.to_vec());
+                }
+                status::Found::Status(report) => self.emit(Event::Status(report)),
+                status::Found::Prompt => self.emit(Event::Prompt),
+            }
+        }
+        self.term.lock().unwrap().feed(bytes);
+        self.bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        self.deliver_reported();
+    }
+
     /// The one way out for events: nothing reaches the listener after a kill.
     fn emit(&self, event: Event) {
         if !self.silenced.load(Ordering::SeqCst) {
@@ -362,6 +394,7 @@ impl Session {
                 meta: Mutex::new(Meta::default()),
                 bytes: AtomicU64::new(0),
                 reported: Mutex::new(Vec::new()),
+                status: Mutex::new(status::Scanner::default()),
                 exit: Mutex::new(None),
                 silenced: AtomicBool::new(false),
             }
@@ -626,6 +659,12 @@ impl Session {
 
     pub fn is_alive(&self) -> bool {
         self.exit().is_none()
+    }
+
+    /// Whether a shell with integration waits for a person on the line its
+    /// prompt began (OSC 133); never on the alternate screen.
+    pub fn at_prompt(&self) -> bool {
+        self.shared.term.lock().unwrap().at_prompt_line()
     }
 
     /// Resolve the foreground group through the platform, so changing a shell's

@@ -32,11 +32,9 @@ molf-platform = { path = "crates/molf-platform" }
 molf-settings = { path = "crates/molf-settings" }
 molf-client = { path = "crates/molf-client" }
 molf-core = { path = "crates/molf-core" }
-molf-agents = { path = "crates/molf-agents" }
 molf-keymap = { path = "crates/molf-keymap" }
 molf-voice = { path = "crates/molf-voice" }
 molf-tls = { path = "crates/molf-tls" }
-molf-mobile = { path = "crates/molf-mobile" }
 molf-server = { path = "crates/molf-server" }
 
 serde = { version = "1", features = ["derive"] }
@@ -50,12 +48,12 @@ notify = "8.2"
 futures = "0.3"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 libc = "0.2"
-# The Win32 API, on Windows only (plan/windows.md). The version Cargo.lock
+# The Win32 API, on Windows only (spec/windows.md). The version Cargo.lock
 # already carries for GPUI, `uds_windows` and `cpal`; each crate names the
 # features it calls.
 windows-sys = "0.61"
 # AF_UNIX on Windows: the same socket, readiness and half-close as on Unix,
-# which the order of agent hooks rests on (plan/windows.md, slice 2).
+# which the ssh proxy's relay rests on (spec/windows.md, slice 2).
 uds_windows = "1.2"
 # The microphone (V3, D135). From master until 0.19 is released: the PipeWire host's
 # capture fixes (buffer offset, detection without XDG_RUNTIME_DIR) are not
@@ -73,8 +71,13 @@ parking_lot = "0.12"
 # patches and the pins, vendor/patch-crates.sh puts the patched crate here
 # (the dev shell runs it), flake.nix does the same for the package.
 # gpui-pre-macos: closing a window aborts on Touch Bar Macs (zed#65186).
+# gpui-pre, gpui-pre-macos, gpui-pre-windows, gpui-component: a system
+# notification says whether it sounds (D301).
 [patch.crates-io]
+gpui-pre = { path = "vendor/crates/gpui-pre" }
 gpui-pre-macos = { path = "vendor/crates/gpui-pre-macos" }
+gpui-pre-windows = { path = "vendor/crates/gpui-pre-windows" }
+gpui-component = { path = "vendor/crates/gpui-component" }
 
 [profile.dev.package.gpui-pre]
 opt-level = 3

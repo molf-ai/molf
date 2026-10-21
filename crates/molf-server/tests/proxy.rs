@@ -6,7 +6,7 @@
 //! runs the same against a real machine through `ssh`, with this build
 //! copied to where a window expects it (spec/remote.md RM4, D212).
 
-// Windows as a host a window reaches through `ssh` is later (plan/windows.md,
+// Windows as a host a window reaches through `ssh` is later (spec/windows.md,
 // "Не входит"): the proxy is driven here on Unix only.
 #![cfg(unix)]
 

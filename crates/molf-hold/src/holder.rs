@@ -133,7 +133,11 @@ fn close_stdout() {
 /// Plain text and no logging library: the holder depends on libc alone.
 fn log(id: u64, message: &str) {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let _ = writeln!(io::stderr(), "{secs} hold {id} [{}] {message}", std::process::id());
+    // One write per line: every holder appends to the same file, and
+    // `writeln!` on unbuffered stderr writes piece by piece — holders that
+    // lost the daemon at the same moment wrote their lines into each other.
+    let line = format!("{secs} hold {id} [{}] {message}\n", std::process::id());
+    let _ = io::stderr().write_all(line.as_bytes());
 }
 
 struct Connection {

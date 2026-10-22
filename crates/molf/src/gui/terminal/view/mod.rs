@@ -364,12 +364,14 @@ impl TerminalView {
                 Call::Attach { session, cols, rows, interval_ms: None, observer: false, overscan: overscan(rows) };
             shell.request(host, call, move |_, result, cx| {
                 let Some(view) = view.upgrade() else { return };
-                view.update(cx, |view, cx| view.attached_with(result, cx));
+                view.update(cx, |view, cx| view.attached_with(result, (cols, rows), cx));
             });
         });
     }
 
-    fn attached_with(&mut self, result: CallResult, cx: &mut Context<Self>) {
+    /// `asked` is the size the `Attach` carried: the daemon gave the pty
+    /// that size, whatever `info` still says.
+    fn attached_with(&mut self, result: CallResult, asked: (u16, u16), cx: &mut Context<Self>) {
         self.attaching = false;
         if let CallResult::Screen { screen } = result {
             self.replica = ScreenReplica { overscan: overscan(self.grid.1), ..ScreenReplica::default() };
@@ -379,8 +381,14 @@ impl TerminalView {
             self.history_changed(self.replica.screen.history_revision);
             self.screen_changed();
             self.attached = true;
-            // The panel may have been resized while the call was out.
-            if (self.info.cols, self.info.rows) != self.grid {
+            // The panel may have been resized while the call was out. Measured
+            // against what the call asked, not against `info`: after a lost
+            // connection the line under the terminal shrinks the panel, the
+            // attach goes out with the smaller size, the line goes away and
+            // the panel grows back to the size `info` remembers — compared
+            // with `info` nothing differed, and the pty stayed four rows
+            // short until the next resize (headless sway, 2026-10-22).
+            if asked != self.grid {
                 self.resize(cx);
             }
         }

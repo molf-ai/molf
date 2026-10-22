@@ -47,11 +47,6 @@ TR2, TR4; [settings.md](../spec/settings.md) C16; уточнения плана 
   --exclude live` (в том числе `molf-hold`, `tests/master.rs`,
   `tests/holders.rs`); живой `macos::restore` — переписан под сторожей,
   не запускался; `nix build` и `molf-hold` в `molf.app/Contents/MacOS`.
-- Живой слой на Linux под headless sway, не только Xvfb: `restore`,
-  `stop_all_with_idle_shells_asks_nothing`,
-  `other_build_with_holders_is_replaced_and_the_sessions_stay`.
-- `vim` с длинной историей и агент посреди хода через замену сборкой —
-  сравнение экранов, «уведомление не повторилось» вживую.
 
 ## Допущения, которые ещё проверить
 

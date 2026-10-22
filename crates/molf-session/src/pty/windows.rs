@@ -29,6 +29,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
+    time::Duration,
 };
 
 use molf_platform::windows::inspect;
@@ -120,8 +121,8 @@ impl Terminal {
         Self::from_held(held)
     }
 
-    pub(crate) fn connect(socket: &Path) -> io::Result<Pending> {
-        held::connect(socket)
+    pub(crate) fn connect(socket: &Path, within: Duration) -> Result<Pending, molf_hold::client::Refused> {
+        held::connect(socket, within)
     }
 
     pub(crate) fn adopt(pending: Pending) -> io::Result<(Self, Ends, Kept)> {

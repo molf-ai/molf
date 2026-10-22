@@ -32,6 +32,8 @@ const WOKEN_BY_TERM: u8 = b't';
 
 struct Request {
     dir: PathBuf,
+    /// `--name`: what the socket is called, drawn by the daemon (D311).
+    name: String,
     id: u64,
     cols: u16,
     rows: u16,
@@ -42,16 +44,18 @@ struct Request {
     args: Vec<String>,
 }
 
-/// `DIR ID COLS ROWS [--birth-ms MS] -- PROGRAM [ARGS…]`.
+/// `DIR ID COLS ROWS --name NAME [--birth-ms MS] -- PROGRAM [ARGS…]`.
 fn parse(args: &[String]) -> Option<Request> {
     let split = args.iter().position(|arg| arg == "--")?;
     let (head, tail) = (&args[..split], &args[split + 1..]);
     let (program, rest) = tail.split_first()?;
     let mut fixed = Vec::new();
     let mut birth = None;
+    let mut name = None;
     let mut head = head.iter();
     while let Some(arg) = head.next() {
         match arg.as_str() {
+            "--name" => name = Some(head.next()?.clone()).filter(|name| crate::is_name(name)),
             "--birth-ms" => birth = Some(Duration::from_millis(head.next()?.parse().ok()?)),
             _ => fixed.push(arg),
         }
@@ -59,6 +63,7 @@ fn parse(args: &[String]) -> Option<Request> {
     let [dir, id, cols, rows] = fixed.as_slice() else { return None };
     Some(Request {
         dir: PathBuf::from(dir),
+        name: name?,
         id: id.parse().ok()?,
         cols: cols.parse().ok()?,
         rows: rows.parse().ok()?,
@@ -69,8 +74,9 @@ fn parse(args: &[String]) -> Option<Request> {
 }
 
 /// The holder's whole life. Standard output is the daemon's pipe: one line,
-/// `ready PID` or `failed ERRNO`, and then it is closed. Standard error is
-/// the log.
+/// `ready` or `failed ERRNO`, and then it is closed — no pid: the daemon
+/// knows the holder by the name it gave and by the connection, never by a
+/// number the system hands to the next process. Standard error is the log.
 pub fn run(args: &[String]) -> ! {
     // Before anything is opened: whatever the daemon's process had without
     // close-on-exec — another session's master on macOS, where `posix_spawn`
@@ -78,7 +84,7 @@ pub fn run(args: &[String]) -> ! {
     close_inherited();
     let Some(request) = parse(args) else {
         say(&format!("failed {}", libc::EINVAL));
-        log(0, "usage: molf-hold DIR ID COLS ROWS [--birth-ms MS] -- PROGRAM [ARGS…]");
+        log(0, "usage: molf-hold DIR ID COLS ROWS --name NAME [--birth-ms MS] -- PROGRAM [ARGS…]");
         std::process::exit(2);
     };
     // Out of the daemon's process group and session: neither the daemon's
@@ -101,7 +107,7 @@ pub fn run(args: &[String]) -> ! {
     match Holder::start(request) {
         Ok(mut holder) => {
             log(id, &format!("started program {}", holder.child));
-            say(&format!("ready {}", std::process::id()));
+            say("ready");
             close_stdout();
             holder.serve();
             log(id, "leaving");
@@ -190,7 +196,7 @@ enum Received {
 
 impl Holder {
     fn start(request: Request) -> io::Result<Self> {
-        let socket = request.dir.join(format!("{}-{}.sock", request.id, std::process::id()));
+        let socket = crate::holder_path(&request.dir, &request.name);
         // `bind` would cut a long path short without a word on some
         // systems; a session must not end up listening somewhere else.
         if socket.as_os_str().len() > SOCKET_PATH_MAX {
@@ -351,9 +357,24 @@ impl Holder {
     /// A new daemon takes over from the one before: there is only ever one.
     /// What the one before had sent is delivered first — its last
     /// checkpoint and note are what the new one is to get.
+    ///
+    /// Only a daemon of this holder's own user: whoever connects gets the
+    /// terminal and displaces the daemon before. The directory is private,
+    /// but a socket can be reached by an open descriptor too (D311, M1).
     fn accept(&mut self) {
         while let Ok((stream, _)) = self.listener.accept() {
             set_cloexec(stream.as_raw_fd());
+            match crate::peer::is_own_user(stream.as_raw_fd()) {
+                Ok(true) => {}
+                Ok(false) => {
+                    log(self.id, "refused a connection of another user");
+                    continue;
+                }
+                Err(error) => {
+                    log(self.id, &format!("refused a connection whose user is not known: {error}"));
+                    continue;
+                }
+            }
             if self.stream.is_some() {
                 self.receive();
                 self.drop_connection();

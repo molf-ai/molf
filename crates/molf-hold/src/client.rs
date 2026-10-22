@@ -20,9 +20,10 @@ use std::{
 
 use crate::wire::{self, Hello};
 
-/// How long a holder has to say hello: one that does not answer within it
-/// is not one to wait for at a daemon's start.
-const HELLO_WITHIN: Duration = Duration::from_secs(5);
+/// How long a holder has for its `ready` line, and for each part of its
+/// greeting (D311): one that does not answer within it is not one to wait
+/// for while a session starts or a daemon comes up.
+pub const HELLO_WITHIN: Duration = Duration::from_secs(5);
 
 /// The longest hello this daemon reads: a later holder's grows by fields,
 /// not by kilobytes.
@@ -208,6 +209,8 @@ impl Control {
 pub struct Spawn<'a> {
     /// Where its socket goes: `runtime/h`.
     pub dir: &'a Path,
+    /// What it listens under ([`crate::new_name`]).
+    pub name: &'a str,
     pub id: u64,
     pub cols: u16,
     pub rows: u16,
@@ -218,11 +221,19 @@ pub struct Spawn<'a> {
     pub args: &'a [String],
 }
 
+impl Spawn<'_> {
+    /// Where the holder listens: what [`start`] connects to.
+    pub fn path(&self) -> std::path::PathBuf {
+        crate::holder_path(self.dir, self.name)
+    }
+}
+
 /// The holder's command line; the caller adds the session's environment
 /// and folder, which are the program's.
 pub fn command(exe: &Path, spawn: &Spawn) -> Command {
     let mut command = Command::new(exe);
     command.arg(spawn.dir).args([spawn.id.to_string(), spawn.cols.to_string(), spawn.rows.to_string()]);
+    command.args(["--name", spawn.name]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -264,29 +275,51 @@ fn spawn_holder(command: &mut Command) -> io::Result<std::process::Child> {
     }
 }
 
-/// Starts the holder and connects to it. `log` is its standard error. An
-/// error means there is no program: the holder's own `failed` comes back as
-/// the error it names, `NotFound` for a program that is not there.
-pub fn start(mut command: Command, dir: &Path, id: u64, log: Option<File>) -> io::Result<Held> {
+/// Starts the holder and connects to it at `path` ([`Spawn::path`]). `log`
+/// is its standard error. An error means there is no program: the holder's
+/// own `failed` comes back as the error it names, `NotFound` for a program
+/// that is not there.
+///
+/// A holder that said `ready` and was not reached is not ended from here:
+/// it hangs its program up itself when nobody has connected by its birth
+/// deadline (DM16). Nothing the daemon could aim at it would be surer —
+/// the name is all it knows, and the pid behind a name is a guess.
+pub fn start(mut command: Command, path: &Path, log: Option<File>) -> io::Result<Held> {
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(log.map_or_else(Stdio::null, Stdio::from));
     let mut child = spawn_holder(&mut command)?;
-    let mut said = String::new();
-    // To the end: the holder closes its standard output right after its
-    // one line. On Unix the process started here has left by then, the
-    // holder being its fork; on Windows it is the holder, and lives on.
-    let read = child.stdout.take().map(|mut out| out.read_to_string(&mut said));
+    let said = child.stdout.take().map(|out| read_line(out, HELLO_WITHIN)).transpose();
+    if said.is_err() {
+        // Nothing within the time: the process started here is ended by
+        // its own handle — unreaped, its pid is nobody else's yet. On Unix
+        // that is the holder before its fork, or a zombie after it.
+        let _ = child.kill();
+    }
+    // On Unix the process started here leaves at once, the holder being
+    // its fork; on Windows it is the holder, and lives on.
     #[cfg(unix)]
     let _ = child.wait();
-    read.transpose()?;
-    let line = said.lines().next().unwrap_or_default();
+    let said = said?.unwrap_or_default();
+    let line = said.lines().next().unwrap_or_default().trim();
     match line.split_once(' ') {
-        Some(("ready", pid)) => {
-            let pid: u32 = pid.trim().parse().map_err(|_| io::Error::other(format!("holder said {line:?}")))?;
-            // A holder that started its program and was not reached would
-            // live on with it unseen, and the next daemon would bring back
-            // a session nobody has: it is ended, as a hangup would.
-            connect(&socket_path(dir, id, pid)).inspect_err(|_| end(pid))
-        }
+        None if line == "ready" => match connect(path, HELLO_WITHIN) {
+            Ok(held) => Ok(held),
+            Err(Refused::Silent(silent)) => {
+                let _ = silent.end();
+                Err(io::ErrorKind::TimedOut.into())
+            }
+            Err(Refused::Broken(error, connection)) => {
+                connection.hang_up();
+                Err(error)
+            }
+            Err(refused) => {
+                // Until the Windows holder has a birth deadline of its own
+                // (plan/holders.md, S3), it is ended here — by the handle
+                // of the process just started, which no other can be.
+                #[cfg(windows)]
+                let _ = child.kill();
+                Err(refused.into())
+            }
+        },
         Some(("failed", code)) => Err(io::Error::from_raw_os_error(code.trim().parse().unwrap_or(FAILED))),
         _ => Err(io::Error::other(format!("the holder said {line:?}"))),
     }
@@ -297,52 +330,127 @@ const FAILED: i32 = libc::EIO;
 #[cfg(windows)]
 const FAILED: i32 = 1;
 
-/// SIGTERM, which a holder takes for a hang-up.
+/// The holder's one line, read to its end — the holder closes its output
+/// right after it — within `within`: a holder stuck before its line must
+/// not hold up the daemon that is starting a session (M2).
 #[cfg(unix)]
-fn end(pid: u32) {
-    unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+fn read_line(out: std::process::ChildStdout, within: Duration) -> io::Result<String> {
+    use std::os::fd::AsRawFd;
+    let deadline = std::time::Instant::now() + within;
+    let mut said = Vec::new();
+    let mut out = out;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the holder said nothing within its time"));
+        }
+        let mut poll = libc::pollfd { fd: out.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let ms = i32::try_from(left.as_millis() + 1).unwrap_or(i32::MAX);
+        if unsafe { libc::poll(&mut poll, 1, ms) } < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if poll.revents == 0 {
+            continue;
+        }
+        let mut chunk = [0u8; 256];
+        match out.read(&mut chunk) {
+            Ok(0) => return Ok(String::from_utf8_lossy(&said).into_owned()),
+            Ok(count) => said.extend_from_slice(&chunk[..count]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
 }
 
-/// The holder's leave event — the Windows SIGTERM — or, when it has none,
-/// its end outright.
+/// Windows has no `poll` for an anonymous pipe: a thread reads, and the
+/// wait is on its answer. A thread left behind past the deadline ends when
+/// the holder closes its output, at the latest when it leaves.
 #[cfg(windows)]
-fn end(pid: u32) {
-    use windows_sys::Win32::System::Threading::{
-        EVENT_MODIFY_STATE, OpenEventW, OpenProcess, PROCESS_TERMINATE, SetEvent, TerminateProcess,
-    };
-    let name = crate::win::leave_event_name(pid);
-    // SAFETY: a NUL-terminated name; the handle is owned right after.
-    if let Ok(event) = crate::win::Handle::checked(unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) }) {
-        // SAFETY: an event handle we own.
-        unsafe { SetEvent(event.raw()) };
-        return;
+fn read_line(mut out: std::process::ChildStdout, within: Duration) -> io::Result<String> {
+    let (send, said) = std::sync::mpsc::channel();
+    std::thread::Builder::new().name("holder-ready".into()).spawn(move || {
+        let mut text = String::new();
+        let _ = send.send(out.read_to_string(&mut text).map(|_| text));
+    })?;
+    said.recv_timeout(within)
+        .unwrap_or_else(|_| Err(io::Error::new(io::ErrorKind::TimedOut, "the holder said nothing within its time")))
+}
+
+/// A connection to a holder that a daemon cannot take, given back so that
+/// the caller decides how the holder ends — the only two ways there are
+/// (D311).
+pub struct Connection(Stream);
+
+impl Connection {
+    /// `HANGUP`: the holder ends its program and leaves.
+    pub fn hang_up(self) {
+        let _ = write_all(&self.0, &wire::frame(wire::HANGUP, &[]));
     }
-    // SAFETY: a plain call; the handle is owned right after.
-    if let Ok(process) = crate::win::Handle::checked(unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) }) {
-        // SAFETY: a process handle we own.
-        unsafe { TerminateProcess(process.raw(), 1) };
+
+    /// SIGKILL — `TerminateProcess` on Windows — to the holder at the other
+    /// end, for one that took the connection and said nothing: a wedged
+    /// holder reads no frame. See [`end_unresponsive`].
+    pub fn end(self) -> io::Result<()> {
+        end_unresponsive(&self.0)
     }
 }
 
-pub use crate::{parse_socket_name, socket_path};
+/// Ends the holder at the other end of `stream`, pinned through the
+/// connection while it is up (`peer::kill_pinned`): never by a pid read
+/// from a name, which may by now be any process's.
+#[cfg(unix)]
+pub fn end_unresponsive(stream: &Stream) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    crate::peer::kill_pinned(stream.as_raw_fd())
+}
 
-/// Why connecting to a holder failed.
-#[derive(Debug)]
+#[cfg(windows)]
+pub fn end_unresponsive(stream: &Stream) -> io::Result<()> {
+    crate::peer::kill_pinned(stream)
+}
+
+/// Why connecting to a holder did not give a session.
 pub enum Refused {
-    /// Nothing answered, or what answered said nothing a hello is made of.
+    /// Nobody listens under the name: the holder has left, and only its
+    /// name is still there (`ECONNREFUSED`, or nothing there at all).
+    Stale(io::Error),
+    /// The holder is another user's: not this daemon's to take or end.
+    Stranger,
+    /// It took the connection and did not greet within the time: wedged or
+    /// stopped. Not taken; the caller ends it ([`Connection::end`]).
+    Silent(Connection),
+    /// A holder that needs a newer daemon than this one (`min_daemon`). The
+    /// connection is closed without a word: the session goes on for a
+    /// daemon that can read it (D313).
+    Newer(Hello),
+    /// It greeted and then broke the protocol: not one to keep. The caller
+    /// may hang it up ([`Connection::hang_up`]).
+    Broken(io::Error, Connection),
+    /// Nothing a greeting is made of: the other end closed, or said
+    /// something that is no hello.
     Io(io::Error),
-    /// A hello of a version this daemon does not speak. It was told to hang
-    /// up: a holder nobody takes is a session nobody sees.
-    Version(Hello),
+}
+
+impl std::fmt::Debug for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self}")
+    }
 }
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Refused::Io(error) => write!(f, "{error}"),
-            Refused::Version(hello) => {
-                write!(f, "holder protocol {} is outside {}..={}", hello.version, crate::VERSION_MIN, crate::VERSION)
+            Refused::Stale(error) => write!(f, "nobody listens: {error}"),
+            Refused::Stranger => write!(f, "the holder runs as another user"),
+            Refused::Silent(_) => write!(f, "the holder said nothing within its time"),
+            Refused::Newer(hello) => {
+                write!(f, "the holder needs daemon protocol {}; this one speaks {}", hello.min_daemon, crate::VERSION)
             }
+            Refused::Broken(error, _) | Refused::Io(error) => write!(f, "{error}"),
         }
     }
 }
@@ -350,62 +458,100 @@ impl std::fmt::Display for Refused {
 impl From<Refused> for io::Error {
     fn from(refused: Refused) -> Self {
         match refused {
-            Refused::Io(error) => error,
-            refused => io::Error::new(io::ErrorKind::InvalidData, refused.to_string()),
+            Refused::Stale(error) | Refused::Io(error) | Refused::Broken(error, _) => error,
+            Refused::Stranger => io::Error::new(io::ErrorKind::PermissionDenied, refused.to_string()),
+            Refused::Silent(_) => io::Error::new(io::ErrorKind::TimedOut, refused.to_string()),
+            Refused::Newer(_) => io::Error::new(io::ErrorKind::Unsupported, refused.to_string()),
         }
     }
 }
 
-/// Connects to the holder at `socket`. Bounded: a holder that does not
-/// answer within the timeout is not one to wait for at a daemon's start.
-pub fn connect(socket: &Path) -> io::Result<Held> {
-    connect_checked(socket).map_err(io::Error::from)
+/// Connects to the holder at `path`, waiting at most `within` for each
+/// part of its greeting: a holder that does not answer in it is not one to
+/// wait for at a daemon's start.
+pub fn connect(path: &Path, within: Duration) -> Result<Held, Refused> {
+    let stream = open(path, within)
+        .map_err(|error| if is_stale(&error) { Refused::Stale(error) } else { Refused::Io(error) })?;
+    match own_user(&stream) {
+        Ok(true) => {}
+        Ok(false) => return Err(Refused::Stranger),
+        Err(error) => return Err(Refused::Io(error)),
+    }
+    let mut frames = wire::FrameReader::new(wire::MAX_FRAME);
+    let hello = match greet(&stream, &mut frames, within) {
+        Ok(hello) => hello,
+        Err(error) if is_timeout(&error) => return Err(Refused::Silent(Connection(stream))),
+        Err(error) => return Err(Refused::Io(error)),
+    };
+    #[cfg(unix)]
+    let (hello, master) = hello;
+    if hello.min_daemon > crate::VERSION {
+        return Err(Refused::Newer(hello));
+    }
+    let kept = (|| -> io::Result<Held> {
+        #[cfg(unix)]
+        let master = master.ok_or_else(|| io::Error::other("the holder sent no terminal"))?;
+        let payload = expect(&stream, &mut frames, wire::KEPT, within)?;
+        let (snapshot, note) = wire::split_kept(&payload).ok_or_else(|| io::Error::other("a KEPT frame cut short"))?;
+        let (snapshot, note) = (snapshot.to_vec(), note.to_vec());
+        let tail = tail(&stream, &mut frames, &hello, within)?;
+        Ok(Held {
+            hello,
+            #[cfg(unix)]
+            master,
+            snapshot,
+            note,
+            tail,
+            // What came after the tail — live output, the exit — is
+            // already in `frames`, and is the reader's.
+            reader: Reader { stream: duplicate(&stream)?, frames },
+            control: Control(Mutex::new(duplicate(&stream)?)),
+        })
+    })();
+    kept.map_err(|error| {
+        if is_timeout(&error) {
+            Refused::Silent(Connection(stream))
+        } else {
+            Refused::Broken(error, Connection(stream))
+        }
+    })
 }
 
-pub fn connect_checked(socket: &Path) -> Result<Held, Refused> {
-    let stream = open(socket).map_err(Refused::Io)?;
-    let mut frames = wire::FrameReader::new(wire::MAX_FRAME);
-    #[cfg(unix)]
-    let (hello, master) = hello(&stream).map_err(Refused::Io)?;
-    #[cfg(windows)]
-    let hello = {
-        let payload = expect(&stream, &mut frames, wire::HELLO).map_err(Refused::Io)?;
-        Hello::decode(&payload).ok_or_else(|| Refused::Io(io::Error::other("a hello cut short")))?
-    };
-    if !(crate::VERSION_MIN..=crate::VERSION).contains(&hello.version) {
-        let _ = write_all(&stream, &wire::frame(wire::HANGUP, &[]));
-        return Err(Refused::Version(hello));
-    }
-    #[cfg(unix)]
-    let master = master.ok_or_else(|| Refused::Io(io::Error::other("the holder sent no terminal")))?;
-    let (snapshot, note) = {
-        let payload = expect(&stream, &mut frames, wire::KEPT).map_err(Refused::Io)?;
-        let (snapshot, note) =
-            wire::split_kept(&payload).ok_or_else(|| Refused::Io(io::Error::other("a KEPT frame cut short")))?;
-        (snapshot.to_vec(), note.to_vec())
-    };
-    let tail = tail(&stream, &mut frames, &hello).map_err(Refused::Io)?;
-    #[cfg(unix)]
-    let reader = stream.try_clone().map_err(Refused::Io)?;
-    #[cfg(windows)]
-    let reader = stream.clone();
-    Ok(Held {
-        hello,
-        #[cfg(unix)]
-        master,
-        snapshot,
-        note,
-        tail,
-        // What came after the tail — live output, the exit — is already
-        // in `frames`, and is the reader's.
-        reader: Reader { stream: reader, frames },
-        control: Control(Mutex::new(stream)),
-    })
+fn is_timeout(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
+}
+
+/// Nobody listens under the name: on Unix a socket file nobody has open
+/// (`ECONNREFUSED`) or no file; on Windows no pipe of the name, or no
+/// marker.
+fn is_stale(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound)
+}
+
+#[cfg(unix)]
+fn own_user(stream: &Stream) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    crate::peer::is_own_user(stream.as_raw_fd())
+}
+
+#[cfg(windows)]
+fn own_user(stream: &Stream) -> io::Result<bool> {
+    crate::peer::is_own_user_server(stream)
+}
+
+#[cfg(unix)]
+fn duplicate(stream: &Stream) -> io::Result<Stream> {
+    stream.try_clone()
+}
+
+#[cfg(windows)]
+fn duplicate(stream: &Stream) -> io::Result<Stream> {
+    Ok(stream.clone())
 }
 
 /// The tail, `hello.end - hello.base` bytes in as many `OUT` frames as
 /// the holder cut it into.
-fn tail(stream: &Stream, frames: &mut wire::FrameReader, hello: &Hello) -> io::Result<Vec<u8>> {
+fn tail(stream: &Stream, frames: &mut wire::FrameReader, hello: &Hello, within: Duration) -> io::Result<Vec<u8>> {
     let want = hello
         .end
         .checked_sub(hello.base)
@@ -413,7 +559,7 @@ fn tail(stream: &Stream, frames: &mut wire::FrameReader, hello: &Hello) -> io::R
         .ok_or_else(|| io::Error::other(format!("a tail from {} to {}", hello.base, hello.end)))?;
     let mut tail = Vec::with_capacity(want.min(wire::MAX_FRAME));
     while tail.len() < want {
-        tail.extend(expect(stream, frames, wire::OUT)?);
+        tail.extend(expect(stream, frames, wire::OUT, within)?);
     }
     if tail.len() > want {
         return Err(io::Error::other(format!("a tail of {} bytes, said to be {want}", tail.len())));
@@ -422,27 +568,30 @@ fn tail(stream: &Stream, frames: &mut wire::FrameReader, hello: &Hello) -> io::R
 }
 
 #[cfg(unix)]
-fn open(socket: &Path) -> io::Result<Stream> {
+fn open(socket: &Path, _within: Duration) -> io::Result<Stream> {
     Stream::connect(socket)
 }
 
-/// The marker names the pipe; the pid in the marker's own name is the
-/// holder the pipe must belong to.
+/// The marker's name is the pipe's: `\\.\pipe\molf-<SID>-<name>`. A marker
+/// whose pipe is not there is a holder gone.
 #[cfg(windows)]
-fn open(marker: &Path) -> io::Result<Stream> {
-    let (_, pid) = parse_socket_name(marker).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, format!("not a holder's name: {}", marker.display()))
-    })?;
-    let name = std::fs::read_to_string(marker)?;
-    Ok(std::sync::Arc::new(crate::pipe::Pipe::open(name.trim(), pid, HELLO_WITHIN)?))
+fn open(marker: &Path, within: Duration) -> io::Result<Stream> {
+    let name =
+        marker.file_stem().and_then(|stem| stem.to_str()).filter(|name| crate::is_name(name)).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, format!("not a holder's name: {}", marker.display()))
+        })?;
+    // No pipe of the name is ERROR_FILE_NOT_FOUND, which std reads as
+    // `NotFound`: the stale name `is_stale` looks for.
+    Ok(std::sync::Arc::new(crate::pipe::Pipe::open(&crate::pipe::name(name)?, within)?))
 }
 
-/// The hello and the master that came with it. The descriptor arrives with
-/// the frame's first byte, so the header is read by one `recvmsg`.
+/// The greeting's first frame: the hello — on Unix with the pty's master,
+/// which arrives with the frame's first byte, so the header is read by one
+/// `recvmsg`.
 #[cfg(unix)]
-fn hello(stream: &Stream) -> io::Result<(Hello, Option<File>)> {
+fn greet(stream: &Stream, _frames: &mut wire::FrameReader, within: Duration) -> io::Result<(Hello, Option<File>)> {
     use std::os::fd::{AsRawFd, FromRawFd};
-    stream.set_read_timeout(Some(HELLO_WITHIN))?;
+    stream.set_read_timeout(Some(within))?;
     let mut header = [0u8; wire::HEADER];
     let (mut got, fd) = wire::recv_with_fd(stream.as_raw_fd(), &mut header)?;
     let master = fd.map(|fd| unsafe { File::from_raw_fd(fd) });
@@ -470,9 +619,15 @@ fn hello(stream: &Stream) -> io::Result<(Hello, Option<File>)> {
     Ok((hello, master))
 }
 
+#[cfg(windows)]
+fn greet(stream: &Stream, frames: &mut wire::FrameReader, within: Duration) -> io::Result<Hello> {
+    let payload = expect(stream, frames, wire::HELLO, within)?;
+    Hello::decode(&payload).ok_or_else(|| io::Error::other("a hello cut short"))
+}
+
 /// The frame of `tag`, past any a later holder sends before it; each read
-/// within `HELLO_WITHIN`.
-fn expect(stream: &Stream, frames: &mut wire::FrameReader, tag: u8) -> io::Result<Vec<u8>> {
+/// within `within`.
+fn expect(stream: &Stream, frames: &mut wire::FrameReader, tag: u8, within: Duration) -> io::Result<Vec<u8>> {
     loop {
         match frames.next_frame()? {
             Some((got, payload)) if got == tag => return Ok(payload.to_vec()),
@@ -481,7 +636,7 @@ fn expect(stream: &Stream, frames: &mut wire::FrameReader, tag: u8) -> io::Resul
             None => {}
         }
         let mut chunk = [0u8; 64 * 1024];
-        match read_some(stream, &mut chunk, Some(HELLO_WITHIN))? {
+        match read_some(stream, &mut chunk, Some(within))? {
             None => return Err(io::ErrorKind::TimedOut.into()),
             Some(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
             Some(count) => frames.push(&chunk[..count]),

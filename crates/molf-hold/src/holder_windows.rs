@@ -1,7 +1,7 @@
 //! The holder process on Windows (spec/windows.md WIN9a): it owns the
 //! pseudoconsole and the program in it, keeps what the program printed since
 //! the daemon's last snapshot, and hands all of it to whichever daemon
-//! connects — the Linux holder's life (`holder.rs`), on ConPTY.
+//! connects — the Linux holder's life (`holder_unix.rs`), on ConPTY.
 //!
 //! What differs is what Windows cannot pass. A console's pipes could be
 //! duplicated into the daemon, but `ResizePseudoConsole` works only for the
@@ -46,12 +46,11 @@ use windows_sys::{
             LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW},
             Pipes::CreatePipe,
             Threading::{
-                CREATE_SUSPENDED, CreateEventW, CreateProcessW, DeleteProcThreadAttributeList,
-                EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-                LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION,
-                PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW,
-                ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
-                WaitForSingleObject,
+                CREATE_SUSPENDED, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+                GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+                OpenProcess, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW, ResumeThread,
+                STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
             },
         },
     },
@@ -60,7 +59,7 @@ use windows_sys::{
 
 use crate::{
     pipe::{self, Pipe},
-    win::{Handle, leave_event_name, quote, wide},
+    win::{Handle, quote, wide},
     wire::{self, Hello},
 };
 
@@ -89,6 +88,9 @@ const GLYPH_WIDTH_GRAPHEMES: u32 = 0x08;
 
 struct Request {
     dir: PathBuf,
+    /// `--name`: what the marker and the pipe are called, drawn by the
+    /// daemon (D311).
+    name: String,
     id: u64,
     cols: u16,
     rows: u16,
@@ -98,16 +100,18 @@ struct Request {
     args: Vec<String>,
 }
 
-/// `DIR ID COLS ROWS [--conpty DIR|system] -- PROGRAM [ARGS…]`.
+/// `DIR ID COLS ROWS --name NAME [--conpty DIR|system] -- PROGRAM [ARGS…]`.
 fn parse(args: &[String]) -> Option<Request> {
     let split = args.iter().position(|arg| arg == "--")?;
     let (head, tail) = (&args[..split], &args[split + 1..]);
     let (program, rest) = tail.split_first()?;
     let mut fixed = Vec::new();
     let mut conpty = None;
+    let mut name = None;
     let mut head = head.iter();
     while let Some(arg) = head.next() {
         match arg.as_str() {
+            "--name" => name = Some(head.next()?.clone()).filter(|name| crate::is_name(name)),
             "--conpty" => conpty = Some(head.next()?.clone()),
             _ => fixed.push(arg),
         }
@@ -115,6 +119,7 @@ fn parse(args: &[String]) -> Option<Request> {
     let [dir, id, cols, rows] = fixed.as_slice() else { return None };
     Some(Request {
         dir: PathBuf::from(dir),
+        name: name?,
         id: id.parse().ok()?,
         cols: cols.parse().ok()?,
         rows: rows.parse().ok()?,
@@ -125,20 +130,20 @@ fn parse(args: &[String]) -> Option<Request> {
 }
 
 /// The holder's whole life. Standard output is the daemon's pipe: one line,
-/// `ready PID` or `failed CODE` (a Win32 error), and then it is closed.
+/// `ready` or `failed CODE` (a Win32 error), and then it is closed.
 /// Standard error is the log.
 pub fn run(args: &[String]) -> ! {
     keep_standard_handles();
     let Some(request) = parse(args) else {
         say(&format!("failed {ERROR_INVALID_PARAMETER}"));
-        log(0, "usage: molf-hold DIR ID COLS ROWS [--conpty DIR|system] -- PROGRAM [ARGS…]");
+        log(0, "usage: molf-hold DIR ID COLS ROWS --name NAME [--conpty DIR|system] -- PROGRAM [ARGS…]");
         std::process::exit(2);
     };
     let id = request.id;
     match Holder::start(request) {
         Ok((mut holder, events)) => {
             log(id, &format!("started program {}", holder.child));
-            say(&format!("ready {}", std::process::id()));
+            say("ready");
             close_stdout();
             holder.serve(&events);
             log(id, "leaving");
@@ -318,8 +323,6 @@ enum Event {
     Gone(u64),
     /// A write to connection `n` finished: its queue is shorter.
     Drained,
-    /// The leave event: the Windows SIGTERM.
-    Leave,
 }
 
 /// Whether the reader of the console's output may read: shut while the
@@ -443,12 +446,11 @@ impl Holder {
         if let Some(own) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
             let _ = std::env::set_current_dir(own);
         }
-        let name = pipe::name(id, std::process::id()).map_err(kill)?;
+        let name = pipe::name(&request.name).map_err(kill)?;
         let server = pipe::Server::new(&name).map_err(kill)?;
         let first = server.instance(true).map_err(kill)?;
-        let marker = crate::socket_path(&request.dir, id, std::process::id());
-        write_marker(&request.dir, &marker, &name).map_err(kill)?;
-        let leave = leave_event().map_err(kill)?;
+        let marker = crate::holder_path(&request.dir, &request.name);
+        write_marker(&request.dir, &marker).map_err(kill)?;
 
         let (events, received) = mpsc::channel();
         let gate = Arc::new(Gate { open: Mutex::new(true), changed: Condvar::new() });
@@ -480,14 +482,6 @@ impl Holder {
         spawn("hold-accept", {
             let events = events.clone();
             move || accept(&server, first, &events, id)
-        });
-        spawn("hold-leave", {
-            let events = events.clone();
-            move || {
-                // SAFETY: an event handle we own.
-                unsafe { WaitForSingleObject(leave.raw(), INFINITE) };
-                let _ = events.send(Event::Leave);
-            }
         });
         Ok((
             Holder {
@@ -637,10 +631,6 @@ impl Holder {
                 }
             }
             Event::Drained => {}
-            Event::Leave => {
-                log(self.id, "asked to leave");
-                self.hang_up();
-            }
         }
     }
 
@@ -703,6 +693,7 @@ impl Holder {
             end: self.end(),
             exit: self.status.filter(|_| finished),
             lost: false,
+            min_daemon: crate::MIN_DAEMON,
         };
         let connection = Connection { number, pipe, out, queued, inbox: Vec::new() };
         connection.send(wire::frame(wire::HELLO, &hello.encode()));
@@ -810,6 +801,13 @@ fn accept(server: &pipe::Server, first: Pipe, events: &Sender<Event>, id: u64) {
             }
         };
         let connected = std::mem::replace(&mut waiting, next);
+        // The DACL lets only this user in; checked again on the connection
+        // itself, as the Unix holder does (D311).
+        let accepted = accepted.and_then(|()| match crate::peer::is_own_user_client(&connected) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(io::Error::new(io::ErrorKind::PermissionDenied, "a client of another user")),
+            Err(error) => Err(error),
+        });
         match accepted {
             Ok(()) => {
                 if events.send(Event::Connected(connected)).is_err() {
@@ -853,19 +851,13 @@ fn write_input(mut input: File, items: &Receiver<Vec<u8>>, queued: &AtomicUsize)
     }
 }
 
-/// The marker the daemon finds the holder by (`crate::socket_path`), written
-/// whole: a daemon looking at the directory reads a name or no file.
-fn write_marker(dir: &Path, marker: &Path, name: &str) -> io::Result<()> {
+/// The marker the daemon finds the holder by (`crate::holder_path`): an
+/// empty file whose name is the pipe's, made after the pipe so that a
+/// daemon that sees it finds the pipe too. `create_new`: a name that is
+/// there already is somebody else's.
+fn write_marker(dir: &Path, marker: &Path) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let temp = marker.with_extension("tmp");
-    std::fs::write(&temp, name)?;
-    std::fs::rename(&temp, marker)
-}
-
-fn leave_event() -> io::Result<Handle> {
-    let name = leave_event_name(std::process::id());
-    // SAFETY: a NUL-terminated name; manual reset, not set.
-    Handle::checked(unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) })
+    std::fs::OpenOptions::new().write(true).create_new(true).open(marker).map(drop)
 }
 
 fn anonymous_pipe() -> io::Result<(Handle, Handle)> {

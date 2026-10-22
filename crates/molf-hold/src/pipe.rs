@@ -1,5 +1,5 @@
 //! The named pipe between a holder and its daemon on Windows
-//! (spec/windows.md WIN9a): `\\.\pipe\molf-<user's SID>-hold-<id>-<pid>`,
+//! (spec/windows.md WIN9a): `\\.\pipe\molf-<user's SID>-<name>`,
 //! whose DACL lets in this user and nobody else — whoever connects gets the
 //! terminal — and no client from another machine.
 //!
@@ -33,8 +33,8 @@ use windows_sys::Win32::{
     System::{
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
         Pipes::{
-            ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
-            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
+            ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+            PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
         },
         Threading::{CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, WaitForSingleObject},
     },
@@ -152,11 +152,11 @@ fn is_end(error: &io::Error) -> bool {
     )
 }
 
-/// `\\.\pipe\molf-<SID>-hold-<id>-<pid>`: the user's SID, so that another
-/// user's process has no name of ours to take first; the holder's pid, which
-/// the daemon checks the pipe's server against.
-pub fn name(id: u64, pid: u32) -> io::Result<String> {
-    Ok(format!(r"\\.\pipe\molf-{}-hold-{id}-{pid}", user_sid()?))
+/// `\\.\pipe\molf-<SID>-<name>`: the user's SID, so that another user's
+/// process has no name of ours to take first; the holder's random name
+/// (`crate::new_name`), the same as its marker's in `runtime\h`.
+pub fn name(name: &str) -> io::Result<String> {
+    Ok(format!(r"\\.\pipe\molf-{}-{name}", user_sid()?))
 }
 
 /// The SID of the user this process runs as, as text (`S-1-5-21-…`).
@@ -282,10 +282,10 @@ impl Pipe {
         }
     }
 
-    /// The daemon's end, to the holder `pid` that serves `name`: a pipe of
-    /// that name served by another process is somebody else's, and is
-    /// refused.
-    pub fn open(name: &str, pid: u32, timeout: Duration) -> io::Result<Pipe> {
+    /// The daemon's end. Who serves it is the caller's to check
+    /// (`peer::is_own_user_server`): the name is random, the user is what
+    /// says the holder is ours.
+    pub fn open(name: &str, timeout: Duration) -> io::Result<Pipe> {
         if !name.starts_with(r"\\.\pipe\molf-") {
             return Err(io::Error::new(io::ErrorKind::InvalidData, format!("not a holder's pipe: {name:?}")));
         }
@@ -319,21 +319,10 @@ impl Pipe {
             // SAFETY: a NUL-terminated name.
             unsafe { WaitNamedPipeW(wide_name.as_ptr(), left.as_millis().clamp(1, 5000) as u32) };
         };
-        let mut server = 0u32;
-        // SAFETY: a pipe handle we own.
-        if unsafe { GetNamedPipeServerProcessId(pipe.handle.raw(), &mut server) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if server != pid {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("{name} is served by process {server}, not by holder {pid}"),
-            ));
-        }
         Ok(pipe)
     }
 
-    /// The raw handle, for a test that plays a holder.
+    /// The raw handle: for `peer`, and for a test that plays a holder.
     pub fn raw(&self) -> HANDLE {
         self.handle.raw()
     }

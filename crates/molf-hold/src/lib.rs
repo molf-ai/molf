@@ -18,6 +18,7 @@ mod core;
 mod holder_unix;
 #[cfg(windows)]
 mod holder_windows;
+pub mod peer;
 #[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]
@@ -31,27 +32,61 @@ pub use holder_windows::run;
 
 /// The protocol this build speaks.
 pub const VERSION: u16 = 1;
-/// The oldest holder this build's daemon still talks to. Holders outlive
-/// daemons, so this is the one exception to "one build" (D209); not raised
-/// before the release.
-pub const VERSION_MIN: u16 = 1;
+/// The oldest daemon protocol that understands what this build's holder
+/// says (`Hello::min_daemon`). The protocol only grows, so it stays 1 until
+/// a frame changes meaning — and a daemon older than that leaves the holder
+/// alone rather than end it (D313).
+pub const MIN_DAEMON: u16 = 1;
 
-/// `runtime/h/<id>-<pid>.sock`: the pid, so that a holder that does not
-/// answer can be ended without talking to it.
+/// The name a holder listens under: random, drawn by the daemon that starts
+/// it (D311). Neither the session's id nor a pid — a pid outlives nothing,
+/// and a name that outlived its holder must never lead to another process.
+/// 64 bits on Unix, where the private directory is what keeps it; 128 on
+/// Windows, where the pipe's name is in a namespace the whole machine
+/// shares.
 ///
-/// On Windows the file is no socket but a note of one line, the name of the
-/// holder's named pipe. Pipes live in one namespace for the whole machine,
-/// and the file is what says which daemon's directory a holder belongs to:
-/// two daemons on two directories — the tests' — never take each other's.
-pub fn socket_path(dir: &std::path::Path, id: u64, pid: u32) -> std::path::PathBuf {
-    dir.join(format!("{id}-{pid}.sock"))
+/// From `RandomState`, whose keys the standard library takes from the
+/// system's random source: the holder links libc or windows-sys alone, and
+/// the name needs to be unlike any other, not secret — the directory is the
+/// user's own and both ends check who is on the other (`peer.rs`).
+pub fn new_name() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static DRAWN: AtomicU64 = AtomicU64::new(0);
+    let word = || {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u64(DRAWN.fetch_add(1, Ordering::Relaxed));
+        hasher.write_u32(std::process::id());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        hasher.write_u128(now.as_nanos());
+        hasher.finish()
+    };
+    if cfg!(windows) { format!("{:016x}{:016x}", word(), word()) } else { format!("{:016x}", word()) }
 }
 
-/// The session id and the holder's pid a socket's name gives.
-pub fn parse_socket_name(path: &std::path::Path) -> Option<(u64, u32)> {
-    let name = path.file_name()?.to_str()?.strip_suffix(".sock")?;
-    let (id, pid) = name.split_once('-')?;
-    Some((id.parse().ok()?, pid.parse().ok()?))
+/// What follows a holder's name in `runtime/h`: its socket on Unix; on
+/// Windows an empty marker, whose name gives the pipe's (`pipe::name`).
+pub const SUFFIX: &str = if cfg!(windows) { "pipe" } else { "sock" };
+
+/// Hex digits in a name.
+const NAME_LEN: usize = if cfg!(windows) { 32 } else { 16 };
+
+/// `runtime/h/<name>.sock` — `.pipe` on Windows.
+pub fn holder_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    dir.join(format!("{name}.{SUFFIX}"))
+}
+
+/// Whether `name` is one [`new_name`] draws: what a holder takes for its
+/// `--name`, so that nothing else ends up in the directory or a pipe's name.
+pub fn is_name(name: &str) -> bool {
+    name.len() == NAME_LEN && name.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Whether `path` is a holder's in `runtime/h`. Says nothing of whether a
+/// holder is still there: only connecting does.
+pub fn is_holder_name(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|suffix| suffix == SUFFIX)
+        && path.file_stem().and_then(|stem| stem.to_str()).is_some_and(is_name)
 }
 
 /// `molf-hold` beside `program`: where every build puts it — cargo, the
@@ -99,4 +134,26 @@ pub fn built_for_tests() -> std::path::PathBuf {
         })
         .clone()
         .unwrap_or_else(|error| panic!("no holder to test with: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    /// Names do not repeat, and only a drawn name is a holder's: no id, no
+    /// pid, nothing that could lead out of the directory.
+    #[test]
+    fn a_name_is_drawn_fresh_and_only_a_drawn_name_is_a_holders() {
+        let names: std::collections::HashSet<String> = (0..1000).map(|_| new_name()).collect();
+        assert_eq!(names.len(), 1000);
+        let name = names.iter().next().unwrap();
+        assert!(is_name(name));
+        assert!(is_holder_name(&holder_path(Path::new("/run/h"), name)));
+        assert!(!is_holder_name(Path::new(&format!("/run/h/{name}.tmp"))));
+        assert!(!is_holder_name(Path::new("/run/h/7-1234.sock")));
+        assert!(!is_name("../etc"));
+        assert!(!is_name(&name.to_uppercase()));
+    }
 }

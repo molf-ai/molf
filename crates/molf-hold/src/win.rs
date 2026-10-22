@@ -73,12 +73,6 @@ pub(crate) fn quote(arg: &OsStr) -> Vec<u16> {
     out
 }
 
-/// The leave event of a holder: `molf_platform::process::leave("holder",
-/// pid)` sets it — the Windows SIGTERM (WIN6), by the same name.
-pub(crate) fn leave_event_name(pid: u32) -> Vec<u16> {
-    wide(format!("Global\\molf-holder-{pid}-leave"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

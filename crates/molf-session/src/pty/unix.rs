@@ -6,7 +6,7 @@
 //! output from the holder — which keeps whatever the daemon's last snapshot
 //! does not cover, for the next daemon.
 
-use std::{fs::File, io, os::fd::AsRawFd, path::Path, sync::Arc};
+use std::{fs::File, io, os::fd::AsRawFd, path::Path, sync::Arc, time::Duration};
 
 use super::held::{self, Hold, Pending, Split};
 use crate::{Exit, Foreground, Kept, Launch, PtyId, Shared, Size, process::foreground_process};
@@ -30,8 +30,8 @@ impl Terminal {
 
     /// Connects to the holder at `socket` — after a restart, or after a
     /// crash. Nothing is taken until [`Terminal::adopt`].
-    pub(crate) fn connect(socket: &Path) -> io::Result<Pending> {
-        held::connect(socket)
+    pub(crate) fn connect(socket: &Path, within: Duration) -> Result<Pending, molf_hold::client::Refused> {
+        held::connect(socket, within)
     }
 
     pub(crate) fn adopt(pending: Pending) -> io::Result<(Self, Ends, Kept)> {

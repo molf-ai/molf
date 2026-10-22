@@ -421,13 +421,20 @@ mod adoption {
     use super::*;
 
     /// The holder's socket — on Windows the marker that names its pipe.
-    pub(super) fn socket_of(launch: &Launch, id: PtyId) -> PathBuf {
-        std::fs::read_dir(&launch.hold.dir)
+    /// Its name is random and says nothing of the session; the test's
+    /// directory is its own (`hold`), and the one holder in it is this
+    /// session's.
+    pub(super) fn socket_of(launch: &Launch) -> PathBuf {
+        let found: Vec<PathBuf> = std::fs::read_dir(&launch.hold.dir)
             .unwrap()
             .flatten()
             .map(|entry| entry.path())
-            .find(|path| molf_hold::parse_socket_name(path).is_some_and(|(found, _)| found == id.0))
-            .expect("the holder's socket")
+            .filter(|path| molf_hold::is_holder_name(path))
+            .collect();
+        match found.as_slice() {
+            [one] => one.clone(),
+            other => panic!("one holder expected in {}: {other:?}", launch.hold.dir.display()),
+        }
     }
 
     pub(super) fn listener() -> (Listener, mpsc::Receiver<Event>) {
@@ -454,7 +461,7 @@ mod adoption {
         first.wait_text(until);
         let read = first.session.fed();
         first.session.abandon();
-        let pending = Session::connect(&socket_of(&launch, id)).expect("the holder answers");
+        let pending = Session::connect(&socket_of(&launch), PATIENCE).expect("the holder answers");
         assert_eq!(pending.id(), id.0);
         assert_eq!(pending.child(), first.session.child_id() as i32);
         let (listen, _) = listener();
@@ -506,7 +513,7 @@ mod adoption {
         session.terminal.checkpoint_raw(fed, &forged);
         let child = session.child_id();
         session.abandon();
-        let pending = Session::connect(&socket_of(&launch, id)).unwrap();
+        let pending = Session::connect(&socket_of(&launch), PATIENCE).unwrap();
         let (listen, _) = listener();
         let adopted = Session::adopt(pending, id, &launch, fed, listen).unwrap();
         assert!(adopted.history_lost);
@@ -530,7 +537,7 @@ mod adoption {
         let session = Session::spawn(id, launch.clone(), listen).unwrap();
         session.abandon();
         std::thread::sleep(Duration::from_millis(2500));
-        let pending = Session::connect(&socket_of(&launch, id)).unwrap();
+        let pending = Session::connect(&socket_of(&launch), PATIENCE).unwrap();
         assert_eq!(pending.exit(), Some(Exit::Code(7)));
         pending.release();
     }

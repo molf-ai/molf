@@ -286,6 +286,7 @@ impl Core {
             end: self.end(),
             exit: self.status.filter(|_| self.finished),
             lost: self.lost,
+            min_daemon: crate::MIN_DAEMON,
         };
         let mut outbox = Outbox::default();
         outbox.push(&wire::kept(&self.snapshot, &self.note));

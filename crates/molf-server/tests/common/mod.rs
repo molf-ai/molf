@@ -101,7 +101,7 @@ pub fn holder() -> PathBuf {
     molf_hold::built_for_tests()
 }
 
-fn start_timed_in(temp: tempfile::TempDir, timing: Timing) -> Daemon {
+pub fn start_timed_in(temp: tempfile::TempDir, timing: Timing) -> Daemon {
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     let hub = molf_server::run_in_process_with(dirs.clone(), holder(), Box::new(molf_server::SystemAddresses), timing)
         .expect("daemon");

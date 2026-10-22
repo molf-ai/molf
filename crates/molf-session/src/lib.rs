@@ -43,6 +43,7 @@ pub use ghostty_vt::{
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
+pub use molf_hold::client::Refused;
 pub use process::Foreground;
 pub use pty::{HoldPlace, Pending};
 use pty::{Terminal, spawn_threads};
@@ -458,10 +459,11 @@ impl Session {
     }
 
     /// Connects to the holder of a session a daemon before this one ran
-    /// (holders.md, «Подхват при старте»). Nothing is taken yet: the caller
-    /// looks at what it says first.
-    pub fn connect(socket: &std::path::Path) -> io::Result<Pending> {
-        Terminal::connect(socket)
+    /// (DM18), waiting at most `within` for each part of its greeting.
+    /// Nothing is taken yet: the caller looks at what it says first, and
+    /// decides what becomes of a holder that refused.
+    pub fn connect(socket: &std::path::Path, within: std::time::Duration) -> Result<Pending, Refused> {
+        Terminal::connect(socket, within)
     }
 
     /// Takes the session over: the screen from the holder's snapshot, then

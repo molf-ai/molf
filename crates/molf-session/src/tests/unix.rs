@@ -468,7 +468,7 @@ mod adoption {
         first.wait_text("^[[?");
         let read = first.session.fed();
         first.session.abandon();
-        let pending = Session::connect(&socket_of(&launch, id)).unwrap();
+        let pending = Session::connect(&socket_of(&launch), PATIENCE).unwrap();
         let (listen, events) = listener();
         let adopted = Session::adopt(pending, id, &launch, read, listen).unwrap();
         std::thread::sleep(Duration::from_millis(500));

@@ -3,9 +3,10 @@
 //!
 //! A holder lives with the code it was started with, so the protocol only
 //! grows: new tags, new fields at the end of a frame. Both sides skip a tag
-//! they do not know and read a frame longer than they expect. `HELLO`,
-//! `HANGUP` and SIGTERM never change meaning — they are how a newer daemon
-//! ends a holder it does not understand.
+//! they do not know and read a frame longer than they expect. `HELLO` and
+//! `HANGUP` never change meaning. A daemon never ends a holder over its
+//! version: one whose `min_daemon` is past the daemon's is left running for
+//! a daemon that can read it (D313).
 
 use std::io;
 
@@ -60,11 +61,15 @@ pub struct Hello {
     /// before fell behind with its checkpoints and the tail hit its cap.
     /// The next daemon starts the screen clean and says so.
     pub lost: bool,
+    /// The oldest daemon protocol that reads this holder right
+    /// ([`crate::MIN_DAEMON`]). A daemon older than that closes the
+    /// connection without a word and leaves the session running.
+    pub min_daemon: u16,
 }
 
 impl Hello {
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(35);
+        let mut out = Vec::with_capacity(37);
         out.extend(self.version.to_le_bytes());
         out.extend(self.id.to_le_bytes());
         out.extend(self.child.to_le_bytes());
@@ -73,12 +78,14 @@ impl Hello {
         out.push(self.exit.is_some() as u8);
         out.extend(self.exit.unwrap_or(0).to_le_bytes());
         out.push(self.lost as u8);
+        out.extend(self.min_daemon.to_le_bytes());
         out
     }
 
     /// Reads the fields this version knows; anything after them is a later
-    /// version's and is left alone. `lost` came later than the rest: a hello
-    /// without it lost nothing.
+    /// version's and is left alone. `lost` and `min_daemon` came later than
+    /// the rest: a hello without them lost nothing and is read by any
+    /// daemon.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut at = Cursor(bytes);
         let version = u16::from_le_bytes(at.take()?);
@@ -89,7 +96,8 @@ impl Hello {
         let [flag] = at.take()?;
         let status = i32::from_le_bytes(at.take()?);
         let lost = at.take::<1>().is_some_and(|[lost]| lost != 0);
-        Some(Hello { version, id, child, base, end, exit: (flag != 0).then_some(status), lost })
+        let min_daemon = at.take().map_or(1, u16::from_le_bytes);
+        Some(Hello { version, id, child, base, end, exit: (flag != 0).then_some(status), lost, min_daemon })
     }
 }
 
@@ -357,19 +365,21 @@ mod tests {
     /// A later holder's hello is longer; this one reads what it knows.
     #[test]
     fn a_longer_hello_reads_as_the_fields_it_knows() {
-        let hello = Hello { version: 1, id: 7, child: 42, base: 10, end: 99, exit: Some(3), lost: true };
+        let hello = Hello { version: 1, id: 7, child: 42, base: 10, end: 99, exit: Some(3), lost: true, min_daemon: 2 };
         let mut bytes = hello.encode();
         bytes.extend([1, 2, 3]);
         assert_eq!(Hello::decode(&bytes), Some(hello));
         assert_eq!(Hello::decode(&bytes[..10]), None);
     }
 
-    /// A hello from before `lost` was added lost nothing.
+    /// A hello from before `lost` was added lost nothing, and one from
+    /// before `min_daemon` is read by any daemon.
     #[test]
-    fn a_hello_without_lost_lost_nothing() {
-        let hello = Hello { version: 1, id: 7, child: 42, base: 10, end: 99, exit: None, lost: true };
+    fn a_hello_without_its_later_fields_lost_nothing_and_needs_no_daemon_in_particular() {
+        let hello = Hello { version: 1, id: 7, child: 42, base: 10, end: 99, exit: None, lost: true, min_daemon: 3 };
         let bytes = hello.encode();
-        assert_eq!(Hello::decode(&bytes[..bytes.len() - 1]), Some(Hello { lost: false, ..hello }));
+        assert_eq!(Hello::decode(&bytes[..bytes.len() - 2]), Some(Hello { min_daemon: 1, ..hello }));
+        assert_eq!(Hello::decode(&bytes[..bytes.len() - 3]), Some(Hello { lost: false, min_daemon: 1, ..hello }));
     }
 
     #[test]

@@ -38,6 +38,12 @@ daemon-seat-taken = Another molf window follows these sessions now. This one no 
 daemon-seat-taken-on = Another molf window follows the sessions on { $host } now. This one no longer does; close it and use the other.
 daemon-net-listen = This entry of net.listen in daemon.json is not listened on. { $detail }
 daemon-net-identity = molf cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
+# Sessions whose holders need a newer daemon (D313): left running, not shown.
+daemon-newer-sessions-place = Sessions
+daemon-newer-sessions = { $count ->
+    [one] One session was started by a newer molf, which this one cannot show. It is left running.
+   *[other] { $count } sessions were started by a newer molf, which this one cannot show. They are left running.
+}
 device-paired = { $name } paired.
 daemon-no-session-list = The list of sessions did not come: { $reason } Restart molf to try again.
 daemon-no-session-list-on = The list of sessions on { $host } did not come: { $reason } Restart molf to try again.

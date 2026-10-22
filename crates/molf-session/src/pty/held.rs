@@ -157,10 +157,12 @@ impl Pending {
     }
 }
 
-/// Connects to the holder at `socket` — after a restart, or after a crash.
-/// Nothing is taken until the session adopts it.
-pub(super) fn connect(socket: &Path) -> io::Result<Pending> {
-    Ok(Pending { held: client::connect(socket)? })
+/// Connects to the holder at `socket` — after a restart, or after a crash —
+/// waiting at most `within` for each part of its greeting. Nothing is taken
+/// until the session adopts it; what refuses says why, for the daemon to
+/// decide what becomes of the holder (DM18).
+pub(super) fn connect(socket: &Path, within: Duration) -> Result<Pending, client::Refused> {
+    Ok(Pending { held: client::connect(socket, within)? })
 }
 
 /// Starts a holder of `size` with `program` on it, in the launch's folder,
@@ -174,8 +176,10 @@ pub(super) fn start(
     environment: impl FnOnce(&mut Command),
 ) -> io::Result<Held> {
     let place = &launch.hold;
+    let name = molf_hold::new_name();
     let spawn = client::Spawn {
         dir: &place.dir,
+        name: &name,
         id: id.0,
         cols: size.cols,
         rows: size.rows,
@@ -187,7 +191,7 @@ pub(super) fn start(
     command.current_dir(&launch.cwd);
     environment(&mut command);
     let log = place.log.as_deref().and_then(open_log);
-    client::start(command, &place.dir, id.0, log)
+    client::start(command, &spawn.path(), log)
 }
 
 /// A connected holder taken apart for a session.

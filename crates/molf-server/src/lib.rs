@@ -325,19 +325,6 @@ impl Daemon {
     /// be written to the clients.
     fn close(self) {
         let _ = std::fs::remove_file(self.hub.dirs.socket());
-        // A stop got as far as here: the next daemon need not end anything —
-        // unless a holder is still there, its program not over within the
-        // stop's wait (a Git Bash on Windows, whose close takes the grace of
-        // WIN9; anything that ignores SIGHUP on Unix). Then the file stays,
-        // and the next daemon ends it rather than bring the session back.
-        let holders_left = std::fs::read_dir(self.hub.dirs.holders())
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|entry| molf_hold::parse_socket_name(&entry.path()).is_some());
-        if !holders_left {
-            let _ = std::fs::remove_file(self.hub.dirs.stopping());
-        }
         self.hub.net().stop();
         self.hub.drain_outboxes();
         tracing::info!("leaving");

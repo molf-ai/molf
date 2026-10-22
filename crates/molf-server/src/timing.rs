@@ -44,6 +44,10 @@ pub struct Timing {
     /// The master's first pause before it starts a crashed worker again;
     /// the next ones are ten and sixty times as long (`master.rs`).
     pub worker_restart: Duration,
+    /// How long a holder found at the start has for each part of its
+    /// greeting; one that took the connection and stays silent past it is
+    /// ended through the connection (DM18).
+    pub holder_hello: Duration,
 }
 
 impl Default for Timing {
@@ -55,6 +59,7 @@ impl Default for Timing {
             start: Duration::from_secs(10),
             proc_poll: Duration::from_secs(2),
             worker_restart: Duration::from_secs(1),
+            holder_hello: molf_hold::client::HELLO_WITHIN,
         }
     }
 }
@@ -74,13 +79,14 @@ impl Timing {
     pub fn to_env(&self) -> String {
         let ms = |d: Duration| d.as_millis();
         format!(
-            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},worker_restart={}",
+            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},worker_restart={},holder_hello={}",
             ms(self.net_handshake),
             ms(self.guest_wait),
             ms(self.login_shell),
             ms(self.start),
             ms(self.proc_poll),
             ms(self.worker_restart),
+            ms(self.holder_hello),
         )
     }
 
@@ -101,6 +107,7 @@ impl Timing {
                 "start" => &mut self.start,
                 "proc_poll" => &mut self.proc_poll,
                 "worker_restart" => &mut self.worker_restart,
+                "holder_hello" => &mut self.holder_hello,
                 _ => {
                     tracing::warn!("{ENV}: no wait called {name}");
                     continue;

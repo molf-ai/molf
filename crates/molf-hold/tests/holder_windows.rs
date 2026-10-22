@@ -25,10 +25,12 @@ fn conpty() -> Option<PathBuf> {
 fn spawn_in(dir: &Path, id: u64, program: &str, args: &[&str]) -> std::io::Result<Held> {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let conpty = conpty();
-    let spawn = client::Spawn { dir, id, cols: 80, rows: 24, conpty: conpty.as_deref(), program, args: &args };
+    let name = molf_hold::new_name();
+    let spawn =
+        client::Spawn { dir, name: &name, id, cols: 80, rows: 24, conpty: conpty.as_deref(), program, args: &args };
     let mut command = client::command(holder_exe(), &spawn);
     command.current_dir(std::env::temp_dir());
-    client::start(command, dir, id, None)
+    client::start(command, &spawn.path(), None)
 }
 
 fn cmd() -> String {
@@ -39,13 +41,19 @@ fn spawn(dir: &Path, id: u64, args: &[&str]) -> Held {
     spawn_in(&dir.join("h"), id, &cmd(), args).expect("holder started")
 }
 
-fn socket_of(dir: &Path, id: u64) -> PathBuf {
-    std::fs::read_dir(dir.join("h"))
+/// The one holder's marker in the test's own directory: the name is random
+/// and says nothing of the session.
+fn socket_of(dir: &Path) -> PathBuf {
+    let found: Vec<PathBuf> = std::fs::read_dir(dir.join("h"))
         .unwrap()
         .flatten()
         .map(|entry| entry.path())
-        .find(|path| client::parse_socket_name(path).is_some_and(|(found, _)| found == id))
-        .expect("the holder's marker")
+        .filter(|path| molf_hold::is_holder_name(path))
+        .collect();
+    match found.as_slice() {
+        [one] => one.clone(),
+        other => panic!("one holder expected: {other:?}"),
+    }
 }
 
 fn listen(mut reader: client::Reader) -> mpsc::Receiver<Message> {
@@ -156,7 +164,7 @@ fn a_second_daemon_gets_the_same_program_and_everything_it_said() {
     control.abandon();
     drop((control, messages));
     std::thread::sleep(Duration::from_millis(200));
-    let again = client::connect(&socket_of(dir.path(), 2)).expect("reconnected");
+    let again = client::connect(&socket_of(dir.path()), WAIT).expect("reconnected");
     assert_eq!(again.hello.child, child);
     assert!(String::from_utf8_lossy(&again.tail).contains("first"));
     assert_eq!(again.note, b"the daemon's note");
@@ -167,11 +175,11 @@ fn a_second_daemon_gets_the_same_program_and_everything_it_said() {
 fn an_exit_while_nobody_listens_waits_for_the_next_daemon() {
     let dir = temp();
     let held = spawn(dir.path(), 4, &["/d", "/c", "ping -n 2 127.0.0.1 >nul& echo bye& exit 3"]);
-    let socket = socket_of(dir.path(), 4);
+    let socket = socket_of(dir.path());
     held.control.abandon();
     drop(held);
     std::thread::sleep(Duration::from_millis(2500));
-    let again = client::connect(&socket).expect("the holder waited");
+    let again = client::connect(&socket, WAIT).expect("the holder waited");
     assert_eq!(again.hello.exit, Some(3));
     assert!(String::from_utf8_lossy(&again.tail).contains("bye"));
     again.control.release().unwrap();
@@ -185,40 +193,13 @@ fn a_hangup_ends_the_program_what_it_runs_and_the_holder() {
     let dir = temp();
     let held = spawn(dir.path(), 5, &["/d", "/c", "ping -n 60 127.0.0.1 >nul"]);
     let child = held.hello.child as u32;
-    let socket = socket_of(dir.path(), 5);
+    let socket = socket_of(dir.path());
     let messages = listen(held.reader);
     std::thread::sleep(Duration::from_millis(500));
     held.control.hang_up().unwrap();
     assert!(until_exit(&messages).is_some(), "exit reported");
     assert!(until_gone(&socket));
     assert!(!alive(child));
-}
-
-/// How a daemon ends a holder it cannot talk to: its leave event, the
-/// Windows SIGTERM, by the pid in the marker's name.
-#[test]
-fn the_leave_event_ends_the_program_and_the_holder() {
-    use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
-    let dir = temp();
-    let held = spawn(dir.path(), 6, &["/d", "/c", "ping -n 60 127.0.0.1 >nul"]);
-    let child = held.hello.child as u32;
-    let socket = socket_of(dir.path(), 6);
-    let (_, pid) = client::parse_socket_name(&socket).unwrap();
-    held.control.abandon();
-    drop(held);
-    let name: Vec<u16> = format!("Global\\molf-holder-{pid}-leave").encode_utf16().chain([0]).collect();
-    // SAFETY: a NUL-terminated name; the handle is left to the process's end.
-    unsafe {
-        let event = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
-        assert!(!event.is_null(), "the holder has a leave event");
-        SetEvent(event);
-    }
-    assert!(until_gone(&socket));
-    let deadline = Instant::now() + WAIT;
-    while alive(child) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(!alive(child), "the program is gone");
 }
 
 #[test]
@@ -230,16 +211,12 @@ fn a_program_that_cannot_start_is_an_error_not_a_holder() {
     assert_eq!(left, 0);
 }
 
-/// The pipe is the holder's: a marker that names it, read by the pid of
-/// another process, is refused.
+/// A marker whose pipe is gone is a stale name: nobody is told anything.
 #[test]
-fn a_pipe_served_by_another_process_is_refused() {
+fn a_marker_without_its_pipe_is_stale() {
     let dir = temp();
-    let held = spawn(dir.path(), 8, &["/d", "/c", "ping -n 30 127.0.0.1 >nul"]);
-    let socket = socket_of(dir.path(), 8);
-    let forged = molf_hold::socket_path(&dir.path().join("h"), 8, std::process::id());
-    std::fs::copy(&socket, &forged).unwrap();
-    let error = client::connect(&forged).err().expect("refused");
-    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{error}");
-    held.control.hang_up().unwrap();
+    std::fs::create_dir_all(dir.path().join("h")).unwrap();
+    let marker = molf_hold::holder_path(&dir.path().join("h"), &molf_hold::new_name());
+    std::fs::write(&marker, b"").unwrap();
+    assert!(matches!(client::connect(&marker, WAIT), Err(client::Refused::Stale(_))));
 }

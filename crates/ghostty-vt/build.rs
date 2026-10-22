@@ -15,6 +15,18 @@ fn main() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let root = manifest.parent().and_then(|p| p.parent()).expect("crates/ghostty-vt sits under the workspace root");
     let ghostty = root.join("vendor/ghostty");
+    // The commit heads every snapshot (`snapshot.rs`): the format holds only
+    // within one. Read from the pin, which a prebuilt library is built from
+    // as well.
+    let pin = root.join("vendor/ghostty.toml");
+    println!("cargo:rerun-if-changed={}", pin.display());
+    let rev = std::fs::read_to_string(&pin)
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| line.strip_prefix("rev = ").map(|rev| rev.trim().trim_matches('"').to_string()))
+        })
+        .unwrap_or_else(|| "unknown".to_string());
+    println!("cargo:rustc-env=GHOSTTY_REV={rev}");
 
     let lib_dir = match std::env::var_os("GHOSTTY_VT_LIB_DIR") {
         Some(dir) => {

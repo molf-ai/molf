@@ -22,9 +22,11 @@ use std::ptr::NonNull;
 
 mod grid;
 mod input;
+mod snapshot;
 
 pub use grid::{Direction, Pos, SearchAnchor, SearchMatch};
 pub use input::{KeyAction, KeyEvent, MouseAction, MouseButton, MouseEvent, OptionAsAlt, mods};
+pub use snapshot::SnapshotError;
 
 pub(crate) type Terminal = *mut c_void;
 pub(crate) type Result_ = c_int;
@@ -283,7 +285,18 @@ impl Term {
         let mut raw: Terminal = std::ptr::null_mut();
         let rc = unsafe { ghostty_terminal_new(std::ptr::null(), &mut raw, cols, rows) };
         assert_eq!(rc, SUCCESS, "ghostty_terminal_new");
+        // Kept from birth: a snapshot taken in the middle of an escape
+        // sequence carries the half it has seen (`snapshot`).
+        let limit = snapshot::CONTINUATION_LIMIT;
+        let rc = unsafe {
+            ghostty_terminal_set(raw, snapshot::OPT_CONTINUATION_MAX_BYTES, &limit as *const usize as *const c_void)
+        };
+        assert_eq!(rc, SUCCESS, "track continuation");
+        Self::from_raw(raw, scrollback_lines)
+    }
 
+    /// A terminal the engine made — new or restored — under our limits.
+    fn from_raw(raw: Terminal, scrollback_lines: usize) -> Self {
         // Both limits are live by default; the byte limit would cut history
         // long before the line limit we are comparing against, so it is lifted
         // and only the line limit stays.
@@ -383,8 +396,19 @@ impl Term {
         out
     }
 
+    /// The window title the program set last (OSC 0/2).
+    pub fn title(&self) -> String {
+        read_string(self.raw, DATA_TITLE)
+    }
+
+    /// The raw working directory the program reported last (OSC 7), as
+    /// [`Hooks::pwd_changed`] hands it out.
+    pub fn pwd(&self) -> Vec<u8> {
+        unsafe { borrow_string(self.raw, DATA_PWD) }.to_vec()
+    }
+
     /// Columns and rows, as the engine has them.
-    pub(crate) fn size(&self) -> (u16, u16) {
+    pub fn size(&self) -> (u16, u16) {
         let (mut cols, mut rows) = (0u16, 0u16);
         unsafe {
             ghostty_terminal_get(self.raw, DATA_COLS, &mut cols as *mut u16 as *mut c_void);

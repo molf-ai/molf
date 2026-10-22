@@ -12,22 +12,13 @@ libc.workspace = true
 # `wake`: the reader hears of the program's exit while it waits on the pty.
 molf-platform.workspace = true
 tracing.workspace = true
-
-# The holder that owns a session's pty and outlives the daemon.
-[target.'cfg(unix)'.dependencies]
+# The holder that owns a session's terminal and outlives the daemon: a pty
+# on Unix, a pseudoconsole on Windows (pty/held.rs).
 molf-hold.workspace = true
 
-# The pseudoconsole and the program in it on Windows (pty/windows.rs).
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_System_Console",
-    "Win32_System_JobObjects",
-    "Win32_System_LibraryLoader",
-    "Win32_System_Pipes",
-    "Win32_System_Threading",
-] }
+# What the Windows tests ask of a process they start without a console.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [lints]
 workspace = true

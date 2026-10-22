@@ -1,7 +1,7 @@
-//! Sessions that outlive their daemon (docs/plan/holders.md, step 4): a
-//! daemon in this process leaves — crashed, restarted, stopped — and the next
-//! one on the same directories takes over what its holders kept.
-#![cfg(unix)]
+//! Sessions that outlive their daemon (DM13–DM19): a daemon in this process
+//! leaves — crashed, restarted, stopped — and the next one on the same
+//! directories takes over what its holders kept. The same on Windows, where
+//! the scripts run in Git Bash and the holder owns a pseudoconsole (WIN9a).
 
 mod common;
 
@@ -184,29 +184,58 @@ fn a_program_that_ended_without_a_daemon_is_not_brought_back() {
 /// name is not a holder here — the test is — and is not signalled.
 #[test]
 fn a_holder_of_another_version_is_ended() {
-    use std::io::Read;
-    use std::os::fd::AsRawFd;
-    use std::os::unix::net::UnixListener;
-
     let temp = temp_dir("molf-t");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     std::fs::create_dir_all(dirs.holders()).unwrap();
     let socket = molf_hold::socket_path(&dirs.holders(), 77, std::process::id());
-    let listener = UnixListener::bind(&socket).unwrap();
-    let fake = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let hello = molf_hold::wire::Hello { version: 999, id: 77, child: 1, base: 0, end: 0, exit: None };
-        let null = std::fs::File::open("/dev/null").unwrap();
-        let frame = molf_hold::wire::frame(molf_hold::wire::HELLO, &hello.encode());
-        molf_hold::wire::send_with_fd(stream.as_raw_fd(), &frame, null.as_raw_fd()).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-        let mut header = [0u8; molf_hold::wire::HEADER];
-        stream.read_exact(&mut header).map(|()| header[0]).ok()
-    });
+    let hello = molf_hold::wire::Hello { version: 999, id: 77, child: 1, base: 0, end: 0, exit: None };
+    let frame = molf_hold::wire::frame(molf_hold::wire::HELLO, &hello.encode());
+    let fake = fake_holder(&socket, frame);
     let daemon = start_in(temp);
     assert_eq!(fake.join().unwrap(), Some(molf_hold::wire::HANGUP));
     assert!(!socket.exists(), "the socket of a holder not taken stays");
     assert!(sessions(&connect(&daemon)).is_empty());
+}
+
+/// A holder played by the test at `socket`: it says `hello` and gives back
+/// the tag of the first frame it hears.
+#[cfg(unix)]
+fn fake_holder(socket: &std::path::Path, hello: Vec<u8>) -> std::thread::JoinHandle<Option<u8>> {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixListener;
+
+    let listener = UnixListener::bind(socket).unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let null = std::fs::File::open("/dev/null").unwrap();
+        molf_hold::wire::send_with_fd(stream.as_raw_fd(), &hello, null.as_raw_fd()).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut header = [0u8; molf_hold::wire::HEADER];
+        stream.read_exact(&mut header).map(|()| header[0]).ok()
+    })
+}
+
+/// On Windows the socket is the marker that names a pipe, and the pipe is
+/// the test's own.
+#[cfg(windows)]
+fn fake_holder(socket: &std::path::Path, hello: Vec<u8>) -> std::thread::JoinHandle<Option<u8>> {
+    let name = molf_hold::pipe::name(77, std::process::id()).unwrap();
+    let pipe = molf_hold::pipe::Server::new(&name).unwrap().instance(true).unwrap();
+    std::fs::write(socket, &name).unwrap();
+    std::thread::spawn(move || {
+        pipe.accept().ok()?;
+        pipe.write_all(&hello).ok()?;
+        let mut header = [0u8; molf_hold::wire::HEADER];
+        let mut got = 0;
+        while got < header.len() {
+            match pipe.read(&mut header[got..], Some(Duration::from_secs(10))).ok()? {
+                Some(count) if count > 0 => got += count,
+                _ => return None,
+            }
+        }
+        Some(header[0])
+    })
 }
 
 /// The sessions of the daemon before come back in the order they were made,

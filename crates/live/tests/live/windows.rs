@@ -113,10 +113,12 @@ fn two_at_once() {
     procs::kill(stayed);
 }
 
-/// What survives what (DM5, DM13): a crashed window leaves the daemon and
-/// what runs in its sessions untouched — the daemon is in no job of the
-/// window's — and a new window puts back the layout; a crashed daemon takes
-/// its sessions with it, and the window comes back with one fresh shell.
+/// What survives what (DM5, DM13, WIN9a): a crashed window leaves the
+/// daemon and what runs in its sessions untouched — the daemon is in no job
+/// of the window's — and a new window puts back the layout. A crashed
+/// daemon leaves them too: each session lives in its holder, and the next
+/// daemon — the master's next worker, or the next window's daemon — takes
+/// them over, screen and all.
 #[test]
 fn restore() {
     let mut app = App::launch();
@@ -132,9 +134,10 @@ fn restore() {
     app.type_line(marked, &format!("echo {mark} & ping -n 600 127.0.0.1 >nul"));
     app.wait_output(&mark, SOON);
     let daemon = app.daemons()[0];
-    let sleeper = wait_until("the ping under the daemon", SOON, || {
-        procs::descendants(daemon)
+    let sleeper = wait_until("the ping under a holder", SOON, || {
+        app.holders()
             .into_iter()
+            .flat_map(procs::descendants)
             .find(|(_, line)| line.to_lowercase().starts_with("ping "))
             .map(|(pid, _)| pid)
     });
@@ -155,22 +158,45 @@ fn restore() {
     app.wait_screen(marked, "the mark still on the screen", |s| s.contains(&mark));
     wait_until("both windows on the desktop again", SOON, || (app.windows_on_screen().len() == 2).then_some(()));
 
+    // The worker ends outright with the window open: the master starts
+    // another, which takes the sessions over; the window reconnects.
+    let workers = app.workers();
+    assert_eq!(workers.len(), 1, "workers: {workers:?}");
     let run = app.observer().run();
-    procs::kill(daemon);
-    app.kill_window();
-    wait_until("the old daemon gone", SOON, || (!procs::alive(daemon)).then_some(()));
-    app.relaunch();
-    let after = wait_until("one fresh shell", SOON, || app.sessions().filter(|s| s.len() == 1));
-    assert!(before.iter().all(|s| s.id != after[0].id), "none of the old sessions");
-    assert_ne!(app.daemons(), vec![daemon], "a new daemon");
+    procs::kill(workers[0]);
+    wait_until("another worker", STARTUP, || app.workers().into_iter().find(|w| *w != workers[0]));
+    wait_until("the same sessions", STARTUP, || app.sessions().filter(|s| identities(s) == identities(&before)));
     assert_ne!(app.observer().run(), run, "a new run");
-    // The pseudoconsole went with the daemon, and the hang-up with it (D275).
-    wait_until("the ping gone with the old daemon", Duration::from_secs(15), || (!procs::alive(sleeper)).then_some(()));
+    assert!(procs::alive(sleeper), "the same ping");
+    app.wait_screen(marked, "the mark on the new worker's screen", |s| s.contains(&mark));
+
+    // Master and worker together, and the window with them: the next
+    // window starts a daemon, which takes the sessions over.
+    let daemons = app.daemons();
+    for pid in daemons.iter().chain(app.workers().iter()) {
+        procs::kill(*pid);
+    }
+    app.kill_window();
+    wait_until("the old daemon gone", SOON, || daemons.iter().all(|pid| !procs::alive(*pid)).then_some(()));
+    assert!(procs::alive(sleeper), "the ping outlives its daemon");
+    app.relaunch();
+    let after = wait_until("the same sessions", STARTUP, || app.sessions().filter(|s| s.len() == before.len()));
+    assert_eq!(identities(&after), identities(&before), "the same ids, names and order");
+    assert_ne!(app.daemons(), daemons, "a new daemon");
+    app.wait_screen(marked, "the mark after the daemon's death", |s| s.contains(&mark));
+    assert!(procs::alive(sleeper), "the same ping, still");
+
+    // `molf --stop` ends everything: the holders and the ping with them.
+    assert!(app.run_molf(&["--stop"]).success());
+    wait_until("the holders gone", Duration::from_secs(15), || app.holders().is_empty().then_some(()));
+    wait_until("the ping gone with its session", Duration::from_secs(15), || {
+        (!procs::alive(sleeper)).then_some(())
+    });
 }
 
 /// The tray's process lives exactly as long as the daemon (TR2) and is a
 /// child of it; the icon is added while it lives and again after Explorer
-/// restarts; its menu opens a window and stops the daemon (TR4);
+/// restarts; its menu opens a window and stops all sessions (TR4);
 /// `"tray": false` ends it without a restart.
 #[test]
 fn tray() {
@@ -178,7 +204,11 @@ fn tray() {
     let daemons = app.daemons();
     assert_eq!(daemons.len(), 1, "daemons: {daemons:?}");
     let tray = wait_until("the tray's process", SOON, || app.trays().first().copied());
-    assert_eq!(procs::parent_of(tray), Some(daemons[0]), "the daemon started it");
+    // The worker starts it, under the master (D308).
+    let workers = app.workers();
+    assert_eq!(workers.len(), 1, "workers: {workers:?}");
+    assert_eq!(procs::parent_of(tray), Some(workers[0]), "the daemon's worker started it");
+    assert_eq!(procs::parent_of(workers[0]), Some(daemons[0]), "under the master");
     assert_eq!(app.windows_processes(), vec![app.pid()], "the tray is not a window process");
     let added = |app: &App| app.daemon_log().matches("tray: icon added").count();
     wait_until("the icon added", SOON, || (added(&app) == 1).then_some(()));
@@ -194,7 +224,7 @@ fn tray() {
     };
     let items = app.tray_menu(tray);
     let names: Vec<&str> = items.iter().map(|(text, _)| text.as_str()).collect();
-    assert_eq!(names, ["1 session", "Open window", "Stop daemon"], "the menu");
+    assert_eq!(names, ["1 session running", "Open window", "Stop all sessions"], "the menu");
     // With a window open, Open window is `molf` without a folder: the window
     // there comes to the front (TR4, «Расхождение»), handed the right to by
     // the `molf` the tray started.
@@ -213,7 +243,7 @@ fn tray() {
     let tray = wait_until("the tray's process back", SOON, || app.trays().first().copied());
 
     let items = app.tray_menu(tray);
-    app.click(at(&items, "Stop daemon"));
+    app.click(at(&items, "Stop all sessions"));
     wait_until("the daemon stopped from the tray", SOON, || app.daemons().is_empty().then_some(()));
     wait_until("the tray to leave with the daemon", SOON, || app.trays().is_empty().then_some(()));
     let window = app.wait_window_exit(SOON);

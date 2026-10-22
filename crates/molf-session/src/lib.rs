@@ -8,8 +8,9 @@
 //! search — is what the daemon carries, which is why the crate knows nothing
 //! about GPUI and nothing about the protocol either: its types are its own.
 //!
-//! On Linux and macOS the pty belongs to the session's holder (`molf-hold`),
-//! a process of its own that outlives the daemon: the program lives on
+//! The terminal — a pty on Linux and macOS, a pseudoconsole on Windows —
+//! belongs to the session's holder (`molf-hold`), a process of its own that
+//! outlives the daemon: the program lives on
 //! through a restart or a crash, and the next daemon adopts it
 //! ([`Session::connect`], [`Session::adopt`]). The screen stays the
 //! daemon's — the holder keeps snapshots of it as blobs it does not read.
@@ -171,9 +172,10 @@ pub struct Adopted {
 pub use molf_platform::system::login_shell;
 
 /// Hold while starting a process with `std::process::Command` in a process
-/// that also runs sessions: on Windows a child started while a pseudoconsole
-/// is being made could inherit its pipes (`pty::spawn_guard`). Nothing to
-/// guard on Unix, where the pty's descriptors are close-on-exec from birth.
+/// that also runs sessions: on Windows a child started while a holder starts
+/// could inherit the pipe the holder answers on (`pty::spawn_guard`).
+/// Nothing to guard on Unix, where every descriptor is close-on-exec from
+/// birth.
 pub fn spawn_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
     pty::start_guard()
 }
@@ -185,6 +187,13 @@ pub fn spawn_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
 /// system's (seen in the live layer on the stand). Nothing to choose on Unix.
 pub fn choose_conpty() {
     pty::choose();
+}
+
+/// The folder of molf's own ConPTY that [`choose_conpty`] chose; `None` for
+/// the system's, and always on Unix. The daemon copies what is in it for
+/// its holders (spec/windows.md WIN9a).
+pub fn conpty_dir() -> Option<PathBuf> {
+    pty::chosen_conpty()
 }
 
 /// The environment a session starts from, before molf adds its own: the

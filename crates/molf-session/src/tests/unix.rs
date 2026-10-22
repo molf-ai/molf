@@ -447,70 +447,12 @@ mod queue {
     }
 }
 
-/// A daemon gone and another come: the same program, the same screen.
+/// What a Unix daemon after this one must not do again: answer a query,
+/// ring a bell. Windows' console host answers the device-attributes query
+/// itself, so the test is this system's (DM18).
 mod adoption {
+    use super::super::adoption::{listener, socket_of};
     use super::*;
-
-    fn socket_of(launch: &Launch, id: PtyId) -> PathBuf {
-        std::fs::read_dir(&launch.hold.dir)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.path())
-            .find(|path| path.file_name().unwrap().to_string_lossy().starts_with(&format!("{}-", id.0)))
-            .expect("the holder's socket")
-    }
-
-    fn listener() -> (Listener, mpsc::Receiver<Event>) {
-        let (tx, events) = mpsc::channel();
-        (Arc::new(move |_, event| drop(tx.send(event))), events)
-    }
-
-    /// The first daemon's session, abandoned as a daemon that leaves for
-    /// another does, and the next one's, adopted from the holder.
-    fn hand_over(id: PtyId, script: &str, until: &str, read_until: impl Fn(&Session) -> u64) -> (Probe, Adopted) {
-        let launch = launch(script);
-        let (tx, events) = mpsc::channel();
-        let session =
-            Session::spawn(id, launch.clone(), Arc::new(move |_, event| drop(tx.send(event)))).expect("spawn");
-        let mut first = Probe { session, events, seen: Vec::new() };
-        first.wait_text(until);
-        let read = read_until(&first.session);
-        first.session.abandon();
-        let pending = Session::connect(&socket_of(&launch, id)).expect("the holder answers");
-        assert_eq!(pending.id(), id.0);
-        assert_eq!(pending.child(), first.session.child_id() as i32);
-        let (listen, _) = listener();
-        let adopted = Session::adopt(pending, id, &launch, read, listen).expect("adopted");
-        (first, adopted)
-    }
-
-    #[test]
-    fn an_adopted_session_shows_the_same_screen_row_for_row() {
-        let script = "for i in $(seq 1 200); do echo \"line $i\"; done; printf '\\033[31mred\\033[0m end'; exec sleep 30";
-        let (first, adopted) = hand_over(PtyId(101), script, "red end", Session::fed);
-        assert!(!adopted.history_lost);
-        let deadline = Instant::now() + PATIENCE;
-        while frame_text(&adopted.session.frame()) != first.screen() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(adopted.session.frame().rows, first.session.frame().rows);
-        assert_eq!(adopted.session.scrollbar(), first.session.scrollbar());
-        assert_eq!(adopted.session.child_id(), first.session.child_id());
-        adopted.session.kill();
-    }
-
-    /// The new daemon types into the same program, and it answers.
-    #[test]
-    fn an_adopted_session_takes_input() {
-        let (_first, adopted) = hand_over(PtyId(102), "printf 'ready>'; read x; echo \"got-$x\"; exec sleep 30", "ready>", Session::fed);
-        adopted.session.write(b"yes\n").unwrap();
-        let deadline = Instant::now() + PATIENCE;
-        while !frame_text(&adopted.session.frame()).contains("got-yes") {
-            assert!(Instant::now() < deadline, "{}", frame_text(&adopted.session.frame()));
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        adopted.session.kill();
-    }
 
     /// What the daemon before had read is fed without answers: a query in
     /// it gets no reply, a bell in it rings nobody.
@@ -537,58 +479,5 @@ mod adoption {
         let screen = frame_text(&adopted.session.frame());
         assert_eq!(screen.matches("^[[?").count(), 1, "a second reply reached the program: {screen}");
         adopted.session.kill();
-    }
-
-    /// A snapshot this engine cannot read: a clean screen, the daemon's line
-    /// on it, and the program alive.
-    #[test]
-    fn an_unreadable_snapshot_leaves_a_line_and_a_living_program() {
-        let launch = launch("echo before; printf 'ready>'; read x; echo \"after-$x\"; exec sleep 30");
-        let id = PtyId(104);
-        let (listen, _events) = listener();
-        let session = Session::spawn(id, launch.clone(), listen).unwrap();
-        let deadline = Instant::now() + PATIENCE;
-        while !frame_text(&session.frame()).contains("ready>") {
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        // A blob another engine wrote, covering everything so far.
-        let fed = session.fed();
-        let mut forged = vec![3u8];
-        forged.extend(b"old");
-        session.terminal.checkpoint_raw(fed, &forged);
-        let child = session.child_id();
-        session.abandon();
-        let pending = Session::connect(&socket_of(&launch, id)).unwrap();
-        let (listen, _) = listener();
-        let adopted = Session::adopt(pending, id, &launch, fed, listen).unwrap();
-        assert!(adopted.history_lost);
-        adopted.session.say("Earlier output could not be restored.");
-        let screen = frame_text(&adopted.session.frame());
-        assert!(screen.contains("Earlier output could not be restored."), "{screen}");
-        assert!(!screen.contains("before"), "{screen}");
-        assert_eq!(adopted.session.child_id(), child);
-        adopted.session.write(b"go\n").unwrap();
-        let deadline = Instant::now() + PATIENCE;
-        while !frame_text(&adopted.session.frame()).contains("after-go") {
-            assert!(Instant::now() < deadline, "{}", frame_text(&adopted.session.frame()));
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        adopted.session.kill();
-    }
-
-    /// The program ended while no daemon listened: the next one hears the
-    /// exit, with its code.
-    #[test]
-    fn an_exit_without_a_daemon_reaches_the_next() {
-        let launch = launch("printf 'bye>'; sleep 0.3; exit 7");
-        let id = PtyId(105);
-        let (listen, _events) = listener();
-        let session = Session::spawn(id, launch.clone(), listen).unwrap();
-        session.abandon();
-        std::thread::sleep(Duration::from_millis(1000));
-        let pending = Session::connect(&socket_of(&launch, id)).unwrap();
-        assert_eq!(pending.exit(), Some(Exit::Code(7)));
-        pending.release();
     }
 }

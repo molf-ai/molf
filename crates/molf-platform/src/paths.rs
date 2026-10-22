@@ -182,6 +182,12 @@ impl Dirs {
         self.runtime.join("stopping")
     }
 
+    /// Windows: the copies holders run from, a folder per build
+    /// (`install::pinned_copy`) — `%LOCALAPPDATA%\molf\hold`.
+    pub fn hold_copies(&self) -> PathBuf {
+        self.state.join("hold")
+    }
+
     /// Every holder's lines, beside the daemon's log.
     pub fn hold_log(&self) -> PathBuf {
         self.daemon_log().with_file_name("hold.log")

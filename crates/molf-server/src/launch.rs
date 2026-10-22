@@ -196,26 +196,54 @@ impl Launcher {
     }
 }
 
-/// Beside this program, as the window finds this one (holders.md, step 7).
+/// Beside this program, as the window finds this one (DM16, RM4).
 #[cfg(unix)]
 fn hold_place(dirs: &Dirs) -> molf_session::HoldPlace {
-    molf_session::HoldPlace { exe: holder_exe(), dir: dirs.holders(), log: Some(dirs.hold_log()) }
+    molf_session::HoldPlace { exe: holder_exe(), dir: dirs.holders(), log: Some(dirs.hold_log()), conpty: None }
 }
 
-/// No holders on Windows yet (holders.md, step 6).
+/// On Windows from a copy of the holder and of molf's ConPTY under
+/// `%LOCALAPPDATA%\molf\hold\<hash>\` (WIN9a): a holder lives for weeks, and
+/// a program file a process runs cannot be replaced — the installation's own
+/// would stay locked until the last session ends. A copy that cannot be
+/// made leaves the holder beside this program, said in the log.
 #[cfg(windows)]
-fn hold_place(_: &Dirs) -> molf_session::HoldPlace {
-    molf_session::HoldPlace
+fn hold_place(dirs: &Dirs) -> molf_session::HoldPlace {
+    let exe = holder_exe();
+    let conpty = molf_session::conpty_dir();
+    let own: Vec<PathBuf> = conpty
+        .iter()
+        .flat_map(|dir| ["conpty.dll", "OpenConsole.exe"].map(|name| dir.join(name)))
+        .filter(|file| file.is_file())
+        .collect();
+    let files: Vec<&std::path::Path> = std::iter::once(exe.as_path()).chain(own.iter().map(PathBuf::as_path)).collect();
+    let place = |exe: PathBuf, conpty: Option<PathBuf>| molf_session::HoldPlace {
+        exe,
+        dir: dirs.holders(),
+        log: Some(dirs.hold_log()),
+        conpty,
+    };
+    match molf_platform::install::pinned_copy(&dirs.hold_copies(), &files) {
+        Ok(copy) => {
+            tracing::info!(copy = %copy.display(), "holders run from a copy");
+            let name = exe.file_name().map_or_else(|| "molf-hold.exe".into(), |name| name.to_os_string());
+            place(copy.join(name), conpty.map(|_| copy.clone()))
+        }
+        Err(error) => {
+            tracing::warn!(holder = %exe.display(), "holders run from the installation, not a copy: {error}");
+            place(exe, conpty)
+        }
+    }
 }
 
-#[cfg(all(unix, not(test)))]
+#[cfg(not(test))]
 fn holder_exe() -> PathBuf {
     molf_session::find_holder().unwrap_or_else(|| PathBuf::from("molf-hold"))
 }
 
 /// A unit test runs from `deps/`, where cargo builds no binary of another
 /// package.
-#[cfg(all(unix, test))]
+#[cfg(test)]
 fn holder_exe() -> PathBuf {
     molf_hold::built_for_tests()
 }
@@ -290,7 +318,9 @@ mod tests {
 
         std::fs::remove_dir_all(dirs.shell_dir()).unwrap();
         let launch = launcher.launch(&config, Start { program: None, ..start() });
-        assert_eq!(zdotdir(&launch), Some(dirs.shell_dir().join("zsh").to_str().unwrap()));
+        // As paths: the launcher joins with `/`, which Windows
+        // reads as a separator as well.
+        assert_eq!(zdotdir(&launch).map(std::path::Path::new), Some(dirs.shell_dir().join("zsh").as_path()));
         assert_eq!(std::fs::read_to_string(&zshenv).unwrap(), ZSHENV);
     }
 

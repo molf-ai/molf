@@ -658,12 +658,14 @@ fn the_phone_starts_names_moves_and_stops_sessions() {
     noted.stops.lock().unwrap().clear();
 
     // A program running is asked about by its name; a yes ends the
-    // process asked about.
+    // process asked about. Windows has no `sleep`; its `ping` waits too.
+    let (sleeper, wait): (&str, &[&str]) =
+        if cfg!(windows) { ("ping", &["-n", "30", "127.0.0.1"]) } else { ("sleep", &["30"]) };
     let busy = match desk.call_blocking(
         Call::Spawn(Spawn {
             cwd: WirePath::new(&folder),
-            program: Some("sleep".into()),
-            args: vec!["30".into()],
+            program: Some(sleeper.into()),
+            args: wait.iter().map(|arg| arg.to_string()).collect(),
             cols: 80,
             rows: 24,
             name: None,
@@ -676,7 +678,9 @@ fn the_phone_starts_names_moves_and_stops_sessions() {
     assert!(until(|| core.sessions(host.clone()).iter().any(|s| s.id == busy.id.0)));
     core.stop(host.clone(), busy.id.0);
     assert!(until(|| !noted.stops.lock().unwrap().is_empty()));
-    assert_eq!(*noted.stops.lock().unwrap(), [(busy.id.0, busy.incarnation, "sleep".to_string())]);
+    // Windows names the program by its image, `PING`.
+    let stops: Vec<_> = noted.stops.lock().unwrap().iter().map(|(id, at, name)| (*id, *at, name.to_lowercase())).collect();
+    assert_eq!(stops, [(busy.id.0, busy.incarnation, sleeper.to_string())]);
     assert!(daemon.hub.has_session(busy.id), "asked, not stopped");
     core.stop_session(host.clone(), busy.id.0, busy.incarnation);
     assert!(until(|| !daemon.hub.has_session(busy.id)));

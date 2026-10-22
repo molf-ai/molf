@@ -1,24 +1,24 @@
-//! The terminal under a session, one implementation per system: a pty on
-//! Linux and macOS (`unix.rs`), a pseudoconsole on Windows (`windows.rs`).
-//! Each gives the session the same few things — a `Terminal` to resize, ask
-//! for its foreground program and hang up, the `Ends` its threads read and
-//! write, and the threads themselves — and the session above is the same
-//! everywhere.
+//! The terminal under a session, held by the session's holder on every
+//! system (`held.rs`): a pty on Linux and macOS (`unix.rs`), a pseudoconsole
+//! on Windows (`windows.rs`). Each gives the session the same few things — a
+//! `Terminal` to resize, ask for its foreground program and hang up, the
+//! `Ends` its threads read and write, and the threads themselves — and the
+//! session above is the same everywhere.
 
+mod held;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
 pub(crate) use unix::*;
-#[cfg(unix)]
-pub use unix::{HoldPlace, Pending, find_holder};
-#[cfg(windows)]
-pub use windows::{HoldPlace, Pending, find_holder};
 #[cfg(any(windows, test))]
 pub(crate) mod keys;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub(crate) use windows::*;
+
+pub(crate) use held::spawn_threads;
+pub use held::{HoldPlace, Pending, find_holder};
 
 use crate::PtyId;
 

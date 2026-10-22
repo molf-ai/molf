@@ -327,7 +327,14 @@ fn is_holder(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|comm| comm.trim() == "molf-hold")
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn is_holder(pid: u32) -> bool {
+    molf_platform::windows::inspect::image(pid)
+        .and_then(|image| image.file_stem().map(|stem| stem.eq_ignore_ascii_case("molf-hold")))
+        .unwrap_or(false)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
 fn is_holder(pid: u32) -> bool {
     std::process::Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "comm="])

@@ -50,10 +50,7 @@ fn temp() -> PathBuf {
 /// The probe doing `steps`.
 fn probe(steps: &[&str]) -> Launch {
     let mut launch = Launch::shell(temp());
-    #[cfg(unix)]
-    {
-        launch.hold.exe = molf_hold::built_for_tests();
-    }
+    launch.hold.exe = molf_hold::built_for_tests();
     launch.program = probe_program().to_string_lossy().into_owned();
     launch.args = steps.iter().map(|step| step.to_string()).collect();
     launch
@@ -388,5 +385,127 @@ mod history {
         let frame = probe.session.frame();
         assert_eq!((frame.fg, frame.bg), (None, None));
         probe.session.kill();
+    }
+}
+
+/// A daemon gone and another come (DM18): the same program, the same
+/// screen, and the new daemon's input and size reach it — on Windows
+/// through the holder, which alone can write to and resize the console.
+mod adoption {
+    use super::*;
+
+    /// The holder's socket — on Windows the marker that names its pipe.
+    pub(super) fn socket_of(launch: &Launch, id: PtyId) -> PathBuf {
+        std::fs::read_dir(&launch.hold.dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| molf_hold::parse_socket_name(path).is_some_and(|(found, _)| found == id.0))
+            .expect("the holder's socket")
+    }
+
+    pub(super) fn listener() -> (Listener, mpsc::Receiver<Event>) {
+        let (tx, events) = mpsc::channel();
+        (Arc::new(move |_, event| drop(tx.send(event))), events)
+    }
+
+    fn wait_screen(session: &Session, needle: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while !frame_text(&session.frame()).contains(needle) {
+            assert!(Instant::now() < deadline, "{needle:?} never appeared on:\n{}", frame_text(&session.frame()));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The first daemon's session, abandoned as a daemon that leaves for
+    /// another does, and the next one's, adopted from the holder.
+    fn hand_over(id: PtyId, steps: &[&str], until: &str) -> (Probe, Adopted) {
+        let launch = probe(steps);
+        let (tx, events) = mpsc::channel();
+        let session =
+            Session::spawn(id, launch.clone(), Arc::new(move |_, event| drop(tx.send(event)))).expect("spawn");
+        let mut first = Probe { session, events, seen: Vec::new() };
+        first.wait_text(until);
+        let read = first.session.fed();
+        first.session.abandon();
+        let pending = Session::connect(&socket_of(&launch, id)).expect("the holder answers");
+        assert_eq!(pending.id(), id.0);
+        assert_eq!(pending.child(), first.session.child_id() as i32);
+        let (listen, _) = listener();
+        let adopted = Session::adopt(pending, id, &launch, read, listen).expect("adopted");
+        (first, adopted)
+    }
+
+    #[test]
+    fn an_adopted_session_shows_the_same_screen_row_for_row() {
+        let steps = ["lines", "1", "200", "print", "\\e[31mred\\e[0m end", "sleep", "30"];
+        let (first, adopted) = hand_over(PtyId(101), &steps, "red end");
+        assert!(!adopted.history_lost);
+        let deadline = Instant::now() + PATIENCE;
+        while frame_text(&adopted.session.frame()) != first.screen() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(adopted.session.frame().rows, first.session.frame().rows);
+        assert_eq!(adopted.session.scrollbar(), first.session.scrollbar());
+        assert_eq!(adopted.session.child_id(), first.session.child_id());
+        adopted.session.kill();
+    }
+
+    /// The new daemon types into the same program and resizes its terminal,
+    /// and the program hears both.
+    #[test]
+    fn an_adopted_session_takes_input_and_a_new_size() {
+        let steps = ["print", "ready>", "read-line", "size", "print", "got-it", "sleep", "30"];
+        let (_first, adopted) = hand_over(PtyId(102), &steps, "ready>");
+        adopted.session.resize(90, 20);
+        adopted.session.write(b"\r").unwrap();
+        wait_screen(&adopted.session, "got-it");
+        wait_screen(&adopted.session, "20 90");
+        adopted.session.kill();
+    }
+
+    /// A snapshot this engine cannot read: a clean screen, the daemon's line
+    /// on it, and the program alive.
+    #[test]
+    fn an_unreadable_snapshot_leaves_a_line_and_a_living_program() {
+        let launch = probe(&["print", "before\\n", "print", "ready>", "read-line", "print", "after-go", "sleep", "30"]);
+        let id = PtyId(104);
+        let (listen, _events) = listener();
+        let session = Session::spawn(id, launch.clone(), listen).unwrap();
+        wait_screen(&session, "ready>");
+        // A blob another engine wrote, covering everything so far.
+        let fed = session.fed();
+        let mut forged = vec![3u8];
+        forged.extend(b"old");
+        session.terminal.checkpoint_raw(fed, &forged);
+        let child = session.child_id();
+        session.abandon();
+        let pending = Session::connect(&socket_of(&launch, id)).unwrap();
+        let (listen, _) = listener();
+        let adopted = Session::adopt(pending, id, &launch, fed, listen).unwrap();
+        assert!(adopted.history_lost);
+        adopted.session.say("Earlier output could not be restored.");
+        let screen = frame_text(&adopted.session.frame());
+        assert!(screen.contains("Earlier output could not be restored."), "{screen}");
+        assert!(!screen.contains("before"), "{screen}");
+        assert_eq!(adopted.session.child_id(), child);
+        adopted.session.write(b"\r").unwrap();
+        wait_screen(&adopted.session, "after-go");
+        adopted.session.kill();
+    }
+
+    /// The program ended while no daemon listened: the next one hears the
+    /// exit, with its code.
+    #[test]
+    fn an_exit_without_a_daemon_reaches_the_next() {
+        let launch = probe(&["print", "bye>", "sleep", "1", "exit", "7"]);
+        let id = PtyId(105);
+        let (listen, _events) = listener();
+        let session = Session::spawn(id, launch.clone(), listen).unwrap();
+        session.abandon();
+        std::thread::sleep(Duration::from_millis(2500));
+        let pending = Session::connect(&socket_of(&launch, id)).unwrap();
+        assert_eq!(pending.exit(), Some(Exit::Code(7)));
+        pending.release();
     }
 }

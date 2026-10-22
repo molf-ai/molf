@@ -313,6 +313,8 @@ pub fn sleeper(seconds: u32) -> Command {
     command
 }
 
+pub fn raise_file_limit() {}
+
 #[cfg(test)]
 mod tests {
     //! What a detached start does inside a job like the ones Windows
@@ -431,5 +433,3 @@ mod tests {
         std::fs::write(report, pid.to_string()).unwrap();
     }
 }
-
-pub fn raise_file_limit() {}

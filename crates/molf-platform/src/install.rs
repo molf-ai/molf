@@ -101,3 +101,110 @@ fn sibling(path: &Path) -> std::path::PathBuf {
     name.push(format!(".{}.tmp", std::process::id()));
     path.with_file_name(name)
 }
+
+/// `files` copied into `root/<hash of their contents>/`, unless they are
+/// there already, and that folder. Windows will not replace a program file
+/// a process runs, and a session's holder runs for weeks (spec/windows.md
+/// WIN9a): run from a copy, it leaves the files of the installation free to
+/// be replaced by an update. Every build's files get a folder of their own,
+/// so a holder of an older build keeps its own.
+///
+/// The other folders under `root` are removed when nothing runs from them:
+/// Windows refuses to delete a running program, and a folder whose program
+/// cannot be deleted is one a holder still runs from — it stays for the
+/// next time. On Unix nothing calls this.
+pub fn pinned_copy(root: &Path, files: &[&Path]) -> io::Result<std::path::PathBuf> {
+    let dir = root.join(content_hash(files)?);
+    fs::create_dir_all(&dir)?;
+    for file in files {
+        let name = file.file_name().ok_or_else(|| io::Error::other(format!("no file name: {}", file.display())))?;
+        let target = dir.join(name);
+        if fs::metadata(&target).is_ok_and(|there| fs::metadata(file).is_ok_and(|here| here.len() == there.len())) {
+            continue;
+        }
+        // Whole or not at all: a copy cut short by a crash is a temporary
+        // file, never a program under the right name.
+        let temp = sibling(&target);
+        fs::copy(file, &temp)?;
+        if let Err(error) = fs::rename(&temp, &target) {
+            let _ = fs::remove_file(&temp);
+            // Another daemon put the same bytes there a moment ago.
+            if !target.is_file() {
+                return Err(error);
+            }
+        }
+    }
+    sweep_copies(root, &dir, files);
+    Ok(dir)
+}
+
+/// FNV-1a over each file's name and bytes: stable from build to build of
+/// molf, which `DefaultHasher` does not promise. Not a defence — whoever can
+/// write the folder is this user — only a name per content.
+fn content_hash(files: &[&Path]) -> io::Result<String> {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for file in files {
+        feed(file.file_name().unwrap_or_default().as_encoded_bytes());
+        feed(&[0]);
+        feed(&fs::read(file)?);
+    }
+    Ok(format!("{hash:016x}"))
+}
+
+/// Removes the folders beside `keep` that no process runs from. The programs
+/// go first: one that is running cannot, and its folder is left whole.
+fn sweep_copies(root: &Path, keep: &Path, files: &[&Path]) {
+    let Ok(entries) = fs::read_dir(root) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == keep || !path.is_dir() {
+            continue;
+        }
+        let programs = files.iter().filter_map(|file| file.file_name()).map(|name| path.join(name));
+        let mut busy = false;
+        for program in programs.filter(|program| program.extension().is_some_and(|ext| ext == "exe")) {
+            if program.exists() && fs::remove_file(&program).is_err() {
+                busy = true;
+                break;
+            }
+        }
+        if !busy {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod pinned_copy_tests {
+    use super::*;
+
+    /// The same bytes land in the same folder; other bytes in another, and
+    /// the first folder, which nothing runs from, is gone.
+    #[test]
+    fn a_copy_per_content_and_the_unused_ones_swept() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        fs::create_dir_all(&source).unwrap();
+        let exe = source.join("molf-hold.exe");
+        let dll = source.join("conpty.dll");
+        fs::write(&exe, b"holder one").unwrap();
+        fs::write(&dll, b"console").unwrap();
+        let root = temp.path().join("hold");
+        let first = pinned_copy(&root, &[&exe, &dll]).unwrap();
+        assert_eq!(fs::read(first.join("molf-hold.exe")).unwrap(), b"holder one");
+        assert_eq!(fs::read(first.join("conpty.dll")).unwrap(), b"console");
+        assert_eq!(pinned_copy(&root, &[&exe, &dll]).unwrap(), first, "the same bytes, the same folder");
+
+        fs::write(&exe, b"holder two").unwrap();
+        let second = pinned_copy(&root, &[&exe, &dll]).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(fs::read(second.join("molf-hold.exe")).unwrap(), b"holder two");
+        assert!(!first.exists(), "a folder nothing runs from stays");
+    }
+}

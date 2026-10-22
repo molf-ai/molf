@@ -17,7 +17,7 @@ fn holder_exe() -> &'static Path {
 
 fn spawn_in(dir: &Path, id: u64, program: &str, args: &[&str]) -> std::io::Result<Held> {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let spawn = client::Spawn { dir, id, cols: 80, rows: 24, login: false, program, args: &args };
+    let spawn = client::Spawn { dir, id, cols: 80, rows: 24, login: false, conpty: None, program, args: &args };
     let mut command = client::command(holder_exe(), &spawn);
     command.env("PS1", "$ ").current_dir("/tmp");
     client::start(command, dir, id, None)

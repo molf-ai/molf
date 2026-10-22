@@ -96,7 +96,6 @@ pub fn start_timed(timing: Timing) -> Daemon {
 
 fn start_timed_in(temp: tempfile::TempDir, timing: Timing) -> Daemon {
     // Beside the test binary's `deps`, where the daemon looks for it.
-    #[cfg(unix)]
     molf_hold::built_for_tests();
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     let hub =

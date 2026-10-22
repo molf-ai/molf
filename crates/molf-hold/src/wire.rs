@@ -120,6 +120,20 @@ pub fn split_checkpoint(payload: &[u8]) -> Option<(u64, &[u8])> {
     Some((u64::from_le_bytes(*offset), blob))
 }
 
+/// `RESIZE`: columns, then rows.
+pub fn resize(cols: u16, rows: u16) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(4);
+    payload.extend(cols.to_le_bytes());
+    payload.extend(rows.to_le_bytes());
+    frame(RESIZE, &payload)
+}
+
+pub fn split_resize(payload: &[u8]) -> Option<(u16, u16)> {
+    let (cols, rest) = payload.split_first_chunk::<2>()?;
+    let rows = rest.first_chunk::<2>()?;
+    Some((u16::from_le_bytes(*cols), u16::from_le_bytes(*rows)))
+}
+
 /// One whole frame at the start of `buffer`: its tag, payload and length.
 pub fn parse(buffer: &[u8]) -> Option<(u8, &[u8], usize)> {
     let (header, rest) = buffer.split_first_chunk::<HEADER>()?;
@@ -252,6 +266,15 @@ mod tests {
         bytes.extend([1, 2, 3]);
         assert_eq!(Hello::decode(&bytes), Some(hello));
         assert_eq!(Hello::decode(&bytes[..10]), None);
+    }
+
+    #[test]
+    fn a_resize_reads_back_as_its_size() {
+        let frame = resize(120, 40);
+        let (tag, payload, _) = parse(&frame).unwrap();
+        assert_eq!(tag, RESIZE);
+        assert_eq!(split_resize(payload), Some((120, 40)));
+        assert_eq!(split_resize(&payload[..3]), None);
     }
 
     #[test]

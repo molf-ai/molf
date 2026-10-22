@@ -117,7 +117,7 @@ fn connect(home: &Home) -> Window {
 impl Window {
     fn spawn(&self, script: &str) -> molf_proto::SessionInfo {
         let request = Spawn {
-            cwd: WirePath::new(&PathBuf::from("/tmp")),
+            cwd: WirePath::new(PathBuf::from("/tmp")),
             program: Some("/bin/sh".into()),
             args: vec!["-c".into(), script.into()],
             cols: 80,

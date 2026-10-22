@@ -9,6 +9,8 @@
 mod unix;
 #[cfg(unix)]
 pub(crate) use unix::*;
+#[cfg(unix)]
+pub use unix::{HoldPlace, Pending, find_holder};
 #[cfg(any(windows, test))]
 pub(crate) mod keys;
 #[cfg(windows)]

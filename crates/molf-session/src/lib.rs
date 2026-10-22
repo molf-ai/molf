@@ -8,11 +8,17 @@
 //! search — is what the daemon carries, which is why the crate knows nothing
 //! about GPUI and nothing about the protocol either: its types are its own.
 //!
-//! Three threads per session. One reads the pty and feeds the engine; one
-//! writes to the pty from a queue, so that nobody else ever waits for a
-//! program to read (`input`); one waits for the program to exit and tells the
-//! reader. Callers come in on their own threads and meet the reader at the
-//! engine's mutex, held for one operation at a time.
+//! On Linux and macOS the pty belongs to the session's holder (`molf-hold`),
+//! a process of its own that outlives the daemon: the program lives on
+//! through a restart or a crash, and the next daemon adopts it
+//! ([`Session::connect`], [`Session::adopt`]). The screen stays the
+//! daemon's — the holder keeps snapshots of it as blobs it does not read.
+//!
+//! Two threads per session. One reads the program's output and feeds the
+//! engine; one writes to the pty from a queue, so that nobody else ever
+//! waits for a program to read (`input`). Callers come in on their own
+//! threads and meet the reader at the engine's mutex, held for one operation
+//! at a time.
 
 use std::{
     io,
@@ -38,6 +44,8 @@ use input::InputQueue;
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
 pub use process::Foreground;
 use pty::{Terminal, spawn_threads};
+#[cfg(unix)]
+pub use pty::{HoldPlace, Pending, find_holder};
 pub use pwd::{Location, decode_pwd};
 pub use status::{ProgramStatus, StatusState};
 
@@ -118,6 +126,9 @@ pub struct Launch {
     pub palette: Option<[Rgb; 16]>,
     /// Whether Option is Alt on macOS (T4); read by no other system.
     pub option_as_alt: OptionAsAlt,
+    /// Where the session's holder lives and what it is.
+    #[cfg(unix)]
+    pub hold: HoldPlace,
 }
 
 impl Launch {
@@ -135,8 +146,27 @@ impl Launch {
             colors: None,
             palette: None,
             option_as_alt: OptionAsAlt::default(),
+            #[cfg(unix)]
+            hold: HoldPlace::default(),
         }
     }
+}
+
+/// What a holder kept for the daemon: the last snapshot of the screen and
+/// the output after it, from `base` on in the holder's numbering.
+#[derive(Default)]
+pub(crate) struct Kept {
+    pub snapshot: Vec<u8>,
+    pub tail: Vec<u8>,
+    pub base: u64,
+}
+
+/// A session taken over from a holder.
+pub struct Adopted {
+    pub session: Session,
+    /// The snapshot the holder kept could not be read — another engine,
+    /// garbage — and the screen starts clean.
+    pub history_lost: bool,
 }
 
 /// The login shell — `molf_platform::system::login_shell`, where the window
@@ -229,6 +259,13 @@ struct Shared {
     /// Only the reader feeds it; a mutex because `Shared` is shared.
     status: Mutex<status::Scanner>,
     exit: Mutex<Option<Exit>>,
+    /// Bytes of output fed to the engine, in the holder's numbering: what a
+    /// snapshot covers. Counted under the engine lock.
+    fed: AtomicU64,
+    /// Output fed now is one the daemon before already acted on: no answer
+    /// goes to the program and no event is told (holders.md, step 5 of
+    /// adoption).
+    quiet: AtomicBool,
     /// Set by `kill`: whoever kills a session no longer wants to hear from
     /// it, and the reader thread must not wake anyone on its way out. GPUI's
     /// test scheduler treats a wake-up from a foreign thread as a failure,
@@ -265,9 +302,37 @@ impl Shared {
                 status::Found::Prompt => self.emit(Event::Prompt),
             }
         }
-        self.term.lock().unwrap().feed(bytes);
+        {
+            let mut term = self.term.lock().unwrap();
+            term.feed(bytes);
+            self.fed.fetch_add(bytes.len() as u64, Ordering::AcqRel);
+        }
         self.bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
         self.deliver_reported();
+    }
+
+    /// Output a daemon before this one already read and answered: into the
+    /// engine for the screen, and nowhere else. A reply reaching the
+    /// program seconds late is garbage on its prompt; a notification or a
+    /// bell told twice is a lie.
+    fn feed_quietly(&self, bytes: &[u8]) {
+        self.status.lock().unwrap().scan(bytes, &mut Vec::new());
+        self.quiet.store(true, Ordering::SeqCst);
+        {
+            let mut term = self.term.lock().unwrap();
+            term.feed(bytes);
+            self.fed.fetch_add(bytes.len() as u64, Ordering::AcqRel);
+        }
+        self.quiet.store(false, Ordering::SeqCst);
+        let reported = std::mem::take(&mut *self.reported.lock().unwrap());
+        // Title and folder are state, not events: what they say now is kept.
+        for item in reported {
+            match item {
+                Reported::Title(title) => self.meta.lock().unwrap().title = title,
+                Reported::Pwd(raw) => self.meta.lock().unwrap().pwd = decode_pwd(&raw).and_then(Location::here),
+                _ => {}
+            }
+        }
     }
 
     /// The one way out for events: nothing reaches the listener after a kill.
@@ -327,7 +392,10 @@ struct EngineHooks(Weak<Shared>);
 impl EngineHooks {
     fn report(&self, item: Reported) {
         if let Some(shared) = self.0.upgrade() {
-            shared.reported.lock().unwrap().push(item);
+            let quiet = shared.quiet.load(Ordering::SeqCst);
+            if !quiet || matches!(item, Reported::Title(_) | Reported::Pwd(_)) {
+                shared.reported.lock().unwrap().push(item);
+            }
         }
     }
 }
@@ -339,7 +407,9 @@ impl Hooks for EngineHooks {
         // to us, is a deadlock with every other user of the lock in it. A
         // reply that does not fit in the queue is dropped; its program has
         // thirty-two megabytes of unread input and is not waiting for it.
-        if let Some(shared) = self.0.upgrade() {
+        if let Some(shared) = self.0.upgrade()
+            && !shared.quiet.load(Ordering::SeqCst)
+        {
             let _ = shared.input.push(bytes.to_vec());
         }
     }
@@ -371,7 +441,67 @@ impl Session {
     /// entered — the child's own failure comes back here, not as an exit.
     pub fn spawn(id: PtyId, launch: Launch, listener: Listener) -> io::Result<Self> {
         let size = Size::new(launch.cols, launch.rows);
-        let mut term = Term::new(size.cols, size.rows, launch.scrollback);
+        #[cfg(unix)]
+        let (terminal, ends, kept) = Terminal::spawn(id, &launch, size)?;
+        #[cfg(windows)]
+        let ((terminal, ends), kept) = (Terminal::spawn(id, &launch, size)?, Kept::default());
+        let session = Self::assemble(id, terminal, ends, kept, &launch, 0, listener).session;
+        #[cfg(unix)]
+        session.checkpoint();
+        Ok(session)
+    }
+
+    /// Connects to the holder of a session a daemon before this one ran
+    /// (holders.md, «Подхват при старте»). Nothing is taken yet: the caller
+    /// looks at what it says first.
+    #[cfg(unix)]
+    pub fn connect(socket: &std::path::Path) -> io::Result<Pending> {
+        Terminal::connect(socket)
+    }
+
+    /// Takes the session over: the screen from the holder's snapshot, then
+    /// its tail — up to `read_until` quietly, as the daemon before had
+    /// already read it, and the rest as live output. `launch` gives the
+    /// engine's settings and the size of a screen started clean; what it
+    /// names to run is not run.
+    #[cfg(unix)]
+    pub fn adopt(pending: Pending, id: PtyId, launch: &Launch, read_until: u64, listener: Listener) -> io::Result<Adopted> {
+        let (terminal, ends, kept) = Terminal::adopt(pending)?;
+        let adopted = Self::assemble(id, terminal, ends, kept, launch, read_until, listener);
+        adopted.session.checkpoint();
+        Ok(adopted)
+    }
+
+    /// One session out of a terminal, its threads, and what its holder
+    /// kept: the engine restored from the snapshot (or clean, when there is
+    /// none or it cannot be read), the tail fed on top of it.
+    fn assemble(
+        id: PtyId,
+        terminal: Terminal,
+        ends: pty::Ends,
+        kept: Kept,
+        launch: &Launch,
+        read_until: u64,
+        listener: Listener,
+    ) -> Adopted {
+        let Kept { snapshot, tail, base } = kept;
+        let fresh = || {
+            let size = Size::new(launch.cols, launch.rows);
+            let mut term = Term::new(size.cols, size.rows, launch.scrollback);
+            term.resize(size.cols, size.rows);
+            term
+        };
+        let (mut term, history_lost) = if snapshot.is_empty() {
+            (fresh(), false)
+        } else {
+            match Term::restore(&snapshot, launch.scrollback) {
+                Ok(term) => (term, false),
+                Err(error) => {
+                    tracing::warn!(session = id.0, "the holder's snapshot is not readable: {error}");
+                    (fresh(), true)
+                }
+            }
+        };
         if let Some((fg, bg)) = launch.colors {
             term.set_default_colors(fg, bg);
         }
@@ -379,11 +509,9 @@ impl Session {
             term.set_palette(palette);
         }
         term.set_option_as_alt(launch.option_as_alt);
-        term.resize(size.cols, size.rows);
+        let (cols, rows) = term.size();
+        let meta = Meta { title: term.title(), pwd: decode_pwd(&term.pwd()).and_then(Location::here), bytes: 0 };
 
-        // Everything that can fail is done before the child exists: after,
-        // an early return would leave it running with nobody to wait for it.
-        let (terminal, ends) = Terminal::spawn(id, &launch, size)?;
         let shared = Arc::new_cyclic(|weak| {
             term.set_hooks(Box::new(EngineHooks(weak.clone())));
             Shared {
@@ -391,25 +519,37 @@ impl Session {
                 listener,
                 term: Mutex::new(term),
                 input: InputQueue::default(),
-                meta: Mutex::new(Meta::default()),
+                meta: Mutex::new(meta),
                 bytes: AtomicU64::new(0),
                 reported: Mutex::new(Vec::new()),
                 status: Mutex::new(status::Scanner::default()),
                 exit: Mutex::new(None),
+                fed: AtomicU64::new(base),
+                quiet: AtomicBool::new(false),
                 silenced: AtomicBool::new(false),
             }
         });
-        spawn_threads(&shared, ends);
+        let quiet = usize::try_from(read_until.saturating_sub(base)).unwrap_or(usize::MAX).min(tail.len());
+        shared.feed_quietly(&tail[..quiet]);
+        let loud = tail[quiet..].to_vec();
+        #[cfg(unix)]
+        spawn_threads(&shared, ends, loud);
+        #[cfg(windows)]
+        {
+            debug_assert!(loud.is_empty());
+            spawn_threads(&shared, ends);
+        }
 
-        Ok(Self {
+        let session = Self {
             id,
             shared,
             renderer: Mutex::new(Renderer::new()),
             terminal,
-            size: Mutex::new(size),
-            start_cwd: launch.cwd,
+            size: Mutex::new(Size::new(cols, rows)),
+            start_cwd: launch.cwd.clone(),
             search: Mutex::new(None),
-        })
+        };
+        Adopted { session, history_lost }
     }
 
     /// Bytes for the program exactly as given, for a caller that has already
@@ -536,6 +676,63 @@ impl Session {
         *size = new;
         self.shared.term.lock().unwrap().resize(new.cols, new.rows);
         self.terminal.resize(new);
+        drop(size);
+        #[cfg(unix)]
+        self.checkpoint();
+    }
+
+    /// A line of the daemon's own on the screen, dimmed, which the program
+    /// never sees: what is said when the earlier screen could not be
+    /// restored. Not output: it moves no offset the holder counts.
+    pub fn say(&self, text: &str) {
+        let line = format!("\x1b[2m{text}\x1b[0m\r\n");
+        self.shared.term.lock().unwrap().feed(line.as_bytes());
+        self.shared.emit(Event::Output);
+    }
+
+    /// The program is told its size changed — one row less, then back —
+    /// so a full-screen program draws itself again over a screen that
+    /// started clean (herdr does the same).
+    pub fn nudge(&self) {
+        let size = *self.size.lock().unwrap();
+        if size.rows > 1 {
+            self.terminal.resize(Size::new(size.cols, size.rows - 1));
+        }
+        self.terminal.resize(size);
+    }
+
+    /// The program's pid.
+    pub fn child_id(&self) -> u32 {
+        self.terminal.child_id()
+    }
+
+    /// Bytes of output the engine has read, in the holder's numbering: how
+    /// far a daemon after this one need not read again with answers.
+    pub fn fed(&self) -> u64 {
+        self.shared.fed.load(Ordering::Acquire)
+    }
+
+    /// The screen, now, to the holder: a daemon after this one starts from
+    /// it.
+    #[cfg(unix)]
+    pub fn checkpoint(&self) {
+        self.terminal.checkpoint(&self.shared);
+    }
+
+    /// The daemon's description of the session, for the holder to keep.
+    #[cfg(unix)]
+    pub fn note(&self, blob: &[u8]) {
+        self.terminal.note(blob);
+    }
+
+    /// Let go of the program without ending it, as a daemon that leaves for
+    /// another does: its holder keeps it for the next one. Nothing is heard
+    /// from it after this.
+    #[cfg(unix)]
+    pub fn abandon(&self) {
+        self.shared.silenced.store(true, Ordering::SeqCst);
+        self.shared.input.close();
+        self.terminal.abandon();
     }
 
     pub fn size(&self) -> Size {
@@ -719,8 +916,13 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         // A no-op for a program that has exited: `kill` checks under the
-        // lock the reaper writes under.
+        // lock the reaper writes under. One that has is the holder's to let
+        // go of: it waits for a daemon's word after the end.
         self.kill();
+        #[cfg(unix)]
+        if self.exit().is_some() {
+            self.terminal.release();
+        }
     }
 }
 

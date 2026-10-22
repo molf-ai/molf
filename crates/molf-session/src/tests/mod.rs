@@ -50,6 +50,10 @@ fn temp() -> PathBuf {
 /// The probe doing `steps`.
 fn probe(steps: &[&str]) -> Launch {
     let mut launch = Launch::shell(temp());
+    #[cfg(unix)]
+    {
+        launch.hold.exe = molf_hold::built_for_tests();
+    }
     launch.program = probe_program().to_string_lossy().into_owned();
     launch.args = steps.iter().map(|step| step.to_string()).collect();
     launch

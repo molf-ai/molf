@@ -1,52 +1,188 @@
-//! The pty under a session on Linux and macOS: opening the pair, starting
-//! the program on it, the threads that read and write it, and waiting for
-//! the program's end. What a session does with the bytes is the root's.
+//! The terminal under a session on Linux and macOS: a pty owned by the
+//! session's holder (`molf-hold`), which outlives this daemon
+//! (docs/plan/holders.md).
+//!
+//! The holder passes the pty's master over its socket; the daemon writes the
+//! program's input to it and sets its size itself, and reads the program's
+//! output from the holder — which keeps whatever the daemon's last snapshot
+//! does not cover, for the next daemon. There is one way to a holder, its
+//! socket, and a session started a moment ago goes the same way as one
+//! adopted after a restart.
 
 use std::{
     fs::File,
-    io::{self, Read},
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::process::CommandExt,
+    io,
+    os::fd::AsRawFd,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    process::Command,
-    sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use molf_platform::wake::{self, Ready, WakeReader, Waker};
+use molf_hold::client::{self, Control, Held, Message, Next, Reader};
 
 use super::default_env;
-use crate::{Event, Exit, Foreground, Launch, PtyId, Shared, Size, input::write_queued, process::foreground_process};
+use crate::{Event, Exit, Foreground, Kept, Launch, PtyId, Shared, Size, input::write_queued, process::foreground_process};
 
-/// The pty's leader side and the program on it, as the session keeps them.
+/// A snapshot after this much output (holders.md, «Снимки»): what a new
+/// daemon replays on top of the last one stays short.
+const CHECKPOINT_EVERY: u64 = 1 << 20;
+/// …and after this long without any, so a quiet screen is kept as it is.
+const CHECKPOINT_IDLE: Duration = Duration::from_secs(2);
+
+/// Where holders live and how they are started: given by the daemon, which
+/// knows its runtime directory and its own files.
+#[derive(Debug, Clone)]
+pub struct HoldPlace {
+    /// The `molf-hold` program.
+    pub exe: PathBuf,
+    /// `runtime/h`, where every holder's socket is.
+    pub dir: PathBuf,
+    /// `hold.log`, for every holder's standard error; `None` drops it.
+    pub log: Option<PathBuf>,
+}
+
+impl Default for HoldPlace {
+    /// Beside this program, sockets in the system's temporary directory:
+    /// what a test that names nothing gets.
+    fn default() -> Self {
+        let dir = std::env::temp_dir().join(format!("molf-hold-{}", unsafe { libc::getuid() }));
+        Self { exe: find_holder().unwrap_or_else(|| PathBuf::from("molf-hold")), dir, log: None }
+    }
+}
+
+/// `molf-hold` beside the running program, or one folder up — where cargo
+/// puts a binary for the tests in `deps/`. `MOLF_HOLD` names another.
+pub fn find_holder() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("MOLF_HOLD") {
+        return Some(PathBuf::from(path));
+    }
+    let exe = std::env::current_exe().ok()?;
+    let here = exe.parent()?;
+    [Some(here), here.parent()].into_iter().flatten().map(|dir| dir.join("molf-hold")).find(|path| path.is_file())
+}
+
+/// What a session's threads and its handle share of the holder.
+struct Hold {
+    control: Control,
+    /// Bytes of output at the last checkpoint, in the holder's numbering.
+    checkpointed: AtomicU64,
+    /// Let go on purpose: a drop must not end the program (a restart).
+    abandoned: AtomicBool,
+}
+
+/// The pty's master and the program on it, as the session keeps them.
 pub(crate) struct Terminal {
     master: File,
     child: libc::pid_t,
+    hold: Arc<Hold>,
 }
 
-/// What the threads take: the master twice and the wake-up of the exit.
+/// What the threads take.
 pub(crate) struct Ends {
     writer: File,
-    reader: File,
-    exit_heard: (Waker, WakeReader),
-    child: libc::pid_t,
+    reader: Reader,
+    hold: Arc<Hold>,
+    /// The program ended before this daemon came: its status.
+    exited: Option<i32>,
+}
+
+/// A holder connected to and not yet a session: what the daemon checks
+/// before taking it (holders.md, «Подхват при старте»).
+pub struct Pending {
+    held: Held,
+}
+
+impl Pending {
+    pub fn id(&self) -> u64 {
+        self.held.hello.id
+    }
+
+    pub fn version(&self) -> u16 {
+        self.held.hello.version
+    }
+
+    /// The program's pid, which its holder reaps.
+    pub fn child(&self) -> i32 {
+        self.held.hello.child
+    }
+
+    /// What the daemon before left about the session; empty if nothing.
+    pub fn note(&self) -> &[u8] {
+        &self.held.note
+    }
+
+    /// How the program ended, if it did while no daemon listened.
+    pub fn exit(&self) -> Option<Exit> {
+        self.held.hello.exit.map(exit_of)
+    }
+
+    /// Not taken: the program is ended and the holder goes.
+    pub fn hang_up(self) {
+        let _ = self.held.control.hang_up();
+    }
+
+    /// Not taken, because the program has already ended: the holder goes.
+    pub fn release(self) {
+        let _ = self.held.control.release();
+    }
 }
 
 impl Terminal {
-    /// A pty of `size` with the program on it. An error means there is no
-    /// program; everything that can fail is done before the child exists.
-    pub(crate) fn spawn(id: PtyId, launch: &Launch, size: Size) -> io::Result<(Self, Ends)> {
-        let (master, slave) = open_terminal(size)?;
+    /// A holder of `size` with the program on it. An error means there is no
+    /// program; the holder's own failure to start it comes back here.
+    pub(crate) fn spawn(id: PtyId, launch: &Launch, size: Size) -> io::Result<(Self, Ends, Kept)> {
+        let place = &launch.hold;
+        let spawn = client::Spawn {
+            dir: &place.dir,
+            id: id.0,
+            cols: size.cols,
+            rows: size.rows,
+            login: false,
+            program: &launch.program,
+            args: &launch.args,
+        };
+        let mut command = client::command(&place.exe, &spawn);
+        command
+            .current_dir(&launch.cwd)
+            .envs(default_env(id))
+            .envs(launch.env.iter().map(|(key, value)| (key, value)));
+        for name in &launch.unset {
+            command.env_remove(name);
+        }
+        let log = place.log.as_deref().and_then(open_log);
+        Self::from_held(client::start(command, &place.dir, id.0, log)?)
+    }
+
+    /// Connects to the holder at `socket` — after a restart, or after a
+    /// crash. Nothing is taken until [`Terminal::adopt`].
+    pub(crate) fn connect(socket: &Path) -> io::Result<Pending> {
+        Ok(Pending { held: client::connect(socket)? })
+    }
+
+    pub(crate) fn adopt(pending: Pending) -> io::Result<(Self, Ends, Kept)> {
+        Self::from_held(pending.held)
+    }
+
+    fn from_held(held: Held) -> io::Result<(Self, Ends, Kept)> {
+        let Held { hello, master, snapshot, note: _, tail, reader, control } = held;
         let writer = master.try_clone()?;
-        let reader = master.try_clone()?;
-        let exit_heard = wake::pair()?;
-        let child = start(id, launch, slave)?;
-        Ok((Self { master, child }, Ends { writer, reader, exit_heard, child }))
+        let hold = Arc::new(Hold {
+            control,
+            checkpointed: AtomicU64::new(if snapshot.is_empty() { 0 } else { hello.base }),
+            abandoned: AtomicBool::new(false),
+        });
+        let kept = Kept { snapshot, tail, base: hello.base };
+        Ok((
+            Self { master, child: hello.child, hold: hold.clone() },
+            Ends { writer, reader, hold, exited: hello.exit },
+            kept,
+        ))
     }
 
     /// The program's pid.
-    #[cfg(test)]
     pub(crate) fn child_id(&self) -> u32 {
         self.child as u32
     }
@@ -69,24 +205,79 @@ impl Terminal {
         Some(Foreground { leader: pgid == self.child, ..foreground_process(pgid).unwrap_or_else(unread) })
     }
 
-    /// What the kernel does when a real terminal hangs up (see
-    /// `Session::kill`): SIGHUP and then SIGCONT to the session leader's
-    /// group and to the foreground group. Called with the exit lock held and
-    /// the program not reaped, so the pid is still the child's.
+    /// The holder hangs the terminal up the way the kernel would (see
+    /// `Session::kill`): only it reaps the program, so only it can be sure
+    /// the pid is still the program's.
     pub(crate) fn hang_up(&self) {
-        // The child called `setsid`, so its pid names its group as well.
-        let mut groups = vec![self.child];
-        let foreground = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
-        if foreground > 1 && foreground != self.child {
-            groups.push(foreground);
-        }
-        for group in groups {
-            unsafe {
-                libc::killpg(group, libc::SIGHUP);
-                libc::killpg(group, libc::SIGCONT);
-            }
+        if !self.hold.abandoned.load(Ordering::SeqCst) {
+            let _ = self.hold.control.hang_up();
         }
     }
+
+    /// The session goes with its program ended: the holder may leave too.
+    pub(crate) fn release(&self) {
+        if !self.hold.abandoned.load(Ordering::SeqCst) {
+            let _ = self.hold.control.release();
+        }
+    }
+
+    /// Let go without ending anything, as a daemon that dies does.
+    pub(crate) fn abandon(&self) {
+        self.hold.abandoned.store(true, Ordering::SeqCst);
+        self.hold.control.abandon();
+    }
+
+    pub(crate) fn note(&self, blob: &[u8]) {
+        if let Err(error) = self.hold.control.note(blob) {
+            tracing::debug!(target: "molf_session::pty", "no note: {error}");
+        }
+    }
+
+    pub(crate) fn checkpoint(&self, shared: &Shared) {
+        checkpoint(shared, &self.hold);
+    }
+
+    /// A checkpoint of any blob, as a daemon of another engine would leave.
+    #[cfg(test)]
+    pub(crate) fn checkpoint_raw(&self, offset: u64, blob: &[u8]) {
+        self.hold.control.checkpoint(offset, blob).unwrap();
+        self.hold.checkpointed.store(offset, Ordering::Release);
+    }
+}
+
+/// Everything up to what the engine has been fed, as one snapshot. The
+/// offset and the snapshot are taken under the engine lock, which is where
+/// the reader counts what it feeds: they describe the same bytes.
+fn checkpoint(shared: &Shared, hold: &Hold) {
+    let sent = hold.control.checkpoint_with(|| {
+        let term = shared.term.lock().unwrap();
+        let fed = shared.fed.load(Ordering::Acquire);
+        match term.snapshot() {
+            Ok(blob) => Some((fed, blob)),
+            Err(error) => {
+                tracing::warn!(target: "molf_session::pty", session = shared.id.0, "no snapshot: {error}");
+                None
+            }
+        }
+    });
+    match sent {
+        Ok(Some(fed)) => hold.checkpointed.store(fed, Ordering::Release),
+        Ok(None) => {}
+        Err(error) => tracing::debug!(target: "molf_session::pty", session = shared.id.0, "no checkpoint: {error}"),
+    }
+}
+
+/// The holder's log, appended to by every holder: a line each.
+fn open_log(path: &Path) -> Option<File> {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| tracing::warn!("holder log {} not opened: {error}", path.display()))
+        .ok()
 }
 
 /// What the program reads with TIOCGWINSZ. The pixel fields are the
@@ -103,268 +294,77 @@ fn winsize(size: Size) -> libc::winsize {
     }
 }
 
-/// How long `reap` pauses before waiting again for a child it found running.
-/// Only reached when `waitid` fails without the child having exited.
-const REAP_RETRY: Duration = Duration::from_millis(50);
-
-/// Blocks until the child has exited, leaving it a zombie (`WNOWAIT`) so
-/// that the pid stays the child's until it is reaped. Returns whether that
-/// was seen; a failure other than an interruption is not an exit.
-fn wait_for_exit(child: libc::pid_t) -> bool {
-    loop {
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let rc = unsafe { libc::waitid(libc::P_PID, child as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
-        if rc == 0 {
-            return true;
-        }
-        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            return false;
-        }
+pub(crate) fn exit_of(status: i32) -> Exit {
+    if libc::WIFEXITED(status) {
+        Exit::Code(libc::WEXITSTATUS(status))
+    } else if libc::WIFSIGNALED(status) {
+        Exit::Signal(libc::WTERMSIG(status))
+    } else {
+        Exit::Unknown
     }
-}
-
-/// The child's exit, if it has exited. WNOHANG: after `wait_for_exit` the
-/// child is a zombie and this returns at once; if that wait failed — the
-/// child is not ours to wait for — this must not block with the lock held
-/// either. `None` is a child still running.
-fn try_reap(child: libc::pid_t) -> Option<Exit> {
-    loop {
-        let mut status: libc::c_int = 0;
-        let rc = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
-        if rc == child {
-            return Some(if libc::WIFEXITED(status) {
-                Exit::Code(libc::WEXITSTATUS(status))
-            } else if libc::WIFSIGNALED(status) {
-                Exit::Signal(libc::WTERMSIG(status))
-            } else {
-                Exit::Unknown
-            });
-        }
-        if rc == 0 {
-            return None;
-        }
-        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            return Some(Exit::Unknown);
-        }
-    }
-}
-
-/// Start the program on the slave side of a pty, as the leader of a new
-/// session with the pty as its controlling terminal — what `login_tty` does,
-/// without doing it by hand after a raw `fork`.
-///
-/// `Command` is the point: between its fork and its exec it runs nothing
-/// that allocates or takes a lock, which is all a child of a threaded daemon
-/// may do; it resets SIGPIPE, which the Rust runtime ignores in the daemon,
-/// and the signal mask to their defaults, so that `yes | head -1` ends
-/// quietly as it does in any other terminal; and a program that cannot be
-/// executed or a folder that cannot be entered comes back as an error
-/// instead of a child that exits 127.
-fn start(id: PtyId, launch: &Launch, slave: File) -> io::Result<libc::pid_t> {
-    let mut command = Command::new(&launch.program);
-    command
-        .args(&launch.args)
-        .current_dir(&launch.cwd)
-        .envs(default_env(id))
-        .envs(launch.env.iter().map(|(key, value)| (key, value)));
-    for name in &launch.unset {
-        command.env_remove(name);
-    }
-    command.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
-    // SAFETY: setsid, ioctl and fcntl are async-signal-safe, and nothing
-    // else runs here. Standard input is the slave by the time this closure
-    // runs.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            if libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            // The program gets the pty and nothing else of the daemon's:
-            // not a descriptor some library opened without CLOEXEC, nor the
-            // other end of a pipe caught half made (D153).
-            molf_platform::fds::cloexec_above_stderr();
-            Ok(())
-        });
-    }
-    let child = command.spawn()?;
-    // The pid is all we keep: the reader waits for it itself, under the lock
-    // `kill` signals under, which `Child::wait` would not know about. The
-    // parent's copies of the slave go with `command`: kept open, they would
-    // keep the reader from ever seeing the hangup.
-    Ok(child.id() as libc::pid_t)
-}
-
-// The slave end is opened in a way of each system's own (`open_slave`), and
-// only these two are written: another system is a port to make, not a build
-// that happens to compile and then misbehaves.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-compile_error!("molf-session opens ptys on Linux, macOS and (pty/windows.rs) Windows only");
-
-/// A new pty pair, both ends close-on-exec. Nothing but the child may hold
-/// the slave: a copy inherited by any other process — a concurrent launch in
-/// this daemon — keeps the terminal open after the program's exit, and the
-/// reader never sees the hangup that ends the session.
-pub(crate) fn open_terminal(size: Size) -> io::Result<(File, File)> {
-    let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | MASTER_CLOEXEC) };
-    if master < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let master = unsafe { File::from_raw_fd(master) };
-    #[cfg(not(target_os = "linux"))]
-    set_cloexec(&master)?;
-    if unsafe { libc::grantpt(master.as_raw_fd()) } < 0 || unsafe { libc::unlockpt(master.as_raw_fd()) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let slave = open_slave(&master)?;
-    if unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &winsize(size)) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok((master, slave))
-}
-
-#[cfg(target_os = "linux")]
-const MASTER_CLOEXEC: libc::c_int = libc::O_CLOEXEC;
-// Darwin's posix_openpt rejects O_CLOEXEC; the flag is set right after, and a
-// fork in between is the one window left.
-#[cfg(not(target_os = "linux"))]
-const MASTER_CLOEXEC: libc::c_int = 0;
-
-#[cfg(not(target_os = "linux"))]
-fn set_cloexec(file: &File) -> io::Result<()> {
-    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-/// TIOCGPTPEER opens the slave atomically with CLOEXEC, without a shared
-/// ptsname buffer or a path lookup that could race with another mount.
-#[cfg(target_os = "linux")]
-fn open_slave(master: &File) -> io::Result<File> {
-    let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
-    let slave = unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCGPTPEER, flags) };
-    if slave < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(unsafe { File::from_raw_fd(slave) })
-}
-
-/// By name, which Darwin hands out through TIOCPTYGNAME into a buffer of our
-/// own rather than through `ptsname`'s static one.
-#[cfg(target_os = "macos")]
-fn open_slave(master: &File) -> io::Result<File> {
-    let mut name = [0 as libc::c_char; 128];
-    if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCPTYGNAME as _, name.as_mut_ptr()) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let slave = unsafe { libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
-    if slave < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(unsafe { File::from_raw_fd(slave) })
 }
 
 /// The reader and the writer. Both hold the session's shared part; neither
-/// holds the `Session`, whose drop is what kills the program.
-pub(crate) fn spawn_threads(shared: &Arc<Shared>, ends: Ends) {
-    let Ends { writer: writer_master, reader: reader_master, exit_heard: (waker, wake_reader), child } = ends;
+/// holds the `Session`, whose drop is what ends the program.
+pub(crate) fn spawn_threads(shared: &Arc<Shared>, ends: Ends, loud: Vec<u8>) {
+    let Ends { writer: writer_master, reader, hold, exited } = ends;
     let id = shared.id;
-    let waker = Arc::new(waker);
     let writer = shared.clone();
     std::thread::Builder::new()
         .name(format!("pty-in-{}", id.0))
         .spawn(move || write_queued(&writer.input, writer_master))
         .expect("pty writer thread");
 
-    // The program's exit is heard from the process, not only from the pty:
-    // whatever it left behind holding the terminal — a server that called
-    // `setsid`, a `nohup` job — keeps the pty open for as long as it lives,
-    // and the session ends when its program does (DM10).
-    let exited = waker.clone();
-    std::thread::Builder::new()
-        .name(format!("pty-wait-{}", id.0))
-        .spawn(move || {
-            if wait_for_exit(child) {
-                exited.wake();
-            }
-        })
-        .expect("pty wait thread");
-
-    let reader = shared.clone();
+    let reading = shared.clone();
     std::thread::Builder::new()
         .name(format!("pty-{}", id.0))
-        .spawn(move || read_until_exit(&reader, reader_master, child, &waker, wake_reader))
+        .spawn(move || {
+            // What the daemon before had not yet read is output like any
+            // other: the program asked its questions to whoever reads.
+            if !loud.is_empty() {
+                reading.feed(&loud);
+                reading.emit(Event::Output);
+            }
+            let exit = match exited {
+                Some(status) => exit_of(status),
+                None => read_from_holder(&reading, &hold, reader),
+            };
+            reading.input.close();
+            *reading.exit.lock().unwrap() = Some(exit);
+            reading.emit(Event::Output);
+            reading.emit(Event::Exited(exit));
+        })
         .expect("pty reader thread");
 }
 
-/// How long the reader goes on after the program's exit, for what it wrote
-/// just before: the kernel moves a pty's output to the master side on a work
-/// queue of its own, so the last bytes may be readable only a moment after
-/// the exit. Without anything else holding the terminal the end of the pty
-/// comes much sooner; this bounds the wait when something does.
-const AFTER_EXIT: Duration = Duration::from_millis(200);
-
-fn read_until_exit(shared: &Shared, mut master: File, child: libc::pid_t, waker: &Waker, mut exited: WakeReader) {
-    let mut buf = vec![0u8; 65536];
-    let mut deadline: Option<Instant> = None;
+/// Output until the program's end, which only the holder sees: its `EXIT`,
+/// or the holder itself gone — killed by hand, which is the session closed.
+fn read_from_holder(shared: &Shared, hold: &Hold, mut reader: Reader) -> Exit {
+    let due = |shared: &Shared| shared.fed.load(Ordering::Acquire) - hold.checkpointed.load(Ordering::Acquire);
     loop {
-        let timeout = deadline.map(|at| at.saturating_duration_since(Instant::now()));
-        match exited.wait(master.as_raw_fd(), waker, timeout) {
-            Ok(Ready::Socket) => {}
-            Ok(Ready::Woken) => {
-                deadline.get_or_insert_with(|| Instant::now() + AFTER_EXIT);
-                continue;
+        match reader.next(Some(CHECKPOINT_IDLE)) {
+            Ok(Next::Message(Message::Out(bytes))) => {
+                // `MOLF_LOG=molf_session::pty=trace`; the head is built only then.
+                tracing::trace!(target: "molf_session::pty", session = shared.id.0, bytes = bytes.len(), head = ?String::from_utf8_lossy(&bytes[..bytes.len().min(80)]), "read");
+                shared.feed(&bytes);
+                shared.emit(Event::Output);
+                if due(shared) >= CHECKPOINT_EVERY {
+                    checkpoint(shared, hold);
+                }
             }
-            // An interrupted wait reads as a timeout too: only a deadline
-            // that has passed ends the loop.
-            Ok(Ready::Timeout) if deadline.is_some_and(|at| Instant::now() >= at) => break,
-            Ok(Ready::Timeout) => continue,
-            Err(_) => break,
+            Ok(Next::Message(Message::Exit(status))) => return exit_of(status),
+            Ok(Next::Idle) => {
+                if due(shared) > 0 && !hold.abandoned.load(Ordering::SeqCst) {
+                    checkpoint(shared, hold);
+                }
+            }
+            Ok(Next::Closed) | Err(_) => return Exit::Unknown,
         }
-        let n = match master.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            // EIO on the master means the slave side is closed: the program
-            // exited, and with it — it leads the session — the kernel hung
-            // the terminal up under what it left behind in its session.
-            Err(_) => break,
-        };
-        // `MOLF_LOG=molf_session::pty=trace`; the head is built only then.
-        tracing::trace!(target: "molf_session::pty", session = shared.id.0, bytes = n, head = ?String::from_utf8_lossy(&buf[..n.min(80)]), "read");
-        shared.feed(&buf[..n]);
-        shared.emit(Event::Output);
-    }
-    shared.input.close();
-    let exit = reap(shared, child);
-    shared.emit(Event::Output);
-    shared.emit(Event::Exited(exit));
-}
-
-/// Wait for the child without reaping it, then reap it under the lock
-/// `kill` signals under: between a reap and the note of it, the pid is
-/// free for the system to hand to a stranger.
-fn reap(shared: &Shared, child: libc::pid_t) -> Exit {
-    loop {
-        wait_for_exit(child);
-        let mut exit = shared.exit.lock().unwrap();
-        if let Some(code) = try_reap(child) {
-            *exit = Some(code);
-            return code;
-        }
-        // Still running: the wait above failed rather than saw an exit.
-        // Recording an exit now would call a living program dead, so it
-        // is waited for again, without the lock and not in a tight loop.
-        drop(exit);
-        std::thread::sleep(REAP_RETRY);
     }
 }
 
-/// No pseudoconsole's handles to keep from a child: the pty's descriptors
-/// are close-on-exec from birth.
+/// No pseudoconsole's handles to keep from a child: the daemon starts its
+/// holders, and their descriptors are close-on-exec from birth.
 pub(crate) fn start_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
     None
 }

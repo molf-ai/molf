@@ -282,6 +282,11 @@ impl Terminal {
         ))
     }
 
+    /// The program's pid.
+    pub(crate) fn child_id(&self) -> u32 {
+        self.pid
+    }
+
     pub(crate) fn resize(&self, size: Size) {
         self.console.resize(size);
     }

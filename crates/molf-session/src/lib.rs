@@ -888,9 +888,10 @@ impl Session {
     pub fn kill(&self) {
         self.shared.silenced.store(true, Ordering::SeqCst);
         self.shared.input.close();
-        // Held across the signals: the reader reaps the child under this
-        // lock, so while it says "not exited" the pid is still the child's,
-        // at worst a zombie, and cannot have become somebody else's.
+        // Held across the hangup: the reader records the end under this
+        // lock, and a program it has seen end is not hung up after it. On
+        // Unix the holder sends the signals, being the one that reaps; on
+        // Windows the console is closed.
         let exit = self.shared.exit.lock().unwrap();
         if exit.is_some() {
             return;

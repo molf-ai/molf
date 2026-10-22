@@ -86,10 +86,6 @@ pub fn worker(
 ) -> std::io::Result<()> {
     abort_on_panic();
     molf_platform::process::raise_file_limit();
-    // The master is the worker's parent and its standard input's other
-    // end. Without it the worker goes on, unwatched, until it leaves on its
-    // own: the sessions are what matters, and they are here.
-    molf_platform::process::on_input_closed(|| tracing::warn!("the master is gone; running on without it"));
     // The ConPTY is chosen from the environment the daemon was started
     // with, where `MOLF_CONPTY` is; after the log took stderr, so the
     // choice is in it.
@@ -116,11 +112,34 @@ pub fn worker(
         tracing::info!("restarting: asked to leave for another build");
         asked.restart();
     })?;
+    // The master is the worker's parent and its standard input's other
+    // end. Killed on its own, it takes the lock with it, and the next
+    // window would start a second daemon beside this one — whose worker
+    // takes every holder away from under this one's clients. So the worker
+    // takes the lock itself and goes on: the sessions are what matters, and
+    // they are here. Somebody quicker holds it already: this worker leaves
+    // the sessions to that daemon, as a restart does.
+    let orphaned: Arc<std::sync::Mutex<Option<lifecycle::DaemonLock>>> = Arc::default();
+    let (asked, kept, dirs, build_) = (daemon.hub.clone(), orphaned.clone(), daemon.hub.dirs.clone(), build.to_string());
+    molf_platform::process::on_input_closed(move || match lifecycle::try_lock(&dirs, &build_) {
+        Ok(Some(lock)) => {
+            tracing::warn!("the master is gone; the worker holds the lock now");
+            *kept.lock().unwrap() = Some(lock);
+        }
+        Ok(None) => {
+            tracing::warn!("the master is gone and another daemon holds the lock; leaving it the sessions");
+            asked.restart();
+        }
+        Err(error) => tracing::warn!("the master is gone; the lock was not taken: {error}"),
+    });
     let hub = daemon.hub.clone();
     tracing::info!(build, run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
     std::thread::Builder::new().name("accept".into()).spawn(move || server::listen(listener, hub))?;
     let _ = leaving.recv();
     daemon.close();
+    if let Some(lock) = orphaned.lock().unwrap().take() {
+        lock.clear();
+    }
     std::process::exit(0)
 }
 

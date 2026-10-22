@@ -17,10 +17,6 @@ cli-daemon-running = { $count ->
 cli-daemon-stopped = The daemon has stopped.
 cli-restarted = Restarted; sessions kept running.
 cli-restart-without-holders = The daemon running here is of a build whose sessions cannot outlive it. "molf --stop" stops it, and every session in it.
-
-## What the daemon writes on a screen, for every client alike
-
-terminal-history-lost = Earlier output could not be restored.
 cli-daemon-no-answer = The daemon is running but did not answer.
 cli-daemon-not-stopped = The daemon did not stop in time.
 cli-daemon-not-started = The daemon could not be started: { $error }
@@ -59,3 +55,7 @@ cli-device-revoked = Revoked { $name } ({ $fingerprint }).
 cli-device-not-found = No paired phone matches { $fingerprint }.
 device-dates-seen = paired { $paired }, last seen { $seen }
 device-dates-never-seen = paired { $paired }, not seen since pairing
+
+## What the daemon writes on a screen, for every client alike
+
+terminal-history-lost = Earlier output could not be restored.

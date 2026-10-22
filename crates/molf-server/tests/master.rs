@@ -228,3 +228,38 @@ fn restart_keeps_the_sessions() {
     assert_ne!(next, master);
     assert_eq!(connect(&home).sessions(), [session]);
 }
+
+/// A stop that comes while no worker runs — in the pause before a crashed
+/// one comes back — is still a stop: the next daemon has no sessions, and
+/// no holder lives on.
+#[test]
+fn a_stop_in_the_pause_before_a_worker_ends_the_sessions() {
+    let home = home();
+    let master = start(&home);
+    connect(&home).spawn("exec sleep 60");
+    // The second crash in a row: a second's pause, long enough to stop in.
+    let first = worker(master).expect("a worker");
+    signal(first, libc::SIGKILL);
+    assert!(until(|| worker(master).is_some_and(|pid| pid != first)));
+    signal(worker(master).unwrap(), libc::SIGKILL);
+    assert!(until(|| worker(master).is_none()));
+    signal(master, libc::SIGTERM);
+    assert!(until(|| !alive(master)));
+
+    start(&home);
+    assert_eq!(connect(&home).sessions(), []);
+    assert!(until(|| std::fs::read_dir(home.dirs.holders()).map(|d| d.count()).unwrap_or(0) == 0));
+}
+
+/// The master killed on its own: the worker takes the lock and serves on,
+/// so no second daemon starts beside it.
+#[test]
+fn a_worker_without_its_master_holds_the_lock() {
+    let home = home();
+    let master = start(&home);
+    let worker = worker(master).expect("a worker");
+    let session = connect(&home).spawn("exec sleep 60").id;
+    signal(master, libc::SIGKILL);
+    assert!(until(|| matches!(running::daemon(&home.dirs), running::Daemon::Running { pid, .. } if pid == worker)));
+    assert_eq!(connect(&home).sessions(), [session]);
+}

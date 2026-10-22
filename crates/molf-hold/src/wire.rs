@@ -120,19 +120,6 @@ pub fn split_checkpoint(payload: &[u8]) -> Option<(u64, &[u8])> {
     Some((u64::from_le_bytes(*offset), blob))
 }
 
-pub fn resize(cols: u16, rows: u16) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(4);
-    payload.extend(cols.to_le_bytes());
-    payload.extend(rows.to_le_bytes());
-    frame(RESIZE, &payload)
-}
-
-pub fn split_resize(payload: &[u8]) -> Option<(u16, u16)> {
-    let (cols, rest) = payload.split_first_chunk::<2>()?;
-    let (rows, _) = rest.split_first_chunk::<2>()?;
-    Some((u16::from_le_bytes(*cols), u16::from_le_bytes(*rows)))
-}
-
 /// One whole frame at the start of `buffer`: its tag, payload and length.
 pub fn parse(buffer: &[u8]) -> Option<(u8, &[u8], usize)> {
     let (header, rest) = buffer.split_first_chunk::<HEADER>()?;

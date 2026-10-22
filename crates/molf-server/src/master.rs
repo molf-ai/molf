@@ -20,7 +20,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicU8, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -44,37 +44,42 @@ const STEADY: Duration = Duration::from_secs(60);
 /// Returns only when another daemon already holds the lock.
 pub fn run(dirs: Dirs, build: &str) -> io::Result<()> {
     lifecycle::daemonise(&dirs)?;
+    let worker = Arc::new(AtomicU32::new(0));
+    let asked = Arc::new(AtomicU8::new(NOTHING));
+    // A stop and a restart are the worker's to carry out; the master only
+    // hands them on, and leaves once the worker has. Both handlers before
+    // the lock: its record says this process understands `SIGUSR1`, which
+    // would otherwise end it with the default action.
+    let (pid, wish, stopping) = (worker.clone(), asked.clone(), dirs.stopping());
+    molf_platform::process::on_leave("daemon", move || {
+        // Ends the sessions even when no worker is there to hear it — in
+        // the pause before a crashed one comes back, or before the next has
+        // its own handler: the next daemon finds the file and ends every
+        // holder (DM18), rather than bring back what a stop was ending.
+        if let Err(error) = std::fs::write(&stopping, b"") {
+            tracing::warn!("stopping not written: {error}");
+        }
+        wish.store(STOP, Ordering::SeqCst);
+        hand_on(STOP, &pid);
+    })?;
+    let (pid, wish) = (worker.clone(), asked.clone());
+    molf_platform::process::on_restart("daemon", move || {
+        wish.store(RESTART, Ordering::SeqCst);
+        hand_on(RESTART, &pid);
+    })?;
     let Some(lock) = lifecycle::try_lock(&dirs, build)? else {
         return Ok(());
     };
-    let worker = Arc::new(AtomicU32::new(0));
-    let leaving = Arc::new(AtomicBool::new(false));
-    // A stop and a restart are the worker's to carry out; the master only
-    // hands them on, and leaves once the worker has.
-    let (asked, stop) = (worker.clone(), leaving.clone());
-    molf_platform::process::on_leave("daemon", move || {
-        stop.store(true, Ordering::SeqCst);
-        if let Some(pid) = running(&asked) {
-            let _ = molf_platform::process::leave("daemon", pid);
-        }
-    })?;
-    let (asked, stop) = (worker.clone(), leaving.clone());
-    molf_platform::process::on_restart("daemon", move || {
-        stop.store(true, Ordering::SeqCst);
-        if let Some(pid) = running(&asked) {
-            let _ = molf_platform::process::restart("daemon", pid);
-        }
-    })?;
     let exe = own_exe()?;
     let first = crate::Timing::from_env().worker_restart;
     let mut crashes = 0usize;
-    while !leaving.load(Ordering::SeqCst) {
+    while asked.load(Ordering::SeqCst) == NOTHING {
         let started = Instant::now();
         let mut child = match worker_command(&exe, &dirs).spawn() {
             Ok(child) => child,
             // On macOS a file removed under a running program cannot be
             // started again: the sessions wait in their holders for the
-            // next window (holders.md, assumption 8).
+            // next window (holders.md, assumption 2).
             Err(error) => {
                 tracing::error!("worker not started from {}: {error}", exe.display());
                 break;
@@ -82,6 +87,13 @@ pub fn run(dirs: Dirs, build: &str) -> io::Result<()> {
         };
         worker.store(child.id(), Ordering::SeqCst);
         tracing::info!(worker = child.id(), "worker started");
+        // A wish that came between the start and the pid's store found no
+        // worker to hand it to. Handing it on twice is harmless: each end
+        // happens once in the worker.
+        hand_on(asked.load(Ordering::SeqCst), &worker);
+        // Kept open across the wait, which would otherwise close it first:
+        // its end is how the worker learns the master is gone.
+        let _alive = child.stdin.take();
         let status = child.wait()?;
         worker.store(0, Ordering::SeqCst);
         if status.success() {
@@ -94,7 +106,7 @@ pub fn run(dirs: Dirs, build: &str) -> io::Result<()> {
         crashes += 1;
         tracing::warn!(%status, crashes, "worker died; starting another in {pause:?}");
         let resume = Instant::now() + pause;
-        while Instant::now() < resume && !leaving.load(Ordering::SeqCst) {
+        while Instant::now() < resume && asked.load(Ordering::SeqCst) == NOTHING {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -103,8 +115,22 @@ pub fn run(dirs: Dirs, build: &str) -> io::Result<()> {
     std::process::exit(0)
 }
 
-fn running(worker: &AtomicU32) -> Option<u32> {
-    Some(worker.load(Ordering::SeqCst)).filter(|pid| *pid != 0)
+/// What the master was asked, which ends its loop: a wish is for good.
+const NOTHING: u8 = 0;
+const STOP: u8 = 1;
+const RESTART: u8 = 2;
+
+/// The wish to the worker of the moment, if there is one.
+fn hand_on(wish: u8, worker: &AtomicU32) {
+    let pid = worker.load(Ordering::SeqCst);
+    if pid == 0 {
+        return;
+    }
+    let _ = match wish {
+        STOP => molf_platform::process::leave("daemon", pid),
+        RESTART => molf_platform::process::restart("daemon", pid),
+        _ => Ok(()),
+    };
 }
 
 /// This program, to start again as the worker. On Linux the kernel's own

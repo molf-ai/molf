@@ -100,10 +100,6 @@ impl Pending {
         self.held.hello.id
     }
 
-    pub fn version(&self) -> u16 {
-        self.held.hello.version
-    }
-
     /// The program's pid, which its holder reaps.
     pub fn child(&self) -> i32 {
         self.held.hello.child
@@ -168,7 +164,11 @@ impl Terminal {
 
     fn from_held(held: Held) -> io::Result<(Self, Ends, Kept)> {
         let Held { hello, master, snapshot, note: _, tail, reader, control } = held;
-        let writer = master.try_clone()?;
+        // No session without a writer, and no holder left without its
+        // session: it would live on unseen.
+        let writer = master.try_clone().inspect_err(|_| {
+            let _ = control.hang_up();
+        })?;
         let hold = Arc::new(Hold {
             control,
             checkpointed: AtomicU64::new(if snapshot.is_empty() { 0 } else { hello.base }),

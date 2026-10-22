@@ -223,10 +223,6 @@ impl Pending {
         match self.0 {}
     }
 
-    pub fn version(&self) -> u16 {
-        match self.0 {}
-    }
-
     pub fn child(&self) -> i32 {
         match self.0 {}
     }

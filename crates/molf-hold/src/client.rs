@@ -170,7 +170,12 @@ pub fn start(mut command: Command, dir: &Path, id: u64, log: Option<File>) -> io
     match line.split_once(' ') {
         Some(("ready", pid)) => {
             let pid: u32 = pid.trim().parse().map_err(|_| io::Error::other(format!("holder said {line:?}")))?;
-            connect(&socket_path(dir, id, pid))
+            // A holder that started its program and was not reached would
+            // live on with it unseen, and the next daemon would bring back
+            // a session nobody has: it is ended, as a hangup would.
+            connect(&socket_path(dir, id, pid)).inspect_err(|_| unsafe {
+                libc::kill(pid as libc::pid_t, libc::SIGTERM);
+            })
         }
         Some(("failed", errno)) => Err(io::Error::from_raw_os_error(errno.trim().parse().unwrap_or(libc::EIO))),
         _ => Err(io::Error::other(format!("the holder said {line:?}"))),
@@ -283,5 +288,29 @@ fn expect(stream: &mut UnixStream, tag: u8) -> io::Result<Vec<u8>> {
             Some((got, _)) => return Err(io::Error::other(format!("expected frame {tag}, got {got}"))),
             None => return Err(io::ErrorKind::UnexpectedEof.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A later holder's frame is passed over, and a frame that comes in
+    /// pieces is read whole: the two promises that let the protocol grow.
+    #[test]
+    fn the_reader_skips_what_it_does_not_know_and_waits_for_whole_frames() {
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let mut reader = Reader { stream: ours, buffer: Vec::new() };
+        let out = wire::frame(wire::OUT, b"hello");
+        theirs.write_all(&wire::frame(99, b"from a later holder")).unwrap();
+        theirs.write_all(&out[..3]).unwrap();
+        let idle = Some(Duration::from_millis(50));
+        assert!(matches!(reader.next(idle).unwrap(), Next::Idle), "half a frame is not a message");
+        theirs.write_all(&out[3..]).unwrap();
+        theirs.write_all(&wire::frame(wire::EXIT, &256i32.to_le_bytes())).unwrap();
+        assert!(matches!(reader.next(idle).unwrap(), Next::Message(Message::Out(bytes)) if bytes == b"hello"));
+        assert!(matches!(reader.next(idle).unwrap(), Next::Message(Message::Exit(256))));
+        drop(theirs);
+        assert!(matches!(reader.next(idle).unwrap(), Next::Closed));
     }
 }

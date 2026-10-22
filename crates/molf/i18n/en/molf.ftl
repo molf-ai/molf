@@ -304,8 +304,10 @@ host-restart-body = { $count ->
 host-restart-body-unknown = It runs another build. Its sessions will close.
 host-restart = Restart
 host-not-now = Not now
-window-updated = molf was updated on this computer.
-window-updated-reopen = Reopen
+window-other-build = Another build of molf is running on this computer.
+window-reopen = Reopen
+window-reopen-missing = The other build of molf could not be found, so this window stays as it is.
+window-reopen-failed = The other build of molf did not start: { $reason }
 host-other-build = { $host } runs another build of molf. Its sessions keep running.
 host-other-build-restart = Restart with this build
 session-offline = offline
@@ -655,18 +657,8 @@ settings-running-now = Running now · { $sessions ->
    *[other] { $agents } agents working
 }
 settings-stop-all = Stop every session
-settings-stop-all-about = Programs and agents in them stop. It asks first and says what is running.
-settings-stop-all-button = Stop all…
-settings-stop-all-title = { $sessions ->
-    [one] Stop the one session?
-   *[other] Stop all { $sessions } sessions?
-}
-settings-stop-all-body = { $agents ->
-    [0] Every program in them stops.
-    [one] Every program in them stops, and so does the one agent still working.
-   *[other] Every program in them stops, and so do the { $agents } agents still working.
-}
-settings-stop-all-confirm = Stop all
+settings-stop-all-about = Every session on this computer ends, and molf with it. While a program runs, it asks first and names it.
+settings-stop-all-button = Stop all
 
 settings-agents = Agents
 settings-agents-about = The coding agents molf follows: their state and their names.

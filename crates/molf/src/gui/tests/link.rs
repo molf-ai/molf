@@ -339,11 +339,12 @@ fn with_two_hosts_the_daemon_is_named(cx: &mut TestAppContext) {
     assert_eq!(said, crate::t!("palette-disconnected-on", host = devbox.as_str()));
 }
 
-/// holders.md: an older window at a daemon of a newer build that keeps its
-/// sessions replaces nothing — it offers to reopen as the newer build, in
-/// the terminal's place and at the foot of the list.
+/// holders.md: a window at a daemon of another build that keeps its
+/// sessions, when it did not replace it, offers to reopen as that build, in
+/// the terminal's place and at the foot of the list — and calls neither
+/// build newer.
 #[gpui_kit::test]
-fn an_older_window_at_a_daemon_that_keeps_its_sessions_offers_to_reopen(cx: &mut TestAppContext) {
+fn a_window_at_another_build_that_keeps_its_sessions_offers_to_reopen(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     *daemon.0.other_build.borrow_mut() = Some(None);
     daemon.0.other_build_keeps.set(true);
@@ -351,11 +352,29 @@ fn an_older_window_at_a_daemon_that_keeps_its_sessions_offers_to_reopen(cx: &mut
     assert_eq!(daemon.0.replaced.get(), 0, "nothing replaced behind the person's back");
     let status = cx.update(|cx| shell::shell(cx).read(cx).status(crate::gui::table::LOCAL));
     assert_eq!(status.action, Some(molf_core::status::Action::Reopen));
-    assert_eq!(status.title, crate::t!("window-updated"));
+    assert_eq!(status.title, crate::t!("window-other-build"));
     assert_eq!(status.detail, None, "no count: nothing closes");
     let window = cx.windows()[0];
     assert!(has(cx, window, "other-build"), "said where the terminal would be");
     assert!(has(cx, window, "list-foot"));
+}
+
+/// Reopen with nothing to reopen as — no daemon's record here, no window
+/// beside its program — says so and leaves this window open.
+#[gpui_kit::test]
+fn a_reopen_that_cannot_start_says_so_and_stays(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.other_build.borrow_mut() = Some(None);
+    daemon.0.other_build_keeps.set(true);
+    launch_full(cx, daemon.clone(), None, None, None);
+    cx.update(|cx| {
+        shell::shell(cx)
+            .update(cx, |shell, cx| shell.act_on(crate::gui::table::LOCAL, molf_core::status::Action::Reopen, cx))
+    });
+    cx.run_until_parked();
+    let shell = cx.update(|cx| shell::shell(cx));
+    assert_eq!(cx.update(|cx| shell.read(cx).said.last().cloned()), Some(crate::t!("window-reopen-missing")));
+    assert!(!cx.update(|cx| shell.read(cx).quitting()), "the window stays");
 }
 
 /// D302, holders.md: Stop all sessions with nothing but shells at their
@@ -388,6 +407,27 @@ fn stop_all_sessions_with_a_program_running_asks_first(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::Shutdown { if_idle: false })));
     assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
+}
+
+/// Stop all sessions is the daemon's to carry out: without a link it is
+/// shown in the palette as what cannot run, saying why.
+#[gpui_kit::test]
+fn stop_all_sessions_is_not_offered_without_the_daemon(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    start_with(cx, 1, daemon.clone());
+    let requires = molf_keymap::command("workspace::StopAllSessions").unwrap().requires;
+    let unmet = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let shell = shell::shell(cx).read(cx);
+            crate::gui::palette::unmet(requires, shell.model().windows()[0].id, shell)
+        })
+    };
+    assert_eq!(unmet(cx), None, "connected, it runs");
+    let events = daemon.0.events.borrow().clone().expect("connected");
+    events.send(DriverEvent::Closed { intended: false });
+    cx.run_until_parked();
+    let away = cx.update(|cx| shell::shell(cx).read(cx).disconnected(crate::gui::table::LOCAL));
+    assert_eq!(unmet(cx), Some(away));
 }
 
 /// holders.md: a daemon that says it restarts is not shown as gone for its

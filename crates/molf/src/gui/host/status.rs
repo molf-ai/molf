@@ -65,7 +65,7 @@ pub fn label(action: Action) -> String {
         Action::Start => t!("host-start"),
         Action::Restart => t!("host-restart"),
         Action::Bring => t!("host-other-build-restart"),
-        Action::Reopen => t!("window-updated-reopen"),
+        Action::Reopen => t!("window-reopen"),
         // Pairing anew is the phone's; the window is never refused a
         // handshake, and offers it nowhere.
         Action::Pair => t!("host-retry"),
@@ -207,7 +207,7 @@ pub fn of(link: &Link, facts: &Context) -> Status {
             })
         }
         LinkState::Stopped => blank(t!("host-stopped-title", host = name)),
-        LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) if here => blank(t!("window-updated")),
+        LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) if here => blank(t!("window-other-build")),
         LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) => blank(t!("host-other-build", host = name)),
         LinkState::Refused(Refusal::OtherBuild { sessions, .. }) => {
             Status { detail: Some(restart_body(*sessions)), ..blank(t!("host-restart-title", host = name)) }

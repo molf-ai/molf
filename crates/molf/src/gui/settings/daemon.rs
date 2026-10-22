@@ -3,16 +3,13 @@
 //! to it; nothing here reads `daemon.json` itself.
 
 use gpui_kit::component::{
-    Disableable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
-    dialog::DialogFooter,
-    h_flex,
+    Disableable as _, h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*,
+    AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Styled as _, Subscription,
+    Window, div, prelude::*,
 };
 use molf_proto::AgentState;
 use serde_json::Value;
@@ -183,13 +180,25 @@ impl SettingsView {
                 .child(div().text_xs().text_color(colors.description).child(t!("settings-lines"))),
         ));
 
-        let sessions = shell.read(cx).sessions_of(shell.read(cx).settings_host());
+        let host = shell.read(cx).settings_host();
+        let sessions = shell.read(cx).sessions_of(host);
         let count = sessions.len();
         let working =
             sessions.iter().filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Working)).count();
-        let stop = danger_button(colors, "stop-all", t!("settings-stop-all-button"))
-            .disabled(count == 0)
-            .on_click(move |_, window, cx| confirm_stop_all(count, working, window, cx));
+        // The one Stop all of the tray and the palette (D302): this
+        // machine's, and molf with it — another host's daemon is not this
+        // window's to stop, so its page has none.
+        let stop = (host == crate::gui::table::LOCAL).then(|| {
+            let stop = div().debug_selector(|| "stop-all".into()).child(
+                danger_button(colors, "stop-all", t!("settings-stop-all-button")).disabled(count == 0).on_click(
+                    |_, window, cx| {
+                        let asks = window.window_handle();
+                        with_shell(cx, move |shell, cx| shell.stop_all_sessions(Some(asks), cx));
+                    },
+                ),
+            );
+            card(colors, [row(colors, t!("settings-stop-all"), Some(t!("settings-stop-all-about").into()), stop)])
+        });
 
         v_flex()
             .gap_6()
@@ -202,10 +211,7 @@ impl SettingsView {
                         colors,
                         t!("settings-running-now", sessions = count, agents = working),
                     ))
-                    .child(card(
-                        colors,
-                        [row(colors, t!("settings-stop-all"), Some(t!("settings-stop-all-about").into()), stop)],
-                    )),
+                    .children(stop),
             )
             .into_any_element()
     }
@@ -274,28 +280,6 @@ impl SettingsView {
             ))
             .into_any_element()
     }
-}
-
-fn confirm_stop_all(sessions: usize, working: usize, window: &mut Window, cx: &mut App) {
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        alert
-            .title(SharedString::from(t!("settings-stop-all-title", sessions = sessions)))
-            .description(SharedString::from(t!("settings-stop-all-body", agents = working)))
-            .footer(
-                DialogFooter::new()
-                    .child(
-                        Button::new("stop-all-cancel")
-                            .label(t!("dialog-cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(Button::new("stop-all-confirm").label(t!("settings-stop-all-confirm")).danger().on_click(
-                        |_, window, cx| {
-                            window.close_dialog(cx);
-                            with_shell(cx, |shell, cx| shell.stop_all(cx));
-                        },
-                    )),
-            )
-    });
 }
 
 /// A shell's name, without its folder.

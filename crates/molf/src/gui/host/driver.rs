@@ -134,20 +134,10 @@ pub struct ClientSlot(Rc<RefCell<Slot>>);
 #[derive(Default)]
 struct Slot {
     client: Option<Arc<Client>>,
-    held: Option<Held>,
+    /// What was typed while a daemon that said it restarts was away, for
+    /// the next one — the same rule as the phone's.
+    held: molf_core::link::held::Held,
 }
-
-/// What was typed while a daemon that said it restarts was away, for the
-/// next one (holders.md, «Нажатия в разрыве»): by session id, which the
-/// next daemon keeps, and only for a moment.
-struct Held {
-    until: std::time::Instant,
-    input: Vec<(molf_proto::SessionId, u32, molf_proto::InputEvent)>,
-}
-
-/// How long typing is held for the next daemon. Past it a person who typed
-/// into nothing is told so by the rows, not by keys arriving late.
-const HOLD_INPUT: Duration = Duration::from_secs(5);
 
 impl ClientSlot {
     /// `None` while the link is not connected: callers do nothing then,
@@ -157,15 +147,15 @@ impl ClientSlot {
     }
 
     /// The daemon said it restarts: what is typed from now on is kept until
-    /// the next connection, for `HOLD_INPUT`.
+    /// the next connection, for `molf_core::link::held::HOLD_INPUT`.
     pub fn hold_input(&self) {
-        self.0.borrow_mut().held = Some(Held { until: std::time::Instant::now() + HOLD_INPUT, input: Vec::new() });
+        self.0.borrow_mut().held.start(std::time::Instant::now());
     }
 
     /// Whether typing is held now: a view takes keys although it is not
     /// connected.
     pub fn holding(&self) -> bool {
-        self.0.borrow().held.as_ref().is_some_and(|held| std::time::Instant::now() < held.until)
+        self.0.borrow().held.holding(std::time::Instant::now())
     }
 
     /// Input for a session: sent, held for the next daemon, or — neither
@@ -175,20 +165,14 @@ impl ClientSlot {
             client.input(session, incarnation, event);
             return;
         }
-        let mut slot = self.0.borrow_mut();
-        if let Some(held) = slot.held.as_mut().filter(|held| std::time::Instant::now() < held.until) {
-            held.input.push((session, incarnation, event));
-        }
+        self.0.borrow_mut().held.keep(std::time::Instant::now(), session, incarnation, event);
     }
 
     fn set(&self, client: Option<Arc<Client>>) -> Option<Arc<Client>> {
         let mut slot = self.0.borrow_mut();
         // The next connection takes what was held, in the order typed.
-        if let Some(client) = &client
-            && let Some(held) = slot.held.take()
-            && std::time::Instant::now() < held.until
-        {
-            for (session, incarnation, event) in held.input {
+        if let Some(client) = &client {
+            for (session, incarnation, event) in slot.held.release(std::time::Instant::now()) {
                 client.input(session, incarnation, event);
             }
         }

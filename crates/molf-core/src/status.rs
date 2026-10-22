@@ -57,10 +57,10 @@ pub enum Reason {
     /// host tried from "Add a host" could not be.
     Failed,
     OtherBuild,
-    /// This machine's daemon is of another build and keeps its sessions:
-    /// molf was updated here, and this window is the older one
-    /// (holders.md).
-    Updated,
+    /// This machine's daemon is of another build, keeps its sessions, and
+    /// this window did not replace it: builds are not ordered, so neither
+    /// is called newer (holders.md, D313).
+    OtherBuildHere,
     /// Another host's daemon is of another build and keeps its sessions:
     /// replacing it with this build's ends nothing.
     OtherBuildKept,
@@ -165,11 +165,13 @@ fn standing(state: &LinkState, local: bool, listed: bool, trying: bool) -> Stand
             Standing { foot: true, ..standing(NotConnected, Reason::Stopped, Level::Info, Some(Action::Start)) }
         }
         // A daemon that keeps its sessions is replaced by no window but at
-        // the window's start: an older window here is reopened as the newer
-        // build, and another host is given this build without a loss.
-        LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) if local => {
-            Standing { foot: true, ..standing(ActionNeeded, Reason::Updated, Level::Attention, Some(Action::Reopen)) }
-        }
+        // the window's start: a window here that did not replace it is
+        // reopened as the daemon's build, and another host is given this
+        // build without a loss.
+        LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) if local => Standing {
+            foot: true,
+            ..standing(ActionNeeded, Reason::OtherBuildHere, Level::Attention, Some(Action::Reopen))
+        },
         LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) => Standing {
             foot: true,
             ..standing(ActionNeeded, Reason::OtherBuildKept, Level::Attention, Some(Action::Bring))

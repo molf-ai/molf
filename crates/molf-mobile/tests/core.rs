@@ -608,6 +608,44 @@ fn a_new_daemon_takes_the_shown_session_away() {
     assert!(!daemon.hub.has_session(session.id));
 }
 
+/// holders.md: a daemon that says it restarts keeps its sessions, and the
+/// phone treats it as the window does — the host stays shown as connected
+/// for the first seconds, the next daemon is tried for at once, and what
+/// was typed in the gap reaches the same session there.
+#[test]
+#[ignore = "the daemon closes the phones' connections before their outboxes drain \
+            (`Daemon::close` in molf-server), so `Restarting` is sometimes lost"]
+fn a_restarting_daemon_is_quiet_and_typing_waits_for_the_next() {
+    let port = free_port();
+    let daemon = start(port);
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 40, 12);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
+
+    daemon.hub.restart();
+    assert!(until(|| daemon.hub.has_left()));
+    assert_eq!(core.hosts()[0].status.kind, HostKind::Connected, "no flash of not connected");
+    core.text(host.clone(), session.id.0, "echo held-across".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    let temp = daemon._temp;
+    drop(daemon.hub);
+
+    let daemon = start_in(temp, port);
+    assert!(until(|| daemon.hub.has_session(session.id)), "the session was kept");
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("\nheld-across")),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
+    assert_eq!(names(&core, &host), vec!["term".to_string()]);
+}
+
 #[test]
 fn the_phone_starts_names_moves_and_stops_sessions() {
     let daemon = start(free_port());

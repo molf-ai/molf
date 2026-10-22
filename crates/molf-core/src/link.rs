@@ -37,6 +37,12 @@ pub type Attempt = u64;
 /// steps aside; a failed attempt is tried again.
 pub const RESTART_TRIES: u8 = 10;
 
+/// The least pause between those attempts. A client that tries again at
+/// once after a loss — the phone, `after_loss` zero — would otherwise spend
+/// all ten within a few milliseconds, long before the next daemon is up,
+/// and fall back to the pace of a host out of reach.
+pub const RESTART_PAUSE: Duration = Duration::from_millis(500);
+
 /// How long a daemon that said it is restarting may be away before its host
 /// is shown as not connected: the next one takes its sessions over within
 /// a second, and a flash of "Not connected" would be news of nothing
@@ -462,7 +468,7 @@ impl Link {
         if self.restart_tries > 0 {
             self.restart_tries -= 1;
             self.state = LinkState::Reconnecting;
-            out.push(Effect::Schedule(Timer::Retry(attempt), self.policy.after_loss));
+            out.push(Effect::Schedule(Timer::Retry(attempt), self.policy.after_loss.max(RESTART_PAUSE)));
         } else if self.policy.local {
             self.state = LinkState::Failed(failure);
         } else if said_no || failure.refused_sign_in() {
@@ -548,5 +554,6 @@ impl Link {
     }
 }
 
+pub mod held;
 pub mod phone;
 pub mod window;

@@ -49,7 +49,8 @@
 телефон может прийти в любой момент ([mobile.md](mobile.md) MB11).
 
 **DM4. Явная остановка — Stop all sessions** (D307). Команда окна
-`workspace::StopAllSessions` и пункт трея: `Shutdown { if_idle: true }`.
+`workspace::StopAllSessions`, пункт трея и Stop all в настройках
+([settings.md](settings.md) C16) — один путь: `Shutdown { if_idle: true }`.
 Есть сессии, где впереди не оболочка у приглашения, — отказ
 `program_running` с одной программой по имени и их числом, и окно
 спрашивает «2 programs are running, claude among them. Stop all
@@ -378,14 +379,20 @@ pty, `poll`, сокет, `SCM_RIGHTS`, сигналы. Правила ядра. 
 (DM19), какой бы ни был протокол; сессии остаются, вопроса нет. При
 переподключении демон не меняется: два окна разных сборок сменяли бы его
 по кругу. Демон сборки до сторожей — прежний вопрос «Restart molf on …?
-N sessions will close» (RM11a), один раз при переходе. Старое окно у
-нового демона другого протокола — «Action needed» на своём месте
-(подвал списка, поповер, страница хоста, место терминала): «molf was
-updated on this computer.» · Reopen — окно перезапускается сборкой,
+N sessions will close» (RM11a), один раз при переходе. Окно у демона
+другой сборки и другого протокола, которого оно не заменило (при
+переподключении), — «Action needed» на своём месте (подвал списка,
+поповер, страница хоста, место терминала): «Another build of molf is
+running on this computer.» · Reopen — окно перезапускается сборкой,
 лежащей рядом с `molf-server` из записи замка, раскладка — из
-`windows.json`. Другой хост — «… runs another build of molf. Its sessions
-keep running.» · Restart with this build (`proxy --replace`, сессии
-остаются).
+`windows.json`. Сборки не упорядочены, и ни одна не называется новой
+или обновлённой (D313; было «molf was updated on this computer.»).
+Записи замка нет или окна рядом с `molf-server` нет — окно остаётся и
+говорит «The other build of molf could not be found, so this window
+stays as it is.»; окно не запустилось — «The other build of molf did not
+start: …» с ответом системы. Другой хост — «… runs another build of
+molf. Its sessions keep running.» · Restart with this build (`proxy
+--replace`, сессии остаются).
 
 ## Устройство
 
@@ -555,7 +562,7 @@ unix-сокету), и каждое окно и телефон иначе нос
 | `ListSessions` / `Subscribe` | снимок списка; `Subscribe` — состояние демона (`DaemonState`, PR2) и всё, что меняется, строго после него |
 | `Spawn { cwd, program?, args, cols, rows, name? }` | новая сессия; отвечает id и incarnation. Программа, которую не удалось запустить, — ошибка вызова, а не сессия с кодом 127 (D87) |
 | `Attach { session, cols, rows, interval_ms?, observer, overscan? }` / `Detach` / `Resize { session, cols, rows, overscan? }` | показ сессии; `Resize` несёт и новый `overscan` — выше окно, дальше запас; наблюдатель смотрит, не трогая размер и прокрутку; `overscan` — сколько строк истории держать за каждым краем вьюпорта (D143). `interval_ms` — необязательный потолок частоты поверх темпа подтверждений (D144) |
-| `Kill { session, incarnation, if_idle }` | с `if_idle` — закрытие вкладки и Stop: демон отказывает `program_running` с именем программы, если на переднем плане не оболочка у приглашения ([sessions.md](sessions.md) S3b), и окно прячет вкладку (D289) или спрашивает (D302); без `if_idle` — «Stop» в этом вопросе и «Stop every session» |
+| `Kill { session, incarnation, if_idle }` | с `if_idle` — закрытие вкладки и Stop: демон отказывает `program_running` с именем программы, если на переднем плане не оболочка у приглашения ([sessions.md](sessions.md) S3b), и окно прячет вкладку (D289) или спрашивает (D302); без `if_idle` — «Stop» в этом вопросе |
 | `Rename { session, name? }` | ручное имя; `None` возвращает автоматическое |
 | `MarkSeen { session }` | «пользователь увидел» для статуса агента; уведомление программы (`notice`) уходит |
 | `Active` | человек у этого клиента: ввод, окно поднято, приложение открыто; не чаще раза в 30 с на хост; клиент, который не уведомляет, его не шлёт (D300, D303) |
@@ -603,9 +610,12 @@ unix-сокету: в белом списке телефона их нет.
 окно присоединяет свои вкладки к ним. Отправленный ввод и `Spawn` не
 повторяются. Исключение — `Restarting` (DM19): после него клиент 5 с
 копит ввод по id сессии и отдаёт его следующему соединению, и 2 с хост
-выглядит подключённым — «Not connected» не мигает (`RESTART_GRACE` в
-`molf-core`, `ClientSlot` в окне). При падении `Restarting` не приходит,
-и ввод в разрыве теряется, как прежде.
+выглядит подключённым — «Not connected» не мигает (`RESTART_GRACE` и
+`link::held` в `molf-core`; окно и телефон одинаково). Следующий демон
+пробуется сразу и потом не реже чем раз в полсекунды (`RESTART_PAUSE`):
+телефон, который после потери пробует без паузы, иначе истратил бы все
+десять попыток раньше, чем новый демон поднимется. При падении
+`Restarting` не приходит, и ввод в разрыве теряется, как прежде.
 
 ## Приёмка
 

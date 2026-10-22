@@ -287,9 +287,11 @@ commands! {
         CommandPalette () => "cmd-workspace-command-palette";
         SwitchSession () => "cmd-workspace-switch-session";
         NewWindow () needs [Daemon] => "cmd-workspace-new-window";
-        /// Close the windows; the sessions live on in the daemon (W9).
+        /// Close the windows; the sessions live on (W9).
         Quit () => "cmd-workspace-quit";
-        QuitAndStopSessions () => "cmd-workspace-quit-and-stop-sessions";
+        /// End every session of this machine and the windows with them,
+        /// asking first while a program runs (D302, holders.md).
+        StopAllSessions () => "cmd-workspace-stop-all-sessions";
     }
 
     sessions {

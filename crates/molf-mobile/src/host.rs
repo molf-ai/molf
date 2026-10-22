@@ -730,7 +730,8 @@ impl Worker {
             // The daemon stopping on purpose is the window's switch (D105);
             // to the phone its close says it, and the link tries for the
             // next one.
-            | Update::ShuttingDown => {}
+            | Update::ShuttingDown
+            | Update::Restarting => {}
         }
     }
 

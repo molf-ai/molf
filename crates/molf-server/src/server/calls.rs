@@ -69,12 +69,19 @@ impl Connection {
 
             // The daemon itself.
             Call::RegisterGui => ok(hub.register_gui(self.client)),
-            Call::OpenWindow { request_id, cwd } => return hub.open_window(self.client, id, request_id, cwd),
+            Call::OpenWindow { request_id, cwd, stop_all } => {
+                return hub.open_window(self.client, id, request_id, cwd, stop_all);
+            }
             Call::WindowOpened { request_id } => {
                 hub.window_opened(&request_id);
                 CallResult::Ok
             }
-            Call::Shutdown => {
+            Call::Shutdown { if_idle } => {
+                // Refused before anything is stopped: a yes is then the
+                // person's, with the program named (D302).
+                if if_idle && let Some((running, program)) = hub.programs_running() {
+                    return Some(CallResult::Error(CallError::programs_running(running, program)));
+                }
                 tracing::info!("shutting down on request");
                 // The answer means "heard"; the end itself is announced to
                 // everyone and happens once the ptys are gone (DM4).

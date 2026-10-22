@@ -129,17 +129,70 @@ pub trait Backend: 'static {
 /// one it reaches. One slot per link: there is no second place a client of
 /// a host is kept. On the GPUI thread only.
 #[derive(Clone, Default)]
-pub struct ClientSlot(Rc<RefCell<Option<Arc<Client>>>>);
+pub struct ClientSlot(Rc<RefCell<Slot>>);
+
+#[derive(Default)]
+struct Slot {
+    client: Option<Arc<Client>>,
+    held: Option<Held>,
+}
+
+/// What was typed while a daemon that said it restarts was away, for the
+/// next one (holders.md, «Нажатия в разрыве»): by session id, which the
+/// next daemon keeps, and only for a moment.
+struct Held {
+    until: std::time::Instant,
+    input: Vec<(molf_proto::SessionId, u32, molf_proto::InputEvent)>,
+}
+
+/// How long typing is held for the next daemon. Past it a person who typed
+/// into nothing is told so by the rows, not by keys arriving late.
+const HOLD_INPUT: Duration = Duration::from_secs(5);
 
 impl ClientSlot {
     /// `None` while the link is not connected: callers do nothing then,
     /// and the interface shows that they cannot (W28).
     pub fn get(&self) -> Option<Arc<Client>> {
-        self.0.borrow().clone().filter(|client| client.is_connected())
+        self.0.borrow().client.clone().filter(|client| client.is_connected())
+    }
+
+    /// The daemon said it restarts: what is typed from now on is kept until
+    /// the next connection, for `HOLD_INPUT`.
+    pub fn hold_input(&self) {
+        self.0.borrow_mut().held = Some(Held { until: std::time::Instant::now() + HOLD_INPUT, input: Vec::new() });
+    }
+
+    /// Whether typing is held now: a view takes keys although it is not
+    /// connected.
+    pub fn holding(&self) -> bool {
+        self.0.borrow().held.as_ref().is_some_and(|held| std::time::Instant::now() < held.until)
+    }
+
+    /// Input for a session: sent, held for the next daemon, or — neither
+    /// connected nor holding — dropped, as the view shows it would be.
+    pub fn input(&self, session: molf_proto::SessionId, incarnation: u32, event: molf_proto::InputEvent) {
+        if let Some(client) = self.get() {
+            client.input(session, incarnation, event);
+            return;
+        }
+        let mut slot = self.0.borrow_mut();
+        if let Some(held) = slot.held.as_mut().filter(|held| std::time::Instant::now() < held.until) {
+            held.input.push((session, incarnation, event));
+        }
     }
 
     fn set(&self, client: Option<Arc<Client>>) -> Option<Arc<Client>> {
-        self.0.replace(client)
+        let mut slot = self.0.borrow_mut();
+        // The next connection takes what was held, in the order typed.
+        if let Some(client) = &client
+            && let Some(held) = slot.held.take()
+            && std::time::Instant::now() < held.until
+        {
+            for (session, incarnation, event) in held.input {
+                client.input(session, incarnation, event);
+            }
+        }
+        std::mem::replace(&mut slot.client, client)
     }
 }
 
@@ -204,7 +257,7 @@ impl Driver {
         let reply = move |result| {
             events.send(DriverEvent::Reply { token, result });
         };
-        match self.client.0.borrow().as_ref() {
+        match self.client.0.borrow().client.as_ref() {
             Some(client) => client.request_with(call, reply),
             None => self.backend.request(call, Box::new(reply)),
         }
@@ -227,11 +280,16 @@ pub struct Daemon {
     encoding: Encoding,
     /// The next connection stops a daemon of another build first (D204).
     replace: Arc<AtomicBool>,
+    /// The first connection of this process brings this build: it replaces
+    /// a daemon of another build that keeps its sessions (holders.md). Only
+    /// the first: two windows of two builds would replace each other in
+    /// turn on every reconnect.
+    brought: Arc<AtomicBool>,
 }
 
 impl Daemon {
     pub fn new(dirs: Dirs, encoding: Encoding) -> Self {
-        Self { dirs, encoding, replace: Arc::default() }
+        Self { dirs, encoding, replace: Arc::default(), brought: Arc::default() }
     }
 }
 
@@ -243,6 +301,7 @@ impl Backend for Daemon {
     fn connect(&self, sender: Events) {
         let (dirs, encoding) = (self.dirs.clone(), self.encoding);
         let replace = self.replace.swap(false, Ordering::AcqRel);
+        let bring = !self.brought.swap(true, Ordering::AcqRel);
         std::thread::Builder::new()
             .name("daemon-connect".into())
             .spawn(move || {
@@ -256,10 +315,10 @@ impl Backend for Daemon {
                 // D66), and the window says it is connecting.
                 let local = Local::new(dirs.clone(), molf_proto::WIRE);
                 let server = || server_beside_exe().map_err(std::io::Error::from);
-                let stream = match local.reach(server, replace) {
+                let stream = match local.reach(server, bring.then_some(this), replace) {
                     Ok(stream) => stream,
-                    Err(NoDaemon::OtherBuild { build, sessions }) => {
-                        let refusal = Refusal::OtherBuild { daemon: build, this: this.to_string(), sessions };
+                    Err(NoDaemon::OtherBuild { build, sessions, keeps }) => {
+                        let refusal = Refusal::OtherBuild { daemon: build, this: this.to_string(), sessions, keeps };
                         sender.send(DriverEvent::Refused(refusal));
                         return;
                     }
@@ -342,6 +401,8 @@ pub struct Remote {
     encoding: Encoding,
     /// The next attempt replaces a daemon of another build (D204).
     replace: Arc<AtomicBool>,
+    /// As `Daemon::brought`, for the host over there.
+    brought: Arc<AtomicBool>,
 }
 
 impl Remote {
@@ -355,7 +416,7 @@ impl Remote {
                 (crate::askpass::HOST.into(), name.clone().into()),
             ],
         });
-        Self { ssh: Arc::new(Ssh::new(name, &dirs.runtime, askpass)), encoding, replace: Arc::default() }
+        Self { ssh: Arc::new(Ssh::new(name, &dirs.runtime, askpass)), encoding, replace: Arc::default(), brought: Arc::default() }
     }
 }
 
@@ -364,8 +425,8 @@ impl Remote {
 fn unreached(unreached: Unreached) -> DriverEvent {
     match unreached {
         Unreached::Fault(fault) => DriverEvent::Failed(failure(fault)),
-        Unreached::Answered(ProxyStatus::BuildMismatch { daemon, proxy, sessions }) => {
-            DriverEvent::Refused(Refusal::OtherBuild { daemon, this: proxy, sessions })
+        Unreached::Answered(ProxyStatus::BuildMismatch { daemon, proxy, sessions, keeps }) => {
+            DriverEvent::Refused(Refusal::OtherBuild { daemon, this: proxy, sessions, keeps })
         }
         Unreached::Answered(ProxyStatus::Missing { platform, path }) => {
             DriverEvent::Refused(Refusal::ServerMissing { build: env!("MOLF_BUILD").to_string(), platform, path })
@@ -392,9 +453,10 @@ impl Backend for Remote {
     fn connect(&self, sender: Events) {
         let (ssh, encoding) = (self.ssh.clone(), self.encoding);
         let replace = self.replace.swap(false, Ordering::AcqRel);
+        let bring = !self.brought.swap(true, Ordering::AcqRel);
         std::thread::Builder::new()
             .name("remote-connect".into())
-            .spawn(move || match ssh.connect(env!("MOLF_BUILD"), replace) {
+            .spawn(move || match ssh.connect(env!("MOLF_BUILD"), bring, replace) {
                 Ok(stream) => {
                     let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
                     let connection = molf_client::over(stream, encoding, ClientHello::new(&name, Role::WindowAfar));
@@ -415,17 +477,26 @@ impl Backend for Remote {
         self.ssh.asking(open);
     }
 
-    /// This executable's `molf-server` to `path` over there (D212).
+    /// This executable's `molf-server` to `path` over there (D212), and
+    /// the holder its sessions run under beside it (holders.md). The
+    /// holder first: a server in its place is what says the copy is done.
     fn install(&self, path: String, events: Events) {
         let ssh = self.ssh.clone();
         std::thread::Builder::new()
             .name("remote-install".into())
             .spawn(move || {
                 let progress = events.clone();
+                let holder_there = match path.rsplit_once('/') {
+                    Some((dir, _)) => format!("{dir}/molf-hold"),
+                    None => "molf-hold".to_string(),
+                };
                 let outcome = match server_beside_exe() {
                     Ok(local) => ssh
-                        .put_file(&local, &path, move |sent, size| {
-                            progress.send(DriverEvent::Installing { sent, size });
+                        .put_file(&local.with_file_name("molf-hold"), &holder_there, |_, _| {})
+                        .and_then(|()| {
+                            ssh.put_file(&local, &path, move |sent, size| {
+                                progress.send(DriverEvent::Installing { sent, size });
+                            })
                         })
                         .map_err(failure),
                     Err(error) => Err(Failure::Copy(error.to_string())),

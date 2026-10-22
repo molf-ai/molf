@@ -36,7 +36,7 @@ fn a_turn_reported_by_the_program_shows_in_the_list() {
 
     peer.type_line(&session, r"\033]7501;state=clear\007");
     assert!(until(|| agent_of(&daemon, session.id).is_none()));
-    peer.ok(Call::Shutdown);
+    peer.ok(Call::Shutdown { if_idle: false });
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn the_conversations_name_comes_from_claudes_title_while_it_reports() {
     peer.type_line(&session, r"\033]0;Not a name\007");
     peer.type_line(&session, r"\033]7501;state=idle:app=claude-code\007\033]0;Fix the flaky test\007");
     assert!(until(|| daemon.hub.sessions().iter().any(|s| s.id == session.id && s.name == "Fix the flaky test")));
-    peer.ok(Call::Shutdown);
+    peer.ok(Call::Shutdown { if_idle: false });
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn a_prompt_ends_the_agent_but_not_a_finished_turn_nobody_saw() {
     assert!(until(|| agent_of(&daemon, session.id).is_none()));
     peer.type_line(&session, r"\033]7501;state=done:app=codex\033\\\033]133;A\007");
     assert!(until(|| agent_of(&daemon, session.id).is_some_and(|a| a.state == AgentState::Done)));
-    peer.ok(Call::Shutdown);
+    peer.ok(Call::Shutdown { if_idle: false });
 }
 
 /// D300: a program's notification (OSC 9, OSC 777) stays on its session
@@ -88,7 +88,7 @@ fn a_programs_notice_stays_until_seen() {
     assert!(until(|| notice(&daemon) == Some(("cargo".into(), "tests passed".into()))));
     peer.ok(Call::MarkSeen { session: session.id });
     assert!(until(|| notice(&daemon).is_none()));
-    peer.ok(Call::Shutdown);
+    peer.ok(Call::Shutdown { if_idle: false });
 }
 
 /// Notices within one second: the newest is said when the second is up,
@@ -105,7 +105,7 @@ fn the_newest_notice_within_a_second_is_said_after_it() {
         _ => None,
     });
     assert!(said.is_some());
-    peer.ok(Call::Shutdown);
+    peer.ok(Call::Shutdown { if_idle: false });
 }
 
 /// D300: the client the person was at last is the one to notify; the others
@@ -146,7 +146,7 @@ fn a_filtered_notice_is_dropped() {
     peer.type_line(&session, r"\033]777;notify;cargo;Build succeeded\007");
     peer.type_line(&session, r"\033]9;after\007");
     assert!(until(|| notice(&daemon).is_some_and(|n| n.body == "after")));
-    peer.ok(Call::Shutdown);
+    peer.ok(Call::Shutdown { if_idle: false });
 }
 
 /// D301: a program that reported and died without a word — no `clear`, no
@@ -163,5 +163,5 @@ fn a_program_gone_mid_turn_without_a_prompt_mark_failed() {
     peer.type_line(&session, r#"sh -c 'printf "\033]7501;state=working:app=codex\007"; sleep 1'"#);
     assert!(until(|| agent_of(&daemon, session.id).is_some_and(|a| a.state == AgentState::Working)));
     assert!(until(|| agent_of(&daemon, session.id).is_some_and(|a| a.state == AgentState::Failed)));
-    peer.ok(Call::Shutdown);
+    peer.ok(Call::Shutdown { if_idle: false });
 }

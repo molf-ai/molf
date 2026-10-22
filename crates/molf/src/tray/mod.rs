@@ -1,4 +1,6 @@
-//! `molf --tray`: the icon that says the daemon runs (TR1–TR5).
+//! `molf --tray`: the icon that says sessions run (TR1–TR5): while there
+//! are, there is a daemon, and what works in the background is seen
+//! (holders.md, D307).
 //!
 //! The daemon starts this process and it leaves the moment the daemon's socket
 //! closes, so there is no "stopped" state to draw: no daemon, no icon. It
@@ -58,29 +60,42 @@ impl Actions {
     /// Starts `molf`: a window process that is already there gets the request
     /// and opens one more window (A4); none — this one restores the layout.
     pub fn open_window(&self) {
-        let started = std::env::current_exe().and_then(|exe| {
-            let mut molf = std::process::Command::new(exe);
-            molf.args(self.dirs.as_args()).stdin(std::process::Stdio::null());
-            // Not the tray's standard handles — the daemon's log — for a
-            // window that may outlive the daemon.
-            #[cfg(windows)]
-            molf.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-            molf.spawn()
-        });
-        match started {
-            // Reaped on a thread of its own: the window may outlive the menu
-            // click by hours, and must not stay a zombie after it leaves.
-            Ok(mut child) => {
-                std::thread::spawn(move || child.wait());
-            }
-            Err(error) => tracing::warn!("window not started: {error}"),
-        }
+        start_window(&self.dirs, &[]);
     }
 
-    /// DM4 without a question (TR4): the menu item is the intention. The
-    /// icon goes when the socket closes, like after any other end.
-    pub fn stop_daemon(&self) {
-        self.client.send(Call::Shutdown);
+    /// Stop all sessions (DM4, D302): with nothing but shells at their
+    /// prompts, at once; with a program running, the question is a window's
+    /// — the tray has no dialog of its own — so `molf --stop-all` asks it in
+    /// one. The icon goes when the socket closes, like after any other end.
+    pub fn stop_all_sessions(&self) {
+        let dirs = self.dirs.clone();
+        self.client.request_with(Call::Shutdown { if_idle: true }, move |result| {
+            if let CallResult::Error(error) = result
+                && error.reason() == Some(molf_proto::RefusedReason::ProgramRunning)
+            {
+                start_window(&dirs, &["--stop-all"]);
+            }
+        });
+    }
+}
+
+fn start_window(dirs: &Dirs, extra: &[&str]) {
+    let started = std::env::current_exe().and_then(|exe| {
+        let mut molf = std::process::Command::new(exe);
+        molf.args(extra).args(dirs.as_args()).stdin(std::process::Stdio::null());
+        // Not the tray's standard handles — the daemon's log — for a
+        // window that may outlive the daemon.
+        #[cfg(windows)]
+        molf.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        molf.spawn()
+    });
+    match started {
+        // Reaped on a thread of its own: the window may outlive the menu
+        // click by hours, and must not stay a zombie after it leaves.
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(error) => tracing::warn!("window not started: {error}"),
     }
 }
 

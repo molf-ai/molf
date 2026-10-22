@@ -96,7 +96,7 @@ impl SettingsView {
 
         let action = status.action.map(|action| {
             Button::new("host-page-action").label(crate::gui::host::status::label(action)).small().on_click(
-                move |_, _, cx| shell::later(cx, move |shell, cx| shell.retry_host(host, action.replaces(), cx)),
+                move |_, _, cx| shell::later(cx, move |shell, cx| shell.act_on(host, action, cx)),
             )
         });
         let standing_card = card(

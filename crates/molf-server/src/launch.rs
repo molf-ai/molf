@@ -49,6 +49,8 @@ const CMD_PROMPT: &str = "$e]9;9;$P$e\\$e]133;A$e\\";
 
 pub struct Launcher {
     shell_dir: PathBuf,
+    /// Where every session's holder goes and what it is.
+    hold: molf_session::HoldPlace,
     ssh_agent_link: PathBuf,
     /// One writer of the scripts at a time: two shells starting together
     /// would share the temporary file `write_if_changed` names by pid.
@@ -64,6 +66,7 @@ impl Launcher {
     pub fn install(dirs: &Dirs) -> Self {
         let launcher = Self {
             shell_dir: dirs.shell_dir(),
+            hold: hold_place(dirs),
             ssh_agent_link: dirs.ssh_agent_link(),
             writing: Mutex::new(()),
             desktop: Mutex::new(None),
@@ -103,6 +106,7 @@ impl Launcher {
         launch.rows = rows;
         launch.scrollback = config.terminal.scrollback as usize;
         launch.option_as_alt = option_as_alt(config.terminal.option_as_alt);
+        launch.hold = self.hold.clone();
         if let Some(theme) = theme {
             launch.colors = Some((crate::convert::to_rgb(theme.fg), crate::convert::to_rgb(theme.bg)));
             launch.palette = Some(theme.ansi.map(crate::convert::to_rgb));
@@ -190,6 +194,30 @@ impl Launcher {
             _ => {}
         }
     }
+}
+
+/// Beside this program, as the window finds this one (holders.md, step 7).
+#[cfg(unix)]
+fn hold_place(dirs: &Dirs) -> molf_session::HoldPlace {
+    molf_session::HoldPlace { exe: holder_exe(), dir: dirs.holders(), log: Some(dirs.hold_log()) }
+}
+
+/// No holders on Windows yet (holders.md, step 6).
+#[cfg(windows)]
+fn hold_place(_: &Dirs) -> molf_session::HoldPlace {
+    molf_session::HoldPlace
+}
+
+#[cfg(all(unix, not(test)))]
+fn holder_exe() -> PathBuf {
+    molf_session::find_holder().unwrap_or_else(|| PathBuf::from("molf-hold"))
+}
+
+/// A unit test runs from `deps/`, where cargo builds no binary of another
+/// package.
+#[cfg(all(unix, test))]
+fn holder_exe() -> PathBuf {
+    molf_hold::built_for_tests()
 }
 
 /// The `PATH` a session starts from: that of its base environment

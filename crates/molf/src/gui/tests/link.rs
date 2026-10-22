@@ -117,8 +117,8 @@ fn a_seat_held_by_another_window_process_is_said(cx: &mut TestAppContext) {
 fn a_window_asked_for_before_the_list_is_opened_after_it(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     *daemon.0.before_list.borrow_mut() = vec![
-        Update::OpenWindow { request_id: "raise".into(), cwd: None },
-        Update::OpenWindow { request_id: "open".into(), cwd: Some(molf_proto::WirePath::new("/elsewhere")) },
+        Update::OpenWindow { request_id: "raise".into(), cwd: None, stop_all: false },
+        Update::OpenWindow { request_id: "open".into(), cwd: Some(molf_proto::WirePath::new("/elsewhere")), stop_all: false },
     ];
     launch(cx, daemon.clone());
 
@@ -333,4 +333,75 @@ fn with_two_hosts_the_daemon_is_named(cx: &mut TestAppContext) {
         (shell.host_name(1), shell.disconnected(1))
     });
     assert_eq!(said, crate::t!("palette-disconnected-on", host = devbox.as_str()));
+}
+
+/// holders.md: an older window at a daemon of a newer build that keeps its
+/// sessions replaces nothing — it offers to reopen as the newer build, in
+/// the terminal's place and at the foot of the list.
+#[gpui_kit::test]
+fn an_older_window_at_a_daemon_that_keeps_its_sessions_offers_to_reopen(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    *daemon.0.other_build.borrow_mut() = Some(None);
+    daemon.0.other_build_keeps.set(true);
+    launch_full(cx, daemon.clone(), None, None, None);
+    assert_eq!(daemon.0.replaced.get(), 0, "nothing replaced behind the person's back");
+    let status = cx.update(|cx| shell::shell(cx).read(cx).status(crate::gui::table::LOCAL));
+    assert_eq!(status.action, Some(molf_core::status::Action::Reopen));
+    assert_eq!(status.title, crate::t!("window-updated"));
+    assert_eq!(status.detail, None, "no count: nothing closes");
+    let window = cx.windows()[0];
+    assert!(has(cx, window, "other-build"), "said where the terminal would be");
+    assert!(has(cx, window, "list-foot"));
+}
+
+/// D302, holders.md: Stop all sessions with nothing but shells at their
+/// prompts ends everything without a question.
+#[gpui_kit::test]
+fn stop_all_sessions_without_programs_asks_nothing(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_with(cx, 2, daemon.clone());
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_all_sessions(Some(window), cx)));
+    cx.run_until_parked();
+    assert!(!dialog_open(cx, window));
+    assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::Shutdown { if_idle: true })));
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
+}
+
+/// With a program running it asks first, naming it; no stops nothing, and
+/// yes ends it all.
+#[gpui_kit::test]
+fn stop_all_sessions_with_a_program_running_asks_first(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_with(cx, 2, daemon.clone());
+    daemon.0.busy.borrow_mut().insert(1);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_all_sessions(Some(window), cx)));
+    cx.run_until_parked();
+    assert!(dialog_open(cx, window), "the question");
+    assert!(!cx.update(|cx| shell::shell(cx).read(cx).quitting()));
+    assert_eq!(sessions(cx).len(), 2, "nothing stopped yet");
+
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_all_sessions_now(cx)));
+    cx.run_until_parked();
+    assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::Shutdown { if_idle: false })));
+    assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
+}
+
+/// holders.md: a daemon that says it restarts is not shown as gone for its
+/// first seconds; the window does not quit, and reconnects.
+#[gpui_kit::test]
+fn a_restarting_daemon_is_not_news_for_its_first_seconds(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    start_with(cx, 1, daemon.clone());
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, cx| shell.on_update(crate::gui::table::LOCAL, Update::Restarting, cx))
+    });
+    let events = daemon.0.events.borrow().clone().expect("connected");
+    events.send(DriverEvent::Closed { intended: false });
+    cx.run_until_parked();
+    let kind = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).status(crate::gui::table::LOCAL).kind);
+    assert_eq!(kind(cx), molf_core::status::Kind::Connected, "still shown as it was");
+    assert!(!cx.update(|cx| shell::shell(cx).read(cx).quitting()));
+    cx.executor().advance_clock(crate::gui::host::reach::RECONNECT_AFTER);
+    cx.run_until_parked();
+    assert_eq!(link_state(cx), crate::gui::host::link::LinkState::Connected, "back with the next daemon");
 }

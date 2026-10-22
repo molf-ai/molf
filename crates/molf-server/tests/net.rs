@@ -650,7 +650,7 @@ fn a_phone_may_not_stop_the_daemon_or_take_the_seat() {
     let (live, result) = pair(&open_pairing(&desk), &phone(), "Pixel");
     assert!(matches!(result, CallResult::Ok));
     for call in [
-        Call::Shutdown,
+        Call::Shutdown { if_idle: false },
         Call::RegisterGui,
         Call::OpenPairing,
         Call::ListDevices,

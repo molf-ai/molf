@@ -67,7 +67,7 @@ fn other_build(build: String, sessions: Option<usize>, typed: Typed) -> String {
 /// the system's own words for an error go into a slot (rule 3).
 fn no_daemon(error: NoDaemon, typed: Typed) -> String {
     match error {
-        NoDaemon::OtherBuild { build, sessions } => other_build(build, sessions, typed),
+        NoDaemon::OtherBuild { build, sessions, .. } => other_build(build, sessions, typed),
         NoDaemon::NotRunning(_) => t!("cli-daemon-not-running"),
         NoDaemon::NotStopped(error) => t!("cli-daemon-other-not-stopped", error = error.to_string()),
         NoDaemon::NotStarted(error) => t!("cli-daemon-not-started", error = error.to_string()),
@@ -81,7 +81,7 @@ fn no_daemon(error: NoDaemon, typed: Typed) -> String {
 pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
     let (client, _) = match connect(dirs) {
         Ok(connected) => connected,
-        Err(NoDaemon::OtherBuild { build, sessions }) => {
+        Err(NoDaemon::OtherBuild { build, sessions, .. }) => {
             println!("{}", other_build(build, sessions, typed));
             return 2;
         }
@@ -134,15 +134,57 @@ pub fn stop(dirs: &Dirs) -> i32 {
             return 0;
         }
     };
-    client.send(Call::Shutdown);
+    client.send(Call::Shutdown { if_idle: false });
     // Returns once the daemon is really gone, so that `molf --stop && molf`
-    // starts a new one rather than finding the old one on its way out.
-    if closed.recv_timeout(GONE).is_ok() {
+    // starts a new one rather than finding the old one on its way out: the
+    // worker's connection closes first, the master's lock a moment after.
+    let deadline = std::time::Instant::now() + GONE;
+    let gone = closed.recv_timeout(GONE).is_ok() && {
+        while running::lock_held(dirs).unwrap_or(false) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        !running::lock_held(dirs).unwrap_or(false)
+    };
+    if gone {
         println!("{}", t!("cli-daemon-stopped"));
         0
     } else {
         eprintln!("{}", t!("cli-daemon-not-stopped"));
         2
+    }
+}
+
+/// The daemon replaced by this build's, its sessions kept (holders.md):
+/// for scripts and uninstallers, what a window does when it brings its
+/// build. A signal rather than a call, so it works across protocols. A
+/// daemon before holders cannot keep them, and is left alone.
+pub fn restart(dirs: &Dirs) -> i32 {
+    match running::daemon(dirs) {
+        running::Daemon::None => {
+            println!("{}", t!("cli-daemon-not-running"));
+            return 0;
+        }
+        running::Daemon::Running { holders: None, .. } => {
+            eprintln!("{}", t!("cli-restart-without-holders"));
+            return 2;
+        }
+        _ => {}
+    }
+    if let Err(error) = running::restart(dirs) {
+        tracing::warn!("the daemon did not restart: {error}");
+        eprintln!("{}", t!("cli-daemon-not-stopped"));
+        return 2;
+    }
+    let started = std::env::current_exe().and_then(|server| molf_client::daemon::spawn(&server, dirs));
+    match started {
+        Ok(()) => {
+            println!("{}", t!("cli-restarted"));
+            0
+        }
+        Err(error) => {
+            eprintln!("{}", t!("cli-daemon-not-started", error = error.to_string()));
+            2
+        }
     }
 }
 
@@ -330,7 +372,7 @@ fn reach(dirs: &Dirs, start: bool, watcher: bool, sink: Sink) -> Result<Arc<Clie
     let mut spawn = || daemon::spawn(&std::env::current_exe()?, dirs);
     let start: Option<&mut dyn FnMut() -> std::io::Result<()>> = if start { Some(&mut spawn) } else { None };
     let stream =
-        daemon::ensure(dirs, molf_proto::WIRE, start, false, &daemon::Wait::default()).map_err(Reach::Daemon)?;
+        daemon::ensure(dirs, molf_proto::WIRE, start, None, false, &daemon::Wait::default()).map_err(Reach::Daemon)?;
     let name = format!("molf-cli/{}", env!("CARGO_PKG_VERSION"));
     let hello = if watcher { ClientHello::new(&name, Role::Watcher) } else { ClientHello::window(&name) };
     let (framed, hello) = molf_client::over(stream, Encoding::MessagePack, hello).map_err(|error| {
@@ -379,7 +421,7 @@ mod no_daemon_tests {
             NoDaemon::NotStopped(io()),
             NoDaemon::Cancelled,
             NoDaemon::GaveUp(Duration::from_secs(10)),
-            NoDaemon::OtherBuild { build: "a1b2c3d".into(), sessions: Some(2) },
+            NoDaemon::OtherBuild { build: "a1b2c3d".into(), sessions: Some(2), keeps: false },
         ] {
             let shown = format!("{error}");
             let said = no_daemon(error, Typed::Server);

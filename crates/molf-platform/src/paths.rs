@@ -170,6 +170,23 @@ impl Dirs {
         self.runtime.join("ssh-agent.sock")
     }
 
+    /// Where every session's holder has its socket, `<id>-<pid>.sock`.
+    pub fn holders(&self) -> PathBuf {
+        self.runtime.join("h")
+    }
+
+    /// Laid down before a stop hangs up the holders and taken away once it
+    /// is done: a daemon that finds it at its start ends every holder,
+    /// rather than bring back sessions a stop was ending.
+    pub fn stopping(&self) -> PathBuf {
+        self.runtime.join("stopping")
+    }
+
+    /// Every holder's lines, beside the daemon's log.
+    pub fn hold_log(&self) -> PathBuf {
+        self.daemon_log().with_file_name("hold.log")
+    }
+
     /// Shell integration scripts.
     pub fn shell_dir(&self) -> PathBuf {
         self.support.join("shell")

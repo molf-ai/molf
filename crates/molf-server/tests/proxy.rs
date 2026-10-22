@@ -32,6 +32,7 @@ struct Dirs {
 /// Under `/tmp` whatever `TMPDIR` says: a socket path is capped near 108
 /// bytes.
 fn dirs() -> Dirs {
+    molf_hold::built_for_tests();
     let temp = tempfile::Builder::new().prefix("molf-p").tempdir_in("/tmp").unwrap();
     let runtime = temp.path().join("r");
     let flags = vec![

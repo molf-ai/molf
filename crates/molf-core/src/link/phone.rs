@@ -193,7 +193,7 @@ impl Link {
             E::Reached(_) | E::Failed(..) | E::Closed { .. } | E::Synced(..) => {}
             E::Fired(timer, at) => self.common(out, |link, out| link.fired(timer, at, out)),
             E::TryNow { replace } => self.common(out, |link, out| link.try_now(replace, out)),
-            E::Restart => self.link.restart(),
+            E::Restart => self.common(out, |link, out| link.restart(out)),
             E::Leaving => self.link.leaving = true,
         }
     }

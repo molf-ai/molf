@@ -14,7 +14,10 @@ use molf_session::{ProgramStatus, StatusState};
 /// Only blocked ones are kept at all, so this is never reached in practice.
 const MAX_CHILDREN: usize = 64;
 
-#[derive(Debug, Default)]
+/// Kept by the holder in the session's note (`hub::holders`): a daemon
+/// after a crash shows the same state, seen or not, and does not tell of a
+/// finished turn twice.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct AgentTrack {
     /// The root record: the program itself.
     root: Option<Record>,
@@ -39,7 +42,7 @@ pub struct AgentTrack {
 }
 
 /// One record as reported, after the protocol's rules.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Record {
     name: String,
     state: AgentState,

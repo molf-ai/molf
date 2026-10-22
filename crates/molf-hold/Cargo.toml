@@ -1,0 +1,23 @@
+[package]
+name = "molf-hold"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The holder of one session (docs/plan/holders.md): the pty, the program on
+# it, its exit and what the daemon left to keep — and nothing else. A holder
+# runs the code it was started with for as long as its session lives, so
+# every function here is a bug no update can fix: it depends on libc alone,
+# and the library half is the daemon's end of the same protocol.
+[dependencies]
+libc.workspace = true
+
+[[bin]]
+name = "molf-hold"
+path = "src/main.rs"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -208,7 +208,7 @@ fn this_machines_failure_opens_the_window() {
     assert_eq!(link.state(), &LinkState::Failed(failure));
 }
 
-/// C13: after "Restart the daemon" the end is not molf's, and the next
+/// holders.md: after `Restarting` the end is not molf's, and the next
 /// daemon is tried for, every second, while the old one steps aside.
 #[test]
 fn a_restart_tries_for_the_next_daemon() {
@@ -227,6 +227,21 @@ fn a_restart_tries_for_the_next_daemon() {
     link.apply(L::Fired(Timer::Retry(a), T0));
     let a = link.attempt();
     assert!(link.apply(L::Failed(a, Failure::Here("busy".into()), T0)).contains(&Effect::ShowWindow { list: false }));
+}
+
+/// holders.md: for its first two seconds a restart reads as connected —
+/// no "Not connected" flashes for a daemon that is back within one — and
+/// after them as what it is.
+#[test]
+fn a_restart_is_quiet_for_its_first_seconds() {
+    let mut link = serving(here());
+    let restarted = link.apply(L::Restart);
+    assert!(restarted.contains(&Effect::Link(E::Schedule(Timer::Grace, crate::link::RESTART_GRACE))), "{restarted:?}");
+    let a = link.attempt();
+    link.apply(L::Closed { attempt: a, intended: false, at: T0 });
+    assert_eq!(crate::status::of(&link.link, true).kind, crate::status::Kind::Connected);
+    link.apply(L::Fired(Timer::Grace, T0));
+    assert_eq!(crate::status::of(&link.link, true).kind, crate::status::Kind::NotConnected);
 }
 
 /// PR16, D105: stopped on purpose, this machine's daemon takes molf with
@@ -292,7 +307,7 @@ fn another_host_holds_no_seat() {
     let mut link = far();
     link.apply(L::Start);
     assert_eq!(link.apply(L::Reached(1)), [Effect::Link(E::Subscribe(1))]);
-    let ask = OpenRequest { request_id: "r".into(), cwd: None };
+    let ask = OpenRequest { request_id: "r".into(), cwd: None, stop_all: false };
     assert_eq!(link.apply(Event::OpenAsked(ask)), []);
     link.apply(L::Synced(1, Ok(()), T0));
     assert_eq!(link.apply(Event::ShuttingDown), []);
@@ -304,7 +319,7 @@ fn a_window_asked_for_before_the_list_is_opened_after_it() {
     let mut link = here();
     link.apply(L::Start);
     link.apply(L::Reached(1));
-    let ask = OpenRequest { request_id: "r".into(), cwd: None };
+    let ask = OpenRequest { request_id: "r".into(), cwd: None, stop_all: false };
     assert_eq!(link.apply(Event::OpenAsked(ask.clone())), []);
     link.apply(Event::Seat(1, Seat::Taken));
     let effects = link.apply(L::Synced(1, Ok(()), T0));
@@ -369,7 +384,7 @@ fn a_missing_server_is_put_there_once() {
 /// once, before the link first reached a daemon.
 #[test]
 fn an_empty_daemon_of_another_build_is_replaced_once() {
-    let other = |sessions| Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions };
+    let other = |sessions| Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions, keeps: false };
     let mut link = here();
     link.apply(L::Start);
     let effects = link.apply(Event::Refused(1, other(Some(0))));

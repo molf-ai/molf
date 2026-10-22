@@ -12,7 +12,11 @@ fn the_tray_comes_and_goes_with_the_daemon() {
     let daemons = app.daemons();
     assert_eq!(daemons.len(), 1, "daemons: {daemons:?}");
     let tray = wait_until("the tray's process", SOON, || app.trays().first().copied());
-    assert_eq!(procs::parent_of(tray), Some(daemons[0]), "the daemon started it");
+    // The worker starts it, under the master (D308).
+    let workers = app.workers();
+    assert_eq!(workers.len(), 1, "workers: {workers:?}");
+    assert_eq!(procs::parent_of(tray), Some(workers[0]), "the daemon's worker started it");
+    assert_eq!(procs::parent_of(workers[0]), Some(daemons[0]), "under the master");
     assert_eq!(app.windows_processes(), vec![app.pid()], "the tray is not a window process");
 
     let log = || std::fs::read_to_string(app.dirs.daemon_log()).unwrap_or_default();

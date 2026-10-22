@@ -268,6 +268,16 @@ impl App {
         procs::with_cmdline(|args| procs::is_daemon(args) && args.iter().any(|a| procs::mentions(a, &self.root)))
     }
 
+    /// The workers under those daemons (D308), found the same way.
+    pub fn workers(&self) -> Vec<u32> {
+        procs::with_cmdline(|args| procs::is_worker(args) && args.iter().any(|a| procs::mentions(a, &self.root)))
+    }
+
+    /// The sessions' holders, by the runtime directory their sockets are in.
+    pub fn holders(&self) -> Vec<u32> {
+        procs::with_cmdline(|args| procs::is_holder(args) && args.iter().any(|a| procs::mentions(a, &self.root)))
+    }
+
     /// The tray's processes (TR2): the daemon's children, found the same way.
     pub fn trays(&self) -> Vec<u32> {
         procs::with_cmdline(|args| {
@@ -279,6 +289,8 @@ impl App {
     pub fn windows_processes(&self) -> Vec<u32> {
         procs::with_cmdline(|args| {
             !procs::is_daemon(args)
+                && !procs::is_worker(args)
+                && !procs::is_holder(args)
                 && !args.iter().any(|a| a == "--tray")
                 && args.iter().any(|a| procs::mentions(a, &self.root))
         })
@@ -595,7 +607,7 @@ fn app_binary() -> PathBuf {
             let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let built = Command::new(cargo)
                 .current_dir(&workspace)
-                .args(["build", "-p", "molf", "-p", "molf-server"])
+                .args(["build", "-p", "molf", "-p", "molf-server", "-p", "molf-hold"])
                 .status()
                 .map_err(|err| format!("cargo did not run: {err}"))?;
             if !built.success() {

@@ -43,21 +43,39 @@ use molf_proto::ProxyStatus;
 /// socket before the proxy says `failed` (`Timing::start`). A daemon on its
 /// way holds the lock and is waited for, however long its login shell takes
 /// (D208).
-pub fn run(dirs: &Dirs, replace: bool, build: &str, start: Duration) -> i32 {
+pub fn run(dirs: &Dirs, bring: bool, replace: bool, build: &str, start: Duration) -> i32 {
     // Nothing tells this process that `ssh` is gone while it waits: it has
     // no terminal, so no SIGHUP comes. Its standard input closing is that
     // word, and the wait ends with it.
     let gone = Arc::new(AtomicBool::new(false));
     let flag = gone.clone();
     molf_platform::process::on_input_closed(move || flag.store(true, Ordering::Release));
+    // A server put here without its holder — a copy of a build before
+    // holders, a hand that copied one file — would start sessions that
+    // fail: the window is told the server is missing, and puts both.
+    #[cfg(unix)]
+    if molf_session::find_holder().is_none() {
+        let platform = std::process::Command::new("uname")
+            .arg("-sm")
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .unwrap_or_default();
+        // Where a window puts its copy (D212): first of the places it looks.
+        let home = std::env::var("HOME").unwrap_or_default();
+        let path = format!("{home}/.molf/server/{build}/molf-server");
+        tracing::warn!("proxy: no molf-hold beside this molf-server; the window is told to put one at {path}");
+        say(&ProxyStatus::Missing { platform, path });
+        return 1;
+    }
     let wait = Wait { cancel: Some(gone), give_up: Some(start) };
     let mut start = || daemon::spawn(&std::env::current_exe()?, dirs);
-    let socket = match daemon::ensure(dirs, molf_proto::WIRE, Some(&mut start), replace, &wait) {
+    let bring = bring.then_some(build);
+    let socket = match daemon::ensure(dirs, molf_proto::WIRE, Some(&mut start), bring, replace, &wait) {
         Ok(socket) => socket,
-        Err(NoDaemon::OtherBuild { build: daemon, sessions }) => {
+        Err(NoDaemon::OtherBuild { build: daemon, sessions, keeps }) => {
             // Counted here, where its processes are, so that the window
             // treats a host afar as it treats its own (D223).
-            say(&ProxyStatus::BuildMismatch { daemon, proxy: build.to_string(), sessions });
+            say(&ProxyStatus::BuildMismatch { daemon, proxy: build.to_string(), sessions, keeps });
             return 0;
         }
         Err(NoDaemon::Cancelled) => {

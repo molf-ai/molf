@@ -1,12 +1,13 @@
-//! What survives what (DM13, W12). A crashed window leaves the daemon and
-//! its processes untouched, and a new window puts back exactly the layout
-//! that was written. A crashed daemon takes its sessions with it: the window
-//! comes back where it was, with one fresh shell. Quit-and-stop-all ends the
-//! daemon for good.
+//! What survives what (DM13, W12, holders.md). A crashed window leaves the
+//! daemon and its processes untouched, and a new window puts back exactly
+//! the layout that was written. A crashed daemon leaves them too: each
+//! session lives in its holder, and the next daemon — started by the master
+//! at once, or by the next window — takes them over, screen and all. Stop
+//! all sessions ends everything for good, asking first while a program runs.
 
 use std::time::Duration;
 
-use live::{SOON, app::App, holds, nonce, procs, wait_until};
+use live::{SOON, STARTUP, app::App, holds, nonce, procs, role, wait_until};
 use molf_proto::{SessionId, SessionInfo};
 
 #[test]
@@ -43,34 +44,72 @@ fn restore() {
     app.wait_screen(marked, "the mark still on the screen", |s| s.contains(&mark));
     app.wait_terminal_line(&mark);
 
-    // The daemon crashes with the window. A new window starts a new daemon,
-    // which has none of the old sessions: the window comes back where it
-    // was, with one fresh shell.
-    let daemon = app.daemons();
-    assert_eq!(daemon.len(), 1);
+    // The daemon's worker crashes with the window open. The master starts
+    // another, which takes the sessions over; the window reconnects to it.
+    let workers = app.workers();
+    assert_eq!(workers.len(), 1);
     let run = app.observer().run();
-    procs::kill(daemon[0]);
-    app.kill_window();
-    wait_until("the old daemon gone", SOON, || (!procs::alive(daemon[0])).then_some(()));
-    app.relaunch();
-    let after = wait_until("one fresh shell", SOON, || app.sessions().filter(|s| s.len() == 1));
-    assert!(before.iter().all(|s| s.id != after[0].id), "none of the old sessions");
-    assert_ne!(app.daemons(), daemon, "a new daemon");
+    procs::kill(workers[0]);
+    wait_until("another worker", STARTUP, || app.workers().into_iter().find(|w| *w != workers[0]));
+    wait_until("the same sessions", STARTUP, || {
+        app.sessions().filter(|s| identities(s) == identities(&before))
+    });
     assert_ne!(app.observer().run(), run, "a new run");
+    assert!(procs::alive(sleeper), "the same program");
+    app.wait_screen(marked, "the mark on the new daemon's screen", |s| s.contains(&mark));
+
+    // The whole daemon dies with the window: master and worker. The next
+    // window starts a new one, which takes the sessions over; the window
+    // comes back where it was, with them.
+    let daemons = app.daemons();
+    for pid in daemons.iter().chain(app.workers().iter()) {
+        procs::kill(*pid);
+    }
+    app.kill_window();
+    wait_until("the old daemon gone", SOON, || daemons.iter().all(|pid| !procs::alive(*pid)).then_some(()));
+    assert!(procs::alive(sleeper), "the program outlives its daemon");
+    app.relaunch();
+    let after = wait_until("the same sessions", STARTUP, || app.sessions().filter(|s| s.len() == before.len()));
+    assert_eq!(identities(&after), identities(&before), "the same ids, names and order");
+    assert!(procs::alive(sleeper));
+    app.wait_screen(marked, "the mark after the daemon's death", |s| s.contains(&mark));
+    assert_ne!(app.daemons(), daemons, "a new daemon");
     let restored = app.x.geometry(app.main_window()).unwrap();
     assert_eq!(restored, geometry, "the window where it was");
 
-    // Quit and stop all, from the palette: the daemon ends, and nothing
-    // starts it again.
+    // Stop all sessions, from the palette, with the sleep running: asked
+    // first; the yes ends everything, and nothing starts it again.
     app.key("ctrl+shift+p");
-    app.x.type_text(app.main_window(), "Quit and stop all sessions");
+    app.x.type_text(app.main_window(), "Stop all sessions");
+    app.key("Return");
+    let yes = live::named(role::BUTTON, "Stop all");
+    wait_until("the question", SOON, || (!app.all(&yes).is_empty()).then_some(()));
+    assert!(procs::alive(sleeper), "nothing stopped before the yes");
+    let (x, y) = live::centre(app.locate(1, &yes));
+    app.x.move_to(x, y);
+    app.x.click(1, 1);
+    let status = app.wait_window_exit(SOON);
+    assert!(status.success(), "the window exits with {status:?}");
+    wait_until("the daemon gone", SOON, || app.daemons().is_empty().then_some(()));
+    wait_until("the holders gone", SOON, || app.holders().is_empty().then_some(()));
+    assert!(!procs::alive(sleeper), "the sleep ended with its session");
+    holds("no daemon comes back", Duration::from_secs(2), || {
+        !app.observer().answers() && app.daemons().is_empty() && !app.dirs.socket().exists()
+    });
+}
+
+/// Stop all sessions with nothing but a shell at its prompt asks nothing.
+#[test]
+fn stop_all_with_idle_shells_asks_nothing() {
+    let mut app = App::launch();
+    wait_until("a session", STARTUP, || app.sessions().filter(|s| !s.is_empty()));
+    app.key("ctrl+shift+p");
+    app.x.type_text(app.main_window(), "Stop all sessions");
     app.key("Return");
     let status = app.wait_window_exit(SOON);
     assert!(status.success(), "the window exits with {status:?}");
     wait_until("the daemon gone", SOON, || app.daemons().is_empty().then_some(()));
-    holds("no daemon comes back", Duration::from_secs(2), || {
-        !app.observer().answers() && app.daemons().is_empty() && !app.dirs.socket().exists()
-    });
+    wait_until("the holders gone", SOON, || app.holders().is_empty().then_some(()));
 }
 
 fn identities(sessions: &[SessionInfo]) -> Vec<(SessionId, u32, String)> {

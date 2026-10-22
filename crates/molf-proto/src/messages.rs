@@ -253,13 +253,23 @@ pub enum Call {
         request_id: String,
         #[serde(default)]
         cwd: Option<WirePath>,
+        /// `molf --stop-all`, from the tray: ask in a window whether to stop
+        /// all sessions, rather than open one (holders.md).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stop_all: bool,
     },
     /// From the GUI: the window asked for by `request_id` exists.
     WindowOpened {
         request_id: String,
     },
-    /// Stops the daemon and every session in it (DM5).
-    Shutdown,
+    /// Stops the daemon and every session in it (DM5): Stop all sessions.
+    /// With `if_idle`, refused with `program_running` — one program's name
+    /// and how many sessions run one — while any session has more than a
+    /// shell at its prompt in front (D302).
+    Shutdown {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        if_idle: bool,
+    },
     // ---- the settings window (spec/settings.md C13); local clients only
     /// `daemon.json` as applied now; every change after it comes to this
     /// connection as `Update::DaemonSettings`.
@@ -509,9 +519,12 @@ pub enum Update {
     Presence {
         notify: bool,
     },
-    /// To the registered GUI: somebody ran `molf DIR` (A1/A4).
+    /// To the registered GUI: somebody ran `molf DIR` (A1/A4), or the
+    /// tray's Stop all sessions found programs running (`stop_all`).
     OpenWindow {
         request_id: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stop_all: bool,
         #[serde(default)]
         cwd: Option<WirePath>,
     },
@@ -530,6 +543,11 @@ pub enum Update {
     /// The daemon is stopping because it was told to. A client that sees this
     /// does not start a new one (PR16).
     ShuttingDown,
+    /// The daemon is leaving for another — a window brought its own build —
+    /// and its sessions stay with their holders for the next one
+    /// (docs/plan/holders.md). A client holds what is typed for a moment
+    /// and sends it once it is back.
+    Restarting,
     /// To every subscriber: a part of `DaemonState` other than the list is
     /// different now (D259).
     StateChanged(StateChange),

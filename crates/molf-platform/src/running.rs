@@ -106,8 +106,19 @@ pub enum Daemon {
     Changing,
     /// The lock's holder: its pid, its build and its protocol's
     /// fingerprint — `"unknown"` for what a daemon did not write: its build
-    /// before D242, its fingerprint before D286.
-    Running { pid: u32, build: String, wire: String },
+    /// before D242, its fingerprint before D286. `holders` for a daemon
+    /// whose sessions outlive it (docs/plan/holders.md); `None` before.
+    Running { pid: u32, build: String, wire: String, holders: Option<Holders> },
+}
+
+/// What a daemon whose sessions have holders says of itself in its record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Holders {
+    /// The holder protocol it speaks.
+    pub version: u16,
+    /// Its own program, `molf-server`: the window of the same build lies
+    /// beside it, for a window of an older one to reopen as.
+    pub exe: std::path::PathBuf,
 }
 
 /// The line a daemon writes into its lock as it takes it: pid, build and
@@ -118,6 +129,13 @@ pub fn record(pid: u32, build: &str, wire: &str) -> String {
     format!("{pid} {build} {wire}\n")
 }
 
+/// The record of a daemon with holders: the holder protocol after the
+/// fingerprint, and the program last, since a path may hold spaces. A
+/// reader of a build before holders reads its first three fields and stops.
+pub fn record_with_holders(pid: u32, build: &str, wire: &str, holders: &Holders) -> String {
+    format!("{pid} {build} {wire} {} {}\n", holders.version, holders.exe.display())
+}
+
 /// The daemon of `dirs` now.
 pub fn daemon(dirs: &Dirs) -> Daemon {
     if !lock_held(dirs).unwrap_or(false) {
@@ -125,7 +143,7 @@ pub fn daemon(dirs: &Dirs) -> Daemon {
     }
     let text = std::fs::read_to_string(dirs.lock()).unwrap_or_default();
     match parse(&text) {
-        Some((pid, build, wire)) if crate::process::alive(pid) => Daemon::Running { pid, build, wire },
+        Some((pid, build, wire, holders)) if crate::process::alive(pid) => Daemon::Running { pid, build, wire, holders },
         _ => Daemon::Changing,
     }
 }
@@ -141,13 +159,17 @@ pub fn build(dirs: &Dirs) -> Option<String> {
 
 /// A whole record: a line with the pid and, after spaces, the build and
 /// the fingerprint.
-fn parse(text: &str) -> Option<(u32, String, String)> {
+fn parse(text: &str) -> Option<(u32, String, String, Option<Holders>)> {
     let line = text.strip_suffix('\n')?;
-    let mut fields = line.split(' ');
+    let mut fields = line.splitn(5, ' ');
     let pid = fields.next()?.parse().ok().filter(|pid| *pid > 0)?;
     let mut field = || fields.next().map(str::trim).filter(|f| !f.is_empty()).unwrap_or("unknown").to_string();
     let (build, wire) = (field(), field());
-    Some((pid, build, wire))
+    let holders = fields.next().and_then(|version| version.parse().ok()).and_then(|version| {
+        let exe = fields.next().filter(|exe| !exe.is_empty())?;
+        Some(Holders { version, exe: exe.into() })
+    });
+    Some((pid, build, wire, holders))
 }
 
 /// Asks the daemon in the lock file to leave, then waits for the lock to
@@ -161,6 +183,28 @@ pub fn stop(dirs: &Dirs) -> io::Result<()> {
     // whole life, so the number is its. One that cannot be asked — killed
     // half-way through its start — is ended outright, the last resort.
     crate::process::leave("daemon", pid)?;
+    let deadline = Instant::now() + LEAVE;
+    while lock_held(dirs)? {
+        if Instant::now() > deadline {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the other daemon did not leave in time"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+/// Asks the daemon of `dirs` to leave and keep its sessions for the next
+/// one, then waits for the lock to come free. A signal, which every build
+/// with holders reads the same, whatever its protocol (`process::restart`).
+/// `Unsupported` for a daemon before holders: its sessions would close.
+pub fn restart(dirs: &Dirs) -> io::Result<()> {
+    let Daemon::Running { pid, holders, .. } = daemon(dirs) else {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "no whole record in the daemon's lock file"));
+    };
+    if holders.is_none() {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "the daemon has no holders"));
+    }
+    crate::process::restart("daemon", pid)?;
     let deadline = Instant::now() + LEAVE;
     while lock_held(dirs)? {
         if Instant::now() > deadline {
@@ -263,13 +307,19 @@ mod tests {
     /// and one without a fingerprint is of an unknown protocol.
     #[test]
     fn a_record_is_read_only_whole() {
-        let read = |build: &str, wire: &str| Some((812, build.to_string(), wire.to_string()));
+        let read = |build: &str, wire: &str| Some((812, build.to_string(), wire.to_string(), None));
         assert_eq!(parse(&record(812, "a1b2c3d", "f00d")), read("a1b2c3d", "f00d"));
         assert_eq!(parse("812 a1b2"), None, "cut short");
         assert_eq!(parse(""), None, "not written yet");
         assert_eq!(parse("812\n"), read("unknown", "unknown"));
         assert_eq!(parse("812 a1b2c3d\n"), read("a1b2c3d", "unknown"), "before D286");
         assert_eq!(parse("x y\n"), None);
+        let holders = Holders { version: 1, exe: "/Applications/molf app/molf-server".into() };
+        assert_eq!(
+            parse(&record_with_holders(812, "a1b2c3d", "f00d", &holders)),
+            Some((812, "a1b2c3d".into(), "f00d".into(), Some(holders))),
+            "the path whole, spaces and all"
+        );
     }
 
     /// The lock held and its record not whole, or another process's that
@@ -290,7 +340,7 @@ mod tests {
         assert_eq!(daemon(&dirs), Daemon::Changing, "a dead pid's");
         std::fs::write(dirs.lock(), record(std::process::id(), "abc", "w")).unwrap();
         let me = std::process::id();
-        assert_eq!(daemon(&dirs), Daemon::Running { pid: me, build: "abc".into(), wire: "w".into() });
+        assert_eq!(daemon(&dirs), Daemon::Running { pid: me, build: "abc".into(), wire: "w".into(), holders: None });
         drop(lock);
         // A test beside this one forks with `pre_exec`, and until its child
         // execs, the child holds a copy of every descriptor — this lock's

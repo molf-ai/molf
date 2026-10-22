@@ -97,6 +97,8 @@ impl Sshd {
         let place = home.join(".molf/server").join(build.trim());
         std::fs::create_dir_all(&place).unwrap();
         std::fs::copy(server, place.join("molf-server")).unwrap();
+        // The holder its sessions run under, beside it (holders.md).
+        std::fs::copy(server.with_file_name("molf-hold"), place.join("molf-hold")).unwrap();
 
         // Every command over there: this home, and `proxy` on the test's
         // directories.

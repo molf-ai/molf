@@ -77,6 +77,8 @@ fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
     tell_msys_on_failure();
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     daemon_json(&dirs.config, port);
+    #[cfg(unix)]
+    molf_hold::built_for_tests();
     let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
     assert!(until(|| !hub.net_addrs().is_empty()), "no listener");
     Daemon { hub, dirs, _temp: temp }
@@ -365,7 +367,7 @@ fn the_list_comes_back_by_itself_after_the_daemon_restarts() {
     assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
 
     // Stopped on purpose: the phone sees it go and keeps trying.
-    desk.send(Call::Shutdown);
+    desk.send(Call::Shutdown { if_idle: false });
     assert!(until(|| daemon.hub.has_left()));
     assert!(until(|| core.hosts()[0].status.kind != HostKind::Connected));
     let temp = daemon._temp;
@@ -597,7 +599,7 @@ fn a_new_daemon_takes_the_shown_session_away() {
     core.attach(host.clone(), session.id.0, 40, 12);
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
 
-    desk.send(Call::Shutdown);
+    desk.send(Call::Shutdown { if_idle: false });
     assert!(until(|| daemon.hub.has_left()));
     let temp = daemon._temp;
     drop(daemon.hub);
@@ -695,7 +697,7 @@ fn rows_of_a_host_away_still_move() {
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
     let (one, two) = (spawn(&desk, &folder, "one"), spawn(&desk, &folder, "two"));
     assert!(until(|| core.sessions(host.clone()).len() == 2));
-    desk.send(Call::Shutdown);
+    desk.send(Call::Shutdown { if_idle: false });
     assert!(until(|| core.hosts()[0].status.kind != HostKind::Connected));
     let before = core.sessions(host.clone());
     assert_eq!(before.len(), 2, "the rows stay while the host is away");

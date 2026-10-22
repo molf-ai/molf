@@ -28,6 +28,11 @@ const NOTICE_EVERY: Duration = Duration::from_secs(1);
 impl Hub {
     pub(super) fn on_session_event(self: &Arc<Self>, entry: &Arc<Entry>, incarnation: u32, event: Event) {
         let id = entry.id;
+        // Every event moves what the holder should keep: how far output was
+        // read, the title, the agent's state.
+        if !matches!(event, Event::Exited(_)) {
+            self.note_later(entry);
+        }
         match event {
             // The hot path: every chunk a program prints. No lock but the
             // pump's flag.
@@ -97,6 +102,10 @@ impl Hub {
                     return;
                 }
                 entry.meta.lock().unwrap().agent.reset();
+                // The holder waits for a word after the program's end.
+                if let Some(session) = entry.live() {
+                    session.release();
+                }
                 if registry.remove(id) == Removed::Listed {
                     registry.broadcast(Update::SessionRemoved { session: id });
                 }

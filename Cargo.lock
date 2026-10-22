@@ -4710,6 +4710,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "molf-hold"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "molf-keymap"
 version = "0.1.0"
 dependencies = [
@@ -4737,6 +4745,7 @@ version = "0.1.0"
 dependencies = [
  "molf-client",
  "molf-core",
+ "molf-hold",
  "molf-platform",
  "molf-proto",
  "molf-server",
@@ -4790,6 +4799,7 @@ dependencies = [
  "i18n-embed-fl",
  "libc",
  "molf-client",
+ "molf-hold",
  "molf-platform",
  "molf-proto",
  "molf-session",
@@ -4815,6 +4825,7 @@ dependencies = [
  "base64 0.23.1",
  "ghostty-vt",
  "libc",
+ "molf-hold",
  "molf-platform",
  "tracing",
  "windows-sys 0.61.2",

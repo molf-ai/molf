@@ -101,6 +101,9 @@ pub(super) struct Launch {
     pub(super) cwd: Option<PathBuf>,
     /// Where `molf` was started: the first terminal opens here (W12).
     pub(super) start_dir: PathBuf,
+    /// `molf --stop-all`: once the sessions are in, ask whether to stop
+    /// them all (the tray's Stop all sessions, holders.md).
+    pub(super) stop_all: bool,
 }
 
 pub struct Shell {
@@ -193,6 +196,7 @@ impl Shell {
         settings: Store<GuiSettings>,
         keymap: molf_keymap::Keymap,
         launch_cwd: Option<PathBuf>,
+        stop_all: bool,
         json: bool,
         cx: &mut App,
     ) -> Entity<Shell> {
@@ -204,7 +208,7 @@ impl Shell {
             // Not the window process's own working directory, which is
             // whatever the launcher happened to use.
             .unwrap_or_else(|| molf_core::window::home_or_root(dirs.home.as_deref()));
-        let launch = Launch { cwd: launch_cwd, start_dir };
+        let launch = Launch { cwd: launch_cwd, start_dir, stop_all };
         let remote: RemoteBackend =
             Box::new(|name, dirs, encoding| Box::new(driver::Remote::new(name.to_string(), dirs, encoding)));
         let wiring = Wiring { here: backend, remote, batch: BATCH, encoding };
@@ -309,7 +313,7 @@ impl Shell {
     ) -> Entity<Shell> {
         let settings = Store::<GuiSettings>::open(dirs.settings_file(), molf_platform::Platform::Linux);
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), molf_platform::Platform::Linux);
-        let launch = Launch { cwd, start_dir };
+        let launch = Launch { cwd, start_dir, stop_all: false };
         let wiring = Wiring { here: backend, remote, batch: Duration::ZERO, encoding: Encoding::MessagePack };
         Self::new(dirs, settings, keymap, wiring, launch, cx)
     }
@@ -335,15 +339,37 @@ impl Shell {
         cx.quit();
     }
 
-    /// `workspace::QuitAndStopSessions` (DM4): the daemon stops with every
-    /// session, the window with it; and it is not started again by itself.
-    pub fn quit_and_stop(&mut self, cx: &mut Context<Self>) {
+    /// `workspace::StopAllSessions` (DM4, D302): every session of this
+    /// machine ends, and the windows with them. With a program running the
+    /// daemon refuses, naming one, and `window` — or the window in front —
+    /// asks the person; with only shells at their prompts nothing is asked.
+    /// This machine's: the others are not this window's to stop.
+    pub fn stop_all_sessions(&mut self, window: Option<AnyWindowHandle>, _: &mut Context<Self>) {
+        if !self.connected_to(LOCAL) {
+            return;
+        }
+        self.request(LOCAL, Call::Shutdown { if_idle: true }, move |shell, result, cx| match result {
+            CallResult::Ok => shell.quit(cx),
+            CallResult::Error(error) if error.reason() == Some(molf_proto::RefusedReason::ProgramRunning) => {
+                let running = error.running().unwrap_or(1) as usize;
+                let program = error.program().unwrap_or_default().to_string();
+                let Some(window) = window.or_else(|| shell.handle(shell.active_window())) else { return };
+                let _ = cx.update_window(window, |_, window, cx| {
+                    crate::gui::sessions::ask_stop_all(running, &program, window, cx);
+                });
+            }
+            CallResult::Error(error) => shell.fail(LOCAL, &error, cx),
+            _ => {}
+        });
+    }
+
+    /// The yes to Stop all sessions: whatever runs, it ends; and the windows
+    /// leave once the daemon has said so — or at once, if it cannot.
+    pub fn stop_all_sessions_now(&mut self, cx: &mut Context<Self>) {
         self.leave(cx);
         self.save(cx);
         self.flush();
-        // Whatever the answer — even none, when the link is already down.
-        // This machine's daemon: the others are not this window's to stop.
-        self.request(LOCAL, Call::Shutdown, |_, _, cx| cx.quit());
+        self.request(LOCAL, Call::Shutdown { if_idle: false }, |_, _, cx| cx.quit());
     }
 
     /// The window process is going: no link tries anything any more.
@@ -421,8 +447,9 @@ impl Shell {
             }
             // Only the seat's holder is asked, and that is this machine's
             // window (A4); the link keeps what comes before its list.
-            Update::OpenWindow { request_id, cwd } => {
-                let request = molf_core::link::window::OpenRequest { request_id, cwd: cwd.map(PathBuf::from) };
+            Update::OpenWindow { request_id, cwd, stop_all } => {
+                let request =
+                    molf_core::link::window::OpenRequest { request_id, cwd: cwd.map(PathBuf::from), stop_all };
                 self.drive(host, molf_core::link::window::Event::OpenAsked(request), cx);
             }
             // Stopped on purpose — from a window, the tray or `molf --stop` —
@@ -432,6 +459,13 @@ impl Shell {
             // host's daemon stopping closes nothing here: its section
             // says so (spec/remote.md RM11).
             Update::ShuttingDown => self.drive(host, molf_core::link::window::Event::ShuttingDown, cx),
+            // The daemon leaves for another and its sessions stay: typing
+            // is held for the next one, and the host looks connected for a
+            // moment longer (holders.md, «Нажатия в разрыве»).
+            Update::Restarting => {
+                self.link(host).driver.client().hold_input();
+                self.drive(host, molf_core::link::Event::Restart, cx);
+            }
             // What `Subscribe` answered, a part at a time (D259). The
             // problems sit beside the configuration's, with the same badge;
             // each daemon says whether it recognises, and which one does is
@@ -464,7 +498,16 @@ impl Shell {
 
     /// A second `molf` handed its request over (A4): a new window with a
     /// terminal in its folder, or, without a folder, the last window raised.
-    pub(in crate::gui) fn on_open_window(&mut self, request_id: String, cwd: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub(in crate::gui) fn on_open_window(
+        &mut self,
+        request_id: String,
+        cwd: Option<PathBuf>,
+        stop_all: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if stop_all {
+            self.stop_all_sessions(None, cx);
+        }
         match cwd {
             Some(dir) => self.spawn_at(LOCAL, dir, Place::NewWindow { bounds: None }, cx),
             None => {

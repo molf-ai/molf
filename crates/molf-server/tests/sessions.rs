@@ -290,17 +290,17 @@ fn the_gui_seat_is_taken_once_and_open_window_goes_to_its_holder() {
     // The loser hands its request to the winner (A4).
     let asker = late.client.clone();
     let answer = std::thread::spawn(move || {
-        asker.call_blocking(Call::OpenWindow { request_id: "req-1".into(), cwd: Some(WirePath::from("/tmp")) }, WAIT)
+        asker.call_blocking(Call::OpenWindow { request_id: "req-1".into(), cwd: Some(WirePath::from("/tmp")), stop_all: false }, WAIT)
     });
     let asked = gui.wait_for(|u| match u {
-        Update::OpenWindow { request_id, cwd } => Some((request_id.clone(), cwd.clone())),
+        Update::OpenWindow { request_id, cwd, .. } => Some((request_id.clone(), cwd.clone())),
         _ => None,
     });
     assert_eq!(asked, Some(("req-1".to_string(), Some(WirePath::from("/tmp")))));
     gui.ok(Call::WindowOpened { request_id: "req-1".into() });
     assert!(matches!(answer.join().unwrap(), CallResult::Ok));
     // The same request again does not open a second window.
-    late.ok(Call::OpenWindow { request_id: "req-1".into(), cwd: Some(WirePath::from("/tmp")) });
+    late.ok(Call::OpenWindow { request_id: "req-1".into(), cwd: Some(WirePath::from("/tmp")), stop_all: false });
     assert!(gui.events.try_recv().is_err());
 
     // The seat is free again once its holder is gone.
@@ -318,7 +318,7 @@ fn a_window_request_is_answered_when_the_gui_dies_before_opening_it() {
     let asker = connect(&daemon);
     let client = asker.client.clone();
     let answer = std::thread::spawn(move || {
-        client.call_blocking(Call::OpenWindow { request_id: "req-1".into(), cwd: None }, WAIT)
+        client.call_blocking(Call::OpenWindow { request_id: "req-1".into(), cwd: None, stop_all: false }, WAIT)
     });
     assert!(gui.wait_for(|u| matches!(u, Update::OpenWindow { .. }).then_some(())).is_some());
     drop(gui);
@@ -378,7 +378,7 @@ fn after_shutdown_the_next_daemon_starts_with_no_sessions() {
     let daemon = start();
     let peer = connect(&daemon);
     let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]);
-    peer.ok(Call::Shutdown);
+    peer.ok(Call::Shutdown { if_idle: false });
     assert!(peer.wait_for(|u| matches!(u, Update::ShuttingDown).then_some(())).is_some(), "said before leaving");
     assert!(until(|| daemon.hub.has_left()), "the daemon left");
     drop(peer);
@@ -425,14 +425,14 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
     };
     let mut launch = launcher;
     let stream =
-        molf_client::daemon::ensure(&dirs, "test", Some(&mut launch), false, &molf_client::daemon::Wait::default())
+        molf_client::daemon::ensure(&dirs, "test", Some(&mut launch), None, false, &molf_client::daemon::Wait::default())
             .expect("a daemon");
     let (_framed, _hello) = molf_client::over(stream, Encoding::Json, ClientHello::window("test")).expect("connected");
     assert_eq!(started.lock().unwrap().len(), 1);
 
     let mut never = || panic!("a running daemon is not started again");
     let again =
-        molf_client::daemon::ensure(&dirs, "test", Some(&mut never), false, &molf_client::daemon::Wait::default());
+        molf_client::daemon::ensure(&dirs, "test", Some(&mut never), None, false, &molf_client::daemon::Wait::default());
     assert!(again.is_ok());
 }
 
@@ -463,7 +463,7 @@ fn a_daemon_on_its_way_is_waited_for_not_started_again() {
         Ok(())
     };
     let stream =
-        molf_client::daemon::ensure(&dirs, "test", Some(&mut start), false, &molf_client::daemon::Wait::default());
+        molf_client::daemon::ensure(&dirs, "test", Some(&mut start), None, false, &molf_client::daemon::Wait::default());
     let _daemon = binding.join().unwrap();
     assert!(stream.is_ok());
     assert_eq!(starts.load(Ordering::Relaxed), 0, "a second daemon was started");
@@ -504,7 +504,7 @@ fn a_daemon_taking_the_lock_is_waited_for_not_named() {
         starts.fetch_add(1, Ordering::Relaxed);
         Ok(())
     };
-    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), false, &Default::default());
+    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), None, false, &Default::default());
     let _daemon = binding.join().unwrap();
     assert!(stream.is_ok(), "{:?}", stream.err());
     assert_eq!(starts.load(Ordering::Relaxed), 0);
@@ -529,7 +529,7 @@ fn a_socket_that_answers_is_checked_for_its_build() {
         })
     };
     let mut start = || Ok(());
-    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), false, &Default::default());
+    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), None, false, &Default::default());
     let _daemon = binding.join().unwrap();
     assert!(
         matches!(&stream, Err(molf_client::daemon::NoDaemon::OtherBuild { build, .. }) if build == "a1b2c3d"),
@@ -548,7 +548,7 @@ fn a_daemon_of_another_build_and_this_protocol_is_joined() {
     let lock = hold_lock(&dirs, &molf_platform::running::record(std::process::id(), "a1b2c3d", "test"));
     let _daemon = molf_server::run_in_process(dirs.clone()).expect("bound");
     let mut never = || panic!("a daemon that answers is not started again");
-    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut never), false, &Default::default());
+    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut never), None, false, &Default::default());
     assert!(stream.is_ok(), "{:?}", stream.err());
     drop(lock);
 }
@@ -574,7 +574,7 @@ fn a_daemon_that_never_came_is_started_again() {
         }
         Ok(())
     };
-    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), false, &Default::default());
+    let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut start), None, false, &Default::default());
     assert!(stream.is_ok());
     assert_eq!(starts, 2);
     assert!(begun.elapsed() >= std::time::Duration::from_secs(2), "started again only after two seconds");

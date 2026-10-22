@@ -88,8 +88,8 @@ fn two_at_once() {
 
 /// What survives what (DM13): a crashed window leaves the daemon and its
 /// processes untouched, and a new window puts back the layout that was
-/// written; a crashed daemon takes its sessions with it, and the window
-/// comes back with one fresh shell.
+/// written; a crashed daemon leaves them in their holders, and the next one
+/// takes them over (holders.md).
 #[test]
 fn restore() {
     let mut app = App::launch();
@@ -102,8 +102,12 @@ fn restore() {
     app.type_line(marked, &format!("sh -c 'echo {mark}; sleep 600'"));
     app.wait_output(&mark, SOON);
     let daemon = app.daemons()[0];
-    let sleeper = wait_until("the sleep under the daemon", SOON, || {
-        procs::descendants(daemon).into_iter().find(|(_, line)| line == "sleep 600").map(|(pid, _)| pid)
+    let sleeper = wait_until("the sleep under a holder", SOON, || {
+        app.holders()
+            .into_iter()
+            .flat_map(procs::descendants)
+            .find(|(_, line)| line == "sleep 600")
+            .map(|(pid, _)| pid)
     });
     let before = app.sessions().unwrap();
     let layout = app.wait_layout("two windows with bounds", |l| {
@@ -123,18 +127,22 @@ fn restore() {
     app.wait_screen(marked, "the mark still on the screen", |s| s.contains(&mark));
     wait_until("both windows on screen again", SOON, || (app.windows_on_screen().len() == 2).then_some(()));
 
-    // The daemon crashes with the window. A new window starts a new daemon,
-    // which has none of the old sessions: one fresh shell.
+    // The daemon — master and worker — crashes with the window. A new
+    // window starts a new daemon, which takes the sessions over.
     let run = app.observer().run();
-    procs::kill(daemon);
+    for pid in std::iter::once(daemon).chain(app.workers()) {
+        procs::kill(pid);
+    }
     app.kill_window();
     wait_until("the old daemon gone", SOON, || (!procs::alive(daemon)).then_some(()));
+    assert!(procs::alive(sleeper), "the program outlives its daemon");
     app.relaunch();
-    let after = wait_until("one fresh shell", SOON, || app.sessions().filter(|s| s.len() == 1));
-    assert!(before.iter().all(|s| s.id != after[0].id), "none of the old sessions");
+    let after = wait_until("the same sessions", SOON, || app.sessions().filter(|s| s.len() == before.len()));
+    assert_eq!(identities(&after), identities(&before), "the same ids, names and order");
     assert_ne!(app.daemons(), vec![daemon], "a new daemon");
     assert_ne!(app.observer().run(), run, "a new run");
-    wait_until("the sleep gone with the old daemon", SOON, || (!procs::alive(sleeper)).then_some(()));
+    app.wait_screen(marked, "the mark after the daemon's death", |s| s.contains(&mark));
+    assert!(procs::alive(sleeper), "the same program");
 }
 
 /// The tray's process lives exactly as long as the daemon (TR2) and is a

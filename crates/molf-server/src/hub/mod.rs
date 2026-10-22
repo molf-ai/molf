@@ -30,6 +30,7 @@
 mod agents;
 mod clients;
 mod events;
+mod holders;
 mod net;
 mod presence;
 mod sessions;
@@ -60,6 +61,7 @@ use crate::{
     signal::Signal,
     timing::Timing,
     tray::Tray,
+    Words,
 };
 
 /// How long `Shutdown` waits for ptys to end after SIGHUP before leaving.
@@ -75,6 +77,8 @@ pub struct Hub {
     pub started: Instant,
     /// The waits a test shortens (`timing`).
     pub timing: Timing,
+    /// What the daemon itself writes on a screen (`Words`).
+    words: Words,
     clock: Clock,
     /// Tells whoever owns the daemon that it is time to go.
     leaving: Sender<()>,
@@ -123,11 +127,12 @@ pub struct Parts {
     pub addresses: Box<dyn AddressSource>,
     pub settings: Arc<SettingsFile>,
     pub timing: Timing,
+    pub words: Words,
 }
 
 impl Hub {
     pub fn new(parts: Parts) -> Arc<Self> {
-        let Parts { dirs, config, launcher, tray, leaving, addresses, settings, timing } = parts;
+        let Parts { dirs, config, launcher, tray, leaving, addresses, settings, timing, words } = parts;
         let clock = Clock::start();
         Arc::new_cyclic(|hub: &Weak<Hub>| {
             let net = Arc::new(Net::new(hub.clone(), &dirs, addresses));
@@ -136,6 +141,7 @@ impl Hub {
                 run: new_run_id(),
                 started: Instant::now(),
                 timing,
+                words,
                 machine: molf_client::machine::local(&dirs),
                 clock,
                 launcher,
@@ -234,8 +240,10 @@ impl Hub {
         });
     }
 
-    /// `Shutdown` (DM4): ptys get SIGHUP, and the process ends once they are
-    /// gone. The next daemon starts with none (DM13).
+    /// `Shutdown` (DM4): every holder hangs its program up, and the process
+    /// ends once they are gone. The next daemon starts with none (DM13): the
+    /// `stopping` file says so to one that comes before the stop is done —
+    /// after a crash half-way through it.
     pub fn shutdown(self: &Arc<Self>) {
         let entries = {
             let mut registry = self.registry.lock().unwrap();
@@ -248,6 +256,9 @@ impl Hub {
             registry.tell_everyone(Update::ShuttingDown);
             registry.all().cloned().collect::<Vec<Arc<Entry>>>()
         };
+        if let Err(error) = std::fs::write(self.dirs.stopping(), b"") {
+            tracing::warn!("stopping not written: {error}");
+        }
         for entry in &entries {
             if let Some(session) = entry.live() {
                 session.kill();

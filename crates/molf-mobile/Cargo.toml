@@ -50,6 +50,8 @@ tracing-android = "0.2"
 
 [dev-dependencies]
 molf-server.workspace = true
+# The daemon in the tests starts its sessions under holders.
+molf-hold.workspace = true
 molf-session.workspace = true
 molf-platform.workspace = true
 tempfile = "3"

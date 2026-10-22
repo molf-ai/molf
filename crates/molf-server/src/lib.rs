@@ -20,6 +20,7 @@ mod entry;
 mod hub;
 mod launch;
 mod lifecycle;
+pub mod master;
 mod names;
 mod net;
 mod presence;
@@ -52,54 +53,74 @@ pub use crate::{
     tray::StartTray,
 };
 
-/// Runs as the daemon: detach, take the lock, bind, serve, and leave when
-/// the hub says so. Returns only when another daemon already holds the lock.
-/// `tray` starts the tray's process (TR2); `None` runs without one. `build`
-/// is the build's identifier (D204), written into the lock with the pid. `settle` runs
-/// once this process is the daemon and before anyone is served, on its only
-/// thread: where the environment is made the login shell's (D208).
-pub fn run(
+/// What the daemon itself writes where a person reads it — on a screen,
+/// seen by every client alike. The library has no catalogue (L3); the
+/// program that runs it hands the words in from its own.
+#[derive(Debug, Clone)]
+pub struct Words {
+    /// The dim line on a screen whose earlier output could not be restored.
+    pub history_lost: String,
+}
+
+impl Words {
+    /// The keys themselves, for a daemon inside a test.
+    pub fn for_tests() -> Self {
+        Self { history_lost: "terminal-history-lost".into() }
+    }
+}
+
+/// Runs as the worker, under the master (`master.rs`): bind, take over the
+/// holders a daemon before left, serve, and leave when the hub says so —
+/// always with exit code 0, the one way out on purpose; a panic aborts,
+/// and the master starts another worker. `tray` starts the tray's process
+/// (TR2); `None` runs without one. `build` is the build's identifier
+/// (D204). `settle` runs before anyone is served, on the only thread: where
+/// the environment is made the login shell's (D208).
+pub fn worker(
     dirs: Dirs,
     tray: Option<StartTray>,
     build: &str,
     timing: Timing,
+    words: Words,
     settle: impl FnOnce(),
 ) -> std::io::Result<()> {
-    lifecycle::daemonise(&dirs)?;
     abort_on_panic();
-    // The lock decides which of several daemons started at the same moment
-    // gets to be the daemon. Every loser must leave before touching the
-    // socket file: unlinking a socket the winner just bound is how you end up
-    // with two daemons serving two different sets of sessions (DM2).
-    let Some(lock) = lifecycle::try_lock(&dirs, build)? else {
-        return Ok(());
-    };
+    molf_platform::process::raise_file_limit();
+    // The master is the worker's parent and its standard input's other
+    // end. Without it the worker goes on, unwatched, until it leaves on its
+    // own: the sessions are what matters, and they are here.
+    molf_platform::process::on_input_closed(|| tracing::warn!("the master is gone; running on without it"));
     // The ConPTY is chosen from the environment the daemon was started
     // with, where `MOLF_CONPTY` is; after the log took stderr, so the
     // choice is in it.
     molf_session::choose_conpty();
     settle();
-    let listener = lifecycle::bind(&dirs, &lock)?;
-    // After `bind`: the helper's first act is to connect.
-    let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses), timing);
+    // The master holds the lock, which is what makes replacing a socket
+    // left behind safe here.
+    let listener = lifecycle::bind(&dirs)?;
+    let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses), timing, words);
     // The same orderly stop as `Shutdown` (DM4): every client hears
-    // `ShuttingDown` first. It is how a client of another build stops this
-    // daemon — `molf --stop`, `proxy --replace`, Restart in a window, which
-    // cannot speak its protocol (D204) — and how a service manager does;
-    // killed outright, every window of this build would take the end for a
-    // crash and start the daemon again within a second (PR16).
+    // `ShuttingDown` first. It is how `molf --stop` and a service manager
+    // stop it, through the master; killed outright, every window of this
+    // build would take the end for a crash and start the daemon again
+    // within a second (PR16).
     let asked = daemon.hub.clone();
     molf_platform::process::on_leave("daemon", move || {
         tracing::info!("shutting down: asked to leave");
         asked.shutdown();
     })?;
+    // A window of another build replaces this daemon with its own, and the
+    // sessions stay (holders.md, «Окно ставит свою сборку»).
+    let asked = daemon.hub.clone();
+    molf_platform::process::on_restart("daemon", move || {
+        tracing::info!("restarting: asked to leave for another build");
+        asked.restart();
+    })?;
     let hub = daemon.hub.clone();
     tracing::info!(build, run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
     std::thread::Builder::new().name("accept".into()).spawn(move || server::listen(listener, hub))?;
     let _ = leaving.recv();
-    lock.clear();
     daemon.close();
-    // The lock goes with the process; nothing after this needs it.
     std::process::exit(0)
 }
 
@@ -121,7 +142,7 @@ pub fn run_in_process_with(
     dirs.ensure_runtime()?;
     let _ = std::fs::remove_file(dirs.socket());
     let listener = molf_platform::socket::UnixListener::bind(dirs.socket())?;
-    let (daemon, leaving) = Daemon::assemble(dirs, None, addresses, timing);
+    let (daemon, leaving) = Daemon::assemble(dirs, None, addresses, timing, Words::for_tests());
     let hub = daemon.hub.clone();
     let serving = hub.clone();
     std::thread::spawn(move || server::listen(listener, serving));
@@ -160,6 +181,17 @@ impl InProcess {
         }
     }
 
+    /// Leaves as a daemon that crashes does: no holder hears a word, and
+    /// the next daemon on these directories takes the sessions over.
+    pub fn crash(&self) {
+        self.hub.abandon_all();
+    }
+
+    /// Leaves for another daemon, the sessions kept (`Hub::restart`).
+    pub fn restart(&self) {
+        self.hub.restart();
+    }
+
     /// Whether the daemon has decided to leave and closed what it owns.
     pub fn has_left(&self) -> bool {
         self.left.load(Ordering::Acquire)
@@ -182,6 +214,15 @@ impl InProcess {
     }
 }
 
+/// A test's daemon ends its sessions with it. A session belongs to its
+/// holder, which outlives a test's process as it outlives a daemon's: left
+/// alone, every test would leave its programs running.
+impl Drop for InProcess {
+    fn drop(&mut self) {
+        self.hub.hang_up_all();
+    }
+}
+
 /// Everything that lives as long as the daemon, in one place: the hub and
 /// the watch on `daemon.json`. Dropped nowhere by accident, and closed in
 /// one order.
@@ -198,6 +239,7 @@ impl Daemon {
         tray: Option<StartTray>,
         addresses: Box<dyn AddressSource>,
         timing: Timing,
+        words: Words,
     ) -> (Self, Receiver<()>) {
         let config = settings::open(&dirs);
         let launcher = Launcher::install(&dirs);
@@ -211,8 +253,12 @@ impl Daemon {
             addresses,
             settings: config.file(),
             timing,
+            words,
         });
         config.attach(&hub);
+        // Before the first client: a window that comes sees the sessions
+        // that were there before.
+        hub.adopt_holders();
         hub.net().start();
 
         let pumping = hub.clone();
@@ -232,17 +278,21 @@ impl Daemon {
     /// be written to the clients.
     fn close(self) {
         let _ = std::fs::remove_file(self.hub.dirs.socket());
+        // A stop got as far as here: the next daemon need not end anything.
+        let _ = std::fs::remove_file(self.hub.dirs.stopping());
         self.hub.net().stop();
         self.hub.drain_outboxes();
         tracing::info!("leaving");
     }
 }
 
-/// A panic anywhere ends the daemon. Unwinding would leave a poisoned lock
+/// A panic anywhere ends the worker. Unwinding would leave a poisoned lock
 /// behind — every later call on it panics in turn — or a dead helper thread
 /// such as the clock, and the result is a daemon that accepts connections
-/// and serves none of them. Dying is the recovery that is designed: the next
-/// window starts a new daemon — empty (DM13), but one that works.
+/// and serves none of them. Dying is the recovery that is designed: the
+/// master starts another worker, which takes the sessions over from their
+/// holders. `abort` is not exit code 0, so the master never takes it for a
+/// worker that left on purpose.
 ///
 /// A hook rather than `panic = "abort"` in the profile: a profile is the
 /// whole workspace's, and the window, built from it too, need not go down

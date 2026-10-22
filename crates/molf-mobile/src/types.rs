@@ -190,7 +190,7 @@ impl From<molf_core::status::Standing> for HostStatus {
         let action = standing.action.and_then(|action| match action {
             Action::Retry => Some(HostAction::TryAgain),
             Action::Pair => Some(HostAction::PairAgain),
-            Action::Start | Action::Restart => None,
+            Action::Start | Action::Restart | Action::Bring | Action::Reopen => None,
         });
         Self { kind, reason, action }
     }

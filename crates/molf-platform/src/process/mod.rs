@@ -55,6 +55,28 @@ pub fn on_leave(role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result
     imp::on_leave(role, asked)
 }
 
+/// Asks `pid`, a daemon of a build with holders, to leave and keep its
+/// sessions for the next one (docs/plan/holders.md): `SIGUSR1` on Unix, its
+/// restart event on Windows. A signal and not a call: it means the same to
+/// every build, whichever protocol it speaks.
+pub fn restart(role: &str, pid: u32) -> io::Result<()> {
+    imp::restart(role, pid)
+}
+
+/// Calls `asked` on a thread of its own when somebody asks this process to
+/// restart (`restart`).
+pub fn on_restart(role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    imp::on_restart(role, asked)
+}
+
+/// The soft limit on open files up to the hard one: launchd gives 256 on
+/// macOS, and a daemon holds two per session — the socket to its holder and
+/// the pty's master (herdr ran out at about forty panes). Nothing to raise
+/// on Windows.
+pub fn raise_file_limit() {
+    imp::raise_file_limit()
+}
+
 /// Calls `closed` on a thread of its own once this process's standard input
 /// hangs up — the word that whoever started it over a pipe is gone, for a
 /// process with no terminal to send it `SIGHUP`. Watched for the hang-up

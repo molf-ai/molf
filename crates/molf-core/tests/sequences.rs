@@ -176,7 +176,7 @@ fn window_sequence(seed: u64, log: &mut Vec<String>) {
             0 => Event::Seat(attempt, if rng.chance(2) { Seat::Taken } else { Seat::HeldElsewhere { restored: true } }),
             1 => Event::Refused(
                 attempt,
-                Refusal::OtherBuild { daemon: "old".into(), this: "new".into(), sessions: Some(1) },
+                Refusal::OtherBuild { daemon: "old".into(), this: "new".into(), sessions: Some(1), keeps: false },
             ),
             2 => Event::Question,
             3 => Event::Answered { no: rng.chance(3) },

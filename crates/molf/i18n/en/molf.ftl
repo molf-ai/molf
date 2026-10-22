@@ -18,29 +18,29 @@ cli-server-missing = molf-server is missing: it should be at { $path }.
 
 tray-title = molf
 tray-sessions = { $count ->
-    [one] { $count } session
-   *[other] { $count } sessions
+    [one] { $count } session running
+   *[other] { $count } sessions running
 }
 tray-agents-waiting = { $count ->
     [one] { $count } agent waiting
    *[other] { $count } agents waiting
 }
 tray-open-window = Open window
-tray-stop-daemon = Stop daemon
+tray-stop-all-sessions = Stop all sessions
 
-daemon-connecting = Connecting to the daemon…
-daemon-connecting-on = Connecting to the daemon on { $host }…
-daemon-reconnecting = The connection to the daemon was lost. Reconnecting…
-daemon-reconnecting-on = The connection to the daemon on { $host } was lost. Reconnecting…
-daemon-failed = The daemon could not be started. See { $log }
-daemon-failed-on = The daemon on { $host } could not be started. See { $log }
-daemon-seat-taken = Another molf window is connected to the daemon now. This one no longer follows it; close it and use the other.
-daemon-seat-taken-on = Another molf window is connected to the daemon on { $host } now. This one no longer follows it; close it and use the other.
+daemon-connecting = Connecting…
+daemon-connecting-on = Connecting to { $host }…
+daemon-reconnecting = The connection to the sessions was lost. Reconnecting…
+daemon-reconnecting-on = The connection to { $host } was lost. Reconnecting…
+daemon-failed = molf could not start its sessions. See { $log }
+daemon-failed-on = molf on { $host } could not start its sessions. See { $log }
+daemon-seat-taken = Another molf window follows these sessions now. This one no longer does; close it and use the other.
+daemon-seat-taken-on = Another molf window follows the sessions on { $host } now. This one no longer does; close it and use the other.
 daemon-net-listen = This entry of net.listen in daemon.json is not listened on. { $detail }
-daemon-net-identity = The daemon cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
+daemon-net-identity = molf cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
 device-paired = { $name } paired.
-daemon-no-session-list = The daemon did not send the list of sessions: { $reason } Restart molf to try again.
-daemon-no-session-list-on = The daemon on { $host } did not send the list of sessions: { $reason } Restart molf to try again.
+daemon-no-session-list = The list of sessions did not come: { $reason } Restart molf to try again.
+daemon-no-session-list-on = The list of sessions on { $host } did not come: { $reason } Restart molf to try again.
 # A problem of another host's daemon: where, on which host.
 problem-place-on = { $host }: { $place }
 
@@ -63,14 +63,14 @@ error-refused-no-address = No interface named in net.listen has an address.
 error-refused-queue-full = The program is not reading its input. Nothing was sent.
 error-refused-session-running = The session still has a running process.
 error-refused-program-running = A program is running in the session.
-error-refused-shutting-down = The daemon is shutting down.
-error-refused-shutting-down-on = The daemon on { $host } is shutting down.
+error-refused-shutting-down = molf is stopping its sessions.
+error-refused-shutting-down-on = molf on { $host } is stopping its sessions.
 error-stale = The history moved in the meantime. Nothing was copied; select again.
 error-stale-incarnation = That process has already been replaced. Nothing was sent.
 error-too-large = Too large to send at once.
 error-unknown = It is not known whether that took effect. Check before trying again.
-error-unsupported = This daemon does not support that.
-error-unsupported-on = The daemon on { $host } does not support that.
+error-unsupported = molf here does not support that.
+error-unsupported-on = molf on { $host } does not support that.
 
 search-close = Close search
 search-no-match = No matches
@@ -120,7 +120,7 @@ cmd-workspace-command-palette = Command palette
 cmd-workspace-switch-session = Switch session
 cmd-workspace-new-window = New window
 cmd-workspace-quit = Quit
-cmd-workspace-quit-and-stop-sessions = Quit and stop all sessions
+cmd-workspace-stop-all-sessions = Stop all sessions
 
 cmd-sessions-select-next = Next session
 cmd-sessions-select-previous = Previous session
@@ -168,7 +168,7 @@ cmd-daemon-paired-devices = Paired devices
 
 pair-title = Pair a phone
 pair-paired-title = Paired
-pair-opening = Asking the daemon for a code…
+pair-opening = Asking for a code…
 pair-step-open = Open molf on your phone.
 pair-step-tap = Tap Pair a host. With a host already paired, it is in the host list.
 pair-step-scan = Point the camera at this code.
@@ -298,6 +298,10 @@ host-restart-body = { $count ->
 host-restart-body-unknown = It runs another build. Its sessions will close.
 host-restart = Restart
 host-not-now = Not now
+window-updated = molf was updated on this computer.
+window-updated-reopen = Reopen
+host-other-build = { $host } runs another build of molf. Its sessions keep running.
+host-other-build-restart = Restart with this build
 session-offline = offline
 host-pick-placeholder = Which host?
 host-pick-none = No host is connected.
@@ -317,6 +321,13 @@ ask-other = ssh asks
 ask-not-kept = Asked by ssh. molf does not keep it.
 ask-connect = Connect
 ask-trust = Trust
+stop-all-confirm-title = { $running ->
+    [one] A program is running. Stop all sessions?
+   *[other] { $running } programs are running. Stop all sessions?
+}
+stop-all-confirm-body = { $program } and everything else in molf ends.
+stop-all-confirm-body-unnamed = Everything in molf ends.
+stop-all-confirm-ok = Stop all
 stop-confirm-title = Stop the session?
 stop-confirm-body = { $program } is running in “{ $name }”. Stopping the session ends it too.
 stop-confirm-body-unnamed = A program is running in “{ $name }”. Stopping the session ends it too.
@@ -349,8 +360,8 @@ voice-stop-here = Stop and paste here
 voice-discard = Discard the recording
 # How long the microphone has been open, as a clock: 0:07, 1:42.
 voice-elapsed = { $minutes }:{ $seconds }
-voice-no-api-key = Dictation needs an API key: set “voice.gemini.api_key” in daemon.json, or GEMINI_API_KEY in the daemon’s environment.
-voice-no-api-key-on = Dictation needs an API key on { $host }: set “voice.gemini.api_key” in its daemon.json, or GEMINI_API_KEY in its daemon’s environment.
+voice-no-api-key = Dictation needs an API key: set “voice.gemini.api_key” in daemon.json, or GEMINI_API_KEY in molf’s environment.
+voice-no-api-key-on = Dictation needs an API key on { $host }: set “voice.gemini.api_key” in its daemon.json, or GEMINI_API_KEY in molf’s environment there.
 voice-no-microphone = There is no microphone to record from.
 voice-microphone-failed = The microphone could not be opened: { $detail }
 voice-microphone-lost = The microphone went away: { $detail }
@@ -370,8 +381,8 @@ palette-placeholder = Type a command
 palette-empty = No command matches.
 palette-no-terminal = There is no terminal here.
 palette-no-tab = There is no tab here.
-palette-disconnected = The daemon is not connected.
-palette-disconnected-on = The daemon on { $host } is not connected.
+palette-disconnected = Not connected.
+palette-disconnected-on = { $host } is not connected.
 palette-unavailable = Not available from here.
 palette-no-voice = Voice input is off: set “voice.enabled” in daemon.json.
 palette-no-voice-anywhere = Voice input is off on every host: set “voice.enabled” in the daemon.json of one of them.
@@ -489,10 +500,10 @@ add-host-known = “{ $destination }” is already in this app.
 add-host-connect = Connect
 add-host-change = Change
 settings-open-file = Open { $file } in your editor
-settings-daemon-away = The daemon is not connected; its settings show once it is.
-settings-daemon-away-on = The daemon on { $host } is not connected; its settings show once it is.
-settings-daemon-asking = Asking the daemon…
-settings-daemon-asking-on = Asking the daemon on { $host }…
+settings-daemon-away = Not connected; the settings show once it is.
+settings-daemon-away-on = { $host } is not connected; its settings show once it is.
+settings-daemon-asking = Asking…
+settings-daemon-asking-on = Asking { $host }…
 settings-not-saved = Not saved: { $reason }
 settings-keymap-broken = keymap.json has an error of its own ({ $detail }). Fix that first.
 settings-keymap-not-a-keymap = keymap.json is not in the shape molf reads, so it was not changed.
@@ -617,17 +628,17 @@ settings-only-silence-about = A working microphone always hears a little noise. 
 settings-no-microphone-found = No microphone found.
 settings-no-microphone-plug = Plug one in and open this page again.
 settings-used-for = Used for
-settings-dictation-on = On in the daemon: what you say becomes text.
-settings-dictation-off = Off in the daemon: the key does nothing yet.
+settings-dictation-on = On: what you say becomes text.
+settings-dictation-off = Off: the key does nothing yet.
 
 settings-sessions = Sessions
-settings-sessions-about = How the daemon starts and keeps terminals.
+settings-sessions-about = How molf starts and keeps terminals.
 settings-shell = Shell
 settings-shell-about = What a new terminal starts. By default, your login shell.
 settings-shell-login = Login shell
 settings-shell-other = Other…
 settings-scrollback = Scrollback
-settings-scrollback-about = Lines you can scroll back per session. Kept in the daemon’s memory, never on disk: ten thousand lines of a busy session take a few megabytes.
+settings-scrollback-about = Lines you can scroll back per session. Kept in memory, never on disk: ten thousand lines of a busy session take a few megabytes.
 settings-shell-integration-note = Shell integration stays on and out of sight: it is how the session list learns a terminal’s folder. Turning it off is left to daemon.json.
 settings-running-now = Running now · { $sessions ->
     [one] one session
@@ -637,27 +648,8 @@ settings-running-now = Running now · { $sessions ->
     [one] one agent working
    *[other] { $agents } agents working
 }
-settings-restart = Restart the daemon
-settings-restart-on = Restart the daemon on { $host }
-settings-restart-about = For when it misbehaves. Every session ends with it; windows and phones reconnect on their own.
-settings-restart-button = Restart…
-settings-restart-title = Restart the daemon?
-settings-restart-title-on = Restart the daemon on { $host }?
-settings-restart-body = { $sessions ->
-    [0] No session is running.
-    [one] One session ends with it
-   *[other] { $sessions } sessions end with it
-}{ $sessions ->
-    [0] {""}
-   *[other] { $agents ->
-        [0] .
-        [one] , one agent among them still working.
-       *[other] , { $agents } agents among them still working.
-    }
-} The daemon starts again at once.
-settings-restart-confirm = Restart
 settings-stop-all = Stop every session
-settings-stop-all-about = Programs and agents in them stop; the daemon keeps running.
+settings-stop-all-about = Programs and agents in them stop. It asks first and says what is running.
 settings-stop-all-button = Stop all…
 settings-stop-all-title = { $sessions ->
     [one] Stop the one session?
@@ -669,7 +661,6 @@ settings-stop-all-body = { $agents ->
    *[other] Every program in them stops, and so do the { $agents } agents still working.
 }
 settings-stop-all-confirm = Stop all
-settings-both-ask = Both ask first and say what is running.
 
 settings-agents = Agents
 settings-agents-about = The coding agents molf follows: their state and their names.
@@ -678,7 +669,7 @@ settings-follow-title-about = When an agent names the conversation, the session 
 settings-agents-note = molf learns what an agent is doing from what the agent itself reports: Claude Code 2.1.295 or later, Codex, and any other program that speaks the Program Status Protocol. An older version runs as an ordinary program: no state, no notifications. A name you gave by hand always wins.
 
 settings-dictation = Dictation
-settings-dictation-about = Speech to text, done by the daemon for every window and device.
+settings-dictation-about = Speech to text, done once for every window and device.
 settings-dictation-switch-about = Off: the dictation key does nothing and connected devices show no microphone.
 settings-speech-model = Speech model
 settings-model = Model
@@ -687,7 +678,7 @@ settings-model-google-about = Recordings go to Google and come back as text.
 settings-provider-google = Google
 settings-model-options = options of this model
 settings-google-key = Google API key
-settings-google-key-about = Empty: read from GEMINI_API_KEY in the daemon’s environment.
+settings-google-key-about = Empty: read from GEMINI_API_KEY in molf’s environment.
 settings-key-placeholder = From GEMINI_API_KEY
 settings-key-show = Show
 settings-key-hide = Hide
@@ -742,9 +733,9 @@ settings-revoke-body = It loses this host and its connection ends now. To come b
 settings-revoke-note = Revoke forgets the device and drops its connection; to come back it scans a new code.
 
 settings-background = Background
-settings-background-about = What the daemon does when no window is open.
+settings-background-about = What molf does when no window is open.
 settings-tray = Tray icon
-settings-tray-about = Open a window, stop the daemon, see which agents wait. On Linux it needs a tray host: KDE, waybar, quickshell; GNOME with AppIndicator.
+settings-tray-about = Open a window, stop all sessions, see which agents wait. On Linux it needs a tray host: KDE, waybar, quickshell; GNOME with AppIndicator.
 settings-idle = Stop when idle
 settings-idle-about = Seconds after the last window closes with no terminal left.
-settings-idle-net = Not used while devices are let in: the daemon stays up for them.
+settings-idle-net = Not used while devices are let in: molf stays up for them.

@@ -51,6 +51,37 @@ fn event_name(role: &str, pid: u32) -> Vec<u16> {
     wide(format!("Global\\molf-{role}-{pid}-leave"))
 }
 
+fn restart_event_name(role: &str, pid: u32) -> Vec<u16> {
+    wide(format!("Global\\molf-{role}-{pid}-restart"))
+}
+
+pub fn restart(role: &str, pid: u32) -> io::Result<()> {
+    let name = restart_event_name(role, pid);
+    // SAFETY: a NUL-terminated name; the handle is owned right after.
+    let raw = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+    if raw.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let event = Handle(raw);
+    // SAFETY: an event handle we own.
+    if unsafe { SetEvent(event.raw()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub fn on_restart(role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    let name = restart_event_name(role, std::process::id());
+    // SAFETY: a NUL-terminated name; manual reset, not set.
+    let event = Handle::checked(unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) })?;
+    std::thread::Builder::new().name("restart".into()).spawn(move || {
+        // SAFETY: an event handle we own.
+        unsafe { WaitForSingleObject(event.raw(), INFINITE) };
+        asked();
+    })?;
+    Ok(())
+}
+
 pub fn leave(role: &str, pid: u32) -> io::Result<()> {
     let name = event_name(role, pid);
     // SAFETY: a NUL-terminated name; the handle is owned right after.
@@ -400,3 +431,5 @@ mod tests {
         std::fs::write(report, pid.to_string()).unwrap();
     }
 }
+
+pub fn raise_file_limit() {}

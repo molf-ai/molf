@@ -6,47 +6,31 @@
 [architecture.md](../spec/architecture.md) A2; [terminal.md](../spec/terminal.md)
 T12; [remote.md](../spec/remote.md) RM5, RM11a; [tray.md](../spec/tray.md)
 TR2, TR4; [settings.md](../spec/settings.md) C16; уточнения плана — D309.
+Windows (бывший шаг 6) сделан и проверен на стенде 2026-10-22 —
+[windows.md](../spec/windows.md) WIN9a, отступления от плана — D310.
 Здесь — то, чего ещё нет. Перезагрузка машины, вывод на диске и
 продолжение агентов — [restore.md](restore.md), [agent-resume.md](agent-resume.md).
 
-## Шаг 6. Windows
+## Вопрос владельцу: обновление на Windows без выхода
 
-Сейчас на Windows ConPTY держит рабочий, сессии с ним и уходят, а запись
-замка сторожа не называет ([windows.md](../spec/windows.md), «Расхождение»
-после WIN5). Нужно:
-
-- Сторож на ConPTY в `molf-hold` (`windows-sys`): псевдоконсоль, каналы,
-  задание сессии без kill-on-close, запуск программы — перенос из
-  `molf-session/src/pty/windows.rs` (`spawn_guard`, окружение из реестра
-  D266, `STARTF_USESTDHANDLES`, `ConptyReleasePseudoConsole`, 5 с на
-  `ClosePseudoConsole`). Опыт на стенде 2026-10-22: убитый создатель
-  ConPTY — `cmd` и OpenConsole живут, ввод, вывод и код выхода работают.
-- Канал к демону — `\\.\pipe\molf-<sid>-hold-<id>-<pid>` с DACL «только этот
-  пользователь»; ввод и размер — кадрами `INPUT` и `RESIZE` (теги уже
-  есть в `wire.rs`): дескриптор консоли не передать, `ResizePseudoConsole`
-  работает только у владельца (допущение: ввод через сторожа, а не
-  дубликатом канала — один путь).
-- Сторож — с `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP |
-  CREATE_BREAKAWAY_FROM_JOB` (WIN5); у exe описание «molf session».
-- Заблокированный exe: `molf-hold.exe`, `conpty.dll`, `OpenConsole.exe` —
-  копии в `%LOCALAPPDATA%\molf\hold\<хеш содержимого>\`, сторожа оттуда,
-  папки без живых сторожей удаляются при старте; окно запускает мастер
-  тоже из копии.
-- Передний план (WIN12) — по дереву от pid программы из `HELLO`.
-- Запись замка с полем сторожа (`lifecycle::record`) — когда всё выше
-  есть: до того окно другой сборки спрашивает, а не меняет молча.
-- `molf-hold.exe` в zip `windows-package`.
-
-Тесты: `molf-session/tests/windows.rs` через сторожа; «убит демон —
-программа жива, ввод и размер работают, демон поднят»; живые
-`windows::*`. Проверка: стенд, `cargo xtask windows`.
+План говорил «окно запускает мастер тоже из копии». Сделаны копии только
+для сторожей (D310): копия мастера одна не освобождает папку установки —
+трей `molf.exe --tray` (ребёнок рабочего) держит `molf.exe`. Варианты:
+в копию едут мастер и `molf.exe` для трея (десятки МБ на сборку);
+рабочий знает папку установки и запускает трей оттуда, а обновление
+переименовывает занятые файлы, как `install::write_if_changed`; или
+обновление на Windows — через выход (Stop all sessions) до установщика
+([desktop-release.md](desktop-release.md)).
 
 ## Проверки, которых не было
 
-- macOS (`ssh laptop`, владелец не нужен): `cargo test --workspace
-  --exclude live` (в том числе `molf-hold`, `tests/master.rs`,
-  `tests/holders.rs`); живой `macos::restore` — переписан под сторожей,
-  не запускался; `nix build` и `molf-hold` в `molf.app/Contents/MacOS`.
+- macOS (`ssh laptop`): `cargo test --workspace --exclude live` (в том
+  числе `molf-hold`, `tests/master.rs`, `tests/holders.rs`); живой
+  `macos::restore` — переписан под сторожей, не запускался; `nix build`
+  и `molf-hold` в `molf.app/Contents/MacOS`. 2026-10-22 не вышло:
+  ноутбук спал с закрытой крышкой на батарее, ssh отвечал секундами в
+  тёмных пробуждениях. Нужен владелец — открытая крышка или питание на
+  время прогона.
 
 ## Допущения, которые ещё проверить
 
@@ -58,7 +42,10 @@ TR2, TR4; [settings.md](../spec/settings.md) C16; уточнения плана 
 2. **Удалённый molf на macOS.** Упавший рабочий удалённой сборки мастер
    поднимает из своего exe; на Linux это работает и для удалённого файла
    (`/proc/self/exe`), на macOS нет: мастер пишет в лог и уходит, сессии
-   ждут окна.
+   ждут окна. Не замерено. И не только удаление: удалённая установка
+   заменяет файл через `.part` и `mv`, и на macOS мастер, похоже,
+   поднимет из `current_exe()` рабочего уже новой сборки — «мастер и
+   рабочий одной сборки» нарушится. Проверить на ноутбуке оба случая.
 3. **Разрешения macOS у подхваченных сессий.** У iTerm2 сессии под
    подхваченным сервером теряли разрешения TCC (issue 12106). Проверить
    микрофон и Local Network в подхваченной сессии на ноутбуке.

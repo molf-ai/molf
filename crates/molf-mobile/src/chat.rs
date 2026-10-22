@@ -394,8 +394,12 @@ impl Core {
         let upload = UPLOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let size = bytes.len() as u64;
         let mut offset = 0;
+        // One piece at a time, about a second of the link's pace each:
+        // the chat waits behind no more than that (D458).
+        let begun = std::time::Instant::now();
         loop {
-            let end = (offset + UPLOAD_PIECE).min(bytes.len());
+            let allowed = molf_core::upload::on_the_way(offset as u64, begun.elapsed()).min(UPLOAD_PIECE);
+            let end = (offset + allowed).min(bytes.len());
             let piece = Upload {
                 session: SessionId(session),
                 upload,

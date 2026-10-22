@@ -18,9 +18,10 @@ use crate::{SessionId, WirePath};
 /// less, and anything bigger is a mistake, not a screenshot.
 pub const UPLOAD_MAX: u64 = 20 * 1024 * 1024;
 
-/// The piece a client sends: small enough that the connection's other
-/// messages wait behind one for a fraction of a second on a slow uplink,
-/// big enough that a few in flight keep a link 330 ms away busy.
+/// The biggest piece a client sends: on a fast link, four of them keep a
+/// link 330 ms away busy. On a slow uplink a client sends smaller ones,
+/// about a second of its pace on their way (D458), so that the
+/// connection's other messages do not wait behind them.
 pub const UPLOAD_PIECE: usize = 256 * 1024;
 
 /// The largest piece the daemon takes: a client may send fewer, bigger

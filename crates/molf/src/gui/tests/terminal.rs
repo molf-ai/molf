@@ -373,6 +373,9 @@ fn huge_missing_empty_and_invalid_files_paste_nothing(cx: &mut TestAppContext) {
     );
 }
 
+/// D364, D458: a file goes in pieces, one after another; a link not yet
+/// measured has [`FIRST`](molf_core::upload::FIRST) bytes of it on the
+/// way, in two pieces, and one that answers at once gets the rest.
 #[gpui_kit::test]
 fn uploads_are_chunked_and_a_failed_later_file_pastes_no_paths(cx: &mut TestAppContext) {
     let (devbox, window, session) = far_terminal(cx, Daemon::default());
@@ -384,18 +387,29 @@ fn uploads_are_chunked_and_a_failed_later_file_pastes_no_paths(cx: &mut TestAppC
     std::fs::write(&second, b"second").unwrap();
     devbox.0.hold_uploads.set(true);
     drop_files(cx, window, &[file, second]);
-    assert_eq!(uploads(&devbox).len(), 4, "four chunks in flight at most");
+    let first = uploads(&devbox);
+    assert_eq!(first.len(), 2, "two pieces on their way");
+    assert_eq!(first.iter().map(|piece| piece.bytes.len()).sum::<usize>(), molf_core::upload::FIRST);
     assert!(pasted(cx, session).is_empty());
-    for reply in devbox.0.upload_replies.take() {
-        reply();
+    let sent_all =
+        |devbox: &Daemon| uploads(devbox).iter().map(|piece| piece.bytes.len()).sum::<usize>() == bytes.len();
+    for _ in 0..64 {
+        if sent_all(&devbox) {
+            break;
+        }
+        for reply in devbox.0.upload_replies.take() {
+            reply();
+        }
+        cx.run_until_parked();
     }
-    cx.run_until_parked();
     let sent = uploads(&devbox);
-    assert_eq!(sent.len(), 6);
     assert!(sent.iter().all(|piece| piece.upload == sent[0].upload && piece.size == bytes.len() as u64));
     assert_eq!(sent.iter().flat_map(|piece| piece.bytes.clone()).collect::<Vec<_>>(), bytes);
-    for (i, piece) in sent.iter().enumerate() {
-        assert_eq!(piece.offset, (i * molf_proto::UPLOAD_PIECE) as u64);
+    let mut offset = 0;
+    for piece in &sent {
+        assert_eq!(piece.offset, offset, "each where the one before ended");
+        assert!(piece.bytes.len() <= molf_proto::UPLOAD_PIECE);
+        offset += piece.bytes.len() as u64;
     }
     devbox.0.refuse_upload.set(true);
     devbox.0.hold_uploads.set(false);
@@ -403,7 +417,7 @@ fn uploads_are_chunked_and_a_failed_later_file_pastes_no_paths(cx: &mut TestAppC
         reply();
     }
     cx.run_until_parked();
-    assert_eq!(uploads(&devbox).len(), 7, "the second file was attempted");
+    assert_eq!(uploads(&devbox).len(), sent.len() + 1, "the second file was attempted");
     assert!(pasted(cx, session).is_empty(), "the first file's path is also withheld");
     assert!(!has(cx, window, "terminal-upload"));
 }

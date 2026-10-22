@@ -32,7 +32,9 @@
 //! - [`accounts`] — not an automaton: what a host's Claude Code accounts
 //!   are called, how their limits stand, and which one to offer;
 //! - [`worktrees`] — not an automaton: which worktrees of a repository
-//!   are old enough to clean up, and why the others are not.
+//!   are old enough to clean up, and why the others are not;
+//! - [`upload`] — not an automaton: how much of a file is on its way to a
+//!   daemon at once, by the pace its link has shown.
 //!
 //! No GPUI, UniFFI, threads, sockets or clock here: time comes in as
 //! events, and a try's number makes news of an older one stale by type.
@@ -51,5 +53,6 @@ pub mod provider;
 pub mod retry;
 pub mod sessions;
 pub mod status;
+pub mod upload;
 pub mod window;
 pub mod worktrees;

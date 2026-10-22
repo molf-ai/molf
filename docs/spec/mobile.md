@@ -517,8 +517,8 @@ D360), `chat_send` — сообщение целиком (`Submit`), видно 
 и уходит из ожидающих, когда разговор его принёс, `chat_forget`,
 `chat_interrupt` (Esc), `chat_answer`; `Listener::chat_changed`. Картинки
 (D361, D364, D365): `chat_upload(host, session, name, bytes)` — блокирует,
-пока демон не ответил на последний кусок (кусками по 256 КиБ, один за
-другим), и отвечает `ChatUpload::Uploaded { path }`, `TooLarge` (больше
+пока демон не ответил на последний кусок (один за другим, каждый — около
+секунды темпа канала, не больше 256 КиБ, D458), и отвечает `ChatUpload::Uploaded { path }`, `TooLarge` (больше
 20 МБ) или `Failed`; `chat_send_with_pictures(host, session, shown, text,
 pictures)` — сообщение, где `shown` — его вид в чате с `[Image #N]`, а
 `text` — то, что печатается агенту, с путём каждой картинки

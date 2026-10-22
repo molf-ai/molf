@@ -189,7 +189,7 @@ fn a_holder_of_another_version_is_ended() {
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     std::fs::create_dir_all(dirs.holders()).unwrap();
     let socket = molf_hold::socket_path(&dirs.holders(), 77, std::process::id());
-    let hello = molf_hold::wire::Hello { version: 999, id: 77, child: 1, base: 0, end: 0, exit: None };
+    let hello = molf_hold::wire::Hello { version: 999, id: 77, child: 1, base: 0, end: 0, exit: None, lost: false };
     let frame = molf_hold::wire::frame(molf_hold::wire::HELLO, &hello.encode());
     let fake = fake_holder(&socket, frame);
     let daemon = start_in(temp);

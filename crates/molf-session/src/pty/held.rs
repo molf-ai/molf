@@ -179,7 +179,6 @@ pub(super) fn start(
         id: id.0,
         cols: size.cols,
         rows: size.rows,
-        login: false,
         conpty: place.conpty.as_deref(),
         program,
         args: &launch.args,
@@ -214,7 +213,7 @@ pub(super) fn split(held: Held) -> Split {
     Split {
         hold,
         reader,
-        kept: Kept { snapshot, tail, base: hello.base },
+        kept: Kept { snapshot, tail, base: hello.base, lost: hello.lost },
         child: hello.child,
         exited: hello.exit,
         #[cfg(unix)]

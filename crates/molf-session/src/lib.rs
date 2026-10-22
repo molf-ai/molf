@@ -158,13 +158,16 @@ pub(crate) struct Kept {
     pub snapshot: Vec<u8>,
     pub tail: Vec<u8>,
     pub base: u64,
+    /// Output between the snapshot and `base` is gone: the daemon before
+    /// fell behind with its checkpoints and the holder's tail hit its cap.
+    pub lost: bool,
 }
 
 /// A session taken over from a holder.
 pub struct Adopted {
     pub session: Session,
     /// The snapshot the holder kept could not be read — another engine,
-    /// garbage — and the screen starts clean.
+    /// garbage — or does not reach the tail, and the screen starts clean.
     pub history_lost: bool,
 }
 
@@ -491,14 +494,19 @@ impl Session {
         read_until: u64,
         listener: Listener,
     ) -> Adopted {
-        let Kept { snapshot, tail, base } = kept;
+        let Kept { snapshot, tail, base, lost } = kept;
         let fresh = || {
             let size = Size::new(launch.cols, launch.rows);
             let mut term = Term::new(size.cols, size.rows, launch.scrollback);
             term.resize(size.cols, size.rows);
             term
         };
-        let (mut term, history_lost) = if snapshot.is_empty() {
+        let (mut term, history_lost) = if lost {
+            // The snapshot ends before the tail begins: on top of it the
+            // tail would draw into a screen it never saw.
+            tracing::warn!(session = id.0, "the holder dropped output nobody checkpointed");
+            (fresh(), true)
+        } else if snapshot.is_empty() {
             (fresh(), false)
         } else {
             match Term::restore(&snapshot, launch.scrollback) {

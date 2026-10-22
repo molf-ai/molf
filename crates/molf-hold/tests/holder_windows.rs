@@ -25,8 +25,7 @@ fn conpty() -> Option<PathBuf> {
 fn spawn_in(dir: &Path, id: u64, program: &str, args: &[&str]) -> std::io::Result<Held> {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let conpty = conpty();
-    let spawn =
-        client::Spawn { dir, id, cols: 80, rows: 24, login: false, conpty: conpty.as_deref(), program, args: &args };
+    let spawn = client::Spawn { dir, id, cols: 80, rows: 24, conpty: conpty.as_deref(), program, args: &args };
     let mut command = client::command(holder_exe(), &spawn);
     command.current_dir(std::env::temp_dir());
     client::start(command, dir, id, None)

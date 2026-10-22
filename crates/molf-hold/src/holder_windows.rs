@@ -98,8 +98,7 @@ struct Request {
     args: Vec<String>,
 }
 
-/// `DIR ID COLS ROWS [--conpty DIR|system] -- PROGRAM [ARGS…]`. `--login`
-/// means nothing on Windows and is passed over.
+/// `DIR ID COLS ROWS [--conpty DIR|system] -- PROGRAM [ARGS…]`.
 fn parse(args: &[String]) -> Option<Request> {
     let split = args.iter().position(|arg| arg == "--")?;
     let (head, tail) = (&args[..split], &args[split + 1..]);
@@ -109,7 +108,6 @@ fn parse(args: &[String]) -> Option<Request> {
     let mut head = head.iter();
     while let Some(arg) = head.next() {
         match arg.as_str() {
-            "--login" => {}
             "--conpty" => conpty = Some(head.next()?.clone()),
             _ => fixed.push(arg),
         }
@@ -704,6 +702,7 @@ impl Holder {
             base: self.base,
             end: self.end(),
             exit: self.status.filter(|_| finished),
+            lost: false,
         };
         let connection = Connection { number, pipe, out, queued, inbox: Vec::new() };
         connection.send(wire::frame(wire::HELLO, &hello.encode()));

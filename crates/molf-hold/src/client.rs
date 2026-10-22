@@ -24,6 +24,11 @@ use crate::wire::{self, Hello};
 /// is not one to wait for at a daemon's start.
 const HELLO_WITHIN: Duration = Duration::from_secs(5);
 
+/// The longest hello this daemon reads: a later holder's grows by fields,
+/// not by kilobytes.
+#[cfg(unix)]
+const HELLO_MAX: usize = 64 << 10;
+
 /// The connection to a holder.
 #[cfg(unix)]
 type Stream = std::os::unix::net::UnixStream;
@@ -72,15 +77,6 @@ fn write_all(stream: &Stream, bytes: &[u8]) -> io::Result<()> {
     stream.write_all(bytes)
 }
 
-/// A stream read with a deadline per read, for the frames of a hello.
-struct Timed<'a>(&'a Stream, Option<Duration>);
-
-impl Read for Timed<'_> {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        read_some(self.0, buffer, self.1)?.ok_or_else(|| io::ErrorKind::TimedOut.into())
-    }
-}
-
 /// A holder, connected.
 pub struct Held {
     pub hello: Hello,
@@ -113,36 +109,29 @@ pub enum Next {
 
 pub struct Reader {
     stream: Stream,
-    buffer: Vec<u8>,
+    frames: wire::FrameReader,
 }
 
 impl Reader {
+    /// The next message; an error for a frame that breaks the protocol —
+    /// too long, or an `EXIT` too short to say how the program ended.
     pub fn next(&mut self, idle: Option<Duration>) -> io::Result<Next> {
         loop {
-            if let Some((tag, payload, used)) = wire::parse(&self.buffer) {
-                let message = match tag {
-                    wire::OUT => Some(Message::Out(payload.to_vec())),
-                    wire::EXIT => Some(Message::Exit(status(payload))),
-                    _ => None,
-                };
-                self.buffer.drain(..used);
-                match message {
-                    Some(message) => return Ok(Next::Message(message)),
-                    None => continue,
-                }
+            match self.frames.next_frame()? {
+                Some((wire::OUT, payload)) => return Ok(Next::Message(Message::Out(payload.to_vec()))),
+                Some((wire::EXIT, payload)) => return Ok(Next::Message(Message::Exit(wire::exit_status(payload)?))),
+                // A later holder's.
+                Some(_) => continue,
+                None => {}
             }
             let mut chunk = [0u8; 64 * 1024];
             match read_some(&self.stream, &mut chunk, idle)? {
                 None => return Ok(Next::Idle),
                 Some(0) => return Ok(Next::Closed),
-                Some(count) => self.buffer.extend_from_slice(&chunk[..count]),
+                Some(count) => self.frames.push(&chunk[..count]),
             }
         }
     }
-}
-
-fn status(payload: &[u8]) -> i32 {
-    payload.first_chunk::<4>().map(|bytes| i32::from_le_bytes(*bytes)).unwrap_or(0)
 }
 
 /// What the daemon says to its holder. Shared by the threads of a session:
@@ -222,8 +211,6 @@ pub struct Spawn<'a> {
     pub id: u64,
     pub cols: u16,
     pub rows: u16,
-    /// Started as a login shell (`-zsh`).
-    pub login: bool,
     /// Windows: the folder of molf's own ConPTY, `None` for the system's.
     /// Unix has one pty and reads nothing here.
     pub conpty: Option<&'a Path>,
@@ -236,9 +223,6 @@ pub struct Spawn<'a> {
 pub fn command(exe: &Path, spawn: &Spawn) -> Command {
     let mut command = Command::new(exe);
     command.arg(spawn.dir).args([spawn.id.to_string(), spawn.cols.to_string(), spawn.rows.to_string()]);
-    if spawn.login {
-        command.arg("--login");
-    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -380,11 +364,12 @@ pub fn connect(socket: &Path) -> io::Result<Held> {
 
 pub fn connect_checked(socket: &Path) -> Result<Held, Refused> {
     let stream = open(socket).map_err(Refused::Io)?;
+    let mut frames = wire::FrameReader::new(wire::MAX_FRAME);
     #[cfg(unix)]
     let (hello, master) = hello(&stream).map_err(Refused::Io)?;
     #[cfg(windows)]
     let hello = {
-        let payload = expect(&stream, wire::HELLO).map_err(Refused::Io)?;
+        let payload = expect(&stream, &mut frames, wire::HELLO).map_err(Refused::Io)?;
         Hello::decode(&payload).ok_or_else(|| Refused::Io(io::Error::other("a hello cut short")))?
     };
     if !(crate::VERSION_MIN..=crate::VERSION).contains(&hello.version) {
@@ -394,12 +379,12 @@ pub fn connect_checked(socket: &Path) -> Result<Held, Refused> {
     #[cfg(unix)]
     let master = master.ok_or_else(|| Refused::Io(io::Error::other("the holder sent no terminal")))?;
     let (snapshot, note) = {
-        let payload = expect(&stream, wire::KEPT).map_err(Refused::Io)?;
+        let payload = expect(&stream, &mut frames, wire::KEPT).map_err(Refused::Io)?;
         let (snapshot, note) =
             wire::split_kept(&payload).ok_or_else(|| Refused::Io(io::Error::other("a KEPT frame cut short")))?;
         (snapshot.to_vec(), note.to_vec())
     };
-    let tail = expect(&stream, wire::OUT).map_err(Refused::Io)?;
+    let tail = tail(&stream, &mut frames, &hello).map_err(Refused::Io)?;
     #[cfg(unix)]
     let reader = stream.try_clone().map_err(Refused::Io)?;
     #[cfg(windows)]
@@ -411,9 +396,29 @@ pub fn connect_checked(socket: &Path) -> Result<Held, Refused> {
         snapshot,
         note,
         tail,
-        reader: Reader { stream: reader, buffer: Vec::new() },
+        // What came after the tail — live output, the exit — is already
+        // in `frames`, and is the reader's.
+        reader: Reader { stream: reader, frames },
         control: Control(Mutex::new(stream)),
     })
+}
+
+/// The tail, `hello.end - hello.base` bytes in as many `OUT` frames as
+/// the holder cut it into.
+fn tail(stream: &Stream, frames: &mut wire::FrameReader, hello: &Hello) -> io::Result<Vec<u8>> {
+    let want = hello
+        .end
+        .checked_sub(hello.base)
+        .and_then(|len| usize::try_from(len).ok())
+        .ok_or_else(|| io::Error::other(format!("a tail from {} to {}", hello.base, hello.end)))?;
+    let mut tail = Vec::with_capacity(want.min(wire::MAX_FRAME));
+    while tail.len() < want {
+        tail.extend(expect(stream, frames, wire::OUT)?);
+    }
+    if tail.len() > want {
+        return Err(io::Error::other(format!("a tail of {} bytes, said to be {want}", tail.len())));
+    }
+    Ok(tail)
 }
 
 #[cfg(unix)]
@@ -455,21 +460,31 @@ fn hello(stream: &Stream) -> io::Result<(Hello, Option<File>)> {
         return Err(io::Error::other(format!("the holder began with frame {}", header[0])));
     }
     let len = u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize;
+    // A hello is tens of bytes; a length past this is not one.
+    if len > HELLO_MAX {
+        return Err(wire::Protocol::TooLong { tag: wire::HELLO, len }.into());
+    }
     let mut payload = vec![0u8; len];
     (&*stream).read_exact(&mut payload)?;
     let hello = Hello::decode(&payload).ok_or_else(|| io::Error::other("a hello cut short"))?;
     Ok((hello, master))
 }
 
-/// The frame of `tag`, past any a later holder sends before it.
-fn expect(stream: &Stream, tag: u8) -> io::Result<Vec<u8>> {
-    let mut timed = Timed(stream, Some(HELLO_WITHIN));
+/// The frame of `tag`, past any a later holder sends before it; each read
+/// within `HELLO_WITHIN`.
+fn expect(stream: &Stream, frames: &mut wire::FrameReader, tag: u8) -> io::Result<Vec<u8>> {
     loop {
-        match wire::read_frame(&mut timed)? {
-            Some((got, payload)) if got == tag => return Ok(payload),
-            Some((got, _)) if got > wire::EXIT => {}
+        match frames.next_frame()? {
+            Some((got, payload)) if got == tag => return Ok(payload.to_vec()),
+            Some((got, _)) if got > wire::EXIT => continue,
             Some((got, _)) => return Err(io::Error::other(format!("expected frame {tag}, got {got}"))),
-            None => return Err(io::ErrorKind::UnexpectedEof.into()),
+            None => {}
+        }
+        let mut chunk = [0u8; 64 * 1024];
+        match read_some(stream, &mut chunk, Some(HELLO_WITHIN))? {
+            None => return Err(io::ErrorKind::TimedOut.into()),
+            Some(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Some(count) => frames.push(&chunk[..count]),
         }
     }
 }
@@ -485,7 +500,7 @@ mod tests {
     #[test]
     fn the_reader_skips_what_it_does_not_know_and_waits_for_whole_frames() {
         let (ours, mut theirs) = Stream::pair().unwrap();
-        let mut reader = Reader { stream: ours, buffer: Vec::new() };
+        let mut reader = Reader { stream: ours, frames: wire::FrameReader::new(wire::MAX_FRAME) };
         let out = wire::frame(wire::OUT, b"hello");
         theirs.write_all(&wire::frame(99, b"from a later holder")).unwrap();
         theirs.write_all(&out[..3]).unwrap();
@@ -497,5 +512,22 @@ mod tests {
         assert!(matches!(reader.next(idle).unwrap(), Next::Message(Message::Exit(256))));
         drop(theirs);
         assert!(matches!(reader.next(idle).unwrap(), Next::Closed));
+    }
+
+    /// An exit too short to say how the program ended is an error, not a
+    /// status of 0; so is a frame longer than any holder sends.
+    #[test]
+    fn the_reader_refuses_what_breaks_the_protocol() {
+        let (ours, mut theirs) = Stream::pair().unwrap();
+        let mut reader = Reader { stream: ours, frames: wire::FrameReader::new(wire::MAX_FRAME) };
+        theirs.write_all(&wire::frame(wire::EXIT, &[1, 0])).unwrap();
+        let error = reader.next(Some(Duration::from_millis(50))).err().expect("refused");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+        let (ours, mut theirs) = Stream::pair().unwrap();
+        let mut reader = Reader { stream: ours, frames: wire::FrameReader::new(wire::MAX_FRAME) };
+        theirs.write_all(&[wire::OUT, 0xff, 0xff, 0xff, 0x7f]).unwrap();
+        let error = reader.next(Some(Duration::from_millis(50))).err().expect("refused");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 }

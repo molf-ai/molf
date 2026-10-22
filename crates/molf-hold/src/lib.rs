@@ -2,14 +2,20 @@
 //! (docs/spec/daemon.md DM16–DM18). The holder keeps the program alive
 //! across the daemon's restarts and crashes; the daemon keeps the screen.
 //!
-//! On Linux and macOS the holder owns a pty and listens on a unix socket
-//! (`holder.rs`); on Windows it owns a pseudoconsole and listens on a named
-//! pipe (`holder_windows.rs`, `pipe.rs`). The frames between holder and
-//! daemon are the same (`wire.rs`), and so is the daemon's end (`client.rs`).
+//! What a holder decides is `core.rs`, without I/O or a clock. On Linux and
+//! macOS the shell around it owns a pty and listens on a unix socket
+//! (`holder_unix.rs`); on Windows it owns a pseudoconsole and listens on a
+//! named pipe (`holder_windows.rs`, `pipe.rs`). The frames between holder
+//! and daemon are the same (`wire.rs`), and so is the daemon's end
+//! (`client.rs`).
 
 pub mod client;
+// The Windows holder still keeps its own state; it moves onto the core
+// with its new names (plan/holders.md, S3).
+#[cfg_attr(windows, allow(dead_code))]
+mod core;
 #[cfg(unix)]
-mod holder;
+mod holder_unix;
 #[cfg(windows)]
 mod holder_windows;
 #[cfg(windows)]
@@ -19,7 +25,7 @@ mod win;
 pub mod wire;
 
 #[cfg(unix)]
-pub use holder::run;
+pub use holder_unix::run;
 #[cfg(windows)]
 pub use holder_windows::run;
 

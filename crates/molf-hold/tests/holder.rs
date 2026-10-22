@@ -17,7 +17,7 @@ fn holder_exe() -> &'static Path {
 
 fn spawn_in(dir: &Path, id: u64, program: &str, args: &[&str]) -> std::io::Result<Held> {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let spawn = client::Spawn { dir, id, cols: 80, rows: 24, login: false, conpty: None, program, args: &args };
+    let spawn = client::Spawn { dir, id, cols: 80, rows: 24, conpty: None, program, args: &args };
     let mut command = client::command(holder_exe(), &spawn);
     command.env("PS1", "$ ").current_dir("/tmp");
     client::start(command, dir, id, None)
@@ -249,6 +249,109 @@ fn until_text_at_end(messages: &mpsc::Receiver<Message>, seen: &mut Vec<u8>, nee
             Ok(Message::Exit(_)) | Err(_) => return false,
         }
     }
+}
+
+/// A daemon that checkpoints and leaves just as the next one connects: the
+/// holder applies the first one's last frames before it greets the second,
+/// with no pause between them for luck.
+#[test]
+fn a_checkpoint_sent_just_before_leaving_reaches_the_next_daemon() {
+    let dir = temp();
+    let held = spawn(dir.path(), 11, "/bin/sh", &["-c", "echo before; sleep 30"]);
+    let socket = socket_of(dir.path(), 11);
+    let Held { reader, control, master, tail, .. } = held;
+    let messages = listen(reader);
+    let mut seen = tail;
+    assert!(until_text(&messages, &mut seen, "before"));
+    control.checkpoint(seen.len() as u64, b"LAST WORD").unwrap();
+    control.note(b"last note").unwrap();
+    control.abandon();
+    let again = client::connect(&socket).expect("reconnected");
+    assert_eq!(again.snapshot, b"LAST WORD");
+    assert_eq!(again.note, b"last note");
+    assert!(again.tail.is_empty(), "{:?}", String::from_utf8_lossy(&again.tail));
+    drop((control, master, messages));
+    again.control.hang_up().unwrap();
+}
+
+/// A daemon that reads everything and never checkpoints: the holder keeps
+/// no more than its cap, and the next daemon learns that the oldest output
+/// is gone.
+#[test]
+fn a_daemon_that_never_checkpoints_leaves_the_next_one_told_of_a_gap() {
+    const TOTAL: usize = 70_000_000;
+    let dir = temp();
+    let script = format!("head -c {TOTAL} /dev/zero; echo; echo done; sleep 30");
+    let held = spawn(dir.path(), 12, "/bin/sh", &["-c", &script]);
+    let socket = socket_of(dir.path(), 12);
+    let Held { reader, control, master, tail, .. } = held;
+    let messages = listen(reader);
+    let mut seen = tail;
+    assert!(until_text_at_end(&messages, &mut seen, "done"));
+    control.abandon();
+    drop((control, master, messages));
+    let again = client::connect(&socket).expect("reconnected");
+    assert!(again.hello.lost);
+    assert_eq!(again.tail.len(), 64 << 20);
+    assert_eq!(again.hello.base, again.hello.end - (64 << 20));
+    assert!(again.hello.end >= TOTAL as u64);
+    again.control.hang_up().unwrap();
+}
+
+/// Started, and nobody ever connected — the daemon that started it died
+/// before it could: the holder hangs the program up and leaves.
+#[test]
+fn nobody_connecting_ends_the_session_at_the_birth_deadline() {
+    use std::process::{Command, Stdio};
+    let dir = temp();
+    let pid_file = dir.path().join("program.pid");
+    let script = format!("echo $$ > {}; exec sleep 30", pid_file.display());
+    let out = Command::new(holder_exe())
+        .arg(dir.path().join("h"))
+        .args(["13", "80", "24", "--birth-ms", "300", "--", "/bin/sh", "-c", &script])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    let pid: u32 = said.trim().strip_prefix("ready ").and_then(|pid| pid.parse().ok()).expect(&said);
+    let socket = molf_hold::socket_path(&dir.path().join("h"), 13, pid);
+    assert!(until_gone(&socket), "the holder left");
+    let deadline = Instant::now() + WAIT;
+    let program = loop {
+        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|pid| pid.trim().parse::<i32>().ok()) {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "the program never started");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    while unsafe { libc::kill(program, 0) } == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_ne!(unsafe { libc::kill(program, 0) }, 0, "the program is gone");
+}
+
+/// What the daemon's process had open without close-on-exec does not live
+/// on in the holder — on macOS another session's master did (D314).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_holder_keeps_nothing_it_inherited() {
+    let mut fds = [0; 2];
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let target = std::fs::read_link(format!("/proc/self/fd/{}", fds[0])).unwrap();
+    let dir = temp();
+    let held = spawn(dir.path(), 14, "/bin/sh", &["-c", "sleep 30"]);
+    let (_, pid) = client::parse_socket_name(&socket_of(dir.path(), 14)).unwrap();
+    for fd in fds {
+        unsafe { libc::close(fd) };
+    }
+    let open: Vec<PathBuf> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+        .collect();
+    assert!(!open.contains(&target), "{target:?} in {open:?}");
+    held.control.hang_up().unwrap();
 }
 
 #[test]

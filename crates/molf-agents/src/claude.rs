@@ -22,10 +22,16 @@
 //! that takes an interactive session.
 //!
 //! **What Claude Code cannot tell us.** A turn the user interrupts with Esc
-//! ends without `Stop` — there is no event for it, so the state stays
-//! "working" until something else happens (`idle_prompt`, a minute later, is
-//! the first thing that does). And between approving a permission request and
-//! the tool finishing there is no event either.
+//! ends without `Stop` — there is no event for it, and `idle_prompt` does not
+//! come either. Its title says most of it (D457): the glyph in front of the
+//! name spins, `◐`/`◑`, exactly while the REPL is busy — a turn runs, or a
+//! background agent, teammate or workflow of it does — and is `✳` otherwise:
+//! at the prompt, or with a dialog up (`j7`, `ERe` and `HB` of the 2.1.308
+//! bundle). Under a multiplexer it is `✳` throughout, so it only counts in a
+//! run whose title has spun. Esc leaves background agents running, and with
+//! them the spinning; then the conversation's last record says it, `[Request
+//! interrupted by user]`. And between approving a permission request and the
+//! tool finishing there is no event either.
 //!
 //! **A compaction the person asked for** (`/compact`, D448) is no turn: no
 //! `UserPromptSubmit`, no `Stop`, and it may take a minute and more, with
@@ -33,7 +39,7 @@
 //! with `trigger: "manual"` say it is running and over (both in 2.1.77 and
 //! 2.1.303); an automatic one runs inside a turn, or ahead of one in the
 //! background, and says nothing of the agent. One that fails or is stopped
-//! with Esc has no `PostCompact`, and stays "working" as a stopped turn does.
+//! with Esc has no `PostCompact`, and ends as a stopped turn does (D457).
 //!
 //! **Where a conversation's name comes from.** Claude Code puts it into the
 //! terminal title as `<glyph> <name>`: `✳` at rest, `◐`/`◑` in turn while it
@@ -297,6 +303,22 @@ pub(crate) fn name_from_title(title: &str) -> Option<&str> {
     (!name.is_empty() && name != PLACEHOLDER).then_some(name)
 }
 
+/// The glyph in front of the name: spinning while a turn runs, at rest
+/// otherwise (see the module's comment). Whatever the name, placeholder
+/// included.
+pub(crate) fn busy_from_title(title: &str) -> Option<bool> {
+    let mut chars = title.chars();
+    let glyph = chars.next()?;
+    if chars.next() != Some(' ') {
+        return None;
+    }
+    match glyph {
+        '◐' | '◑' => Some(true),
+        '✳' => Some(false),
+        _ => None,
+    }
+}
+
 fn settings(hook: &str) -> Value {
     let hooks: serde_json::Map<String, Value> = EVENTS
         .iter()
@@ -516,6 +538,17 @@ mod tests {
         );
         assert_eq!(name_from_title("◐ Shim loop fix"), Some("Shim loop fix"));
         assert_eq!(name_from_title("◑ Shim loop fix"), Some("Shim loop fix"));
+    }
+
+    #[test]
+    fn the_glyph_says_whether_a_turn_runs() {
+        assert_eq!(busy_from_title("◐ Shim loop fix"), Some(true));
+        assert_eq!(busy_from_title("◑ Claude Code"), Some(true));
+        assert_eq!(busy_from_title("✳ Claude Code"), Some(false));
+        assert_eq!(busy_from_title("✳ "), Some(false));
+        for title in ["✳", "", "zsh: ~/src", "Claude Code", "✳Name", "nvim ✳ x", "◒ x", "· x"] {
+            assert_eq!(busy_from_title(title), None, "{title:?}");
+        }
     }
 
     #[test]

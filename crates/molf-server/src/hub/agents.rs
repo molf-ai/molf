@@ -55,7 +55,16 @@ impl Hub {
             }
             let before = meta.agent.info().map(|a| a.state);
             let changed = meta.agent.apply(&event, config.agents.names_from_prompt);
+            meta.agent.heard(std::time::SystemTime::now());
             let after = meta.agent.info().map(|a| a.state);
+            // `idle_prompt` or the end of the person's compaction: no turn
+            // was cut by a limit there (D457).
+            if matches!(event.signal, molf_agents::Signal::Idle)
+                && before == Some(molf_proto::AgentState::Working)
+                && after == Some(molf_proto::AgentState::Present)
+            {
+                super::events::forget_stopped_turn(&mut meta);
+            }
             if matches!(
                 event.signal,
                 molf_agents::Signal::Started

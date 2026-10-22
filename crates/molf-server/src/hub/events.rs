@@ -16,7 +16,7 @@ use super::{
     agents::name_from_agent,
     sessions::{canonical, is_shell},
 };
-use crate::{cwd::ProcReading, entry::Entry, registry::Removed};
+use crate::{agent::Rest, cwd::ProcReading, entry::Entry, registry::Removed};
 
 /// A reported folder is believed once it has stayed put this long: a script
 /// that `cd`s through five folders must not repaint the list five times (T14).
@@ -42,6 +42,10 @@ impl Hub {
                 let renamed = {
                     let mut meta = entry.meta.lock().unwrap();
                     meta.title = title.clone();
+                    // What its glyph says of the turn (D457), whether or
+                    // not the name changed.
+                    let busy = meta.agent.running().and_then(|agent| agent.busy_from_title(&title));
+                    meta.agent.title_busy(busy);
                     name_from_agent(&mut meta, names_from_agent)
                 };
                 // The title itself is never a name (S4): it goes out as Meta,
@@ -163,19 +167,25 @@ impl Hub {
 
     /// Returns whether another look is already known to be needed: a folder
     /// read once waits for its second, equal reading (T14).
-    fn poll_proc(&self) -> bool {
+    fn poll_proc(self: &Arc<Self>) -> bool {
         let config = self.config();
         let configured_shell = config.terminal.shell.as_ref().map(|shell| shell.as_str());
         let mut again = false;
         for entry in self.entries() {
             let active = entry.activity.swap(false, Ordering::AcqRel);
-            let waiting = entry.meta.lock().unwrap().cwd.awaits_proc();
-            if !(active || waiting) || !entry.has_process() {
+            let (waiting, resting) = {
+                let meta = entry.meta.lock().unwrap();
+                (meta.cwd.awaits_proc(), meta.agent.may_rest())
+            };
+            if !(active || waiting || resting) || !entry.has_process() {
                 continue;
             }
             if entry.meta.lock().unwrap().agent.reap(molf_platform::process::gone) {
                 self.changed(&entry);
                 self.chat_follow_agent(&entry, None);
+            }
+            if resting {
+                again |= self.look_at_rest(&entry);
             }
             if active && self.refresh_background(&entry) {
                 self.changed(&entry);
@@ -202,5 +212,47 @@ impl Hub {
             }
         }
         again
+    }
+
+    /// A turn stopped with Esc ends without a hook (D457): Claude Code's
+    /// empty input line on the screen through two looks, under a title
+    /// glyph at rest or after the Esc on record, ends "working" instead.
+    /// Returns whether to look again.
+    fn look_at_rest(self: &Arc<Self>, entry: &Arc<Entry>) -> bool {
+        let rest = {
+            // Lock order as in `refresh_background`: meta, then the screen.
+            let mut meta = entry.meta.lock().unwrap();
+            let Some(session) = entry.live() else { return false };
+            let rest =
+                meta.agent.rest(|| crate::accounts::startup::prompt(&session), crate::accounts::startup::stopped);
+            if rest == Rest::Ended {
+                forget_stopped_turn(&mut meta);
+            }
+            rest
+        };
+        match rest {
+            Rest::No => false,
+            Rest::Again => true,
+            Rest::Ended => {
+                tracing::info!(session = %entry.id, "turn over without a hook: Claude Code is at its prompt");
+                self.refresh_background(entry);
+                self.changed(entry);
+                // What a hook's end of "working" sets going (`agent_event`):
+                // a move that waited for it, the chat, the queue.
+                self.revisit_move(entry, false);
+                self.chat_follow_agent(entry, None);
+                self.drain_queue(entry);
+                false
+            }
+        }
+    }
+}
+
+/// A turn that ended without its `Stop` was stopped by the person, not by a
+/// limit: an automatic move that waited for it must not continue it (D453,
+/// D457). A limit's cut is still found on record (`startup::interrupted`).
+pub(super) fn forget_stopped_turn(meta: &mut crate::entry::Meta) {
+    if meta.move_working_run.is_some() && meta.move_working_run.as_deref() == meta.agent.run() {
+        meta.move_working_run = None;
     }
 }

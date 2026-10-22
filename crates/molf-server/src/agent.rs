@@ -6,7 +6,7 @@
 //! nothing here starts a thread, so the rules can be tested one event at a
 //! time.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc, time::SystemTime};
 
 use molf_agents::{Agent, HookEvent, Signal};
 use molf_proto::{AgentInfo, AgentState};
@@ -35,6 +35,42 @@ pub struct AgentTrack {
     /// The effort the current run's turns run at, as its hooks said last
     /// (D362).
     effort: Option<String>,
+    /// What the current run's title glyph says of its turn (D457): with
+    /// the conversation's record of an Esc, the sign of a turn stopped
+    /// without a hook.
+    title: TitleTurn,
+    /// When a hook of the current run was last heard: a stop on record
+    /// from before it has been gone on from (D457).
+    heard: Option<SystemTime>,
+}
+
+/// Claude Code's title glyph spins while its REPL is busy — a turn, or a
+/// background agent of it — and rests otherwise (`molf-agents` claude.rs).
+#[derive(Debug, Default, Clone, Copy)]
+struct TitleTurn {
+    /// The current run's title has spun. Under a multiplexer it never does,
+    /// and the glyph then says nothing.
+    spun: bool,
+    /// What the glyph says now: `Some(true)` spinning, `Some(false)` at
+    /// rest, `None` no glyph.
+    glyph: Option<bool>,
+    /// A look of the process poll found the turn "working" with this glyph;
+    /// the next look may end it. A hook on its way — the
+    /// `PermissionRequest` of a dialog that stopped the spinning, the
+    /// prompt of a new turn — gets that long to land.
+    looked: bool,
+}
+
+/// What a look of the process poll made of a turn whose title rests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rest {
+    /// Nothing to end: the turn runs, waits, or its screen is not at the
+    /// prompt.
+    No,
+    /// Noted; to be looked at again by the next poll.
+    Again,
+    /// "Working" is over: the agent sits at its prompt.
+    Ended,
 }
 
 /// A conversation of the current run: the CLI's id and its file.
@@ -78,6 +114,7 @@ impl AgentTrack {
         self.watch = None;
         self.conversation = None;
         self.effort = None;
+        self.heard = None;
     }
 
     /// The current run's conversation, while there is a current run.
@@ -134,6 +171,8 @@ impl AgentTrack {
         }
         let before_run = self.run.clone();
         let before = self.agent.clone();
+        // Any hook of the run is news of it: a look before it is stale.
+        self.title.looked = false;
         let mut name = None;
         let mut agent = before.clone().filter(|a| a.name == event.agent.name()).unwrap_or_else(|| present(event.agent));
         match &event.signal {
@@ -227,6 +266,8 @@ impl AgentTrack {
         let mut watch = None;
         if self.run != before_run {
             self.watch = None;
+            self.title.spun = false;
+            self.heard = None;
             watch = self.run.as_deref().and_then(molf_agents::run_pid);
         }
         self.agent = Some(agent);
@@ -303,10 +344,80 @@ impl AgentTrack {
                 agent.state = AgentState::Working;
                 agent.what = None;
                 agent.seen = true;
+                self.title.looked = false;
                 true
             }
             _ => false,
         }
+    }
+
+    /// The current run's title said whether its REPL is busy (D457);
+    /// `None`: it said neither, or it is not the run's. The spinner's two
+    /// frames are one glyph: only a change between spinning, at rest and
+    /// none starts the looking over.
+    pub fn title_busy(&mut self, busy: Option<bool>) {
+        if busy == Some(true) {
+            self.title.spun = true;
+        }
+        if self.title.glyph != busy {
+            self.title.glyph = busy;
+            self.title.looked = false;
+        }
+    }
+
+    /// A hook of the current run was heard at `at` (D457).
+    pub fn heard(&mut self, at: SystemTime) {
+        if self.run.is_some() {
+            self.heard = Some(at);
+        }
+    }
+
+    /// Claude Code is "working" and its title has a glyph and has spun in
+    /// this run: its turn may have been stopped with Esc, which no hook
+    /// says (D457). The process poll looks at such a session even without
+    /// output.
+    pub fn may_rest(&self) -> bool {
+        self.title.spun
+            && self.title.glyph.is_some()
+            && self.running() == Some(Agent::Claude)
+            && self.agent.as_ref().is_some_and(|agent| agent.state == AgentState::Working)
+    }
+
+    /// One look of the process poll at a session that [`may_rest`]. The
+    /// first look only notes it; a later one ends "working" if `at_prompt`
+    /// — the screen shows the CLI's empty input line, not a dialog and not
+    /// a line being typed — and either the glyph rests, or `stopped` finds
+    /// the person's Esc as the last word of the conversation, newer than
+    /// the last hook: a background agent keeps the glyph spinning after the
+    /// turn is over.
+    ///
+    /// [`may_rest`]: Self::may_rest
+    pub fn rest(
+        &mut self,
+        at_prompt: impl FnOnce() -> bool,
+        stopped: impl FnOnce(&Path, Option<SystemTime>) -> bool,
+    ) -> Rest {
+        if !self.may_rest() {
+            return Rest::No;
+        }
+        if !self.title.looked {
+            self.title.looked = true;
+            return Rest::Again;
+        }
+        if !at_prompt() {
+            return Rest::No;
+        }
+        if self.title.glyph == Some(true) {
+            let Some(conversation) = self.conversation() else { return Rest::No };
+            if !stopped(&conversation.transcript, self.heard) {
+                return Rest::No;
+            }
+        }
+        let Some(agent) = self.agent.as_mut() else { return Rest::No };
+        agent.state = AgentState::Present;
+        agent.what = None;
+        agent.seen = true;
+        Rest::Ended
     }
 
     /// The person looked (P36).
@@ -478,6 +589,128 @@ mod tests {
         track.apply(&event("7-a", Signal::Ended), true);
         assert_eq!(track.conversation(), None);
         assert!(!track.idle());
+    }
+
+    fn never(_: &Path, _: Option<SystemTime>) -> bool {
+        false
+    }
+
+    /// D457: Esc ends a turn without a hook; the title's glyph at rest
+    /// after spinning, looked at twice, with the input line on the screen,
+    /// ends "working".
+    #[test]
+    fn a_turn_stopped_with_esc_ends_working_on_a_resting_title_at_the_prompt() {
+        let mut track = AgentTrack::default();
+        track.apply(&event("7-a", Signal::Started), true);
+        track.apply(&event("7-a", Signal::Prompt { text: "go".into() }), true);
+        track.title_busy(Some(true));
+        assert!(track.may_rest(), "watched while it works");
+        assert_eq!(track.rest(|| true, never), Rest::Again);
+        assert_eq!(track.rest(|| true, never), Rest::No, "spinning, and no stop on record");
+        track.title_busy(Some(false));
+        assert_eq!(track.rest(|| unreachable!("the first look does not read the screen"), never), Rest::Again);
+        assert_eq!(track.rest(|| false, never), Rest::No, "a dialog, or a line being typed");
+        assert_eq!(state(&track), Some((AgentState::Working, true)));
+        assert_eq!(track.rest(|| true, |_, _| unreachable!("a resting glyph needs no record")), Rest::Ended);
+        assert_eq!(state(&track), Some((AgentState::Present, true)));
+        assert!(track.idle());
+        assert!(!track.may_rest());
+        // A finished turn stays finished: Done is not "working".
+        track.apply(&event("7-a", Signal::Prompt { text: "again".into() }), true);
+        track.title_busy(Some(true));
+        track.apply(&event("7-a", Signal::Done), true);
+        track.title_busy(Some(false));
+        assert_eq!(track.rest(|| true, never), Rest::No);
+        assert_eq!(state(&track), Some((AgentState::Done, false)));
+    }
+
+    /// D457: a background agent keeps the glyph spinning after Esc; the
+    /// stop on record, newer than the last hook, ends "working" then.
+    #[test]
+    fn a_spinning_title_ends_working_only_on_a_stop_newer_than_the_last_hook() {
+        let conversation = Signal::Conversation { id: "c".into(), transcript: "/c/c.jsonl".into() };
+        let at = |seconds| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        let mut track = AgentTrack::default();
+        track.apply(&event("7-a", Signal::Started), true);
+        track.apply(&event("7-a", conversation), true);
+        track.apply(&event("7-a", Signal::Prompt { text: "go".into() }), true);
+        track.heard(at(100));
+        track.title_busy(Some(true));
+        assert_eq!(track.rest(|| true, never), Rest::Again);
+        // The spinner's other frame is the same glyph: the look stands.
+        track.title_busy(Some(true));
+        let mut asked = None;
+        assert_eq!(
+            track.rest(
+                || true,
+                |path, after| {
+                    asked = Some((path.to_path_buf(), after));
+                    false
+                }
+            ),
+            Rest::No
+        );
+        assert_eq!(asked, Some(("/c/c.jsonl".into(), Some(at(100)))));
+        assert_eq!(track.rest(|| false, |_, _| true), Rest::No, "not at the prompt");
+        assert_eq!(track.rest(|| true, |_, _| true), Rest::Ended);
+        assert_eq!(state(&track), Some((AgentState::Present, true)));
+        // Without a conversation there is no record to read.
+        let mut bare = AgentTrack::default();
+        bare.apply(&event("8-b", Signal::Prompt { text: "go".into() }), true);
+        bare.title_busy(Some(true));
+        assert_eq!(bare.rest(|| true, |_, _| true), Rest::Again);
+        assert_eq!(bare.rest(|| true, |_, _| true), Rest::No);
+    }
+
+    #[test]
+    fn a_title_says_nothing_until_the_run_has_spun() {
+        let mut track = AgentTrack::default();
+        track.apply(&event("7-a", Signal::Started), true);
+        // Under a multiplexer the glyph rests throughout.
+        track.title_busy(Some(false));
+        track.apply(&event("7-a", Signal::Prompt { text: "go".into() }), true);
+        assert!(!track.may_rest());
+        assert_eq!(track.rest(|| true, |_, _| true), Rest::No);
+        // The spin of an earlier run counts for nothing in a new one.
+        track.title_busy(Some(true));
+        track.title_busy(Some(false));
+        assert!(track.may_rest());
+        track.apply(&event("8-b", Signal::Started), true);
+        track.apply(&event("8-b", Signal::Prompt { text: "go".into() }), true);
+        assert!(!track.may_rest());
+        // Nor does a title that is not the agent's.
+        track.title_busy(Some(true));
+        track.title_busy(None);
+        assert!(!track.may_rest());
+    }
+
+    #[test]
+    fn every_hook_typing_or_change_of_glyph_starts_the_looking_over() {
+        let mut track = AgentTrack::default();
+        track.apply(&event("7-a", Signal::Prompt { text: "go".into() }), true);
+        track.title_busy(Some(true));
+        track.title_busy(Some(false));
+        assert_eq!(track.rest(|| true, never), Rest::Again);
+        // A dialog: its hook lands between the looks and the turn waits.
+        track.apply(&event("7-a", Signal::Waiting { what: "Bash".into() }), true);
+        assert_eq!(track.rest(|| true, never), Rest::No, "waiting is not working");
+        // Esc at the dialog: typing makes it "working" under the same glyph,
+        // and the looking starts over.
+        assert!(track.typed());
+        assert_eq!(track.rest(|| true, never), Rest::Again);
+        // The same resting title again (a rename) is no new look.
+        track.title_busy(Some(false));
+        assert_eq!(track.rest(|| true, never), Rest::Ended);
+        // A hook that leaves "working" as it is starts it over too.
+        track.apply(&event("7-a", Signal::Prompt { text: "more".into() }), true);
+        assert_eq!(track.rest(|| true, never), Rest::Again);
+        track.apply(&event("7-a", Signal::Working), true);
+        assert_eq!(track.rest(|| true, never), Rest::Again);
+        // And spinning in between.
+        track.title_busy(Some(true));
+        track.title_busy(Some(false));
+        assert_eq!(track.rest(|| true, never), Rest::Again);
+        assert_eq!(track.rest(|| true, never), Rest::Ended);
     }
 
     #[test]

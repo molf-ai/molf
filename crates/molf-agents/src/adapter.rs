@@ -137,6 +137,16 @@ impl Agent {
             Agent::Codex => None,
         }
     }
+
+    /// Whether a terminal title this CLI set says a turn runs: `Some(true)`
+    /// busy, `Some(false)` not busy — at its prompt, or a dialog up. `None`
+    /// for a title that says neither (D457).
+    pub fn busy_from_title(self, title: &str) -> Option<bool> {
+        match self {
+            Agent::Claude => claude::busy_from_title(title),
+            Agent::Codex => None,
+        }
+    }
 }
 
 /// What the shim puts into a launch of the CLI.

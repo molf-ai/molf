@@ -87,29 +87,62 @@ pub fn prompt(session: &Session) -> bool {
 /// Read only the last 64 KiB once, after stopping the old process. The
 /// final main-conversation record wins; an old limit is not a new request.
 pub fn interrupted(path: &Path) -> bool {
-    let read = || -> Option<bool> {
-        if !path.metadata().ok()?.is_file() {
-            return None;
+    // Only the limit's own cut: a move waits for the agent to be idle, so
+    // an interruption on record is the person's own Esc — continuing it
+    // would undo their stop, however long ago.
+    last_record(path).is_some_and(|value| value["isApiErrorMessage"] == true && value["error"] == "rate_limit")
+}
+
+/// What Claude Code writes when the person stops a turn with Esc: in the
+/// middle of an answer, or at a tool's question (`IT` and `rp` of the
+/// 2.1.308 bundle).
+const STOPPED: [&str; 2] = ["[Request interrupted by user]", "[Request interrupted by user for tool use]"];
+
+/// The conversation's last word is the person's Esc, written after
+/// `after` — the last hook heard, so that a stop the agent has since gone
+/// on from does not count (D457). A record without a time it can be
+/// compared by does not count either.
+pub fn stopped(path: &Path, after: Option<std::time::SystemTime>) -> bool {
+    let Some(value) = last_record(path) else { return false };
+    if value["type"] != "user" {
+        return false;
+    }
+    let text = |item: &serde_json::Value| item.as_str().map(str::trim).is_some_and(|text| STOPPED.contains(&text));
+    let content = &value["message"]["content"];
+    let stop = text(content)
+        || content
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["type"] == "text" && text(&item["text"])));
+    if !stop {
+        return false;
+    }
+    let Some(after) = after else { return true };
+    value["timestamp"]
+        .as_str()
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .is_some_and(|at| std::time::SystemTime::from(at) > after)
+}
+
+/// The conversation's last record of its own — not a subagent's, and an
+/// answer or a message rather than bookkeeping — read from the last 64 KiB.
+fn last_record(path: &Path) -> Option<serde_json::Value> {
+    if !path.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let start = file.metadata().ok()?.len().saturating_sub(64 * 1024);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(64 * 1024).read_to_end(&mut bytes).ok()?;
+    let bytes = if start > 0 { &bytes[bytes.iter().position(|b| *b == b'\n')? + 1..] } else { &bytes };
+    for line in bytes.split(|b| *b == b'\n').rev() {
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(line) else { continue };
+        if value["isSidechain"] == true || !matches!(value["type"].as_str(), Some("assistant" | "user")) {
+            continue;
         }
-        let mut file = std::fs::File::open(path).ok()?;
-        let start = file.metadata().ok()?.len().saturating_sub(64 * 1024);
-        file.seek(SeekFrom::Start(start)).ok()?;
-        let mut bytes = Vec::new();
-        file.take(64 * 1024).read_to_end(&mut bytes).ok()?;
-        let bytes = if start > 0 { &bytes[bytes.iter().position(|b| *b == b'\n')? + 1..] } else { &bytes };
-        for line in bytes.split(|b| *b == b'\n').rev() {
-            let Ok(value) = serde_json::from_slice::<serde_json::Value>(line) else { continue };
-            if value["isSidechain"] == true || !matches!(value["type"].as_str(), Some("assistant" | "user")) {
-                continue;
-            }
-            // Only the limit's own cut: a move waits for the agent to be
-            // idle, so an interruption on record is the person's own Esc —
-            // continuing it would undo their stop, however long ago.
-            return Some(value["isApiErrorMessage"] == true && value["error"] == "rate_limit");
-        }
-        None
-    };
-    read().unwrap_or(false)
+        return Some(value);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -161,8 +194,12 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(3);
             let recognized = loop {
                 let found = match consent {
-                    Some(expected) => dialog(&screen(&session), Path::new("/tmp/flof-d453-fixture0/project"), true)
-                        .is_some_and(|d| d.consent == expected && !d.selected && d.direction == "down"),
+                    // A dialog is no prompt: D457 waits for the prompt.
+                    Some(expected) => {
+                        dialog(&screen(&session), Path::new("/tmp/flof-d453-fixture0/project"), true)
+                            .is_some_and(|d| d.consent == expected && !d.selected && d.direction == "down")
+                            && !prompt(&session)
+                    }
                     None => prompt(&session),
                 };
                 if found || Instant::now() >= deadline {
@@ -193,5 +230,40 @@ mod tests {
             std::fs::write(file.path(), format!("{limit}\n{last}\n")).unwrap();
             assert!(!interrupted(file.path()));
         }
+    }
+
+    /// D457: the person's Esc is the conversation's last word, and newer
+    /// than the last hook.
+    #[test]
+    fn a_stop_is_the_last_word_and_newer_than_the_last_hook() {
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let at = |seconds: u64| UNIX_EPOCH + Duration::from_secs(seconds);
+        // 2026-10-22T04:58:44.760Z
+        let stop = |text: &str| {
+            format!(
+                r#"{{"type":"user","timestamp":"2026-10-22T04:58:44.760Z","message":{{"role":"user","content":[{{"type":"text","text":"{text}"}}]}}}}"#
+            )
+        };
+        let written = at(1_792_645_124);
+        for text in ["[Request interrupted by user]", "[Request interrupted by user for tool use]"] {
+            std::fs::write(file.path(), format!("{}\n{{\"type\":\"queue-operation\"}}\n", stop(text))).unwrap();
+            assert!(stopped(file.path(), None), "{text}");
+            assert!(stopped(file.path(), Some(written - Duration::from_secs(1))), "{text}");
+            assert!(!stopped(file.path(), Some(written + Duration::from_secs(1))), "a hook came after it: {text}");
+        }
+        let sidechain = r#"{"type":"assistant","isSidechain":true,"message":{"content":"sub"}}"#;
+        std::fs::write(file.path(), format!("{}\n{sidechain}\n", stop("[Request interrupted by user]"))).unwrap();
+        assert!(stopped(file.path(), Some(SystemTime::UNIX_EPOCH)), "a subagent's record is not the conversation's");
+        for last in [
+            r#"{"type":"assistant","timestamp":"2026-10-22T04:59:00Z","message":{"content":"Done"}}"#.to_string(),
+            stop("please [Request interrupted by user]"),
+            r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#
+                .to_string(),
+        ] {
+            std::fs::write(file.path(), format!("{}\n{last}\n", stop("[Request interrupted by user]"))).unwrap();
+            assert!(!stopped(file.path(), Some(SystemTime::UNIX_EPOCH)), "{last}");
+        }
+        assert!(!stopped(Path::new("/nonexistent/flof-d457.jsonl"), None));
     }
 }

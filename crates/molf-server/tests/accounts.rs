@@ -498,6 +498,22 @@ fn automatic_move_answers_consents_but_does_not_submit_to_an_idle_agent() {
     assert_eq!(accounts(&stage.peer).automatic.unwrap().moves[0].continued, Some(false));
 }
 
+/// D457: a turn that ends without its `Stop` — `idle_prompt`, or the
+/// title and screen after Esc — was the person's to stop. The move that
+/// waited for it does not continue it.
+#[test]
+fn automatic_move_does_not_continue_a_turn_the_person_stopped() {
+    let stage = stage_with("consents");
+    stage.hook(Signal::Working);
+    stage.automatic();
+    assert_eq!(accounts(&stage.peer).moves[0].state, MoveState::AfterTurn);
+    stage.hook(Signal::Idle);
+    accounts_until(&stage.peer, |a| a.moves.is_empty());
+    assert_eq!(stage.keys(), b"\x1b[B\r\x1b[B\r");
+    assert!(!stage.reports.join("submitted").exists());
+    assert_eq!(accounts(&stage.peer).automatic.unwrap().moves[0].continued, Some(false));
+}
+
 #[test]
 fn a_limit_record_continues_even_if_the_stop_hook_already_made_the_agent_idle() {
     let stage = stage_with("consents");

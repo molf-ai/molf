@@ -590,11 +590,10 @@ KVM; `rust-toolchain.toml` держит цели `aarch64-linux-android`
   `notice`,
   после перезапуска демона показанной сессии нет (D216); `Restarting` —
   хост подключён в разрыве, набранное доходит до той же сессии у
-  следующего демона (тест `a_restarting_daemon_is_quiet_and_typing_waits_for_the_next`
-  пока `#[ignore]`: демон закрывает соединения телефонов раньше, чем
-  их очередь допишется, и `Restarting` иногда теряется — **Расхождение**,
-  `Daemon::close` в `molf-server`; поведение связи проверяет слой 1
-  `molf-core`, `a_restart_is_tried_for_and_quiet_for_its_first_seconds`); отозванный телефон
+  следующего демона (`a_restarting_daemon_is_quiet_and_typing_waits_for_the_next`;
+  демон дописывает очереди клиентов до того, как сеть закроет соединения
+  телефонов; поведение связи — слой 1 `molf-core`,
+  `a_restart_is_tried_for_and_quiet_for_its_first_seconds`); отозванный телефон
 — `NotPaired`, и Try again его не меняет, а Pair again новой ссылкой
   впускает снова (D250); `spawn` в `~` размером
   телефона, строка показывает её каталог как `~`, чужой вне дома — целиком, `rename` и сброс, `reorder` в

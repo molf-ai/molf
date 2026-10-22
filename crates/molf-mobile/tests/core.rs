@@ -613,8 +613,6 @@ fn a_new_daemon_takes_the_shown_session_away() {
 /// for the first seconds, the next daemon is tried for at once, and what
 /// was typed in the gap reaches the same session there.
 #[test]
-#[ignore = "the daemon closes the phones' connections before their outboxes drain \
-            (`Daemon::close` in molf-server), so `Restarting` is sometimes lost"]
 fn a_restarting_daemon_is_quiet_and_typing_waits_for_the_next() {
     let port = free_port();
     let daemon = start(port);

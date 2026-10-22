@@ -780,16 +780,6 @@ live`) — весь набор зелёный, `restore` и
 `GetNamedPipeClientProcessId`, `TerminateProcess` по handle — ждут стенда
 (S3).
 
-## Из архива
-
-| откуда | берём |
-|---|---|
-| ветка `resilient` | `crates/molf-hold` (839eba55, 91a22945) с правками DM16–DM17; `ghostty-vt/src/snapshot.rs` (b5c4fcc4); подхват из `molf-daemon/src/hub.rs` — заново, без `state.json`; тесты `molf-hold/tests/holder.rs` |
-| `crates/molf-daemon` | `lifecycle.rs`, `server.rs`, `hub.rs`, `pump.rs`, `launch.rs`, `entry.rs`, `process_watch.rs`, `settings.rs`, `clock.rs`, `agents.rs`, `shell/*`; тесты `sessions.rs`, `slow_client.rs`, `agents.rs`; из `hub.rs` вычищаются проекты, Git и документы. После ревью D94 `hub.rs` разделён (`registry.rs`, `seat.rs`, `agent.rs`, `cwd.rs`) |
-| `crates/molf-proto` | `messages.rs` (вызовы PR4), `screen.rs`, `input.rs`, `session.rs`, `error.rs`, `path.rs`, `wire.rs`, тест `compat.rs`; `wake.rs` ушёл в `molf-platform` (D86) |
-| `crates/molf-client` | целиком |
-| `crates/molf-model` | `persist.rs` — писатель состояния, теперь в `molf-platform` |
-| спека архива `daemon.md`, `protocol.md`, `state.md` | номера, названные выше |
 Мастер и рабочий (D312, шаг S4, 2026-10-22, Linux). Слой 1:
 `molf-platform` — `Asks` слышит перезапуск и конец ребёнка, вторые
 `Asks` в процессе — отказ; `molf-server` `tests/master.rs` (бинарник) —
@@ -812,4 +802,14 @@ live`) — весь набор зелёный, `restore` и
 то, что видно глазами и сборкой `clippy --target x86_64-pc-windows-gnu`;
 ждут ноутбука и стенда.
 
+## Из архива
+
+| откуда | берём |
+|---|---|
+| ветка `resilient` | `crates/molf-hold` (839eba55, 91a22945) с правками DM16–DM17; `ghostty-vt/src/snapshot.rs` (b5c4fcc4); подхват из `molf-daemon/src/hub.rs` — заново, без `state.json`; тесты `molf-hold/tests/holder.rs` |
+| `crates/molf-daemon` | `lifecycle.rs`, `server.rs`, `hub.rs`, `pump.rs`, `launch.rs`, `entry.rs`, `process_watch.rs`, `settings.rs`, `clock.rs`, `agents.rs`, `shell/*`; тесты `sessions.rs`, `slow_client.rs`, `agents.rs`; из `hub.rs` вычищаются проекты, Git и документы. После ревью D94 `hub.rs` разделён (`registry.rs`, `seat.rs`, `agent.rs`, `cwd.rs`) |
+| `crates/molf-proto` | `messages.rs` (вызовы PR4), `screen.rs`, `input.rs`, `session.rs`, `error.rs`, `path.rs`, `wire.rs`, тест `compat.rs`; `wake.rs` ушёл в `molf-platform` (D86) |
+| `crates/molf-client` | целиком |
+| `crates/molf-model` | `persist.rs` — писатель состояния, теперь в `molf-platform` |
+| спека архива `daemon.md`, `protocol.md`, `state.md` | номера, названные выше |
 | `research/remote/log.md` п. 3 | доводы против protobuf, postcard, CBOR — если вопрос о кодировке поднимется снова |

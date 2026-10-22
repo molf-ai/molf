@@ -413,11 +413,14 @@ impl Daemon {
     }
 
     /// The socket first, so that nobody new arrives; then what is still to
-    /// be written to the clients.
+    /// be written to the clients, and only then the network — whose stop
+    /// closes the phones' connections whatever is queued on them, and a
+    /// phone then missed `Restarting` or `ShuttingDown`. A phone that comes
+    /// meanwhile is refused: the registry is already leaving.
     fn close(self) {
         let _ = std::fs::remove_file(self.hub.dirs.socket());
-        self.hub.net().stop();
         self.hub.drain_outboxes();
+        self.hub.net().stop();
         tracing::info!("leaving");
     }
 }

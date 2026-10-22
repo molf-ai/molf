@@ -122,6 +122,12 @@ fn own_exe() -> io::Result<PathBuf> {
 /// where the master's does — the daemon's log.
 fn worker_command(exe: &std::path::Path, dirs: &Dirs) -> Command {
     let mut command = Command::new(exe);
+    // Named as the program it is, not as `/proc/self/exe`, in `ps` and to
+    // whoever looks for it by name.
+    #[cfg(unix)]
+    if let Ok(path) = std::env::current_exe() {
+        std::os::unix::process::CommandExt::arg0(&mut command, path);
+    }
     command.arg(WORKER).args(dirs.as_args()).stdin(Stdio::piped());
     command
 }

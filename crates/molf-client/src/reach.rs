@@ -43,9 +43,14 @@ impl Local {
     /// when none runs. Never gives up on a daemon that is starting: a
     /// machine under load takes what it takes (DM1, D66). With `replace`, a
     /// daemon of another protocol is stopped for this one (D204).
-    pub fn reach(&self, server: impl Fn() -> io::Result<PathBuf>, replace: bool) -> Result<UnixStream, NoDaemon> {
+    pub fn reach(
+        &self,
+        server: impl Fn() -> io::Result<PathBuf>,
+        bring: Option<&str>,
+        replace: bool,
+    ) -> Result<UnixStream, NoDaemon> {
         let mut spawn = || daemon::spawn(&server()?, &self.dirs);
-        daemon::ensure(&self.dirs, &self.wire, Some(&mut spawn), replace, &Wait::default())
+        daemon::ensure(&self.dirs, &self.wire, Some(&mut spawn), bring, replace, &Wait::default())
     }
 }
 
@@ -401,11 +406,13 @@ impl Ssh {
     /// A socket to the daemon of `build` there, or why not. With `replace`,
     /// a daemon of another build there is stopped for one of `build`
     /// (D204).
-    pub fn connect(self: &Arc<Self>, build: &str, replace: bool) -> Result<UnixStream, Unreached> {
+    /// With `bring` — the window's first connection — a daemon of another
+    /// build that keeps its sessions is replaced by `build`'s there.
+    pub fn connect(self: &Arc<Self>, build: &str, bring: bool, replace: bool) -> Result<UnixStream, Unreached> {
         let failed = |error: io::Error| Unreached::Fault(Fault::Socket(error.to_string()));
         let (ours, theirs) = molf_platform::socket::pair().map_err(failed)?;
         let mut ssh = self.ssh();
-        ssh.arg("--").arg(&self.name).arg(remote_command(build, replace));
+        ssh.arg("--").arg(&self.name).arg(remote_command(build, bring, replace));
         ssh.stderr(Stdio::piped());
         // The command goes with the start: its copies of the other end,
         // kept, would hide `ssh` going away, and a refused sign-in would wait
@@ -460,8 +467,12 @@ impl Ssh {
 ///
 /// The known places are tried by name, `PATH` last: `ssh host cmd` reads no
 /// profile, so Homebrew's, `~/.local/bin` and an app bundle are not on it.
-fn remote_command(build: &str, replace: bool) -> String {
-    let proxy = if replace { "proxy --replace" } else { "proxy" };
+fn remote_command(build: &str, bring: bool, replace: bool) -> String {
+    let proxy = match (bring, replace) {
+        (_, true) => "proxy --replace",
+        (true, false) => "proxy --bring",
+        (false, false) => "proxy",
+    };
     let wire = molf_proto::WIRE;
     // The `missing` line is the one `ProxyStatus` the shell writes: a test
     // below reads it with that type.
@@ -542,7 +553,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let out = Command::new("sh")
             .arg("-c")
-            .arg(remote_command("abc123", false))
+            .arg(remote_command("abc123", false, false))
             .env("HOME", home.path())
             .output()
             .unwrap();
@@ -583,7 +594,7 @@ mod tests {
         // shadow that is of no build.
         let out = Command::new("sh")
             .arg("-c")
-            .arg(remote_command("abc123", false))
+            .arg(remote_command("abc123", false, false))
             .env("HOME", home)
             .env("PATH", path)
             .output()
@@ -750,7 +761,7 @@ mod tests {
         let copying = ssh.clone();
         let copy = std::thread::spawn(move || copying.put_file(&big, "/x/molf-server", |_, _| {}));
         let trying = ssh.clone();
-        let attempt = std::thread::spawn(move || trying.connect("abc123", false).err());
+        let attempt = std::thread::spawn(move || trying.connect("abc123", false, false).err());
         std::thread::sleep(Duration::from_millis(500));
         let started = std::time::Instant::now();
         ssh.let_go();
@@ -771,13 +782,13 @@ mod tests {
         };
         let ssh = remote(dir.path(), refused, INSTALL_STALL);
         assert_eq!(
-            ssh.connect("abc123", false).err(),
+            ssh.connect("abc123", false, false).err(),
             Some(Unreached::Fault(Fault::Said("ssh: connect to host devbox port 22: Connection refused".into())))
         );
         assert!(nothing_kept(&ssh));
         let quiet = tempfile::tempdir().unwrap();
         let ssh = remote(quiet.path(), Body { unix: "exit 255", windows: "exit /b 255" }, INSTALL_STALL);
-        assert_eq!(ssh.connect("abc123", false).err(), Some(Unreached::Fault(Fault::Closed)));
+        assert_eq!(ssh.connect("abc123", false, false).err(), Some(Unreached::Fault(Fault::Closed)));
     }
 
     /// molf there could not start its daemon: the answer is that, with
@@ -791,7 +802,7 @@ mod tests {
         };
         let ssh = remote(dir.path(), failed, INSTALL_STALL);
         assert_eq!(
-            ssh.connect("abc123", false).err(),
+            ssh.connect("abc123", false, false).err(),
             Some(Unreached::Answered(ProxyStatus::Failed { log: Some("/home/u/.local/state/molf/daemon.log".into()) }))
         );
         assert!(nothing_kept(&ssh));
@@ -801,7 +812,7 @@ mod tests {
             Body { unix: r#"echo '{"status":"failed"}'"#, windows: r#"echo {"status":"failed"}"# },
             INSTALL_STALL,
         );
-        assert_eq!(ssh.connect("abc123", false).err(), Some(Unreached::Answered(ProxyStatus::Failed { log: None })));
+        assert_eq!(ssh.connect("abc123", false, false).err(), Some(Unreached::Answered(ProxyStatus::Failed { log: None })));
     }
 
     /// A status line of a known status with a field this build cannot
@@ -815,7 +826,7 @@ mod tests {
             windows: r#"echo {"status":"build_mismatch","daemon":null}"#,
         };
         let ssh = remote(dir.path(), mismatch, INSTALL_STALL);
-        assert_eq!(ssh.connect("abc123", false).err(), Some(Unreached::Answered(ProxyStatus::Unknown)));
+        assert_eq!(ssh.connect("abc123", false, false).err(), Some(Unreached::Answered(ProxyStatus::Unknown)));
         assert!(nothing_kept(&ssh));
     }
 

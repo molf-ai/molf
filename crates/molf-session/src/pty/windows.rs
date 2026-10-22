@@ -64,7 +64,7 @@ use windows_sys::{
 };
 
 use super::default_env;
-use crate::{Event, Exit, Foreground, Launch, PtyId, Shared, Size, input::write_queued};
+use crate::{Event, Exit, Foreground, Kept, Launch, PtyId, Shared, Size, input::write_queued};
 
 /// How long the reader goes on after the program's exit: see the Unix
 /// reader's `AFTER_EXIT`. Here it is how long the console may stay up for
@@ -211,6 +211,48 @@ impl Console {
     }
 }
 
+/// Where holders would live: nothing on Windows yet (holders.md, step 6).
+#[derive(Debug, Clone, Default)]
+pub struct HoldPlace;
+
+/// A holder connected to: none exists on Windows yet.
+pub struct Pending(std::convert::Infallible);
+
+impl Pending {
+    pub fn id(&self) -> u64 {
+        match self.0 {}
+    }
+
+    pub fn version(&self) -> u16 {
+        match self.0 {}
+    }
+
+    pub fn child(&self) -> i32 {
+        match self.0 {}
+    }
+
+    pub fn note(&self) -> &[u8] {
+        match self.0 {}
+    }
+
+    pub fn exit(&self) -> Option<Exit> {
+        match self.0 {}
+    }
+
+    pub fn hang_up(self) {
+        match self.0 {}
+    }
+
+    pub fn release(self) {
+        match self.0 {}
+    }
+}
+
+/// No holder to find.
+pub fn find_holder() -> Option<PathBuf> {
+    None
+}
+
 /// The pseudoconsole and the program in it, as the session keeps them.
 pub(crate) struct Terminal {
     console: Arc<Console>,
@@ -237,7 +279,7 @@ impl Terminal {
     /// A pseudoconsole of `size` with the program in it. An error means there
     /// is no program: it could not be found or started, or its folder is not
     /// there — as on Unix, not an exit.
-    pub(crate) fn spawn(id: PtyId, launch: &Launch, size: Size) -> io::Result<(Self, Ends)> {
+    pub(crate) fn spawn(id: PtyId, launch: &Launch, size: Size) -> io::Result<(Self, Ends, Kept)> {
         // One at a time. ConPTY hands its pipes to the console server it
         // starts by making them inheritable for a moment; a second
         // pseudoconsole made in that moment gives its server copies of the
@@ -279,6 +321,7 @@ impl Terminal {
         Ok((
             Self { console: console.clone(), _process: process.clone(), pid, job },
             Ends { writer, reader, console, process },
+            Kept::default(),
         ))
     }
 
@@ -286,6 +329,25 @@ impl Terminal {
     pub(crate) fn child_id(&self) -> u32 {
         self.pid
     }
+
+    /// No holders on Windows yet (holders.md, step 6): the pseudoconsole is
+    /// the daemon's, and its sessions end with it. What a holder would be
+    /// told is told to nobody.
+    pub(crate) fn connect(_: &Path) -> io::Result<Pending> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub(crate) fn adopt(pending: Pending) -> io::Result<(Self, Ends, Kept)> {
+        match pending.0 {}
+    }
+
+    pub(crate) fn checkpoint(&self, _: &Shared) {}
+
+    pub(crate) fn note(&self, _: &[u8]) {}
+
+    pub(crate) fn release(&self) {}
+
+    pub(crate) fn abandon(&self) {}
 
     pub(crate) fn resize(&self, size: Size) {
         self.console.resize(size);
@@ -610,7 +672,7 @@ fn resolve(program: &str, env: &[(OsString, OsString)]) -> io::Result<PathBuf> {
 
 /// The reader, the writer and the waiter. All hold the session's shared
 /// part; none holds the `Session`, whose drop hangs up.
-pub(crate) fn spawn_threads(shared: &Arc<Shared>, ends: Ends) {
+pub(crate) fn spawn_threads(shared: &Arc<Shared>, ends: Ends, _loud: Vec<u8>) {
     let Ends { writer, reader, console, process } = ends;
     let id = shared.id;
     let writing = shared.clone();

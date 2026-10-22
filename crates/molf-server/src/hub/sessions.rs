@@ -197,6 +197,14 @@ impl Hub {
         Ok(())
     }
 
+    /// How many sessions run more than a shell at its prompt, and the first
+    /// one's program: what Stop all sessions would end unasked (D302).
+    pub fn programs_running(&self) -> Option<(u32, String)> {
+        let running: Vec<String> = self.entries().iter().filter_map(|entry| self.running_program(entry)).collect();
+        let first = running.first()?.clone();
+        Some((running.len() as u32, first))
+    }
+
     /// The program that ending this session would end besides a shell at
     /// its prompt (D289, D302), by its process name — empty when the
     /// process cannot be read. A pty with nothing in front at all has

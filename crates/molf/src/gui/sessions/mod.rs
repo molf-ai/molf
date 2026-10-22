@@ -471,20 +471,22 @@ fn trouble_details(
             let close = close.clone();
             move |_, _, cx| close(cx)
         })),
-        Some(Action::Start) | None => {}
+        Some(Action::Start | Action::Bring | Action::Reopen) | None => {}
     }
     if let Some(action) = status.action {
         let id = match action {
             Action::Retry | Action::Pair => "host-retry",
             Action::Start => "host-start",
             Action::Restart => "host-restart",
+            Action::Bring => "host-bring",
+            Action::Reopen => "host-reopen",
         };
         let close = close.clone();
         let button = button(id.into(), crate::gui::host::status::label(action)).on_click(move |_, _, cx| {
             close(cx);
-            shell::later(cx, move |shell, cx| shell.retry_host(host, action.replaces(), cx));
+            shell::later(cx, move |shell, cx| shell.act_on(host, action, cx));
         });
-        actions.push(if action.replaces() { button.danger() } else { button.primary() });
+        actions.push(if action.ends_sessions() { button.danger() } else { button.primary() });
     }
     let copy = status.said.clone().map(|said| {
         Button::new(SharedString::from(format!("host-copy-{host}")))
@@ -517,6 +519,33 @@ fn trouble_details(
             d.child(gpui_kit::component::h_flex().gap_2().justify_end().children(copy).children(actions))
         })
         .into_any_element()
+}
+
+/// The question before Stop all sessions while programs run (D302,
+/// holders.md): how many, and one of them by name.
+pub(in crate::gui) fn ask_stop_all(running: usize, program: &str, window: &mut Window, cx: &mut App) {
+    let title = t!("stop-all-confirm-title", running = running);
+    let body = if program.is_empty() {
+        t!("stop-all-confirm-body-unnamed")
+    } else {
+        t!("stop-all-confirm-body", program = program)
+    };
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        alert
+            .confirm()
+            .title(SharedString::from(title.clone()))
+            .description(SharedString::from(body.clone()))
+            .button_props(
+                DialogButtonProps::default()
+                    .show_cancel(true)
+                    .ok_text(t!("stop-all-confirm-ok"))
+                    .cancel_text(t!("dialog-cancel")),
+            )
+            .on_ok(move |_, _, cx| {
+                shell::later(cx, move |shell, cx| shell.stop_all_sessions_now(cx));
+                true
+            })
+    });
 }
 
 /// The question before a Stop that would end `program` (S2, D302); "no"

@@ -34,7 +34,8 @@ in
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   install -Dm644 ${infoPlist} "$app/Contents/Info.plist"
   install -Dm644 ${icns} "$app/Contents/Resources/molf.icns"
-  mv "$out/bin/molf" "$out/bin/molf-server" "$app/Contents/MacOS/"
+  mv "$out/bin/molf" "$out/bin/molf-server" "$out/bin/molf-hold" "$app/Contents/MacOS/"
   ln -s "$app/Contents/MacOS/molf" "$out/bin/molf"
   ln -s "$app/Contents/MacOS/molf-server" "$out/bin/molf-server"
+  ln -s "$app/Contents/MacOS/molf-hold" "$out/bin/molf-hold"
 ''

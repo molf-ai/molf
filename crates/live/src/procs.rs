@@ -212,6 +212,16 @@ pub fn is_daemon(args: &[String]) -> bool {
     args.first().is_some_and(|program| program.ends_with("molf-server")) && args.get(1).is_some_and(|a| a == "daemon")
 }
 
+/// `molf-server worker …`: the daemon proper, under its master (D308).
+pub fn is_worker(args: &[String]) -> bool {
+    args.first().is_some_and(|program| program.ends_with("molf-server")) && args.get(1).is_some_and(|a| a == "worker")
+}
+
+/// `molf-hold …`: one session's holder.
+pub fn is_holder(args: &[String]) -> bool {
+    args.first().is_some_and(|program| program.ends_with("molf-hold"))
+}
+
 pub fn with_cmdline(wanted: impl Fn(&[String]) -> bool) -> Vec<u32> {
     let own = std::process::id();
     let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };

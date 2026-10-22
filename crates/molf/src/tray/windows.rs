@@ -54,7 +54,7 @@ const SHOW: u32 = WM_APP + 2;
 const CLOSE: u32 = WM_APP + 3;
 const ICON_ID: u32 = 1;
 const OPEN_WINDOW: usize = 1;
-const STOP_DAEMON: usize = 2;
+const STOP_ALL: usize = 2;
 /// The icon chosen with the keyboard: `shellapi.h` spells it so, and
 /// windows-sys has the two halves only.
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
@@ -289,7 +289,7 @@ fn menu(hwnd: HWND) {
         }
         AppendMenuW(popup, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(popup, MF_STRING, OPEN_WINDOW, label(t!("tray-open-window")).as_ptr());
-        AppendMenuW(popup, MF_STRING, STOP_DAEMON, label(t!("tray-stop-daemon")).as_ptr());
+        AppendMenuW(popup, MF_STRING, STOP_ALL, label(t!("tray-stop-all-sessions")).as_ptr());
         let mut at = POINT { x: 0, y: 0 };
         GetCursorPos(&mut at);
         SetForegroundWindow(hwnd);
@@ -301,7 +301,7 @@ fn menu(hwnd: HWND) {
         tracing::info!(chosen, "tray: menu closed");
         match chosen {
             OPEN_WINDOW => with_actions(|actions| actions.open_window()),
-            STOP_DAEMON => with_actions(|actions| actions.stop_daemon()),
+            STOP_ALL => with_actions(|actions| actions.stop_all_sessions()),
             _ => {}
         }
     }

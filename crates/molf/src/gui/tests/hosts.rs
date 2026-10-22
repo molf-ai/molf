@@ -317,6 +317,7 @@ fn a_question_goes_with_its_try(cx: &mut TestAppContext) {
             daemon: "x".into(),
             this: "y".into(),
             sessions: None,
+            keeps: false,
         }),
     );
     let over = ask(cx, 3, "slow-devbox");

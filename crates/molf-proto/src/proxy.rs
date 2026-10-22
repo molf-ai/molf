@@ -34,6 +34,9 @@ pub enum ProxyStatus {
         proxy: String,
         #[serde(default)]
         sessions: Option<usize>,
+        /// Its sessions have holders: replacing it ends none (holders.md).
+        #[serde(default)]
+        keeps: bool,
     },
     /// The daemon could not start; `log` is where it says why, there.
     Failed {
@@ -84,8 +87,8 @@ mod tests {
     fn each_status_reads_back_as_written() {
         for status in [
             ProxyStatus::Ready,
-            ProxyStatus::BuildMismatch { daemon: "a\"b".into(), proxy: "c\\d".into(), sessions: Some(2) },
-            ProxyStatus::BuildMismatch { daemon: "a".into(), proxy: "b".into(), sessions: None },
+            ProxyStatus::BuildMismatch { daemon: "a\"b".into(), proxy: "c\\d".into(), sessions: Some(2), keeps: false },
+            ProxyStatus::BuildMismatch { daemon: "a".into(), proxy: "b".into(), sessions: None, keeps: false },
             ProxyStatus::Failed { log: Some("/home/u/.local/state/molf/daemon.log".into()) },
             ProxyStatus::Failed { log: None },
             ProxyStatus::Missing { platform: "Linux x86_64".into(), path: "/h/.molf/server/x/molf-server".into() },
@@ -101,7 +104,7 @@ mod tests {
         let mismatch = br#"{"status":"build_mismatch","daemon":"a1b2c3d","proxy":"e4f5g6h","sessions":null}"#;
         assert_eq!(
             ProxyStatus::parse(mismatch).unwrap(),
-            ProxyStatus::BuildMismatch { daemon: "a1b2c3d".into(), proxy: "e4f5g6h".into(), sessions: None }
+            ProxyStatus::BuildMismatch { daemon: "a1b2c3d".into(), proxy: "e4f5g6h".into(), sessions: None, keeps: false }
         );
         assert_eq!(ProxyStatus::parse(br#"{"status":"failed"}"#).unwrap(), ProxyStatus::Failed { log: None });
         assert_eq!(ProxyStatus::parse(br#"{"status":"sleeping"}"#).unwrap(), ProxyStatus::Unknown);

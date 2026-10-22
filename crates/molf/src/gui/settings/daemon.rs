@@ -187,13 +187,6 @@ impl SettingsView {
         let count = sessions.len();
         let working =
             sessions.iter().filter(|s| s.agent.as_ref().is_some_and(|a| a.state == AgentState::Working)).count();
-        let named = shell.read(cx).daemon_named(shell.read(cx).settings_host());
-        let restart_label = match &named {
-            Some(name) => t!("settings-restart-on", host = name.as_str()),
-            None => t!("settings-restart"),
-        };
-        let restart = danger_button(colors, "restart-daemon", t!("settings-restart-button"))
-            .on_click(move |_, window, cx| confirm_restart(named.clone(), count, working, window, cx));
         let stop = danger_button(colors, "stop-all", t!("settings-stop-all-button"))
             .disabled(count == 0)
             .on_click(move |_, window, cx| confirm_stop_all(count, working, window, cx));
@@ -211,12 +204,8 @@ impl SettingsView {
                     ))
                     .child(card(
                         colors,
-                        [
-                            row(colors, restart_label, Some(t!("settings-restart-about").into()), restart),
-                            row(colors, t!("settings-stop-all"), Some(t!("settings-stop-all-about").into()), stop),
-                        ],
-                    ))
-                    .child(note(colors, t!("settings-both-ask"))),
+                        [row(colors, t!("settings-stop-all"), Some(t!("settings-stop-all-about").into()), stop)],
+                    )),
             )
             .into_any_element()
     }
@@ -285,33 +274,6 @@ impl SettingsView {
             ))
             .into_any_element()
     }
-}
-
-/// `named`: the host, when the window has several (D258).
-fn confirm_restart(named: Option<String>, sessions: usize, working: usize, window: &mut Window, cx: &mut App) {
-    let title = match named {
-        Some(name) => t!("settings-restart-title-on", host = name.as_str()),
-        None => t!("settings-restart-title"),
-    };
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        alert
-            .title(SharedString::from(title.clone()))
-            .description(SharedString::from(t!("settings-restart-body", sessions = sessions, agents = working)))
-            .footer(
-                DialogFooter::new()
-                    .child(
-                        Button::new("restart-cancel")
-                            .label(t!("dialog-cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(Button::new("restart-confirm").label(t!("settings-restart-confirm")).danger().on_click(
-                        |_, window, cx| {
-                            window.close_dialog(cx);
-                            with_shell(cx, |shell, cx| shell.restart_daemon(cx));
-                        },
-                    )),
-            )
-    });
 }
 
 fn confirm_stop_all(sessions: usize, working: usize, window: &mut Window, cx: &mut App) {

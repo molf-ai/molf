@@ -54,12 +54,7 @@ pub fn try_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<DaemonLock>>
         let _ = file.set_len(0).and_then(|()| {
             use std::io::{Seek, Write};
             file.seek(std::io::SeekFrom::Start(0))?;
-            let holders = molf_platform::running::Holders {
-                version: molf_hold::VERSION,
-                exe: std::env::current_exe().unwrap_or_default(),
-            };
-            let record = molf_platform::running::record_with_holders(std::process::id(), build, molf_proto::WIRE, &holders);
-            file.write_all(record.as_bytes())
+            file.write_all(record(build).as_bytes())
         });
         #[cfg(unix)]
         {
@@ -73,6 +68,20 @@ pub fn try_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<DaemonLock>>
         return Ok(Some(DaemonLock { file }));
     }
     Ok(None)
+}
+
+/// The lock's record. A daemon whose sessions have holders says so, with
+/// its own program: a window of another build then replaces it keeping
+/// them (holders.md). Not on Windows, which has no holders yet: a
+/// replacement there would end every session unasked.
+fn record(build: &str) -> String {
+    let pid = std::process::id();
+    if cfg!(windows) {
+        return molf_platform::running::record(pid, build, molf_proto::WIRE);
+    }
+    let holders =
+        molf_platform::running::Holders { version: molf_hold::VERSION, exe: std::env::current_exe().unwrap_or_default() };
+    molf_platform::running::record_with_holders(pid, build, molf_proto::WIRE, &holders)
 }
 
 /// Detaches from whoever started us (`molf_platform::process::daemonise`),

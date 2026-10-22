@@ -44,7 +44,6 @@ use input::InputQueue;
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
 pub use process::Foreground;
 use pty::{Terminal, spawn_threads};
-#[cfg(unix)]
 pub use pty::{HoldPlace, Pending, find_holder};
 pub use pwd::{Location, decode_pwd};
 pub use status::{ProgramStatus, StatusState};
@@ -127,7 +126,6 @@ pub struct Launch {
     /// Whether Option is Alt on macOS (T4); read by no other system.
     pub option_as_alt: OptionAsAlt,
     /// Where the session's holder lives and what it is.
-    #[cfg(unix)]
     pub hold: HoldPlace,
 }
 
@@ -146,7 +144,6 @@ impl Launch {
             colors: None,
             palette: None,
             option_as_alt: OptionAsAlt::default(),
-            #[cfg(unix)]
             hold: HoldPlace::default(),
         }
     }
@@ -441,12 +438,8 @@ impl Session {
     /// entered — the child's own failure comes back here, not as an exit.
     pub fn spawn(id: PtyId, launch: Launch, listener: Listener) -> io::Result<Self> {
         let size = Size::new(launch.cols, launch.rows);
-        #[cfg(unix)]
         let (terminal, ends, kept) = Terminal::spawn(id, &launch, size)?;
-        #[cfg(windows)]
-        let ((terminal, ends), kept) = (Terminal::spawn(id, &launch, size)?, Kept::default());
         let session = Self::assemble(id, terminal, ends, kept, &launch, 0, listener).session;
-        #[cfg(unix)]
         session.checkpoint();
         Ok(session)
     }
@@ -454,7 +447,6 @@ impl Session {
     /// Connects to the holder of a session a daemon before this one ran
     /// (holders.md, «Подхват при старте»). Nothing is taken yet: the caller
     /// looks at what it says first.
-    #[cfg(unix)]
     pub fn connect(socket: &std::path::Path) -> io::Result<Pending> {
         Terminal::connect(socket)
     }
@@ -464,7 +456,6 @@ impl Session {
     /// already read it, and the rest as live output. `launch` gives the
     /// engine's settings and the size of a screen started clean; what it
     /// names to run is not run.
-    #[cfg(unix)]
     pub fn adopt(pending: Pending, id: PtyId, launch: &Launch, read_until: u64, listener: Listener) -> io::Result<Adopted> {
         let (terminal, ends, kept) = Terminal::adopt(pending)?;
         let adopted = Self::assemble(id, terminal, ends, kept, launch, read_until, listener);
@@ -532,13 +523,7 @@ impl Session {
         let quiet = usize::try_from(read_until.saturating_sub(base)).unwrap_or(usize::MAX).min(tail.len());
         shared.feed_quietly(&tail[..quiet]);
         let loud = tail[quiet..].to_vec();
-        #[cfg(unix)]
         spawn_threads(&shared, ends, loud);
-        #[cfg(windows)]
-        {
-            debug_assert!(loud.is_empty());
-            spawn_threads(&shared, ends);
-        }
 
         let session = Self {
             id,
@@ -677,7 +662,6 @@ impl Session {
         self.shared.term.lock().unwrap().resize(new.cols, new.rows);
         self.terminal.resize(new);
         drop(size);
-        #[cfg(unix)]
         self.checkpoint();
     }
 
@@ -714,27 +698,23 @@ impl Session {
 
     /// The screen, now, to the holder: a daemon after this one starts from
     /// it.
-    #[cfg(unix)]
     pub fn checkpoint(&self) {
         self.terminal.checkpoint(&self.shared);
     }
 
     /// The daemon's description of the session, for the holder to keep.
-    #[cfg(unix)]
     pub fn note(&self, blob: &[u8]) {
         self.terminal.note(blob);
     }
 
     /// The program has ended and the session goes: its holder may leave.
     pub fn release(&self) {
-        #[cfg(unix)]
         self.terminal.release();
     }
 
     /// Let go of the program without ending it, as a daemon that leaves for
     /// another does: its holder keeps it for the next one. Nothing is heard
     /// from it after this.
-    #[cfg(unix)]
     pub fn abandon(&self) {
         self.shared.silenced.store(true, Ordering::SeqCst);
         self.shared.input.close();
@@ -925,7 +905,6 @@ impl Drop for Session {
         // lock the reaper writes under. One that has is the holder's to let
         // go of: it waits for a daemon's word after the end.
         self.kill();
-        #[cfg(unix)]
         if self.exit().is_some() {
             self.terminal.release();
         }

@@ -144,7 +144,7 @@ Xvfb; на niri — ждёт владельца.
 | `workspace::MoveTabToWindow { window }` | палитра | палитра |
 | `workspace::ToggleSidebar` / `FocusSidebar` | — / `ctrl-shift-b` | — / `cmd-b` |
 | `workspace::CancelDrag` | `escape` во время жеста | то же |
-| `workspace::Quit` / `QuitAndStopSessions` | `ctrl-shift-q` / палитра | `cmd-q` / палитра |
+| `workspace::Quit` / `StopAllSessions` | `ctrl-shift-q` / палитра | `cmd-q` / палитра |
 
 `FocusPane` и `MoveTabToPane` ищут соседа по геометрии, не по порядку дерева:
 из групп целиком по ту сторону — сначала те, что делят с этой отрезок

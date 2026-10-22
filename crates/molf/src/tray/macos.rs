@@ -55,9 +55,9 @@ define_class!(
             self.ivars().open_window();
         }
 
-        #[unsafe(method(stopDaemon:))]
-        fn stop_daemon(&self, _sender: Option<&AnyObject>) {
-            self.ivars().stop_daemon();
+        #[unsafe(method(stopAllSessions:))]
+        fn stop_all_sessions(&self, _sender: Option<&AnyObject>) {
+            self.ivars().stop_all_sessions();
         }
     }
 );
@@ -136,7 +136,7 @@ impl Shown {
         }
         self.menu.addItem(&NSMenuItem::separatorItem(mtm));
         for (label, action) in
-            [(t!("tray-open-window"), sel!(openWindow:)), (t!("tray-stop-daemon"), sel!(stopDaemon:))]
+            [(t!("tray-open-window"), sel!(openWindow:)), (t!("tray-stop-all-sessions"), sel!(stopAllSessions:))]
         {
             // SAFETY: the selector names a method `Target` defines above with
             // the `sender` signature AppKit uses, and the target outlives the menu.

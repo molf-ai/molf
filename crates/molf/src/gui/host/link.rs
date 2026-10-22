@@ -230,7 +230,9 @@ impl Shell {
                 }
                 Effect::GiveName(name) => self.give_name(host, name),
                 Effect::HandOver => self.hand_over(),
-                Effect::OpenWindow(request) => self.on_open_window(request.request_id, request.cwd, cx),
+                Effect::OpenWindow(request) => {
+                    self.on_open_window(request.request_id, request.cwd, request.stop_all, cx)
+                }
                 Effect::Quit => self.quit(cx),
                 Effect::ShowWindow { list } => {
                     // What is asked is said at the foot of the list (D211),
@@ -301,7 +303,11 @@ impl Shell {
                 windows_sys::Win32::UI::WindowsAndMessaging::ASFW_ANY,
             );
         }
-        let request = Call::OpenWindow { request_id: request_id(), cwd: self.launch.cwd.clone().map(WirePath::new) };
+        let request = Call::OpenWindow {
+            request_id: request_id(),
+            cwd: self.launch.cwd.clone().map(WirePath::new),
+            stop_all: self.launch.stop_all,
+        };
         // Whatever comes back, this process is done: a lost answer is not
         // asked again.
         self.request(LOCAL, request, |_, _, cx| cx.quit());
@@ -359,7 +365,12 @@ impl Shell {
             self.ask_daemon_settings();
         }
         match self.layout.core.on_list(self.link(host).core.policy().local) {
-            OnList::Restore => self.restore(cx),
+            OnList::Restore => {
+                self.restore(cx);
+                if host == LOCAL && std::mem::take(&mut self.launch.stop_all) {
+                    self.stop_all_sessions(None, cx);
+                }
+            }
             // A host heard from for the first time this run kept the
             // tabs the saved layout gave it until now; those of sessions it
             // no longer has go, as after any reconnect.

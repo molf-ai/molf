@@ -286,6 +286,39 @@ impl Shell {
         self.drive(host, Event::TryNow { replace }, cx);
         cx.notify();
     }
+
+    /// The action a host's status offers, wherever it is offered.
+    pub fn act_on(&mut self, host: HostId, action: molf_core::status::Action, cx: &mut Context<Self>) {
+        match action {
+            molf_core::status::Action::Reopen => self.reopen(cx),
+            action => self.retry_host(host, action.replaces(), cx),
+        }
+    }
+
+    /// molf was updated here and this window is the older build: it starts
+    /// again as the build of this machine's daemon — the window beside the
+    /// daemon's own program, as its lock names it — and the layout goes
+    /// with it through `windows.json` (W12). A button, never by itself: on
+    /// Wayland a window started anew loses its place (holders.md).
+    pub fn reopen(&mut self, cx: &mut Context<Self>) {
+        let molf_platform::running::Daemon::Running { holders: Some(holders), .. } =
+            molf_platform::running::daemon(self.dirs())
+        else {
+            return;
+        };
+        let window = holders.exe.with_file_name(format!("molf{}", std::env::consts::EXE_SUFFIX));
+        // Written down before the next window reads it.
+        self.save(cx);
+        self.flush();
+        let started = std::process::Command::new(&window)
+            .args(self.dirs().as_args())
+            .stdin(std::process::Stdio::null())
+            .spawn();
+        match started {
+            Ok(_) => self.quit(cx),
+            Err(error) => tracing::warn!("{} not started: {error}", window.display()),
+        }
+    }
 }
 
 /// "Disconnect a host…": another host out of the window (D211).

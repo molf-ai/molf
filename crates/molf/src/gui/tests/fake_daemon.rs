@@ -43,6 +43,8 @@ pub(super) struct StandIn {
     /// A daemon of another build runs, with this many sessions, until a
     /// connection replaces it (D204, D223).
     pub(super) other_build: RefCell<Option<Option<usize>>>,
+    /// That daemon keeps its sessions under holders (holders.md).
+    pub(super) other_build_keeps: std::cell::Cell<bool>,
     /// The next connection replaces a daemon of another build.
     pub(super) replace: std::cell::Cell<bool>,
     /// How many times one was replaced.
@@ -146,6 +148,15 @@ impl StandIn {
                 sessions.retain(|s| s.id != session);
                 (CallResult::Ok, vec![Update::SessionRemoved { session }])
             }
+            // Stop all sessions (D302): refused while a program runs.
+            Call::Shutdown { if_idle } => {
+                let busy = self.busy.borrow().len() as u32;
+                if if_idle && busy > 0 {
+                    return (CallResult::Error(molf_proto::CallError::programs_running(busy, "claude")), Vec::new());
+                }
+                sessions.clear();
+                (CallResult::Ok, vec![Update::ShuttingDown])
+            }
             Call::MarkSeen { session } => match sessions.iter_mut().find(|s| s.id == session) {
                 Some(info) => {
                     if let Some(agent) = info.agent.as_mut() {
@@ -215,6 +226,7 @@ impl Backend for Daemon {
                     daemon: "a1b2c3d".into(),
                     this: "test".into(),
                     sessions,
+                    keeps: self.0.other_build_keeps.get(),
                 };
                 events.send(DriverEvent::Refused(refusal));
                 return;

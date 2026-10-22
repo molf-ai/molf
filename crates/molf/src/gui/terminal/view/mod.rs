@@ -472,17 +472,23 @@ impl TerminalView {
 
     // ------------------------------------------------------------ typing
 
-    fn send(&self, event: InputEvent, cx: &App) {
-        if let Some(client) = self.client(cx).filter(|_| self.running()) {
-            client.input(self.session, self.info.incarnation, event);
+    fn send(&self, event: InputEvent, _: &App) {
+        if self.takes_input() {
+            self.client.input(self.session, self.info.incarnation, event);
         }
+    }
+
+    /// Typing goes somewhere: to the daemon, or held for the next one while
+    /// the daemon restarts (holders.md).
+    fn takes_input(&self) -> bool {
+        self.info.lifecycle.is_running() && (self.connected || self.client.holding())
     }
 
     /// Whatever no binding claimed goes to the pty — molf-first (K5) in one
     /// line: GPUI matches bindings before this handler is reached.
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         // While the IME is composing, keys are the IME's.
-        if self.marked.is_some() || !self.running() {
+        if self.marked.is_some() || !self.takes_input() {
             return;
         }
         // A character the layout made with ctrl+alt — AltGr — or a dead
@@ -589,7 +595,7 @@ impl TerminalView {
     /// redirect it, and a shell that was replaced meanwhile refuses it.
     /// Dictated text comes in this way too (V4).
     pub(in crate::gui) fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        if text.is_empty() || !self.running() {
+        if text.is_empty() || !self.takes_input() {
             return;
         }
         let lines = text.trim_end_matches(['\n', '\r']).lines().count();
@@ -826,7 +832,12 @@ impl TerminalView {
         let theme = cx.theme();
         let host = self.host;
         let button = action.map(|action| {
-            let button = if action.replaces() {
+            let button = if matches!(action, molf_core::status::Action::Bring | molf_core::status::Action::Reopen) {
+                // Nothing ends: offered here as anywhere.
+                Button::new("host-act")
+                    .label(crate::gui::host::status::label(action))
+                    .on_click(move |_, _, cx| shell::later(cx, move |shell, cx| shell.act_on(host, action, cx)))
+            } else if action.replaces() {
                 Button::new("host-settings")
                     .debug_selector(|| "terminal-host-settings".into())
                     .label(t!("host-settings"))

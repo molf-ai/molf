@@ -37,6 +37,12 @@ pub type Attempt = u64;
 /// steps aside; a failed attempt is tried again.
 pub const RESTART_TRIES: u8 = 10;
 
+/// How long a daemon that said it is restarting may be away before its host
+/// is shown as not connected: the next one takes its sessions over within
+/// a second, and a flash of "Not connected" would be news of nothing
+/// (holders.md, «Нажатия в разрыве»).
+pub const RESTART_GRACE: Duration = Duration::from_secs(2);
+
 /// What a link is to its client, by what it decides.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
@@ -149,7 +155,8 @@ pub enum Refusal {
     ServerMissing { build: String, platform: String, path: String },
     /// A daemon of another build runs there (D204), with this many
     /// sessions; `None` where they could not be read (D223).
-    OtherBuild { daemon: String, this: String, sessions: Option<usize> },
+    /// `keeps`: its sessions have holders, and a replacement keeps them.
+    OtherBuild { daemon: String, this: String, sessions: Option<usize>, keeps: bool },
 }
 
 /// Where the link stands (PR7).
@@ -199,6 +206,8 @@ pub enum Timer {
     Retry(Attempt),
     /// The list of try `.0` is late (`Policy::list_wait`).
     List(Attempt),
+    /// A restart's quiet is over (`RESTART_GRACE`).
+    Grace,
 }
 
 /// What happens to every link, whoever holds it.
@@ -271,6 +280,8 @@ pub struct Link {
     /// The daemon is being restarted: its end is not the end of molf.
     restarting: bool,
     restart_tries: u8,
+    /// Within a restart's first seconds: shown as connected while it lasts.
+    grace: bool,
     /// The client is out of sight: what is lost stays lost until the
     /// return (MB7). A fact the phone's link sets; the window is never out
     /// of sight.
@@ -291,6 +302,7 @@ impl Link {
             replace_next: false,
             restarting: false,
             restart_tries: 0,
+            grace: false,
             away: false,
             leaving: false,
         }
@@ -316,6 +328,12 @@ impl Link {
     /// A try is under way now.
     pub fn trying(&self) -> bool {
         self.trying
+    }
+
+    /// A daemon said it is restarting a moment ago and is not back yet:
+    /// its host is shown as it was (`RESTART_GRACE`).
+    pub fn in_grace(&self) -> bool {
+        self.grace && !self.connected()
     }
 
     pub fn attempt(&self) -> Attempt {
@@ -406,7 +424,10 @@ impl Link {
     /// in `NoSessionList`.
     fn synced(&mut self, synced: Result<(), Option<CallError>>, at: SystemTime, out: &mut Vec<Effect>) {
         match synced {
-            Ok(()) => self.state = LinkState::Connected,
+            Ok(()) => {
+                self.state = LinkState::Connected;
+                self.grace = false;
+            }
             // A client that waits as long as the connection lives says the
             // refusal: the daemon beside the window that will not list
             // leaves it nothing else to show.
@@ -508,6 +529,7 @@ impl Link {
                     self.list_failed(Failure::NoAnswer, at, out);
                 }
             }
+            Timer::Grace => self.grace = false,
         }
     }
 
@@ -518,9 +540,11 @@ impl Link {
         self.ask_again(replace, out);
     }
 
-    fn restart(&mut self) {
+    fn restart(&mut self, out: &mut Vec<Effect>) {
         self.restarting = true;
         self.restart_tries = RESTART_TRIES;
+        self.grace = true;
+        out.push(Effect::Schedule(Timer::Grace, RESTART_GRACE));
     }
 }
 

@@ -6,6 +6,8 @@
 //!   molf --tray     the icon in the system tray; the daemon starts it (TR2)
 //!   molf --status   whether the daemon runs, and with how many sessions
 //!   molf --stop     stop the daemon and every session in it (DM4)
+//!   molf --stop-all the window, asking whether to stop all sessions: how
+//!                   the tray asks while a program runs
 //!   molf --restart  replace the daemon with this build's, the sessions
 //!                   kept (docs/plan/holders.md)
 //!   molf --pair     show a code for pairing a phone (MB4); starts the
@@ -50,6 +52,9 @@ struct Cli {
     folder: Option<String>,
     /// `--revoke FINGERPRINT`, with `--devices`.
     revoke: Option<String>,
+    /// `--stop-all`: the window asks whether to stop all sessions (the
+    /// tray's way to a question, holders.md).
+    stop_all: bool,
 }
 
 /// What this process is. The flags that choose one exclude each other.
@@ -100,6 +105,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, CliError> {
             cli.role = *role;
         } else if arg == "--json" {
             cli.json = true;
+        } else if arg == "--stop-all" {
+            cli.stop_all = true;
         } else if arg == "--revoke" {
             cli.revoke = Some(args.next().ok_or_else(|| CliError::MissingValue(arg.clone()))?);
         } else if let Some(value) = arg.strip_prefix("--revoke=") {
@@ -213,7 +220,7 @@ fn main() {
     {
         let _ = std::env::set_current_dir(home);
     }
-    std::process::exit(gui::run(dirs, cwd, cli.json));
+    std::process::exit(gui::run(dirs, cwd, cli.stop_all, cli.json));
 }
 
 /// Whether whoever started this window program has a console: `molf.com`,

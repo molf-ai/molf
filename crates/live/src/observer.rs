@@ -100,6 +100,6 @@ impl Observer {
     }
 
     pub fn shutdown(&mut self) {
-        let _ = self.call(Call::Shutdown);
+        let _ = self.call(Call::Shutdown { if_idle: false });
     }
 }

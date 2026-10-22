@@ -96,12 +96,13 @@ impl Hub {
         reply_id: u32,
         request_id: String,
         cwd: Option<WirePath>,
+        stop_all: bool,
     ) -> Option<CallResult> {
         let mut registry = self.registry.lock().unwrap();
         match registry.open_window(request_id.clone(), Pending { requester, reply_id }) {
             Open::Answer(result) => Some(result),
             Open::Ask { gui } => {
-                registry.send_to(gui, Update::OpenWindow { request_id, cwd });
+                registry.send_to(gui, Update::OpenWindow { request_id, cwd, stop_all });
                 None
             }
         }

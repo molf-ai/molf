@@ -14,7 +14,9 @@
 //!   molf-server proxy     for a window on another machine, through ssh:
 //!                         start the daemon if need be, then join stdio to
 //!                         its socket (`proxy.rs`); `--replace` replaces a
-//!                         daemon of another build
+//!                         daemon of another build; `--bring` — a window's
+//!                         first connection — one of another build that
+//!                         keeps its sessions
 //!   molf-server print-env FILE
 //!                         this environment into FILE, for `login.rs`
 //!   molf-server version   this build
@@ -83,12 +85,13 @@ fn main() {
         "proxy" => {
             let mut rest: Vec<String> = args.collect();
             let replace = rest.iter().any(|arg| arg == "--replace");
-            rest.retain(|arg| arg != "--replace");
+            let bring = rest.iter().any(|arg| arg == "--bring");
+            rest.retain(|arg| arg != "--replace" && arg != "--bring");
             let (dirs, _) = options(rest, false);
             // Its stderr is the window's ssh's: what goes wrong here is
             // read there.
             logging::init(logging::Role::Window);
-            std::process::exit(proxy::run(&dirs, replace, BUILD, molf_server::Timing::from_env().start));
+            std::process::exit(proxy::run(&dirs, bring, replace, BUILD, molf_server::Timing::from_env().start));
         }
         "print-env" => std::process::exit(login::print_env(&args.next().unwrap_or_default())),
         "status" | "stop" | "restart" | "pair" | "devices" => {

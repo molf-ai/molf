@@ -55,7 +55,9 @@ pub enum NoDaemon {
     /// written beside its lock, and `sessions` how many it has, counted by
     /// its processes (`None` where they could not be read, D223). It was
     /// not spoken to, and was left running.
-    OtherBuild { build: String, sessions: Option<usize> },
+    /// `keeps`: its sessions have holders and outlive it — replacing it
+    /// ends nothing (holders.md).
+    OtherBuild { build: String, sessions: Option<usize>, keeps: bool },
     /// Nothing runs, and the caller asked not to start anything (PR16).
     NotRunning(io::Error),
     /// The daemon of another protocol was to be replaced and did not leave.
@@ -106,8 +108,12 @@ pub struct Wait {
 /// build (D286).
 ///
 /// A daemon of another protocol is named and left alone, unless `replace`:
-/// then it is stopped first — every session in it ends (DM13) — and ours
-/// started. With `start` `None` nothing is started: a window must not bring
+/// then it is replaced by ours — its sessions kept when it has holders,
+/// ended (DM13) when it is of a build before them. `bring` is this build,
+/// given at the client's own start: a daemon of any other build that keeps
+/// its sessions is replaced by ours then, whatever protocol it speaks
+/// (holders.md, «Окно ставит свою сборку»); a reconnect brings nothing,
+/// or two clients of two builds would replace each other in turn. With `start` `None` nothing is started: a window must not bring
 /// back a daemon the person stopped (PR16), and a command that only looks
 /// must not leave one behind. `start` must return once the daemon is on its
 /// way, not once it serves; it is called again when the lock stays free,
@@ -120,6 +126,7 @@ pub fn ensure(
     dirs: &Dirs,
     wire: &str,
     mut start: Option<&mut dyn FnMut() -> io::Result<()>>,
+    mut bring: Option<&str>,
     mut replace: bool,
     wait: &Wait,
 ) -> Result<UnixStream, NoDaemon> {
@@ -128,15 +135,27 @@ pub fn ensure(
     let mut looked = Instant::now();
     loop {
         let daemon = running::daemon(dirs);
-        if let Daemon::Running { build: other, wire: theirs, .. } = &daemon
-            && theirs != wire
-        {
-            if !replace {
-                return Err(NoDaemon::OtherBuild { build: other.clone(), sessions: running::sessions(dirs) });
+        if let Daemon::Running { build: other, wire: theirs, holders, .. } = &daemon {
+            let keeps = holders.is_some();
+            let foreign = theirs != wire;
+            if keeps && (bring.is_some_and(|ours| ours != other) || (foreign && replace)) {
+                // Signalled, never spoken to: the same to every build with
+                // holders, whatever its protocol.
+                running::restart(dirs).map_err(NoDaemon::NotStopped)?;
+                (bring, replace) = (None, false);
+                continue;
             }
-            running::stop(dirs).map_err(NoDaemon::NotStopped)?;
-            replace = false;
-            continue;
+            if foreign {
+                if !replace {
+                    // A daemon that keeps its sessions has none to count:
+                    // replacing it ends nothing.
+                    let sessions = if keeps { None } else { running::sessions(dirs) };
+                    return Err(NoDaemon::OtherBuild { build: other.clone(), sessions, keeps });
+                }
+                running::stop(dirs).map_err(NoDaemon::NotStopped)?;
+                replace = false;
+                continue;
+            }
         }
         // A lock whose record is not whole is a daemon coming or going
         // (D242): who would answer is not known, so nobody is asked yet.

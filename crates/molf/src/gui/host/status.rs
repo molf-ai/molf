@@ -64,6 +64,8 @@ pub fn label(action: Action) -> String {
         Action::Retry => t!("host-retry"),
         Action::Start => t!("host-start"),
         Action::Restart => t!("host-restart"),
+        Action::Bring => t!("host-other-build-restart"),
+        Action::Reopen => t!("window-updated-reopen"),
         // Pairing anew is the phone's; the window is never refused a
         // handshake, and offers it nowhere.
         Action::Pair => t!("host-retry"),
@@ -148,7 +150,9 @@ pub fn of(link: &Link, facts: &Context) -> Status {
     // `ssh`'s words in their block; molf's own reason is a sentence.
     let split =
         |failure: &Failure| (failure.said().is_none().then(|| failure.describe()), failure.said().map(str::to_string));
-    match link.state() {
+    // A restart's first seconds read as connected, as the core says.
+    let state = if link.in_grace() { &LinkState::Connected } else { link.state() };
+    match state {
         LinkState::Connected => {
             let waiting = facts
                 .sessions
@@ -203,6 +207,8 @@ pub fn of(link: &Link, facts: &Context) -> Status {
             })
         }
         LinkState::Stopped => blank(t!("host-stopped-title", host = name)),
+        LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) if here => blank(t!("window-updated")),
+        LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) => blank(t!("host-other-build", host = name)),
         LinkState::Refused(Refusal::OtherBuild { sessions, .. }) => {
             Status { detail: Some(restart_body(*sessions)), ..blank(t!("host-restart-title", host = name)) }
         }
@@ -322,7 +328,7 @@ mod tests {
         let mut here = link(Reach::Local);
         here.apply(window::Event::Refused(
             1,
-            Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2) },
+            Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2), keeps: false },
         ));
         let status = of(&here, &facts());
         assert_eq!(status.word, t!("host-action-needed"));

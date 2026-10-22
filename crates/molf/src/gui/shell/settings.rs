@@ -155,19 +155,6 @@ impl Shell {
         });
     }
 
-    /// "Restart the daemon": it stops with every session, and this window
-    /// starts the next one rather than leaving with it (C13).
-    pub fn restart_daemon(&mut self, cx: &mut Context<Self>) {
-        let host = self.settings_host;
-        if !self.connected_to(host) {
-            return;
-        }
-        self.drive(host, molf_core::link::Event::Restart, cx);
-        self.save(cx);
-        self.flush();
-        self.request(host, Call::Shutdown, |_, _, _| {});
-    }
-
     /// "Stop every session" of the settings window's host: each one, by
     /// the process on the row now.
     pub fn stop_all(&mut self, cx: &mut Context<Self>) {

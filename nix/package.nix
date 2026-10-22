@@ -29,6 +29,9 @@ let
       # The musl build's linker (spec/remote.md).
       ../.cargo/config.toml
       ../tools/build-id.rs
+      # The Ghostty commit every terminal snapshot is headed by (ghostty-vt's
+      # build.rs).
+      ../vendor/ghostty.toml
     ];
   };
 
@@ -90,7 +93,9 @@ let
 
   serverArgs = commonArgs // {
     pname = "molf-server";
-    cargoExtraArgs = "--locked -p molf-server";
+    # The holder goes with the daemon: static like it, and found beside it
+    # (holders.md, step 7).
+    cargoExtraArgs = "--locked -p molf-server -p molf-hold";
   } // lib.optionalAttrs isLinux (let
     target = "${pkgs.stdenv.hostPlatform.parsed.cpu.name}-unknown-linux-musl";
     underscored = builtins.replaceStrings [ "-" ] [ "_" ] target;
@@ -136,6 +141,7 @@ let
     # desktop looks for are derived here rather than committed eight times.
     postInstall = ''
       install -Dm755 ${molf-server}/bin/molf-server "$out/bin/molf-server"
+      install -Dm755 ${molf-server}/bin/molf-hold "$out/bin/molf-hold"
     '' + (if isLinux then ''
       for size in 16 24 32 48 64 128 256 512; do
         dir="$out/share/icons/hicolor/''${size}x''${size}/apps"

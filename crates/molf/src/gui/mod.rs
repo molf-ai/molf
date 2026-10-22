@@ -59,7 +59,7 @@ fn toast_icon(identifier: &str) {
     }
 }
 
-pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
+pub fn run(dirs: Dirs, cwd: Option<PathBuf>, stop_all: bool, json: bool) -> i32 {
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         // Who posts the notifications (S11): on Windows an unpackaged program
         // without a Start menu shortcut shows no toast at all without an
@@ -98,7 +98,7 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, json: bool) -> i32 {
         // Installed by the shell, which also watches it (C4).
         let keymap = molf_keymap::Keymap::open(dirs.keymap_file(), platform);
 
-        shell::Shell::start(dirs.clone(), settings, keymap, cwd.clone(), json, cx);
+        shell::Shell::start(dirs.clone(), settings, keymap, cwd.clone(), stop_all, json, cx);
         cx.activate(true);
     });
     0

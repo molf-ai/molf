@@ -36,6 +36,8 @@ pub enum Seat {
 pub struct OpenRequest {
     pub request_id: String,
     pub cwd: Option<PathBuf>,
+    /// Ask whether to stop all sessions instead (`molf --stop-all`).
+    pub stop_all: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,7 +312,7 @@ impl Link {
                 }
                 self.common(out, |link, out| link.try_now(replace, out));
             }
-            E::Restart => self.link.restart(),
+            E::Restart => self.common(out, |link, out| link.restart(out)),
             E::Leaving => self.link.leaving = true,
         }
     }

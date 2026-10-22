@@ -258,6 +258,16 @@ impl App {
         procs::with_cmdline(|line| line.contains("molf-server daemon") && procs::mentions(line, &self.root))
     }
 
+    /// The workers under those daemons (D308).
+    pub fn workers(&self) -> Vec<u32> {
+        procs::with_cmdline(|line| line.contains("molf-server worker") && procs::mentions(line, &self.root))
+    }
+
+    /// The sessions' holders, by the runtime directory in their command line.
+    pub fn holders(&self) -> Vec<u32> {
+        procs::with_cmdline(|line| line.contains("molf-hold ") && procs::mentions(line, &self.root))
+    }
+
     /// The tray's processes (TR2), found the same way.
     pub fn trays(&self) -> Vec<u32> {
         procs::with_cmdline(|line| line.contains("--tray") && procs::mentions(line, &self.root))

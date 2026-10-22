@@ -50,7 +50,6 @@ const CMD_PROMPT: &str = "$e]9;9;$P$e\\$e]133;A$e\\";
 pub struct Launcher {
     shell_dir: PathBuf,
     /// Where every session's holder goes and what it is.
-    #[cfg(unix)]
     hold: molf_session::HoldPlace,
     ssh_agent_link: PathBuf,
     /// One writer of the scripts at a time: two shells starting together
@@ -67,14 +66,7 @@ impl Launcher {
     pub fn install(dirs: &Dirs) -> Self {
         let launcher = Self {
             shell_dir: dirs.shell_dir(),
-            // Beside this program, as the window finds this one (holders.md,
-            // step 7).
-            #[cfg(unix)]
-            hold: molf_session::HoldPlace {
-                exe: holder_exe(),
-                dir: dirs.holders(),
-                log: Some(dirs.hold_log()),
-            },
+            hold: hold_place(dirs),
             ssh_agent_link: dirs.ssh_agent_link(),
             writing: Mutex::new(()),
             desktop: Mutex::new(None),
@@ -114,10 +106,7 @@ impl Launcher {
         launch.rows = rows;
         launch.scrollback = config.terminal.scrollback as usize;
         launch.option_as_alt = option_as_alt(config.terminal.option_as_alt);
-        #[cfg(unix)]
-        {
-            launch.hold = self.hold.clone();
-        }
+        launch.hold = self.hold.clone();
         if let Some(theme) = theme {
             launch.colors = Some((crate::convert::to_rgb(theme.fg), crate::convert::to_rgb(theme.bg)));
             launch.palette = Some(theme.ansi.map(crate::convert::to_rgb));
@@ -205,6 +194,18 @@ impl Launcher {
             _ => {}
         }
     }
+}
+
+/// Beside this program, as the window finds this one (holders.md, step 7).
+#[cfg(unix)]
+fn hold_place(dirs: &Dirs) -> molf_session::HoldPlace {
+    molf_session::HoldPlace { exe: holder_exe(), dir: dirs.holders(), log: Some(dirs.hold_log()) }
+}
+
+/// No holders on Windows yet (holders.md, step 6).
+#[cfg(windows)]
+fn hold_place(_: &Dirs) -> molf_session::HoldPlace {
+    molf_session::HoldPlace
 }
 
 #[cfg(all(unix, not(test)))]

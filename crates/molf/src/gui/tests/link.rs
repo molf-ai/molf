@@ -347,7 +347,7 @@ fn an_older_window_at_a_daemon_that_keeps_its_sessions_offers_to_reopen(cx: &mut
     assert_eq!(daemon.0.replaced.get(), 0, "nothing replaced behind the person's back");
     let status = cx.update(|cx| shell::shell(cx).read(cx).status(crate::gui::table::LOCAL));
     assert_eq!(status.action, Some(molf_core::status::Action::Reopen));
-    assert_eq!(status.title, t!("window-updated"));
+    assert_eq!(status.title, crate::t!("window-updated"));
     assert_eq!(status.detail, None, "no count: nothing closes");
     let window = cx.windows()[0];
     assert!(has(cx, window, "other-build"), "said where the terminal would be");
@@ -363,7 +363,7 @@ fn stop_all_sessions_without_programs_asks_nothing(cx: &mut TestAppContext) {
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_all_sessions(Some(window), cx)));
     cx.run_until_parked();
     assert!(!dialog_open(cx, window));
-    assert!(daemon.0.calls.borrow().contains(&Call::Shutdown { if_idle: true }));
+    assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::Shutdown { if_idle: true })));
     assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
 }
 
@@ -382,7 +382,7 @@ fn stop_all_sessions_with_a_program_running_asks_first(cx: &mut TestAppContext) 
 
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_all_sessions_now(cx)));
     cx.run_until_parked();
-    assert!(daemon.0.calls.borrow().contains(&Call::Shutdown { if_idle: false }));
+    assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::Shutdown { if_idle: false })));
     assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
 }
 

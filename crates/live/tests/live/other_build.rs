@@ -5,8 +5,7 @@
 //! says so — is the old case, once: the window does not speak to one of
 //! another protocol; with no sessions it is replaced without a question,
 //! with sessions the window asks where the terminal would be, and keeps the
-//! line at the foot of the list (D211). "Restart" stops that daemon and
-//! starts this one, whose window then works as usual.
+//! line at the foot of the list (D211) — that case is the second layer's.
 
 use std::process::{Command, Stdio};
 
@@ -57,34 +56,12 @@ fn other_build_without_sessions() {
     assert!(app.all(&line).is_empty(), "nothing was asked");
 }
 
-#[test]
-fn other_build_with_sessions() {
-    let mut app = App::launch_with(Options::default());
-    wait_until("a session", STARTUP, || app.sessions().filter(|s| !s.is_empty()));
-    app.kill_window();
-    let old = pretend_other_build(&app);
-
-    app.relaunch();
-    let host = molf_platform::system::hostname().to_string();
-    let line = live::named(role::BUTTON, &format!("{host}: Action needed"));
-    wait_until("the line", STARTUP, || (!app.all(&line).is_empty()).then_some(()));
-    // The question is in the window itself, not only behind the line.
-    let restart = live::named(role::BUTTON, "Restart");
-    wait_until("the question", SOON, || (!app.all(&restart).is_empty()).then_some(()));
-    assert!(
-        matches!(running::daemon(&app.dirs), Daemon::Running { pid, .. } if pid == old),
-        "nothing was replaced by itself"
-    );
-
-    let (x, y) = live::centre(app.locate(1, &restart));
-    app.x.move_to(x, y);
-    app.x.click(1, 1);
-    wait_for_this_build(&app, old);
-    // And the window is a window again: a terminal answers.
-    wait_until("a session", STARTUP, || app.sessions().filter(|s| !s.is_empty()));
-    app.command("echo after-restart");
-    app.wait_output("after-restart", SOON);
-}
+// A daemon before holders with sessions — the old question, once at the
+// change to holders — cannot be played here any more: a pretended record
+// over this build's daemon counts its sessions as none, since they are its
+// holders' children and not its own. The question is the second layer's
+// (`a_daemon_of_another_build_with_sessions_asks_in_the_window`) and the
+// proxy's (`a_daemon_of_another_build_is_named_and_replaced_on_request`).
 
 /// D286: a daemon of another build that speaks this protocol — an update
 /// that left the protocol alone — is joined as it is: no question, its

@@ -66,8 +66,8 @@ fn agent() {
     assert_eq!(notes.len(), 1, "exactly one: {notes:?}");
     let note = &notes[0];
     assert_eq!(note.summary, working.name, "the session's name is the title: {note:?}");
-    // What it needs, then its own question (D299).
-    assert_eq!(note.body, "Needs your permission\nAllow Bash(cargo test)?", "{note:?}");
+    // The event in the catalogue's words, not the agent's (D305).
+    assert_eq!(note.body, "Waiting for you", "{note:?}");
     assert_eq!((note.app_icon.as_str(), note.desktop_entry.as_deref()), ("molf", Some("molf")), "{note:?}");
 
     // The turn ends out of sight: one more notification, and no more.

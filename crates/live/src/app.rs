@@ -289,6 +289,8 @@ impl App {
     pub fn windows_processes(&self) -> Vec<u32> {
         procs::with_cmdline(|args| {
             !procs::is_daemon(args)
+                && !procs::is_worker(args)
+                && !procs::is_holder(args)
                 && !args.iter().any(|a| a == "--tray")
                 && args.iter().any(|a| procs::mentions(a, &self.root))
         })

@@ -477,17 +477,26 @@ impl Backend for Remote {
         self.ssh.asking(open);
     }
 
-    /// This executable's `molf-server` to `path` over there (D212).
+    /// This executable's `molf-server` to `path` over there (D212), and
+    /// the holder its sessions run under beside it (holders.md). The
+    /// holder first: a server in its place is what says the copy is done.
     fn install(&self, path: String, events: Events) {
         let ssh = self.ssh.clone();
         std::thread::Builder::new()
             .name("remote-install".into())
             .spawn(move || {
                 let progress = events.clone();
+                let holder_there = match path.rsplit_once('/') {
+                    Some((dir, _)) => format!("{dir}/molf-hold"),
+                    None => "molf-hold".to_string(),
+                };
                 let outcome = match server_beside_exe() {
                     Ok(local) => ssh
-                        .put_file(&local, &path, move |sent, size| {
-                            progress.send(DriverEvent::Installing { sent, size });
+                        .put_file(&local.with_file_name("molf-hold"), &holder_there, |_, _| {})
+                        .and_then(|()| {
+                            ssh.put_file(&local, &path, move |sent, size| {
+                                progress.send(DriverEvent::Installing { sent, size });
+                            })
                         })
                         .map_err(failure),
                     Err(error) => Err(Failure::Copy(error.to_string())),

@@ -50,6 +50,23 @@ pub fn run(dirs: &Dirs, bring: bool, replace: bool, build: &str, start: Duration
     let gone = Arc::new(AtomicBool::new(false));
     let flag = gone.clone();
     molf_platform::process::on_input_closed(move || flag.store(true, Ordering::Release));
+    // A server put here without its holder — a copy of a build before
+    // holders, a hand that copied one file — would start sessions that
+    // fail: the window is told the server is missing, and puts both.
+    #[cfg(unix)]
+    if molf_session::find_holder().is_none() {
+        let platform = std::process::Command::new("uname")
+            .arg("-sm")
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .unwrap_or_default();
+        // Where a window puts its copy (D212): first of the places it looks.
+        let home = std::env::var("HOME").unwrap_or_default();
+        let path = format!("{home}/.molf/server/{build}/molf-server");
+        tracing::warn!("proxy: no molf-hold beside this molf-server; the window is told to put one at {path}");
+        say(&ProxyStatus::Missing { platform, path });
+        return 1;
+    }
     let wait = Wait { cancel: Some(gone), give_up: Some(start) };
     let mut start = || daemon::spawn(&std::env::current_exe()?, dirs);
     let bring = bring.then_some(build);

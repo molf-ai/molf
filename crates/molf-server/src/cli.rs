@@ -136,8 +136,16 @@ pub fn stop(dirs: &Dirs) -> i32 {
     };
     client.send(Call::Shutdown { if_idle: false });
     // Returns once the daemon is really gone, so that `molf --stop && molf`
-    // starts a new one rather than finding the old one on its way out.
-    if closed.recv_timeout(GONE).is_ok() {
+    // starts a new one rather than finding the old one on its way out: the
+    // worker's connection closes first, the master's lock a moment after.
+    let deadline = std::time::Instant::now() + GONE;
+    let gone = closed.recv_timeout(GONE).is_ok() && {
+        while running::lock_held(dirs).unwrap_or(false) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        !running::lock_held(dirs).unwrap_or(false)
+    };
+    if gone {
         println!("{}", t!("cli-daemon-stopped"));
         0
     } else {

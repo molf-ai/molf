@@ -202,9 +202,13 @@ fn a_worker_that_leaves_on_purpose_takes_the_master_along() {
     let home = home();
     std::fs::create_dir_all(&home.dirs.config).unwrap();
     std::fs::write(home.dirs.daemon_file(), r#"{ "idle_exit_seconds": 1 }"#).unwrap();
-    let master = start(&home);
-    assert!(until(|| !alive(master)), "the master stayed");
-    assert!(!running::lock_held(&home.dirs).unwrap());
+    // Not `start`: a second of idleness may end it before it is looked at.
+    let status = Command::new(SERVER).arg("daemon").args(&home.flags).current_dir(home._temp.path()).status().unwrap();
+    assert!(status.success());
+    let log = || std::fs::read_to_string(home.dirs.daemon_log()).unwrap_or_default();
+    assert!(until(|| log().contains("worker started") && log().matches("leaving").count() >= 2), "{}", log());
+    assert!(until(|| !running::lock_held(&home.dirs).unwrap()), "the master kept the lock");
+    assert!(!log().contains("worker died"), "{}", log());
 }
 
 /// `molf-server restart`: a new master and worker, the same program in the

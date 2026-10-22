@@ -9,7 +9,7 @@ publish.workspace = true
 base64 = "0.23"
 ghostty-vt.workspace = true
 libc.workspace = true
-# `wake`: the reader hears of the program's exit while it waits on the pty.
+# The login shell, this machine's name, and on Windows the logon environment.
 molf-platform.workspace = true
 tracing.workspace = true
 # The holder that owns a session's terminal and outlives the daemon: a pty

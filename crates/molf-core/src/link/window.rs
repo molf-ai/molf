@@ -188,9 +188,12 @@ impl Link {
         if self.link.leaving {
             return out;
         }
-        let before = self.link.state.clone();
+        let (before, grace) = (self.link.state.clone(), self.link.in_grace());
         self.take(event.into(), &mut out);
-        if self.link.state != before {
+        // The end of a restart's grace changes what is shown and nothing
+        // else: without its own word the status stayed "Connected" until
+        // something unrelated drew the window again.
+        if self.link.state != before || self.link.in_grace() != grace {
             out.push(Effect::Link(super::Effect::Changed));
         }
         out

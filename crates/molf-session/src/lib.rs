@@ -689,15 +689,23 @@ impl Session {
         self.shared.emit(Event::Output);
     }
 
-    /// The program is told its size changed — one row less, then back —
-    /// so a full-screen program draws itself again over a screen that
-    /// started clean (herdr does the same).
+    /// The first half of telling the program its size changed: one row
+    /// less, until [`Session::unnudge`] puts it back. Two halves because
+    /// both at once undo each other before the program reads the size —
+    /// ncurses and Ink draw again only when it really changed; herdr waits
+    /// 30 ms between them. A full-screen program then draws itself over a
+    /// screen that started clean.
     pub fn nudge(&self) {
         let size = *self.size.lock().unwrap();
         if size.rows > 1 {
             self.terminal.resize(Size::new(size.cols, size.rows - 1));
         }
-        self.terminal.resize(size);
+    }
+
+    /// The size back as the session has it — by then perhaps a client's
+    /// newer one.
+    pub fn unnudge(&self) {
+        self.terminal.resize(*self.size.lock().unwrap());
     }
 
     /// The program's pid.

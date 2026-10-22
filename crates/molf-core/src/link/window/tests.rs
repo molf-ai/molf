@@ -240,7 +240,7 @@ fn a_restart_is_quiet_for_its_first_seconds() {
     let a = link.attempt();
     link.apply(L::Closed { attempt: a, intended: false, at: T0 });
     assert_eq!(crate::status::of(&link.link, true).kind, crate::status::Kind::Connected);
-    link.apply(L::Fired(Timer::Grace, T0));
+    assert!(link.apply(L::Fired(Timer::Grace, T0)).contains(&changed()), "the window is drawn again");
     assert_eq!(crate::status::of(&link.link, true).kind, crate::status::Kind::NotConnected);
 }
 

@@ -1,5 +1,5 @@
-//! The daemon: it owns the ptys, the engine and the list of sessions, and it
-//! outlives every window that shows them (A2).
+//! The daemon: it keeps the engine and the list of sessions, whose ptys
+//! their holders own, and it outlives every window that shows them (A2).
 //!
 //! The window comes to it and goes; the work goes on. Nothing here knows GPUI
 //! or a layout, and nothing here produces a sentence a person reads: what

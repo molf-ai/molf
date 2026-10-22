@@ -518,7 +518,9 @@ impl TerminalView {
     }
 
     fn on_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.marked.is_none() && self.running() {
+        // Held across a restart like the press was: a program that asked
+        // for releases would otherwise see the key stuck down.
+        if self.marked.is_none() {
             self.send(InputEvent::Key(keys::key_input(&event.keystroke, KeyAction::Release)), cx);
         }
     }
@@ -623,9 +625,7 @@ impl TerminalView {
                             .cancel_text(t!("dialog-cancel")),
                     )
                     .on_ok(move |_, _, cx| {
-                        if let Some(client) = client.get() {
-                            client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
-                        }
+                        client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
                         if let Some(view) = view.upgrade() {
                             view.update(cx, |_, cx| cx.emit(TerminalEvent::Typed));
                         }

@@ -30,6 +30,9 @@ use crate::{
 /// output is a change — it moves how far the daemon has read.
 const NOTE_EVERY: Duration = Duration::from_secs(1);
 
+/// How long a program sees its size one row short (`Session::nudge`).
+const NUDGE_FOR: Duration = Duration::from_millis(30);
+
 /// The note's format.
 const NOTE_VERSION: u32 = 1;
 
@@ -279,10 +282,12 @@ impl Hub {
         let listener = self.listener(&entry, incarnation);
         match Session::adopt(pending, PtyId(id.0), &launch, read_until, listener) {
             Ok(adopted) => {
-                let session = adopted.session;
+                let session = Arc::new(adopted.session);
                 if adopted.history_lost {
                     session.say(&self.words.history_lost);
                     session.nudge();
+                    let nudged = session.clone();
+                    self.clock.after(NUDGE_FOR, move || nudged.unnudge());
                 }
                 {
                     let mut meta = entry.meta.lock().unwrap();
@@ -292,7 +297,7 @@ impl Hub {
                         meta.cwd = CwdTrack::new(session.cwd());
                     }
                 }
-                entry.set_live(Arc::new(session), incarnation);
+                entry.set_live(session, incarnation);
                 self.note_now(&entry);
                 let mut registry = self.registry.lock().unwrap();
                 registry.list(id);

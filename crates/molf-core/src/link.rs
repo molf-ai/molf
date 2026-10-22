@@ -234,8 +234,8 @@ pub enum Event {
     TryNow {
         replace: bool,
     },
-    /// "Restart the daemon" from the settings: its end is not molf's, and
-    /// the next one is tried for (C13).
+    /// The daemon said it restarts (`Update::Restarting`): its end is not
+    /// molf's, and the next one is tried for (holders.md).
     Restart,
     /// The client is going: nothing more is tried.
     Leaving,

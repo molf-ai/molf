@@ -24,13 +24,10 @@ Windows (бывший шаг 6) сделан и проверен на стенд
 
 ## Проверки, которых не было
 
-- macOS (`ssh laptop`): `cargo test --workspace --exclude live` (в том
-  числе `molf-hold`, `tests/master.rs`, `tests/holders.rs`); живой
-  `macos::restore` — переписан под сторожей, не запускался; `nix build`
-  и `molf-hold` в `molf.app/Contents/MacOS`. 2026-10-22 не вышло:
-  ноутбук спал с закрытой крышкой на батарее, ssh отвечал секундами в
-  тёмных пробуждениях. Нужен владелец — открытая крышка или питание на
-  время прогона.
+- macOS — проверено 2026-10-22 на ноутбуке: слой 1, clippy, живой слой
+  (`macos::restore` под сторожами в том числе); `molf-hold` лежит в
+  `molf.app/Contents/MacOS` сборки владельца из nix (`b470de0a`). Сборка
+  nix с `-Demit-xcframework=false` (`3965061f`) ещё не собиралась.
 
 ## Допущения, которые ещё проверить
 

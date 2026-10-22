@@ -109,15 +109,9 @@ impl Terminal {
     pub(crate) fn spawn(id: PtyId, launch: &Launch, size: Size) -> io::Result<(Self, Ends, Kept)> {
         let env = environment(id, launch);
         let program = resolve(&launch.program, &env)?;
-        // One start at a time in this process (`spawn_guard`): the pipe the
-        // holder says `ready` on is inheritable while it starts, and a
-        // process started beside it would keep it — and the daemon reading.
-        let held = {
-            let _one_at_a_time = spawn_guard();
-            held::start(id, launch, size, &program.to_string_lossy(), |command| {
-                command.env_clear().envs(env);
-            })?
-        };
+        let held = held::start(id, launch, size, &program.to_string_lossy(), |command| {
+            command.env_clear().envs(env);
+        })?;
         Self::from_held(held)
     }
 
@@ -233,12 +227,14 @@ impl Terminal {
     }
 }
 
-/// Held while a holder starts, and by whoever in the daemon starts a
-/// process with `std::process::Command`: std passes every inheritable
-/// handle to its child, and the pipe a holder says `ready` on is
-/// inheritable while the holder starts. A child started in that moment
-/// keeps the pipe open for as long as it lives, and the daemon waits for
-/// the end of that line as long. (Before holders it was ConPTY's own
+/// Held while a holder's process is created, and by whoever in the daemon
+/// starts a process with `std::process::Command`: std passes every
+/// inheritable handle to its child, and the pipe a holder says `ready` on
+/// is inheritable while `CreateProcess` makes the holder — not after: std
+/// closes the child's end as `spawn` returns, so the wait for the line is
+/// outside the lock. A child started in that moment keeps the pipe open for
+/// as long as it lives, and the daemon waits for the end of that line as
+/// long. (Before holders it was ConPTY's own
 /// handles, inheritable for a moment while its console server starts:
 /// `setx` beside a test's session kept its `ping` alive.)
 fn spawn_guard() -> std::sync::MutexGuard<'static, ()> {

@@ -166,14 +166,6 @@ pub fn exit_status(payload: &[u8]) -> Result<i32, Protocol> {
 }
 
 /// One whole frame at the start of `buffer`: its tag, payload and length.
-/// The Windows holder's, until it reads through [`FrameReader`] too.
-#[cfg(windows)]
-pub fn parse(buffer: &[u8]) -> Option<(u8, &[u8], usize)> {
-    let (header, rest) = buffer.split_first_chunk::<HEADER>()?;
-    let len = u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize;
-    (rest.len() >= len).then(|| (header[0], &rest[..len], HEADER + len))
-}
-
 /// What the other end said that is not the protocol. Either side drops the
 /// connection on it: nothing after a broken frame can be trusted to start
 /// where a frame starts.

@@ -202,6 +202,48 @@ fn a_hangup_ends_the_program_what_it_runs_and_the_holder() {
     assert!(!alive(child));
 }
 
+/// A session being ended is nobody's to adopt: its marker goes at the
+/// hangup, and its pipe turns a daemon away — during the grace a program
+/// has to act on the console's close, the next daemon would otherwise take
+/// on what the last one was asked to end.
+#[test]
+fn a_hung_up_holder_takes_no_new_daemon() {
+    let dir = temp();
+    let held = spawn(dir.path(), 8, &["/d", "/c", "ping -n 60 127.0.0.1 >nul"]);
+    let socket = socket_of(dir.path());
+    held.control.hang_up().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while socket.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!socket.exists(), "unlisted at the hangup, before the grace is over");
+    assert!(client::connect(&socket, Duration::from_secs(2)).is_err(), "no daemon taken");
+}
+
+/// Started, and nobody ever connected — the daemon that started it died
+/// before it could: the holder hangs the program up and leaves, by itself.
+#[test]
+fn nobody_connecting_ends_the_session_at_the_birth_deadline() {
+    use std::process::{Command, Stdio};
+    let dir = temp();
+    let name = molf_hold::new_name();
+    let started = Instant::now();
+    let out = Command::new(holder_exe())
+        .arg(dir.path().join("h"))
+        .args(["13", "80", "24", "--name", &name, "--birth-ms", "300", "--conpty", "system", "--"])
+        .arg(cmd())
+        .args(["/d", "/c", "ping -n 60 127.0.0.1 >nul"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .unwrap();
+    // `output` waits for the holder's end too: a minute of `ping` would
+    // be the program's, and the hangup and its grace are seconds.
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ready");
+    assert!(started.elapsed() < WAIT, "the holder left: {:?}", started.elapsed());
+    assert!(!molf_hold::holder_path(&dir.path().join("h"), &name).exists());
+}
+
 #[test]
 fn a_program_that_cannot_start_is_an_error_not_a_holder() {
     let dir = temp();

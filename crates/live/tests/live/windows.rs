@@ -105,7 +105,10 @@ fn two_at_once() {
         }
     });
     assert!(left.success(), "the second window process leaves with {left:?}");
-    assert_eq!(app.daemons().len(), 1, "one daemon");
+    // The master that lost the lock tries it for a moment before it leaves
+    // (`master::LOCK_WAIT`, DM2), and the window it came from is gone by
+    // then.
+    wait_until("one daemon", STARTUP, || (app.daemons().len() == 1).then_some(()));
     holds("one window process", Duration::from_secs(1), || app.windows_processes() == vec![stayed]);
     wait_until("the window that stayed is on the desktop", SOON, || {
         (live::win::windows::of(stayed).len() == 1).then_some(())

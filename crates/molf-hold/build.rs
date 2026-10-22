@@ -10,7 +10,7 @@ fn main() {
     }
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let script = out.join("molf-hold.rc");
-    std::fs::write(&script, RESOURCE).expect("OUT_DIR is writable");
+    std::fs::write(&script, resource(env!("CARGO_PKG_VERSION"))).expect("OUT_DIR is writable");
     let compiled = embed_resource::compile(&script, embed_resource::NONE);
     // As `crates/molf/build.rs`: a check from another system may have no
     // resource compiler, and loses only the description.
@@ -23,9 +23,18 @@ fn main() {
     }
 }
 
-const RESOURCE: &str = r#"1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+/// The resource for `version`, the workspace's: the number in Explorer's
+/// details is the build's, not one written here once and forgotten.
+fn resource(version: &str) -> String {
+    // FILEVERSION is four numbers; a pre-release suffix has no place there
+    // and stays in the text.
+    let mut numbers: Vec<u16> = version.split(['.', '-', '+']).take(3).map(|part| part.parse().unwrap_or(0)).collect();
+    numbers.resize(4, 0);
+    let numbers = numbers.iter().map(u16::to_string).collect::<Vec<_>>().join(",");
+    format!(
+        r#"1 VERSIONINFO
+FILEVERSION {numbers}
+PRODUCTVERSION {numbers}
 FILEFLAGSMASK 0x3f
 FILEFLAGS 0x0
 FILEOS 0x40004
@@ -37,9 +46,9 @@ BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "FileDescription", "molf session\0"
-      VALUE "FileVersion", "0.1.0\0"
+      VALUE "FileVersion", "{version}\0"
       VALUE "ProductName", "molf\0"
-      VALUE "ProductVersion", "0.1.0\0"
+      VALUE "ProductVersion", "{version}\0"
       VALUE "OriginalFilename", "molf-hold.exe\0"
     END
   END
@@ -48,4 +57,6 @@ BEGIN
     VALUE "Translation", 0x409, 1200
   END
 END
-"#;
+"#
+    )
+}

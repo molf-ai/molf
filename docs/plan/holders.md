@@ -35,10 +35,21 @@ Windows (бывший шаг 6) сделан и проверен на стенд
   `stopping` убирается, как только все `HANGUP` записаны. Ждёт: macOS на
   ноутбуке (`getpeereid`, `LOCAL_PEERPID`, `kill` молчащему, слой 1
   `molf-hold`, `molf-server`). Windows тоже на новых именах — общий код
-  демона не держал бы старые без второго пути, — но только собрана: стенд
-  в S3. Что мастер писал `stopping` сам на `SIGTERM`, а рабочий
+  демона не держал бы старые без второго пути, — проверено на стенде в
+  S3. Что мастер писал `stopping` сам на `SIGTERM`, а рабочий
   слушал сигналы, — убрано в S4.
-- **S3. Windows на ядре и новых именах** (D311, D314) — стенд.
+- ~~**S3. Windows на ядре и новых именах**~~ (D311, D314) — сделано и
+  проверено на стенде 2026-10-22, в спеке: [windows.md](../spec/windows.md)
+  WIN9, WIN9a, «Проверено»; [daemon.md](../spec/daemon.md) DM16. Сторож
+  Windows — оболочка вокруг ядра (потоки → один канал), общие `args.rs` и
+  `log.rs`; срок рождения вместо `Child::kill` после неудачного
+  подключения; замок `spawn_guard` — только на `Command::spawn`; job — по
+  handle (`IsProcessInJob`), проверка `AssignProcessToJobObject` и
+  `ResumeThread`, список pid до полного; `HRESULT` — код Win32 или число;
+  версия ресурса — из `CARGO_PKG_VERSION`. Сверх плана: повешенный сторож
+  снимает имя и новых демонов не берёт (на стенде демон после Stop
+  подхватывал вешаемую сессию). На стенде заодно проверены S2 и S4 для
+  Windows (события, `WaitForMultipleObjects`, `master_windows.rs`).
 - ~~**S4. Мастер и рабочий**~~ (D312) — сделано на Linux 2026-10-22, в
   спеке: [daemon.md](../spec/daemon.md) DM4, DM15, DM19,
   [tray.md](../spec/tray.md) TR8, [windows.md](../spec/windows.md) WIN6.
@@ -51,8 +62,9 @@ Windows (бывший шаг 6) сделан и проверен на стенд
   уходит раньше, чем мог бы его поднять, — остаётся журнал мастера. Ждёт:
   macOS на ноутбуке (self-pipe и `poll` мастера, чтение stdin рабочим,
   `current_exe` при передаче, слой 1 `molf-server` `tests/master.rs`),
-  Windows на стенде (события с SID и DACL, `WaitForMultipleObjects`,
-  передача через `spawn_daemon`; `tests/master_windows.rs`).
+  Windows на стенде — передача через `spawn_daemon` (мастер убит один,
+  рабочий не той сборки); события с SID и DACL, `WaitForMultipleObjects`
+  и `tests/master_windows.rs` проверены в S3.
 - ~~**S5. Совместимость**~~ (D313) — сделано на Linux 2026-10-22, в
   спеке: [daemon.md](../spec/daemon.md) DM1, DM2, DM20, PR7, «Перезапуск
   из CLI»; [remote.md](../spec/remote.md) RM5, RM11a;
@@ -63,7 +75,8 @@ Windows (бывший шаг 6) сделан и проверен на стенд
   другая; клиенты после `Restarting` 10 с (`RESTART_HOLD`) демон не
   запускают. Нейтральные слова сделаны в S6. Не сделано: удержание у
   окна, достающего другой хост, — его `proxy` запускает демона сам. Ждут:
-  macOS на ноутбуке и Windows на стенде (только сборка и `clippy`).
+  macOS на ноутбуке. Windows: слои 1 и 3 на стенде прошли вместе с S3
+  (2026-10-22).
 - ~~**S6. Клиент**~~ — сделано 2026-10-22, в спеке:
   [daemon.md](../spec/daemon.md) DM4, DM20, PR7,
   [mobile.md](../spec/mobile.md) MB7, [settings.md](../spec/settings.md)

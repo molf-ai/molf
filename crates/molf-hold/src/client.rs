@@ -275,53 +275,68 @@ fn spawn_holder(command: &mut Command) -> io::Result<std::process::Child> {
     }
 }
 
-/// Starts the holder and connects to it at `path` ([`Spawn::path`]). `log`
-/// is its standard error. An error means there is no program: the holder's
-/// own `failed` comes back as the error it names, `NotFound` for a program
-/// that is not there.
-///
-/// A holder that said `ready` and was not reached is not ended from here:
-/// it hangs its program up itself when nobody has connected by its birth
-/// deadline (DM16). Nothing the daemon could aim at it would be surer —
-/// the name is all it knows, and the pid behind a name is a guess.
-pub fn start(mut command: Command, path: &Path, log: Option<File>) -> io::Result<Held> {
+/// Starts the holder and connects to it at `path` ([`Spawn::path`]): [`spawn`]
+/// and [`Starting::finish`] in one, for a process that starts nothing else
+/// meanwhile.
+pub fn start(command: Command, path: &Path, log: Option<File>) -> io::Result<Held> {
+    spawn(command, log)?.finish(path)
+}
+
+/// A holder's process, started, its `ready` not yet read.
+pub struct Starting {
+    child: std::process::Child,
+}
+
+/// Starts the holder. `log` is its standard error. Only this is a moment
+/// in which another start must not happen on Windows (`spawn_guard` in
+/// `molf-session`): the pipe the holder answers on is inheritable while
+/// `CreateProcess` runs, and the daemon's own end of it never is.
+pub fn spawn(mut command: Command, log: Option<File>) -> io::Result<Starting> {
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(log.map_or_else(Stdio::null, Stdio::from));
-    let mut child = spawn_holder(&mut command)?;
-    let said = child.stdout.take().map(|out| read_line(out, HELLO_WITHIN)).transpose();
-    if said.is_err() {
-        // Nothing within the time: the process started here is ended by
-        // its own handle — unreaped, its pid is nobody else's yet. On Unix
-        // that is the holder before its fork, or a zombie after it.
-        let _ = child.kill();
-    }
-    // On Unix the process started here leaves at once, the holder being
-    // its fork; on Windows it is the holder, and lives on.
-    #[cfg(unix)]
-    let _ = child.wait();
-    let said = said?.unwrap_or_default();
-    let line = said.lines().next().unwrap_or_default().trim();
-    match line.split_once(' ') {
-        None if line == "ready" => match connect(path, HELLO_WITHIN) {
-            Ok(held) => Ok(held),
-            Err(Refused::Silent(silent)) => {
-                let _ = silent.end();
-                Err(io::ErrorKind::TimedOut.into())
-            }
-            Err(Refused::Broken(error, connection)) => {
-                connection.hang_up();
-                Err(error)
-            }
-            Err(refused) => {
-                // Until the Windows holder has a birth deadline of its own
-                // (plan/holders.md, S3), it is ended here — by the handle
-                // of the process just started, which no other can be.
-                #[cfg(windows)]
-                let _ = child.kill();
-                Err(refused.into())
-            }
-        },
-        Some(("failed", code)) => Err(io::Error::from_raw_os_error(code.trim().parse().unwrap_or(FAILED))),
-        _ => Err(io::Error::other(format!("the holder said {line:?}"))),
+    Ok(Starting { child: spawn_holder(&mut command)? })
+}
+
+impl Starting {
+    /// Reads the holder's line and connects to it at `path`. An error means
+    /// there is no program: the holder's own `failed` comes back as the
+    /// error it names, `NotFound` for a program that is not there.
+    ///
+    /// A holder that said `ready` and was not reached is not ended from
+    /// here: it hangs its program up itself when nobody has connected by
+    /// its birth deadline (DM16). Nothing the daemon could aim at it would
+    /// be surer — the name is all it knows, and the pid behind a name is a
+    /// guess.
+    pub fn finish(self, path: &Path) -> io::Result<Held> {
+        let mut child = self.child;
+        let said = child.stdout.take().map(|out| read_line(out, HELLO_WITHIN)).transpose();
+        if said.is_err() {
+            // Nothing within the time: the process started here is ended by
+            // its own handle — unreaped, its pid is nobody else's yet. On
+            // Unix that is the holder before its fork, or a zombie after it.
+            let _ = child.kill();
+        }
+        // On Unix the process started here leaves at once, the holder being
+        // its fork; on Windows it is the holder, and lives on.
+        #[cfg(unix)]
+        let _ = child.wait();
+        let said = said?.unwrap_or_default();
+        let line = said.lines().next().unwrap_or_default().trim();
+        match line.split_once(' ') {
+            None if line == "ready" => match connect(path, HELLO_WITHIN) {
+                Ok(held) => Ok(held),
+                Err(Refused::Silent(silent)) => {
+                    let _ = silent.end();
+                    Err(io::ErrorKind::TimedOut.into())
+                }
+                Err(Refused::Broken(error, connection)) => {
+                    connection.hang_up();
+                    Err(error)
+                }
+                Err(refused) => Err(refused.into()),
+            },
+            Some(("failed", code)) => Err(io::Error::from_raw_os_error(code.trim().parse().unwrap_or(FAILED))),
+            _ => Err(io::Error::other(format!("the holder said {line:?}"))),
+        }
     }
 }
 

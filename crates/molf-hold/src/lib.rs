@@ -5,19 +5,18 @@
 //! What a holder decides is `core.rs`, without I/O or a clock. On Linux and
 //! macOS the shell around it owns a pty and listens on a unix socket
 //! (`holder_unix.rs`); on Windows it owns a pseudoconsole and listens on a
-//! named pipe (`holder_windows.rs`, `pipe.rs`). The frames between holder
-//! and daemon are the same (`wire.rs`), and so is the daemon's end
-//! (`client.rs`).
+//! named pipe (`holder_windows.rs`, `pipe.rs`). The command line
+//! (`args.rs`), the log (`log.rs`), the frames between holder and daemon
+//! (`wire.rs`) and the daemon's end (`client.rs`) are the same.
 
+mod args;
 pub mod client;
-// The Windows holder still keeps its own state; it moves onto the core
-// with its new names (plan/holders.md, S3).
-#[cfg_attr(windows, allow(dead_code))]
 mod core;
 #[cfg(unix)]
 mod holder_unix;
 #[cfg(windows)]
 mod holder_windows;
+mod log;
 pub mod peer;
 #[cfg(windows)]
 pub mod pipe;

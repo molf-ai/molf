@@ -387,8 +387,7 @@ impl Core {
     }
 
     /// Windows: nothing is left in the session's job, so the grace has no
-    /// one to wait for. The Windows holder reaches for it once it runs on
-    /// the core (plan/holders.md, S3).
+    /// one to wait for.
     #[cfg_attr(unix, allow(dead_code))]
     pub fn nothing_left(&mut self, now: Instant) {
         self.account(now);
@@ -484,14 +483,26 @@ impl Core {
         self.hung_up && self.gave_up
     }
 
+    /// Whether the session is being ended: from then on the holder owns
+    /// the stop (D312), and no daemon is to take the session on — the
+    /// shells unlist the name and turn new connections away. On Windows a
+    /// hung-up session lives on through its grace, long enough for the
+    /// next daemon to adopt what it was asked to end.
+    pub fn hung_up(&self) -> bool {
+        self.hung_up
+    }
+
     /// Whether any daemon ever connected: a hangup without one is the birth
     /// deadline's.
     pub fn ever_connected(&self) -> bool {
         self.ever_connected
     }
 
-    #[cfg(test)]
-    fn is_finished(&self) -> bool {
+    /// The program is over and its output read: what the terminal says
+    /// from now on is dropped. Windows reads it all the same — before 24H2
+    /// the console's close waits for its output to be read.
+    #[cfg_attr(unix, allow(dead_code))]
+    pub fn is_finished(&self) -> bool {
         self.finished
     }
 

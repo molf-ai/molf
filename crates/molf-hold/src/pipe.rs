@@ -34,7 +34,7 @@ use windows_sys::Win32::{
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
         Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-            PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
+            PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, PeekNamedPipe, WaitNamedPipeW,
         },
         Threading::{CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, WaitForSingleObject},
     },
@@ -320,6 +320,27 @@ impl Pipe {
             unsafe { WaitNamedPipeW(wide_name.as_ptr(), left.as_millis().clamp(1, 5000) as u32) };
         };
         Ok(pipe)
+    }
+
+    /// Bytes that have arrived and nobody has read yet: what a holder waits
+    /// for to be read before it lets a connection go for the next one.
+    pub fn unread(&self) -> io::Result<u32> {
+        let mut available = 0u32;
+        // SAFETY: a pipe we own; only the count is asked for.
+        let ok = unsafe {
+            PeekNamedPipe(
+                self.handle.raw(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut available,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(available)
     }
 
     /// The raw handle: for `peer`, and for a test that plays a holder.

@@ -191,7 +191,13 @@ pub(super) fn start(
     command.current_dir(&launch.cwd);
     environment(&mut command);
     let log = place.log.as_deref().and_then(open_log);
-    client::start(command, &spawn.path(), log)
+    // One start at a time in this process (`spawn_guard`), and only the
+    // start: the wait for `ready` and the connection after it need none.
+    let starting = {
+        let _one_at_a_time = super::start_guard();
+        client::spawn(command, log)?
+    };
+    starting.finish(&spawn.path())
 }
 
 /// A connected holder taken apart for a session.

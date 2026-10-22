@@ -1,23 +1,27 @@
-//! The holder process on Windows (spec/windows.md WIN9a): it owns the
-//! pseudoconsole and the program in it, keeps what the program printed since
-//! the daemon's last snapshot, and hands all of it to whichever daemon
-//! connects — the Linux holder's life (`holder_unix.rs`), on ConPTY.
+//! The holder process on Windows (spec/windows.md WIN9a), the shell around
+//! the core (`core.rs`, D314) that the Unix holder is around it too: it
+//! owns the pseudoconsole and the program in it, the session's job and the
+//! named pipe a daemon connects to, and moves bytes between them and the
+//! core, which decides everything else.
 //!
-//! What differs is what Windows cannot pass. A console's pipes could be
-//! duplicated into the daemon, but `ResizePseudoConsole` works only for the
-//! process that made the pseudoconsole: so input and size come to the holder
-//! as `INPUT` and `RESIZE` frames, and it writes and resizes itself — one
-//! path for both, rather than input by a duplicated pipe and size by a frame.
+//! What differs from Unix is what Windows cannot pass. A console's pipes
+//! could be duplicated into the daemon, but `ResizePseudoConsole` works only
+//! for the process that made the pseudoconsole: so input and size come to
+//! the holder as `INPUT` and `RESIZE` frames, and it writes and resizes
+//! itself — one path for both, rather than input by a duplicated pipe and
+//! size by a frame. And a hangup is the console's close, with a grace for
+//! the programs to act on it ([`Config::hangup_grace`]).
 //!
 //! Threads, not one loop: an anonymous pipe has no wait that `poll` would
 //! give, and a process handle, a named pipe and the console's output are
 //! three kinds of waiting. Every thread turns what it saw into an `Event`
-//! for the one that owns the state.
+//! for the one that owns the core.
 //!
-//! Like the Linux holder it never parses the program's output and never
+//! Like the Unix holder it never parses the program's output and never
 //! answers the terminal's queries: the screen is the daemon's.
 
 use std::{
+    collections::VecDeque,
     ffi::OsStr,
     fs::File,
     io::{self, Read, Write},
@@ -26,22 +30,24 @@ use std::{
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicUsize, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        mpsc::{self, Receiver, Sender},
     },
     time::{Duration, Instant},
 };
 
 use windows_sys::{
     Win32::{
-        Foundation::{ERROR_INVALID_PARAMETER, HANDLE, HANDLE_FLAG_INHERIT, S_OK, SetHandleInformation},
+        Foundation::{
+            ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
+        },
         System::{
             Console::{
                 COORD, GetStdHandle, HPCON, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
             },
             JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
-                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation,
-                QueryInformationJobObject, SetInformationJobObject,
+                AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+                JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList,
+                JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
             },
             LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW},
             Pipes::CreatePipe,
@@ -58,22 +64,14 @@ use windows_sys::{
 };
 
 use crate::{
+    args::{self, Request},
+    core::{Config, Core, Effect},
+    log::{log, say},
     pipe::{self, Pipe},
     win::{Handle, quote, wide},
-    wire::{self, Hello},
+    wire,
 };
 
-/// Output kept while no daemon listens; past it the program waits for one,
-/// and nothing is lost.
-const TAIL_CAP: usize = 64 << 20;
-/// Output queued to a connected daemon; past it the program waits for the
-/// daemon to catch up.
-const OUTBOX_CAP: usize = 4 << 20;
-/// How long output is still read after the program's exit: the console
-/// server flushes what the program wrote last, and anything the program left
-/// attached to the console (`start /b`) would keep it up for good — after
-/// this the pseudoconsole is closed (DM10).
-const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(200);
 /// How long a program has to act on `CTRL_CLOSE_EVENT` before the console
 /// programs left in the session's job are ended: the five seconds Windows
 /// gives a close handler (WIN9).
@@ -82,70 +80,39 @@ const CLOSE_GRACE: Duration = Duration::from_secs(5);
 /// console server reads its input eagerly, so only a console that is gone
 /// lets it pile up — and the daemon's own queue refuses long before.
 const INPUT_CAP: usize = 64 << 20;
+/// The most of the core's queue handed to a connection's writer at once:
+/// one copy in flight, never the whole 64 MiB tail.
+const WRITE_CHUNK: usize = 1 << 20;
+/// How often, after a hangup, the session's job is looked at for whether
+/// anything is left in it: Windows says when a process ends, not when a
+/// job empties, without a completion port of its own.
+const JOB_WATCH: Duration = Duration::from_millis(100);
+/// How long a connection being replaced has for the bytes its daemon sent
+/// last to be read and applied: a daemon checkpoints and lets go just
+/// before the next one connects.
+const LAST_WORD: Duration = Duration::from_secs(1);
 /// `PSEUDOCONSOLE_GLYPH_WIDTH_GRAPHEMES` (conpty.h, 1.25): widths by
 /// grapheme cluster, as the engine measures them.
 const GLYPH_WIDTH_GRAPHEMES: u32 = 0x08;
 
-struct Request {
-    dir: PathBuf,
-    /// `--name`: what the marker and the pipe are called, drawn by the
-    /// daemon (D311).
-    name: String,
-    id: u64,
-    cols: u16,
-    rows: u16,
-    /// The folder of molf's own `conpty.dll`; `None` is the system's ConPTY.
-    conpty: Option<PathBuf>,
-    program: String,
-    args: Vec<String>,
-}
-
-/// `DIR ID COLS ROWS --name NAME [--conpty DIR|system] -- PROGRAM [ARGS…]`.
-fn parse(args: &[String]) -> Option<Request> {
-    let split = args.iter().position(|arg| arg == "--")?;
-    let (head, tail) = (&args[..split], &args[split + 1..]);
-    let (program, rest) = tail.split_first()?;
-    let mut fixed = Vec::new();
-    let mut conpty = None;
-    let mut name = None;
-    let mut head = head.iter();
-    while let Some(arg) = head.next() {
-        match arg.as_str() {
-            "--name" => name = Some(head.next()?.clone()).filter(|name| crate::is_name(name)),
-            "--conpty" => conpty = Some(head.next()?.clone()),
-            _ => fixed.push(arg),
-        }
-    }
-    let [dir, id, cols, rows] = fixed.as_slice() else { return None };
-    Some(Request {
-        dir: PathBuf::from(dir),
-        name: name?,
-        id: id.parse().ok()?,
-        cols: cols.parse().ok()?,
-        rows: rows.parse().ok()?,
-        conpty: conpty.filter(|dir| dir != "system").map(PathBuf::from),
-        program: program.clone(),
-        args: rest.to_vec(),
-    })
-}
-
 /// The holder's whole life. Standard output is the daemon's pipe: one line,
-/// `ready` or `failed CODE` (a Win32 error), and then it is closed.
-/// Standard error is the log.
+/// `ready` or `failed CODE` (a Win32 error), and then it is closed — no
+/// pid: the daemon knows the holder by the name it gave and by the
+/// connection. Standard error is the log.
 pub fn run(args: &[String]) -> ! {
     keep_standard_handles();
-    let Some(request) = parse(args) else {
+    let Some(request) = args::parse(args) else {
         say(&format!("failed {ERROR_INVALID_PARAMETER}"));
-        log(0, "usage: molf-hold DIR ID COLS ROWS --name NAME [--conpty DIR|system] -- PROGRAM [ARGS…]");
+        log(0, args::USAGE);
         std::process::exit(2);
     };
     let id = request.id;
     match Holder::start(request) {
-        Ok((mut holder, events)) => {
+        Ok(mut holder) => {
             log(id, &format!("started program {}", holder.child));
             say("ready");
             close_stdout();
-            holder.serve(&events);
+            holder.serve();
             log(id, "leaving");
             holder.leave();
             std::process::exit(0)
@@ -174,11 +141,6 @@ fn keep_standard_handles() {
     }
 }
 
-fn say(line: &str) {
-    let _ = writeln!(io::stdout(), "{line}");
-    let _ = io::stdout().flush();
-}
-
 /// The daemon reads standard output to its end.
 fn close_stdout() {
     // SAFETY: the handle is ours; nothing writes to it after this.
@@ -191,10 +153,16 @@ fn close_stdout() {
     }
 }
 
-/// One line on standard error, which the daemon pointed at `hold.log`.
-fn log(id: u64, message: &str) {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let _ = writeln!(io::stderr(), "{secs} hold {id} [{}] {message}", std::process::id());
+/// An `HRESULT` as the error it carries: a Win32 code for one of
+/// `FACILITY_WIN32` — what `ready`'s `failed CODE` passes on — and the
+/// number itself for anything else, which no Win32 code would name rightly.
+fn hresult(code: HRESULT) -> io::Error {
+    const FACILITY_WIN32: i32 = 7;
+    if (code >> 16) & 0x1fff == FACILITY_WIN32 {
+        io::Error::from_raw_os_error(code & 0xffff)
+    } else {
+        io::Error::other(format!("hresult {:#010x}", code as u32))
+    }
 }
 
 type CreateFn = unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut HPCON) -> HRESULT;
@@ -282,10 +250,6 @@ impl Console {
         }
     }
 
-    fn is_open(&self) -> bool {
-        self.hpc.lock().unwrap().is_some()
-    }
-
     /// Closes it on a thread of its own: before Windows 11 24H2 the call
     /// waits until the output is drained, which only the reader does.
     /// Every process attached hears `CTRL_CLOSE_EVENT`.
@@ -306,24 +270,6 @@ impl Console {
 // SAFETY: an HPCON is a handle any thread may pass to the ConPTY calls.
 unsafe impl Send for Console {}
 unsafe impl Sync for Console {}
-
-/// What the threads tell the holder.
-enum Event {
-    /// The program's output.
-    Out(Vec<u8>),
-    /// The console server is gone: no more output.
-    OutEnd,
-    /// The program's exit code.
-    Exited(i32),
-    /// A daemon connected to this instance of the pipe.
-    Connected(Pipe),
-    /// Bytes from connection `n`.
-    In(u64, Vec<u8>),
-    /// Connection `n` is gone.
-    Gone(u64),
-    /// A write to connection `n` finished: its queue is shorter.
-    Drained,
-}
 
 /// Whether the reader of the console's output may read: shut while the
 /// queue it fills is full, so the program waits instead of output being lost.
@@ -349,28 +295,39 @@ impl Gate {
     }
 }
 
+/// What the threads tell the holder.
+enum Event {
+    /// The program's output.
+    Out(Vec<u8>),
+    /// The console server is gone: no more output.
+    OutEnd,
+    /// The program's exit code.
+    Exited(i32),
+    /// A daemon connected to this instance of the pipe.
+    Connected(Pipe),
+    /// Bytes from connection `n`.
+    In(u64, Vec<u8>),
+    /// Connection `n` has nothing more to say: its daemon closed it, or it
+    /// was let go. Everything it sent came before this.
+    Gone(u64),
+    /// A write to connection `n` failed.
+    Unwritable(u64),
+    /// Connection `n`'s writer wrote this many bytes of the core's queue.
+    Wrote(u64, usize),
+}
+
 struct Connection {
     number: u64,
     pipe: Arc<Pipe>,
     out: Sender<Vec<u8>>,
-    /// Bytes handed to the writer and not yet written.
-    queued: Arc<AtomicUsize>,
-    inbox: Vec<u8>,
-}
-
-impl Connection {
-    fn send(&self, frame: Vec<u8>) {
-        self.queued.fetch_add(frame.len(), Ordering::SeqCst);
-        let _ = self.out.send(frame);
-    }
-
-    fn flushed(&self) -> bool {
-        self.queued.load(Ordering::SeqCst) == 0
-    }
+    /// Bytes of the core's queue with the writer, not yet written: one
+    /// chunk at a time, so what is in flight is always the queue's front.
+    in_flight: usize,
 }
 
 struct Holder {
     id: u64,
+    core: Core,
     marker: PathBuf,
     console: Arc<Console>,
     /// Every process the session started, whoever its parent now is.
@@ -379,32 +336,23 @@ struct Holder {
     _process: Arc<Handle>,
     child: u32,
     events: Sender<Event>,
+    received: Receiver<Event>,
+    /// Events that came while a connection being replaced was read to its
+    /// end, in their order.
+    deferred: VecDeque<Event>,
     gate: Arc<Gate>,
     input: Sender<Vec<u8>>,
     input_queued: Arc<AtomicUsize>,
-    snapshot: Vec<u8>,
-    note: Vec<u8>,
-    /// Output from `base` on: what the snapshot does not cover.
-    tail: Vec<u8>,
-    base: u64,
-    status: Option<i32>,
-    drain_until: Option<Instant>,
-    output_closed: bool,
-    exit_sent: bool,
-    hung_up: bool,
-    released: bool,
-    /// After a hang-up: when the console programs left are ended.
-    grace_until: Option<Instant>,
-    grace_done: bool,
-    /// …and when the holder stops waiting for the program's end after that:
-    /// what is left then is a window program.
-    give_up_at: Option<Instant>,
     connection: Option<Connection>,
     connections: u64,
+    /// The console was closed at a hangup: from now on the job is watched
+    /// for the moment nothing is left in it.
+    hung_up: bool,
+    nothing_left: bool,
 }
 
 impl Holder {
-    fn start(request: Request) -> io::Result<(Self, Receiver<Event>)> {
+    fn start(request: Request) -> io::Result<Self> {
         let id = request.id;
         let api = Api::load(request.conpty.as_deref(), id);
         let job = session_job()?;
@@ -415,8 +363,8 @@ impl Holder {
         let created = unsafe {
             (api.create)(coord(request.cols, request.rows), input_read.raw(), output_write.raw(), api.flags, &mut hpc)
         };
-        if created != S_OK {
-            return Err(io::Error::from_raw_os_error(created));
+        if created < 0 {
+            return Err(hresult(created));
         }
         // Ours to close now: the console server has its own copies, and ours
         // would keep the output pipe from ever breaking.
@@ -483,185 +431,238 @@ impl Holder {
             let events = events.clone();
             move || accept(&server, first, &events, id)
         });
-        Ok((
-            Holder {
-                id,
-                marker,
-                console,
-                job,
-                _process: process,
-                child,
-                events,
-                gate,
-                input,
-                input_queued,
-                snapshot: Vec::new(),
-                note: Vec::new(),
-                tail: Vec::new(),
-                base: 0,
-                status: None,
-                drain_until: None,
-                output_closed: false,
-                exit_sent: false,
-                hung_up: false,
-                released: false,
-                grace_until: None,
-                grace_done: false,
-                give_up_at: None,
-                connection: None,
-                connections: 0,
-            },
+        let mut config = Config { hangup_grace: Some(CLOSE_GRACE), ..Config::default() };
+        if let Some(birth) = request.birth {
+            config.birth_deadline = birth;
+        }
+        Ok(Holder {
+            id,
+            core: Core::new(config, id, child as i32, Instant::now()),
+            marker,
+            console,
+            job,
+            _process: process,
+            child,
+            events,
             received,
-        ))
+            deferred: VecDeque::new(),
+            gate,
+            input,
+            input_queued,
+            connection: None,
+            connections: 0,
+            hung_up: false,
+            nothing_left: false,
+        })
     }
 
-    fn end(&self) -> u64 {
-        self.base + self.tail.len() as u64
-    }
-
-    fn finished(&self) -> bool {
-        self.status.is_some() && (self.output_closed || self.drain_until.is_some_and(|at| Instant::now() >= at))
-    }
-
-    fn serve(&mut self, events: &Receiver<Event>) {
+    fn serve(&mut self) {
         loop {
-            self.deadlines();
-            self.report_exit();
-            if self.done() {
+            self.core.tick(Instant::now());
+            self.apply_effects();
+            self.watch_job();
+            if self.core.done() {
                 return;
             }
-            // With a daemon the tail is trimmed by its checkpoints, and what
-            // bounds reading is the daemon keeping up; without one, the
-            // tail. Once the program is over, what the console still says is
-            // read and dropped: before 24H2 its close waits for that.
-            let room = match &self.connection {
-                Some(connection) => connection.queued.load(Ordering::SeqCst) < OUTBOX_CAP,
-                None => self.tail.len() < TAIL_CAP,
-            };
-            self.gate.set(room || self.finished());
-            let wake = [
-                self.drain_until.filter(|_| !self.finished()),
-                self.grace_until.filter(|_| !self.grace_done),
-                self.give_up_at,
-            ]
-            .into_iter()
-            .flatten()
-            .min();
-            let event = match wake {
-                Some(at) => match events.recv_timeout(at.saturating_duration_since(Instant::now())) {
-                    Ok(event) => event,
-                    Err(RecvTimeoutError::Timeout) => continue,
-                    Err(RecvTimeoutError::Disconnected) => return,
-                },
-                None => match events.recv() {
-                    Ok(event) => event,
-                    Err(_) => return,
-                },
-            };
+            // Once the program is over, what the console still says is read
+            // and dropped: before 24H2 its close waits for that.
+            self.gate.set(self.core.wants_read() || self.core.is_finished());
+            self.feed_writer();
+            let mut wake = self.core.next_deadline();
+            if self.watching_job() {
+                let soon = Instant::now() + JOB_WATCH;
+                wake = Some(wake.map_or(soon, |at| at.min(soon)));
+            }
+            let Some(event) = self.next_event(wake) else { continue };
             self.handle(event);
         }
     }
 
-    /// When the holder is done: the program over and the daemon told, or
-    /// hung up with nobody left to tell. A hang-up a second past its grace
-    /// is done too: what is left is a window program, which a hang-up
-    /// leaves alone, as Unix leaves what detached from the terminal.
-    fn done(&self) -> bool {
-        // A hang-up's grace runs out before the holder goes, unless nothing
-        // is left in the session's job: what ignored the console's close —
-        // a `ping` beside the shell — is ended only when it is over. The
-        // holder that left with the shell would leave it running (seen on
-        // the stand: the session test's `ping` outlived the hang-up).
-        let grace_pending = self.grace_until.is_some() && !self.grace_done;
-        if grace_pending && !(self.finished() && job_processes(&self.job).is_empty()) {
-            return false;
+    /// The next event, those put aside first; `None` when `wake` came
+    /// first.
+    fn next_event(&mut self, wake: Option<Instant>) -> Option<Event> {
+        if let Some(event) = self.deferred.pop_front() {
+            return Some(event);
         }
-        let flushed = self.connection.as_ref().is_none_or(Connection::flushed);
-        if self.finished() && (self.released || self.hung_up) && flushed {
-            return true;
-        }
-        if self.hung_up && self.connection.is_none() && self.finished() {
-            log(self.id, "hung up with nobody to report to");
-            return true;
-        }
-        self.hung_up && self.give_up_at.is_some_and(|at| Instant::now() >= at)
-    }
-
-    fn deadlines(&mut self) {
-        let now = Instant::now();
-        // The program is over and the console still up: something it left
-        // holds it (`start /b`). Closed, the reader sees the end.
-        if self.drain_until.is_some_and(|at| now >= at) && self.console.is_open() {
-            self.console.close();
-        }
-        if !self.grace_done && self.grace_until.is_some_and(|at| now >= at) {
-            self.grace_done = true;
-            self.give_up_at = Some(now + Duration::from_secs(1));
-            for pid in job_processes(&self.job) {
-                if image(pid).is_some_and(|image| is_console_program(&image)) {
-                    log(self.id, &format!("ended {pid}, still in the session after the hang-up"));
-                    terminate(pid);
-                }
-            }
+        // The holder keeps a sender itself: the channel never closes.
+        match wake {
+            Some(at) => self.received.recv_timeout(at.saturating_duration_since(Instant::now())).ok(),
+            None => self.received.recv().ok(),
         }
     }
 
     fn handle(&mut self, event: Event) {
+        let now = Instant::now();
         match event {
-            Event::Out(bytes) => {
-                if self.finished() {
-                    return;
-                }
-                self.tail.extend_from_slice(&bytes);
-                if let Some(connection) = &self.connection {
-                    connection.send(wire::frame(wire::OUT, &bytes));
-                }
-            }
-            Event::OutEnd => self.output_closed = true,
+            Event::Out(bytes) => self.core.output(&bytes, now),
+            Event::OutEnd => self.core.terminal_closed(now),
             Event::Exited(code) => {
                 log(self.id, &format!("program ended, code {code}"));
-                self.status = Some(code);
-                self.drain_until = Some(Instant::now() + DRAIN_AFTER_EXIT);
+                self.core.program_exited(code, now);
             }
-            Event::Connected(pipe) => self.greet(pipe),
-            Event::In(number, bytes) => self.receive(number, &bytes),
-            Event::Gone(number) => {
-                if self.connection.as_ref().is_some_and(|c| c.number == number) {
+            Event::Connected(pipe) => self.take_over(pipe),
+            Event::In(number, bytes) => {
+                if self.is_current(number)
+                    && let Err(error) = self.core.received(&bytes, now)
+                {
+                    log(self.id, &format!("daemon dropped: {error}"));
                     self.drop_connection();
                 }
             }
-            Event::Drained => {}
+            Event::Gone(number) | Event::Unwritable(number) => {
+                if self.is_current(number) {
+                    self.drop_connection();
+                }
+            }
+            Event::Wrote(number, count) => {
+                if let Some(connection) = self.connection.as_mut().filter(|c| c.number == number) {
+                    connection.in_flight = 0;
+                    self.core.wrote(count, now);
+                }
+            }
         }
     }
 
-    fn report_exit(&mut self) {
-        if self.exit_sent || !self.finished() {
+    fn is_current(&self, number: u64) -> bool {
+        self.connection.as_ref().is_some_and(|connection| connection.number == number)
+    }
+
+    fn apply_effects(&mut self) {
+        for effect in self.core.take_effects() {
+            match effect {
+                // Windows's hangup: the console closes, and every process
+                // attached hears `CTRL_CLOSE_EVENT`; the grace is the core's.
+                Effect::HangUp => {
+                    if !self.core.ever_connected() {
+                        log(self.id, "nobody connected after the start: hanging up");
+                    }
+                    self.console.close();
+                    self.hung_up = true;
+                    // Nobody's to adopt any more (`Core::hung_up`): the grace
+                    // is long enough for the next daemon to come.
+                    let _ = std::fs::remove_file(&self.marker);
+                }
+                Effect::Input(bytes) => self.write(&bytes),
+                Effect::Resize(cols, rows) => self.console.resize(cols, rows),
+                Effect::EndStragglers => self.end_stragglers(),
+                // The program is over and the console still up: something
+                // it left holds it (`start /b`). Closed, the reader sees
+                // the end.
+                Effect::CloseTerminal => self.console.close(),
+            }
+        }
+    }
+
+    /// Hung up, the program over, and its grace still running: what else
+    /// is in the job decides whether the holder may go before the grace
+    /// ends. A `ping` beside the shell that ignored the console's close
+    /// would outlive a holder that left with the shell (seen on the stand).
+    fn watching_job(&self) -> bool {
+        self.hung_up && self.core.is_finished() && !self.nothing_left
+    }
+
+    fn watch_job(&mut self) {
+        if self.watching_job() && job_processes(&self.job).is_empty() {
+            self.nothing_left = true;
+            self.core.nothing_left(Instant::now());
+        }
+    }
+
+    /// The grace is over: the console programs still in the session's job
+    /// are ended. Window programs stay, as on Unix what detached from the
+    /// terminal does.
+    fn end_stragglers(&self) {
+        for pid in job_processes(&self.job) {
+            // One handle from here on: the pid is looked at once, and what
+            // is checked and ended is the process that handle names.
+            // SAFETY: a plain call; the handle is owned right after.
+            let Ok(process) =
+                Handle::checked(unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })
+            else {
+                continue;
+            };
+            let mut inside = 0;
+            // SAFETY: two handles we own.
+            if unsafe { IsProcessInJob(process.raw(), self.job.raw(), &mut inside) } == 0 || inside == 0 {
+                continue;
+            }
+            if image(&process).is_some_and(|image| is_console_program(&image)) {
+                log(self.id, &format!("ended {pid}, still in the session after the hangup"));
+                // SAFETY: a process handle we own.
+                unsafe { TerminateProcess(process.raw(), 1) };
+            }
+        }
+    }
+
+    /// The core's queue, a chunk at a time, to the connection's writer.
+    fn feed_writer(&mut self) {
+        let Some(connection) = self.connection.as_mut().filter(|c| c.in_flight == 0) else { return };
+        let pending = self.core.pending_out();
+        if pending.is_empty() {
             return;
         }
-        if let (Some(connection), Some(status)) = (&self.connection, self.status) {
-            connection.send(wire::frame(wire::EXIT, &status.to_le_bytes()));
-            self.exit_sent = true;
-        }
+        let chunk = pending[..pending.len().min(WRITE_CHUNK)].to_vec();
+        connection.in_flight = chunk.len();
+        let _ = connection.out.send(chunk);
     }
 
     /// A new daemon takes over from the one before: there is only ever one.
+    /// What the one before had sent is applied first — its last checkpoint
+    /// and note are what the new one is to get.
+    fn take_over(&mut self, pipe: Pipe) {
+        if self.core.hung_up() {
+            log(self.id, "refused a daemon: the session is being ended");
+            pipe.cancel();
+            return;
+        }
+        if let Some(old) = &self.connection {
+            let (number, old) = (old.number, old.pipe.clone());
+            // Read off the pipe: its reader has it then, and what it read
+            // reaches the channel before the end it sees once cancelled.
+            let deadline = Instant::now() + LAST_WORD;
+            while old.unread().is_ok_and(|unread| unread > 0) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            old.cancel();
+            while self.is_current(number) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match self.received.recv_timeout(left) {
+                    Ok(Event::Gone(gone)) if gone == number => break,
+                    Ok(event @ (Event::In(..) | Event::Wrote(..) | Event::Unwritable(_))) => self.handle(event),
+                    Ok(event) => self.deferred.push_back(event),
+                    Err(_) => break,
+                }
+            }
+            self.drop_connection();
+        }
+        self.greet(pipe);
+    }
+
+    /// The hello goes at once, on a pipe nothing else has written to yet;
+    /// the rest is queued in the core and goes as the daemon reads.
     fn greet(&mut self, pipe: Pipe) {
-        self.drop_connection();
+        let hello = self.core.connected(Instant::now());
+        if pipe.write_all(&wire::frame(wire::HELLO, &hello.encode())).is_err() {
+            pipe.cancel();
+            self.core.disconnected(Instant::now());
+            return;
+        }
         self.connections += 1;
         let number = self.connections;
         let pipe = Arc::new(pipe);
         let (out, outgoing) = mpsc::channel::<Vec<u8>>();
-        let queued = Arc::new(AtomicUsize::new(0));
         spawn("hold-send", {
-            let (pipe, queued, events) = (pipe.clone(), queued.clone(), self.events.clone());
+            let (pipe, events) = (pipe.clone(), self.events.clone());
             move || {
-                for frame in outgoing {
-                    if pipe.write_all(&frame).is_err() {
-                        let _ = events.send(Event::Gone(number));
+                for chunk in outgoing {
+                    let event = match pipe.write_all(&chunk) {
+                        Ok(()) => Event::Wrote(number, chunk.len()),
+                        Err(_) => Event::Unwritable(number),
+                    };
+                    let failed = matches!(event, Event::Unwritable(_));
+                    if events.send(event).is_err() || failed {
                         return;
                     }
-                    queued.fetch_sub(frame.len(), Ordering::SeqCst);
-                    let _ = events.send(Event::Drained);
                 }
             }
         });
@@ -684,61 +685,15 @@ impl Holder {
                 }
             }
         });
-        let finished = self.finished();
-        let hello = Hello {
-            version: crate::VERSION,
-            id: self.id,
-            child: self.child as i32,
-            base: self.base,
-            end: self.end(),
-            exit: self.status.filter(|_| finished),
-            lost: false,
-            min_daemon: crate::MIN_DAEMON,
-        };
-        let connection = Connection { number, pipe, out, queued, inbox: Vec::new() };
-        connection.send(wire::frame(wire::HELLO, &hello.encode()));
-        connection.send(wire::kept(&self.snapshot, &self.note));
-        connection.send(wire::frame(wire::OUT, &self.tail));
-        self.exit_sent = finished;
-        self.connection = Some(connection);
+        self.connection = Some(Connection { number, pipe, out, in_flight: 0 });
         log(self.id, "daemon connected");
     }
 
     fn drop_connection(&mut self) {
         if let Some(connection) = self.connection.take() {
             connection.pipe.cancel();
+            self.core.disconnected(Instant::now());
             log(self.id, "daemon gone");
-        }
-    }
-
-    fn receive(&mut self, number: u64, bytes: &[u8]) {
-        let Some(connection) = self.connection.as_mut().filter(|c| c.number == number) else { return };
-        connection.inbox.extend_from_slice(bytes);
-        let inbox = std::mem::take(&mut connection.inbox);
-        let mut at = 0;
-        while let Some((tag, payload, used)) = wire::parse(&inbox[at..]) {
-            match tag {
-                wire::CHECKPOINT => {
-                    if let Some((offset, blob)) = wire::split_checkpoint(payload) {
-                        self.checkpoint(offset, blob);
-                    }
-                }
-                wire::NOTE => self.note = payload.to_vec(),
-                wire::HANGUP => self.hang_up(),
-                wire::RELEASE => self.released = true,
-                wire::INPUT => self.write(payload),
-                wire::RESIZE => {
-                    if let Some((cols, rows)) = wire::split_resize(payload) {
-                        self.console.resize(cols, rows);
-                    }
-                }
-                // A later daemon's, and means nothing here.
-                _ => {}
-            }
-            at += used;
-        }
-        if let Some(connection) = self.connection.as_mut().filter(|c| c.number == number) {
-            connection.inbox = inbox[at..].to_vec();
         }
     }
 
@@ -751,27 +706,6 @@ impl Holder {
         if self.input.send(bytes.to_vec()).is_err() {
             self.input_queued.fetch_sub(bytes.len(), Ordering::SeqCst);
         }
-    }
-
-    fn checkpoint(&mut self, offset: u64, blob: &[u8]) {
-        if offset < self.base || offset > self.end() {
-            return;
-        }
-        self.tail.drain(..(offset - self.base) as usize);
-        self.base = offset;
-        self.snapshot = blob.to_vec();
-    }
-
-    /// Windows' hang-up: the console closes and every process attached
-    /// hears `CTRL_CLOSE_EVENT`; the console programs still in the job
-    /// after the grace are ended (WIN9).
-    fn hang_up(&mut self) {
-        self.hung_up = true;
-        if self.status.is_some() || self.grace_until.is_some() {
-            return;
-        }
-        self.console.close();
-        self.grace_until = Some(Instant::now() + CLOSE_GRACE);
     }
 
     fn leave(&self) {
@@ -962,54 +896,70 @@ fn start_program(request: &Request, hpc: HPCON, job: &Handle) -> io::Result<(Han
     if ok == 0 {
         return Err(error);
     }
-    // SAFETY: handles of the process just made, ours to use and close.
-    unsafe {
-        AssignProcessToJobObject(job.raw(), started.hProcess);
-        ResumeThread(started.hThread);
-        drop(Handle(started.hThread));
+    let (process, thread) = (Handle(started.hProcess), Handle(started.hThread));
+    // Into the job and then on, or not at all: a program running outside
+    // the session's job would outlive its hangup, and one left suspended
+    // would hold the console for good.
+    // SAFETY: handles of the process just made, ours.
+    let failed = unsafe {
+        if AssignProcessToJobObject(job.raw(), process.raw()) == 0 || ResumeThread(thread.raw()) == u32::MAX {
+            Some(io::Error::last_os_error())
+        } else {
+            None
+        }
+    };
+    if let Some(error) = failed {
+        // SAFETY: as above; by its handle, which no other process can be.
+        unsafe { TerminateProcess(process.raw(), 1) };
+        return Err(error);
     }
-    Ok((Handle(started.hProcess), started.dwProcessId))
+    Ok((process, started.dwProcessId))
 }
 
-/// The pids in `job` now.
+/// The pids in `job` now. The list is as long as the buffer given: asked
+/// again with room for every process the job counts, a job that grows
+/// between the two asks once more.
 fn job_processes(job: &Handle) -> Vec<u32> {
     // JOBOBJECT_BASIC_PROCESS_ID_LIST: two u32 counts, then the pids as
-    // pointer-sized values.
-    let mut buffer = vec![0usize; 1 + 1024];
-    // SAFETY: a buffer of the size given; the job is ours.
-    let ok = unsafe {
-        QueryInformationJobObject(
-            job.raw(),
-            JobObjectBasicProcessIdList,
-            buffer.as_mut_ptr().cast(),
-            (buffer.len() * std::mem::size_of::<usize>()) as u32,
-            std::ptr::null_mut(),
-        )
-    };
-    if ok == 0 {
-        return Vec::new();
+    // pointer-sized values from offset 8.
+    const HEAD: usize = 8 / std::mem::size_of::<usize>();
+    let mut room = 64usize;
+    for attempt in 0..8 {
+        let mut buffer = vec![0usize; HEAD + room];
+        // SAFETY: a buffer of the size given; the job is ours.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                job.raw(),
+                JobObjectBasicProcessIdList,
+                buffer.as_mut_ptr().cast(),
+                (buffer.len() * std::mem::size_of::<usize>()) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        // SAFETY: reads the calling thread's last error.
+        if ok == 0 && unsafe { GetLastError() } != ERROR_MORE_DATA {
+            return Vec::new();
+        }
+        // SAFETY: the buffer starts with the list's header, aligned for it.
+        let head = unsafe { &*(buffer.as_ptr() as *const JOBOBJECT_BASIC_PROCESS_ID_LIST) };
+        let (assigned, listed) = (head.NumberOfAssignedProcesses as usize, head.NumberOfProcessIdsInList as usize);
+        let pids = || buffer[HEAD..HEAD + listed.min(room)].iter().map(|&pid| pid as u32).collect();
+        // A job that keeps growing faster than it is asked: what was listed.
+        if assigned <= listed || attempt == 7 {
+            return pids();
+        }
+        room = assigned + 16;
     }
-    let listed = (buffer[0] >> 32) as usize;
-    buffer[1..1 + listed.min(1024)].iter().map(|&pid| pid as u32).collect()
+    Vec::new()
 }
 
-/// The full path of the program `pid` runs.
-fn image(pid: u32) -> Option<PathBuf> {
-    // SAFETY: a plain call; the handle is owned right after.
-    let process = Handle::checked(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }).ok()?;
+/// The full path of the program `process` runs.
+fn image(process: &Handle) -> Option<PathBuf> {
     let mut buffer = vec![0u16; 32 * 1024];
     let mut len = buffer.len() as u32;
     // SAFETY: a handle we own and a buffer of the length given.
     let ok = unsafe { QueryFullProcessImageNameW(process.raw(), PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut len) };
     (ok != 0).then(|| PathBuf::from(String::from_utf16_lossy(&buffer[..len as usize])))
-}
-
-fn terminate(pid: u32) {
-    // SAFETY: a plain call; the handle is owned right after.
-    if let Ok(process) = Handle::checked(unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) }) {
-        // SAFETY: a process handle we own.
-        unsafe { TerminateProcess(process.raw(), 1) };
-    }
 }
 
 /// Whether the program at `image` is a console program: its PE header's

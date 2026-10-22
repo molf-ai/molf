@@ -126,9 +126,10 @@ fn a_second_daemon_gets_the_same_program_and_everything_it_said() {
     let dir = temp();
     let held = spawn(dir.path(), 2, "/bin/sh", &["-c", "echo first; sleep 30"]);
     let child = held.hello.child;
-    let Held { reader, control, master, .. } = held;
+    // The tail first: under load "first" is printed before the hello.
+    let Held { reader, control, master, tail, .. } = held;
     let messages = listen(reader);
-    let mut seen = Vec::new();
+    let mut seen = tail;
     assert!(until_text(&messages, &mut seen, "first"));
     control.note(b"the daemon's note").unwrap();
     control.abandon();
@@ -189,6 +190,24 @@ fn a_hangup_ends_the_program_and_the_holder() {
     let status = until_exit(&messages).expect("exit reported");
     assert!(libc::WIFSIGNALED(status) && libc::WTERMSIG(status) == libc::SIGHUP);
     assert!(until_gone(&socket));
+}
+
+/// A session being ended is nobody's to adopt: its name goes at the
+/// hangup, though the program ignores it and lives on — the next daemon
+/// would otherwise take on what the last one was asked to end.
+#[test]
+fn a_hung_up_holder_is_unlisted_while_its_program_lives_on() {
+    let dir = temp();
+    let held = spawn(dir.path(), 15, "/bin/sh", &["-c", "trap '' HUP; echo armed; exec sleep 30"]);
+    let socket = socket_of(dir.path());
+    let child = held.hello.child;
+    let messages = listen(held.reader);
+    let mut seen = held.tail.clone();
+    assert!(until_text(&messages, &mut seen, "armed"));
+    held.control.hang_up().unwrap();
+    assert!(until_gone(&socket), "unlisted at the hangup");
+    assert_eq!(unsafe { libc::kill(child, 0) }, 0, "the program ignored the hangup");
+    unsafe { libc::killpg(child, libc::SIGKILL) };
 }
 
 /// SIGTERM — what a system that shuts down sends every process — is a
@@ -390,9 +409,19 @@ fn a_name_nobody_listens_under_is_stale() {
     let socket = molf_hold::holder_path(dir.path(), &molf_hold::new_name());
     drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
     assert!(socket.exists());
-    assert!(matches!(client::connect(&socket, WAIT), Err(client::Refused::Stale(_))));
+    // A test beside this one forking a holder copies the listener into a
+    // child that has not reached `exec` yet, and until then the socket
+    // still takes connections (seen: ECONNRESET under load). A name that
+    // outlived its holder has no such moment.
+    let deadline = Instant::now() + WAIT;
+    while std::os::unix::net::UnixStream::connect(&socket).is_ok() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let refused = client::connect(&socket, WAIT).err();
+    assert!(matches!(refused, Some(client::Refused::Stale(_))), "{refused:?}");
     let gone = molf_hold::holder_path(dir.path(), &molf_hold::new_name());
-    assert!(matches!(client::connect(&gone, WAIT), Err(client::Refused::Stale(_))));
+    let refused = client::connect(&gone, WAIT).err();
+    assert!(matches!(refused, Some(client::Refused::Stale(_))), "{refused:?}");
 }
 
 /// A holder that took the connection and says nothing — stopped here — is

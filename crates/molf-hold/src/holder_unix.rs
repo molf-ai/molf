@@ -16,9 +16,11 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use crate::args::{self, Request};
 use crate::core::{Config, Core, Effect};
+use crate::log::{log, say};
 use crate::wire;
 
 /// The longest socket path both systems take, the terminating zero aside:
@@ -30,49 +32,6 @@ static WAKE: AtomicI32 = AtomicI32::new(-1);
 const WOKEN_BY_CHILD: u8 = b'c';
 const WOKEN_BY_TERM: u8 = b't';
 
-struct Request {
-    dir: PathBuf,
-    /// `--name`: what the socket is called, drawn by the daemon (D311).
-    name: String,
-    id: u64,
-    cols: u16,
-    rows: u16,
-    /// `--birth-ms`: the birth deadline, for tests that cannot wait a
-    /// minute for it. No daemon passes it.
-    birth: Option<Duration>,
-    program: String,
-    args: Vec<String>,
-}
-
-/// `DIR ID COLS ROWS --name NAME [--birth-ms MS] -- PROGRAM [ARGS…]`.
-fn parse(args: &[String]) -> Option<Request> {
-    let split = args.iter().position(|arg| arg == "--")?;
-    let (head, tail) = (&args[..split], &args[split + 1..]);
-    let (program, rest) = tail.split_first()?;
-    let mut fixed = Vec::new();
-    let mut birth = None;
-    let mut name = None;
-    let mut head = head.iter();
-    while let Some(arg) = head.next() {
-        match arg.as_str() {
-            "--name" => name = Some(head.next()?.clone()).filter(|name| crate::is_name(name)),
-            "--birth-ms" => birth = Some(Duration::from_millis(head.next()?.parse().ok()?)),
-            _ => fixed.push(arg),
-        }
-    }
-    let [dir, id, cols, rows] = fixed.as_slice() else { return None };
-    Some(Request {
-        dir: PathBuf::from(dir),
-        name: name?,
-        id: id.parse().ok()?,
-        cols: cols.parse().ok()?,
-        rows: rows.parse().ok()?,
-        birth,
-        program: program.clone(),
-        args: rest.to_vec(),
-    })
-}
-
 /// The holder's whole life. Standard output is the daemon's pipe: one line,
 /// `ready` or `failed ERRNO`, and then it is closed — no pid: the daemon
 /// knows the holder by the name it gave and by the connection, never by a
@@ -82,9 +41,9 @@ pub fn run(args: &[String]) -> ! {
     // close-on-exec — another session's master on macOS, where `posix_spawn`
     // passes what `fork` would — must not live as long as this session.
     close_inherited();
-    let Some(request) = parse(args) else {
+    let Some(request) = args::parse(args) else {
         say(&format!("failed {}", libc::EINVAL));
-        log(0, "usage: molf-hold DIR ID COLS ROWS --name NAME [--birth-ms MS] -- PROGRAM [ARGS…]");
+        log(0, args::USAGE);
         std::process::exit(2);
     };
     // Out of the daemon's process group and session: neither the daemon's
@@ -142,11 +101,6 @@ fn close_inherited() {
     }
 }
 
-fn say(line: &str) {
-    let _ = writeln!(io::stdout(), "{line}");
-    let _ = io::stdout().flush();
-}
-
 /// The daemon reads standard output to its end; what replaces it is
 /// `/dev/null`, so the number is not reused for something that would then
 /// keep the daemon's pipe open.
@@ -159,17 +113,6 @@ fn close_stdout() {
             libc::close(null);
         }
     }
-}
-
-/// One line on standard error, which the daemon pointed at `hold.log`.
-/// Plain text and no logging library: the holder depends on libc alone.
-fn log(id: u64, message: &str) {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    // One write per line: every holder appends to the same file, and
-    // `writeln!` on unbuffered stderr writes piece by piece — holders that
-    // lost the daemon at the same moment wrote their lines into each other.
-    let line = format!("{secs} hold {id} [{}] {message}\n", std::process::id());
-    let _ = io::stderr().write_all(line.as_bytes());
 }
 
 struct Holder {
@@ -307,6 +250,8 @@ impl Holder {
                         log(self.id, "nobody connected after the start: hanging up");
                     }
                     self.hang_up();
+                    // Nobody's to adopt any more (`Core::hung_up`).
+                    let _ = std::fs::remove_file(&self.socket);
                 }
                 // The daemon writes input and sets the size through the
                 // master it was passed; these are Windows's.
@@ -374,6 +319,10 @@ impl Holder {
                     log(self.id, &format!("refused a connection whose user is not known: {error}"));
                     continue;
                 }
+            }
+            if self.core.hung_up() {
+                log(self.id, "refused a daemon: the session is being ended");
+                continue;
             }
             if self.stream.is_some() {
                 self.receive();

@@ -47,10 +47,36 @@ fn temp() -> PathBuf {
     molf_platform::system::canonical(std::env::temp_dir()).expect("a temp dir")
 }
 
+/// Holders of the test's own, in a directory nobody else uses: a test that
+/// adopts finds its own session, whatever id another test gave its.
+///
+/// One root per test binary, under `/tmp` whatever `TMPDIR` says — a socket
+/// path is capped near 108 bytes — and a folder per call in it. The root is
+/// left behind: a holder hung up at the end of a test is still on its way
+/// out when the binary ends, and its socket goes with it.
+fn hold() -> HoldPlace {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let root = ROOT.get_or_init(|| {
+        let builder = tempfile::Builder::new().prefix("molf-h").to_owned();
+        #[cfg(unix)]
+        let made = builder.tempdir_in("/tmp");
+        #[cfg(windows)]
+        let made = builder.tempdir();
+        made.expect("a holders' root").keep()
+    });
+    HoldPlace {
+        exe: molf_hold::built_for_tests(),
+        dir: root.join(NEXT.fetch_add(1, Ordering::Relaxed).to_string()),
+        log: None,
+        conpty: crate::pty::chosen_conpty(),
+    }
+}
+
 /// The probe doing `steps`.
 fn probe(steps: &[&str]) -> Launch {
-    let mut launch = Launch::shell(temp());
-    launch.hold.exe = molf_hold::built_for_tests();
+    let mut launch = Launch::shell(temp(), hold());
     launch.program = probe_program().to_string_lossy().into_owned();
     launch.args = steps.iter().map(|step| step.to_string()).collect();
     launch

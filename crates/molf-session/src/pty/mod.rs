@@ -18,7 +18,7 @@ mod windows;
 pub(crate) use windows::*;
 
 pub(crate) use held::spawn_threads;
-pub use held::{HoldPlace, Pending, find_holder};
+pub use held::{HoldPlace, Pending};
 
 use crate::PtyId;
 

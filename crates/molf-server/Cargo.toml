@@ -77,6 +77,8 @@ libc.workspace = true
 molf-client = { workspace = true, features = ["tls", "testing"] }
 serde_json.workspace = true
 tempfile = "3"
+# A holder for the daemons the tests start, built where `molf-server` is.
+molf-hold = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

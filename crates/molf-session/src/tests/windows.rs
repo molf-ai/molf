@@ -8,7 +8,7 @@ use super::*;
 
 /// A session running a `cmd.exe` line.
 fn cmd(script: &str) -> Launch {
-    let mut launch = Launch::shell(std::env::temp_dir());
+    let mut launch = Launch::shell(std::env::temp_dir(), hold());
     launch.program = "cmd.exe".to_string();
     launch.args = vec!["/d".to_string(), "/c".to_string(), script.to_string()];
     launch

@@ -429,7 +429,7 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
     let launcher = {
         let (dirs, started) = (dirs.clone(), started.clone());
         move || {
-            started.lock().unwrap().push(molf_server::run_in_process(dirs.clone())?);
+            started.lock().unwrap().push(molf_server::run_in_process(dirs.clone(), common::holder())?);
             Ok(())
         }
     };
@@ -476,7 +476,7 @@ fn a_daemon_on_its_way_is_waited_for_not_started_again() {
         let dirs = dirs.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));
-            molf_server::run_in_process(dirs).expect("bound")
+            molf_server::run_in_process(dirs, common::holder()).expect("bound")
         })
     };
     let starts = AtomicUsize::new(0);
@@ -524,7 +524,7 @@ fn a_daemon_taking_the_lock_is_waited_for_not_named() {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));
             std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "test", "test")).unwrap();
-            molf_server::run_in_process(dirs).expect("bound")
+            molf_server::run_in_process(dirs, common::holder()).expect("bound")
         })
     };
     let starts = AtomicUsize::new(0);
@@ -553,7 +553,7 @@ fn a_socket_that_answers_is_checked_for_its_build() {
             std::thread::sleep(std::time::Duration::from_millis(300));
             std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "a1b2c3d", "other"))
                 .unwrap();
-            molf_server::run_in_process(dirs).expect("bound")
+            molf_server::run_in_process(dirs, common::holder()).expect("bound")
         })
     };
     let mut start = || Ok(());
@@ -574,7 +574,7 @@ fn a_daemon_of_another_build_and_this_protocol_is_joined() {
     let temp = common::temp_dir("molf-t");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     let lock = hold_lock(&dirs, &molf_platform::running::record(std::process::id(), "a1b2c3d", "test"));
-    let _daemon = molf_server::run_in_process(dirs.clone()).expect("bound");
+    let _daemon = molf_server::run_in_process(dirs.clone(), common::holder()).expect("bound");
     let mut never = || panic!("a daemon that answers is not started again");
     let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut never), None, false, &Default::default());
     assert!(stream.is_ok(), "{:?}", stream.err());
@@ -598,7 +598,7 @@ fn a_daemon_that_never_came_is_started_again() {
         starts += 1;
         // The first start goes nowhere; the second serves.
         if starts == 2 {
-            started.lock().unwrap().push(molf_server::run_in_process(dirs.clone())?);
+            started.lock().unwrap().push(molf_server::run_in_process(dirs.clone(), common::holder())?);
         }
         Ok(())
     };

@@ -34,6 +34,7 @@ pub mod timing;
 mod tracker;
 mod tray;
 
+use std::path::PathBuf;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -94,7 +95,13 @@ pub fn worker(
     // The master holds the lock, which is what makes replacing a socket
     // left behind safe here.
     let listener = lifecycle::bind(&dirs)?;
-    let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses), timing, words);
+    // Beside this program and nowhere else (DM16): the holder is part of
+    // the build, and a session must not run under another build's.
+    let holder = std::env::current_exe().map(|exe| molf_hold::beside(&exe))?;
+    if !holder.is_file() {
+        tracing::error!(holder = %holder.display(), "no molf-hold beside this program: sessions will not start");
+    }
+    let (daemon, leaving) = Daemon::assemble(dirs, holder, tray, Box::new(SystemAddresses), timing, words);
     // The same orderly stop as `Shutdown` (DM4): every client hears
     // `ShuttingDown` first. It is how `molf --stop` and a service manager
     // stop it, through the master; killed outright, every window of this
@@ -164,21 +171,24 @@ fn take_orphaned_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<lifecy
 /// the lock, on the socket of `dirs` — for tests, which each get their own
 /// (DM7). Leaving closes everything the daemon owns but does not end the
 /// process: the test runner is not the daemon's to end.
-pub fn run_in_process(dirs: Dirs) -> std::io::Result<InProcess> {
-    run_in_process_with(dirs, Box::new(SystemAddresses), Timing::default())
+/// `holder` is the `molf-hold` its sessions start under: a test process
+/// has none beside it (`molf_hold::built_for_tests` builds one).
+pub fn run_in_process(dirs: Dirs, holder: PathBuf) -> std::io::Result<InProcess> {
+    run_in_process_with(dirs, holder, Box::new(SystemAddresses), Timing::default())
 }
 
 /// As `run_in_process`, with the interfaces' addresses coming from
 /// `addresses` instead of the kernel: a test makes an interface appear.
 pub fn run_in_process_with(
     dirs: Dirs,
+    holder: PathBuf,
     addresses: Box<dyn AddressSource>,
     timing: Timing,
 ) -> std::io::Result<InProcess> {
     dirs.ensure_runtime()?;
     let _ = std::fs::remove_file(dirs.socket());
     let listener = molf_platform::socket::UnixListener::bind(dirs.socket())?;
-    let (daemon, leaving) = Daemon::assemble(dirs, None, addresses, timing, Words::for_tests());
+    let (daemon, leaving) = Daemon::assemble(dirs, holder, None, addresses, timing, Words::for_tests());
     let hub = daemon.hub.clone();
     let serving = hub.clone();
     std::thread::spawn(move || server::listen(listener, serving));
@@ -272,13 +282,14 @@ impl Daemon {
     /// to leave.
     fn assemble(
         dirs: Dirs,
+        holder: PathBuf,
         tray: Option<StartTray>,
         addresses: Box<dyn AddressSource>,
         timing: Timing,
         words: Words,
     ) -> (Self, Receiver<()>) {
         let config = settings::open(&dirs);
-        let launcher = Launcher::install(&dirs);
+        let launcher = Launcher::install(&dirs, holder);
         let (leave, leaving) = channel();
         let hub = Hub::new(hub::Parts {
             dirs,

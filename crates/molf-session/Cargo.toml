@@ -16,6 +16,10 @@ tracing.workspace = true
 # on Unix, a pseudoconsole on Windows (pty/held.rs).
 molf-hold.workspace = true
 
+[dev-dependencies]
+molf-hold = { workspace = true, features = ["test-support"] }
+tempfile = "3"
+
 # What the Windows tests ask of a process they start without a console.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }

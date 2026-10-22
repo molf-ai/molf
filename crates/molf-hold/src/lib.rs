@@ -48,16 +48,22 @@ pub fn parse_socket_name(path: &std::path::Path) -> Option<(u64, u32)> {
     Some((id.parse().ok()?, pid.parse().ok()?))
 }
 
+/// `molf-hold` beside `program`: where every build puts it — cargo, the
+/// package, the installer, the window's copy on another host (RM4). There
+/// is no other place to look: a holder found anywhere else could be another
+/// build's, and a session would then run under a protocol nobody chose.
+pub fn beside(program: &std::path::Path) -> std::path::PathBuf {
+    program.with_file_name(format!("molf-hold{}", std::env::consts::EXE_SUFFIX))
+}
+
 /// `molf-hold` for a test of another package, which cargo does not build a
 /// binary of this one for: built once per test binary, by name, as the live
-/// layer builds the window. `MOLF_HOLD` names one instead.
+/// layer builds the window.
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn built_for_tests() -> std::path::PathBuf {
     use std::path::{Path, PathBuf};
     static BUILT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
-    if let Some(named) = std::env::var_os("MOLF_HOLD") {
-        return PathBuf::from(named);
-    }
     BUILT
         .get_or_init(|| {
             let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

@@ -35,7 +35,10 @@ const CHECKPOINT_EVERY: u64 = 1 << 20;
 const CHECKPOINT_IDLE: Duration = Duration::from_secs(2);
 
 /// Where holders live and how they are started: given by the daemon, which
-/// knows its runtime directory and its own files.
+/// knows its runtime directory and its own files. There is no default: a
+/// holder's directory is where the next daemon finds its sessions, and one
+/// shared by guess — every test once used `/tmp/molf-hold-<uid>` — is where
+/// one daemon adopts another's.
 #[derive(Debug, Clone)]
 pub struct HoldPlace {
     /// The `molf-hold` program.
@@ -47,36 +50,6 @@ pub struct HoldPlace {
     /// Windows: the folder of molf's own ConPTY the holder loads, `None`
     /// for the system's (WIN8). Unix reads nothing here.
     pub conpty: Option<PathBuf>,
-}
-
-impl Default for HoldPlace {
-    /// Beside this program, sockets in the system's temporary directory,
-    /// the ConPTY this process chose: what a test that names nothing gets.
-    fn default() -> Self {
-        #[cfg(unix)]
-        let dir = std::env::temp_dir().join(format!("molf-hold-{}", unsafe { libc::getuid() }));
-        #[cfg(windows)]
-        let dir = std::env::temp_dir().join("molf-hold");
-        Self {
-            exe: find_holder().unwrap_or_else(|| PathBuf::from(HOLDER)),
-            dir,
-            log: None,
-            conpty: super::chosen_conpty(),
-        }
-    }
-}
-
-const HOLDER: &str = if cfg!(windows) { "molf-hold.exe" } else { "molf-hold" };
-
-/// `molf-hold` beside the running program, or one folder up — where cargo
-/// puts a binary for the tests in `deps/`. `MOLF_HOLD` names another.
-pub fn find_holder() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("MOLF_HOLD") {
-        return Some(PathBuf::from(path));
-    }
-    let exe = std::env::current_exe().ok()?;
-    let here = exe.parent()?;
-    [Some(here), here.parent()].into_iter().flatten().map(|dir| dir.join(HOLDER)).find(|path| path.is_file())
 }
 
 /// What a session's threads and its handle share of the holder.

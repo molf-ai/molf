@@ -94,12 +94,17 @@ pub fn start_timed(timing: Timing) -> Daemon {
     start_timed_in(temp_dir("molf-t"), timing)
 }
 
+/// The `molf-hold` a daemon in this process starts its sessions under:
+/// beside `molf-server` in the target folder, where the binary tests'
+/// daemon finds it too.
+pub fn holder() -> PathBuf {
+    molf_hold::built_for_tests()
+}
+
 fn start_timed_in(temp: tempfile::TempDir, timing: Timing) -> Daemon {
-    // Beside the test binary's `deps`, where the daemon looks for it.
-    molf_hold::built_for_tests();
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let hub =
-        molf_server::run_in_process_with(dirs.clone(), Box::new(molf_server::SystemAddresses), timing).expect("daemon");
+    let hub = molf_server::run_in_process_with(dirs.clone(), holder(), Box::new(molf_server::SystemAddresses), timing)
+        .expect("daemon");
     Daemon { hub, dirs, _temp: temp }
 }
 

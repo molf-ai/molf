@@ -11,8 +11,7 @@ use super::*;
 
 /// A session running a `/bin/sh` script.
 fn launch(script: &str) -> Launch {
-    let mut launch = Launch::shell(temp());
-    launch.hold.exe = molf_hold::built_for_tests();
+    let mut launch = Launch::shell(temp(), hold());
     launch.program = "/bin/sh".to_string();
     launch.args = vec!["-c".to_string(), script.to_string()];
     launch

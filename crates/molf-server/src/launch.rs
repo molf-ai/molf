@@ -63,10 +63,12 @@ pub struct Launcher {
 impl Launcher {
     /// Writes the integration scripts. A failure is not fatal: sessions then
     /// start without integration and their folder comes from polling (T18).
-    pub fn install(dirs: &Dirs) -> Self {
+    /// `holder` is the `molf-hold` sessions start under: the one beside the
+    /// daemon's program (`molf_hold::beside`), or a test's.
+    pub fn install(dirs: &Dirs, holder: PathBuf) -> Self {
         let launcher = Self {
             shell_dir: dirs.shell_dir(),
-            hold: hold_place(dirs),
+            hold: hold_place(dirs, holder),
             ssh_agent_link: dirs.ssh_agent_link(),
             writing: Mutex::new(()),
             desktop: Mutex::new(None),
@@ -96,7 +98,7 @@ impl Launcher {
 
     pub fn launch(&self, config: &DaemonSettings, start: Start) -> Launch {
         let Start { cwd, program, args, cols, rows, theme } = start;
-        let mut launch = Launch::shell(cwd);
+        let mut launch = Launch::shell(cwd, self.hold.clone());
         let is_shell = program.is_none();
         launch.program = program
             .or_else(|| config.terminal.shell.as_ref().map(|shell| shell.as_str().to_string()))
@@ -196,10 +198,9 @@ impl Launcher {
     }
 }
 
-/// Beside this program, as the window finds this one (DM16, RM4).
 #[cfg(unix)]
-fn hold_place(dirs: &Dirs) -> molf_session::HoldPlace {
-    molf_session::HoldPlace { exe: holder_exe(), dir: dirs.holders(), log: Some(dirs.hold_log()), conpty: None }
+fn hold_place(dirs: &Dirs, exe: PathBuf) -> molf_session::HoldPlace {
+    molf_session::HoldPlace { exe, dir: dirs.holders(), log: Some(dirs.hold_log()), conpty: None }
 }
 
 /// On Windows from a copy of the holder and of molf's ConPTY under
@@ -208,8 +209,7 @@ fn hold_place(dirs: &Dirs) -> molf_session::HoldPlace {
 /// would stay locked until the last session ends. A copy that cannot be
 /// made leaves the holder beside this program, said in the log.
 #[cfg(windows)]
-fn hold_place(dirs: &Dirs) -> molf_session::HoldPlace {
-    let exe = holder_exe();
+fn hold_place(dirs: &Dirs, exe: PathBuf) -> molf_session::HoldPlace {
     let conpty = molf_session::conpty_dir();
     let own: Vec<PathBuf> = conpty
         .iter()
@@ -234,18 +234,6 @@ fn hold_place(dirs: &Dirs) -> molf_session::HoldPlace {
             place(exe, conpty)
         }
     }
-}
-
-#[cfg(not(test))]
-fn holder_exe() -> PathBuf {
-    molf_session::find_holder().unwrap_or_else(|| PathBuf::from("molf-hold"))
-}
-
-/// A unit test runs from `deps/`, where cargo builds no binary of another
-/// package.
-#[cfg(test)]
-fn holder_exe() -> PathBuf {
-    molf_hold::built_for_tests()
 }
 
 /// The `PATH` a session starts from: that of its base environment
@@ -292,6 +280,9 @@ fn option_as_alt(setting: OptionAsAlt) -> molf_session::OptionAsAlt {
 mod tests {
     use super::*;
 
+    /// These tests read what a launch says and start nothing.
+    const NO_HOLDER: &str = "molf-hold-not-started";
+
     fn zdotdir(launch: &Launch) -> Option<&str> {
         launch.env.iter().find(|(name, _)| name == "ZDOTDIR").map(|(_, value)| value.as_str())
     }
@@ -311,7 +302,7 @@ mod tests {
     fn a_shell_after_a_cleaner_finds_its_scripts_again() {
         let temp = tempfile::tempdir().unwrap();
         let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-        let launcher = Launcher::install(&dirs);
+        let launcher = Launcher::install(&dirs, NO_HOLDER.into());
         let config = shell_config(&temp);
         let zshenv = dirs.shell_dir().join("zsh/.zshenv");
         assert!(zshenv.exists());
@@ -332,7 +323,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-        let launcher = Launcher::install(&dirs);
+        let launcher = Launcher::install(&dirs, NO_HOLDER.into());
         let config = shell_config(&temp);
 
         std::fs::remove_dir_all(dirs.shell_dir()).unwrap();

@@ -43,5 +43,11 @@ path = "src/main.rs"
 [dev-dependencies]
 tempfile = "3"
 
+# `built_for_tests`: a holder for the tests of other packages, which cargo
+# builds no binary of this one for. Only their `[dev-dependencies]` turn it
+# on, so no program molf ships can reach it.
+[features]
+test-support = []
+
 [lints]
 workspace = true

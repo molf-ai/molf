@@ -44,7 +44,7 @@ use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
 pub use process::Foreground;
-pub use pty::{HoldPlace, Pending, find_holder};
+pub use pty::{HoldPlace, Pending};
 use pty::{Terminal, spawn_threads};
 pub use pwd::{Location, decode_pwd};
 pub use status::{ProgramStatus, StatusState};
@@ -131,8 +131,9 @@ pub struct Launch {
 }
 
 impl Launch {
-    /// The user's shell, interactive because its stdin is a tty.
-    pub fn shell(cwd: impl Into<PathBuf>) -> Self {
+    /// The user's shell, interactive because its stdin is a tty, under a
+    /// holder from `hold`.
+    pub fn shell(cwd: impl Into<PathBuf>, hold: HoldPlace) -> Self {
         Self {
             program: login_shell(),
             args: Vec::new(),
@@ -145,7 +146,7 @@ impl Launch {
             colors: None,
             palette: None,
             option_as_alt: OptionAsAlt::default(),
-            hold: HoldPlace::default(),
+            hold,
         }
     }
 }

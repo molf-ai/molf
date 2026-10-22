@@ -54,7 +54,7 @@ pub fn run(dirs: &Dirs, bring: bool, replace: bool, build: &str, start: Duration
     // holders, a hand that copied one file — would start sessions that
     // fail: the window is told the server is missing, and puts both.
     #[cfg(unix)]
-    if molf_session::find_holder().is_none() {
+    if !std::env::current_exe().is_ok_and(|exe| molf_hold::beside(&exe).is_file()) {
         let platform = std::process::Command::new("uname")
             .arg("-sm")
             .output()

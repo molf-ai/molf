@@ -319,5 +319,18 @@ pub fn raise_file_limit() {
             limit.rlim_cur = wanted.min(10_240);
             libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
         }
+        // Darwin may also take an unlimited one, which every shell and
+        // child then inherits, and whoever closes descriptors by number
+        // up to the limit — the next daemon, the tray, many a program —
+        // walks two billion of them. `getdtablesize` is the kernel's real
+        // ceiling, `kern.maxfilesperproc`.
+        #[cfg(target_vendor = "apple")]
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 {
+            let ceiling = libc::getdtablesize() as libc::rlim_t;
+            if limit.rlim_cur > ceiling {
+                limit.rlim_cur = ceiling;
+                libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+            }
+        }
     }
 }

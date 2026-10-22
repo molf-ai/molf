@@ -291,13 +291,17 @@ fn a_worker_without_its_master_hands_the_sessions_over() {
     signal(master, libc::SIGKILL);
     assert!(until(|| !alive(worker)), "the worker stayed without its master");
     let mut next = None;
-    assert!(until(|| {
-        next = match running::daemon(&home.dirs) {
-            running::Daemon::Running { pid, .. } if pid != master && pid != worker => Some(pid),
-            _ => None,
-        };
-        next.is_some() && home.dirs.socket().exists()
-    }));
+    assert!(
+        until(|| {
+            next = match running::daemon(&home.dirs) {
+                running::Daemon::Running { pid, .. } if pid != master && pid != worker => Some(pid),
+                _ => None,
+            };
+            next.is_some() && home.dirs.socket().exists()
+        }),
+        "no new daemon:\n{}",
+        std::fs::read_to_string(home.dirs.daemon_log()).unwrap_or_default()
+    );
     assert_eq!(connect(&home).sessions(), [session]);
     assert!(self::worker(next.unwrap()).is_some(), "a worker under the new master");
 }

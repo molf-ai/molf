@@ -36,10 +36,22 @@ fn close_range() -> bool {
 
 /// The soft descriptor limit: beyond it nothing can be open. `sysconf`
 /// rather than `getdtablesize`, which bionic does not have.
+#[cfg(not(target_vendor = "apple"))]
 fn limit() -> libc::c_int {
     // SAFETY: no pointers; an unknown name comes back as -1.
     let limit = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
     libc::c_int::try_from(limit).unwrap_or(libc::c_int::MAX)
+}
+
+/// On macOS the soft limit may be unlimited — whatever started us raised it
+/// to an unlimited hard one — and `sysconf` then answers
+/// `i64::MAX`: two billion `close` calls, minutes of a daemon that never
+/// starts. `getdtablesize` is the same limit capped by the kernel's
+/// `kern.maxfilesperproc`, past which no descriptor can be open.
+#[cfg(target_vendor = "apple")]
+fn limit() -> libc::c_int {
+    // SAFETY: no pointers.
+    unsafe { libc::getdtablesize() }
 }
 
 #[cfg(test)]

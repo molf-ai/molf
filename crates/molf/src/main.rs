@@ -6,6 +6,8 @@
 //!   molf --tray     the icon in the system tray; the daemon starts it (TR2)
 //!   molf --status   whether the daemon runs, and with how many sessions
 //!   molf --stop     stop the daemon and every session in it (DM4)
+//!   molf --restart  replace the daemon with this build's, the sessions
+//!                   kept (docs/plan/holders.md)
 //!   molf --pair     show a code for pairing a phone (MB4); starts the
 //!                   daemon when none answers, as the window does
 //!   molf --devices  the paired phones; with --revoke FINGERPRINT, forget one
@@ -58,6 +60,7 @@ enum Role {
     Tray,
     Status,
     Stop,
+    Restart,
     Pair,
     Devices,
 }
@@ -66,6 +69,7 @@ const ROLE_FLAGS: &[(&str, Role)] = &[
     ("--tray", Role::Tray),
     ("--status", Role::Status),
     ("--stop", Role::Stop),
+    ("--restart", Role::Restart),
     ("--pair", Role::Pair),
     ("--devices", Role::Devices),
 ];
@@ -165,7 +169,9 @@ fn main() {
     // the daemon's log.
     logging::init(match cli.role {
         Role::Tray => logging::Role::Daemon,
-        Role::Window | Role::Status | Role::Stop | Role::Pair | Role::Devices => logging::Role::Window,
+        Role::Window | Role::Status | Role::Stop | Role::Restart | Role::Pair | Role::Devices => {
+            logging::Role::Window
+        }
     });
     let dirs = Dirs::resolve(&cli.dir_flags);
 
@@ -176,6 +182,7 @@ fn main() {
         }
         Role::Status => hand_over("status", &dirs, None),
         Role::Stop => hand_over("stop", &dirs, None),
+        Role::Restart => hand_over("restart", &dirs, None),
         Role::Pair => hand_over("pair", &dirs, None),
         Role::Devices => hand_over("devices", &dirs, cli.revoke.as_deref()),
         Role::Window => {}

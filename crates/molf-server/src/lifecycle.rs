@@ -54,7 +54,12 @@ pub fn try_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<DaemonLock>>
         let _ = file.set_len(0).and_then(|()| {
             use std::io::{Seek, Write};
             file.seek(std::io::SeekFrom::Start(0))?;
-            file.write_all(molf_platform::running::record(std::process::id(), build, molf_proto::WIRE).as_bytes())
+            let holders = molf_platform::running::Holders {
+                version: molf_hold::VERSION,
+                exe: std::env::current_exe().unwrap_or_default(),
+            };
+            let record = molf_platform::running::record_with_holders(std::process::id(), build, molf_proto::WIRE, &holders);
+            file.write_all(record.as_bytes())
         });
         #[cfg(unix)]
         {
@@ -78,9 +83,9 @@ pub fn daemonise(dirs: &Dirs) -> std::io::Result<()> {
 
 /// Binds the socket, replacing one left behind by a daemon that was killed.
 ///
-/// Unlinking is safe only because we hold the lock: a socket file whose owner
-/// is alive is never reached here.
-pub fn bind(dirs: &Dirs, _lock: &DaemonLock) -> std::io::Result<UnixListener> {
+/// Unlinking is safe only because the master holds the lock: a socket file
+/// whose owner is alive is never reached here.
+pub fn bind(dirs: &Dirs) -> std::io::Result<UnixListener> {
     let path = dirs.socket();
     // `sun_path` is 104 bytes on macOS and 108 on Linux, the terminating
     // zero included; past that `bind` fails with a message that names

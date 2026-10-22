@@ -18,6 +18,19 @@ pub const VERSION: u16 = 1;
 /// before the release.
 pub const VERSION_MIN: u16 = 1;
 
+/// `runtime/h/<id>-<pid>.sock`: the pid, so that a holder that does not
+/// answer can be ended without talking to it.
+pub fn socket_path(dir: &std::path::Path, id: u64, pid: u32) -> std::path::PathBuf {
+    dir.join(format!("{id}-{pid}.sock"))
+}
+
+/// The session id and the holder's pid a socket's name gives.
+pub fn parse_socket_name(path: &std::path::Path) -> Option<(u64, u32)> {
+    let name = path.file_name()?.to_str()?.strip_suffix(".sock")?;
+    let (id, pid) = name.split_once('-')?;
+    Some((id.parse().ok()?, pid.parse().ok()?))
+}
+
 /// `molf-hold` for a test of another package, which cargo does not build a
 /// binary of this one for: built once per test binary, by name, as the live
 /// layer builds the window. `MOLF_HOLD` names one instead.

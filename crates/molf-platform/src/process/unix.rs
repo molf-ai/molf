@@ -34,13 +34,26 @@ pub fn leave(_role: &str, pid: u32) -> io::Result<()> {
     signal(pid, libc::SIGTERM)
 }
 
-/// Where the SIGTERM handler writes its byte: the write end of a pipe a
-/// thread reads.
+pub fn restart(_role: &str, pid: u32) -> io::Result<()> {
+    signal(pid, libc::SIGUSR1)
+}
+
+/// Where each handler writes its byte: the write end of a pipe a thread
+/// reads.
 static TERM_PIPE: AtomicI32 = AtomicI32::new(-1);
+static RESTART_PIPE: AtomicI32 = AtomicI32::new(-1);
 
 extern "C" fn on_sigterm(_: libc::c_int) {
+    poke(&TERM_PIPE);
+}
+
+extern "C" fn on_sigusr1(_: libc::c_int) {
+    poke(&RESTART_PIPE);
+}
+
+fn poke(pipe: &AtomicI32) {
     // Only what is async-signal-safe: one `write`.
-    let fd = TERM_PIPE.load(Ordering::Relaxed);
+    let fd = pipe.load(Ordering::Relaxed);
     // SAFETY: a plain syscall on a descriptor that lives as long as the
     // process.
     unsafe { libc::write(fd, [1u8].as_ptr().cast(), 1) };
@@ -49,6 +62,20 @@ extern "C" fn on_sigterm(_: libc::c_int) {
 /// A handler, not a mask and `sigwait`: a blocked signal stays blocked
 /// across `exec`, in every process this one starts.
 pub fn on_leave(_role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    on_signal(libc::SIGTERM, &TERM_PIPE, on_sigterm, "sigterm", asked)
+}
+
+pub fn on_restart(_role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    on_signal(libc::SIGUSR1, &RESTART_PIPE, on_sigusr1, "sigusr1", asked)
+}
+
+fn on_signal(
+    signal: libc::c_int,
+    pipe: &'static AtomicI32,
+    handler: extern "C" fn(libc::c_int),
+    name: &str,
+    asked: impl FnOnce() + Send + 'static,
+) -> io::Result<()> {
     use std::{io::Read as _, os::fd::FromRawFd as _};
     let mut ends = [0; 2];
     // SAFETY: plain syscalls; both ends are owned right after.
@@ -60,19 +87,18 @@ pub fn on_leave(_role: &str, asked: impl FnOnce() + Send + 'static) -> io::Resul
         unsafe { libc::fcntl(end, libc::F_SETFD, libc::FD_CLOEXEC) };
     }
     let mut reader = unsafe { std::fs::File::from_raw_fd(ends[0]) };
-    TERM_PIPE.store(ends[1], Ordering::Relaxed);
-    let handler = on_sigterm as extern "C" fn(libc::c_int);
+    pipe.store(ends[1], Ordering::Relaxed);
     // SAFETY: the handler only writes to a pipe.
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = handler as libc::sighandler_t;
         action.sa_flags = libc::SA_RESTART;
         libc::sigemptyset(&mut action.sa_mask);
-        if libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) != 0 {
+        if libc::sigaction(signal, &action, std::ptr::null_mut()) != 0 {
             return Err(io::Error::last_os_error());
         }
     }
-    std::thread::Builder::new().name("sigterm".into()).spawn(move || {
+    std::thread::Builder::new().name(name.into()).spawn(move || {
         if reader.read(&mut [0u8]).is_ok_and(|n| n > 0) {
             asked();
         }
@@ -193,4 +219,21 @@ pub fn sleeper(seconds: u32) -> Command {
     let mut command = Command::new("sleep");
     command.arg(seconds.to_string());
     command
+}
+
+pub fn raise_file_limit() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: plain syscalls on a struct of ours.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 || limit.rlim_cur >= limit.rlim_max {
+            return;
+        }
+        let wanted = limit.rlim_max;
+        limit.rlim_cur = wanted;
+        if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
+            // Darwin refuses an unlimited soft limit; OPEN_MAX is its cap.
+            limit.rlim_cur = wanted.min(10_240);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+        }
+    }
 }

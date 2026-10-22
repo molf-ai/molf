@@ -27,6 +27,11 @@ path = "src/main.rs"
 [dependencies]
 molf-proto.workspace = true
 molf-session.workspace = true
+# The holder's protocol version for the lock's record, and its sockets'
+# names (docs/plan/holders.md).
+molf-hold.workspace = true
+# The note a holder keeps for the next daemon (`hub/holders.rs`).
+serde_json.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
 # The speech request behind `Transcribe` (D101): the provider and its key are

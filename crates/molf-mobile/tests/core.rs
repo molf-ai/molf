@@ -77,6 +77,8 @@ fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
     tell_msys_on_failure();
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     daemon_json(&dirs.config, port);
+    #[cfg(unix)]
+    molf_hold::built_for_tests();
     let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
     assert!(until(|| !hub.net_addrs().is_empty()), "no listener");
     Daemon { hub, dirs, _temp: temp }

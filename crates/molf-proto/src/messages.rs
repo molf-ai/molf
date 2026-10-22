@@ -530,6 +530,11 @@ pub enum Update {
     /// The daemon is stopping because it was told to. A client that sees this
     /// does not start a new one (PR16).
     ShuttingDown,
+    /// The daemon is leaving for another — a window brought its own build —
+    /// and its sessions stay with their holders for the next one
+    /// (docs/plan/holders.md). A client holds what is typed for a moment
+    /// and sends it once it is back.
+    Restarting,
     /// To every subscriber: a part of `DaemonState` other than the list is
     /// different now (D259).
     StateChanged(StateChange),

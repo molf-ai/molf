@@ -36,6 +36,7 @@ molf-keymap = { path = "crates/molf-keymap" }
 molf-voice = { path = "crates/molf-voice" }
 molf-tls = { path = "crates/molf-tls" }
 molf-server = { path = "crates/molf-server" }
+molf-hold = { path = "crates/molf-hold" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

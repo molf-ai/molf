@@ -77,6 +77,12 @@ struct Live {
 
 pub struct Entry {
     pub id: SessionId,
+    /// When the session was made, in nanoseconds of the clock: the list's
+    /// order (S3), kept by the holder across daemons, which need not agree
+    /// on anything else.
+    pub order: u64,
+    /// A note to the holder is due within the second (`hub::holders`).
+    pub note_due: AtomicBool,
     /// Which process is here now. Outside `meta` so that the pty reader can
     /// tell its own output from a replaced process's without a lock per
     /// chunk; written only with `meta` held, so a reader holding `meta` sees
@@ -120,8 +126,19 @@ pub struct Entry {
 
 impl Entry {
     pub fn new(id: SessionId, meta: Meta) -> Arc<Self> {
+        let order = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_nanos() as u64)
+            .unwrap_or(0);
+        Self::with_order(id, meta, order)
+    }
+
+    /// A session the daemon before made, in the place it had.
+    pub fn with_order(id: SessionId, meta: Meta, order: u64) -> Arc<Self> {
         Arc::new(Self {
             id,
+            order,
+            note_due: AtomicBool::new(false),
             incarnation: AtomicU32::new(0),
             meta: Mutex::new(meta),
             live: Mutex::new(None),
@@ -143,6 +160,12 @@ impl Entry {
 
     pub fn incarnation(&self) -> u32 {
         self.incarnation.load(Ordering::Acquire)
+    }
+
+    /// The incarnation the daemon before had reached, for a session taken
+    /// over: clients still know it by that number.
+    pub fn adopt_incarnation(&self, _meta: &mut Meta, incarnation: u32) {
+        self.incarnation.store(incarnation, Ordering::Release);
     }
 
     /// The next incarnation, counted with `meta` held (see `incarnation`).

@@ -41,6 +41,9 @@ pub struct Timing {
     /// `cd` by up to twice this — which is why integration is the default
     /// and this is the fallback.
     pub proc_poll: Duration,
+    /// The master's first pause before it starts a crashed worker again;
+    /// the next ones are ten and sixty times as long (`master.rs`).
+    pub worker_restart: Duration,
 }
 
 impl Default for Timing {
@@ -51,6 +54,7 @@ impl Default for Timing {
             login_shell: Duration::from_secs(10),
             start: Duration::from_secs(10),
             proc_poll: Duration::from_secs(2),
+            worker_restart: Duration::from_secs(1),
         }
     }
 }
@@ -70,12 +74,13 @@ impl Timing {
     pub fn to_env(&self) -> String {
         let ms = |d: Duration| d.as_millis();
         format!(
-            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={}",
+            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},worker_restart={}",
             ms(self.net_handshake),
             ms(self.guest_wait),
             ms(self.login_shell),
             ms(self.start),
             ms(self.proc_poll),
+            ms(self.worker_restart),
         )
     }
 
@@ -95,6 +100,7 @@ impl Timing {
                 "login_shell" => &mut self.login_shell,
                 "start" => &mut self.start,
                 "proc_poll" => &mut self.proc_poll,
+                "worker_restart" => &mut self.worker_restart,
                 _ => {
                     tracing::warn!("{ENV}: no wait called {name}");
                     continue;

@@ -1,7 +1,11 @@
 //! molf-server: the daemon and what runs beside it, without a window (D202).
 //!
 //!   molf-server daemon    the service that owns the sessions; `molf` starts
-//!                         it from the same directory when none answers
+//!                         it from the same directory when none answers. It
+//!                         is the master (`master.rs`), and runs the daemon
+//!                         proper as `molf-server worker` under it
+//!   molf-server restart   replace the daemon with this build's, the
+//!                         sessions kept (holders.md)
 //!   molf-server status    whether the daemon runs, and with how many sessions
 //!   molf-server stop      stop the daemon and every session in it (DM4)
 //!   molf-server pair      show a code for pairing a phone (MB4)
@@ -55,6 +59,14 @@ fn main() {
         "daemon" => {
             let (dirs, _) = options(args.collect(), false);
             logging::init(logging::Role::Daemon);
+            if let Err(error) = molf_server::master::run(dirs, BUILD) {
+                tracing::error!("daemon did not start: {error}");
+                std::process::exit(1);
+            }
+        }
+        molf_server::master::WORKER => {
+            let (dirs, _) = options(args.collect(), false);
+            logging::init(logging::Role::Daemon);
             // Not the environment it was started with (D208).
             let runtime = dirs.runtime.clone();
             let timing = molf_server::Timing::from_env();
@@ -62,7 +74,8 @@ fn main() {
                 Some(env) => login::become_(env),
                 None => tracing::warn!("login: no environment from the login shell; keeping the one given"),
             };
-            if let Err(error) = molf_server::run(dirs.clone(), start_tray(&dirs), BUILD, timing, settle) {
+            let words = molf_server::Words { history_lost: t!("terminal-history-lost") };
+            if let Err(error) = molf_server::worker(dirs.clone(), start_tray(&dirs), BUILD, timing, words, settle) {
                 tracing::error!("daemon did not start: {error}");
                 std::process::exit(1);
             }
@@ -78,7 +91,7 @@ fn main() {
             std::process::exit(proxy::run(&dirs, replace, BUILD, molf_server::Timing::from_env().start));
         }
         "print-env" => std::process::exit(login::print_env(&args.next().unwrap_or_default())),
-        "status" | "stop" | "pair" | "devices" => {
+        "status" | "stop" | "restart" | "pair" | "devices" => {
             let mut rest: Vec<String> = args.collect();
             let typed = if rest.iter().any(|arg| arg == VIA_MOLF) { cli::Typed::Molf } else { cli::Typed::Server };
             rest.retain(|arg| arg != VIA_MOLF);
@@ -87,6 +100,7 @@ fn main() {
             std::process::exit(match command.as_str() {
                 "status" => cli::status(&dirs, typed),
                 "stop" => cli::stop(&dirs),
+                "restart" => cli::restart(&dirs),
                 "pair" => cli::pair(&dirs, typed),
                 _ => cli::devices(&dirs, revoke.as_deref(), typed),
             });

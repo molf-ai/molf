@@ -15,7 +15,7 @@ tracing.workspace = true
 
 # The holder that owns a session's pty and outlives the daemon.
 [target.'cfg(unix)'.dependencies]
-molf-hold = { path = "../molf-hold" }
+molf-hold.workspace = true
 
 # The pseudoconsole and the program in it on Windows (pty/windows.rs).
 [target.'cfg(windows)'.dependencies]

@@ -118,20 +118,13 @@ impl Hub {
 
         let start = Start { cwd, program, args, cols, rows, theme };
         let launch = self.launcher.launch(&config, start);
-        let (hub, weak_entry) = (Arc::downgrade(self), Arc::downgrade(entry));
-        // Holds neither the hub nor the entry: a session that is gone must
-        // not be kept by the reader of its dying pty.
-        let listener: molf_session::Listener = Arc::new(move |_, event| {
-            let (Some(hub), Some(entry)) = (hub.upgrade(), weak_entry.upgrade()) else { return };
-            // A reader thread of the process that was here before a restart
-            // may still be finishing; nothing it says concerns the new one.
-            if entry.incarnation() == incarnation {
-                hub.on_session_event(&entry, incarnation, event);
-            }
-        });
+        let listener = self.listener(entry, incarnation);
         match Session::spawn(molf_session::PtyId(entry.id.0), launch, listener) {
             Ok(session) => {
                 entry.set_live(Arc::new(session), incarnation);
+                // A program that prints nothing still has a place in the
+                // list to keep.
+                self.note_now(entry);
                 self.request_pump();
                 self.arm_proc_poll();
                 Ok(())
@@ -144,6 +137,20 @@ impl Hub {
                 Err(CallError::failed(error.to_string()))
             }
         }
+    }
+
+    /// Where a session's events go. Holds neither the hub nor the entry: a
+    /// session that is gone must not be kept by the reader of its dying pty.
+    pub(super) fn listener(self: &Arc<Self>, entry: &Arc<Entry>, incarnation: u32) -> molf_session::Listener {
+        let (hub, weak_entry) = (Arc::downgrade(self), Arc::downgrade(entry));
+        Arc::new(move |_, event| {
+            let (Some(hub), Some(entry)) = (hub.upgrade(), weak_entry.upgrade()) else { return };
+            // A reader thread of the process that was here before a restart
+            // may still be finishing; nothing it says concerns the new one.
+            if entry.incarnation() == incarnation {
+                hub.on_session_event(&entry, incarnation, event);
+            }
+        })
     }
 
     /// `Kill` with `if_idle` (D289, D302): refused, naming the program,
@@ -182,10 +189,11 @@ impl Hub {
         Ok(())
     }
 
-    pub fn rename(&self, id: SessionId, name: Option<String>) -> Result<(), CallError> {
+    pub fn rename(self: &Arc<Self>, id: SessionId, name: Option<String>) -> Result<(), CallError> {
         let entry = self.find(id)?;
         entry.meta.lock().unwrap().user_name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
         self.changed(&entry);
+        self.note_later(&entry);
         Ok(())
     }
 
@@ -209,7 +217,7 @@ impl Hub {
 
     /// The person looked (P36): the agent's state is seen, and a program's
     /// notice, having been seen, is gone.
-    pub fn mark_seen(&self, id: SessionId) -> Result<(), CallError> {
+    pub fn mark_seen(self: &Arc<Self>, id: SessionId) -> Result<(), CallError> {
         let entry = self.find(id)?;
         let changed = {
             let mut meta = entry.meta.lock().unwrap();
@@ -217,6 +225,7 @@ impl Hub {
         };
         if changed {
             self.changed(&entry);
+            self.note_later(&entry);
         }
         Ok(())
     }

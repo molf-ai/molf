@@ -725,6 +725,12 @@ impl Session {
         self.terminal.note(blob);
     }
 
+    /// The program has ended and the session goes: its holder may leave.
+    pub fn release(&self) {
+        #[cfg(unix)]
+        self.terminal.release();
+    }
+
     /// Let go of the program without ending it, as a daemon that leaves for
     /// another does: its holder keeps it for the next one. Nothing is heard
     /// from it after this.

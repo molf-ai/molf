@@ -146,6 +146,40 @@ pub fn stop(dirs: &Dirs) -> i32 {
     }
 }
 
+/// The daemon replaced by this build's, its sessions kept (holders.md):
+/// for scripts and uninstallers, what a window does when it brings its
+/// build. A signal rather than a call, so it works across protocols. A
+/// daemon before holders cannot keep them, and is left alone.
+pub fn restart(dirs: &Dirs) -> i32 {
+    match running::daemon(dirs) {
+        running::Daemon::None => {
+            println!("{}", t!("cli-daemon-not-running"));
+            return 0;
+        }
+        running::Daemon::Running { holders: None, .. } => {
+            eprintln!("{}", t!("cli-restart-without-holders"));
+            return 2;
+        }
+        _ => {}
+    }
+    if let Err(error) = running::restart(dirs) {
+        tracing::warn!("the daemon did not restart: {error}");
+        eprintln!("{}", t!("cli-daemon-not-stopped"));
+        return 2;
+    }
+    let started = std::env::current_exe().and_then(|server| molf_client::daemon::spawn(&server, dirs));
+    match started {
+        Ok(()) => {
+            println!("{}", t!("cli-restarted"));
+            0
+        }
+        Err(error) => {
+            eprintln!("{}", t!("cli-daemon-not-started", error = error.to_string()));
+            2
+        }
+    }
+}
+
 /// The pairing code in the terminal (MB4): starts the daemon when none
 /// answers, shows the QR and the link, and waits until the window closes —
 /// paired, failed, or expired. 0 — paired; 1 — not paired; 2 — no daemon.

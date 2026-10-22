@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -177,18 +177,7 @@ pub fn start(mut command: Command, dir: &Path, id: u64, log: Option<File>) -> io
     }
 }
 
-/// `runtime/h/<id>-<pid>.sock`: the pid, so that a holder that does not
-/// answer can be ended without talking to it.
-pub fn socket_path(dir: &Path, id: u64, pid: u32) -> PathBuf {
-    dir.join(format!("{id}-{pid}.sock"))
-}
-
-/// The session id and the holder's pid a socket's name gives.
-pub fn parse_socket_name(path: &Path) -> Option<(u64, u32)> {
-    let name = path.file_name()?.to_str()?.strip_suffix(".sock")?;
-    let (id, pid) = name.split_once('-')?;
-    Some((id.parse().ok()?, pid.parse().ok()?))
-}
+pub use crate::{parse_socket_name, socket_path};
 
 /// Why connecting to a holder failed.
 #[derive(Debug)]

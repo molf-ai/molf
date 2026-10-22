@@ -116,19 +116,12 @@ pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
 pub fn stop(dirs: &Dirs) -> i32 {
     let (client, closed) = match connect(dirs) {
         Ok(connected) => connected,
-        Err(NoDaemon::OtherBuild { .. }) => {
-            return match running::stop(dirs) {
-                Ok(()) => {
-                    println!("{}", t!("cli-daemon-stopped"));
-                    0
-                }
-                Err(error) => {
-                    tracing::warn!("the daemon of another build did not stop: {error}");
-                    eprintln!("{}", t!("cli-daemon-not-stopped"));
-                    2
-                }
-            };
-        }
+        Err(NoDaemon::OtherBuild { .. }) => return stop_by_signal(dirs),
+        // The lock held and nobody at the socket: a worker in the pause
+        // after a crash, or one still starting. Its master is told, and
+        // hands the stop on — or, with no worker, ends the sessions itself.
+        // Taken for "not running", the stop left the daemon running.
+        Err(_) if matches!(running::daemon(dirs), running::Daemon::Running { .. }) => return stop_by_signal(dirs),
         Err(_) => {
             println!("{}", t!("cli-daemon-not-running"));
             return 0;
@@ -151,6 +144,21 @@ pub fn stop(dirs: &Dirs) -> i32 {
     } else {
         eprintln!("{}", t!("cli-daemon-not-stopped"));
         2
+    }
+}
+
+/// `SIGTERM` to the pid in the lock, and the wait for the lock to go.
+fn stop_by_signal(dirs: &Dirs) -> i32 {
+    match running::stop(dirs) {
+        Ok(()) => {
+            println!("{}", t!("cli-daemon-stopped"));
+            0
+        }
+        Err(error) => {
+            tracing::warn!("the daemon did not stop: {error}");
+            eprintln!("{}", t!("cli-daemon-not-stopped"));
+            2
+        }
     }
 }
 

@@ -551,10 +551,22 @@ mod tests {
     #[test]
     fn the_remote_command_says_where_the_server_was_looked_for() {
         let home = tempfile::tempdir().unwrap();
-        let out = Command::new("sh")
+        // A PATH of `sh` and `uname` alone: an installed `molf-server` on the
+        // real one is found and answers — for the machine's own daemon.
+        let bin = home.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        for tool in ["sh", "uname"] {
+            let found = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .map(|dir| dir.join(tool))
+                .find(|path| path.is_file())
+                .unwrap_or_else(|| panic!("no {tool} on PATH"));
+            std::os::unix::fs::symlink(found, bin.join(tool)).unwrap();
+        }
+        let out = Command::new(bin.join("sh"))
             .arg("-c")
             .arg(remote_command("abc123", false, false))
             .env("HOME", home.path())
+            .env("PATH", &bin)
             .output()
             .unwrap();
         let line = String::from_utf8(out.stdout).unwrap();

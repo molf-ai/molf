@@ -393,7 +393,7 @@ fn a_host_is_renamed_and_removed_from_its_page(cx: &mut TestAppContext) {
 
     press(cx, settings, "host-name");
     let mut vcx = VisualTestContext::from_window(settings, cx);
-    vcx.simulate_keystrokes("ctrl-a");
+    vcx.simulate_keystrokes("secondary-a");
     vcx.simulate_input("studio");
     vcx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -429,7 +429,7 @@ fn a_host_is_added_only_once_it_answers(cx: &mut TestAppContext) {
     assert!(hosts(cx).is_empty(), "nothing was added");
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).hosts()), vec![0], "the link tried is gone");
 
-    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_keystrokes(window, "secondary-a");
     cx.simulate_input(window, "rednite");
     cx.simulate_keystrokes(window, "tab");
     cx.simulate_input(window, "studio");
@@ -484,7 +484,7 @@ fn a_host_is_reached_another_way(cx: &mut TestAppContext) {
     VisualTestContext::from_window(window, cx)
         .update(|window, cx| crate::gui::host::add::open_add(Some(devbox), window, cx));
     cx.run_until_parked();
-    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_keystrokes(window, "secondary-a");
     cx.simulate_input(window, "root@100.94.12.7");
     cx.simulate_keystrokes(window, "enter");
     cx.run_until_parked();
@@ -633,7 +633,7 @@ fn ssh_words_and_molfs_own_reasons_are_told_apart(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(has(cx, window, "add-host-said"), "ssh's words in their block");
 
-    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_keystrokes(window, "secondary-a");
     cx.simulate_input(window, "mute-box");
     cx.simulate_keystrokes(window, "enter");
     cx.run_until_parked();

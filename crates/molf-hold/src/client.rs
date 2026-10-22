@@ -34,7 +34,16 @@ type Stream = std::sync::Arc<crate::pipe::Pipe>;
 /// `timeout`.
 #[cfg(unix)]
 fn read_some(stream: &Stream, buffer: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
-    stream.set_read_timeout(timeout)?;
+    // macOS refuses `SO_RCVTIMEO` with EINVAL once the other end has closed
+    // (Linux does not). The read cannot block then — it returns what is left
+    // and after that the end — so the deadline is not needed, and taking the
+    // refusal for an error would report a holder that exited as a failure.
+    // A zero timeout is the other EINVAL, std's own, and stays an error.
+    if let Err(error) = stream.set_read_timeout(timeout)
+        && (error.kind() != io::ErrorKind::InvalidInput || timeout.is_some_and(|t| t.is_zero()))
+    {
+        return Err(error);
+    }
     loop {
         match (&*stream).read(buffer) {
             Ok(count) => return Ok(Some(count)),

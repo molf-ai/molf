@@ -124,6 +124,14 @@ impl Hold {
     /// A checkpoint of any blob, as a daemon of another engine would leave.
     #[cfg(test)]
     pub(super) fn checkpoint_raw(&self, offset: u64, blob: &[u8]) {
+        // The reader's own checkpoint of these bytes, once they have been
+        // quiet for `CHECKPOINT_IDLE`, goes first: one that passed its
+        // check before this and wrote after would cover the blob with a
+        // readable snapshot (seen on a loaded Mac).
+        let deadline = std::time::Instant::now() + 5 * CHECKPOINT_IDLE;
+        while self.checkpointed.load(Ordering::Acquire) < offset && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         self.control.checkpoint(offset, blob).unwrap();
         self.checkpointed.store(offset, Ordering::Release);
     }

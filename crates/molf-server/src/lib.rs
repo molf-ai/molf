@@ -121,7 +121,7 @@ pub fn worker(
     // the sessions to that daemon, as a restart does.
     let orphaned: Arc<std::sync::Mutex<Option<lifecycle::DaemonLock>>> = Arc::default();
     let (asked, kept, dirs, build_) = (daemon.hub.clone(), orphaned.clone(), daemon.hub.dirs.clone(), build.to_string());
-    molf_platform::process::on_input_closed(move || match lifecycle::try_lock(&dirs, &build_) {
+    molf_platform::process::on_input_closed(move || match take_orphaned_lock(&dirs, &build_) {
         Ok(Some(lock)) => {
             tracing::warn!("the master is gone; the worker holds the lock now");
             *kept.lock().unwrap() = Some(lock);
@@ -141,6 +141,22 @@ pub fn worker(
         lock.clear();
     }
     std::process::exit(0)
+}
+
+/// The lock the master held, taken over by its worker. Somebody else holds
+/// it only if they hold it for longer than a look: `running::lock_held`
+/// takes it shared for an instant — a window or a CLI asking for the daemon
+/// just as the master dies — and a single try took that look for another
+/// daemon and left the sessions to nobody (seen on a loaded Mac).
+fn take_orphaned_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<lifecycle::DaemonLock>> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    loop {
+        match lifecycle::try_lock(dirs, build)? {
+            Some(lock) => return Ok(Some(lock)),
+            None if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
+            None => return Ok(None),
+        }
+    }
 }
 
 /// The same daemon inside the calling process, without detaching and without

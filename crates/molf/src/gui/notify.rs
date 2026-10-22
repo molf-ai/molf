@@ -67,8 +67,10 @@ mod system {
     impl Desktop {
         /// `None` where the system would show nothing: on macOS outside a
         /// bundle (`cargo run`), where GPUI turns its notifications off.
+        /// Not under test: the test binary is no bundle either, and the
+        /// test platform records the notes all the same.
         pub fn connect(clicked: impl Fn(Key) + Send + 'static, cx: &gpui_kit::App) -> Option<Self> {
-            #[cfg(target_os = "macos")]
+            #[cfg(all(target_os = "macos", not(test)))]
             if objc2_foundation::NSBundle::mainBundle().bundleIdentifier().is_none() {
                 return None;
             }

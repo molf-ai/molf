@@ -106,6 +106,7 @@ fn on_signal(
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new().name("input-closed".into()).spawn(move || {
         loop {
@@ -119,6 +120,47 @@ pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {
                 return;
             }
             if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return;
+            }
+        }
+    });
+}
+
+/// macOS: `poll` with no events asked reports no hang-up on a pipe at
+/// all, and asking `POLLIN` wakes on every byte the proxy's own reader
+/// wants (measured on macOS 26.3). A kqueue reports the writer's end as
+/// `EV_EOF` without reading anything; `EV_CLEAR` wakes it once per arrival
+/// rather than for as long as bytes wait.
+#[cfg(target_os = "macos")]
+pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {
+    let _ = std::thread::Builder::new().name("input-closed".into()).spawn(move || {
+        // SAFETY: a new kqueue, owned by this thread until it returns.
+        let queue = unsafe { libc::kqueue() };
+        if queue < 0 {
+            tracing::warn!("no kqueue for the input: {}", io::Error::last_os_error());
+            return;
+        }
+        let mut change: libc::kevent = unsafe { std::mem::zeroed() };
+        change.ident = libc::STDIN_FILENO as libc::uintptr_t;
+        change.filter = libc::EVFILT_READ;
+        change.flags = libc::EV_ADD | libc::EV_CLEAR;
+        // SAFETY: one change, no events out.
+        if unsafe { libc::kevent(queue, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) } < 0 {
+            tracing::warn!("the input is not watched: {}", io::Error::last_os_error());
+            unsafe { libc::close(queue) };
+            return;
+        }
+        loop {
+            let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+            // SAFETY: room for one event, which lives across the call.
+            let ready = unsafe { libc::kevent(queue, std::ptr::null(), 0, &mut event, 1, std::ptr::null()) };
+            if ready > 0 && event.flags & (libc::EV_EOF | libc::EV_ERROR) != 0 {
+                unsafe { libc::close(queue) };
+                closed();
+                return;
+            }
+            if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                unsafe { libc::close(queue) };
                 return;
             }
         }

@@ -141,20 +141,31 @@ impl App {
         self.root.join(format!("window-{start}.stderr"))
     }
 
-    /// The environment every `molf` of this test runs with.
+    /// The environment every `molf` of this test runs with. What the test
+    /// adds goes where a person's own goes, into the login shell's
+    /// environment, which is the one the daemon gives its sessions (D208) —
+    /// as on Linux (`app.rs`). Given to the window alone, it never reached
+    /// a session, and a Mac with the real Claude Code on its `PATH` ran
+    /// that one.
     fn apply(&self, command: &mut Command) {
         command.env("MOLF_LOG", "info");
+        let mut exports: Vec<(String, String)> = self.options.env.clone();
         if let Some(dir) = &self.options.path_prepend {
             let path = std::env::var_os("PATH").unwrap_or_default();
             let joined = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&path)))
                 .expect("PATH entries without a colon");
             command.env("PATH", joined);
+            exports.push(("PATH".into(), format!("{}:$PATH", dir.display())));
         }
         command.envs(self.options.env.iter().map(|(k, v)| (k, v)));
         for (name, dir) in &self.options.dirs_in_root {
             let dir = self.root.join(dir);
             std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("could not create {}: {err}", dir.display()));
-            command.env(name, dir);
+            command.env(name, &dir);
+            exports.push((name.clone(), dir.display().to_string()));
+        }
+        if !exports.is_empty() {
+            command.env("SHELL", crate::login_shell(&self.root, &exports));
         }
     }
 
@@ -274,10 +285,12 @@ impl App {
     }
 
     /// Every `molf` of this test that is neither the daemon nor the tray.
+    /// The binary's path whole: `molf-hold` beside it starts with it too.
     pub fn windows_processes(&self) -> Vec<u32> {
+        let binary = self.binary.to_string_lossy();
         procs::with_cmdline(|line| {
             procs::mentions(line, &self.root)
-                && line.starts_with(self.binary.to_string_lossy().as_ref())
+                && line.strip_prefix(binary.as_ref()).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
                 && !line.contains("molf-server")
                 && !line.contains("--tray")
         })

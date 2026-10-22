@@ -211,10 +211,17 @@ fn kill_if_idle_spares_a_running_program() {
     // marks (OSC 133) say it waits: then it goes as its parent would.
     #[cfg(unix)]
     {
+        // macOS's `/bin/sh` is a launcher that execs the shell
+        // `/private/var/select/sh` names, bash unless changed: that is the
+        // program that runs.
+        let sh = std::fs::read_link("/private/var/select/sh")
+            .ok()
+            .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "sh".into());
         let plain = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]);
         peer.type_line(&plain, "sh -i");
         std::thread::sleep(std::time::Duration::from_secs(1));
-        busy(peer.error(Call::Kill { session: plain.id, incarnation: 1, if_idle: true }), "sh");
+        busy(peer.error(Call::Kill { session: plain.id, incarnation: 1, if_idle: true }), &sh);
 
         // A script the nested shell runs keeps the session busy even when
         // its prompt is marked but no mark says a command started — cmd and
@@ -225,7 +232,7 @@ fn kill_if_idle_spares_a_running_program() {
         assert!(peer.wait_for_text(scripted.id, &mut screen, "nested>"), "{}", common::text_of(&screen));
         peer.type_line(&scripted, "sh -c 'sleep 30; :'");
         std::thread::sleep(std::time::Duration::from_secs(1));
-        busy(peer.error(Call::Kill { session: scripted.id, incarnation: 1, if_idle: true }), "sh");
+        busy(peer.error(Call::Kill { session: scripted.id, incarnation: 1, if_idle: true }), &sh);
 
         // The prompt is assembled by the shell, so the typed line is not
         // what the wait finds.

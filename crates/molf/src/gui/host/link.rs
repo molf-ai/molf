@@ -204,9 +204,12 @@ impl Shell {
         for effect in effects {
             let Some(link) = self.links.get(&host) else { return };
             match effect {
-                Effect::Link(common::Effect::Connect { attempt, replace }) => {
+                Effect::Link(common::Effect::Connect { attempt, replace, start }) => {
                     if replace {
                         link.driver.replace_next();
+                    }
+                    if !start {
+                        link.driver.hold_next();
                     }
                     link.driver.connect(attempt);
                 }

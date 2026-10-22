@@ -73,8 +73,8 @@ fn a_worker_ended_leaves_the_program_and_the_next_one_types_into_it_and_resizes_
     let mut master = None;
     assert!(until(|| {
         master = match running::daemon(&dirs) {
-            running::Daemon::Running { pid, holders, .. } => {
-                assert!(holders.is_some(), "the record names no holders");
+            running::Daemon::Running { pid, exe, .. } => {
+                assert!(exe.is_some(), "the record names no program");
                 Some(pid)
             }
             _ => None,

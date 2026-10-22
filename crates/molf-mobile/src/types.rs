@@ -190,7 +190,7 @@ impl From<molf_core::status::Standing> for HostStatus {
         let action = standing.action.and_then(|action| match action {
             Action::Retry => Some(HostAction::TryAgain),
             Action::Pair => Some(HostAction::PairAgain),
-            Action::Start | Action::Restart | Action::Bring | Action::Reopen => None,
+            Action::Start | Action::Bring | Action::Reopen => None,
         });
         Self { kind, reason, action }
     }
@@ -686,7 +686,7 @@ mod tests {
         );
         let status = HostStatus::from(standing(Kind::ActionNeeded, Reason::NotLetIn, Some(Action::Pair)));
         assert_eq!((status.reason, status.action), (HostReason::NotPaired, Some(HostAction::PairAgain)));
-        let status = HostStatus::from(standing(Kind::ActionNeeded, Reason::OtherBuild, Some(Action::Restart)));
-        assert_eq!((status.kind, status.action), (HostKind::ActionNeeded, None), "a restart is the window's");
+        let status = HostStatus::from(standing(Kind::ActionNeeded, Reason::OtherBuildKept, Some(Action::Bring)));
+        assert_eq!((status.kind, status.action), (HostKind::ActionNeeded, None), "a replacement is the window's");
     }
 }

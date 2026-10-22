@@ -49,6 +49,14 @@ pub const RESTART_PAUSE: Duration = Duration::from_millis(500);
 /// (holders.md, «Нажатия в разрыве»).
 pub const RESTART_GRACE: Duration = Duration::from_secs(2);
 
+/// How long after a restart a client starts no daemon of its own: it only
+/// connects to whoever comes. Who restarted the daemon starts the next one,
+/// of the build they meant — `molf --restart`, a window bringing its build
+/// (DM20) — and a client of another build that started first would take
+/// the lock from it (D313). After this the next daemon is anyone's to
+/// start, as after any loss: a restarter that died midway leaves nobody.
+pub const RESTART_HOLD: Duration = Duration::from_secs(10);
+
 /// What a link is to its client, by what it decides.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
@@ -159,10 +167,10 @@ pub enum Refusal {
     /// No `molf-server` of this build at `path` there (D202). `platform`
     /// is what `uname -sm` says, so the right build can be fetched.
     ServerMissing { build: String, platform: String, path: String },
-    /// A daemon of another build runs there (D204), with this many
-    /// sessions; `None` where they could not be read (D223).
-    /// `keeps`: its sessions have holders, and a replacement keeps them.
-    OtherBuild { daemon: String, this: String, sessions: Option<usize>, keeps: bool },
+    /// A daemon of another protocol runs there (D204), and this link did
+    /// not replace it: only a client's first connection does (DM20).
+    /// Replacing it ends nothing — its sessions live in holders.
+    OtherBuild { daemon: String, this: String },
 }
 
 /// Where the link stands (PR7).
@@ -214,6 +222,8 @@ pub enum Timer {
     List(Attempt),
     /// A restart's quiet is over (`RESTART_GRACE`).
     Grace,
+    /// A restart's hold on starting a daemon is over (`RESTART_HOLD`).
+    Hold,
 }
 
 /// What happens to every link, whoever holds it.
@@ -251,8 +261,10 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     /// Start try `attempt`; with `replace`, a daemon of another build there
-    /// is stopped for this one (D204).
-    Connect { attempt: Attempt, replace: bool },
+    /// is replaced by this one (D204, DM20). Without `start`, a client that
+    /// could start a daemon only connects to one that is there
+    /// (`RESTART_HOLD`).
+    Connect { attempt: Attempt, replace: bool, start: bool },
     /// Fire `timer` back at the link after this long.
     Schedule(Timer, Duration),
     /// Let go of the connection now. Whatever it says after is stale.
@@ -288,6 +300,9 @@ pub struct Link {
     restart_tries: u8,
     /// Within a restart's first seconds: shown as connected while it lasts.
     grace: bool,
+    /// Within `RESTART_HOLD` of a restart and not reached a daemon since:
+    /// no daemon is started from here.
+    hold: bool,
     /// The client is out of sight: what is lost stays lost until the
     /// return (MB7). A fact the phone's link sets; the window is never out
     /// of sight.
@@ -309,6 +324,7 @@ impl Link {
             restarting: false,
             restart_tries: 0,
             grace: false,
+            hold: false,
             away: false,
             leaving: false,
         }
@@ -392,13 +408,17 @@ impl Link {
         self.attempt += 1;
         self.trying = true;
         self.reached = false;
-        out.push(Effect::Connect { attempt: self.attempt, replace: std::mem::take(&mut self.replace_next) });
+        let replace = std::mem::take(&mut self.replace_next);
+        out.push(Effect::Connect { attempt: self.attempt, replace, start: !self.hold });
     }
 
     /// Asked for, or the way may be open again: at once, and quick tries
     /// again (D222).
     fn ask_again(&mut self, replace: bool, out: &mut Vec<Effect>) {
         self.replace_next |= replace;
+        // The person's word, or a daemon of another build to replace:
+        // whoever restarted the last one is not waited for.
+        self.hold = false;
         self.state = LinkState::Connecting;
         self.retry.asked();
         self.connect(out);
@@ -416,6 +436,7 @@ impl Link {
         self.trying = false;
         self.reached = true;
         self.restart_tries = 0;
+        self.hold = false;
         self.retry.reached();
     }
 
@@ -466,7 +487,12 @@ impl Link {
     fn failed(&mut self, attempt: Attempt, failure: Failure, at: SystemTime, said_no: bool, out: &mut Vec<Effect>) {
         self.trying = false;
         if self.restart_tries > 0 {
-            self.restart_tries -= 1;
+            // While held, nobody here starts the next daemon, so a try that
+            // finds none is no news: the tries are counted from the end of
+            // the hold, when this client may start one itself.
+            if !self.hold {
+                self.restart_tries -= 1;
+            }
             self.state = LinkState::Reconnecting;
             out.push(Effect::Schedule(Timer::Retry(attempt), self.policy.after_loss.max(RESTART_PAUSE)));
         } else if self.policy.local {
@@ -536,6 +562,7 @@ impl Link {
                 }
             }
             Timer::Grace => self.grace = false,
+            Timer::Hold => self.hold = false,
         }
     }
 
@@ -550,7 +577,9 @@ impl Link {
         self.restarting = true;
         self.restart_tries = RESTART_TRIES;
         self.grace = true;
+        self.hold = true;
         out.push(Effect::Schedule(Timer::Grace, RESTART_GRACE));
+        out.push(Effect::Schedule(Timer::Hold, RESTART_HOLD));
     }
 }
 

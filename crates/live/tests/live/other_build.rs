@@ -1,11 +1,6 @@
-//! A daemon of another build on this machine (D204, D223, D286, holders.md).
-//! One whose sessions have holders is replaced as the window starts, of
-//! whatever protocol, without a question: the sessions stay, the same
-//! programs in them. One of a build before holders — the record in its lock
-//! says so — is the old case, once: the window does not speak to one of
-//! another protocol; with no sessions it is replaced without a question,
-//! with sessions the window asks where the terminal would be, and keeps the
-//! line at the foot of the list (D211) — that case is the second layer's.
+//! A daemon of another build on this machine (D204, D286, DM20, D313): it
+//! is replaced as the window starts, of whatever protocol, without a
+//! question — the sessions stay, the same programs in them.
 
 use std::process::{Command, Stdio};
 
@@ -17,12 +12,13 @@ use live::{
     nonce, procs, role, wait_until,
 };
 
-/// The daemon written down as another build's, as an update that changed
-/// the protocol leaves it: its record in the lock names another build and
-/// fingerprint (D242, D286). Its pid, returned.
-fn pretend_other_build(app: &App) -> u32 {
-    let Daemon::Running { pid, .. } = running::daemon(&app.dirs) else { panic!("no daemon to pretend with") };
-    std::fs::write(app.dirs.lock(), running::record(pid, "a1b2c3d", "other")).unwrap();
+/// The daemon written down as another build's, as an update leaves it:
+/// its record in the lock names another build and `wire` as its protocol
+/// (D242, D286). Its pid, returned.
+fn pretend_other_build(app: &App, wire: &str) -> u32 {
+    let Daemon::Running { pid, exe, .. } = running::daemon(&app.dirs) else { panic!("no daemon to pretend with") };
+    let exe = exe.expect("the daemon names its program");
+    std::fs::write(app.dirs.lock(), running::record(pid, "a1b2c3d", wire, &exe)).unwrap();
     pid
 }
 
@@ -44,7 +40,7 @@ fn other_build_without_sessions() {
         .expect("molf-server runs");
     assert!(started.success());
     wait_until("the first daemon", STARTUP, || app.dirs.socket().exists().then_some(()));
-    let old = pretend_other_build(&app);
+    let old = pretend_other_build(&app, "other");
 
     app.relaunch();
     wait_for_this_build(&app, old);
@@ -54,47 +50,6 @@ fn other_build_without_sessions() {
     let host = molf_platform::system::hostname().to_string();
     let line = live::named(role::BUTTON, &format!("{host}: Action needed"));
     assert!(app.all(&line).is_empty(), "nothing was asked");
-}
-
-// A daemon before holders with sessions — the old question, once at the
-// change to holders — cannot be played here any more: a pretended record
-// over this build's daemon counts its sessions as none, since they are its
-// holders' children and not its own. The question is the second layer's
-// (`a_daemon_of_another_build_with_sessions_asks_in_the_window`) and the
-// proxy's (`a_daemon_of_another_build_is_named_and_replaced_on_request`).
-
-/// D286: a daemon of another build that speaks this protocol — an update
-/// that left the protocol alone — is joined as it is: no question, its
-/// sessions kept, the daemon not replaced.
-#[test]
-fn other_build_same_protocol() {
-    let mut app = App::launch_with(Options::default());
-    wait_until("a session", STARTUP, || app.sessions().filter(|s| !s.is_empty()));
-    app.command("echo before-update");
-    app.wait_output("before-update", SOON);
-    app.kill_window();
-    let Daemon::Running { pid, wire, .. } = running::daemon(&app.dirs) else { panic!("no daemon to pretend with") };
-    std::fs::write(app.dirs.lock(), running::record(pid, "a1b2c3d", &wire)).unwrap();
-
-    app.relaunch();
-    wait_until("a session", STARTUP, || app.sessions().filter(|s| !s.is_empty()));
-    app.wait_output("before-update", SOON);
-    let host = molf_platform::system::hostname().to_string();
-    let line = live::named(role::BUTTON, &format!("{host}: Action needed"));
-    assert!(app.all(&line).is_empty(), "nothing was asked");
-    assert!(
-        matches!(running::daemon(&app.dirs), Daemon::Running { pid: now, build, .. } if now == pid && build == "a1b2c3d"),
-        "the daemon was kept"
-    );
-}
-
-/// The daemon written down as another build's that keeps its sessions:
-/// holders named in its record, and `wire` as its protocol.
-fn pretend_other_build_with_holders(app: &App, wire: &str) -> u32 {
-    let Daemon::Running { pid, holders, .. } = running::daemon(&app.dirs) else { panic!("no daemon to pretend with") };
-    let holders = holders.expect("this build's daemon has holders");
-    std::fs::write(app.dirs.lock(), running::record_with_holders(pid, "a1b2c3d", wire, &holders)).unwrap();
-    pid
 }
 
 /// holders.md: a window started after an update replaces the daemon with
@@ -112,7 +67,7 @@ fn other_build_with_holders_is_replaced_and_the_sessions_stay() {
             wait_until("the sleep", SOON, || procs::started_in(app.root(), &["sleep", "600"]).first().copied());
         let before = app.sessions().unwrap();
         app.kill_window();
-        let old = pretend_other_build_with_holders(&app, wire);
+        let old = pretend_other_build(&app, wire);
 
         app.relaunch();
         wait_for_this_build(&app, old);

@@ -218,7 +218,8 @@ fn a_worker_that_leaves_on_purpose_takes_the_master_along() {
 }
 
 /// `molf-server restart`: a new master and worker, the same program in the
-/// session.
+/// session. The restart starts the next daemon itself and returns once it
+/// serves, of this build as its record says (D313).
 #[test]
 fn restart_keeps_the_sessions() {
     let home = home();
@@ -230,8 +231,14 @@ fn restart_keeps_the_sessions() {
     assert!(out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("Restarted"), "{out:?}");
     assert!(!alive(master));
-    let next = start(&home);
-    assert_ne!(next, master);
+    let build = String::from_utf8(Command::new(SERVER).arg("version").output().unwrap().stdout).unwrap();
+    match running::daemon(&home.dirs) {
+        running::Daemon::Running { pid, build: now, .. } => {
+            assert_ne!(pid, master);
+            assert_eq!(now, build.trim());
+        }
+        other => panic!("no daemon after the restart: {other:?}"),
+    }
     assert_eq!(connect(&home).sessions(), [session]);
 }
 

@@ -107,6 +107,11 @@ pub trait Backend: 'static {
     }
     /// The next connection replaces a daemon of another build there (D204).
     fn replace_next(&self) {}
+    /// The next connection starts no daemon: one was restarted a moment
+    /// ago, and whoever restarted it starts the next (`RESTART_HOLD`).
+    /// Only this machine's: the window starts no daemon elsewhere but
+    /// through its proxy there.
+    fn hold_next(&self) {}
     /// A question of this host's `ssh` is open in the window, or no
     /// longer: the wait for the first link does not run while a person
     /// types (D213).
@@ -222,6 +227,11 @@ impl Driver {
         self.backend.replace_next();
     }
 
+    /// The next connection starts no daemon (`RESTART_HOLD`).
+    pub fn hold_next(&self) {
+        self.backend.hold_next();
+    }
+
     /// Whether a question of this link's `ssh` is open in the window.
     pub fn asking(&self, open: bool) {
         self.backend.asking(open);
@@ -262,18 +272,20 @@ impl Drop for Driver {
 pub struct Daemon {
     dirs: Dirs,
     encoding: Encoding,
-    /// The next connection stops a daemon of another build first (D204).
+    /// The next connection replaces a daemon of another build first (D204).
     replace: Arc<AtomicBool>,
     /// The first connection of this process brings this build: it replaces
-    /// a daemon of another build that keeps its sessions (holders.md). Only
-    /// the first: two windows of two builds would replace each other in
-    /// turn on every reconnect.
+    /// a daemon of another build, its sessions kept (DM20). Only the
+    /// first: two windows of two builds would replace each other in turn
+    /// on every reconnect.
     brought: Arc<AtomicBool>,
+    /// The next connection starts no daemon (`RESTART_HOLD`).
+    hold: Arc<AtomicBool>,
 }
 
 impl Daemon {
     pub fn new(dirs: Dirs, encoding: Encoding) -> Self {
-        Self { dirs, encoding, replace: Arc::default(), brought: Arc::default() }
+        Self { dirs, encoding, replace: Arc::default(), brought: Arc::default(), hold: Arc::default() }
     }
 }
 
@@ -282,9 +294,14 @@ impl Backend for Daemon {
         self.replace.store(true, Ordering::Release);
     }
 
+    fn hold_next(&self) {
+        self.hold.store(true, Ordering::Release);
+    }
+
     fn connect(&self, sender: Events) {
         let (dirs, encoding) = (self.dirs.clone(), self.encoding);
         let replace = self.replace.swap(false, Ordering::AcqRel);
+        let start = !self.hold.swap(false, Ordering::AcqRel);
         let bring = !self.brought.swap(true, Ordering::AcqRel);
         std::thread::Builder::new()
             .name("daemon-connect".into())
@@ -292,17 +309,17 @@ impl Backend for Daemon {
                 // A daemon of another protocol would not understand a word
                 // of ours (D99): named from its files, never spoken to
                 // (D204). One of another build that speaks ours is ours
-                // (D286). On the person's word it is stopped for this one.
+                // (D286). On the person's word it is replaced by this one.
                 let this = env!("MOLF_BUILD");
                 // Nothing in the window gives up on a daemon that is
                 // starting: a machine under load takes what it takes (DM1,
                 // D66), and the window says it is connecting.
                 let local = Local::new(dirs.clone(), molf_proto::WIRE);
                 let server = || server_beside_exe().map_err(std::io::Error::from);
-                let stream = match local.reach(server, bring.then_some(this), replace) {
+                let stream = match local.reach(server, start, bring.then_some(this), replace) {
                     Ok(stream) => stream,
-                    Err(NoDaemon::OtherBuild { build, sessions, keeps }) => {
-                        let refusal = Refusal::OtherBuild { daemon: build, this: this.to_string(), sessions, keeps };
+                    Err(NoDaemon::OtherBuild { build }) => {
+                        let refusal = Refusal::OtherBuild { daemon: build, this: this.to_string() };
                         sender.send(DriverEvent::Refused(refusal));
                         return;
                     }
@@ -414,8 +431,8 @@ impl Remote {
 fn unreached(unreached: Unreached) -> DriverEvent {
     match unreached {
         Unreached::Fault(fault) => DriverEvent::Failed(failure(fault)),
-        Unreached::Answered(ProxyStatus::BuildMismatch { daemon, proxy, sessions, keeps }) => {
-            DriverEvent::Refused(Refusal::OtherBuild { daemon, this: proxy, sessions, keeps })
+        Unreached::Answered(ProxyStatus::BuildMismatch { daemon, proxy }) => {
+            DriverEvent::Refused(Refusal::OtherBuild { daemon, this: proxy })
         }
         Unreached::Answered(ProxyStatus::Missing { platform, path }) => {
             DriverEvent::Refused(Refusal::ServerMissing { build: env!("MOLF_BUILD").to_string(), platform, path })

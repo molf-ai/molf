@@ -167,17 +167,13 @@ impl WindowView {
     }
 
     /// A daemon of another build here, and this window has no terminal to
-    /// show: the question — or, for one that keeps its sessions, the
-    /// Reopen — in the terminal's place, not only at the foot of the list,
-    /// since `molf DIR` from a hotkey otherwise opens a window with nothing
-    /// in it (D223, holders.md). With the list's edge.
+    /// show: the Reopen in the terminal's place, not only at the foot of
+    /// the list, since `molf DIR` from a hotkey otherwise opens a window
+    /// with nothing in it (holders.md). With the list's edge.
     pub(super) fn other_build(&self, shell: &Shell, cx: &App) -> Option<(AnyElement, bool)> {
-        use gpui_kit::component::{
-            button::{Button, ButtonVariants as _},
-            v_flex,
-        };
+        use gpui_kit::component::{button::Button, v_flex};
         let status = shell.status(LOCAL);
-        let action = status.action.filter(|action| matches!(action, Action::Restart | Action::Reopen))?;
+        let action = status.action.filter(|action| *action == Action::Reopen)?;
         let window = shell.model().window(self.id)?;
         if window.groups().any(|group| group.tabs().iter().any(|tab| tab.session().is_some())) {
             return None;
@@ -211,7 +207,6 @@ impl WindowView {
                                 Button::new("other-build-restart")
                                     .debug_selector(|| "other-build-restart".into())
                                     .label(crate::gui::host::status::label(action))
-                                    .when(action.ends_sessions(), |button| button.danger())
                                     .small()
                                     .on_click(move |_, _, cx| {
                                         shell::later(cx, move |shell, cx| shell.act_on(LOCAL, action, cx))

@@ -14,9 +14,9 @@
 //!   molf-server proxy     for a window on another machine, through ssh:
 //!                         start the daemon if need be, then join stdio to
 //!                         its socket (`proxy.rs`); `--replace` replaces a
-//!                         daemon of another build; `--bring` — a window's
-//!                         first connection — one of another build that
-//!                         keeps its sessions
+//!                         daemon of another protocol; `--bring BUILD` — a
+//!                         window's first connection — one of any build
+//!                         but BUILD, the window's
 //!   molf-server print-env FILE
 //!                         this environment into FILE, for `login.rs`
 //!   molf-server version   this build
@@ -92,13 +92,22 @@ fn main() {
         "proxy" => {
             let mut rest: Vec<String> = args.collect();
             let replace = rest.iter().any(|arg| arg == "--replace");
-            let bring = rest.iter().any(|arg| arg == "--bring");
-            rest.retain(|arg| arg != "--replace" && arg != "--bring");
+            rest.retain(|arg| arg != "--replace");
+            let bring = rest.iter().position(|arg| arg == "--bring").map(|at| {
+                rest.remove(at);
+                if at < rest.len() { rest.remove(at) } else { String::new() }
+            });
             let (dirs, _) = options(rest, false);
             // Its stderr is the window's ssh's: what goes wrong here is
             // read there.
             logging::init(logging::Role::Window);
-            std::process::exit(proxy::run(&dirs, bring, replace, BUILD, molf_server::Timing::from_env().start));
+            std::process::exit(proxy::run(
+                &dirs,
+                bring.as_deref(),
+                replace,
+                BUILD,
+                molf_server::Timing::from_env().start,
+            ));
         }
         "print-env" => std::process::exit(login::print_env(&args.next().unwrap_or_default())),
         "status" | "stop" | "restart" | "pair" | "devices" => {
@@ -110,7 +119,7 @@ fn main() {
             std::process::exit(match command.as_str() {
                 "status" => cli::status(&dirs, typed),
                 "stop" => cli::stop(&dirs),
-                "restart" => cli::restart(&dirs),
+                "restart" => cli::restart(&dirs, BUILD),
                 "pair" => cli::pair(&dirs, typed),
                 _ => cli::devices(&dirs, revoke.as_deref(), typed),
             });

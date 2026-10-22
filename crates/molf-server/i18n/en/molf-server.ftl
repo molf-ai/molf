@@ -21,7 +21,7 @@ cli-daemon-starting = { $count ->
 }
 cli-daemon-stopped = The daemon has stopped.
 cli-restarted = Restarted; sessions kept running.
-cli-restart-without-holders = The daemon running here is of a build whose sessions cannot outlive it. "molf --stop" stops it, and every session in it.
+cli-restart-other-build = The daemon was restarted, but a daemon of another build ({ $build }) took its place. Sessions kept running.
 cli-daemon-no-answer = The daemon is running but did not answer.
 cli-daemon-not-stopped = The daemon did not stop in time.
 cli-daemon-not-started = The daemon could not be started: { $error }

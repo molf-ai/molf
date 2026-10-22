@@ -295,15 +295,6 @@ runs-on-off = Dictation runs on { $host }, and it is off there.
 host-installing-title = Installing molf on { $host }
 host-install-failed-title = molf could not be put on { $host }
 host-sign-in-title = { $host } did not let molf in
-host-restart-title = Restart molf on { $host }?
-host-restart-body = { $count ->
-    [0] It runs another build, with no session in it.
-    [one] It runs another build. Its one session will close.
-   *[other] It runs another build. Its { $count } sessions will close.
-}
-host-restart-body-unknown = It runs another build. Its sessions will close.
-host-restart = Restart
-host-not-now = Not now
 window-other-build = Another build of molf is running on this computer.
 window-reopen = Reopen
 window-reopen-missing = The other build of molf could not be found, so this window stays as it is.

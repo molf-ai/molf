@@ -63,7 +63,6 @@ pub fn label(action: Action) -> String {
     match action {
         Action::Retry => t!("host-retry"),
         Action::Start => t!("host-start"),
-        Action::Restart => t!("host-restart"),
         Action::Bring => t!("host-other-build-restart"),
         Action::Reopen => t!("window-reopen"),
         // Pairing anew is the phone's; the window is never refused a
@@ -207,11 +206,8 @@ pub fn of(link: &Link, facts: &Context) -> Status {
             })
         }
         LinkState::Stopped => blank(t!("host-stopped-title", host = name)),
-        LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) if here => blank(t!("window-other-build")),
-        LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) => blank(t!("host-other-build", host = name)),
-        LinkState::Refused(Refusal::OtherBuild { sessions, .. }) => {
-            Status { detail: Some(restart_body(*sessions)), ..blank(t!("host-restart-title", host = name)) }
-        }
+        LinkState::Refused(Refusal::OtherBuild { .. }) if here => blank(t!("window-other-build")),
+        LinkState::Refused(Refusal::OtherBuild { .. }) => blank(t!("host-other-build", host = name)),
         // Only where it goes, not a command: what this machine has does
         // not run there (one that would was put there already, D212), and
         // the server for that system comes from wherever the person gets
@@ -241,15 +237,6 @@ pub fn of(link: &Link, facts: &Context) -> Status {
             };
             Status { said: path, progress: Some(*done), ..blank(t!("host-installing-title", host = name)) }
         }
-    }
-}
-
-/// What restarting a daemon of another build there costs, in sessions
-/// counted by its processes (D223).
-fn restart_body(sessions: Option<usize>) -> String {
-    match sessions {
-        Some(count) => t!("host-restart-body", count = count),
-        None => t!("host-restart-body-unknown"),
     }
 }
 
@@ -322,19 +309,21 @@ mod tests {
         assert_eq!((status.said, status.detail), (None, Some(Failure::NoAnswer.describe())));
     }
 
-    /// The restart of another build is the one action that replaces.
+    /// Another build here offers Reopen, there the one action that
+    /// replaces; neither says that anything will close.
     #[test]
-    fn another_build_asks_for_a_restart() {
+    fn another_build_offers_reopen_here_and_bring_there() {
+        let other = || Refusal::OtherBuild { daemon: "a".into(), this: "b".into() };
         let mut here = link(Reach::Local);
-        here.apply(window::Event::Refused(
-            1,
-            Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2), keeps: false },
-        ));
+        here.apply(window::Event::Refused(1, other()));
         let status = of(&here, &facts());
         assert_eq!(status.word, t!("host-action-needed"));
         assert!(status.warns());
-        assert_eq!(status.detail, Some(t!("host-restart-body", count = 2)));
-        assert!(status.action.is_some_and(Action::replaces));
+        assert_eq!((status.title, status.detail), (t!("window-other-build"), None));
+        assert_eq!(status.action, Some(Action::Reopen));
         assert!(status.foot && !status.bar);
+        let mut far = link(Reach::Ssh { destination: "x".into() });
+        far.apply(window::Event::Refused(1, other()));
+        assert!(of(&far, &facts()).action.is_some_and(Action::replaces));
     }
 }

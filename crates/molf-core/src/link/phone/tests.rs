@@ -82,7 +82,7 @@ fn the_phone_reconnects_at_once_and_on_a_new_network() {
     let mut link = serving();
     assert_eq!(
         link.apply(L::Closed { attempt: 1, intended: false, at: T0 }),
-        [Effect::Link(E::Connect { attempt: 2, replace: false }), changed()]
+        [Effect::Link(E::Connect { attempt: 2, replace: false, start: true }), changed()]
     );
     assert_eq!(waits(&link.apply(L::Failed(2, unreachable(), T0))), [QUICK]);
     assert_eq!(link.state(), &LinkState::Reconnecting);
@@ -239,6 +239,8 @@ fn a_restart_is_tried_for_and_quiet_for_its_first_seconds() {
     let closed = link.apply(L::Closed { attempt: a, intended: true, at: T0 });
     assert_eq!(connects(&closed), [a + 1], "the next daemon, at once");
     assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::Connected);
+    // The phone starts no daemon either way; past the hold its tries count.
+    link.apply(L::Fired(Timer::Hold, T0));
     for _ in 0..RESTART_TRIES {
         let a = link.attempt();
         assert_eq!(waits(&link.apply(L::Failed(a, unreachable(), T0))), [RESTART_PAUSE]);

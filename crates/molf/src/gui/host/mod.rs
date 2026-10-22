@@ -279,9 +279,9 @@ impl Shell {
         self.drive_hosts(hosts::Event::Remove(host), cx);
     }
 
-    /// Try again, Start, Restart: a try now and the quick tries again
-    /// (D222); with `replace`, a daemon of another build there is stopped
-    /// for this build's (D204).
+    /// Try again, Start, Restart with this build: a try now and the quick
+    /// tries again (D222); with `replace`, a daemon of another build there
+    /// is replaced by this build's, its sessions kept (D204, DM20).
     pub fn retry_host(&mut self, host: HostId, replace: bool, cx: &mut Context<Self>) {
         self.drive(host, Event::TryNow { replace }, cx);
         cx.notify();
@@ -303,13 +303,13 @@ impl Shell {
     /// window that cannot start says so and stays: quitting would leave the
     /// person with no window at all.
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
-        let molf_platform::running::Daemon::Running { holders: Some(holders), .. } =
+        let molf_platform::running::Daemon::Running { exe: Some(exe), .. } =
             molf_platform::running::daemon(self.dirs())
         else {
             tracing::warn!("not reopened: no daemon's record names its program");
             return self.notice(crate::t!("window-reopen-missing"), cx);
         };
-        let window = holders.exe.with_file_name(format!("molf{}", std::env::consts::EXE_SUFFIX));
+        let window = exe.with_file_name(format!("molf{}", std::env::consts::EXE_SUFFIX));
         if !window.is_file() {
             tracing::warn!(path = %window.display(), "not reopened: no window beside the daemon");
             return self.notice(crate::t!("window-reopen-missing"), cx);

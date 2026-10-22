@@ -1,5 +1,5 @@
 //! The link to this machine's daemon: seat, reconnect, the list in order with
-//! the answers, a daemon of another build (A4, PR7, DM13, D223).
+//! the answers, a daemon of another build (A4, PR7, DM13, DM20).
 
 use super::*;
 
@@ -226,56 +226,6 @@ fn an_ended_session_is_said_once_by_name(cx: &mut TestAppContext) {
     assert_eq!(ended, vec!["“session 1” has ended / What you typed did not reach it."], "said: {said:?}");
 }
 
-/// The `Spawn`s the window asked of `daemon`, by folder.
-fn spawned_in(daemon: &Daemon) -> Vec<PathBuf> {
-    daemon
-        .0
-        .calls
-        .borrow()
-        .iter()
-        .filter_map(|call| match call {
-            Call::Spawn(spawn) => Some(spawn.cwd.as_path().to_path_buf()),
-            _ => None,
-        })
-        .collect()
-}
-
-/// D223: a daemon of another build with no sessions is replaced as the
-/// window starts, without a question, and `molf DIR` gets its terminal.
-#[gpui_kit::test]
-fn an_empty_daemon_of_another_build_is_replaced_at_start(cx: &mut TestAppContext) {
-    let daemon = Daemon::default();
-    *daemon.0.other_build.borrow_mut() = Some(Some(0));
-    launch_full(cx, daemon.clone(), None, None, Some(PathBuf::from("/work")));
-    assert_eq!(daemon.0.replaced.get(), 1);
-    assert_eq!(link_state(cx), crate::gui::host::link::LinkState::Connected);
-    assert!(spawned_in(&daemon).contains(&PathBuf::from("/work")), "{:?}", spawned_in(&daemon));
-    let window = cx.windows()[0];
-    assert!(!has(cx, window, "other-build"));
-    assert!(!has(cx, window, "list-foot"), "nothing to say at the foot of the list");
-}
-
-/// D223: one with sessions is not replaced behind the person's back: the
-/// window says so where the terminal would be, and its Restart brings the
-/// terminal of `molf DIR`.
-#[gpui_kit::test]
-fn a_daemon_of_another_build_with_sessions_asks_in_the_window(cx: &mut TestAppContext) {
-    let daemon = Daemon::default();
-    *daemon.0.other_build.borrow_mut() = Some(Some(3));
-    launch_full(cx, daemon.clone(), None, None, Some(PathBuf::from("/work")));
-    assert_eq!(daemon.0.replaced.get(), 0);
-    assert!(spawned_in(&daemon).is_empty(), "nothing started there");
-    let window = cx.windows()[0];
-    assert!(has(cx, window, "other-build"), "the question is in the window");
-    assert!(has(cx, window, "list-foot"), "and the line at the foot of the list stays");
-
-    press(cx, window, "other-build-restart");
-    assert_eq!(daemon.0.replaced.get(), 1);
-    assert_eq!(link_state(cx), crate::gui::host::link::LinkState::Connected);
-    assert!(spawned_in(&daemon).contains(&PathBuf::from("/work")), "{:?}", spawned_in(&daemon));
-    assert!(!has(cx, window, "other-build"));
-}
-
 /// What is said about this machine's daemon in its seat taken, a refused
 /// call, a settings page without it and a command that needs it.
 fn daemon_lines(cx: &mut TestAppContext, daemon: &Daemon) -> Vec<String> {
@@ -339,15 +289,14 @@ fn with_two_hosts_the_daemon_is_named(cx: &mut TestAppContext) {
     assert_eq!(said, crate::t!("palette-disconnected-on", host = devbox.as_str()));
 }
 
-/// holders.md: a window at a daemon of another build that keeps its
-/// sessions, when it did not replace it, offers to reopen as that build, in
+/// holders.md: a window at a daemon of another build, when it did not
+/// replace it, offers to reopen as that build, in
 /// the terminal's place and at the foot of the list — and calls neither
 /// build newer.
 #[gpui_kit::test]
-fn a_window_at_another_build_that_keeps_its_sessions_offers_to_reopen(cx: &mut TestAppContext) {
+fn a_window_at_another_build_offers_to_reopen(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
-    *daemon.0.other_build.borrow_mut() = Some(None);
-    daemon.0.other_build_keeps.set(true);
+    daemon.0.other_build.set(true);
     launch_full(cx, daemon.clone(), None, None, None);
     assert_eq!(daemon.0.replaced.get(), 0, "nothing replaced behind the person's back");
     let status = cx.update(|cx| shell::shell(cx).read(cx).status(crate::gui::table::LOCAL));
@@ -364,8 +313,7 @@ fn a_window_at_another_build_that_keeps_its_sessions_offers_to_reopen(cx: &mut T
 #[gpui_kit::test]
 fn a_reopen_that_cannot_start_says_so_and_stays(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
-    *daemon.0.other_build.borrow_mut() = Some(None);
-    daemon.0.other_build_keeps.set(true);
+    daemon.0.other_build.set(true);
     launch_full(cx, daemon.clone(), None, None, None);
     cx.update(|cx| {
         shell::shell(cx)

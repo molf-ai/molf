@@ -40,11 +40,9 @@ pub(super) struct StandIn {
     pub(super) unreachable: RefCell<Option<crate::gui::host::driver::Failure>>,
     /// ssh lets molf in, and molf itself is not there.
     pub(super) bare: std::cell::Cell<bool>,
-    /// A daemon of another build runs, with this many sessions, until a
-    /// connection replaces it (D204, D223).
-    pub(super) other_build: RefCell<Option<Option<usize>>>,
-    /// That daemon keeps its sessions under holders (holders.md).
-    pub(super) other_build_keeps: std::cell::Cell<bool>,
+    /// A daemon of another build runs, until a connection replaces it
+    /// (D204, DM20).
+    pub(super) other_build: std::cell::Cell<bool>,
     /// The next connection replaces a daemon of another build.
     pub(super) replace: std::cell::Cell<bool>,
     /// How many times one was replaced.
@@ -220,21 +218,17 @@ impl Backend for Daemon {
             return;
         }
         let replace = self.0.replace.replace(false);
-        if let Some(sessions) = *self.0.other_build.borrow() {
+        if self.0.other_build.get() {
             if !replace {
-                let refusal = crate::gui::host::driver::Refusal::OtherBuild {
-                    daemon: "a1b2c3d".into(),
-                    this: "test".into(),
-                    sessions,
-                    keeps: self.0.other_build_keeps.get(),
-                };
+                let refusal =
+                    crate::gui::host::driver::Refusal::OtherBuild { daemon: "a1b2c3d".into(), this: "test".into() };
                 events.send(DriverEvent::Refused(refusal));
                 return;
             }
             self.0.replaced.set(self.0.replaced.get() + 1);
         }
         if replace {
-            *self.0.other_build.borrow_mut() = None;
+            self.0.other_build.set(false);
         }
         if let Some(said) = self.0.unreachable.borrow().clone() {
             events.send(DriverEvent::Failed(said));

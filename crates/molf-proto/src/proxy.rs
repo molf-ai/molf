@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! {"status":"ready"}
-//! {"status":"build_mismatch","daemon":"a1b2c3d","proxy":"e4f5g6h","sessions":2}
+//! {"status":"build_mismatch","daemon":"a1b2c3d","proxy":"e4f5g6h"}
 //! {"status":"failed","log":"/home/u/.local/state/molf/daemon.log"}
 //! {"status":"missing","platform":"Linux x86_64","path":"/home/u/.molf/server/e4f5g6h/molf-server"}
 //! ```
@@ -25,18 +25,13 @@ use serde::{Deserialize, Serialize};
 pub enum ProxyStatus {
     /// The daemon of this build runs; the protocol follows on the stream.
     Ready,
-    /// A daemon of another build runs there; the proxy left. `sessions` is
-    /// counted by its processes, `None` where they could not be read (D223).
+    /// A daemon of another protocol runs there; the proxy left. Replacing
+    /// it ends no session: they live in holders (DM20).
     BuildMismatch {
         #[serde(default)]
         daemon: String,
         #[serde(default)]
         proxy: String,
-        #[serde(default)]
-        sessions: Option<usize>,
-        /// Its sessions have holders: replacing it ends none (holders.md).
-        #[serde(default)]
-        keeps: bool,
     },
     /// The daemon could not start; `log` is where it says why, there.
     Failed {
@@ -87,8 +82,7 @@ mod tests {
     fn each_status_reads_back_as_written() {
         for status in [
             ProxyStatus::Ready,
-            ProxyStatus::BuildMismatch { daemon: "a\"b".into(), proxy: "c\\d".into(), sessions: Some(2), keeps: false },
-            ProxyStatus::BuildMismatch { daemon: "a".into(), proxy: "b".into(), sessions: None, keeps: false },
+            ProxyStatus::BuildMismatch { daemon: "a\"b".into(), proxy: "c\\d".into() },
             ProxyStatus::Failed { log: Some("/home/u/.local/state/molf/daemon.log".into()) },
             ProxyStatus::Failed { log: None },
             ProxyStatus::Missing { platform: "Linux x86_64".into(), path: "/h/.molf/server/x/molf-server".into() },
@@ -104,12 +98,7 @@ mod tests {
         let mismatch = br#"{"status":"build_mismatch","daemon":"a1b2c3d","proxy":"e4f5g6h","sessions":null}"#;
         assert_eq!(
             ProxyStatus::parse(mismatch).unwrap(),
-            ProxyStatus::BuildMismatch {
-                daemon: "a1b2c3d".into(),
-                proxy: "e4f5g6h".into(),
-                sessions: None,
-                keeps: false
-            }
+            ProxyStatus::BuildMismatch { daemon: "a1b2c3d".into(), proxy: "e4f5g6h".into() }
         );
         assert_eq!(ProxyStatus::parse(br#"{"status":"failed"}"#).unwrap(), ProxyStatus::Failed { log: None });
         assert_eq!(ProxyStatus::parse(br#"{"status":"sleeping"}"#).unwrap(), ProxyStatus::Unknown);

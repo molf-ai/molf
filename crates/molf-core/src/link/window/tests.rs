@@ -174,7 +174,11 @@ fn a_question_goes_with_its_try() {
     link.apply(Event::Question);
     assert_eq!(
         link.apply(L::TryNow { replace: false })[..3],
-        [Effect::CloseQuestions, Effect::Asking(false), Effect::Link(E::Connect { attempt: 2, replace: false })]
+        [
+            Effect::CloseQuestions,
+            Effect::Asking(false),
+            Effect::Link(E::Connect { attempt: 2, replace: false, start: true })
+        ]
     );
     let effects = link.apply(L::Failed(2, unreachable(), T0));
     assert_eq!(waits(&effects), [QUICK], "the no was the replaced try's");
@@ -217,6 +221,7 @@ fn a_restart_tries_for_the_next_daemon() {
     assert_eq!(link.apply(Event::ShuttingDown), [], "not a quit");
     let a = link.attempt();
     assert_eq!(waits(&link.apply(L::Closed { attempt: a, intended: true, at: T0 })), [AFTER]);
+    link.apply(L::Fired(Timer::Hold, T0));
     for _ in 0..RESTART_TRIES {
         let a = link.attempt();
         link.apply(L::Fired(Timer::Retry(a), T0));
@@ -227,6 +232,51 @@ fn a_restart_tries_for_the_next_daemon() {
     link.apply(L::Fired(Timer::Retry(a), T0));
     let a = link.attempt();
     assert!(link.apply(L::Failed(a, Failure::Here("busy".into()), T0)).contains(&Effect::ShowWindow { list: false }));
+}
+
+/// D313: for `RESTART_HOLD` after a restart the window starts no daemon —
+/// whoever restarted it starts the next one, of the build they meant — and
+/// a try that finds none spends nothing; after it, the window starts its
+/// own as after any loss. A daemon reached ends the hold at once.
+#[test]
+fn a_restart_holds_the_start_for_whoever_restarted() {
+    let starts = |effects: &[Effect]| -> Vec<bool> {
+        effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Link(E::Connect { start, .. }) => Some(*start),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut link = serving(here());
+    let restarted = link.apply(L::Restart);
+    assert!(restarted.contains(&Effect::Link(E::Schedule(Timer::Hold, crate::link::RESTART_HOLD))), "{restarted:?}");
+    let a = link.attempt();
+    link.apply(L::Closed { attempt: a, intended: true, at: T0 });
+    for _ in 0..RESTART_TRIES * 3 {
+        let a = link.attempt();
+        assert_eq!(starts(&link.apply(L::Fired(Timer::Retry(a), T0))), [false], "only connects");
+        let a = link.attempt();
+        let failed = link.apply(L::Failed(a, Failure::Here("no daemon".into()), T0));
+        assert!(!failed.contains(&Effect::ShowWindow { list: false }), "held tries spend nothing");
+    }
+    link.apply(L::Fired(Timer::Hold, T0));
+    let a = link.attempt();
+    assert_eq!(starts(&link.apply(L::Fired(Timer::Retry(a), T0))), [true], "the hold over, its own");
+
+    // Reached within the hold: the next loss is a loss like any.
+    let mut link = serving(here());
+    link.apply(L::Restart);
+    let a = link.attempt();
+    link.apply(L::Closed { attempt: a, intended: true, at: T0 });
+    let a = link.attempt();
+    assert_eq!(starts(&link.apply(L::Fired(Timer::Retry(a), T0))), [false]);
+    let a = link.attempt();
+    link.apply(L::Reached(a));
+    link.apply(L::Closed { attempt: a, intended: false, at: T0 });
+    let a = link.attempt();
+    assert_eq!(starts(&link.apply(L::Fired(Timer::Retry(a), T0))), [true]);
 }
 
 /// holders.md: for its first two seconds a restart reads as connected —
@@ -378,22 +428,6 @@ fn a_missing_server_is_put_there_once() {
         Refusal::ServerMissing { build: "b".into(), platform: "Linux x86_64".into(), path: "/p".into() },
     ));
     assert!(matches!(link.state(), LinkState::Refused(_)), "this machine's does not run there");
-}
-
-/// D223: an empty daemon of another build is replaced without a question,
-/// once, before the link first reached a daemon.
-#[test]
-fn an_empty_daemon_of_another_build_is_replaced_once() {
-    let other = |sessions| Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions, keeps: false };
-    let mut link = here();
-    link.apply(L::Start);
-    let effects = link.apply(Event::Refused(1, other(Some(0))));
-    assert!(effects.contains(&Effect::Link(E::Connect { attempt: 2, replace: true })));
-    let effects = link.apply(Event::Refused(2, other(Some(0))));
-    assert!(effects.contains(&Effect::ShowWindow { list: true }), "asked, the second time");
-    assert!(matches!(link.state(), LinkState::Refused(_)));
-    let effects = link.apply(L::TryNow { replace: true });
-    assert!(effects.contains(&Effect::Link(E::Connect { attempt: 3, replace: true })), "on the person's word");
 }
 
 /// D221, D218: the name given in "Add a host" goes to the daemon once

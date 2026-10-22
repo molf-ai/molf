@@ -1,7 +1,7 @@
 //! The window's link: the common link and the parts only the window
 //! holds — the seat at this machine's daemon (A4), the questions of `ssh`
 //! (D213), a server put on a host that has none (D212) and a daemon of
-//! another build there (D204, D223), and the name given in "Add a
+//! another build there (D204), and the name given in "Add a
 //! host" (D218). The phone holds none of them, and its link has no
 //! word for them.
 //!
@@ -146,9 +146,6 @@ struct Copy {
     /// A server was put there in this run (D212): once, so a copy that does
     /// not serve does not loop.
     installed: bool,
-    /// A daemon of another build with no sessions may be replaced without a
-    /// question until the link first reaches a daemon, once (D223).
-    quiet_replace: bool,
     /// The name given in "Add a host", until a daemon there answers.
     name_to_give: Option<String>,
 }
@@ -179,7 +176,7 @@ impl Link {
             seat: policy.local.then(Held::default),
             link: super::Link::new(policy, trial),
             questions: Questions::default(),
-            copy: Copy { installed: false, quiet_replace: true, name_to_give: None },
+            copy: Copy { installed: false, name_to_give: None },
         }
     }
 
@@ -356,9 +353,6 @@ impl Link {
     }
 
     fn synced(&mut self, synced: Result<(), Option<CallError>>, at: SystemTime, out: &mut Vec<Effect>) {
-        if synced.is_ok() {
-            self.copy.quiet_replace = false;
-        }
         self.common(out, |link, out| link.synced(synced, at, out));
         if self.seat.is_some() && matches!(self.link.state, LinkState::NoSessionList(_)) {
             out.push(Effect::ShowWindow { list: false });
@@ -382,13 +376,6 @@ impl Link {
             out.push(Effect::Install(path.clone()));
             self.link.state = LinkState::Installing { done: 0, missing: refusal };
             return;
-        }
-        // A daemon of another build with no sessions before this link first
-        // reached a daemon: nothing of the person's goes with it, so it is
-        // replaced without a question (D223).
-        if matches!(refusal, Refusal::OtherBuild { sessions: Some(0), .. }) && self.copy.quiet_replace {
-            self.copy.quiet_replace = false;
-            return self.common(out, |link, out| link.ask_again(true, out));
         }
         self.link.state = LinkState::Refused(refusal);
         if self.seat.is_some() {

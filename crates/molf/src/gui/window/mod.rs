@@ -276,7 +276,7 @@ impl Render for WindowView {
         let body = div().id("body").flex_1().min_h_0().flex();
         let body = match other_build {
             // The list keeps a column of its own at its edge, and the
-            // question takes the place of the terminal (D223).
+            // Reopen takes the place of the terminal (DM20).
             Some((panel, list_right)) => {
                 let list = layout.flex_none().w(rems_from_px(300.));
                 if list_right { body.child(panel).child(list) } else { body.child(list).child(panel) }

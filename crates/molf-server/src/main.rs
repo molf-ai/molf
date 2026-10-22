@@ -67,7 +67,13 @@ fn main() {
             }
         }
         molf_server::master::WORKER => {
-            let (dirs, _) = options(args.collect(), false);
+            let mut rest: Vec<String> = args.collect();
+            // The master's build, which the worker compares with its own.
+            let masters = match rest.iter().position(|arg| arg == molf_server::master::BUILD_FLAG) {
+                Some(at) if at + 1 < rest.len() => Some(rest.drain(at..at + 2).nth(1).unwrap_or_default()),
+                _ => None,
+            };
+            let (dirs, _) = options(rest, false);
             logging::init(logging::Role::Daemon);
             // Not the environment it was started with (D208).
             let runtime = dirs.runtime.clone();
@@ -77,9 +83,10 @@ fn main() {
                 None => tracing::warn!("login: no environment from the login shell; keeping the one given"),
             };
             let words = molf_server::Words { history_lost: t!("terminal-history-lost") };
-            if let Err(error) = molf_server::worker(dirs.clone(), start_tray(&dirs), BUILD, timing, words, settle) {
+            let tray = start_tray(&dirs);
+            if let Err(error) = molf_server::worker(dirs, tray, BUILD, masters.as_deref(), timing, words, settle) {
                 tracing::error!("daemon did not start: {error}");
-                std::process::exit(1);
+                std::process::exit(molf_server::master::PERMANENT);
             }
         }
         "proxy" => {

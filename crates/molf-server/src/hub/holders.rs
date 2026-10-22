@@ -130,11 +130,12 @@ impl Hub {
     /// (holders.md, «Уход демона»): each holder gets the screen and the note
     /// as they are now, and is let go without a word. Clients hear
     /// `Restarting` and hold what is typed until the next daemon is up.
-    pub fn restart(self: &Arc<Self>) {
+    /// Whether it did: a daemon already on its way out goes its own way.
+    pub fn restart(self: &Arc<Self>) -> bool {
         let entries = {
             let mut registry = self.registry.lock().unwrap();
             if registry.shutting_down {
-                return;
+                return false;
             }
             registry.shutting_down = true;
             registry.tell_everyone(Update::Restarting);
@@ -149,6 +150,7 @@ impl Hub {
         }
         tracing::info!(sessions = entries.len(), "restarting: the sessions stay with their holders");
         self.leave();
+        true
     }
 
     /// Lets every session go as a daemon that crashes does: no hangup, no

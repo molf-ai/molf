@@ -14,6 +14,11 @@ cli-daemon-running = { $count ->
     [one] The daemon is running with { $count } session.
    *[other] The daemon is running with { $count } sessions.
 }
+cli-daemon-starting = { $count ->
+    [0] The daemon is starting.
+    [one] The daemon is starting; { $count } session is waiting for it.
+   *[other] The daemon is starting; { $count } sessions are waiting for it.
+}
 cli-daemon-stopped = The daemon has stopped.
 cli-restarted = Restarted; sessions kept running.
 cli-restart-without-holders = The daemon running here is of a build whose sessions cannot outlive it. "molf --stop" stops it, and every session in it.

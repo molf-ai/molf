@@ -60,7 +60,9 @@ fn restore() {
     // window starts a new one, which takes the sessions over; the window
     // comes back where it was, with them.
     let daemons = app.daemons();
-    for pid in daemons.iter().chain(app.workers().iter()) {
+    // The worker first: one that outlives its master by a moment hands
+    // the sessions to a daemon of its own (D312), which is not a crash.
+    for pid in app.workers().iter().chain(daemons.iter()) {
         procs::kill(*pid);
     }
     app.kill_window();

@@ -172,6 +172,14 @@ fn main() {
             std::process::exit(2);
         }
     };
+    // The tray is a child of the daemon's worker, and whatever the worker or
+    // a library under it left open without `CLOEXEC` would live here as long
+    // as the tray does, as the daemon closes it after `setsid` (DM2, D153).
+    // First thing, while nothing of the tray's own is open.
+    #[cfg(unix)]
+    if cli.role == Role::Tray {
+        molf_platform::fds::close_above_stderr();
+    }
     // The tray writes where the daemon that started it does: its stderr is
     // the daemon's log.
     logging::init(match cli.role {

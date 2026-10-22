@@ -1,6 +1,7 @@
 //! `status` and `stop` (TR8): the daemon from a terminal, where there is no
-//! tray. Both connect as watchers — neither starts a daemon, and neither
-//! keeps one that was about to leave. `pair` and `devices` (MB4) are the
+//! tray. Both connect as watchers, and neither keeps a daemon that was
+//! about to leave; neither starts one, but for `stop` when sessions live in
+//! holders with no daemon at all (D312). `pair` and `devices` (MB4) are the
 //! pairing dialog and the device list for a machine without a window;
 //! `pair` starts the daemon like the window does, since without one there
 //! would be nothing to pair with.
@@ -76,8 +77,8 @@ fn no_daemon(error: NoDaemon, typed: Typed) -> String {
     }
 }
 
-/// 0 — running, 1 — not running, 2 — running and not answering, or a
-/// daemon of another build, which is not spoken to (D229).
+/// 0 — running, 1 — not running, 2 — running and not answering (starting,
+/// D312), or a daemon of another build, which is not spoken to (D229).
 pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
     let (client, _) = match connect(dirs) {
         Ok(connected) => connected,
@@ -85,6 +86,7 @@ pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
             println!("{}", other_build(build, sessions, typed));
             return 2;
         }
+        Err(_) if running::lock_held(dirs).unwrap_or(false) => return starting(dirs),
         Err(_) => {
             println!("{}", t!("cli-daemon-not-running"));
             return 1;
@@ -109,18 +111,47 @@ pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
     }
 }
 
+/// The lock held and nobody at the socket: a worker in the pause after a
+/// crash, or one still starting (D312). Said as it is, with the sessions
+/// counted by their holders' names — not by connecting to them, which
+/// only a daemon does. 2, as for a daemon that does not answer.
+fn starting(dirs: &Dirs) -> i32 {
+    println!("{}", t!("cli-daemon-starting", count = held(dirs)));
+    2
+}
+
+/// How many holders' names lie in `runtime/h`: the sessions a daemon would
+/// take over. A name a holder left in dying counts until a daemon removes
+/// it.
+fn held(dirs: &Dirs) -> usize {
+    std::fs::read_dir(dirs.holders())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| molf_hold::is_holder_name(&entry.path()))
+        .count()
+}
+
 /// A daemon that is not there is success with nothing to do (DM22 in the
-/// archive): the person wanted it gone, and it is. One of another build
-/// cannot be asked, so it is told — `SIGTERM` to the pid in its lock, as
-/// `proxy --replace` does (D204).
+/// archive): the person wanted it gone, and it is — unless sessions live in
+/// holders with no daemon at all, which a daemon is started for, to stop
+/// them (D312). One of another build cannot be asked, so it is told — a
+/// signal to the pid in its lock, as `proxy --replace` does (D204).
 pub fn stop(dirs: &Dirs) -> i32 {
-    let (client, closed) = match connect(dirs) {
+    let connected = match connect(dirs) {
+        Err(NoDaemon::NotRunning(_)) if !running::lock_held(dirs).unwrap_or(true) && held(dirs) > 0 => {
+            reach_watcher(dirs, true)
+        }
+        other => other,
+    };
+    let (client, closed) = match connected {
         Ok(connected) => connected,
         Err(NoDaemon::OtherBuild { .. }) => return stop_by_signal(dirs),
         // The lock held and nobody at the socket: a worker in the pause
         // after a crash, or one still starting. Its master is told, and
-        // hands the stop on — or, with no worker, ends the sessions itself.
-        // Taken for "not running", the stop left the daemon running.
+        // starts a worker with the stop at once, or hands it to the one
+        // starting (D312). Taken for "not running", the stop left the
+        // daemon running.
         Err(_) if matches!(running::daemon(dirs), running::Daemon::Running { .. }) => return stop_by_signal(dirs),
         Err(_) => {
             println!("{}", t!("cli-daemon-not-running"));
@@ -305,6 +336,7 @@ pub fn devices(dirs: &Dirs, revoke: Option<&str>, typed: Typed) -> i32 {
             eprintln!("{}", other_build(build, None, typed));
             return 2;
         }
+        Err(_) if running::lock_held(dirs).unwrap_or(false) => return starting(dirs),
         Err(_) => {
             println!("{}", t!("cli-daemon-not-running"));
             return 1;
@@ -354,13 +386,18 @@ pub fn devices(dirs: &Dirs, revoke: Option<&str>, typed: Typed) -> i32 {
 /// answers no hello is reported as not running: there is nothing these
 /// commands could do with it either way.
 fn connect(dirs: &Dirs) -> Result<(Arc<Client>, Receiver<()>), NoDaemon> {
+    reach_watcher(dirs, false)
+}
+
+/// As `connect`, starting a daemon when `start` and none runs.
+fn reach_watcher(dirs: &Dirs, start: bool) -> Result<(Arc<Client>, Receiver<()>), NoDaemon> {
     let (closed, gone) = channel();
     let sink: Sink = Box::new(move |event| {
         if let Event::Closed { .. } = event {
             let _ = closed.send(());
         }
     });
-    match reach(dirs, false, true, sink) {
+    match reach(dirs, start, true, sink) {
         Ok(client) => Ok((client, gone)),
         Err(Reach::Daemon(error)) => Err(error),
         Err(Reach::Silent) => Err(NoDaemon::NotRunning(std::io::Error::other("no hello"))),
@@ -379,8 +416,10 @@ enum Reach {
 fn reach(dirs: &Dirs, start: bool, watcher: bool, sink: Sink) -> Result<Arc<Client>, Reach> {
     let mut spawn = || daemon::spawn(&std::env::current_exe()?, dirs);
     let start: Option<&mut dyn FnMut() -> std::io::Result<()>> = if start { Some(&mut spawn) } else { None };
-    let stream =
-        daemon::ensure(dirs, molf_proto::WIRE, start, None, false, &daemon::Wait::default()).map_err(Reach::Daemon)?;
+    // Bounded: a daemon that cannot start here at all leaves the lock free,
+    // and a command must come back with that rather than start it for ever.
+    let wait = daemon::Wait { give_up: Some(GONE), ..Default::default() };
+    let stream = daemon::ensure(dirs, molf_proto::WIRE, start, None, false, &wait).map_err(Reach::Daemon)?;
     let name = format!("molf-cli/{}", env!("CARGO_PKG_VERSION"));
     let hello = if watcher { ClientHello::new(&name, Role::Watcher) } else { ClientHello::window(&name) };
     let (framed, hello) = molf_client::over(stream, Encoding::MessagePack, hello).map_err(|error| {

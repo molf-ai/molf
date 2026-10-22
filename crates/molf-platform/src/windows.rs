@@ -58,6 +58,91 @@ impl Drop for Handle {
     }
 }
 
+/// The SID of the user this process runs as, as text (`S-1-5-21-…`): in
+/// the names of what molf makes in `Global\`, so that another user's
+/// process has no name of ours to take first. The same as `molf-hold`'s
+/// (`pipe::user_sid`), which keeps to the system's own interface alone.
+pub fn user_sid() -> io::Result<String> {
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::{Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser},
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    let mut token = std::ptr::null_mut();
+    // SAFETY: our own process's token, owned right after.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let token = Handle(token);
+    let mut needed = 0u32;
+    // SAFETY: the first call only reports the size.
+    unsafe { GetTokenInformation(token.raw(), TokenUser, std::ptr::null_mut(), 0, &mut needed) };
+    // u64s, for the alignment TOKEN_USER needs.
+    let mut buffer = vec![0u64; (needed as usize).div_ceil(8).max(1)];
+    // SAFETY: a buffer of at least the size asked for.
+    if unsafe { GetTokenInformation(token.raw(), TokenUser, buffer.as_mut_ptr().cast(), needed, &mut needed) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: filled by the call as a TOKEN_USER.
+    let user = unsafe { &*(buffer.as_ptr() as *const TOKEN_USER) };
+    let mut text: windows_sys::core::PWSTR = std::ptr::null_mut();
+    // SAFETY: a SID inside the buffer; the string is ours to free.
+    if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a NUL-terminated string the call allocated.
+    let sid = unsafe {
+        let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+        LocalFree(text.cast());
+        sid
+    };
+    Ok(sid)
+}
+
+/// A security descriptor that allows this user everything and everyone
+/// else nothing: `D:P(A;;GA;;;<SID>)`, protected from inheriting anything.
+pub struct OnlyMe(windows_sys::Win32::Security::PSECURITY_DESCRIPTOR);
+
+impl OnlyMe {
+    pub fn new() -> io::Result<Self> {
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        let sddl = wide(format!("D:P(A;;GA;;;{})", user_sid()?));
+        let mut descriptor = std::ptr::null_mut();
+        // SAFETY: a NUL-terminated string; the descriptor is ours to free.
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(descriptor))
+    }
+
+    /// For a `Create…W` call: lives as long as `self`.
+    pub fn attributes(&self) -> windows_sys::Win32::Security::SECURITY_ATTRIBUTES {
+        windows_sys::Win32::Security::SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<windows_sys::Win32::Security::SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.0,
+            bInheritHandle: 0,
+        }
+    }
+}
+
+impl Drop for OnlyMe {
+    fn drop(&mut self) {
+        // SAFETY: allocated by the conversion for us.
+        unsafe { windows_sys::Win32::Foundation::LocalFree(self.0) };
+    }
+}
+
 /// A known folder — `FOLDERID_RoamingAppData`, `FOLDERID_LocalAppData`,
 /// `FOLDERID_Profile` — from the shell rather than from `%APPDATA%` and its
 /// kin: the environment of a process says what its starter put there, and

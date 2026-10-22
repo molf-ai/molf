@@ -248,12 +248,13 @@ impl Hub {
     /// covers only the writing of the hang-ups: a daemon that dies before
     /// they are all out leaves it, and the next one hangs up whatever it
     /// finds (DM18); once they are written it goes, before any wait. The
-    /// next daemon then starts with none (DM13).
-    pub fn shutdown(self: &Arc<Self>) {
+    /// next daemon then starts with none (DM13). Whether it did: a daemon
+    /// already on its way out goes its own way.
+    pub fn shutdown(self: &Arc<Self>) -> bool {
         let entries = {
             let mut registry = self.registry.lock().unwrap();
             if registry.shutting_down {
-                return;
+                return false;
             }
             registry.shutting_down = true;
             // To everyone, subscribed or not: a client that sees this must
@@ -285,6 +286,7 @@ impl Hub {
             }
             hub.leave();
         });
+        true
     }
 
     /// Asks the owner of the daemon to end it (see `Daemon::close`).

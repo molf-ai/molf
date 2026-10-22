@@ -38,72 +38,114 @@ pub fn restart(_role: &str, pid: u32) -> io::Result<()> {
     signal(pid, libc::SIGUSR1)
 }
 
-/// Where each handler writes its byte: the write end of a pipe a thread
-/// reads.
-static TERM_PIPE: AtomicI32 = AtomicI32::new(-1);
-static RESTART_PIPE: AtomicI32 = AtomicI32::new(-1);
+/// Where the handler writes what it heard: the write end of the pipe
+/// `Asks::wait` polls. -1 until `Asks::install`.
+static ASKS_PIPE: AtomicI32 = AtomicI32::new(-1);
 
-extern "C" fn on_sigterm(_: libc::c_int) {
-    poke(&TERM_PIPE);
-}
-
-extern "C" fn on_sigusr1(_: libc::c_int) {
-    poke(&RESTART_PIPE);
-}
-
-fn poke(pipe: &AtomicI32) {
-    // Only what is async-signal-safe: one `write`.
-    let fd = pipe.load(Ordering::Relaxed);
-    // SAFETY: a plain syscall on a descriptor that lives as long as the
-    // process.
-    unsafe { libc::write(fd, [1u8].as_ptr().cast(), 1) };
-}
-
-/// A handler, not a mask and `sigwait`: a blocked signal stays blocked
-/// across `exec`, in every process this one starts.
-pub fn on_leave(_role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    on_signal(libc::SIGTERM, &TERM_PIPE, on_sigterm, "sigterm", asked)
-}
-
-pub fn on_restart(_role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    on_signal(libc::SIGUSR1, &RESTART_PIPE, on_sigusr1, "sigusr1", asked)
-}
-
-fn on_signal(
-    signal: libc::c_int,
-    pipe: &'static AtomicI32,
-    handler: extern "C" fn(libc::c_int),
-    name: &str,
-    asked: impl FnOnce() + Send + 'static,
-) -> io::Result<()> {
-    use std::{io::Read as _, os::fd::FromRawFd as _};
-    let mut ends = [0; 2];
-    // SAFETY: plain syscalls; both ends are owned right after.
-    if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    for end in ends {
-        // SAFETY: as above, on descriptors just made.
-        unsafe { libc::fcntl(end, libc::F_SETFD, libc::FD_CLOEXEC) };
-    }
-    let mut reader = unsafe { std::fs::File::from_raw_fd(ends[0]) };
-    pipe.store(ends[1], Ordering::Relaxed);
-    // SAFETY: the handler only writes to a pipe.
+extern "C" fn on_ask(signal: libc::c_int) {
+    // Only what is async-signal-safe: one `write`, and `errno` kept for
+    // whatever call the signal interrupted.
+    let byte = match signal {
+        libc::SIGTERM => LEAVE,
+        libc::SIGUSR1 => RESTART,
+        _ => CHILD,
+    };
+    let fd = ASKS_PIPE.load(Ordering::Relaxed);
+    // SAFETY: errno is this thread's; the write is a plain syscall on a
+    // descriptor that lives as long as the process, non-blocking: a full
+    // pipe already holds a wake-up.
     unsafe {
-        let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = handler as libc::sighandler_t;
-        action.sa_flags = libc::SA_RESTART;
-        libc::sigemptyset(&mut action.sa_mask);
-        if libc::sigaction(signal, &action, std::ptr::null_mut()) != 0 {
+        let errno = errno();
+        let saved = *errno;
+        libc::write(fd, [byte].as_ptr().cast(), 1);
+        *errno = saved;
+    }
+}
+
+const LEAVE: u8 = b'L';
+const RESTART: u8 = b'R';
+const CHILD: u8 = b'C';
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn errno() -> *mut libc::c_int {
+    unsafe { libc::__errno_location() }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+unsafe fn errno() -> *mut libc::c_int {
+    unsafe { libc::__error() }
+}
+
+/// `SIGTERM`, `SIGUSR1` and `SIGCHLD` into one pipe, read on the thread that
+/// waits: the master's single loop (D312). Handlers, not a mask and
+/// `sigwait`: a blocked signal stays blocked across `exec`, in every
+/// process this one starts; a handler is reset by it.
+pub struct Asks {
+    reader: std::fs::File,
+}
+
+impl Asks {
+    pub fn install(_role: &str) -> io::Result<Self> {
+        use std::os::fd::FromRawFd as _;
+        let mut ends = [0; 2];
+        // SAFETY: plain syscalls; both ends are owned right after.
+        if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
             return Err(io::Error::last_os_error());
         }
-    }
-    std::thread::Builder::new().name(name.into()).spawn(move || {
-        if reader.read(&mut [0u8]).is_ok_and(|n| n > 0) {
-            asked();
+        for end in ends {
+            // SAFETY: as above, on descriptors just made. Non-blocking both:
+            // the handler must never wait, and the reader empties it.
+            unsafe {
+                libc::fcntl(end, libc::F_SETFD, libc::FD_CLOEXEC);
+                libc::fcntl(end, libc::F_SETFL, libc::fcntl(end, libc::F_GETFL) | libc::O_NONBLOCK);
+            }
         }
-    })?;
-    Ok(())
+        if ASKS_PIPE.compare_exchange(-1, ends[1], Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            // SAFETY: the two descriptors just made, closed once.
+            unsafe {
+                libc::close(ends[0]);
+                libc::close(ends[1]);
+            }
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "asks are installed already"));
+        }
+        // SAFETY: the read end, owned from here on.
+        let reader = unsafe { std::fs::File::from_raw_fd(ends[0]) };
+        for signal in [libc::SIGTERM, libc::SIGUSR1, libc::SIGCHLD] {
+            // SAFETY: the handler only writes to a pipe.
+            unsafe {
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = on_ask as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                action.sa_flags = libc::SA_RESTART | if signal == libc::SIGCHLD { libc::SA_NOCLDSTOP } else { 0 };
+                libc::sigemptyset(&mut action.sa_mask);
+                if libc::sigaction(signal, &action, std::ptr::null_mut()) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+        }
+        Ok(Self { reader })
+    }
+
+    pub fn wait(&self, _child: Option<&Child>, timeout: Option<std::time::Duration>) -> super::Asked {
+        use std::io::Read as _;
+        // Rounded up: a wait of 0.4 ms is not a busy loop of zero ones.
+        let millis = timeout.map_or(-1, |left| left.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32);
+        let mut fd = libc::pollfd { fd: self.reader.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one pollfd that lives across the call. Interrupted by the
+        // very signal it waits for, it still finds the byte below.
+        unsafe { libc::poll(&mut fd, 1, millis) };
+        let mut asked = super::Asked::default();
+        let mut bytes = [0u8; 64];
+        while let Ok(read @ 1..) = (&self.reader).read(&mut bytes) {
+            for byte in &bytes[..read] {
+                match *byte {
+                    LEAVE => asked.leave = true,
+                    RESTART => asked.restart = true,
+                    _ => {}
+                }
+            }
+        }
+        asked
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

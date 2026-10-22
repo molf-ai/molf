@@ -126,7 +126,9 @@ fn restore() {
     // The daemon — master and worker — crashes with the window. A new
     // window starts a new daemon, which takes the sessions over.
     let run = app.observer().run();
-    for pid in std::iter::once(daemon).chain(app.workers()) {
+    // The worker first: one that outlives its master by a moment hands
+    // the sessions to a daemon of its own (D312), which is not a crash.
+    for pid in app.workers().into_iter().chain(std::iter::once(daemon)) {
         procs::kill(pid);
     }
     app.kill_window();

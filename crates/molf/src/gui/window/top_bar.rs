@@ -183,42 +183,43 @@ impl WindowView {
             return None;
         }
         let theme = cx.theme();
-        let panel = div()
-            .debug_selector(|| "other-build".into())
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.background)
-            .child(
-                v_flex()
-                    .w(rems_from_px(360.))
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .child(SharedString::from(status.title)),
-                    )
-                    .children(
-                        status.detail.into_iter().map(|body| {
+        let panel =
+            div()
+                .debug_selector(|| "other-build".into())
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.background)
+                .child(
+                    v_flex()
+                        .w(rems_from_px(360.))
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .child(SharedString::from(status.title)),
+                        )
+                        .children(status.detail.into_iter().map(|body| {
                             div().text_sm().text_color(theme.muted_foreground).child(SharedString::from(body))
-                        }),
-                    )
-                    .child(
-                        h_flex().child(
-                            Button::new("other-build-restart")
-                                .debug_selector(|| "other-build-restart".into())
-                                .label(crate::gui::host::status::label(action))
-                                .when(action.ends_sessions(), |button| button.danger())
-                                .small()
-                                .on_click(move |_, _, cx| shell::later(cx, move |shell, cx| shell.act_on(LOCAL, action, cx))),
+                        }))
+                        .child(
+                            h_flex().child(
+                                Button::new("other-build-restart")
+                                    .debug_selector(|| "other-build-restart".into())
+                                    .label(crate::gui::host::status::label(action))
+                                    .when(action.ends_sessions(), |button| button.danger())
+                                    .small()
+                                    .on_click(move |_, _, cx| {
+                                        shell::later(cx, move |shell, cx| shell.act_on(LOCAL, action, cx))
+                                    }),
+                            ),
                         ),
-                    ),
-            )
-            .into_any_element();
+                )
+                .into_any_element();
         Some((panel, shell.list_edge() == molf_layout::ListEdge::Right))
     }
 

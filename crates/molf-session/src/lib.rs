@@ -44,8 +44,8 @@ use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
 pub use process::Foreground;
-use pty::{Terminal, spawn_threads};
 pub use pty::{HoldPlace, Pending, find_holder};
+use pty::{Terminal, spawn_threads};
 pub use pwd::{Location, decode_pwd};
 pub use status::{ProgramStatus, StatusState};
 
@@ -465,7 +465,13 @@ impl Session {
     /// already read it, and the rest as live output. `launch` gives the
     /// engine's settings and the size of a screen started clean; what it
     /// names to run is not run.
-    pub fn adopt(pending: Pending, id: PtyId, launch: &Launch, read_until: u64, listener: Listener) -> io::Result<Adopted> {
+    pub fn adopt(
+        pending: Pending,
+        id: PtyId,
+        launch: &Launch,
+        read_until: u64,
+        listener: Listener,
+    ) -> io::Result<Adopted> {
         let (terminal, ends, kept) = Terminal::adopt(pending)?;
         let adopted = Self::assemble(id, terminal, ends, kept, launch, read_until, listener);
         adopted.session.checkpoint();

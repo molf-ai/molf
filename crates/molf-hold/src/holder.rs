@@ -505,7 +505,8 @@ impl Holder {
 /// under `umask 077`. Whoever can connect gets the terminal.
 fn listen(dir: &Path, socket: &Path) -> io::Result<UnixListener> {
     let path = CString::new(dir.as_os_str().as_encoded_bytes()).map_err(io::Error::other)?;
-    if unsafe { libc::mkdir(path.as_ptr(), 0o700) } < 0 && io::Error::last_os_error().kind() != io::ErrorKind::AlreadyExists
+    if unsafe { libc::mkdir(path.as_ptr(), 0o700) } < 0
+        && io::Error::last_os_error().kind() != io::ErrorKind::AlreadyExists
     {
         return Err(io::Error::last_os_error());
     }

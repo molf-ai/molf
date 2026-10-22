@@ -679,7 +679,8 @@ fn the_phone_starts_names_moves_and_stops_sessions() {
     core.stop(host.clone(), busy.id.0);
     assert!(until(|| !noted.stops.lock().unwrap().is_empty()));
     // Windows names the program by its image, `PING`.
-    let stops: Vec<_> = noted.stops.lock().unwrap().iter().map(|(id, at, name)| (*id, *at, name.to_lowercase())).collect();
+    let stops: Vec<_> =
+        noted.stops.lock().unwrap().iter().map(|(id, at, name)| (*id, *at, name.to_lowercase())).collect();
     assert_eq!(stops, [(busy.id.0, busy.incarnation, sleeper.to_string())]);
     assert!(daemon.hub.has_session(busy.id), "asked, not stopped");
     core.stop_session(host.clone(), busy.id.0, busy.incarnation);

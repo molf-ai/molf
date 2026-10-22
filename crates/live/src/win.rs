@@ -289,7 +289,9 @@ impl App {
     /// The holders of this test's sessions (WIN9a): their command line
     /// names its runtime directory.
     pub fn holders(&self) -> Vec<u32> {
-        procs::with_cmdline(|name, line| name.eq_ignore_ascii_case("molf-hold.exe") && procs::mentions(line, &self.root))
+        procs::with_cmdline(|name, line| {
+            name.eq_ignore_ascii_case("molf-hold.exe") && procs::mentions(line, &self.root)
+        })
     }
 
     /// The tray's processes (TR2), found the same way.

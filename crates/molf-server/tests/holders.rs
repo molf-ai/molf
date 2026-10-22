@@ -75,7 +75,8 @@ fn after_a_crash_the_next_daemon_has_the_same_sessions() {
 fn output_while_no_daemon_listens_waits_for_the_next() {
     let daemon = start();
     let peer = connect(&daemon);
-    let script = "printf 'ready>'; read x; echo \"got-$x\"; sleep 0.5; echo later-line; read y; echo \"and-$y\"; exec sleep 60";
+    let script =
+        "printf 'ready>'; read x; echo \"got-$x\"; sleep 0.5; echo later-line; read y; echo \"and-$y\"; exec sleep 60";
     let session = peer.spawn_program(&tmp(), Some(sh()), &["-c", script]);
     let mut screen = peer.attach(session.id);
     assert!(peer.wait_for_text(session.id, &mut screen, "ready>"));

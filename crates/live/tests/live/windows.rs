@@ -189,9 +189,7 @@ fn restore() {
     // `molf --stop` ends everything: the holders and the ping with them.
     assert!(app.run_molf(&["--stop"]).success());
     wait_until("the holders gone", Duration::from_secs(15), || app.holders().is_empty().then_some(()));
-    wait_until("the ping gone with its session", Duration::from_secs(15), || {
-        (!procs::alive(sleeper)).then_some(())
-    });
+    wait_until("the ping gone with its session", Duration::from_secs(15), || (!procs::alive(sleeper)).then_some(()));
 }
 
 /// The tray's process lives exactly as long as the daemon (TR2) and is a

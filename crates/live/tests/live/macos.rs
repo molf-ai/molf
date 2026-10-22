@@ -103,11 +103,7 @@ fn restore() {
     app.wait_output(&mark, SOON);
     let daemon = app.daemons()[0];
     let sleeper = wait_until("the sleep under a holder", SOON, || {
-        app.holders()
-            .into_iter()
-            .flat_map(procs::descendants)
-            .find(|(_, line)| line == "sleep 600")
-            .map(|(pid, _)| pid)
+        app.holders().into_iter().flat_map(procs::descendants).find(|(_, line)| line == "sleep 600").map(|(pid, _)| pid)
     });
     let before = app.sessions().unwrap();
     let layout = app.wait_layout("two windows with bounds", |l| {

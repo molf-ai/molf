@@ -167,10 +167,9 @@ fn standing(state: &LinkState, local: bool, listed: bool, trying: bool) -> Stand
         // A daemon that keeps its sessions is replaced by no window but at
         // the window's start: an older window here is reopened as the newer
         // build, and another host is given this build without a loss.
-        LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) if local => Standing {
-            foot: true,
-            ..standing(ActionNeeded, Reason::Updated, Level::Attention, Some(Action::Reopen))
-        },
+        LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) if local => {
+            Standing { foot: true, ..standing(ActionNeeded, Reason::Updated, Level::Attention, Some(Action::Reopen)) }
+        }
         LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) => Standing {
             foot: true,
             ..standing(ActionNeeded, Reason::OtherBuildKept, Level::Attention, Some(Action::Bring))

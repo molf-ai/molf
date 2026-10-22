@@ -68,8 +68,11 @@ pub(crate) fn chosen_conpty() -> Option<PathBuf> {
     CHOSEN
         .get_or_init(|| {
             let forced_system = std::env::var_os("MOLF_CONPTY").is_some_and(|v| v == "system");
-            let own =
-                if forced_system { None } else { conpty_dirs().into_iter().find(|dir| dir.join("conpty.dll").is_file()) };
+            let own = if forced_system {
+                None
+            } else {
+                conpty_dirs().into_iter().find(|dir| dir.join("conpty.dll").is_file())
+            };
             match &own {
                 Some(dir) => tracing::info!(dir = %dir.display(), "ConPTY: molf's own"),
                 None => tracing::info!("ConPTY: the system's"),

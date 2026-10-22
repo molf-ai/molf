@@ -52,6 +52,7 @@ use molf_proto::Update;
 use molf_settings::DaemonSettings;
 
 use crate::{
+    Words,
     clock::Clock,
     entry::Entry,
     launch::Launcher,
@@ -61,7 +62,6 @@ use crate::{
     signal::Signal,
     timing::Timing,
     tray::Tray,
-    Words,
 };
 
 /// How long `Shutdown` waits for ptys to end after SIGHUP before leaving.

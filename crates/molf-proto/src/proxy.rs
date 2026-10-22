@@ -104,7 +104,12 @@ mod tests {
         let mismatch = br#"{"status":"build_mismatch","daemon":"a1b2c3d","proxy":"e4f5g6h","sessions":null}"#;
         assert_eq!(
             ProxyStatus::parse(mismatch).unwrap(),
-            ProxyStatus::BuildMismatch { daemon: "a1b2c3d".into(), proxy: "e4f5g6h".into(), sessions: None, keeps: false }
+            ProxyStatus::BuildMismatch {
+                daemon: "a1b2c3d".into(),
+                proxy: "e4f5g6h".into(),
+                sessions: None,
+                keeps: false
+            }
         );
         assert_eq!(ProxyStatus::parse(br#"{"status":"failed"}"#).unwrap(), ProxyStatus::Failed { log: None });
         assert_eq!(ProxyStatus::parse(br#"{"status":"sleeping"}"#).unwrap(), ProxyStatus::Unknown);

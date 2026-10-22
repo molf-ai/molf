@@ -416,7 +416,12 @@ impl Remote {
                 (crate::askpass::HOST.into(), name.clone().into()),
             ],
         });
-        Self { ssh: Arc::new(Ssh::new(name, &dirs.runtime, askpass)), encoding, replace: Arc::default(), brought: Arc::default() }
+        Self {
+            ssh: Arc::new(Ssh::new(name, &dirs.runtime, askpass)),
+            encoding,
+            replace: Arc::default(),
+            brought: Arc::default(),
+        }
     }
 }
 

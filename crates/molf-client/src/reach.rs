@@ -824,7 +824,10 @@ mod tests {
             Body { unix: r#"echo '{"status":"failed"}'"#, windows: r#"echo {"status":"failed"}"# },
             INSTALL_STALL,
         );
-        assert_eq!(ssh.connect("abc123", false, false).err(), Some(Unreached::Answered(ProxyStatus::Failed { log: None })));
+        assert_eq!(
+            ssh.connect("abc123", false, false).err(),
+            Some(Unreached::Answered(ProxyStatus::Failed { log: None }))
+        );
     }
 
     /// A status line of a known status with a field this build cannot

@@ -23,7 +23,8 @@ fn main() {
     let rev = std::fs::read_to_string(&pin)
         .ok()
         .and_then(|text| {
-            text.lines().find_map(|line| line.strip_prefix("rev = ").map(|rev| rev.trim().trim_matches('"').to_string()))
+            text.lines()
+                .find_map(|line| line.strip_prefix("rev = ").map(|rev| rev.trim().trim_matches('"').to_string()))
         })
         .unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=GHOSTTY_REV={rev}");

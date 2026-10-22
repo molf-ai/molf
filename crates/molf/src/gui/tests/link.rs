@@ -118,7 +118,11 @@ fn a_window_asked_for_before_the_list_is_opened_after_it(cx: &mut TestAppContext
     let daemon = Daemon::default();
     *daemon.0.before_list.borrow_mut() = vec![
         Update::OpenWindow { request_id: "raise".into(), cwd: None, stop_all: false },
-        Update::OpenWindow { request_id: "open".into(), cwd: Some(molf_proto::WirePath::new("/elsewhere")), stop_all: false },
+        Update::OpenWindow {
+            request_id: "open".into(),
+            cwd: Some(molf_proto::WirePath::new("/elsewhere")),
+            stop_all: false,
+        },
     ];
     launch(cx, daemon.clone());
 
@@ -398,7 +402,8 @@ fn a_restarting_daemon_is_not_news_for_its_first_seconds(cx: &mut TestAppContext
     let events = daemon.0.events.borrow().clone().expect("connected");
     events.send(DriverEvent::Closed { intended: false });
     cx.run_until_parked();
-    let kind = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).status(crate::gui::table::LOCAL).kind);
+    let kind =
+        |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).status(crate::gui::table::LOCAL).kind);
     assert_eq!(kind(cx), molf_core::status::Kind::Connected, "still shown as it was");
     assert!(!cx.update(|cx| shell::shell(cx).read(cx).quitting()));
     cx.executor().advance_clock(crate::gui::host::reach::RECONNECT_AFTER);

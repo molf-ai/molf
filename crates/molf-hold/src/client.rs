@@ -356,13 +356,9 @@ impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Refused::Io(error) => write!(f, "{error}"),
-            Refused::Version(hello) => write!(
-                f,
-                "holder protocol {} is outside {}..={}",
-                hello.version,
-                crate::VERSION_MIN,
-                crate::VERSION
-            ),
+            Refused::Version(hello) => {
+                write!(f, "holder protocol {} is outside {}..={}", hello.version, crate::VERSION_MIN, crate::VERSION)
+            }
         }
     }
 }
@@ -429,8 +425,9 @@ fn open(socket: &Path) -> io::Result<Stream> {
 /// holder the pipe must belong to.
 #[cfg(windows)]
 fn open(marker: &Path) -> io::Result<Stream> {
-    let (_, pid) = parse_socket_name(marker)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("not a holder's name: {}", marker.display())))?;
+    let (_, pid) = parse_socket_name(marker).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, format!("not a holder's name: {}", marker.display()))
+    })?;
     let name = std::fs::read_to_string(marker)?;
     Ok(std::sync::Arc::new(crate::pipe::Pipe::open(name.trim(), pid, HELLO_WITHIN)?))
 }

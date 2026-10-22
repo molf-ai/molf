@@ -43,7 +43,9 @@ fn held_programs(dirs: &Dirs) -> Vec<(u32, String)> {
     let runtime = dirs.holders().to_string_lossy().to_lowercase();
     all.iter()
         .filter(|entry| entry.name.eq_ignore_ascii_case("molf-hold.exe"))
-        .filter(|entry| inspect::full_command_line(entry.pid).is_some_and(|line| line.to_lowercase().contains(&runtime)))
+        .filter(|entry| {
+            inspect::full_command_line(entry.pid).is_some_and(|line| line.to_lowercase().contains(&runtime))
+        })
         .flat_map(|holder| inspect::children(&all, holder.pid))
         .filter(|child| !inspect::is_console_host(&child.name))
         .map(|child| (child.pid, child.name))

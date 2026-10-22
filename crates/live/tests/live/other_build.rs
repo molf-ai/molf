@@ -108,7 +108,8 @@ fn other_build_with_holders_is_replaced_and_the_sessions_stay() {
         let mark = format!("kept-{}", nonce());
         app.command(&format!("sh -c 'echo {mark}; sleep 600'"));
         app.wait_output(&mark, SOON);
-        let sleeper = wait_until("the sleep", SOON, || procs::started_in(app.root(), &["sleep", "600"]).first().copied());
+        let sleeper =
+            wait_until("the sleep", SOON, || procs::started_in(app.root(), &["sleep", "600"]).first().copied());
         let before = app.sessions().unwrap();
         app.kill_window();
         let old = pretend_other_build_with_holders(&app, wire);

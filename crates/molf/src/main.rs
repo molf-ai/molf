@@ -176,9 +176,7 @@ fn main() {
     // the daemon's log.
     logging::init(match cli.role {
         Role::Tray => logging::Role::Daemon,
-        Role::Window | Role::Status | Role::Stop | Role::Restart | Role::Pair | Role::Devices => {
-            logging::Role::Window
-        }
+        Role::Window | Role::Status | Role::Stop | Role::Restart | Role::Pair | Role::Devices => logging::Role::Window,
     });
     let dirs = Dirs::resolve(&cli.dir_flags);
 

@@ -170,7 +170,8 @@ fn name_of(device: &cpal::Device) -> Option<String> {
 /// The named microphone, or the default one: a name that is not there any
 /// more — unplugged, renamed — falls back rather than failing.
 fn input_device(host: &cpal::Host, name: Option<&str>) -> Option<cpal::Device> {
-    let named = name.and_then(|name| host.input_devices().ok()?.find(|device| name_of(device).as_deref() == Some(name)));
+    let named =
+        name.and_then(|name| host.input_devices().ok()?.find(|device| name_of(device).as_deref() == Some(name)));
     named.or_else(|| host.default_input_device())
 }
 

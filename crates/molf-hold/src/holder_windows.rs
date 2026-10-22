@@ -33,9 +33,7 @@ use std::{
 
 use windows_sys::{
     Win32::{
-        Foundation::{
-            ERROR_INVALID_PARAMETER, HANDLE, HANDLE_FLAG_INHERIT, S_OK, SetHandleInformation,
-        },
+        Foundation::{ERROR_INVALID_PARAMETER, HANDLE, HANDLE_FLAG_INHERIT, S_OK, SetHandleInformation},
         System::{
             Console::{
                 COORD, GetStdHandle, HPCON, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,

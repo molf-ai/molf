@@ -143,7 +143,9 @@ pub fn daemon(dirs: &Dirs) -> Daemon {
     }
     let text = std::fs::read_to_string(dirs.lock()).unwrap_or_default();
     match parse(&text) {
-        Some((pid, build, wire, holders)) if crate::process::alive(pid) => Daemon::Running { pid, build, wire, holders },
+        Some((pid, build, wire, holders)) if crate::process::alive(pid) => {
+            Daemon::Running { pid, build, wire, holders }
+        }
         _ => Daemon::Changing,
     }
 }

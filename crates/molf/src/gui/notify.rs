@@ -71,9 +71,7 @@ mod system {
         /// test platform records the notes all the same.
         pub fn connect(clicked: impl Fn(Key) + Send + 'static, cx: &gpui_kit::App) -> Option<Self> {
             #[cfg(all(target_os = "macos", not(test)))]
-            if objc2_foundation::NSBundle::mainBundle().bundleIdentifier().is_none() {
-                return None;
-            }
+            objc2_foundation::NSBundle::mainBundle().bundleIdentifier()?;
             cx.on_system_notification_response(move |response, _| {
                 if let Some(session) = session_of_tag(&response.tag) {
                     clicked(session);

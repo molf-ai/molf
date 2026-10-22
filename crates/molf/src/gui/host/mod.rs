@@ -310,10 +310,8 @@ impl Shell {
         // Written down before the next window reads it.
         self.save(cx);
         self.flush();
-        let started = std::process::Command::new(&window)
-            .args(self.dirs().as_args())
-            .stdin(std::process::Stdio::null())
-            .spawn();
+        let started =
+            std::process::Command::new(&window).args(self.dirs().as_args()).stdin(std::process::Stdio::null()).spawn();
         match started {
             Ok(_) => self.quit(cx),
             Err(error) => tracing::warn!("{} not started: {error}", window.display()),

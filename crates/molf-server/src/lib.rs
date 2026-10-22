@@ -120,7 +120,8 @@ pub fn worker(
     // they are here. Somebody quicker holds it already: this worker leaves
     // the sessions to that daemon, as a restart does.
     let orphaned: Arc<std::sync::Mutex<Option<lifecycle::DaemonLock>>> = Arc::default();
-    let (asked, kept, dirs, build_) = (daemon.hub.clone(), orphaned.clone(), daemon.hub.dirs.clone(), build.to_string());
+    let (asked, kept, dirs, build_) =
+        (daemon.hub.clone(), orphaned.clone(), daemon.hub.dirs.clone(), build.to_string());
     molf_platform::process::on_input_closed(move || match take_orphaned_lock(&dirs, &build_) {
         Ok(Some(lock)) => {
             tracing::warn!("the master is gone; the worker holds the lock now");

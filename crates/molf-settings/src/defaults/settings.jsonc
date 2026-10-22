@@ -38,7 +38,10 @@
     "copy_on_select": false,
     // Linux only: a selection lands in the primary selection and the middle
     // button pastes it. The key does not exist on macOS.
-    "primary_selection": true
+    "primary_selection": true,
+    // macOS only: "ghostty" draws with Ghostty's renderer over the session's
+    // own output; "molf" draws the daemon's screens as before.
+    "renderer": "ghostty"
   },
   "sidebar": {
     // Where the session list sits: "left" or "right".

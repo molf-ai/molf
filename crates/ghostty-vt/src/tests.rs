@@ -1129,6 +1129,48 @@ mod snapshot {
         assert_eq!(text_of(&frame_of(&back))[0], "compressed line 0");
     }
 
+    fn with_phantom_counts(snapshot: &[u8]) -> Vec<u8> {
+        let mut bytes = snapshot.to_vec();
+        let mut at = 10;
+        while at < bytes.len() {
+            let tag = u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+            let payload = at + 10;
+            let end = payload + u32::from_le_bytes(bytes[at + 2..at + 6].try_into().unwrap()) as usize;
+            if tag == 3 {
+                for (field, phantoms) in [(payload + 4, 900u16), (payload + 6, 3)] {
+                    let count = u16::from_le_bytes([bytes[field], bytes[field + 1]]) + phantoms;
+                    bytes[field..field + 2].copy_from_slice(&count.to_le_bytes());
+                }
+                let crc = crate::snapshot::crc32c(bytes[at..at + 6].iter().chain(&bytes[payload..end]));
+                bytes[at + 6..payload].copy_from_slice(&crc.to_le_bytes());
+            }
+            at = end;
+        }
+        bytes
+    }
+
+    #[test]
+    fn pages_that_overcount_their_styles_and_links_are_recounted_from_their_framing() {
+        let mut term = term();
+        for line in 0..2000 {
+            let id = if line % 2 == 0 { format!("id={line}") } else { String::new() };
+            term.feed(
+                format!(
+                    "\x1b[38;5;{}m{line} \x1b]8;{id};file:///tmp/{line}\x1b\\link\x1b]8;;\x1b\\ e\u{301}\x1b[0m\r\n",
+                    line % 40
+                )
+                .as_bytes(),
+            );
+        }
+        let honest = term.snapshot().unwrap();
+        let overcounted = with_phantom_counts(&honest);
+        assert_ne!(overcounted, honest);
+        assert_eq!(crate::snapshot::recounted(&overcounted), Some(honest));
+        let back = Term::restore(&overcounted, 5000).unwrap();
+        assert_eq!(text_of(&frame_of(&back)), text_of(&frame_of(&term)));
+        assert_eq!(back.scrollbar(), term.scrollbar());
+    }
+
     #[test]
     fn garbage_is_refused_not_a_crash() {
         assert!(Term::restore(b"not a snapshot", 1000).is_err());

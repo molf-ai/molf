@@ -53,6 +53,7 @@ libc.workspace = true
 tracing-android = "0.2"
 
 [dev-dependencies]
+ghostty-vt.workspace = true
 molf-daemon.workspace = true
 molf-agents.workspace = true
 tempfile = "3"

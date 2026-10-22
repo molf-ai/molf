@@ -55,6 +55,10 @@ pub enum InputEvent {
     Focus {
         focused: bool,
     },
+    Bytes {
+        #[serde(with = "serde_bytes")]
+        data: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

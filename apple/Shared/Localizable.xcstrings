@@ -221,6 +221,17 @@
         }
       }
     },
+    "closeOtherTabs" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Other Tabs"
+          }
+        }
+      }
+    },
     "closePane" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -250,6 +261,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Close tab?"
+          }
+        }
+      }
+    },
+    "closeTabsMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Still running: %(programs)@. Closing the tabs stops them."
+          }
+        }
+      }
+    },
+    "closeTabsTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close tabs?"
+          }
+        }
+      }
+    },
+    "closeTabsToTheRight" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Tabs to the Right"
           }
         }
       }
@@ -460,6 +504,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Find…"
+          }
+        }
+      }
+    },
+    "findCount" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld of %2$lld"
           }
         }
       }

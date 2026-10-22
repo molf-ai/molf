@@ -30,6 +30,7 @@ use molf_tls::{Fingerprint, Identity};
 
 use crate::{
     api::Listener,
+    mirror::MirrorSink,
     types::{AgentDot, HostState},
 };
 
@@ -225,10 +226,28 @@ struct HostModel {
     /// The live connection, while there is one: what input goes through.
     client: Option<Arc<Client>>,
     showings: HashMap<SessionId, Showing>,
+    mirrors: HashMap<SessionId, Mirroring>,
+    mirrorable: bool,
     /// Sessions `molf <folder>` asked the window to open (A4), until the
     /// interface takes them.
     opened: Vec<u64>,
     problems: Vec<molf_proto::DaemonProblem>,
+}
+
+struct Mirroring {
+    sink: Arc<dyn MirrorSink>,
+    size: Option<(u16, u16)>,
+}
+
+fn send_mirror(client: &Client, session: SessionId, size: Option<(u16, u16)>) {
+    client.request_with(Call::Mirror { session }, move |result| {
+        if let CallResult::Error(error) = result {
+            tracing::warn!(session = session.0, "mirror refused: {error}");
+        }
+    });
+    if let Some((cols, rows)) = size {
+        client.send(Call::Resize { session, cols, rows, overscan: 0 });
+    }
 }
 
 /// What reaches the host's thread: the connection's events, the answers
@@ -325,6 +344,11 @@ impl HostLink {
         let _ = self.to_worker.send(msg);
     }
 
+    pub fn mirrorable(&self) -> bool {
+        let model = self.model.lock().unwrap();
+        model.client.is_some() && model.mirrorable
+    }
+
     pub fn connected(&self) -> bool {
         self.model.lock().unwrap().client.is_some()
     }
@@ -369,6 +393,39 @@ impl HostLink {
                 let _ = to_worker.send(Msg::Attached(generation, session, Box::new(result)));
             },
         );
+    }
+
+    pub fn mirror(&self, session: SessionId, sink: Arc<dyn MirrorSink>) {
+        let client = {
+            let mut model = self.model.lock().unwrap();
+            model.mirrors.insert(session, Mirroring { sink, size: None });
+            model.client.clone().filter(|_| model.mirrorable)
+        };
+        if let Some(client) = client {
+            send_mirror(&client, session, None);
+        }
+    }
+
+    pub fn unmirror(&self, session: SessionId) {
+        let client = {
+            let mut model = self.model.lock().unwrap();
+            model.mirrors.remove(&session).and(model.client.clone())
+        };
+        if let Some(client) = client {
+            client.send(Call::Detach { session });
+        }
+    }
+
+    pub fn mirror_resize(&self, session: SessionId, cols: u16, rows: u16) {
+        let client = {
+            let mut model = self.model.lock().unwrap();
+            let Some(mirroring) = model.mirrors.get_mut(&session) else { return };
+            mirroring.size = Some((cols, rows));
+            model.client.clone().filter(|_| model.mirrorable)
+        };
+        if let Some(client) = client {
+            client.send(Call::Resize { session, cols, rows, overscan: 0 });
+        }
     }
 
     /// The live connection, if there is one right now. Handed out for a call
@@ -781,6 +838,7 @@ impl Worker {
                 model.run = Some(hello.run.clone());
             }
             model.home = hello.home.map(|home| home.0);
+            model.mirrorable = hello.mirror;
         }
         // The seat comes before any attach: a local client without it only looks (DM8).
         if window && let CallResult::Error(error) = client.call_blocking(Call::RegisterGui, ANSWER) {
@@ -795,13 +853,18 @@ impl Worker {
                 return false;
             }
         }
-        let showings: Vec<(SessionId, u16, u16)> = {
+        let (showings, mirrors): (Vec<(SessionId, u16, u16)>, Vec<(SessionId, Option<(u16, u16)>)>) = {
             let mut model = self.model.lock().unwrap();
             model.client = Some(client.clone());
             // A showing of a session the daemon no longer has is over.
-            let HostModel { sessions, showings, .. } = &mut *model;
+            let HostModel { sessions, showings, mirrors, .. } = &mut *model;
             showings.retain(|id, _| sessions.contains(*id));
-            model.showings.iter().map(|(id, s)| (*id, s.cols, s.rows)).collect()
+            mirrors.retain(|id, _| sessions.contains(*id));
+            let mirrors = match model.mirrorable {
+                true => model.mirrors.iter().map(|(id, m)| (*id, m.size)).collect(),
+                false => Vec::new(),
+            };
+            (model.showings.iter().map(|(id, s)| (*id, s.cols, s.rows)).collect(), mirrors)
         };
         self.set_state(HostState::Connected);
         self.listener.sessions_changed(self.host());
@@ -809,6 +872,9 @@ impl Worker {
         tracing::info!(host = self.short(), showings = showings.len(), "session list received");
         for (session, cols, rows) in showings {
             self.reattach(&client, session, cols, rows);
+        }
+        for (session, size) in mirrors {
+            send_mirror(&client, session, size);
         }
         loop {
             if self.stopping() {
@@ -910,6 +976,12 @@ impl Worker {
                     Err((cols, rows)) => self.reattach(client, delta.session, cols, rows),
                 }
             }
+            Update::Mirror { session, frames } => {
+                let sink = self.model.lock().unwrap().mirrors.get(&session).map(|m| m.sink.clone());
+                if let Some(sink) = sink {
+                    sink.chunks(frames.into_iter().map(Into::into).collect());
+                }
+            }
             Update::MobileSettings { extra_keys } => {
                 self.model.lock().unwrap().extra_keys = Some(extra_keys);
                 self.listener.settings_changed(self.host());
@@ -971,6 +1043,7 @@ impl Worker {
                     let mut model = self.model.lock().unwrap();
                     if let Update::SessionRemoved { session } = &other {
                         model.showings.remove(session);
+                        model.mirrors.remove(session);
                     }
                     model.sessions.apply(&other)
                 };

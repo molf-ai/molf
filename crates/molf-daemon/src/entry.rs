@@ -135,6 +135,10 @@ impl Entry {
         self.live.lock().unwrap().as_ref().map(|live| live.session.clone())
     }
 
+    pub fn live_incarnation(&self) -> Option<(Arc<Session>, u32)> {
+        self.live.lock().unwrap().as_ref().map(|live| (live.session.clone(), live.incarnation))
+    }
+
     pub fn incarnation(&self) -> u32 {
         self.incarnation.load(Ordering::Acquire)
     }

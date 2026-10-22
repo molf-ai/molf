@@ -121,6 +121,9 @@ pub enum Call {
     Detach {
         session: SessionId,
     },
+    Mirror {
+        session: SessionId,
+    },
     /// A new size for the showing, and the rows it now wants around its
     /// viewport (`Attach::overscan`): a taller window runs further ahead.
     Resize {
@@ -353,6 +356,8 @@ pub struct ServerHello {
     /// shows them from `~`. A phone has no other way to know it; `None`
     /// when the daemon has none.
     pub home: Option<WirePath>,
+    #[serde(default)]
+    pub mirror: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -432,6 +437,10 @@ pub enum Update {
     Screen {
         delta: ScreenDelta,
     },
+    Mirror {
+        session: SessionId,
+        frames: Vec<MirrorFrame>,
+    },
     /// Title and bell: what the engine noticed (T19). The mouse mode rides
     /// in the screen delta instead (D107), so a client that attaches later
     /// knows it at once.
@@ -504,6 +513,23 @@ pub enum Update {
     DaemonSettings(DaemonSettingsState),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "f", rename_all = "snake_case")]
+pub enum MirrorFrame {
+    Snapshot {
+        #[serde(with = "serde_bytes")]
+        data: Vec<u8>,
+    },
+    Output {
+        #[serde(with = "serde_bytes")]
+        data: Vec<u8>,
+    },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
+}
+
 /// A code and its data; the words are the window's (L5). `detail` is what
 /// the operating system or the parser said, verbatim and untranslated: for
 /// an explicitly opened "details", never the label.
@@ -547,4 +573,15 @@ pub enum DaemonProblem {
         path: WirePath,
         detail: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ServerHello;
+
+    #[test]
+    fn a_daemon_that_never_heard_of_mirrors_offers_none() {
+        let older = r#"{"daemon_version":"0.1.0","run":"r","uptime_secs":1,"home":null}"#;
+        assert!(!serde_json::from_str::<ServerHello>(older).unwrap().mirror);
+    }
 }

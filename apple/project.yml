@@ -48,6 +48,11 @@ aggregateTargets:
           - $(SRCROOT)/build/headers/molf_mobileFFI.h
           - $(SRCROOT)/build/headers/module.modulemap
           - $(SRCROOT)/build/$(PLATFORM_NAME)/libmolf_mobile.a
+      - name: GhosttyKit
+        script: '"$SRCROOT/ghostty.sh"'
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/build/GhosttyKit.xcframework/macos-arm64/libghostty-internal.a
 targets:
   molf-ios:
     type: application
@@ -156,6 +161,8 @@ targets:
     platform: macOS
     dependencies:
       - target: molf-core-mac
+      - framework: build/GhosttyKit.xcframework
+        embed: false
     sources:
       - path: Mac
       - path: Shared
@@ -184,6 +191,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Mac/molf.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+        OTHER_LDFLAGS: "$(inherited) -lc++ -framework Carbon -framework Metal -framework QuartzCore -framework CoreText -framework IOSurface -framework CoreVideo"
     info:
       path: Mac/Info.plist
       properties:

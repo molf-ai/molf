@@ -50,7 +50,7 @@
   "terminal": {
     "font_family": "Lilex", "font_size": 13, "palette": null, "cursor": "block",
     "bell": "visual", "confirm_multiline_paste": true, "confirm_close": true,
-    "copy_on_select": false, "primary_selection": true
+    "copy_on_select": false, "primary_selection": true, "renderer": "ghostty"
   },
   "sidebar": { "side": "left" },
   "agent": { "notify": "done", "sound": "system" },

@@ -22,7 +22,7 @@
     # input serves the package, and the two move together. Not a flake — only
     # nix/libghostty-vt.nix and the zig cache next to it are used.
     ghostty = {
-      url = "github:ghostty-org/ghostty/76e568b475fe88f5506be33ad1a684f3c1eae85e";
+      url = "github:ghostty-org/ghostty/5f5495826c7ad143c113c25f40cf2ef39d55e459";
       flake = false;
     };
   };

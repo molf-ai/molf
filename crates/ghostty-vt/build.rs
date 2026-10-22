@@ -59,7 +59,12 @@ fn main() {
             out.join("lib")
         }
     };
-    assert!(lib_dir.join("libghostty-vt.a").exists(), "libghostty-vt.a not found in {}", lib_dir.display());
-    println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    let archive = lib_dir.join("libghostty-vt.a");
+    assert!(archive.exists(), "libghostty-vt.a not found in {}", lib_dir.display());
+    // The archive alone: beside a libghostty-vt.dylib, Apple's linker takes the dylib for `-l`.
+    let alone = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("archive");
+    std::fs::create_dir_all(&alone).expect("a directory for the archive");
+    std::fs::copy(&archive, alone.join("libghostty-vt.a")).expect("the archive copied");
+    println!("cargo:rustc-link-search=native={}", alone.display());
     println!("cargo:rustc-link-lib=static=ghostty-vt");
 }

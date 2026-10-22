@@ -115,8 +115,18 @@ fn the_real_cli_is_found_behind_the_shim_and_gets_the_hooks() {
     let report = world.reported("claude");
     assert_eq!(
         report[2..],
-        ["[--plugin-dir]".to_string(), format!("[{}]", plugin.display()), "[-p]".into(), "[hello]".into()]
+        [
+            "[--plugin-dir]".to_string(),
+            format!("[{}]", plugin.display()),
+            "[--plugin-dir]".into(),
+            format!("[{}]", plugin.join("status").display()),
+            "[-p]".into(),
+            "[hello]".into()
+        ]
     );
+    for file in [".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/status.ts"] {
+        assert!(plugin.join("status").join(file).is_file(), "{file}");
+    }
 }
 
 #[test]
@@ -197,7 +207,7 @@ fn the_users_own_settings_flag_keeps_the_hooks() {
         let report = world.reported("claude");
         assert_ne!(report[1], "run=unset", "{report:?}");
         assert_eq!(report[2], "[--plugin-dir]", "{report:?}");
-        assert_eq!(report[4..], typed.iter().map(|word| format!("[{word}]")).collect::<Vec<_>>()[..], "{report:?}");
+        assert_eq!(report[6..], typed.iter().map(|word| format!("[{word}]")).collect::<Vec<_>>()[..], "{report:?}");
     }
 }
 
@@ -306,9 +316,9 @@ fn somebody_elses_path_walking_wrapper_does_not_make_a_loop() {
     let out = world.run("claude", &world.path(&[&world.shims, &theirs, &world.real]), true, &["-p"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let report = world.reported("claude");
-    // Through theirs exactly once, with our hooks added exactly once.
+    // Through theirs exactly once, with our two plugins added exactly once.
     assert_eq!(report.iter().filter(|line| *line == "[--theirs]").count(), 1, "{report:?}");
-    assert_eq!(report.iter().filter(|line| *line == "[--plugin-dir]").count(), 1, "{report:?}");
+    assert_eq!(report.iter().filter(|line| *line == "[--plugin-dir]").count(), 2, "{report:?}");
     assert_eq!(report.last().unwrap(), "[-p]");
 }
 
@@ -326,7 +336,7 @@ fn a_molf_started_inside_a_molf_terminal_still_finds_the_cli() {
     let out = world.run("claude", &world.path(&[&world.shims, &outer, &world.real]), true, &["-p"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let report = world.reported("claude");
-    assert_eq!(report.iter().filter(|line| *line == "[--plugin-dir]").count(), 1, "{report:?}");
+    assert_eq!(report.iter().filter(|line| *line == "[--plugin-dir]").count(), 2, "{report:?}");
     assert_eq!(report.last().unwrap(), "[-p]");
 }
 
@@ -490,8 +500,12 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     stand_in(&world.real, "claude", "2.1.278 (Claude Code)");
     stand_in(&world.real, "codex", "codex-cli 0.155.0");
     world.install();
-    let files =
-        [world.shims.join("claude"), world.shims.join("codex"), world.runtime.join("claude-plugin/hooks/hooks.json")];
+    let files = [
+        world.shims.join("claude"),
+        world.shims.join("codex"),
+        world.runtime.join("claude-plugin/hooks/hooks.json"),
+        world.runtime.join("claude-plugin/status/hooks/status.ts"),
+    ];
     let identity = |path: &PathBuf| {
         let meta = fs::symlink_metadata(path).unwrap();
         (meta.ino(), meta.mtime(), meta.mtime_nsec())
@@ -513,7 +527,7 @@ fn installing_again_touches_nothing_and_uninstalling_removes_everything() {
     executable(&moved, "#!/bin/sh\nexit 0\n");
     install_and_wait(&world.shims, &world.runtime, &moved, &world.real);
     assert_eq!(fs::read_link(&link).unwrap(), moved);
-    assert_eq!(files.iter().map(identity).collect::<Vec<_>>(), before[..3]);
+    assert_eq!(files.iter().map(identity).collect::<Vec<_>>(), before[..4]);
 
     uninstall(&world.shims, &world.runtime).unwrap();
     assert_eq!(fs::read_dir(&world.shims).unwrap().count(), 0);

@@ -729,6 +729,64 @@ mod history {
     }
 }
 
+mod mirror {
+    use super::*;
+
+    fn replay(items: Vec<Mirrored>) -> String {
+        let mut replica: Option<Term> = None;
+        for item in items {
+            match item {
+                Mirrored::Snapshot(bytes) => {
+                    replica = Some(Term::restore(&bytes, 10_000).expect("the snapshot decodes"))
+                }
+                Mirrored::Output(bytes) => replica.as_mut().expect("a snapshot first").feed(&bytes),
+                Mirrored::Resize { cols, rows } => replica.as_mut().expect("a snapshot first").resize(cols, rows),
+            }
+        }
+        let mut renderer = Renderer::new();
+        renderer.update(&replica.expect("a snapshot"));
+        frame_text(&renderer.frame())
+    }
+
+    #[test]
+    fn a_snapshot_and_what_follows_it_rebuild_the_engine() {
+        let mut probe = Probe::start(
+            "printf 'before\\n\\033[1;31mhalf'; read line; printf ' after %s\\n' \"$line\"; exec sleep 30",
+        );
+        probe.wait_text("before");
+        let mirror = probe.session.mirror(Box::new(|| {})).expect("a mirror");
+        probe.session.resize(40, 6);
+        probe.session.write(b"typed\r").unwrap();
+        probe.wait_text("after typed");
+        let items = mirror.take().expect("nothing lost");
+        assert!(matches!(items.first(), Some(Mirrored::Snapshot(_))), "the snapshot comes first");
+        assert!(items.contains(&Mirrored::Resize { cols: 40, rows: 6 }));
+        assert_eq!(replay(items), probe.screen());
+    }
+
+    #[test]
+    fn a_mirror_that_falls_too_far_behind_is_lost() {
+        let mut probe = Probe::start(
+            "printf 'ready\\n'; read line; head -c 9000000 /dev/zero | tr '\\0' a; printf 'done\\n'; exec sleep 30",
+        );
+        probe.wait_text("ready");
+        let woken = Arc::new(AtomicU64::new(0));
+        let counter = woken.clone();
+        let mirror = probe
+            .session
+            .mirror(Box::new(move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }))
+            .expect("a mirror");
+        probe.session.write(b"go\r").unwrap();
+        probe.wait_text("done");
+        assert!(woken.load(Ordering::Relaxed) > 0);
+        assert_eq!(mirror.take(), Err(Lost));
+        let again = probe.session.mirror(Box::new(|| {})).expect("a fresh mirror");
+        assert_eq!(replay(again.take().expect("a fresh start")), probe.screen());
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn another_program_cannot_keep_a_terminal_slave_open() {

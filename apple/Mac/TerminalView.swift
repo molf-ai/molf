@@ -341,6 +341,8 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
         return (UInt16(col), UInt16(row))
     }
 
+    private var linkClicked = false
+
     private func programHasMouse(_ event: NSEvent) -> Bool {
         screen?.mouse == true && !event.modifierFlags.contains(.shift)
     }
@@ -374,8 +376,10 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
+        linkClicked = false
         if event.modifierFlags.contains(.command), let (col, row) = cell(at: point),
            let url = model.core.linkAt(host: local, session: session, col: col, row: row).flatMap(URL.init(string:)) {
+            linkClicked = true
             NSWorkspace.shared.open(url)
             return
         }
@@ -388,6 +392,7 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if linkClicked { return }
         if programHasMouse(event) {
             return report(event, kind: 2, button: 1)
         }
@@ -397,6 +402,10 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if linkClicked {
+            linkClicked = false
+            return
+        }
         if programHasMouse(event) {
             report(event, kind: 1, button: 1)
         }
@@ -487,7 +496,7 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
     }
 
     @objc func paste(_ sender: Any?) {
-        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        guard let text = pastedPaths() ?? NSPasteboard.general.string(forType: .string), !text.isEmpty else { return pasteImage() }
         let lines = text.split(whereSeparator: \.isNewline).count
         guard model.look.confirmPaste, lines > 1, let window else {
             return model.core.paste(host: local, session: session, text: text)
@@ -503,10 +512,24 @@ final class TerminalView: NSView, NSTextInputClient, NSMenuItemValidation {
         }
     }
 
+    private func pastedPaths() -> String? {
+        let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.isEmpty ? nil : urls.map { shellEscaped($0.path) }.joined(separator: " ")
+    }
+
+    private func pasteImage() {
+        let pasteboard = NSPasteboard.general
+        guard let data = pasteboard.data(forType: .png)
+            ?? pasteboard.data(forType: .tiff).flatMap({ NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) })
+        else { return }
+        let (core, session) = (model.core, session)
+        Task.detached { _ = core.attachImage(host: local, session: session, data: data, format: "png") }
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(copy(_:)): selection != nil
-        case #selector(paste(_:)): NSPasteboard.general.string(forType: .string) != nil
+        case #selector(paste(_:)): NSPasteboard.general.availableType(from: [.fileURL, .string, .png, .tiff]) != nil
         default: true
         }
     }
@@ -555,6 +578,10 @@ private func paint(with look: Look) -> Painter {
         regular: regular,
         bold: look.font(bold: true),
         cellWidth: ceil(("M" as NSString).size(withAttributes: [.font: regular]).width * 100) / 100,
-        cellHeight: ceil(regular.ascender - regular.descender + regular.leading) + 1
+        cellHeight: lineHeight(regular)
     )
+}
+
+func shellEscaped(_ path: String) -> String {
+    String(path.flatMap { #" \'"`$&|;<>()[]{}*?!#~"#.contains($0) ? ["\\", $0] : [$0] })
 }

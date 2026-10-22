@@ -9,6 +9,7 @@
 //! phone's core stay synchronous.
 
 use std::{
+    future::Future,
     io,
     net::{Ipv4Addr, SocketAddr},
     str::FromStr,
@@ -33,8 +34,17 @@ pub struct Tunnel {
     endpoint: Endpoint,
 }
 
+// One worker, and every future spawned onto it: iroh's network monitor lists
+// interfaces through SystemConfiguration, which crashes when two threads call it at once.
 fn runtime() -> io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("iroh").enable_all().build()
+    tokio::runtime::Builder::new_multi_thread().worker_threads(1).thread_name("iroh").enable_all().build()
+}
+
+fn on_worker<T: Send + 'static>(
+    runtime: &tokio::runtime::Runtime,
+    work: impl Future<Output = io::Result<T>> + Send + 'static,
+) -> io::Result<T> {
+    runtime.block_on(runtime.spawn(work)).map_err(other)?
 }
 
 fn other(error: impl std::fmt::Display) -> io::Error {
@@ -51,7 +61,7 @@ impl Tunnel {
         accept: impl Fn(std::net::TcpStream, SocketAddr) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let runtime = runtime()?;
-        let endpoint = runtime.block_on(async {
+        let endpoint = on_worker(&runtime, async move {
             Endpoint::builder(presets::N0)
                 .secret_key(SecretKey::from_bytes(&secret))
                 .alpns(vec![ALPN.to_vec()])
@@ -59,10 +69,11 @@ impl Tunnel {
                 .await
                 .map_err(other)
         })?;
-        if runtime.block_on(async { tokio::time::timeout(ONLINE, endpoint.online()).await }).is_err() {
+        let waiting = endpoint.clone();
+        if on_worker(&runtime, async move { Ok(tokio::time::timeout(ONLINE, waiting.online()).await.is_err()) })? {
             tracing::warn!("iroh: no relay reached yet; phones on other networks wait until it is");
         }
-        let loopback = runtime.block_on(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))?;
+        let loopback = on_worker(&runtime, TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))?;
         let pairs = Arc::new(Mutex::new(loopback));
         let accept = Arc::new(accept);
         let serving = endpoint.clone();
@@ -87,8 +98,8 @@ impl Tunnel {
     pub fn dial(id: &str) -> io::Result<(Self, SocketAddr)> {
         let daemon = EndpointId::from_str(id).map_err(other)?;
         let runtime = runtime()?;
-        let endpoint = runtime.block_on(async { Endpoint::bind(presets::N0).await.map_err(other) })?;
-        let listener = runtime.block_on(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))?;
+        let endpoint = on_worker(&runtime, async { Endpoint::bind(presets::N0).await.map_err(other) })?;
+        let listener = on_worker(&runtime, TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))?;
         let address = listener.local_addr()?;
         let dialing = endpoint.clone();
         runtime.spawn(async move {
@@ -123,8 +134,9 @@ impl Tunnel {
 impl Drop for Tunnel {
     fn drop(&mut self) {
         let endpoint = self.endpoint.clone();
-        self.runtime.block_on(async move {
+        let _ = on_worker(&self.runtime, async move {
             let _ = tokio::time::timeout(CLOSING, endpoint.close()).await;
+            Ok(())
         });
     }
 }

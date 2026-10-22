@@ -1883,7 +1883,7 @@ impl Shell {
             Update::PairingClosed { id, reason } => self.pairing_closed(id, reason, cx),
             // Only phones are sent this; a window that gets it has nothing
             // to show it on.
-            Update::MobileSettings { .. } => {}
+            Update::MobileSettings { .. } | Update::Mirror { .. } => {}
             Update::Voice { enabled } => {
                 self.voice.enabled = enabled;
                 cx.notify();

@@ -28,6 +28,7 @@ use std::{
 };
 
 mod input;
+mod mirror;
 
 pub use ghostty_vt::{
     Cells, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Progress, ProgressState, Rgb, Scroll,
@@ -36,6 +37,8 @@ pub use ghostty_vt::{
 use ghostty_vt::{Hooks, KeyEvent, NOMINAL_CELL_PIXELS, Renderer, SearchAnchor, Term};
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
 use input::{InputQueue, write_queued};
+use mirror::Mirrors;
+pub use mirror::{Lost, MIRROR_LIMIT, Mirror, Mirrored, Wake};
 use molf_hold::client::{self, Control, Held, Message, Next};
 
 /// One picture of a session and what it is drawn in: the viewport, where it
@@ -279,6 +282,7 @@ struct Shared {
     term: Mutex<Term>,
     /// Everything bound for the pty goes through here; see `input`.
     input: InputQueue,
+    mirrors: Mirrors,
     /// Title and working directory; `bytes` lives apart, in an atomic, so the
     /// reader never takes a lock to count.
     meta: Mutex<Meta>,
@@ -589,6 +593,7 @@ impl Session {
                 listener,
                 term: Mutex::new(term),
                 input: InputQueue::default(),
+                mirrors: Mirrors::default(),
                 meta: Mutex::new(meta),
                 bytes: AtomicU64::new(0),
                 reported: Mutex::new(Vec::new()),
@@ -738,7 +743,11 @@ impl Session {
             return;
         }
         *size = new;
-        self.shared.term.lock().unwrap().resize(new.cols, new.rows);
+        {
+            let mut term = self.shared.term.lock().unwrap();
+            term.resize(new.cols, new.rows);
+            self.shared.mirrors.resize(new.cols, new.rows);
+        }
         let ws = new.winsize();
         unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &ws) };
         drop(size);
@@ -747,6 +756,13 @@ impl Session {
 
     pub fn size(&self) -> Size {
         *self.size.lock().unwrap()
+    }
+
+    pub fn mirror(&self, wake: Wake) -> Result<Arc<Mirror>, ghostty_vt::SnapshotError> {
+        let term = self.shared.term.lock().unwrap();
+        let mirror = Mirror::new(term.snapshot()?, wake);
+        self.shared.mirrors.add(&mirror);
+        Ok(mirror)
     }
 
     /// Case-insensitive search through history and screen. The same query
@@ -1021,6 +1037,7 @@ fn read_from_holder(shared: &Shared, reader: &mut client::Reader) {
                 {
                     let mut term = shared.term.lock().unwrap();
                     term.feed(&bytes);
+                    shared.mirrors.output(&bytes);
                     shared.fed.fetch_add(bytes.len() as u64, Ordering::AcqRel);
                 }
                 shared.bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);

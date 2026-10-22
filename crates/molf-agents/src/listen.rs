@@ -57,7 +57,7 @@
 //! carry a prompt (DM15, DM16). Bad input is dropped, not quoted.
 
 use std::{
-    io::{self, Read},
+    io::{self, Read, Write},
     os::{
         fd::AsRawFd,
         unix::{
@@ -85,6 +85,8 @@ const VERSION: u32 = 2;
 /// `molf-hook` is done within a second. A connection older than this is not a
 /// hook that is slow, it is something that will never finish.
 const CONNECTION_DEADLINE: Duration = Duration::from_secs(10);
+
+const NO_CONTENT: &[u8] = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
 pub struct ListenerHandle {
     socket: PathBuf,
@@ -235,15 +237,17 @@ impl Loop {
             loop {
                 match client.stream.read(&mut chunk) {
                     Ok(0) => {
-                        for event in parse(&client.received) {
-                            if self.stopped.load(Ordering::Acquire) {
-                                break;
-                            }
-                            (self.deliver)(event);
-                        }
+                        self.deliver_all(&client.received);
                         return None;
                     }
-                    Ok(read) => client.received.extend_from_slice(&chunk[..read]),
+                    Ok(read) => {
+                        client.received.extend_from_slice(&chunk[..read]);
+                        if let Some(body) = http_body(&client.received) {
+                            self.deliver_all(body);
+                            let _ = client.stream.write_all(NO_CONTENT);
+                            return None;
+                        }
+                    }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                     Err(_) => return None,
@@ -252,6 +256,27 @@ impl Loop {
         }
         (client.accepted.elapsed() < self.deadline).then_some(client)
     }
+
+    fn deliver_all(&mut self, message: &[u8]) {
+        for event in parse(message) {
+            if self.stopped.load(Ordering::Acquire) {
+                break;
+            }
+            (self.deliver)(event);
+        }
+    }
+}
+
+fn http_body(received: &[u8]) -> Option<&[u8]> {
+    if !received.starts_with(b"POST ") {
+        return None;
+    }
+    let end = received.windows(4).position(|window| window == b"\r\n\r\n")? + 4;
+    let length = std::str::from_utf8(&received[..end]).ok()?.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-length").then(|| value.trim().parse::<usize>().ok()).flatten()
+    })?;
+    received.get(end..end + length)
 }
 
 #[derive(Deserialize)]
@@ -426,6 +451,25 @@ mod tests {
         // The stuck one may still finish, and is served when it does.
         stuck.write_all(b"op\",\"session\":7,\"incarnation\":2,\"run\":\"41-9\"}\n").unwrap();
         stuck.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(bench.next(), Signal::Done);
+    }
+
+    #[test]
+    fn a_plugins_request_is_a_hook_event_answered_on_the_open_connection() {
+        let bench = bench(CONNECTION_DEADLINE);
+        let body = message("turn.complete", r#"{"reason":"aborted"}"#);
+        let (head, tail) = body.split_at(body.len() / 2);
+        let mut stream = connect_past_a_full_backlog(&bench.socket);
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        write!(stream, "POST /hook HTTP/1.1\r\nHost: molf\r\nContent-Length: {}\r\n\r\n{head}", body.len()).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        stream.write_all(tail.as_bytes()).unwrap();
+        assert_eq!(bench.next(), Signal::Idle);
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 204"), "{answer}");
+
+        bench.send(&message("Stop", ""));
         assert_eq!(bench.next(), Signal::Done);
     }
 

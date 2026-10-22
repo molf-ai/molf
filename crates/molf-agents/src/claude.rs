@@ -80,6 +80,12 @@ pub(crate) fn hooks_file(runtime_dir: &Path) -> PathBuf {
     plugin_dir(runtime_dir).join("hooks").join("hooks.json")
 }
 
+pub(crate) fn status_dir(runtime_dir: &Path) -> PathBuf {
+    plugin_dir(runtime_dir).join("status")
+}
+
+const STATUS_MODULE: &str = include_str!("claude_status.ts");
+
 /// Where the hooks were before the plugin; a daemon of this version clears it.
 const OLD_SETTINGS_FILE: &str = "claude-hooks.json";
 
@@ -124,14 +130,35 @@ pub(crate) fn prepare(runtime_dir: &Path, hook: &Path) -> std::io::Result<Inject
     )?;
     let text = serde_json::to_string_pretty(&settings(utf8(hook)?)).map_err(std::io::Error::other)?;
     write_if_changed(&hooks, text.as_bytes(), 0o644)?;
+    let status = status_dir(runtime_dir);
+    for (path, content) in [
+        (".claude-plugin/plugin.json", STATUS_MANIFEST),
+        ("hooks/hooks.json", STATUS_HOOKS),
+        ("hooks/status.ts", STATUS_MODULE),
+    ] {
+        let path = status.join(path);
+        std::fs::create_dir_all(path.parent().expect("a plugin file is in a folder"))?;
+        write_if_changed(&path, content.as_bytes(), 0o644)?;
+    }
     crate::files::remove_if_present(&runtime_dir.join(OLD_SETTINGS_FILE))?;
-    Ok(Injection { words: vec!["--plugin-dir".into(), utf8(&dir)?.to_string()], env: TERMINAL })
+    Ok(Injection {
+        words: vec!["--plugin-dir".into(), utf8(&dir)?.to_string(), "--plugin-dir".into(), utf8(&status)?.to_string()],
+        env: TERMINAL,
+    })
 }
 
 /// Claude Code reports its progress with OSC 9;4 only to terminals it knows
 /// draw it: Ghostty from 1.2 among them. The terminal here is Ghostty's own
 /// engine, and the bar is drawn (D194); the run is told so, its shell is not.
 const TERMINAL: &[(&str, &str)] = &[("TERM_PROGRAM", "ghostty"), ("TERM_PROGRAM_VERSION", "1.2.0")];
+
+const STATUS_MANIFEST: &str = r#"{
+  "name": "molf-status",
+  "description": "Tells molf the moment a turn starts, runs a tool or ends, interrupted included. Added by molf's shim for this run only."
+}
+"#;
+
+const STATUS_HOOKS: &str = "{ \"modules\": [\"./status.ts\"] }\n";
 
 fn plugin() -> Value {
     json!({
@@ -153,6 +180,9 @@ pub(crate) fn translate(event: &str, payload: &Value) -> Vec<Signal> {
                 .collect()
         }
         "UserPromptSubmit" => prompt(payload).into_iter().chain([Signal::Working]).collect(),
+        "turn.start" | "tool.call" => vec![Signal::Working],
+        "turn.complete" if text(payload, "reason") == "aborted" => vec![Signal::Idle],
+        "turn.complete" => vec![Signal::Done],
         "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "ElicitationResult" => vec![Signal::Working],
         // Fires the moment a permission dialog is needed. Questions to the
         // user (`AskUserQuestion`) and plan approval go through the same
@@ -220,6 +250,15 @@ fn settings(hook: &str) -> Value {
 mod tests {
     use super::*;
     use crate::Ask;
+
+    #[test]
+    fn the_status_plugin_says_when_a_turn_runs_a_tool_and_how_it_ended() {
+        assert_eq!(translate("turn.start", &json!({})), [Signal::Working]);
+        assert_eq!(translate("tool.call", &json!({})), [Signal::Working]);
+        assert_eq!(translate("turn.complete", &json!({ "reason": "answer" })), [Signal::Done]);
+        assert_eq!(translate("turn.complete", &json!({ "reason": "error" })), [Signal::Done]);
+        assert_eq!(translate("turn.complete", &json!({ "reason": "aborted" })), [Signal::Idle]);
+    }
 
     #[test]
     fn a_path_with_spaces_and_quotes_needs_no_quoting_in_exec_form() {

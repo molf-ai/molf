@@ -10,6 +10,8 @@ struct Look: Equatable {
     var cursor: UInt8 = 1
     var visualBell = true
     var confirmPaste = true
+    var copyOnSelect = false
+    var renderer = "ghostty"
     var notify = "done"
     var perAgent: [String: String] = [:]
     var custom: CustomTheme?
@@ -51,6 +53,8 @@ struct Look: Equatable {
         cursor = ["block": 1, "bar": 2, "underline": 3][terminal["cursor"] as? String ?? ""] ?? cursor
         visualBell = (terminal["bell"] as? String).map { $0 == "visual" } ?? visualBell
         confirmPaste = terminal["confirm_multiline_paste"] as? Bool ?? confirmPaste
+        copyOnSelect = terminal["copy_on_select"] as? Bool ?? copyOnSelect
+        renderer = terminal["renderer"] as? String ?? renderer
         notify = (root["agent"] as? [String: Any])?["notify"] as? String ?? notify
         perAgent = ((root["agent"] as? [String: Any])?["per_agent"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
     }
@@ -91,3 +95,6 @@ struct Look: Equatable {
     }
 }
 
+func lineHeight(_ font: NSFont) -> CGFloat {
+    ceil(font.ascender - font.descender + font.leading) + 1
+}

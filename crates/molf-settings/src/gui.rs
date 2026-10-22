@@ -70,6 +70,15 @@ pub struct TerminalLook {
     /// person's and one of the theme's is a palette nobody chose.
     pub palette: Option<[HexColor; 16]>,
     pub cursor: Cursor,
+    #[serde(default)]
+    pub renderer: Option<Renderer>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Renderer {
+    Ghostty,
+    Molf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -152,7 +161,7 @@ impl Document for GuiSettings {
     fn absent_on(platform: Platform) -> &'static [&'static str] {
         match platform {
             Platform::MacOs => &["terminal.primary_selection"],
-            Platform::Linux => &[],
+            Platform::Linux => &["terminal.renderer"],
         }
     }
 }

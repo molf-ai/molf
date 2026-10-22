@@ -211,8 +211,14 @@ struct PaneView: View {
                     if let row = model.row(session), !row.running {
                         Stopped(model: model, row: row)
                     } else {
-                        TerminalPane(model: model, session: session, focused: session == focus && model.finding != session) {
-                            model.focus(session, in: tab)
+                        if model.ghostty(session) {
+                            GhosttyPane(model: model, session: session, focused: session == focus && model.finding != session) {
+                                model.focus(session, in: tab)
+                            }
+                        } else {
+                            TerminalPane(model: model, session: session, focused: session == focus && model.finding != session) {
+                                model.focus(session, in: tab)
+                            }
                         }
                     }
                 }
@@ -309,6 +315,8 @@ struct FindBar: View {
                 }
             if model.found == false, !model.query.isEmpty {
                 Text(.noMatches).font(.caption).foregroundStyle(.secondary)
+            } else if let finds = model.finds, let selected = finds.selected, model.finding == session {
+                Text(.findCount(selected + 1, finds.total)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             Button(.findPrevious, systemImage: "chevron.up") { model.findAgain(backward: true) }
                 .labelStyle(.iconOnly).buttonStyle(.borderless)
@@ -490,11 +498,12 @@ struct Questions: ViewModifier {
             } message: { closing in
                 Text(.closeMessage(program: closing.program))
             }
-            .alert(Text(.closeTabTitle), isPresented: shownLeaving, presenting: model.leaving) { leaving in
-                Button(.stop, role: .destructive) { model.leave(leaving.tab) }.keyboardShortcut(.defaultAction)
+            .alert(Text(model.leaving.map { $0.tabs.count > 1 } == true ? .closeTabsTitle : .closeTabTitle), isPresented: shownLeaving, presenting: model.leaving) { leaving in
+                Button(.stop, role: .destructive) { model.leave(leaving) }.keyboardShortcut(.defaultAction)
                 Button(role: .cancel) {}
             } message: { leaving in
-                Text(.closeTabMessage(programs: leaving.programs.joined(separator: ", ")))
+                let programs = leaving.programs.joined(separator: ", ")
+                Text(leaving.tabs.count > 1 ? .closeTabsMessage(programs: programs) : .closeTabMessage(programs: programs))
             }
             .onChange(of: model.renaming) { _, session in
                 draft = session.flatMap(model.row)?.name ?? ""

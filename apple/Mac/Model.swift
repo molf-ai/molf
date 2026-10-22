@@ -12,6 +12,7 @@ struct Tab: Codable, Hashable {
     var tree: Pane
     var focus: UInt64
     var since = Date.now
+    var place: Int?
 }
 
 final class Bridge: Listener, @unchecked Sendable {
@@ -77,14 +78,20 @@ struct Closing: Identifiable {
 }
 
 struct Leaving: Equatable {
-    let tab: UUID
+    let tabs: [UUID]
     let programs: [String]
+}
+
+func rightOf(_ tab: UUID, in order: [UUID]) -> [UUID] {
+    Array(order.drop { $0 != tab }.dropFirst())
 }
 
 @Observable @MainActor
 final class Model {
     @ObservationIgnored let core: any CoreProtocol
     @ObservationIgnored var terminals: [UInt64: Weak<TerminalView>] = [:]
+    @ObservationIgnored var ghostties: [UInt64: Weak<GhosttyHost>] = [:]
+    @ObservationIgnored private var activity: [NSObjectProtocol] = []
     @ObservationIgnored private let store: URL?
     @ObservationIgnored var joins: [UUID: Weak<NSWindow>] = [:]
     @ObservationIgnored private var windows: [UUID: Weak<NSWindow>] = [:]
@@ -118,8 +125,12 @@ final class Model {
     var leaving: Leaving?
     var asking: UUID?
     @ObservationIgnored private var guards: [ObjectIdentifier: CloseGuard] = [:]
+    @ObservationIgnored private var tabBar: TabBar?
     var current: UUID?
     var finding: UInt64?
+    var mirrorable = true
+    var ghosttyFailed: Set<UInt64> = []
+    var finds: Finds?
     var palette: PaletteMode?
     var pairing = false
     var welcome: OnboardingStep?
@@ -159,6 +170,7 @@ final class Model {
         model.follow(settings: support.appending(path: "settings.json"))
         model.notifier = Notifier(model: model)
         model.relaunch = Relaunch(model: model)
+        model.tabBar = TabBar(model: model)
         #if DEBUG
         Rig.running = Rig(model: model)
         #endif
@@ -200,11 +212,37 @@ final class Model {
         }
         if painted != colors {
             colors = painted
-            for session in terminals.keys {
+            for session in Set(terminals.keys).union(ghostties.keys) {
                 core.setColors(host: local, session: session, colors: painted)
             }
             windows.values.compactMap(\.value).forEach(paint)
         }
+        if GhosttyRuntime.shared.app != nil {
+            prepareGhostty()
+            ghostties.values.forEach { $0.value?.restyle() }
+        }
+    }
+
+    func prepareGhostty() {
+        GhosttyRuntime.shared.configure(look: look, colors: colors, optionAsAlt: optionAsAlt())
+        guard activity.isEmpty else { return }
+        let center = NotificationCenter.default
+        activity = [
+            center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { GhosttyRuntime.shared.focus(true) }
+            },
+            center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { GhosttyRuntime.shared.focus(false) }
+            },
+        ]
+    }
+
+    private func optionAsAlt() -> String {
+        guard settings != nil,
+              let root = (try? JSONSerialization.jsonObject(with: Data(core.settings(file: .daemon).utf8))) as? [String: Any],
+              let value = (root["terminal"] as? [String: Any])?["option_as_alt"]
+        else { return "false" }
+        return (value as? String) ?? ((value as? Bool) == true ? "true" : "false")
     }
 
     func paint(_ window: NSWindow) {
@@ -273,9 +311,17 @@ final class Model {
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.numberTabs() } }
             }
         }
+        let opened = { (run: [UUID]) in run.first.flatMap { self.tabs[$0]?.since } ?? .distantFuture }
+        let runs = live.values.map { $0.windows.compactMap(id(of:)) }.sorted { opened($0) < opened($1) }
+        let places = Dictionary(uniqueKeysWithValues: runs.joined().enumerated().map { ($1, $0) })
+        if places.contains(where: { tabs[$0.key]?.place != $0.value }) {
+            var next = tabs
+            places.forEach { next[$0.key]?.place = $0.value }
+            tabs = next
+        }
         for window in shown {
             let index = window.tabGroup?.windows.firstIndex(of: window) ?? 9
-            let badge = TabBadge(model: self, tab: windows.first { $0.value.value === window }?.key, number: index < 9 ? index + 1 : nil)
+            let badge = TabBadge(model: self, tab: id(of: window), number: index < 9 ? index + 1 : nil)
             if let shown = window.tab.accessoryView as? NSHostingView<TabBadge> {
                 shown.rootView = badge
             } else {
@@ -284,6 +330,37 @@ final class Model {
                 window.tab.accessoryView = host
             }
         }
+    }
+
+    func id(of window: NSWindow) -> UUID? {
+        windows.first { $0.value.value === window }?.key
+    }
+
+    func order(around tab: UUID) -> [UUID] {
+        window(tab)?.tabGroup?.windows.compactMap(id(of:)) ?? [tab]
+    }
+
+    func closeOthers(than tab: UUID) {
+        endTabs(order(around: tab).filter { $0 != tab })
+    }
+
+    func closeRight(of tab: UUID) {
+        endTabs(rightOf(tab, in: order(around: tab)))
+    }
+
+    private func retag(_ ids: [UUID], _ change: (inout Tab) -> Void) {
+        var next = tabs
+        for id in ids {
+            if var tab = next[id] {
+                change(&tab)
+                next[id] = tab
+            }
+        }
+        tabs = next
+    }
+
+    private func placed(_ chosen: [UUID: Tab]) -> [UUID] {
+        chosen.sorted { ($0.value.place ?? .max, $0.value.since) < ($1.value.place ?? .max, $1.value.since) }.map(\.key)
     }
 
     func splitCurrent(_ axis: Axis) {
@@ -310,6 +387,7 @@ final class Model {
             Command(title: .splitRight, keys: "⌘D") { self.splitCurrent(.across) },
             Command(title: .splitDown, keys: "⇧⌘D") { self.splitCurrent(.down) },
             Command(title: .closePane, keys: "⌘W") { self.closeFocused() },
+            Command(title: .closeTabsToTheRight, keys: "") { if let current = self.current { self.closeRight(of: current) } },
             Command(title: .find, keys: "⌘F") { self.finding = self.focused },
         ]
         if focused != nil {
@@ -409,7 +487,7 @@ final class Model {
     }
 
     func claim() -> UUID? {
-        let free = tabs.filter { !claimed.contains($0.key) }.sorted { $0.value.since < $1.value.since }.map(\.key)
+        let free = placed(tabs.filter { !claimed.contains($0.key) })
         if let first = free.first {
             claimed.insert(first)
         }
@@ -461,34 +539,36 @@ final class Model {
         core.key(host: local, session: session, key: "enter", mods: 0, text: nil)
     }
 
-    func endTab(_ id: UUID) {
-        let sessions = tabs[id]?.tree.sessions ?? []
+    func endTabs(_ ids: [UUID]) {
+        let sessions = ids.flatMap { tab in (tabs[tab]?.tree.sessions ?? []).map { (tab, $0) } }
         let core = core
         Task {
-            var programs: [String] = []
-            for session in sessions {
+            var running: [(tab: UUID, program: String)] = []
+            for (tab, session) in sessions {
                 if let program = await Task.detached(operation: { core.closeSession(host: local, session: session) }).value {
-                    programs.append(program)
+                    running.append((tab, program))
                 }
             }
-            guard !programs.isEmpty else { return }
-            leaving = Leaving(tab: id, programs: programs)
-            asking = id
+            guard let held = running.first?.tab else { return }
+            leaving = Leaving(tabs: ids, programs: running.map(\.program))
+            let asked = current.flatMap { ids.contains($0) ? nil : $0 } ?? held
+            asking = asked
+            window(asked)?.makeKeyAndOrderFront(nil)
         }
     }
 
-    func leave(_ id: UUID) {
-        leaving = nil
-        tabs[id]?.tree.sessions.forEach(stop)
+    func leave(_ leaving: Leaving) {
+        self.leaving = nil
+        leaving.tabs.flatMap { tabs[$0]?.tree.sessions ?? [] }.forEach(stop)
     }
 
     private func guardClosing(_ window: NSWindow) {
         guard !(window.delegate is CloseGuard) else { return }
         let closeGuard = CloseGuard(inner: window.delegate) { [weak self] window in
             guard let self, !self.quitting, self.state == .connected,
-                  let id = self.windows.first(where: { $0.value.value === window })?.key, self.tabs[id] != nil
+                  let id = self.id(of: window), self.tabs[id] != nil
             else { return true }
-            self.endTab(id)
+            self.endTabs([id])
             return false
         }
         guards[ObjectIdentifier(window)] = closeGuard
@@ -501,7 +581,7 @@ final class Model {
         window.windowController.map(refuseNewWindowForTab)
         NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated {
-                guard let self, let window, let id = self.windows.first(where: { $0.value.value === window })?.key else { return }
+                guard let self, let window, let id = self.id(of: window) else { return }
                 self.guardClosing(window)
                 self.current = id
             }
@@ -510,7 +590,7 @@ final class Model {
             MainActor.assumeIsolated {
                 guard let self, let window else { return }
                 self.guards[ObjectIdentifier(window)] = nil
-                guard !self.quitting, let id = self.windows.first(where: { $0.value.value === window })?.key else { return }
+                guard !self.quitting, let id = self.id(of: window) else { return }
                 self.windows[id] = nil
                 self.claimed.remove(id)
                 DispatchQueue.main.async { self.numberTabs() }
@@ -547,6 +627,13 @@ final class Model {
         if now != state {
             state = now
         }
+        if now == .connected, core.mirrorable(host: local) != mirrorable {
+            mirrorable.toggle()
+        }
+    }
+
+    func ghostty(_ session: UInt64) -> Bool {
+        look.renderer == "ghostty" && mirrorable && !ghosttyFailed.contains(session)
     }
 
     func sessionsChanged() {
@@ -558,6 +645,7 @@ final class Model {
         let list = titled.map(untitled)
         if list != sessions {
             sessions = list
+            numberTabs()
         }
         hostsChanged()
         for asked in core.takeOpened(host: local) {
@@ -572,7 +660,10 @@ final class Model {
             let gone = tab.tree.sessions.filter { !alive.contains($0) }
             guard !gone.isEmpty else { continue }
             if let tree = gone.reduce(Optional(tab.tree), { $0?.removing($1) }) {
-                tabs[id] = Tab(tree: tree, focus: tree.contains(tab.focus) ? tab.focus : tree.sessions[0])
+                retag([id]) {
+                    $0.tree = tree
+                    $0.focus = tree.contains(tab.focus) ? tab.focus : tree.sessions[0]
+                }
             } else {
                 tabs[id] = nil
             }
@@ -613,7 +704,10 @@ final class Model {
     func hide(_ session: UInt64) {
         guard let id = tab(showing: session), let current = tabs[id] else { return }
         if let tree = current.tree.removing(session) {
-            tabs[id] = Tab(tree: tree, focus: current.focus == session ? tree.sessions[0] : current.focus)
+            retag([id]) {
+                $0.tree = tree
+                $0.focus = current.focus == session ? tree.sessions[0] : current.focus
+            }
         } else {
             tabs[id] = nil
         }
@@ -660,6 +754,12 @@ final class Model {
     func findAgain(backward: Bool) {
         guard let finding else { return }
         found = nil
+        if let ghostty = ghostties[finding]?.value {
+            if query.isEmpty {
+                finds = nil
+            }
+            return ghostty.search(query, backward: backward)
+        }
         core.search(host: local, session: finding, query: query, backward: backward)
     }
 
@@ -667,6 +767,11 @@ final class Model {
         guard let finding else { return }
         self.finding = nil
         found = nil
+        finds = nil
+        if let ghostty = ghostties[finding]?.value {
+            ghostty.endSearch()
+            return ghostty.focusAgain()
+        }
         core.searchClose(host: local, session: finding)
         terminals[finding]?.value?.focusAgain()
     }

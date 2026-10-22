@@ -160,3 +160,72 @@ fn what_is_wrong_with_the_daemon_reaches_the_window() {
         .iter()
         .any(|p| p.kind == "remote_listen" && p.place == "nowhere")));
 }
+
+#[derive(Default)]
+struct Chunks(Mutex<Vec<molf_mobile::MirrorChunk>>);
+
+impl molf_mobile::MirrorSink for Chunks {
+    fn chunks(&self, chunks: Vec<molf_mobile::MirrorChunk>) {
+        self.0.lock().unwrap().extend(chunks);
+    }
+}
+
+impl Chunks {
+    fn replay(&self) -> Option<(String, (u16, u16))> {
+        let mut term: Option<ghostty_vt::Term> = None;
+        for chunk in self.0.lock().unwrap().iter() {
+            match chunk {
+                molf_mobile::MirrorChunk::Snapshot { data } => term = ghostty_vt::Term::restore(data, 10_000).ok(),
+                molf_mobile::MirrorChunk::Output { data } => term.as_mut()?.feed(data),
+                molf_mobile::MirrorChunk::Resize { cols, rows } => term.as_mut()?.resize(*cols, *rows),
+            }
+        }
+        let term = term?;
+        let mut renderer = ghostty_vt::Renderer::new();
+        renderer.update(&term);
+        let text = renderer
+            .frame()
+            .rows
+            .iter()
+            .map(|row| row.iter().map(|span| span.text.as_str()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        Some((text, term.size()))
+    }
+}
+
+#[test]
+fn the_window_mirrors_a_session_types_into_it_and_sizes_it() {
+    let temp = tempfile::Builder::new().prefix("molf-l").tempdir_in("/tmp").unwrap();
+    let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    molf_daemon::use_holder(env!("CARGO_BIN_EXE_molf-mobile-hold"));
+    let daemon = molf_daemon::run_in_process(dirs.clone()).expect("daemon");
+    let core = Core::new(Arc::new(MemoryStorage::default()), Arc::new(Quiet::default()), "Mac".into());
+    core.connect_local(dirs.as_args(), None, None);
+    assert!(until(|| core.hosts().first().is_some_and(|h| h.state == HostState::Connected)));
+
+    assert!(core.mirrorable(LOCAL_HOST.into()), "this daemon mirrors");
+    let session = core.spawn(LOCAL_HOST.into(), 80, 24).expect("spawned");
+    assert!(until(|| core.sessions(LOCAL_HOST.into()).iter().any(|s| s.id == session)));
+    let chunks = Arc::new(Chunks::default());
+    core.mirror(LOCAL_HOST.into(), session, chunks.clone());
+    core.mirror_resize(LOCAL_HOST.into(), session, 60, 15);
+    core.mirror_write(LOCAL_HOST.into(), session, b"echo mirrored-$((6*7))\r".to_vec());
+    assert!(
+        until(|| chunks.replay().is_some_and(|(text, size)| text.contains("\nmirrored-42") && size == (60, 15))),
+        "{:?}",
+        chunks.replay()
+    );
+    let info = daemon.sessions().into_iter().find(|s| s.id.0 == session).unwrap();
+    assert_eq!((info.cols, info.rows), (60, 15));
+    assert!(
+        matches!(chunks.0.lock().unwrap().first(), Some(molf_mobile::MirrorChunk::Snapshot { .. })),
+        "a snapshot first"
+    );
+
+    core.unmirror(LOCAL_HOST.into(), session);
+    let before = chunks.0.lock().unwrap().len();
+    core.mirror_write(LOCAL_HOST.into(), session, b"echo after\r".to_vec());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(chunks.0.lock().unwrap().len(), before, "nothing after unmirror");
+}

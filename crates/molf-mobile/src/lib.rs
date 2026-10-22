@@ -13,6 +13,7 @@ mod api;
 mod dictation;
 mod host;
 mod journal;
+mod mirror;
 mod store;
 mod terminal;
 mod types;
@@ -20,5 +21,6 @@ mod types;
 uniffi::setup_scaffolding!();
 
 pub use api::*;
+pub use mirror::{MirrorChunk, MirrorSink};
 pub use store::{MemoryStorage, Storage, Stored};
 pub use types::*;

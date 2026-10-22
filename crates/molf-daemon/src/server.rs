@@ -24,7 +24,7 @@ use molf_proto::{
     RefusedReason, ScreenDelta, ScreenTracker, SearchMatch, ServerHello, ServerMessage, SessionId, Transport, Update,
     VoiceFailure, WirePath,
 };
-use molf_session::InputError;
+use molf_session::{InputError, Lost, Mirror};
 
 use crate::{
     convert,
@@ -89,11 +89,21 @@ impl Attachment {
     }
 }
 
+struct Mirroring {
+    entry: Arc<Entry>,
+    mirror: Arc<Mirror>,
+    incarnation: u32,
+    observer: bool,
+    cols: u16,
+    rows: u16,
+}
+
 struct Connection {
     hub: Arc<Hub>,
     client: u64,
     outbox: Outbox,
     attachments: HashMap<SessionId, Attachment>,
+    mirrors: HashMap<SessionId, Mirroring>,
     /// Over the network, with a certificate: a paired device, or a guest
     /// that may only `Pair` (MB4). `None` is the unix socket.
     remote: Option<Peer>,
@@ -152,6 +162,7 @@ fn serve_opened<S: Transport>(
         client,
         outbox,
         attachments: HashMap::new(),
+        mirrors: HashMap::new(),
         remote,
         guest_deadline: matches!(remote, Some(Peer::Guest(_))).then(|| Instant::now() + GUEST_WAIT),
     };
@@ -213,6 +224,23 @@ pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
                 }
             })
             .expect("connection thread");
+    }
+}
+
+fn start_mirror(entry: &Entry, outbox: &Outbox) -> Option<(Arc<Mirror>, u32)> {
+    let (session, incarnation) = entry.live_incarnation()?;
+    let waker = Arc::downgrade(&outbox.waker());
+    let wake = Box::new(move || {
+        if let Some(waker) = waker.upgrade() {
+            waker.wake();
+        }
+    });
+    match session.mirror(wake) {
+        Ok(mirror) => Some((mirror, incarnation)),
+        Err(error) => {
+            tracing::warn!(session = entry.id.0, "no snapshot to mirror: {error}");
+            None
+        }
     }
 }
 
@@ -340,6 +368,7 @@ impl Connection {
             run: self.hub.run.clone(),
             uptime_secs: self.hub.started.elapsed().as_secs(),
             home: crate::hub::home().map(WirePath::new),
+            mirror: true,
         }))?;
         loop {
             // A revoked phone, or the network switched off (MB4, MB5): the
@@ -376,6 +405,7 @@ impl Connection {
                 framed.send(&message)?;
                 self.outbox.delivered();
             }
+            self.push_mirrors(&mut framed)?;
             let mut next_due = self.push_screens(&mut framed)?;
             if let Some(deadline) = self.guest_deadline {
                 let left = deadline.saturating_duration_since(Instant::now());
@@ -414,6 +444,31 @@ impl Connection {
             }
         }
         Ok(next_due)
+    }
+
+    fn push_mirrors<S: Transport>(&mut self, framed: &mut Framed<S>) -> Result<(), ProtocolError> {
+        for (id, mirroring) in self.mirrors.iter_mut() {
+            let taken = match mirroring.entry.incarnation() == mirroring.incarnation {
+                true => mirroring.mirror.take(),
+                false => Err(Lost),
+            };
+            let items = match taken {
+                Ok(items) => items,
+                Err(Lost) => match start_mirror(&mirroring.entry, &self.outbox) {
+                    Some((mirror, incarnation)) => {
+                        mirroring.mirror = mirror;
+                        mirroring.incarnation = incarnation;
+                        mirroring.mirror.take().unwrap_or_default()
+                    }
+                    None => continue,
+                },
+            };
+            if !items.is_empty() {
+                let frames = items.into_iter().map(convert::mirror_frame).collect();
+                framed.send(&ServerMessage::Update(Update::Mirror { session: *id, frames }))?;
+            }
+        }
+        Ok(())
     }
 
     /// An error ends the connection: a guest that does anything but `Pair`
@@ -522,7 +577,9 @@ impl Connection {
             tracing::debug!(session = session_id.0, sent = incarnation, current, "input: stale incarnation");
             return self.outbox.update(reject(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current)));
         }
-        if self.attachments.get(&session_id).is_some_and(|a| a.observer) {
+        if self.attachments.get(&session_id).is_some_and(|a| a.observer)
+            || self.mirrors.get(&session_id).is_some_and(|m| m.observer)
+        {
             tracing::debug!(session = session_id.0, "input: observer");
             return self.outbox.update(reject(CallError::refused(RefusedReason::Observer)));
         }
@@ -533,19 +590,24 @@ impl Connection {
         // The size follows whoever typed last (MB3): a showing of another
         // size takes the pty over with its first key, and gives it back the
         // same way. The other showings see a full screen of the new size.
-        if let Some(attachment) = self.attachments.get(&session_id).filter(|a| !a.observer) {
-            let (cols, rows) = {
+        let showing = match self.mirrors.get(&session_id).filter(|m| !m.observer) {
+            Some(mirroring) => Some((mirroring.cols, mirroring.rows)),
+            None => self.attachments.get(&session_id).filter(|a| !a.observer).map(|a| (a.cols, a.rows)),
+        };
+        if let Some(size) = showing {
+            let current = {
                 let meta = entry.meta.lock().unwrap();
                 (meta.cols, meta.rows)
             };
-            if (cols, rows) != (attachment.cols, attachment.rows) {
-                self.hub.resize(&entry, attachment.cols, attachment.rows);
+            if current != size {
+                self.hub.resize(&entry, size.0, size.1);
             }
         }
         let answers = matches!(
             &input.3,
             InputEvent::Key(key) if key.action != molf_proto::KeyAction::Release
-        ) || matches!(&input.3, InputEvent::Text { .. } | InputEvent::Paste { .. });
+        ) || matches!(&input.3, InputEvent::Text { .. } | InputEvent::Paste { .. })
+            || matches!(&input.3, InputEvent::Bytes { data } if !convert::reports_only(data));
         if answers {
             self.hub.typed_into(&entry);
         }
@@ -560,6 +622,7 @@ impl Connection {
             InputEvent::Paste { data } => session.paste(&data),
             InputEvent::Mouse(mouse) => session.input_mouse(&convert::mouse(mouse)),
             InputEvent::Focus { focused } => session.input_focus(focused),
+            InputEvent::Bytes { data } => session.write(&data),
         };
         match outcome {
             Ok(()) => {
@@ -615,7 +678,12 @@ impl Connection {
                     Err(error) => CallResult::Error(error),
                 }
             }
+            Call::Mirror { session } => match self.mirror(session) {
+                Ok(()) => CallResult::Ok,
+                Err(error) => CallResult::Error(error),
+            },
             Call::Detach { session } => {
+                self.mirrors.remove(&session);
                 if let Some(attachment) = self.attachments.remove(&session) {
                     attachment.entry.remove_watcher(self.client);
                     // A phone that goes to the background detaches (MB7);
@@ -625,6 +693,14 @@ impl Connection {
                     }
                 }
                 CallResult::Ok
+            }
+            Call::Resize { session, cols, rows, .. } if self.mirrors.contains_key(&session) => {
+                ok(self.mirrored(session).map(|mirroring| {
+                    mirroring.cols = cols;
+                    mirroring.rows = rows;
+                    hub.resize(&mirroring.entry, cols, rows);
+                    hub.read_history(&mirroring.entry);
+                }))
             }
             Call::Resize { session, cols, rows, overscan } => ok(self.interactive(session).map(|attachment| {
                 attachment.cols = cols;
@@ -649,6 +725,7 @@ impl Connection {
                 if let Some(attachment) = self.attachments.remove(&session) {
                     attachment.entry.remove_watcher(self.client);
                 }
+                self.mirrors.remove(&session);
                 ok(hub.kill(session, incarnation))
             }
             Call::MarkSeen { session } => ok(hub.mark_seen(session)),
@@ -892,6 +969,27 @@ impl Connection {
             && let Some(delta) = attachment.catch_up(session, Instant::now())
         {
             self.outbox.update(Update::Screen { delta });
+        }
+    }
+
+    fn mirror(&mut self, session: SessionId) -> Result<(), CallError> {
+        let entry = self.hub.find(session)?;
+        let (mirror, incarnation) = start_mirror(&entry, &self.outbox)
+            .ok_or_else(|| CallError::failed("the session has no terminal to mirror"))?;
+        let (cols, rows) = {
+            let meta = entry.meta.lock().unwrap();
+            (meta.cols, meta.rows)
+        };
+        let observer = self.hub.is_observer(self.client);
+        self.mirrors.insert(session, Mirroring { entry, mirror, incarnation, observer, cols, rows });
+        Ok(())
+    }
+
+    fn mirrored(&mut self, session: SessionId) -> Result<&mut Mirroring, CallError> {
+        match self.mirrors.get_mut(&session) {
+            Some(mirroring) if mirroring.observer => Err(CallError::refused(RefusedReason::Observer)),
+            Some(mirroring) => Ok(mirroring),
+            None => Err(CallError::new(ErrorCode::NoSuchSession).with_message("not mirrored")),
         }
     }
 

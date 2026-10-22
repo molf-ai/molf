@@ -8,6 +8,26 @@ use molf_proto::{
     Cell, Cells, Cursor, CursorShape, KeyAction, MouseButton, MouseInput, MouseKind, Screen, Scrollbar, Span,
 };
 
+pub fn mirror_frame(item: molf_session::Mirrored) -> molf_proto::MirrorFrame {
+    match item {
+        molf_session::Mirrored::Snapshot(data) => molf_proto::MirrorFrame::Snapshot { data },
+        molf_session::Mirrored::Output(data) => molf_proto::MirrorFrame::Output { data },
+        molf_session::Mirrored::Resize { cols, rows } => molf_proto::MirrorFrame::Resize { cols, rows },
+    }
+}
+
+pub fn reports_only(bytes: &[u8]) -> bool {
+    let Some(rest) = bytes.strip_prefix(b"\x1b[") else { return false };
+    match rest {
+        b"I" | b"O" => true,
+        [b'M', _, _, _] => true,
+        [b'<', body @ .., b'M' | b'm'] | [body @ .., b'M'] => {
+            !body.is_empty() && body.iter().all(|b| b.is_ascii_digit() || *b == b';')
+        }
+        _ => false,
+    }
+}
+
 pub fn to_rgb(value: u32) -> molf_session::Rgb {
     molf_session::Rgb { r: (value >> 16) as u8, g: (value >> 8) as u8, b: value as u8 }
 }
@@ -125,5 +145,20 @@ fn span(span: molf_session::Span) -> Span {
             molf_session::Cells::Wide => Cells::Wide,
             molf_session::Cells::Cluster { wide } => Cells::Cluster { wide },
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reports_only;
+
+    #[test]
+    fn mouse_and_focus_reports_are_not_typing() {
+        for report in [&b"\x1b[<0;12;5M"[..], b"\x1b[<35;1;1m", b"\x1b[M #!", b"\x1b[32;10;4M", b"\x1b[I", b"\x1b[O"] {
+            assert!(reports_only(report), "{report:?}");
+        }
+        for typed in [&b"a"[..], b"\r", b"\x1b[A", b"\x1b[1;5C", b"\x1b[13;2u", b"\x1b[200~x\x1b[201~", b"\x1b[M"] {
+            assert!(!reports_only(typed), "{typed:?}");
+        }
     }
 }

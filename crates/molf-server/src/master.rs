@@ -95,7 +95,7 @@ pub fn run(dirs: Dirs, build: &str) -> io::Result<()> {
     lifecycle::daemonise(&dirs)?;
     // Before the lock: its record says this process can be asked, which
     // with no handler yet would end it on `SIGUSR1`'s default action.
-    let asks = Asks::install("daemon")?;
+    let asks = Asks::install()?;
     let Some(lock) = take_lock(&dirs, build)? else {
         return Ok(());
     };

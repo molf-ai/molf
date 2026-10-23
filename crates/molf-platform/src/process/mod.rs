@@ -39,30 +39,20 @@ pub fn kill(pid: u32) -> io::Result<()> {
     imp::kill(pid)
 }
 
-/// Asks `pid`, a molf process in `role` ("daemon", "tray"), to leave the way
-/// it leaves on its own: `SIGTERM` on Unix, its leave event on Windows
-/// (`Asks`, `on_leave`). One that cannot be asked — on Windows a process
-/// killed half-way through its start, before it made its event — is ended
-/// outright.
-pub fn leave(role: &str, pid: u32) -> io::Result<()> {
-    imp::leave(role, pid)
-}
-
-/// Calls `asked` on a thread of its own when somebody asks this process to
-/// leave (`leave`): the tray's on Windows, whose event is named by `role`
-/// and this process's pid — whoever knows the pid can ask, whatever its
-/// build (D242). On Unix the tray leaves by `SIGTERM`'s own default.
-#[cfg(windows)]
-pub fn on_leave(role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    imp::on_leave(role, asked)
+/// Asks `pid`, a daemon's master, to stop: `SIGTERM` on Unix, its leave
+/// event on Windows (`Asks`). The one way any client stops a daemon
+/// (D319). Its children — the worker, the tray — are told through their
+/// standard input instead (D312, D320), never by their pid.
+pub fn leave(pid: u32) -> io::Result<()> {
+    imp::leave(pid)
 }
 
 /// Asks `pid`, a daemon's master, to leave and keep its sessions for the
 /// next one (DM19): `SIGUSR1` on Unix, its restart event on Windows. A
 /// signal and not a call: it means the same to every build, whichever
 /// protocol it speaks.
-pub fn restart(role: &str, pid: u32) -> io::Result<()> {
-    imp::restart(role, pid)
+pub fn restart(pid: u32) -> io::Result<()> {
+    imp::restart(pid)
 }
 
 /// What a supervising process — the daemon's master (D312) — was asked
@@ -78,16 +68,16 @@ pub struct Asked {
 /// Everything a supervisor waits for, on its one thread: being asked to
 /// leave or restart, and its child's end. On Unix the three signals —
 /// `SIGTERM`, `SIGUSR1`, `SIGCHLD` — land in one pipe; on Windows the
-/// leave and restart events of `role` and this pid sit beside the child's
-/// handle in one `WaitForMultipleObjects`. One per process.
+/// leave and restart events of this pid sit beside the child's handle in
+/// one `WaitForMultipleObjects`. One per process.
 pub struct Asks(imp::Asks);
 
 impl Asks {
     /// Before anybody can know the pid: on Windows the events are made
     /// here, and a name that exists already — somebody took it first — is
     /// refused rather than shared.
-    pub fn install(role: &str) -> io::Result<Self> {
-        imp::Asks::install(role).map(Self)
+    pub fn install() -> io::Result<Self> {
+        imp::Asks::install().map(Self)
     }
 
     /// Blocks until asked, until `child` exits, or until `timeout`. What it
@@ -110,18 +100,11 @@ pub fn raise_file_limit() {
 /// hangs up — the word that whoever started it over a pipe is gone, for a
 /// process with no terminal to send it `SIGHUP`. Watched for the hang-up
 /// alone, never read: what comes in stays for its reader. On Windows only a
-/// pipe can say so, peeked twice a second. The proxy's: it reads its input
-/// itself, for the daemon, and a second reader would take its bytes.
+/// pipe can say so, peeked twice a second. The proxy's — it reads its input
+/// itself, for the daemon, and a second reader would take its bytes — and
+/// the tray's, which the daemon tells to leave by closing it (D320).
 pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {
     imp::on_input_closed(closed)
-}
-
-/// Blocks until `child` exits, leaving it unreaped: until `Child::wait`, its
-/// pid still names it and no other process, so a signal sent meanwhile
-/// cannot reach a stranger. On Windows the `Child`'s handle is what keeps
-/// the number its own.
-pub fn wait_without_reaping(child: &Child) {
-    imp::wait_without_reaping(child)
 }
 
 /// `command` starts without a console of its own. On Windows a console
@@ -238,23 +221,14 @@ mod tests {
         assert!(!alive(u32::MAX), "a negative group is no process");
     }
 
-    #[test]
-    fn waiting_without_reaping_keeps_the_pid() {
-        let mut child = sleeper(30).spawn().unwrap();
-        kill(child.id()).unwrap();
-        wait_without_reaping(&child);
-        // Exited, and still ours to reap.
-        assert!(child.try_wait().unwrap().is_some());
-    }
-
     /// The master's one wait (D312): what it is asked comes out of it, and
     /// a second set of asks in one process is refused. Signals of other
     /// tests' children wake it too, and say nothing.
     #[test]
     fn a_supervisor_hears_what_it_is_asked() {
-        let asks = Asks::install("test-asks").unwrap();
-        assert!(Asks::install("test-asks").is_err(), "one per process");
-        restart("test-asks", std::process::id()).unwrap();
+        let asks = Asks::install().unwrap();
+        assert!(Asks::install().is_err(), "one per process");
+        restart(std::process::id()).unwrap();
         assert!(within(|| asks.wait(None, Some(Duration::from_millis(100))).restart));
         assert!(!asks.wait(None, Some(Duration::from_millis(50))).leave);
         let mut child = sleeper(0).spawn().unwrap();

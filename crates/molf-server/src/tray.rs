@@ -6,29 +6,43 @@
 //! crate knows no binary, the same as the client knows none (DM1). The helper
 //! is a separate process rather than a thread here so that the daemon loads
 //! neither D-Bus nor AppKit (A2).
+//!
+//! Told to leave while the daemon stays (`tray: false`), it is told the way
+//! a worker hears its master is gone: its standard input closes (D320). No
+//! signal, no event, no pid — nothing that could reach another process.
 
 use std::{
-    io,
-    process::Child,
-    sync::{Arc, Mutex},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
-use molf_platform::process;
-
-pub type StartTray = Box<dyn Fn() -> io::Result<Child> + Send + Sync>;
+/// The helper's command line, environment and all; its standard input is
+/// this crate's.
+pub type StartTray = Box<dyn Fn() -> Command + Send + Sync>;
 
 pub struct Tray {
     start: Option<StartTray>,
-    /// The helper's pid while it has not been reaped. Cleared under this lock
-    /// before the pid is released, so a signal sent under it never reaches a
-    /// process that merely inherited the number.
-    running: Mutex<Option<u32>>,
+    /// The helper running now: closing its input is how it is told to leave.
+    running: Mutex<Option<Running>>,
+    /// Which start a helper is: one that ended is forgotten only if it is
+    /// still the one running.
+    starts: AtomicU64,
+}
+
+struct Running {
+    start: u64,
+    /// For the log and the tests; nothing is sent to it.
+    pid: u32,
+    _input: ChildStdin,
 }
 
 impl Tray {
     /// `None` runs no tray at all: tests, and platforms without one yet.
     pub fn new(start: Option<StartTray>) -> Arc<Self> {
-        Arc::new(Self { start, running: Mutex::new(None) })
+        Arc::new(Self { start, running: Mutex::new(None), starts: AtomicU64::new(0) })
     }
 
     /// Brings the helper in line with `tray` in daemon.json. Called on every
@@ -37,44 +51,40 @@ impl Tray {
     pub fn want(self: &Arc<Self>, on: bool) {
         let Some(start) = &self.start else { return };
         let mut running = self.running.lock().unwrap();
-        match (on, *running) {
-            (true, None) => match start() {
-                Ok(child) => {
-                    let pid = child.id();
-                    *running = Some(pid);
+        match (on, running.is_some()) {
+            (true, false) => match start().stdin(Stdio::piped()).spawn() {
+                Ok(mut child) => {
+                    let input = child.stdin.take().expect("a piped input is the parent's to take");
+                    let start = self.starts.fetch_add(1, Ordering::Relaxed);
+                    *running = Some(Running { start, pid: child.id(), _input: input });
                     let tray = self.clone();
-                    let spawned = std::thread::Builder::new().name("tray".into()).spawn(move || tray.reap(child));
+                    let spawned =
+                        std::thread::Builder::new().name("tray".into()).spawn(move || tray.reap(child, start));
                     if let Err(error) = spawned {
                         tracing::warn!("tray not watched: {error}");
                     }
                 }
                 Err(error) => tracing::warn!("tray not started: {error}"),
             },
-            (false, Some(pid)) => {
-                *running = None;
-                leave(pid);
-            }
+            // Its input closes as it is dropped.
+            (false, true) => *running = None,
             _ => {}
         }
     }
 
-    /// Waits for the helper without reaping it, forgets its pid, and only then
-    /// reaps: between the two the pid still names our zombie, so `want` can
-    /// never signal a stranger. On Windows the `Child`'s handle is what
-    /// keeps the number its own.
-    fn reap(&self, mut child: Child) {
-        let pid = child.id();
-        process::wait_without_reaping(&child);
-        let expected = {
+    /// Waits for the helper and forgets it if it is still the one running:
+    /// one that left on its own is said, one that was told is not.
+    fn reap(&self, mut child: Child, start: u64) {
+        let status = child.wait();
+        let told = {
             let mut running = self.running.lock().unwrap();
-            let ours = *running == Some(pid);
+            let ours = running.as_ref().is_some_and(|running| running.start == start);
             if ours {
                 *running = None;
             }
             !ours
         };
-        let status = child.wait();
-        if !expected {
+        if !told {
             match status {
                 Ok(status) if status.success() => {}
                 Ok(status) => tracing::warn!("tray left: {status}"),
@@ -84,27 +94,26 @@ impl Tray {
     }
 }
 
-/// Asked as the daemon is asked (`process::leave`): the helper takes its
-/// icon away and leaves. One ended outright on Windows leaves its icon until
-/// the pointer passes over it.
-fn leave(pid: u32) {
-    if let Err(error) = process::leave("tray", pid) {
-        tracing::warn!("tray not asked to leave: {error}");
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
+    use molf_platform::process;
+
     use super::*;
 
-    fn sleeper() -> StartTray {
-        Box::new(|| process::sleeper(30).spawn())
+    /// A helper that leaves as the tray does, when its input closes:
+    /// `cat` on Unix, `sort` on Windows — both read to the end first.
+    fn reader() -> StartTray {
+        Box::new(|| {
+            let mut command = Command::new(if cfg!(windows) { "sort" } else { "cat" });
+            command.stdout(Stdio::null());
+            command
+        })
     }
 
     fn pid(tray: &Tray) -> Option<u32> {
-        *tray.running.lock().unwrap()
+        tray.running.lock().unwrap().as_ref().map(|running| running.pid)
     }
 
     fn wait_until(what: impl Fn() -> bool) {
@@ -117,20 +126,20 @@ mod tests {
 
     #[test]
     fn on_starts_once_and_off_stops() {
-        let tray = Tray::new(Some(sleeper()));
+        let tray = Tray::new(Some(reader()));
         tray.want(true);
         let first = pid(&tray).expect("started");
         tray.want(true);
         assert_eq!(pid(&tray), Some(first), "a second `on` starts nothing");
         tray.want(false);
         assert_eq!(pid(&tray), None);
-        // Reaped by its thread: no zombie keeps the number.
+        // Told by its input closing, and reaped by its thread.
         wait_until(|| !process::alive(first));
     }
 
     #[test]
     fn a_helper_that_died_is_forgotten_and_the_next_on_starts_another() {
-        let tray = Tray::new(Some(sleeper()));
+        let tray = Tray::new(Some(reader()));
         tray.want(true);
         let first = pid(&tray).unwrap();
         process::kill(first).unwrap();

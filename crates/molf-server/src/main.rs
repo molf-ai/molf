@@ -188,12 +188,8 @@ fn start_tray(dirs: &Dirs) -> Option<molf_server::StartTray> {
     // display and no bus to put an icon on.
     let started_with: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
     Some(Box::new(move || {
-        std::process::Command::new(&molf)
-            .arg("--tray")
-            .args(&args)
-            .env_clear()
-            .envs(started_with.iter().map(|(name, value)| (name, value)))
-            .stdin(std::process::Stdio::null())
-            .spawn()
+        let mut tray = std::process::Command::new(&molf);
+        tray.arg("--tray").args(&args).env_clear().envs(started_with.iter().map(|(name, value)| (name, value)));
+        tray
     }))
 }

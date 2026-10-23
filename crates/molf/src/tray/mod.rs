@@ -3,7 +3,9 @@
 //! (holders.md, D307).
 //!
 //! The daemon starts this process and it leaves the moment the daemon's socket
-//! closes, so there is no "stopped" state to draw: no daemon, no icon. It
+//! closes, so there is no "stopped" state to draw: no daemon, no icon. The
+//! daemon tells it to leave while staying — `tray: false` — by closing its
+//! standard input, the end a worker hears of its master (D320). It
 //! connects as a watcher and never starts a daemon (TR3). What the platform
 //! draws is in `linux.rs`, `macos.rs` and `windows.rs`; everything a person
 //! can do from the menu is here.
@@ -124,6 +126,12 @@ pub fn run(dirs: Dirs) -> i32 {
         };
     let (sender, messages) = channel();
     let events = sender.clone();
+    // Its input closing is the daemon saying "leave" (D320), the same end
+    // as the socket's: one way out on every system.
+    let told = sender.clone();
+    molf_platform::process::on_input_closed(move || {
+        let _ = told.send(Message::Closed);
+    });
     let client = match Client::start(
         framed,
         hello,

@@ -183,7 +183,7 @@ fn master(dirs: &Dirs) -> io::Result<Option<u32>> {
 /// daemon is nothing to stop.
 pub fn ask_stop(dirs: &Dirs) -> io::Result<bool> {
     let Some(pid) = master(dirs)? else { return Ok(false) };
-    crate::process::leave("daemon", pid)?;
+    crate::process::leave(pid)?;
     Ok(true)
 }
 
@@ -217,7 +217,7 @@ pub fn stop(dirs: &Dirs) -> io::Result<()> {
 /// new daemon is, is the caller's to read.
 pub fn restart(dirs: &Dirs) -> io::Result<()> {
     let Some(pid) = master(dirs)? else { return Ok(()) };
-    crate::process::restart("daemon", pid)?;
+    crate::process::restart(pid)?;
     let deadline = Instant::now() + LEAVE;
     while lock_held(dirs)? {
         if matches!(daemon(dirs), Daemon::Running { pid: other, .. } if other != pid) {

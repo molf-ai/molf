@@ -207,7 +207,7 @@ fn hear_master() -> Receiver<Word> {
 /// Carries a word out; whether it started the end of this worker.
 fn obey(word: Word, hub: &Arc<Hub>, hand_over: &AtomicBool) -> bool {
     match word {
-        // The same orderly stop as `Shutdown` (DM4): every client hears
+        // The one way a daemon stops (DM4, D319): every client hears
         // `ShuttingDown` first, and every holder `HANGUP`.
         Word::Stop => {
             tracing::info!("shutting down: asked to leave");
@@ -322,6 +322,12 @@ impl InProcess {
     /// the next daemon on these directories takes the sessions over.
     pub fn crash(&self) {
         self.hub.abandon_all();
+    }
+
+    /// Stops as the master's `S` stops a worker (DM4): a test's daemon has
+    /// no master to ask.
+    pub fn stop(&self) {
+        self.hub.shutdown();
     }
 
     /// Leaves for another daemon, the sessions kept (`Hub::restart`).

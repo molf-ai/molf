@@ -252,6 +252,27 @@ fn kill_if_idle_spares_a_running_program() {
     assert!(!listed(&peer).contains(&idle.id));
 }
 
+/// D302, D319: Stop all sessions asks first what it would end — how many
+/// sessions run more than a shell at its prompt, one of them named — and
+/// asking stops nothing.
+#[test]
+fn running_programs_counts_what_a_stop_would_end() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let idle = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]);
+    assert!(until(|| matches!(
+        peer.call(Call::RunningPrograms),
+        CallResult::RunningPrograms { count: 0, program: None }
+    )));
+    let program = peer.spawn_program(&common::tmp(), Some(&common::tool("sleep")), &["30"]);
+    let CallResult::RunningPrograms { count, program: Some(name) } = peer.call(Call::RunningPrograms) else {
+        panic!("a program runs")
+    };
+    assert_eq!(count, 1);
+    assert!(name.eq_ignore_ascii_case("sleep"), "{name}");
+    assert_eq!(listed(&peer), vec![idle.id, program.id], "asking stops nothing");
+}
+
 fn listed(peer: &Peer) -> Vec<SessionId> {
     let CallResult::Sessions { sessions } = peer.call(Call::ListSessions) else { panic!() };
     sessions.iter().map(|s| s.id).collect()
@@ -388,7 +409,7 @@ fn after_shutdown_the_next_daemon_starts_with_no_sessions() {
     let daemon = start();
     let peer = connect(&daemon);
     let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]);
-    peer.ok(Call::Shutdown { if_idle: false });
+    daemon.hub.stop();
     assert!(peer.wait_for(|u| matches!(u, Update::ShuttingDown).then_some(())).is_some(), "said before leaving");
     assert!(until(|| daemon.hub.has_left()), "the daemon left");
     drop(peer);

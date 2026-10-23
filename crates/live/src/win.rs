@@ -114,7 +114,7 @@ impl App {
         }
         let provider = xa11y::create_provider().unwrap_or_else(|err| panic!("no UI Automation: {err}"));
         App {
-            observer: RefCell::new(Observer::new(dirs.socket())),
+            observer: RefCell::new(Observer::new(dirs.clone())),
             dirs,
             root,
             binary,

@@ -64,17 +64,20 @@ impl Actions {
     }
 
     /// Stop all sessions (DM4, D302): with nothing but shells at their
-    /// prompts, at once; with a program running, the question is a window's
-    /// — the tray has no dialog of its own — so `molf --stop-all` asks it in
-    /// one. The icon goes when the socket closes, like after any other end.
+    /// prompts, at once — asked of the daemon's master, as every stop is
+    /// (D319); with a program running, the question is a window's — the
+    /// tray has no dialog of its own — so `molf --stop-all` asks it in one.
+    /// The icon goes when the socket closes, like after any other end.
     pub fn stop_all_sessions(&self) {
         let dirs = self.dirs.clone();
-        self.client.request_with(Call::Shutdown { if_idle: true }, move |result| {
-            if let CallResult::Error(error) = result
-                && error.reason() == Some(molf_proto::RefusedReason::ProgramRunning)
-            {
-                start_window(&dirs, &["--stop-all"]);
+        self.client.request_with(Call::RunningPrograms, move |result| match result {
+            CallResult::RunningPrograms { count: 0, .. } => {
+                if let Err(error) = molf_platform::running::ask_stop(&dirs) {
+                    tracing::warn!("tray: the daemon was not asked to stop: {error}");
+                }
             }
+            CallResult::RunningPrograms { .. } => start_window(&dirs, &["--stop-all"]),
+            other => tracing::warn!(?other, "tray: RunningPrograms was not answered"),
         });
     }
 }

@@ -143,7 +143,7 @@ fn after_a_shutdown_the_next_daemon_is_empty() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.spawn_program(&tmp(), Some(sh()), &["-c", "exec sleep 60"]);
-    peer.ok(Call::Shutdown { if_idle: false });
+    daemon.hub.stop();
     assert!(peer.wait_for(|u| matches!(u, Update::ShuttingDown).then_some(())).is_some());
     let daemon = again(daemon);
     assert!(until(|| holders(&daemon) == 0), "a holder outlived the stop");

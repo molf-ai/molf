@@ -143,7 +143,7 @@ pub struct Registry {
     clients: HashMap<u64, Client>,
     next_client: u64,
     seat: Seat,
-    /// Set by `Shutdown`: nothing new starts, and the ptys' ends are not
+    /// Set by the stop (`Hub::shutdown`): nothing new starts, and the ptys' ends are not
     /// natural exits (DM4). Set as well when the daemon decides to leave for
     /// being idle: from then on nobody new is served.
     pub shutting_down: bool,

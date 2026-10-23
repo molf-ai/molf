@@ -262,14 +262,11 @@ pub enum Call {
     WindowOpened {
         request_id: String,
     },
-    /// Stops the daemon and every session in it (DM5): Stop all sessions.
-    /// With `if_idle`, refused with `program_running` — one program's name
-    /// and how many sessions run one — while any session has more than a
-    /// shell at its prompt in front (D302).
-    Shutdown {
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        if_idle: bool,
-    },
+    /// What Stop all sessions would end unasked (D302): how many sessions
+    /// have more than a shell at its prompt in front, and one program's
+    /// name. Only a question — the stop itself is asked of the daemon's
+    /// master, never over this protocol (DM4, D319).
+    RunningPrograms,
     // ---- the settings window (spec/settings.md C13); local clients only
     /// `daemon.json` as applied now; every change after it comes to this
     /// connection as `Update::DaemonSettings`.
@@ -473,6 +470,13 @@ pub enum CallResult {
     },
     DaemonSettings(DaemonSettingsState),
     NetStatus(NetStatus),
+    /// The answer to `RunningPrograms`: `program` is one of the `count`,
+    /// by its process name, and `None` with none.
+    RunningPrograms {
+        count: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        program: Option<String>,
+    },
     Error(CallError),
 }
 

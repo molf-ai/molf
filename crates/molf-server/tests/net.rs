@@ -647,6 +647,8 @@ fn the_phone_gets_the_extra_keys_with_its_state_and_on_every_reread_and_the_wind
     assert_eq!((change.voice, change.extra_keys), (Some(true), None), "the window got the extra keys");
 }
 
+/// MB5: the desk's calls are refused to a phone. Stopping the daemon is
+/// not a call at all — it is asked of the master, on this machine (D319).
 #[test]
 fn a_phone_may_not_stop_the_daemon_or_take_the_seat() {
     let daemon = start_remote();
@@ -655,7 +657,7 @@ fn a_phone_may_not_stop_the_daemon_or_take_the_seat() {
     let (live, result) = pair(&open_pairing(&desk), &phone(), "Pixel");
     assert!(matches!(result, CallResult::Ok));
     for call in [
-        Call::Shutdown { if_idle: false },
+        Call::RunningPrograms,
         Call::RegisterGui,
         Call::OpenPairing,
         Call::ListDevices,

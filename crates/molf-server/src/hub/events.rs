@@ -102,7 +102,7 @@ impl Hub {
             // its output and its tab (DM10).
             Event::Exited(_) => {
                 let mut registry = self.registry.lock().unwrap();
-                // Shutdown's SIGHUP is not a natural exit: every client has
+                // A stop's SIGHUP is not a natural exit: every client has
                 // heard `ShuttingDown`, and a removal per session on top of it
                 // would only make windows close tabs one by one.
                 if registry.shutting_down {

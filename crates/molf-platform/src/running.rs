@@ -156,21 +156,48 @@ fn parse(text: &str) -> Option<(u32, String, String, Option<PathBuf>)> {
     Some((pid, build, wire, exe))
 }
 
-/// Asks the daemon in the lock file to leave, then waits for the lock to
-/// come free. Its sessions end as in a crash; the next daemon starts with
-/// none (DM13).
-pub fn stop(dirs: &Dirs) -> io::Result<()> {
-    let Daemon::Running { pid, .. } = daemon(dirs) else {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "no whole record in the daemon's lock file"));
-    };
-    // The pid is read under the daemon's own lock, which it holds for its
-    // whole life, so the number is its. One that cannot be asked — killed
-    // half-way through its start — is ended outright, the last resort.
+/// The master of the daemon of `dirs` — the one process a client asks to
+/// stop or restart it (D319) — as its record names it: `None` when no
+/// daemon runs. A record that is not whole is a daemon coming or going, and
+/// is waited for (`LEAVE` at most): coming, it is the master that writes
+/// it; going, the lock comes free. The pid is read under the master's own
+/// lock, held for its whole life, so the number is its.
+fn master(dirs: &Dirs) -> io::Result<Option<u32>> {
+    let deadline = Instant::now() + LEAVE;
+    loop {
+        match daemon(dirs) {
+            Daemon::Running { pid, .. } => return Ok(Some(pid)),
+            Daemon::None => return Ok(None),
+            Daemon::Changing if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Daemon::Changing => {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "the daemon's lock has no whole record"));
+            }
+        }
+    }
+}
+
+/// Asks the daemon of `dirs` to stop, and returns at once: its master hands
+/// the stop to its worker, which ends every session (DM4) — and ends a
+/// worker that does not carry it out in time (D318). The one way any client
+/// stops the daemon, whatever its build (D319). Whether one was asked: no
+/// daemon is nothing to stop.
+pub fn ask_stop(dirs: &Dirs) -> io::Result<bool> {
+    let Some(pid) = master(dirs)? else { return Ok(false) };
     crate::process::leave("daemon", pid)?;
+    Ok(true)
+}
+
+/// [`ask_stop`], then the wait for the lock to come free: `molf --stop &&
+/// molf` starts a new daemon rather than finding the old one on its way
+/// out.
+pub fn stop(dirs: &Dirs) -> io::Result<()> {
+    if !ask_stop(dirs)? {
+        return Ok(());
+    }
     let deadline = Instant::now() + LEAVE;
     while lock_held(dirs)? {
         if Instant::now() > deadline {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "the other daemon did not leave in time"));
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the daemon did not leave in time"));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -180,7 +207,7 @@ pub fn stop(dirs: &Dirs) -> io::Result<()> {
 /// Asks the daemon of `dirs` to leave and keep its sessions for the next
 /// one, then waits for it to be gone: the lock free, or held by another
 /// process. A signal, which every build reads the same, whatever its
-/// protocol (`process::restart`).
+/// protocol (`process::restart`). No daemon is gone already.
 ///
 /// A client that does not hold back after a restart — a window afar's
 /// `proxy` — may start the next daemon before the lock is ever seen free:
@@ -189,9 +216,7 @@ pub fn stop(dirs: &Dirs) -> io::Result<()> {
 /// after ten seconds, that a daemon that had gone did not stop. Whose the
 /// new daemon is, is the caller's to read.
 pub fn restart(dirs: &Dirs) -> io::Result<()> {
-    let Daemon::Running { pid, .. } = daemon(dirs) else {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "no whole record in the daemon's lock file"));
-    };
+    let Some(pid) = master(dirs)? else { return Ok(()) };
     crate::process::restart("daemon", pid)?;
     let deadline = Instant::now() + LEAVE;
     while lock_held(dirs)? {
@@ -199,7 +224,7 @@ pub fn restart(dirs: &Dirs) -> io::Result<()> {
             return Ok(());
         }
         if Instant::now() > deadline {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "the other daemon did not leave in time"));
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the daemon did not leave in time"));
         }
         std::thread::sleep(Duration::from_millis(20));
     }

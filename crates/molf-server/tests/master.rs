@@ -305,6 +305,26 @@ fn a_worker_that_hangs_on_a_stop_is_ended_and_the_stop_goes_through() {
     assert!(log.contains("did not carry the wish out in time"), "{log}");
 }
 
+/// `molf-server stop` is asked of the master whatever its worker does
+/// (D319): with the worker hung, the stop goes through within the
+/// command's own wait, and the command says it stopped.
+#[test]
+fn molf_server_stop_goes_through_a_hung_worker() {
+    let home = home();
+    let master = start_impatient(&home);
+    let program = home._temp.path().join("program");
+    connect(&home).spawn(&format!("echo $$ > {}; exec sleep 60", program.display()));
+    let program = read_pid(&program);
+    let first = worker(master).expect("a worker");
+    signal(first, libc::SIGSTOP);
+    let out = Command::new(SERVER).arg("stop").args(&home.flags).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!running::lock_held(&home.dirs).unwrap(), "the command returned before the master left");
+    assert!(until(|| !alive(master)));
+    assert!(until(|| !alive(program)), "the program outlived the stop");
+    assert!(until(|| held(&home) == 0));
+}
+
 /// The same hang on a restart: the master ends the worker and leaves, the
 /// restart starts the next daemon, and the session is still there.
 #[test]

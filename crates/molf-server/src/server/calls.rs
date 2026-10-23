@@ -3,7 +3,7 @@
 //! the list, the daemon, its settings, the phones — are short enough to stay
 //! here.
 
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::atomic::Ordering;
 
 use molf_proto::{Call, CallError, CallResult, RefusedReason, SessionId, Theme};
 
@@ -76,19 +76,13 @@ impl Connection {
                 hub.window_opened(&request_id);
                 CallResult::Ok
             }
-            Call::Shutdown { if_idle } => {
-                // Refused before anything is stopped: a yes is then the
-                // person's, with the program named (D302).
-                if if_idle && let Some((running, program)) = hub.programs_running() {
-                    return Some(CallResult::Error(CallError::programs_running(running, program)));
-                }
-                tracing::info!("shutting down on request");
-                // The answer means "heard"; the end itself is announced to
-                // everyone and happens once the ptys are gone (DM4).
-                let hub = Arc::clone(&hub);
-                std::thread::spawn(move || hub.shutdown());
-                CallResult::Ok
-            }
+            // A question, never the stop: that is asked of the master
+            // (DM4, D319), and a yes is then the person's, with the program
+            // named (D302).
+            Call::RunningPrograms => match hub.programs_running() {
+                Some((count, program)) => CallResult::RunningPrograms { count, program: Some(program) },
+                None => CallResult::RunningPrograms { count: 0, program: None },
+            },
 
             // The settings window (C13).
             Call::SubscribeDaemonSettings => {

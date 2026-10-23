@@ -658,6 +658,7 @@ fn a_phone_may_not_stop_the_daemon_or_take_the_seat() {
     assert!(matches!(result, CallResult::Ok));
     for call in [
         Call::RunningPrograms,
+        Call::Desktop,
         Call::RegisterGui,
         Call::OpenPairing,
         Call::ListDevices,

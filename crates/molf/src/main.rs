@@ -2,7 +2,8 @@
 //!
 //!   molf [DIR]      the window: connect to the daemon (start one if none
 //!                   answers), restore the windows, and with DIR open one more
-//!                   with a terminal in that folder
+//!                   with a terminal in that folder; with no display to draw
+//!                   on, an error that names `molf-server daemon` (D317)
 //!   molf --tray     the icon in the system tray; the daemon starts it (TR2)
 //!   molf --status   whether the daemon runs, and with how many sessions
 //!   molf --stop     stop the daemon and every session in it (DM4)
@@ -202,6 +203,17 @@ fn main() {
     }
 
     i18n::follow_system_language();
+    // GPUI with neither a Wayland nor an X display runs headless: windows
+    // "open" with no surface and the process lives on. Such a window would
+    // take the seat (A4) and every later `molf` — a key binding, the tray's
+    // Stop all — would hand its request to a window nobody can see (D317).
+    // Asked of GPUI itself, so the answer is the one it acts on; before the
+    // daemon is reached, so that nothing is started and no seat taken.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if gpui::guess_compositor() == "Headless" {
+        eprintln!("{}", t!("cli-no-display"));
+        std::process::exit(1);
+    }
     // A path that does not resolve is an error here and now — never a window
     // in the home folder under another name (A1). Relative to where molf was
     // started.

@@ -16,6 +16,7 @@ mod clock;
 mod compress;
 mod convert;
 mod cwd;
+mod desktop;
 mod entry;
 mod hub;
 mod launch;
@@ -110,6 +111,9 @@ pub fn worker(
     // with, where `MOLF_CONPTY` is; after the log took stderr, so the
     // choice is in it.
     molf_session::choose_conpty();
+    // Before `settle`: the environment the daemon was started with knows
+    // where the user's service manager is; the login shell's does not.
+    let session = desktop::SessionManager::from_start();
     settle();
     // Beside this program and nowhere else (DM16): the holder is part of
     // the build, and a session must not run under another build's.
@@ -123,7 +127,8 @@ pub fn worker(
     // The master holds the lock, which is what makes replacing a socket
     // left behind safe here.
     let listener = lifecycle::bind(&dirs)?;
-    let (daemon, leaving) = Daemon::assemble(dirs, holder, tray, Box::new(SystemAddresses), timing, words);
+    let (daemon, leaving) =
+        Daemon::assemble(dirs, holder, tray, Box::new(session), Box::new(SystemAddresses), timing, words);
     let hand_over = Arc::new(AtomicBool::new(false));
     // What came while the hub was being assembled is done before the first
     // client: a stop asked in the pause after a crash ends the sessions
@@ -279,7 +284,10 @@ pub fn run_in_process_with(
     dirs.ensure_runtime()?;
     let _ = std::fs::remove_file(dirs.socket());
     let listener = molf_platform::socket::UnixListener::bind(dirs.socket())?;
-    let (daemon, leaving) = Daemon::assemble(dirs, holder, None, addresses, timing, Words::for_tests());
+    // No desktop but the test's window: the person's own session is not
+    // the test's (D321).
+    let (daemon, leaving) =
+        Daemon::assemble(dirs, holder, None, Box::new(desktop::NoDesktop), addresses, timing, Words::for_tests());
     let hub = daemon.hub.clone();
     let serving = hub.clone();
     std::thread::spawn(move || server::listen(listener, serving));
@@ -381,12 +389,13 @@ impl Daemon {
         dirs: Dirs,
         holder: PathBuf,
         tray: Option<StartTray>,
+        session: Box<dyn desktop::DesktopSource>,
         addresses: Box<dyn AddressSource>,
         timing: Timing,
         words: Words,
     ) -> (Self, Receiver<()>) {
         let config = settings::open(&dirs);
-        let launcher = Launcher::install(&dirs, holder);
+        let launcher = Launcher::install(&dirs, holder, session);
         let (leave, leaving) = channel();
         let hub = Hub::new(hub::Parts {
             dirs,

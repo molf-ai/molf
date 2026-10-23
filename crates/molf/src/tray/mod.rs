@@ -27,7 +27,7 @@ use std::{
 
 use molf_client::{Client, Event};
 use molf_platform::Dirs;
-use molf_proto::{Call, CallResult, ClientHello, Encoding, Role, SessionId, SessionInfo, Update};
+use molf_proto::{Call, CallResult, ClientHello, DESKTOP_VARS, Encoding, Role, SessionId, SessionInfo, Update};
 
 /// What the icon and its menu show. Recomputed from the list on every change.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -62,7 +62,7 @@ impl Actions {
     /// Starts `molf`: a window process that is already there gets the request
     /// and opens one more window (A4); none — this one restores the layout.
     pub fn open_window(&self) {
-        start_window(&self.dirs, &[]);
+        start_window(&self.client, self.dirs.clone(), &[]);
     }
 
     /// Stop all sessions (DM4, D302): with nothing but shells at their
@@ -72,22 +72,52 @@ impl Actions {
     /// The icon goes when the socket closes, like after any other end.
     pub fn stop_all_sessions(&self) {
         let dirs = self.dirs.clone();
+        let client = self.client.clone();
         self.client.request_with(Call::RunningPrograms, move |result| match result {
             CallResult::RunningPrograms { count: 0, .. } => {
                 if let Err(error) = molf_platform::running::ask_stop(&dirs) {
                     tracing::warn!("tray: the daemon was not asked to stop: {error}");
                 }
             }
-            CallResult::RunningPrograms { .. } => start_window(&dirs, &["--stop-all"]),
+            CallResult::RunningPrograms { .. } => start_window(&client, dirs, &["--stop-all"]),
             other => tracing::warn!(?other, "tray: RunningPrograms was not answered"),
         });
     }
 }
 
-fn start_window(dirs: &Dirs, extra: &[&str]) {
+/// The window, on the desktop the daemon's sessions start on (D321), not
+/// the tray's own: the tray has the environment the daemon was started
+/// with, and a daemon started over ssh or from a TTY knows no display —
+/// `molf` there would only say so. On Linux alone: macOS and Windows put a
+/// window on the session the process is in, whatever its environment.
+fn start_window(client: &Client, dirs: Dirs, extra: &'static [&'static str]) {
+    if !cfg!(target_os = "linux") {
+        spawn_window(&dirs, extra, None);
+        return;
+    }
+    client.request_with(Call::Desktop, move |result| match result {
+        CallResult::Desktop { desktop } => spawn_window(&dirs, extra, desktop),
+        other => {
+            tracing::warn!(?other, "tray: Desktop was not answered");
+            spawn_window(&dirs, extra, None);
+        }
+    });
+}
+
+/// `desktop` as a session gets it: the variables it names set, the ones of
+/// the list it does not name taken out; `None` leaves the tray's own.
+fn spawn_window(dirs: &Dirs, extra: &[&str], desktop: Option<Vec<(String, String)>>) {
     let started = std::env::current_exe().and_then(|exe| {
         let mut molf = std::process::Command::new(exe);
         molf.args(extra).args(dirs.as_args()).stdin(std::process::Stdio::null());
+        if let Some(desktop) = &desktop {
+            for name in DESKTOP_VARS {
+                match desktop.iter().find(|(named, _)| named == name) {
+                    Some((_, value)) => molf.env(name, value),
+                    None => molf.env_remove(name),
+                };
+            }
+        }
         // Not the tray's standard handles — the daemon's log — for a
         // window that may outlive the daemon.
         #[cfg(windows)]

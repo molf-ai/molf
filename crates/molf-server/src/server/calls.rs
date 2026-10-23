@@ -83,6 +83,7 @@ impl Connection {
                 Some((count, program)) => CallResult::RunningPrograms { count, program: Some(program) },
                 None => CallResult::RunningPrograms { count: 0, program: None },
             },
+            Call::Desktop => CallResult::Desktop { desktop: hub.launcher().desktop() },
 
             // The settings window (C13).
             Call::SubscribeDaemonSettings => {

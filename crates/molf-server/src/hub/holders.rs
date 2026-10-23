@@ -325,7 +325,7 @@ impl Hub {
         let entry = Entry::with_order(id, meta, order);
         entry.adopt_incarnation(&mut entry.meta.lock().unwrap(), incarnation);
         self.registry.lock().unwrap().register(entry.clone());
-        let launch = self.launcher.launch(&self.config(), start);
+        let launch = self.launcher.shape(&self.config(), start);
         let listener = self.listener(&entry, incarnation);
         match Session::adopt(pending, PtyId(id.0), &launch, read_until, listener) {
             Ok(adopted) => {

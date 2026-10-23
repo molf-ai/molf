@@ -23,6 +23,8 @@ use molf_settings::{
     daemon::{OptionAsAlt, OptionSide},
 };
 
+use crate::desktop::DesktopSource;
+
 /// One process of one session, as the hub asks for it: everything
 /// [`Launcher::launch`] needs that is not the daemon's settings.
 pub struct Start {
@@ -58,20 +60,24 @@ pub struct Launcher {
     /// Where the desktop is, as this machine's window last said (D208);
     /// `None` until a window has.
     desktop: Mutex<Option<Vec<(String, String)>>>,
+    /// Where it is until then: the session manager's (D321).
+    session: Box<dyn DesktopSource>,
 }
 
 impl Launcher {
     /// Writes the integration scripts. A failure is not fatal: sessions then
     /// start without integration and their folder comes from polling (T18).
     /// `holder` is the `molf-hold` sessions start under: the one beside the
-    /// daemon's program (`molf_hold::beside`), or a test's.
-    pub fn install(dirs: &Dirs, holder: PathBuf) -> Self {
+    /// daemon's program (`molf_hold::beside`), or a test's. `session` says
+    /// where the desktop is before a window has.
+    pub fn install(dirs: &Dirs, holder: PathBuf, session: Box<dyn DesktopSource>) -> Self {
         let launcher = Self {
             shell_dir: dirs.shell_dir(),
             hold: hold_place(dirs, holder),
             ssh_agent_link: dirs.ssh_agent_link(),
             writing: Mutex::new(()),
             desktop: Mutex::new(None),
+            session,
         };
         launcher.scripts_ready();
         launcher
@@ -96,31 +102,27 @@ impl Launcher {
         *self.desktop.lock().unwrap() = Some(desktop);
     }
 
+    /// Where whatever the daemon starts draws (D321): the desktop this
+    /// machine's window said last, else the session manager's, else none.
+    /// One place for the sessions and for the window the tray opens.
+    pub fn desktop(&self) -> Option<Vec<(String, String)>> {
+        let said = self.desktop.lock().unwrap().clone();
+        said.or_else(|| self.session.desktop())
+    }
+
+    /// A session's process as it is started: [`Launcher::shape`] and the
+    /// environment.
     pub fn launch(&self, config: &DaemonSettings, start: Start) -> Launch {
-        let Start { cwd, program, args, cols, rows, theme } = start;
-        let mut launch = Launch::shell(cwd, self.hold.clone());
-        let is_shell = program.is_none();
-        launch.program = program
-            .or_else(|| config.terminal.shell.as_ref().map(|shell| shell.as_str().to_string()))
-            .unwrap_or_else(molf_session::login_shell);
-        launch.args = args;
-        launch.cols = cols;
-        launch.rows = rows;
-        launch.scrollback = config.terminal.scrollback as usize;
-        launch.option_as_alt = option_as_alt(config.terminal.option_as_alt);
-        launch.hold = self.hold.clone();
-        if let Some(theme) = theme {
-            launch.colors = Some((crate::convert::to_rgb(theme.fg), crate::convert::to_rgb(theme.bg)));
-            launch.palette = Some(theme.ansi.map(crate::convert::to_rgb));
-        }
+        let is_shell = start.program.is_none();
+        let mut launch = self.shape(config, start);
 
         // The environment is the daemon's own (DM11); a client's PATH or env
         // is never mixed in. The PATH is the session's own: on Windows the
         // registry's of this moment (D266), elsewhere the daemon's.
         let mut env = vec![("PATH".to_string(), session_path().to_string_lossy().into_owned())];
-        // The desktop of the window that spoke last; one it did not name is
-        // taken out, or a session would be told of the window before it.
-        let desktop = self.desktop.lock().unwrap().clone();
+        // Where the desktop is (D321); one the source did not name is taken
+        // out, or a session would be told of the window before it.
+        let desktop = self.desktop();
         if let Some(desktop) = &desktop {
             env.extend(desktop.iter().cloned());
         }
@@ -144,6 +146,30 @@ impl Launcher {
             self.integrate(&mut launch, &mut env);
         }
         launch.env = env;
+        launch
+    }
+
+    /// The process without its environment: what a session whose program
+    /// already runs under its holder is taken over with (DM17). Its
+    /// environment was given when it started, and asking where the desktop
+    /// is for each of them would ask the session manager once per session
+    /// while the daemon restarts.
+    pub fn shape(&self, config: &DaemonSettings, start: Start) -> Launch {
+        let Start { cwd, program, args, cols, rows, theme } = start;
+        let mut launch = Launch::shell(cwd, self.hold.clone());
+        launch.program = program
+            .or_else(|| config.terminal.shell.as_ref().map(|shell| shell.as_str().to_string()))
+            .unwrap_or_else(molf_session::login_shell);
+        launch.args = args;
+        launch.cols = cols;
+        launch.rows = rows;
+        launch.scrollback = config.terminal.scrollback as usize;
+        launch.option_as_alt = option_as_alt(config.terminal.option_as_alt);
+        launch.hold = self.hold.clone();
+        if let Some(theme) = theme {
+            launch.colors = Some((crate::convert::to_rgb(theme.fg), crate::convert::to_rgb(theme.bg)));
+            launch.palette = Some(theme.ansi.map(crate::convert::to_rgb));
+        }
         launch
     }
 
@@ -278,7 +304,13 @@ fn option_as_alt(setting: OptionAsAlt) -> molf_session::OptionAsAlt {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
     use super::*;
+    use crate::desktop::NoDesktop;
 
     /// These tests read what a launch says and start nothing.
     const NO_HOLDER: &str = "molf-hold-not-started";
@@ -302,7 +334,7 @@ mod tests {
     fn a_shell_after_a_cleaner_finds_its_scripts_again() {
         let temp = tempfile::tempdir().unwrap();
         let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-        let launcher = Launcher::install(&dirs, NO_HOLDER.into());
+        let launcher = Launcher::install(&dirs, NO_HOLDER.into(), Box::new(NoDesktop));
         let config = shell_config(&temp);
         let zshenv = dirs.shell_dir().join("zsh/.zshenv");
         assert!(zshenv.exists());
@@ -323,7 +355,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-        let launcher = Launcher::install(&dirs, NO_HOLDER.into());
+        let launcher = Launcher::install(&dirs, NO_HOLDER.into(), Box::new(NoDesktop));
         let config = shell_config(&temp);
 
         std::fs::remove_dir_all(dirs.shell_dir()).unwrap();
@@ -336,5 +368,46 @@ mod tests {
 
     fn start() -> Start {
         Start { cwd: PathBuf::from("/"), program: None, args: Vec::new(), cols: 80, rows: 24, theme: None }
+    }
+
+    /// A session manager that names `wayland-9`, and counts how often it
+    /// was asked.
+    struct Manager(Arc<AtomicUsize>);
+
+    impl DesktopSource for Manager {
+        fn desktop(&self) -> Option<Vec<(String, String)>> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Some(vec![("WAYLAND_DISPLAY".into(), "wayland-9".into())])
+        }
+    }
+
+    fn var<'a>(launch: &'a Launch, name: &str) -> Option<&'a str> {
+        launch.env.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str())
+    }
+
+    /// D321: before a window, the session manager's desktop; after, the
+    /// window's, and the manager is no longer asked. A session taken over
+    /// from its holder does not ask at all.
+    #[test]
+    fn the_desktop_is_the_windows_else_the_session_managers() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let launcher = Launcher::install(&dirs, NO_HOLDER.into(), Box::new(Manager(asked.clone())));
+        let config = crate::settings::open(&dirs).config();
+
+        launcher.shape(&config, start());
+        assert_eq!(asked.load(Ordering::Relaxed), 0, "a holder's session is not asked about");
+
+        let launch = launcher.launch(&config, start());
+        assert_eq!(var(&launch, "WAYLAND_DISPLAY"), Some("wayland-9"));
+        assert!(launch.unset.iter().any(|name| name == "DISPLAY"), "what the manager did not name is taken out");
+        assert_eq!(launcher.desktop(), Some(vec![("WAYLAND_DISPLAY".into(), "wayland-9".into())]));
+
+        launcher.set_desktop(vec![("WAYLAND_DISPLAY".into(), "wayland-1".into())]);
+        let before = asked.load(Ordering::Relaxed);
+        let launch = launcher.launch(&config, start());
+        assert_eq!(var(&launch, "WAYLAND_DISPLAY"), Some("wayland-1"));
+        assert_eq!(asked.load(Ordering::Relaxed), before, "a window's desktop is not checked against the manager's");
     }
 }

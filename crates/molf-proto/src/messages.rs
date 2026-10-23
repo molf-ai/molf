@@ -267,6 +267,9 @@ pub enum Call {
     /// name. Only a question — the stop itself is asked of the daemon's
     /// master, never over this protocol (DM4, D319).
     RunningPrograms,
+    /// From the tray: where a window it starts should draw (D321) — the
+    /// desktop new sessions start on, as the daemon knows it.
+    Desktop,
     // ---- the settings window (spec/settings.md C13); local clients only
     /// `daemon.json` as applied now; every change after it comes to this
     /// connection as `Update::DaemonSettings`.
@@ -476,6 +479,12 @@ pub enum CallResult {
         count: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         program: Option<String>,
+    },
+    /// The answer to `Desktop`: the values of [`DESKTOP_VARS`] it names,
+    /// and `None` when the daemon knows of no desktop.
+    Desktop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        desktop: Option<Vec<(String, String)>>,
     },
     Error(CallError),
 }

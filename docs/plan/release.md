@@ -11,7 +11,7 @@
 | 1 | Пересмотреть план целиком | этот файл | — |
 | 3 | Приложение под iPhone | [ios.md](ios.md) | готовое приложение SwiftUI на ветке `resilient` (`apple/iOS`), см. ниже; D124 «iOS не планируется» пересмотрен (D291) |
 | 4 | Сборки Windows, macOS, Linux с установщиками; `molf-server` для скачивания (D296) | [desktop-release.md](desktop-release.md), [server-builds.md](server-builds.md) | `windows-package` (zip), `molf.app` из Nix, таблица поставки в [server-builds.md](server-builds.md) |
-| 5 | Окна, раскладки и прочее переживают перезапуск | [holders.md](holders.md) — демон (D306), [restore.md](restore.md) — машина | раскладка после перезапуска окна — есть (W12); сессии переживают демон — сделано (DM13–DM20), осталось — вопрос обновления на Windows и допущения в holders.md; после перезагрузки машины сессий нет. `--resume` после перезагрузки сделан на `resilient` |
+| 5 | Окна, раскладки и прочее переживают перезапуск | [holders.md](holders.md) — демон (D306), [restore.md](restore.md) — машина и выход | раскладка после перезапуска окна — есть (W12); сессии переживают демон — сделано (DM13–DM20, D318), осталось — допущения в holders.md; после перезагрузки машины и выхода из системы на Linux без linger сессий нет. `--resume` после перезагрузки сделан на `resilient`. Обновление на Windows без выхода — в пункте 4 ([desktop-release.md](desktop-release.md)) |
 | 6 | Голосовой ввод: допилить, сделать универсальным | [voice-next.md](voice-next.md) | диктовка в терминал через демон, один провайдер — Gemini |
 | 7 | Уведомления по одному стандарту (D296) | [notifications.md](notifications.md) | решено (D157, D298, D301); одно устройство, вопрос агента, OSC 9 и 777 сделаны (D299, D300), остальное — в файле |
 
@@ -35,8 +35,8 @@
 | приложение iPhone на SwiftUI над `molf-mobile` (`apple/iOS`, тесты, UI-тесты, виджет, Live Activity) | D160, D161, D178–D182 | 3 |
 | окно Mac — нативное приложение SwiftUI над ядром телефона (`apple/Mac`), вкладки NSWindow | D165–D175, D183, D187, D195, D197 | — `main` выбрал GPUI на Mac; не переносится без решения владельца |
 | сессии переживают демон: держатель на сессию (`molf-hold`), снимок экрана `libghostty-vt` | D184 | 5 — перенесено и переделано в `main` (D306, D311–D314) |
-| демон под launchd, обновление без потерь, откат плохой сборки | D185 | 4; обновление без потерь — [holders.md](holders.md), без launchd |
-| после перезагрузки — предложение `claude --resume` | D186 | 5, [agent-resume.md](agent-resume.md) |
+| демон под launchd, обновление без потерь, откат плохой сборки | D185 | 4; обновление без потерь — сторожа (DM13–DM20) и на Windows [desktop-release.md](desktop-release.md), без launchd |
+| после перезагрузки — предложение `claude --resume` | D186 | 5, [restore.md](restore.md), [agent-resume.md](agent-resume.md) |
 | runtime-каталог macOS вне `$TMPDIR` | D196 | решено у нас иначе — D292 |
 | картинки с телефона в промпт, журнал телефона на компьютере | D198, D199 | вне порядка |
 | `.app` с подписью разработчика, `cargo xtask app` | D164, D168, D189 | 4 |

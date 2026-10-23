@@ -44,7 +44,11 @@ fn start(home: &Home) -> u32 {
 
 /// As `start`, the first pause after a crash `pause` long.
 fn start_paced(home: &Home, pause: Duration) -> u32 {
-    let timing = molf_server::Timing { worker_restart: pause, ..Default::default() };
+    start_timed(home, molf_server::Timing { worker_restart: pause, ..Default::default() })
+}
+
+/// As `start`, with the master's waits as `timing` says.
+fn start_timed(home: &Home, timing: molf_server::Timing) -> u32 {
     let status = Command::new(SERVER)
         .arg("daemon")
         .args(&home.flags)
@@ -262,6 +266,63 @@ fn a_stop_in_the_pause_before_a_worker_ends_the_sessions() {
     assert!(until(|| held(&home) == 0));
     assert!(!running::lock_held(&home.dirs).unwrap());
     assert!(!home.dirs.stopping().exists());
+}
+
+/// The master's waits for a worker that will not carry its wish out:
+/// crashes restarted at once, a second for the wish.
+fn start_impatient(home: &Home) -> u32 {
+    start_timed(
+        home,
+        molf_server::Timing {
+            worker_restart: Duration::from_millis(100),
+            worker_deadline: Duration::from_secs(1),
+            ..Default::default()
+        },
+    )
+}
+
+/// A worker that hangs — stopped here, so that it reads nothing and does
+/// nothing — and is asked to stop: past its deadline the master ends it,
+/// and the next worker, started with the stop, hangs the holders up (D318).
+#[test]
+fn a_worker_that_hangs_on_a_stop_is_ended_and_the_stop_goes_through() {
+    let home = home();
+    let master = start_impatient(&home);
+    let program = home._temp.path().join("program");
+    connect(&home).spawn(&format!("echo $$ > {}; exec sleep 60", program.display()));
+    let program = read_pid(&program);
+    let first = worker(master).expect("a worker");
+    signal(first, libc::SIGSTOP);
+    let asked = Instant::now();
+    signal(master, libc::SIGTERM);
+    assert!(until(|| !alive(first)), "the hung worker was left");
+    assert!(asked.elapsed() >= Duration::from_secs(1), "ended before its deadline: {:?}", asked.elapsed());
+    assert!(until(|| !alive(master)), "the master did not leave");
+    assert!(until(|| !alive(program)), "the program outlived the stop");
+    assert!(until(|| held(&home) == 0));
+    assert!(!running::lock_held(&home.dirs).unwrap());
+    let log = std::fs::read_to_string(home.dirs.daemon_log()).unwrap_or_default();
+    assert!(log.contains("did not carry the wish out in time"), "{log}");
+}
+
+/// The same hang on a restart: the master ends the worker and leaves, the
+/// restart starts the next daemon, and the session is still there.
+#[test]
+fn a_worker_that_hangs_on_a_restart_is_ended_and_the_sessions_stay() {
+    let home = home();
+    let master = start_impatient(&home);
+    let window = connect(&home);
+    let session = window.spawn("exec sleep 60").id;
+    drop(window);
+    let first = worker(master).expect("a worker");
+    signal(first, libc::SIGSTOP);
+    let out = Command::new(SERVER).arg("restart").args(&home.flags).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Restarted"), "{out:?}");
+    assert!(!alive(first) && !alive(master));
+    assert_eq!(connect(&home).sessions(), [session]);
+    let log = std::fs::read_to_string(home.dirs.daemon_log()).unwrap_or_default();
+    assert!(log.contains("did not carry the wish out in time"), "{log}");
 }
 
 /// In the pause the daemon is starting, and `status` says so, counting the

@@ -16,6 +16,13 @@
 //!   (D307): sessions live in their holders, and a worker is what shows
 //!   them.
 //!
+//! A worker that does not carry out a stop or a restart handed on to it
+//! within [`DEADLINE`] is ended through its `Child` and treated as one that
+//! crashed (D318): the holders keep the sessions, and the wish is carried
+//! on as for a worker that died. Nothing else ends a living worker — no
+//! heartbeat: under load, after a laptop's sleep or in a long operation one
+//! would end a healthy worker, for a hang nobody has seen.
+//!
 //! One loop on one thread, so that nothing is lost between threads: the
 //! asks (`SIGTERM`, `SIGUSR1`; the two events on Windows) and the worker's
 //! end are waited for together (`process::Asks`). A wish is handed on as a
@@ -63,6 +70,17 @@ const STEADY: Duration = Duration::from_secs(60);
 /// run, and trying once a minute for ever helps nobody.
 const FAILED_STARTS: usize = 5;
 
+/// How long a worker has, from the wish handed on, to carry out a stop or
+/// a restart: a worker that sends every holder its snapshot and leaves
+/// takes well under a second, and a stop's longest part is the 2 s it
+/// waits for the programs to end (DM4). Shorter than the 10 s that
+/// `molf --stop` and `molf --restart` wait for the lock (`running::LEAVE`),
+/// so that what follows an ending — a new worker that hangs the holders up,
+/// or the master leaving for the restarter's daemon — still falls within
+/// them, and the command says it was done rather than "did not stop in
+/// time".
+pub(crate) const DEADLINE: Duration = Duration::from_secs(7);
+
 /// How long a new master tries for the lock. A look at the lock — a window
 /// or a command asking whether a daemon runs (`running::lock_held`) — holds
 /// it shared for an instant, and a single try took that look for a daemon.
@@ -82,7 +100,8 @@ pub fn run(dirs: Dirs, build: &str) -> io::Result<()> {
         return Ok(());
     };
     let exe = own_exe()?;
-    let first = crate::Timing::from_env().worker_restart;
+    let timing = crate::Timing::from_env();
+    let first = timing.worker_restart;
     let mut wish: Option<u8> = None;
     let mut worker: Option<Worker> = None;
     let mut crashes = 0usize;
@@ -122,8 +141,8 @@ pub fn run(dirs: Dirs, build: &str) -> io::Result<()> {
                 }
             }
         }
-        let timeout = match worker {
-            Some(_) => None,
+        let timeout = match &worker {
+            Some(worker) => worker.due(timing.worker_deadline).map(|due| due.saturating_duration_since(Instant::now())),
             None => Some(resume.saturating_duration_since(Instant::now())),
         };
         let asked = asks.wait(worker.as_ref().map(|worker| &worker.child), timeout);
@@ -144,7 +163,10 @@ pub fn run(dirs: Dirs, build: &str) -> io::Result<()> {
         let Some(running) = &mut worker else { continue };
         let status = match running.child.try_wait() {
             Ok(Some(status)) => status,
-            Ok(None) => continue,
+            Ok(None) => {
+                running.end_if_late(timing.worker_deadline, wish);
+                continue;
+            }
             Err(error) => {
                 tracing::error!("the worker could not be waited for: {error}");
                 break;
@@ -208,6 +230,12 @@ struct Worker {
     child: Child,
     stdin: Option<ChildStdin>,
     started: Instant,
+    /// When it was first told a wish: the deadline runs from there, and a
+    /// stop told after a restart does not move it.
+    told: Option<Instant>,
+    /// Ended for its lateness: its end is waited for as any other, and it
+    /// is not ended again.
+    ended: bool,
 }
 
 impl Worker {
@@ -217,12 +245,41 @@ impl Worker {
         let mut child = command.spawn()?;
         tracing::info!(worker = child.id(), "worker started");
         let stdin = child.stdin.take();
-        Ok(Self { child, stdin, started: Instant::now() })
+        Ok(Self { child, stdin, started: Instant::now(), told: None, ended: false })
+    }
+
+    /// When the wish it was told is overdue; `None` with nothing to carry
+    /// out, or once it was ended.
+    fn due(&self, deadline: Duration) -> Option<Instant> {
+        self.told.filter(|_| !self.ended).map(|told| told + deadline)
+    }
+
+    /// Ends a worker that sat on its wish past the deadline. Through its
+    /// `Child` — the handle is its own until it is waited for, so this
+    /// cannot reach another process, as a pid from a file might.
+    fn end_if_late(&mut self, deadline: Duration, wish: Option<u8>) {
+        if self.due(deadline).is_none_or(|due| Instant::now() < due) {
+            return;
+        }
+        self.ended = true;
+        let wish = wish.map(char::from).unwrap_or('-');
+        match self.child.kill() {
+            Ok(()) => tracing::warn!(
+                worker = self.child.id(),
+                %wish,
+                ?deadline,
+                "the worker did not carry the wish out in time; ended"
+            ),
+            Err(error) => {
+                tracing::error!(worker = self.child.id(), %wish, "the late worker could not be ended: {error}")
+            }
+        }
     }
 
     /// A worker that is gone cannot read it: its end is found by the wait,
     /// and the wish goes to the next one.
     fn tell(&mut self, byte: u8) {
+        self.told.get_or_insert_with(Instant::now);
         if let Some(stdin) = &mut self.stdin
             && let Err(error) = stdin.write_all(&[byte])
         {

@@ -32,9 +32,12 @@ impl Observer {
         {
             return Some(client.clone());
         }
-        let (framed, hello) =
-            molf_client::connect(&self.dirs.socket(), Encoding::MessagePack, molf_proto::ClientHello::window("molf-live"))
-                .ok()?;
+        let (framed, hello) = molf_client::connect(
+            &self.dirs.socket(),
+            Encoding::MessagePack,
+            molf_proto::ClientHello::window("molf-live"),
+        )
+        .ok()?;
         let client = Client::start(framed, hello, Box::new(|_: Event| {})).ok()?;
         self.client = Some(client.clone());
         Some(client)

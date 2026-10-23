@@ -34,7 +34,7 @@ pub struct Tray {
 
 struct Running {
     start: u64,
-    /// For the log and the tests; nothing is sent to it.
+    /// For the log; nothing is sent to it.
     pid: u32,
     _input: ChildStdin,
 }
@@ -67,7 +67,11 @@ impl Tray {
                 Err(error) => tracing::warn!("tray not started: {error}"),
             },
             // Its input closes as it is dropped.
-            (false, true) => *running = None,
+            (false, true) => {
+                if let Some(told) = running.take() {
+                    tracing::debug!(tray = told.pid, "tray told to leave");
+                }
+            }
             _ => {}
         }
     }

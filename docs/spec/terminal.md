@@ -163,8 +163,8 @@ DM13) — тот, кто первым её показал. Свою тему о�
 наружу `molf-session` отдаёт свои `Frame`, `Span`, `Scrollbar`, `Meta`. Замок
 держится на одном вызове `update`, не на кадре. Программу запускает сторож
 сессии (`molf-hold`, [daemon.md](daemon.md) DM16) через
-`std::process::Command` с `setsid` и `TIOCSCTTY`; на Windows — пока сам
-демон в ConPTY. Хуки движка кладут события в очередь, а раздаёт их поток
+`std::process::Command` с `setsid` и `TIOCSCTTY`; на Windows — тот же
+сторож, в ConPTY ([windows.md](windows.md) WIN9a). Хуки движка кладут события в очередь, а раздаёт их поток
 чтения после снятия замка (D87). Холодную историю движок сжимает по
 просьбе демона (DM11, D114). Каждый `Term` держит до 64 КиБ недописанной
 escape-последовательности (`CONTINUATION_MAX_BYTES`), и весь терминал

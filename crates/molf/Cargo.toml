@@ -51,7 +51,7 @@ qrcode = { version = "0.14", default-features = false }
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 # Agent notifications with an icon, replaced and taken back per session (S11):
 # GPUI's own carry neither.
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+zbus.workspace = true
 
 # The tray as an NSStatusItem (TR1, TR7): AppKit through the objc2 crates
 # GPUI already brings, with the main queue for the thread that follows the

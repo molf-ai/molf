@@ -55,6 +55,9 @@ fn start_timed(home: &Home, timing: molf_server::Timing) {
         .env("SHELL", "/bin/sh")
         .env("VSCODE_IPC_HOOK_CLI", "/nonexistent/vscode.sock")
         .env("KITTY_WINDOW_ID", "7")
+        // A session bus with nobody on it: the person's own systemd would
+        // tell this daemon's sessions of the person's desktop (D322).
+        .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", home.temp.path().join("no-bus").display()))
         .status()
         .unwrap();
     assert!(status.success());

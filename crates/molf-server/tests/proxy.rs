@@ -88,6 +88,9 @@ fn status(stream: &mut UnixStream) -> serde_json::Value {
 fn proxy(command: &mut Command) -> (UnixStream, Child) {
     let (ours, theirs) = UnixStream::pair().unwrap();
     let child = command
+        // A session bus with nobody on it: the person's own systemd would
+        // tell the daemon's sessions of the person's desktop (D322).
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/molf-test-bus")
         .stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs.try_clone().unwrap())))
         .stdout(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
         .stderr(Stdio::inherit())

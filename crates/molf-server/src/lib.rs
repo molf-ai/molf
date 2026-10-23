@@ -111,9 +111,9 @@ pub fn worker(
     // with, where `MOLF_CONPTY` is; after the log took stderr, so the
     // choice is in it.
     molf_session::choose_conpty();
-    // Before `settle`: the environment the daemon was started with knows
-    // where the user's service manager is; the login shell's does not.
-    let session = desktop::SessionManager::from_start();
+    // Before `settle`: the environment the daemon was started with names
+    // the user's session bus; the login shell's does not.
+    let manager = desktop::ManagerDesktop::from_start();
     settle();
     // Beside this program and nowhere else (DM16): the holder is part of
     // the build, and a session must not run under another build's.
@@ -128,7 +128,7 @@ pub fn worker(
     // left behind safe here.
     let listener = lifecycle::bind(&dirs)?;
     let (daemon, leaving) =
-        Daemon::assemble(dirs, holder, tray, Box::new(session), Box::new(SystemAddresses), timing, words);
+        Daemon::assemble(dirs, holder, tray, Box::new(manager), Box::new(SystemAddresses), timing, words);
     let hand_over = Arc::new(AtomicBool::new(false));
     // What came while the hub was being assembled is done before the first
     // client: a stop asked in the pause after a crash ends the sessions

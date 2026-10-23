@@ -29,6 +29,7 @@ impl Hub {
             entry.remove_watcher(client);
         }
         self.client_gone(client);
+        self.launcher.client_gone(client);
         self.consider_idle_exit();
     }
 

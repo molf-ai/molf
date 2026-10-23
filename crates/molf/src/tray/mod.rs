@@ -104,8 +104,12 @@ fn start_window(client: &Client, dirs: Dirs, extra: &'static [&'static str]) {
     });
 }
 
-/// `desktop` as a session gets it: the variables it names set, the ones of
-/// the list it does not name taken out; `None` leaves the tray's own.
+/// `desktop` applied: the variables it names set, the others of the list
+/// taken out, so that none of the tray's stale ones mixes in; `None` leaves
+/// the tray's own. The agent is the exception: a desktop from the service
+/// manager says nothing of it (D321), and taking the tray's out would leave
+/// the window — its own `ssh` to other hosts, and the desk's agent it tells
+/// the daemon of — with none.
 fn spawn_window(dirs: &Dirs, extra: &[&str], desktop: Option<Vec<(String, String)>>) {
     let started = std::env::current_exe().and_then(|exe| {
         let mut molf = std::process::Command::new(exe);
@@ -113,9 +117,14 @@ fn spawn_window(dirs: &Dirs, extra: &[&str], desktop: Option<Vec<(String, String
         if let Some(desktop) = &desktop {
             for name in DESKTOP_VARS {
                 match desktop.iter().find(|(named, _)| named == name) {
-                    Some((_, value)) => molf.env(name, value),
-                    None => molf.env_remove(name),
-                };
+                    Some((_, value)) => {
+                        molf.env(name, value);
+                    }
+                    None if name.starts_with("SSH_") => {}
+                    None => {
+                        molf.env_remove(name);
+                    }
+                }
             }
         }
         // Not the tray's standard handles — the daemon's log — for a

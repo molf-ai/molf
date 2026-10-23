@@ -57,27 +57,36 @@ pub struct Launcher {
     /// One writer of the scripts at a time: two shells starting together
     /// would share the temporary file `write_if_changed` names by pid.
     writing: Mutex<()>,
-    /// Where the desktop is, as this machine's window last said (D208);
-    /// `None` until a window has.
-    desktop: Mutex<Option<Vec<(String, String)>>>,
-    /// Where it is until then: the session manager's (D321).
-    session: Box<dyn DesktopSource>,
+    /// Where the desktop is, as this machine's windows said (D208).
+    windows: Mutex<Windows>,
+    /// Where it is when no window is there to say: the user's service
+    /// manager (D321).
+    manager: Box<dyn DesktopSource>,
+}
+
+/// What this machine's windows said of their desktop.
+#[derive(Default)]
+struct Windows {
+    /// Each connected window's, by client, oldest first.
+    connected: Vec<(u64, Vec<(String, String)>)>,
+    /// The last one said, kept after its window left.
+    last: Option<Vec<(String, String)>>,
 }
 
 impl Launcher {
     /// Writes the integration scripts. A failure is not fatal: sessions then
     /// start without integration and their folder comes from polling (T18).
     /// `holder` is the `molf-hold` sessions start under: the one beside the
-    /// daemon's program (`molf_hold::beside`), or a test's. `session` says
-    /// where the desktop is before a window has.
-    pub fn install(dirs: &Dirs, holder: PathBuf, session: Box<dyn DesktopSource>) -> Self {
+    /// daemon's program (`molf_hold::beside`), or a test's. `manager` says
+    /// where the desktop is when no window is there to.
+    pub fn install(dirs: &Dirs, holder: PathBuf, manager: Box<dyn DesktopSource>) -> Self {
         let launcher = Self {
             shell_dir: dirs.shell_dir(),
             hold: hold_place(dirs, holder),
             ssh_agent_link: dirs.ssh_agent_link(),
             writing: Mutex::new(()),
-            desktop: Mutex::new(None),
-            session,
+            windows: Mutex::default(),
+            manager,
         };
         launcher.scripts_ready();
         launcher
@@ -94,20 +103,38 @@ impl Launcher {
         write_scripts(&self.shell_dir).map_err(|e| tracing::warn!("shell integration not installed: {e}")).is_ok()
     }
 
-    /// A window of this machine said where its desktop is: what new
-    /// sessions get from now on. Sessions already running keep theirs, as
-    /// panes do under tmux.
-    pub fn set_desktop(&self, desktop: Vec<(String, String)>) {
-        let desktop = desktop.into_iter().filter(|(name, _)| DESKTOP_VARS.contains(&name.as_str())).collect();
-        *self.desktop.lock().unwrap() = Some(desktop);
+    /// `client`, a window of this machine, said where its desktop is: what
+    /// new sessions get while it is connected. Sessions already running
+    /// keep theirs, as panes do under tmux.
+    pub fn set_desktop(&self, client: u64, desktop: Vec<(String, String)>) {
+        let desktop: Vec<(String, String)> =
+            desktop.into_iter().filter(|(name, _)| DESKTOP_VARS.contains(&name.as_str())).collect();
+        let mut windows = self.windows.lock().unwrap();
+        windows.connected.retain(|(said, _)| *said != client);
+        windows.connected.push((client, desktop.clone()));
+        windows.last = Some(desktop);
     }
 
-    /// Where whatever the daemon starts draws (D321): the desktop this
-    /// machine's window said last, else the session manager's, else none.
-    /// One place for the sessions and for the window the tray opens.
+    /// `client` is gone; whatever it said of its desktop no longer vouches
+    /// for it.
+    pub fn client_gone(&self, client: u64) {
+        self.windows.lock().unwrap().connected.retain(|(said, _)| *said != client);
+    }
+
+    /// Where whatever the daemon starts for the desktop draws (D321, D322):
+    /// the desktop of the newest window of this machine that is connected —
+    /// it knows most, the cursor and the desk's agent among it, and while it
+    /// draws its desktop is alive; else the service manager's, which the
+    /// compositor keeps up to date and empties when it ends; else what the
+    /// last window said, which may be stale but is all there is. One place
+    /// for the sessions and for the window the tray opens.
     pub fn desktop(&self) -> Option<Vec<(String, String)>> {
-        let said = self.desktop.lock().unwrap().clone();
-        said.or_else(|| self.session.desktop())
+        let (connected, last) = {
+            let windows = self.windows.lock().unwrap();
+            (windows.connected.last().map(|(_, desktop)| desktop.clone()), windows.last.clone())
+        };
+        // The manager is asked with no lock held: it is a round trip.
+        connected.or_else(|| self.manager.desktop()).or(last)
     }
 
     /// A session's process as it is started: [`Launcher::shape`] and the
@@ -370,7 +397,7 @@ mod tests {
         Start { cwd: PathBuf::from("/"), program: None, args: Vec::new(), cols: 80, rows: 24, theme: None }
     }
 
-    /// A session manager that names `wayland-9`, and counts how often it
+    /// A service manager that names `wayland-9`, and counts how often it
     /// was asked.
     struct Manager(Arc<AtomicUsize>);
 
@@ -385,11 +412,16 @@ mod tests {
         launch.env.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str())
     }
 
-    /// D321: before a window, the session manager's desktop; after, the
-    /// window's, and the manager is no longer asked. A session taken over
-    /// from its holder does not ask at all.
+    fn wayland(name: &str) -> Vec<(String, String)> {
+        vec![("WAYLAND_DISPLAY".into(), name.into())]
+    }
+
+    /// D321, D322: with no window, the manager's desktop; a connected
+    /// window's wins, and the manager is not asked while it is there; once
+    /// it leaves, the manager's again. A session taken over from its holder
+    /// does not ask at all.
     #[test]
-    fn the_desktop_is_the_windows_else_the_session_managers() {
+    fn the_desktop_is_a_connected_windows_else_the_managers() {
         let temp = tempfile::tempdir().unwrap();
         let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
         let asked = Arc::new(AtomicUsize::new(0));
@@ -402,12 +434,31 @@ mod tests {
         let launch = launcher.launch(&config, start());
         assert_eq!(var(&launch, "WAYLAND_DISPLAY"), Some("wayland-9"));
         assert!(launch.unset.iter().any(|name| name == "DISPLAY"), "what the manager did not name is taken out");
-        assert_eq!(launcher.desktop(), Some(vec![("WAYLAND_DISPLAY".into(), "wayland-9".into())]));
 
-        launcher.set_desktop(vec![("WAYLAND_DISPLAY".into(), "wayland-1".into())]);
+        launcher.set_desktop(7, wayland("wayland-1"));
         let before = asked.load(Ordering::Relaxed);
         let launch = launcher.launch(&config, start());
         assert_eq!(var(&launch, "WAYLAND_DISPLAY"), Some("wayland-1"));
-        assert_eq!(asked.load(Ordering::Relaxed), before, "a window's desktop is not checked against the manager's");
+        assert_eq!(asked.load(Ordering::Relaxed), before, "a connected window's desktop is not checked");
+
+        launcher.client_gone(7);
+        assert_eq!(launcher.desktop(), Some(wayland("wayland-9")), "a window gone vouches for nothing");
+    }
+
+    /// With no manager to ask (macOS, Windows, a test), the last window's
+    /// desktop stays after it left: stale perhaps, but all there is.
+    #[test]
+    fn without_a_manager_the_last_window_is_kept() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+        let launcher = Launcher::install(&dirs, NO_HOLDER.into(), Box::new(NoDesktop));
+        assert_eq!(launcher.desktop(), None);
+        launcher.set_desktop(1, wayland("wayland-1"));
+        launcher.set_desktop(2, wayland("wayland-2"));
+        assert_eq!(launcher.desktop(), Some(wayland("wayland-2")), "the newest connected");
+        launcher.client_gone(2);
+        assert_eq!(launcher.desktop(), Some(wayland("wayland-1")), "the other still connected");
+        launcher.client_gone(1);
+        assert_eq!(launcher.desktop(), Some(wayland("wayland-2")), "the last said");
     }
 }

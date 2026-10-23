@@ -77,7 +77,7 @@ unsafe fn errno() -> *mut libc::c_int {
     unsafe { libc::__errno() }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(target_vendor = "apple")]
 unsafe fn errno() -> *mut libc::c_int {
     unsafe { libc::__error() }
 }

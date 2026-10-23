@@ -364,12 +364,14 @@ impl TerminalView {
                 Call::Attach { session, cols, rows, interval_ms: None, observer: false, overscan: overscan(rows) };
             shell.request(host, call, move |_, result, cx| {
                 let Some(view) = view.upgrade() else { return };
-                view.update(cx, |view, cx| view.attached_with(result, cx));
+                view.update(cx, |view, cx| view.attached_with(result, (cols, rows), cx));
             });
         });
     }
 
-    fn attached_with(&mut self, result: CallResult, cx: &mut Context<Self>) {
+    /// `asked` is the size the `Attach` carried: the daemon gave the pty
+    /// that size, whatever `info` still says.
+    fn attached_with(&mut self, result: CallResult, asked: (u16, u16), cx: &mut Context<Self>) {
         self.attaching = false;
         if let CallResult::Screen { screen } = result {
             self.replica = ScreenReplica { overscan: overscan(self.grid.1), ..ScreenReplica::default() };
@@ -379,8 +381,14 @@ impl TerminalView {
             self.history_changed(self.replica.screen.history_revision);
             self.screen_changed();
             self.attached = true;
-            // The panel may have been resized while the call was out.
-            if (self.info.cols, self.info.rows) != self.grid {
+            // The panel may have been resized while the call was out. Measured
+            // against what the call asked, not against `info`: after a lost
+            // connection the line under the terminal shrinks the panel, the
+            // attach goes out with the smaller size, the line goes away and
+            // the panel grows back to the size `info` remembers — compared
+            // with `info` nothing differed, and the pty stayed four rows
+            // short until the next resize (headless sway, 2026-10-22).
+            if asked != self.grid {
                 self.resize(cx);
             }
         }
@@ -510,7 +518,9 @@ impl TerminalView {
     }
 
     fn on_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.marked.is_none() && self.running() {
+        // Held across a restart like the press was: a program that asked
+        // for releases would otherwise see the key stuck down.
+        if self.marked.is_none() {
             self.send(InputEvent::Key(keys::key_input(&event.keystroke, KeyAction::Release)), cx);
         }
     }
@@ -615,9 +625,7 @@ impl TerminalView {
                             .cancel_text(t!("dialog-cancel")),
                     )
                     .on_ok(move |_, _, cx| {
-                        if let Some(client) = client.get() {
-                            client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
-                        }
+                        client.input(session, incarnation, InputEvent::Paste { data: text.clone().into_bytes() });
                         if let Some(view) = view.upgrade() {
                             view.update(cx, |_, cx| cx.emit(TerminalEvent::Typed));
                         }
@@ -822,10 +830,8 @@ impl TerminalView {
             let shell = shell.read(cx);
             (shell.far_name(self.host), shell.status(self.host))
         };
-        // What the host's page would offer: start, try again, restart.
-        // A restart closes every session there, this one too: one small
-        // click under a terminal is not where that is decided. The overlay
-        // says so, with the count, and leads to the host's page.
+        // What the host's page would offer: start, try again, bring this
+        // build — none of which ends a session.
         let action = status.action.filter(|_| far.is_some() && !self.connected);
         let failed = matches!(self.info.lifecycle, Lifecycle::Failed { .. });
         let sentences = overlay(far.is_some(), self.connected, failed, status)?;
@@ -835,15 +841,9 @@ impl TerminalView {
             let button = if matches!(action, molf_core::status::Action::Bring | molf_core::status::Action::Reopen) {
                 // Nothing ends: offered here as anywhere.
                 Button::new("host-act")
+                    .debug_selector(|| "terminal-host-act".into())
                     .label(crate::gui::host::status::label(action))
                     .on_click(move |_, _, cx| shell::later(cx, move |shell, cx| shell.act_on(host, action, cx)))
-            } else if action.replaces() {
-                Button::new("host-settings")
-                    .debug_selector(|| "terminal-host-settings".into())
-                    .label(t!("host-settings"))
-                    .on_click(move |_, _, cx| {
-                        crate::gui::settings::open_on(Some(crate::gui::settings::Section::Host), Some(host), cx)
-                    })
             } else {
                 Button::new("reconnect")
                     .debug_selector(|| "terminal-reconnect".into())

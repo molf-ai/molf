@@ -277,6 +277,23 @@ impl App {
         })
     }
 
+    /// The daemons' workers (DM15), under their masters.
+    pub fn workers(&self) -> Vec<u32> {
+        procs::with_cmdline(|name, line| {
+            name.eq_ignore_ascii_case("molf-server.exe")
+                && line.contains(" worker")
+                && procs::mentions(line, &self.root)
+        })
+    }
+
+    /// The holders of this test's sessions (WIN9a): their command line
+    /// names its runtime directory.
+    pub fn holders(&self) -> Vec<u32> {
+        procs::with_cmdline(|name, line| {
+            name.eq_ignore_ascii_case("molf-hold.exe") && procs::mentions(line, &self.root)
+        })
+    }
+
     /// The tray's processes (TR2), found the same way.
     pub fn trays(&self) -> Vec<u32> {
         procs::with_cmdline(|_, line| line.contains("--tray") && procs::mentions(line, &self.root))

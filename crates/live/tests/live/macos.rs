@@ -80,7 +80,10 @@ fn two_at_once() {
         }
     });
     assert!(left.success(), "the second window process leaves with {left:?}");
-    assert_eq!(app.daemons().len(), 1, "one daemon");
+    // The master that lost the lock tries it for a moment before it leaves
+    // (`master::LOCK_WAIT`, DM2), and the window it came from is gone by
+    // then.
+    wait_until("one daemon", STARTUP, || (app.daemons().len() == 1).then_some(()));
     holds("one window process", Duration::from_secs(1), || app.windows_processes() == vec![stayed]);
     wait_until("the window that stayed is on screen", SOON, || (windows::of(stayed).len() == 1).then_some(()));
     procs::kill(stayed);
@@ -103,11 +106,7 @@ fn restore() {
     app.wait_output(&mark, SOON);
     let daemon = app.daemons()[0];
     let sleeper = wait_until("the sleep under a holder", SOON, || {
-        app.holders()
-            .into_iter()
-            .flat_map(procs::descendants)
-            .find(|(_, line)| line == "sleep 600")
-            .map(|(pid, _)| pid)
+        app.holders().into_iter().flat_map(procs::descendants).find(|(_, line)| line == "sleep 600").map(|(pid, _)| pid)
     });
     let before = app.sessions().unwrap();
     let layout = app.wait_layout("two windows with bounds", |l| {
@@ -130,7 +129,9 @@ fn restore() {
     // The daemon — master and worker — crashes with the window. A new
     // window starts a new daemon, which takes the sessions over.
     let run = app.observer().run();
-    for pid in std::iter::once(daemon).chain(app.workers()) {
+    // The worker first: one that outlives its master by a moment hands
+    // the sessions to a daemon of its own (D312), which is not a crash.
+    for pid in app.workers().into_iter().chain(std::iter::once(daemon)) {
         procs::kill(pid);
     }
     app.kill_window();
@@ -156,7 +157,9 @@ fn tray() {
     let daemons = app.daemons();
     assert_eq!(daemons.len(), 1, "daemons: {daemons:?}");
     let tray = wait_until("the tray's process", SOON, || app.trays().first().copied());
-    assert_eq!(procs::parent_of(tray), Some(daemons[0]), "the daemon started it");
+    let workers = app.workers();
+    assert_eq!(procs::parent_of(tray), workers.first().copied(), "the daemon's worker started it");
+    assert_eq!(procs::parent_of(workers[0]), Some(daemons[0]), "under the master");
     assert_eq!(app.windows_processes(), vec![app.pid()], "the tray is not a window process");
     wait_until("the item on the menu bar", SOON, || (windows::menu_bar_items() > bar_before).then_some(()));
     wait_until("the tray's own word for it", SOON, || app.daemon_log().contains("status item made").then_some(()));

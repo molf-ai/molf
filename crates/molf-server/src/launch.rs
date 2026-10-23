@@ -63,10 +63,12 @@ pub struct Launcher {
 impl Launcher {
     /// Writes the integration scripts. A failure is not fatal: sessions then
     /// start without integration and their folder comes from polling (T18).
-    pub fn install(dirs: &Dirs) -> Self {
+    /// `holder` is the `molf-hold` sessions start under: the one beside the
+    /// daemon's program (`molf_hold::beside`), or a test's.
+    pub fn install(dirs: &Dirs, holder: PathBuf) -> Self {
         let launcher = Self {
             shell_dir: dirs.shell_dir(),
-            hold: hold_place(dirs),
+            hold: hold_place(dirs, holder),
             ssh_agent_link: dirs.ssh_agent_link(),
             writing: Mutex::new(()),
             desktop: Mutex::new(None),
@@ -96,7 +98,7 @@ impl Launcher {
 
     pub fn launch(&self, config: &DaemonSettings, start: Start) -> Launch {
         let Start { cwd, program, args, cols, rows, theme } = start;
-        let mut launch = Launch::shell(cwd);
+        let mut launch = Launch::shell(cwd, self.hold.clone());
         let is_shell = program.is_none();
         launch.program = program
             .or_else(|| config.terminal.shell.as_ref().map(|shell| shell.as_str().to_string()))
@@ -196,28 +198,42 @@ impl Launcher {
     }
 }
 
-/// Beside this program, as the window finds this one (holders.md, step 7).
 #[cfg(unix)]
-fn hold_place(dirs: &Dirs) -> molf_session::HoldPlace {
-    molf_session::HoldPlace { exe: holder_exe(), dir: dirs.holders(), log: Some(dirs.hold_log()) }
+fn hold_place(dirs: &Dirs, exe: PathBuf) -> molf_session::HoldPlace {
+    molf_session::HoldPlace { exe, dir: dirs.holders(), log: Some(dirs.hold_log()), conpty: None }
 }
 
-/// No holders on Windows yet (holders.md, step 6).
+/// On Windows from a copy of the holder and of molf's ConPTY under
+/// `%LOCALAPPDATA%\molf\hold\<hash>\` (WIN9a): a holder lives for weeks, and
+/// a program file a process runs cannot be replaced — the installation's own
+/// would stay locked until the last session ends. A copy that cannot be
+/// made leaves the holder beside this program, said in the log.
 #[cfg(windows)]
-fn hold_place(_: &Dirs) -> molf_session::HoldPlace {
-    molf_session::HoldPlace
-}
-
-#[cfg(all(unix, not(test)))]
-fn holder_exe() -> PathBuf {
-    molf_session::find_holder().unwrap_or_else(|| PathBuf::from("molf-hold"))
-}
-
-/// A unit test runs from `deps/`, where cargo builds no binary of another
-/// package.
-#[cfg(all(unix, test))]
-fn holder_exe() -> PathBuf {
-    molf_hold::built_for_tests()
+fn hold_place(dirs: &Dirs, exe: PathBuf) -> molf_session::HoldPlace {
+    let conpty = molf_session::conpty_dir();
+    let own: Vec<PathBuf> = conpty
+        .iter()
+        .flat_map(|dir| ["conpty.dll", "OpenConsole.exe"].map(|name| dir.join(name)))
+        .filter(|file| file.is_file())
+        .collect();
+    let files: Vec<&std::path::Path> = std::iter::once(exe.as_path()).chain(own.iter().map(PathBuf::as_path)).collect();
+    let place = |exe: PathBuf, conpty: Option<PathBuf>| molf_session::HoldPlace {
+        exe,
+        dir: dirs.holders(),
+        log: Some(dirs.hold_log()),
+        conpty,
+    };
+    match molf_platform::install::pinned_copy(&dirs.hold_copies(), &files) {
+        Ok(copy) => {
+            tracing::info!(copy = %copy.display(), "holders run from a copy");
+            let name = exe.file_name().map_or_else(|| "molf-hold.exe".into(), |name| name.to_os_string());
+            place(copy.join(name), conpty.map(|_| copy.clone()))
+        }
+        Err(error) => {
+            tracing::warn!(holder = %exe.display(), "holders run from the installation, not a copy: {error}");
+            place(exe, conpty)
+        }
+    }
 }
 
 /// The `PATH` a session starts from: that of its base environment
@@ -264,6 +280,9 @@ fn option_as_alt(setting: OptionAsAlt) -> molf_session::OptionAsAlt {
 mod tests {
     use super::*;
 
+    /// These tests read what a launch says and start nothing.
+    const NO_HOLDER: &str = "molf-hold-not-started";
+
     fn zdotdir(launch: &Launch) -> Option<&str> {
         launch.env.iter().find(|(name, _)| name == "ZDOTDIR").map(|(_, value)| value.as_str())
     }
@@ -283,14 +302,16 @@ mod tests {
     fn a_shell_after_a_cleaner_finds_its_scripts_again() {
         let temp = tempfile::tempdir().unwrap();
         let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-        let launcher = Launcher::install(&dirs);
+        let launcher = Launcher::install(&dirs, NO_HOLDER.into());
         let config = shell_config(&temp);
         let zshenv = dirs.shell_dir().join("zsh/.zshenv");
         assert!(zshenv.exists());
 
         std::fs::remove_dir_all(dirs.shell_dir()).unwrap();
         let launch = launcher.launch(&config, Start { program: None, ..start() });
-        assert_eq!(zdotdir(&launch), Some(dirs.shell_dir().join("zsh").to_str().unwrap()));
+        // As paths: the launcher joins with `/`, which Windows
+        // reads as a separator as well.
+        assert_eq!(zdotdir(&launch).map(std::path::Path::new), Some(dirs.shell_dir().join("zsh").as_path()));
         assert_eq!(std::fs::read_to_string(&zshenv).unwrap(), ZSHENV);
     }
 
@@ -302,7 +323,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-        let launcher = Launcher::install(&dirs);
+        let launcher = Launcher::install(&dirs, NO_HOLDER.into());
         let config = shell_config(&temp);
 
         std::fs::remove_dir_all(dirs.shell_dir()).unwrap();

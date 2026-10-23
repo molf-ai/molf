@@ -133,13 +133,8 @@ fn launch_full(
             // A host named "slow-…" keeps its tries open until the test
             // ends them.
             daemon.0.hang.set(name.starts_with("slow-"));
-            // "empty-old-…" runs a daemon of another build with no
-            // sessions, "old-…" one with two (D223).
-            if name.starts_with("empty-old-") {
-                *daemon.0.other_build.borrow_mut() = Some(Some(0));
-            } else if name.starts_with("old-") {
-                *daemon.0.other_build.borrow_mut() = Some(Some(2));
-            }
+            // "old-…" runs a daemon of another build.
+            daemon.0.other_build.set(name.starts_with("old-"));
             others.0.borrow_mut().insert(name.to_string(), daemon.clone());
             Box::new(daemon)
         });

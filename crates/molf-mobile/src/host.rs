@@ -80,6 +80,9 @@ pub(crate) struct HostModel {
     /// (D218).
     name: Option<String>,
     showings: HashMap<SessionId, Showing>,
+    /// Typing while a daemon that said it restarts is away, for the next
+    /// one (holders.md, «Нажатия в разрыве»).
+    held: molf_core::link::held::Held,
 }
 
 impl HostModel {
@@ -125,6 +128,7 @@ impl HostLink {
             home: None,
             name: None,
             showings: HashMap::new(),
+            held: Default::default(),
         }));
         let (to_worker, inbox) = channel();
         let _ = to_worker.send(Msg::Link(common::Event::Start.into()));
@@ -292,11 +296,18 @@ impl HostLink {
     }
 
     /// Input to the session's current process; nothing without the
-    /// process's incarnation or a connection (PR12).
+    /// process's incarnation (PR12). Without a connection it is held while
+    /// a restart's next daemon is awaited, and dropped otherwise.
     pub fn input(&self, session: SessionId, incarnation: Option<u32>, event: InputEvent) {
-        if let (Some(client), Some(incarnation)) = (self.client(), incarnation) {
-            client.input(session, incarnation, event);
-        }
+        let Some(incarnation) = incarnation else { return };
+        let client = {
+            let mut model = self.model.lock();
+            match model.serving() {
+                Some(client) => client,
+                None => return model.held.keep(Instant::now(), session, incarnation, event),
+            }
+        };
+        client.input(session, incarnation, event);
     }
 
     /// A selection made, grown or cleared by `change`, answered with where
@@ -475,8 +486,15 @@ impl Worker {
         let (before, effects, after) = {
             let mut model = self.model.lock();
             let shown = |link: &molf_core::link::Link| HostStatus::from(molf_core::status::of(link, true));
-            let before = shown(&model.link);
+            let (before, serving) = (shown(&model.link), model.link.connected());
             let effects = model.link.apply(event);
+            // Serving again: what was typed in the gap goes first, under the
+            // lock, so that nothing typed after it overtakes it.
+            if !serving && let Some(client) = model.serving() {
+                for (session, incarnation, event) in model.held.release(Instant::now()) {
+                    client.input(session, incarnation, event);
+                }
+            }
             (before, effects, shown(&model.link))
         };
         for effect in effects {
@@ -730,8 +748,15 @@ impl Worker {
             // The daemon stopping on purpose is the window's switch (D105);
             // to the phone its close says it, and the link tries for the
             // next one.
-            | Update::ShuttingDown
-            | Update::Restarting => {}
+            | Update::ShuttingDown => {}
+            // The daemon leaves for another and its sessions stay, as in the
+            // window: typing is held for the next one, which is tried for at
+            // once, and the host looks connected for a moment longer
+            // (holders.md, «Нажатия в разрыве»).
+            Update::Restarting => {
+                self.model.lock().held.start(Instant::now());
+                self.link(common::Event::Restart.into());
+            }
         }
     }
 

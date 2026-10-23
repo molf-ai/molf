@@ -52,6 +52,7 @@ use molf_proto::Update;
 use molf_settings::DaemonSettings;
 
 use crate::{
+    Words,
     clock::Clock,
     entry::Entry,
     launch::Launcher,
@@ -61,7 +62,6 @@ use crate::{
     signal::Signal,
     timing::Timing,
     tray::Tray,
-    Words,
 };
 
 /// How long `Shutdown` waits for ptys to end after SIGHUP before leaving.
@@ -240,15 +240,21 @@ impl Hub {
         });
     }
 
-    /// `Shutdown` (DM4): every holder hangs its program up, and the process
-    /// ends once they are gone. The next daemon starts with none (DM13): the
-    /// `stopping` file says so to one that comes before the stop is done —
-    /// after a crash half-way through it.
-    pub fn shutdown(self: &Arc<Self>) {
+    /// `Shutdown` (DM4): every holder is told to hang its program up, and
+    /// the process ends once the programs are gone, or after a short wait.
+    ///
+    /// From the moment a holder has `HANGUP` the stop is its own — it ends
+    /// the program whether or not this daemon waits (DM16). So `stopping`
+    /// covers only the writing of the hang-ups: a daemon that dies before
+    /// they are all out leaves it, and the next one hangs up whatever it
+    /// finds (DM18); once they are written it goes, before any wait. The
+    /// next daemon then starts with none (DM13). Whether it did: a daemon
+    /// already on its way out goes its own way.
+    pub fn shutdown(self: &Arc<Self>) -> bool {
         let entries = {
             let mut registry = self.registry.lock().unwrap();
             if registry.shutting_down {
-                return;
+                return false;
             }
             registry.shutting_down = true;
             // To everyone, subscribed or not: a client that sees this must
@@ -259,10 +265,15 @@ impl Hub {
         if let Err(error) = std::fs::write(self.dirs.stopping(), b"") {
             tracing::warn!("stopping not written: {error}");
         }
+        // Each `HANGUP` is written whole before `kill` returns: a write to
+        // the holder's socket, not a wish queued in this process.
         for entry in &entries {
             if let Some(session) = entry.live() {
                 session.kill();
             }
+        }
+        if let Err(error) = std::fs::remove_file(self.dirs.stopping()) {
+            tracing::warn!("stopping not removed: {error}");
         }
         let hub = self.clone();
         std::thread::spawn(move || {
@@ -275,6 +286,7 @@ impl Hub {
             }
             hub.leave();
         });
+        true
     }
 
     /// Asks the owner of the daemon to end it (see `Daemon::close`).

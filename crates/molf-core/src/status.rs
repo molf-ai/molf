@@ -56,13 +56,12 @@ pub enum Reason {
     /// This machine's daemon could not be reached or started, or a
     /// host tried from "Add a host" could not be.
     Failed,
-    OtherBuild,
-    /// This machine's daemon is of another build and keeps its sessions:
-    /// molf was updated here, and this window is the older one
-    /// (holders.md).
-    Updated,
-    /// Another host's daemon is of another build and keeps its sessions:
-    /// replacing it with this build's ends nothing.
+    /// This machine's daemon is of another build, and this window did not
+    /// replace it: builds are not ordered, so neither is called newer
+    /// (holders.md, D313).
+    OtherBuildHere,
+    /// Another host's daemon is of another build: replacing it with this
+    /// build's ends nothing, its sessions live in holders.
     OtherBuildKept,
     ServerMissing,
     SignInFailed,
@@ -79,11 +78,7 @@ pub enum Action {
     Retry,
     /// Start a daemon stopped on purpose.
     Start,
-    /// Stop a daemon of another build for this one (D204): its sessions
-    /// end with it.
-    Restart,
-    /// Replace a daemon of another build that keeps its sessions with this
-    /// build's: nothing ends.
+    /// Replace a daemon of another build with this build's: nothing ends.
     Bring,
     /// Start this window again as the build of this machine's daemon.
     Reopen,
@@ -94,12 +89,7 @@ pub enum Action {
 impl Action {
     /// Whether the try replaces a daemon of another build there.
     pub fn replaces(self) -> bool {
-        matches!(self, Action::Restart | Action::Bring)
-    }
-
-    /// Whether a yes ends sessions: asked where the way out is as near.
-    pub fn ends_sessions(self) -> bool {
-        self == Action::Restart
+        self == Action::Bring
     }
 }
 
@@ -164,20 +154,17 @@ fn standing(state: &LinkState, local: bool, listed: bool, trying: bool) -> Stand
         LinkState::Stopped => {
             Standing { foot: true, ..standing(NotConnected, Reason::Stopped, Level::Info, Some(Action::Start)) }
         }
-        // A daemon that keeps its sessions is replaced by no window but at
-        // the window's start: an older window here is reopened as the newer
-        // build, and another host is given this build without a loss.
-        LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) if local => Standing {
+        // A daemon of another build is replaced by no window but at the
+        // window's start: a window here that did not replace it is
+        // reopened as the daemon's build, and another host is given this
+        // build without a loss.
+        LinkState::Refused(Refusal::OtherBuild { .. }) if local => Standing {
             foot: true,
-            ..standing(ActionNeeded, Reason::Updated, Level::Attention, Some(Action::Reopen))
-        },
-        LinkState::Refused(Refusal::OtherBuild { keeps: true, .. }) => Standing {
-            foot: true,
-            ..standing(ActionNeeded, Reason::OtherBuildKept, Level::Attention, Some(Action::Bring))
+            ..standing(ActionNeeded, Reason::OtherBuildHere, Level::Attention, Some(Action::Reopen))
         },
         LinkState::Refused(Refusal::OtherBuild { .. }) => Standing {
             foot: true,
-            ..standing(ActionNeeded, Reason::OtherBuild, Level::Attention, Some(Action::Restart))
+            ..standing(ActionNeeded, Reason::OtherBuildKept, Level::Attention, Some(Action::Bring))
         },
         LinkState::Refused(Refusal::ServerMissing { .. }) => Standing {
             foot: true,
@@ -234,7 +221,7 @@ mod tests {
     #[test]
     fn every_state_is_one_of_three_kinds() {
         use Kind::*;
-        let other = Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2), keeps: false };
+        let other = || Refusal::OtherBuild { daemon: "a".into(), this: "b".into() };
         let said = Failure::Said("Permission denied (publickey).".into());
         let cases = [
             (LinkState::Connected, Connected, Reason::Connected, None),
@@ -246,7 +233,7 @@ mod tests {
             (LinkState::SeatTaken, NotConnected, Reason::SeatTaken, None),
             (LinkState::NoSessionList(None), NotConnected, Reason::NoSessionList, None),
             (LinkState::Failed(Failure::Here("refused".into())), NotConnected, Reason::Failed, None),
-            (LinkState::Refused(other), ActionNeeded, Reason::OtherBuild, Some(Action::Restart)),
+            (LinkState::Refused(other()), ActionNeeded, Reason::OtherBuildKept, Some(Action::Bring)),
             (LinkState::Refused(missing()), ActionNeeded, Reason::ServerMissing, Some(Action::Retry)),
             (LinkState::SignInFailed(said.clone()), ActionNeeded, Reason::SignInFailed, Some(Action::Retry)),
             (
@@ -302,17 +289,18 @@ mod tests {
         assert_eq!((standing.level, standing.bar, standing.foot), (Level::Info, true, false));
     }
 
-    /// Another build asks for the one action that replaces.
+    /// Another build asks for the one action that replaces there, and for
+    /// Reopen here.
     #[test]
-    fn another_build_asks_for_a_restart() {
+    fn another_build_asks_to_bring_this_one() {
         let mut far = link(false);
-        far.apply(window::Event::Refused(
-            1,
-            Refusal::OtherBuild { daemon: "a".into(), this: "b".into(), sessions: Some(2), keeps: false },
-        ));
+        far.apply(window::Event::Refused(1, Refusal::OtherBuild { daemon: "a".into(), this: "b".into() }));
         let standing = of(&far, true);
         assert_eq!(standing.kind, Kind::ActionNeeded);
         assert!(standing.action.is_some_and(Action::replaces));
         assert!(standing.foot);
+        let mut here = link(true);
+        here.apply(window::Event::Refused(1, Refusal::OtherBuild { daemon: "a".into(), this: "b".into() }));
+        assert_eq!(of(&here, true).action, Some(Action::Reopen));
     }
 }

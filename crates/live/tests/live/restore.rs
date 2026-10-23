@@ -51,9 +51,7 @@ fn restore() {
     let run = app.observer().run();
     procs::kill(workers[0]);
     wait_until("another worker", STARTUP, || app.workers().into_iter().find(|w| *w != workers[0]));
-    wait_until("the same sessions", STARTUP, || {
-        app.sessions().filter(|s| identities(s) == identities(&before))
-    });
+    wait_until("the same sessions", STARTUP, || app.sessions().filter(|s| identities(s) == identities(&before)));
     assert_ne!(app.observer().run(), run, "a new run");
     assert!(procs::alive(sleeper), "the same program");
     app.wait_screen(marked, "the mark on the new daemon's screen", |s| s.contains(&mark));
@@ -62,7 +60,9 @@ fn restore() {
     // window starts a new one, which takes the sessions over; the window
     // comes back where it was, with them.
     let daemons = app.daemons();
-    for pid in daemons.iter().chain(app.workers().iter()) {
+    // The worker first: one that outlives its master by a moment hands
+    // the sessions to a daemon of its own (D312), which is not a crash.
+    for pid in app.workers().iter().chain(daemons.iter()) {
         procs::kill(*pid);
     }
     app.kill_window();

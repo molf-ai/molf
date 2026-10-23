@@ -189,8 +189,8 @@ fn a_host_says_one_of_three_kinds(cx: &mut TestAppContext) {
     let other = status(cx, 2);
     assert_eq!(other.kind, Kind::ActionNeeded);
     assert_eq!(other.word, crate::t!("host-action-needed"));
-    assert_eq!(other.title, crate::t!("host-restart-title", host = "old-box"));
-    assert_eq!(other.action, Some(Action::Restart));
+    assert_eq!(other.title, crate::t!("host-other-build", host = "old-box"));
+    assert_eq!(other.action, Some(Action::Bring));
     assert!(other.warns() && other.foot);
 
     let events = Others::get(cx, "devbox").0.events.borrow().clone().expect("connected");
@@ -206,7 +206,7 @@ fn a_host_says_one_of_three_kinds(cx: &mut TestAppContext) {
 
     // Both at the foot, each with its one action in the popover.
     let mut vcx = VisualTestContext::from_window(window, cx);
-    for (line, action) in [("host-line-1", "host-start-1"), ("host-line-2", "host-restart-2")] {
+    for (line, action) in [("host-line-1", "host-start-1"), ("host-line-2", "host-bring-2")] {
         let at = center(&mut vcx, line);
         vcx.simulate_click(at, Modifiers::default());
         vcx.run_until_parked();
@@ -313,12 +313,7 @@ fn a_question_goes_with_its_try(cx: &mut TestAppContext) {
     end_try(
         cx,
         "slow-devbox",
-        DriverEvent::Refused(crate::gui::host::driver::Refusal::OtherBuild {
-            daemon: "x".into(),
-            this: "y".into(),
-            sessions: None,
-            keeps: false,
-        }),
+        DriverEvent::Refused(crate::gui::host::driver::Refusal::OtherBuild { daemon: "x".into(), this: "y".into() }),
     );
     let over = ask(cx, 3, "slow-devbox");
     assert_eq!(read_answer(&over), None, "nobody is trying: no at once");
@@ -393,7 +388,7 @@ fn a_host_is_renamed_and_removed_from_its_page(cx: &mut TestAppContext) {
 
     press(cx, settings, "host-name");
     let mut vcx = VisualTestContext::from_window(settings, cx);
-    vcx.simulate_keystrokes("ctrl-a");
+    vcx.simulate_keystrokes("secondary-a");
     vcx.simulate_input("studio");
     vcx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -429,7 +424,7 @@ fn a_host_is_added_only_once_it_answers(cx: &mut TestAppContext) {
     assert!(hosts(cx).is_empty(), "nothing was added");
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).hosts()), vec![0], "the link tried is gone");
 
-    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_keystrokes(window, "secondary-a");
     cx.simulate_input(window, "rednite");
     cx.simulate_keystrokes(window, "tab");
     cx.simulate_input(window, "studio");
@@ -484,7 +479,7 @@ fn a_host_is_reached_another_way(cx: &mut TestAppContext) {
     VisualTestContext::from_window(window, cx)
         .update(|window, cx| crate::gui::host::add::open_add(Some(devbox), window, cx));
     cx.run_until_parked();
-    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_keystrokes(window, "secondary-a");
     cx.simulate_input(window, "root@100.94.12.7");
     cx.simulate_keystrokes(window, "enter");
     cx.run_until_parked();
@@ -520,44 +515,11 @@ fn an_unreachable_host_is_tried_less_often(cx: &mut TestAppContext) {
     assert_eq!(tries(cx), 1, "Try again starts over");
 }
 
-/// D223 for other hosts: the proxy counts the sessions there, so an
-/// empty daemon of another build is replaced without a question — until the
-/// link first reaches a daemon — and one with sessions is asked about.
+/// DM20: another host's daemon of another build that this link did not
+/// replace is offered to be replaced — nothing there closes — and is, on
+/// the person's word; under a terminal of that host too, in one click.
 #[gpui_kit::test]
-fn another_hosts_daemon_of_another_build_is_treated_as_this_ones(cx: &mut TestAppContext) {
-    launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["empty-old-box", "old-box"] }"#));
-    let state = |cx: &mut TestAppContext, host| cx.update(|cx| shell::shell(cx).read(cx).link_state_of(host).clone());
-    let empty = Others::get(cx, "empty-old-box");
-    assert_eq!(empty.0.replaced.get(), 1, "replaced without a question");
-    assert_eq!(state(cx, 1), crate::gui::host::link::LinkState::Connected);
-
-    let full = Others::get(cx, "old-box");
-    assert_eq!(full.0.replaced.get(), 0);
-    assert!(
-        matches!(
-            state(cx, 2),
-            crate::gui::host::link::LinkState::Refused(crate::gui::host::driver::Refusal::OtherBuild {
-                sessions: Some(2),
-                ..
-            })
-        ),
-        "asked, with its count"
-    );
-
-    // Reached once: from now on it is always asked.
-    *empty.0.other_build.borrow_mut() = Some(Some(0));
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_host(1, false, cx)));
-    cx.run_until_parked();
-    assert_eq!(empty.0.replaced.get(), 1);
-    assert!(matches!(state(cx, 1), crate::gui::host::link::LinkState::Refused(_)));
-}
-
-/// A terminal of a host that runs another build offers no restart: one
-/// small click there would close every session on it. It says what a
-/// restart would close and leads to the host's page; a start or a try
-/// again stays one click.
-#[gpui_kit::test]
-fn a_terminal_does_not_restart_its_host_in_one_click(cx: &mut TestAppContext) {
+fn another_hosts_daemon_of_another_build_is_replaced_on_the_persons_word(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"] }"#));
     let devbox = Others::get(cx, "devbox");
     let window = cx.windows()[0];
@@ -572,22 +534,17 @@ fn a_terminal_does_not_restart_its_host_in_one_click(cx: &mut TestAppContext) {
     events.send(DriverEvent::Closed { intended: true });
     cx.run_until_parked();
     assert!(has(cx, window, "terminal-reconnect"), "stopped there: Start, one click");
-    assert!(!has(cx, window, "terminal-host-settings"));
 
-    *devbox.0.other_build.borrow_mut() = Some(Some(1));
+    devbox.0.other_build.set(true);
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_host(1, false, cx)));
     cx.run_until_parked();
-    assert!(matches!(
-        cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
-        crate::gui::host::link::LinkState::Refused(_)
-    ));
-    assert!(!has(cx, window, "terminal-reconnect"), "a restart offered under the terminal");
-    press(cx, window, "terminal-host-settings");
+    let state = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone());
+    assert!(matches!(state(cx), crate::gui::host::link::LinkState::Refused(_)));
+    assert_eq!(devbox.0.replaced.get(), 0, "nothing replaced behind the person's back");
+    press(cx, window, "terminal-host-act");
     cx.run_until_parked();
-    let settings = settings_window(cx);
-    assert!(has(cx, settings, "host-standing"), "the host's page");
-    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).settings_host()), 1);
-    assert_eq!(devbox.0.replaced.get(), 0, "nothing was replaced");
+    assert_eq!(devbox.0.replaced.get(), 1);
+    assert_eq!(state(cx), crate::gui::host::link::LinkState::Connected);
 }
 
 /// The top bar's problems are every host's daemon's, not only the one
@@ -633,7 +590,7 @@ fn ssh_words_and_molfs_own_reasons_are_told_apart(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(has(cx, window, "add-host-said"), "ssh's words in their block");
 
-    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_keystrokes(window, "secondary-a");
     cx.simulate_input(window, "mute-box");
     cx.simulate_keystrokes(window, "enter");
     cx.run_until_parked();

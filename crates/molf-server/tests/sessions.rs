@@ -211,10 +211,17 @@ fn kill_if_idle_spares_a_running_program() {
     // marks (OSC 133) say it waits: then it goes as its parent would.
     #[cfg(unix)]
     {
+        // macOS's `/bin/sh` is a launcher that execs the shell
+        // `/private/var/select/sh` names, bash unless changed: that is the
+        // program that runs.
+        let sh = std::fs::read_link("/private/var/select/sh")
+            .ok()
+            .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "sh".into());
         let plain = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-i"]);
         peer.type_line(&plain, "sh -i");
         std::thread::sleep(std::time::Duration::from_secs(1));
-        busy(peer.error(Call::Kill { session: plain.id, incarnation: 1, if_idle: true }), "sh");
+        busy(peer.error(Call::Kill { session: plain.id, incarnation: 1, if_idle: true }), &sh);
 
         // A script the nested shell runs keeps the session busy even when
         // its prompt is marked but no mark says a command started — cmd and
@@ -225,7 +232,7 @@ fn kill_if_idle_spares_a_running_program() {
         assert!(peer.wait_for_text(scripted.id, &mut screen, "nested>"), "{}", common::text_of(&screen));
         peer.type_line(&scripted, "sh -c 'sleep 30; :'");
         std::thread::sleep(std::time::Duration::from_secs(1));
-        busy(peer.error(Call::Kill { session: scripted.id, incarnation: 1, if_idle: true }), "sh");
+        busy(peer.error(Call::Kill { session: scripted.id, incarnation: 1, if_idle: true }), &sh);
 
         // The prompt is assembled by the shell, so the typed line is not
         // what the wait finds.
@@ -290,7 +297,10 @@ fn the_gui_seat_is_taken_once_and_open_window_goes_to_its_holder() {
     // The loser hands its request to the winner (A4).
     let asker = late.client.clone();
     let answer = std::thread::spawn(move || {
-        asker.call_blocking(Call::OpenWindow { request_id: "req-1".into(), cwd: Some(WirePath::from("/tmp")), stop_all: false }, WAIT)
+        asker.call_blocking(
+            Call::OpenWindow { request_id: "req-1".into(), cwd: Some(WirePath::from("/tmp")), stop_all: false },
+            WAIT,
+        )
     });
     let asked = gui.wait_for(|u| match u {
         Update::OpenWindow { request_id, cwd, .. } => Some((request_id.clone(), cwd.clone())),
@@ -419,20 +429,32 @@ fn the_client_starts_a_daemon_through_the_launcher_it_is_given() {
     let launcher = {
         let (dirs, started) = (dirs.clone(), started.clone());
         move || {
-            started.lock().unwrap().push(molf_server::run_in_process(dirs.clone())?);
+            started.lock().unwrap().push(molf_server::run_in_process(dirs.clone(), common::holder())?);
             Ok(())
         }
     };
     let mut launch = launcher;
-    let stream =
-        molf_client::daemon::ensure(&dirs, "test", Some(&mut launch), None, false, &molf_client::daemon::Wait::default())
-            .expect("a daemon");
+    let stream = molf_client::daemon::ensure(
+        &dirs,
+        "test",
+        Some(&mut launch),
+        None,
+        false,
+        &molf_client::daemon::Wait::default(),
+    )
+    .expect("a daemon");
     let (_framed, _hello) = molf_client::over(stream, Encoding::Json, ClientHello::window("test")).expect("connected");
     assert_eq!(started.lock().unwrap().len(), 1);
 
     let mut never = || panic!("a running daemon is not started again");
-    let again =
-        molf_client::daemon::ensure(&dirs, "test", Some(&mut never), None, false, &molf_client::daemon::Wait::default());
+    let again = molf_client::daemon::ensure(
+        &dirs,
+        "test",
+        Some(&mut never),
+        None,
+        false,
+        &molf_client::daemon::Wait::default(),
+    );
     assert!(again.is_ok());
 }
 
@@ -449,12 +471,12 @@ fn a_daemon_on_its_way_is_waited_for_not_started_again() {
     let lock =
         std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.lock()).unwrap();
     assert!(molf_platform::running::try_lock(&lock, true).unwrap());
-    std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "test", "test")).unwrap();
+    std::fs::write(dirs.lock(), lock_record(std::process::id(), "test", "test")).unwrap();
     let binding = {
         let dirs = dirs.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));
-            molf_server::run_in_process(dirs).expect("bound")
+            molf_server::run_in_process(dirs, common::holder()).expect("bound")
         })
     };
     let starts = AtomicUsize::new(0);
@@ -462,12 +484,24 @@ fn a_daemon_on_its_way_is_waited_for_not_started_again() {
         starts.fetch_add(1, Ordering::Relaxed);
         Ok(())
     };
-    let stream =
-        molf_client::daemon::ensure(&dirs, "test", Some(&mut start), None, false, &molf_client::daemon::Wait::default());
+    let stream = molf_client::daemon::ensure(
+        &dirs,
+        "test",
+        Some(&mut start),
+        None,
+        false,
+        &molf_client::daemon::Wait::default(),
+    );
     let _daemon = binding.join().unwrap();
     assert!(stream.is_ok());
     assert_eq!(starts.load(Ordering::Relaxed), 0, "a second daemon was started");
     drop(lock);
+}
+
+/// A lock's record of `build` and `wire`, by `pid`, of a program the test
+/// never runs.
+fn lock_record(pid: u32, build: &str, wire: &str) -> String {
+    molf_platform::running::record(pid, build, wire, std::path::Path::new("/x/molf-server"))
 }
 
 /// The lock held by somebody, as a daemon holds it, with `record` in it.
@@ -490,13 +524,13 @@ fn a_daemon_taking_the_lock_is_waited_for_not_named() {
 
     let temp = common::temp_dir("molf-t");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let lock = hold_lock(&dirs, &molf_platform::running::record(i32::MAX as u32, "old-build", "old"));
+    let lock = hold_lock(&dirs, &lock_record(i32::MAX as u32, "old-build", "old"));
     let binding = {
         let dirs = dirs.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));
-            std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "test", "test")).unwrap();
-            molf_server::run_in_process(dirs).expect("bound")
+            std::fs::write(dirs.lock(), lock_record(std::process::id(), "test", "test")).unwrap();
+            molf_server::run_in_process(dirs, common::holder()).expect("bound")
         })
     };
     let starts = AtomicUsize::new(0);
@@ -518,14 +552,13 @@ fn a_daemon_taking_the_lock_is_waited_for_not_named() {
 fn a_socket_that_answers_is_checked_for_its_build() {
     let temp = common::temp_dir("molf-t");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let lock = hold_lock(&dirs, &molf_platform::running::record(std::process::id(), "test", "test"));
+    let lock = hold_lock(&dirs, &lock_record(std::process::id(), "test", "test"));
     let binding = {
         let dirs = dirs.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));
-            std::fs::write(dirs.lock(), molf_platform::running::record(std::process::id(), "a1b2c3d", "other"))
-                .unwrap();
-            molf_server::run_in_process(dirs).expect("bound")
+            std::fs::write(dirs.lock(), lock_record(std::process::id(), "a1b2c3d", "other")).unwrap();
+            molf_server::run_in_process(dirs, common::holder()).expect("bound")
         })
     };
     let mut start = || Ok(());
@@ -545,8 +578,8 @@ fn a_socket_that_answers_is_checked_for_its_build() {
 fn a_daemon_of_another_build_and_this_protocol_is_joined() {
     let temp = common::temp_dir("molf-t");
     let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    let lock = hold_lock(&dirs, &molf_platform::running::record(std::process::id(), "a1b2c3d", "test"));
-    let _daemon = molf_server::run_in_process(dirs.clone()).expect("bound");
+    let lock = hold_lock(&dirs, &lock_record(std::process::id(), "a1b2c3d", "test"));
+    let _daemon = molf_server::run_in_process(dirs.clone(), common::holder()).expect("bound");
     let mut never = || panic!("a daemon that answers is not started again");
     let stream = molf_client::daemon::ensure(&dirs, "test", Some(&mut never), None, false, &Default::default());
     assert!(stream.is_ok(), "{:?}", stream.err());
@@ -570,7 +603,7 @@ fn a_daemon_that_never_came_is_started_again() {
         starts += 1;
         // The first start goes nowhere; the second serves.
         if starts == 2 {
-            started.lock().unwrap().push(molf_server::run_in_process(dirs.clone())?);
+            started.lock().unwrap().push(molf_server::run_in_process(dirs.clone(), common::holder())?);
         }
         Ok(())
     };

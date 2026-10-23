@@ -8,8 +8,9 @@
 //! search — is what the daemon carries, which is why the crate knows nothing
 //! about GPUI and nothing about the protocol either: its types are its own.
 //!
-//! On Linux and macOS the pty belongs to the session's holder (`molf-hold`),
-//! a process of its own that outlives the daemon: the program lives on
+//! The terminal — a pty on Linux and macOS, a pseudoconsole on Windows —
+//! belongs to the session's holder (`molf-hold`), a process of its own that
+//! outlives the daemon: the program lives on
 //! through a restart or a crash, and the next daemon adopts it
 //! ([`Session::connect`], [`Session::adopt`]). The screen stays the
 //! daemon's — the holder keeps snapshots of it as blobs it does not read.
@@ -42,9 +43,10 @@ pub use ghostty_vt::{
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
+pub use molf_hold::client::Refused;
 pub use process::Foreground;
+pub use pty::{HoldPlace, Pending};
 use pty::{Terminal, spawn_threads};
-pub use pty::{HoldPlace, Pending, find_holder};
 pub use pwd::{Location, decode_pwd};
 pub use status::{ProgramStatus, StatusState};
 
@@ -130,8 +132,9 @@ pub struct Launch {
 }
 
 impl Launch {
-    /// The user's shell, interactive because its stdin is a tty.
-    pub fn shell(cwd: impl Into<PathBuf>) -> Self {
+    /// The user's shell, interactive because its stdin is a tty, under a
+    /// holder from `hold`.
+    pub fn shell(cwd: impl Into<PathBuf>, hold: HoldPlace) -> Self {
         Self {
             program: login_shell(),
             args: Vec::new(),
@@ -144,7 +147,7 @@ impl Launch {
             colors: None,
             palette: None,
             option_as_alt: OptionAsAlt::default(),
-            hold: HoldPlace::default(),
+            hold,
         }
     }
 }
@@ -156,13 +159,16 @@ pub(crate) struct Kept {
     pub snapshot: Vec<u8>,
     pub tail: Vec<u8>,
     pub base: u64,
+    /// Output between the snapshot and `base` is gone: the daemon before
+    /// fell behind with its checkpoints and the holder's tail hit its cap.
+    pub lost: bool,
 }
 
 /// A session taken over from a holder.
 pub struct Adopted {
     pub session: Session,
     /// The snapshot the holder kept could not be read — another engine,
-    /// garbage — and the screen starts clean.
+    /// garbage — or does not reach the tail, and the screen starts clean.
     pub history_lost: bool,
 }
 
@@ -171,9 +177,10 @@ pub struct Adopted {
 pub use molf_platform::system::login_shell;
 
 /// Hold while starting a process with `std::process::Command` in a process
-/// that also runs sessions: on Windows a child started while a pseudoconsole
-/// is being made could inherit its pipes (`pty::spawn_guard`). Nothing to
-/// guard on Unix, where the pty's descriptors are close-on-exec from birth.
+/// that also runs sessions: on Windows a child started while a holder starts
+/// could inherit the pipe the holder answers on (`pty::spawn_guard`).
+/// Nothing to guard on Unix, where every descriptor is close-on-exec from
+/// birth.
 pub fn spawn_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
     pty::start_guard()
 }
@@ -185,6 +192,13 @@ pub fn spawn_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
 /// system's (seen in the live layer on the stand). Nothing to choose on Unix.
 pub fn choose_conpty() {
     pty::choose();
+}
+
+/// The folder of molf's own ConPTY that [`choose_conpty`] chose; `None` for
+/// the system's, and always on Unix. The daemon copies what is in it for
+/// its holders (spec/windows.md WIN9a).
+pub fn conpty_dir() -> Option<PathBuf> {
+    pty::chosen_conpty()
 }
 
 /// The environment a session starts from, before molf adds its own: the
@@ -445,10 +459,11 @@ impl Session {
     }
 
     /// Connects to the holder of a session a daemon before this one ran
-    /// (holders.md, «Подхват при старте»). Nothing is taken yet: the caller
-    /// looks at what it says first.
-    pub fn connect(socket: &std::path::Path) -> io::Result<Pending> {
-        Terminal::connect(socket)
+    /// (DM18), waiting at most `within` for each part of its greeting.
+    /// Nothing is taken yet: the caller looks at what it says first, and
+    /// decides what becomes of a holder that refused.
+    pub fn connect(socket: &std::path::Path, within: std::time::Duration) -> Result<Pending, Refused> {
+        Terminal::connect(socket, within)
     }
 
     /// Takes the session over: the screen from the holder's snapshot, then
@@ -456,7 +471,13 @@ impl Session {
     /// already read it, and the rest as live output. `launch` gives the
     /// engine's settings and the size of a screen started clean; what it
     /// names to run is not run.
-    pub fn adopt(pending: Pending, id: PtyId, launch: &Launch, read_until: u64, listener: Listener) -> io::Result<Adopted> {
+    pub fn adopt(
+        pending: Pending,
+        id: PtyId,
+        launch: &Launch,
+        read_until: u64,
+        listener: Listener,
+    ) -> io::Result<Adopted> {
         let (terminal, ends, kept) = Terminal::adopt(pending)?;
         let adopted = Self::assemble(id, terminal, ends, kept, launch, read_until, listener);
         adopted.session.checkpoint();
@@ -475,14 +496,19 @@ impl Session {
         read_until: u64,
         listener: Listener,
     ) -> Adopted {
-        let Kept { snapshot, tail, base } = kept;
+        let Kept { snapshot, tail, base, lost } = kept;
         let fresh = || {
             let size = Size::new(launch.cols, launch.rows);
             let mut term = Term::new(size.cols, size.rows, launch.scrollback);
             term.resize(size.cols, size.rows);
             term
         };
-        let (mut term, history_lost) = if snapshot.is_empty() {
+        let (mut term, history_lost) = if lost {
+            // The snapshot ends before the tail begins: on top of it the
+            // tail would draw into a screen it never saw.
+            tracing::warn!(session = id.0, "the holder dropped output nobody checkpointed");
+            (fresh(), true)
+        } else if snapshot.is_empty() {
             (fresh(), false)
         } else {
             match Term::restore(&snapshot, launch.scrollback) {
@@ -674,15 +700,23 @@ impl Session {
         self.shared.emit(Event::Output);
     }
 
-    /// The program is told its size changed — one row less, then back —
-    /// so a full-screen program draws itself again over a screen that
-    /// started clean (herdr does the same).
+    /// The first half of telling the program its size changed: one row
+    /// less, until [`Session::unnudge`] puts it back. Two halves because
+    /// both at once undo each other before the program reads the size —
+    /// ncurses and Ink draw again only when it really changed; herdr waits
+    /// 30 ms between them. A full-screen program then draws itself over a
+    /// screen that started clean.
     pub fn nudge(&self) {
         let size = *self.size.lock().unwrap();
         if size.rows > 1 {
             self.terminal.resize(Size::new(size.cols, size.rows - 1));
         }
-        self.terminal.resize(size);
+    }
+
+    /// The size back as the session has it — by then perhaps a client's
+    /// newer one.
+    pub fn unnudge(&self) {
+        self.terminal.resize(*self.size.lock().unwrap());
     }
 
     /// The program's pid.
@@ -888,9 +922,10 @@ impl Session {
     pub fn kill(&self) {
         self.shared.silenced.store(true, Ordering::SeqCst);
         self.shared.input.close();
-        // Held across the signals: the reader reaps the child under this
-        // lock, so while it says "not exited" the pid is still the child's,
-        // at worst a zombie, and cannot have become somebody else's.
+        // Held across the hangup: the reader records the end under this
+        // lock, and a program it has seen end is not hung up after it. On
+        // Unix the holder sends the signals, being the one that reaps; on
+        // Windows the console is closed.
         let exit = self.shared.exit.lock().unwrap();
         if exit.is_some() {
             return;

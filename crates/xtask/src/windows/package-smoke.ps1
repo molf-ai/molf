@@ -47,9 +47,28 @@ if ($log -notmatch 'tray: icon added') { Start-Sleep 3; $log = Get-Content -Raw 
 if ($log -notmatch 'tray: icon added') { throw "no tray icon:`n$log" }
 "daemon: molf's own ConPTY, the tray's icon"
 
+# The window's first terminal lives in a holder run from a copy, not from
+# the unpacked folder, which stays free for an update (WIN9a).
+$copies = "$root\state\hold\"
+$deadline = (Get-Date).AddSeconds(30)
+do {
+    Start-Sleep -Milliseconds 500
+    $holders = @(Get-CimInstance Win32_Process -Filter "Name = 'molf-hold.exe'" |
+        Where-Object { $_.ExecutablePath -like "$copies*" })
+} until ($holders.Count -gt 0 -or (Get-Date) -gt $deadline)
+if ($holders.Count -eq 0) { throw "no holder runs from a copy under $copies" }
+"holder: $($holders[0].ExecutablePath)"
+
 $stop = Molf '--stop'
 if ($stop.Code -ne 0) { throw "--stop: $($stop.Code) $($stop.Text)" }
 "stop: $($stop.Text)"
 if (-not $window.WaitForExit(15000)) { throw 'the window outlived its daemon' }
+$deadline = (Get-Date).AddSeconds(10)
+do {
+    $left = @(Get-CimInstance Win32_Process -Filter "Name = 'molf-hold.exe'" |
+        Where-Object { $_.ExecutablePath -like "$copies*" })
+    if ($left.Count -gt 0) { Start-Sleep -Milliseconds 500 }
+} until ($left.Count -eq 0 -or (Get-Date) -gt $deadline)
+if ($left.Count -ne 0) { throw "a holder outlived --stop: $($left[0].ProcessId)" }
 Remove-Item -Recurse -Force $dest, $root -ErrorAction SilentlyContinue
 'package smoke: ok'

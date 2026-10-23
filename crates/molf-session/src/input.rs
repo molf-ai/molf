@@ -10,7 +10,6 @@
 
 use std::{
     collections::VecDeque,
-    fs::File,
     io::Write,
     sync::{Condvar, Mutex},
 };
@@ -183,14 +182,15 @@ impl InputQueue {
     }
 }
 
-/// The body of the one thread that writes to the pty, in the order things
-/// were queued; it returns when the queue is closed or the pty is gone.
+/// The body of the one thread that writes to the pty — its master on Unix,
+/// the holder's pipe on Windows — in the order things were queued; it
+/// returns when the queue is closed or the pty is gone.
 ///
 /// It may sit in `write` for as long as the program does not read. A kill
 /// ends that the ordinary way: the program dies, the slave side closes and
 /// the write fails. A program that survives its SIGHUP keeps this thread and
 /// the pty alive with it, the same as it keeps the reader.
-pub(crate) fn write_queued(queue: &InputQueue, mut master: File) {
+pub(crate) fn write_queued(queue: &InputQueue, mut master: impl Write) {
     while let Some(item) = queue.next() {
         let result = master.write_all(&item);
         queue.written(item.len());

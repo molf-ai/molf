@@ -43,7 +43,8 @@ pub enum Need {
     Terminal,
     /// A tab in the window to act on.
     Tab,
-    /// A connection to the daemon: the command starts a shell.
+    /// A connection to the daemon: the command starts a shell, or asks the
+    /// daemon for something — a pairing, the end of every session.
     Daemon,
     /// Voice input turned on in the daemon's settings (V8).
     Voice,
@@ -290,8 +291,9 @@ commands! {
         /// Close the windows; the sessions live on (W9).
         Quit () => "cmd-workspace-quit";
         /// End every session of this machine and the windows with them,
-        /// asking first while a program runs (D302, holders.md).
-        StopAllSessions () => "cmd-workspace-stop-all-sessions";
+        /// asking first while a program runs (D302, holders.md). It is the
+        /// daemon that ends them: with no link there is nothing to ask.
+        StopAllSessions () needs [Daemon] => "cmd-workspace-stop-all-sessions";
     }
 
     sessions {
@@ -533,6 +535,7 @@ mod tests {
             assert_eq!(spec.requires, [Need::Terminal], "{}", spec.id);
         }
         assert_eq!(command("workspace::NewWindow").unwrap().requires, [Need::Daemon]);
+        assert_eq!(command("workspace::StopAllSessions").unwrap().requires, [Need::Daemon]);
         assert_eq!(command("workspace::Quit").unwrap().requires, []);
     }
 

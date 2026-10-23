@@ -6,10 +6,13 @@ use std::{
 };
 
 use windows_sys::Win32::{
-    Foundation::{ERROR_ACCESS_DENIED, GetLastError, WAIT_TIMEOUT},
+    Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    },
     System::Threading::{
         CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, SetEvent, TerminateProcess, WaitForSingleObject,
+        PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, SetEvent, TerminateProcess, WaitForMultipleObjects,
+        WaitForSingleObject,
     },
 };
 
@@ -43,71 +46,92 @@ pub fn kill(pid: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// The leave event of process `pid` in `role`: `Global\`, so that a process
-/// of another Terminal Services session of the same user — an ssh session
-/// asking the desktop's daemon — reaches it. An event there needs no
-/// privilege, and its default DACL lets in this user only (D242).
-fn event_name(role: &str, pid: u32) -> Vec<u16> {
-    wide(format!("Global\\molf-{role}-{pid}-leave"))
+/// The leave event of process `pid` in `role`:
+/// `Global\molf-<SID>-<role>-<pid>-leave`. `Global\`, so that a process of
+/// another Terminal Services session of the same user — an ssh session
+/// asking the desktop's daemon — reaches it; the user's SID in the name and
+/// an owner-only DACL on it, so that another user can neither take the name
+/// first nor set it (D312).
+fn event_name(role: &str, pid: u32, what: &str) -> io::Result<Vec<u16>> {
+    Ok(wide(format!("Global\\molf-{}-{role}-{pid}-{what}", crate::windows::user_sid()?)))
 }
 
-fn restart_event_name(role: &str, pid: u32) -> Vec<u16> {
-    wide(format!("Global\\molf-{role}-{pid}-restart"))
+/// Makes this process's event `what` of `role`: auto-reset, so that each
+/// `SetEvent` wakes one wait once. A name that exists already is somebody
+/// else's — another process got there first, or a pid reused while its
+/// owner's handle lives — and is refused rather than shared.
+fn own_event(role: &str, what: &str) -> io::Result<Handle> {
+    let name = event_name(role, std::process::id(), what)?;
+    let only_me = crate::windows::OnlyMe::new()?;
+    let attributes = only_me.attributes();
+    // SAFETY: a NUL-terminated name and attributes that outlive the call.
+    let event = Handle::checked(unsafe { CreateEventW(&attributes, 0, 0, name.as_ptr()) })?;
+    // SAFETY: reads the calling thread's last error, set by the call above.
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("the {role} {what} event exists already")));
+    }
+    Ok(event)
+}
+
+/// Sets event `what` of process `pid` in `role`.
+fn set_event(role: &str, pid: u32, what: &str) -> io::Result<()> {
+    let name = event_name(role, pid, what)?;
+    // SAFETY: a NUL-terminated name; the handle is owned right after.
+    let event = Handle::checked(unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) })?;
+    // SAFETY: an event handle we own.
+    if unsafe { SetEvent(event.raw()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 pub fn restart(role: &str, pid: u32) -> io::Result<()> {
-    let name = restart_event_name(role, pid);
-    // SAFETY: a NUL-terminated name; the handle is owned right after.
-    let raw = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
-    if raw.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    let event = Handle(raw);
-    // SAFETY: an event handle we own.
-    if unsafe { SetEvent(event.raw()) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-pub fn on_restart(role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    let name = restart_event_name(role, std::process::id());
-    // SAFETY: a NUL-terminated name; manual reset, not set.
-    let event = Handle::checked(unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) })?;
-    std::thread::Builder::new().name("restart".into()).spawn(move || {
-        // SAFETY: an event handle we own.
-        unsafe { WaitForSingleObject(event.raw(), INFINITE) };
-        asked();
-    })?;
-    Ok(())
+    set_event(role, pid, "restart")
 }
 
 pub fn leave(role: &str, pid: u32) -> io::Result<()> {
-    let name = event_name(role, pid);
-    // SAFETY: a NUL-terminated name; the handle is owned right after.
-    let raw = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
-    if raw.is_null() {
-        tracing::warn!(role, pid, "no leave event; terminating it");
-        return kill(pid);
+    match set_event(role, pid, "leave") {
+        Err(error) if error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) => {
+            tracing::warn!(role, pid, "no leave event; terminating it");
+            kill(pid)
+        }
+        other => other,
     }
-    let event = Handle(raw);
-    // SAFETY: an event handle we own.
-    if unsafe { SetEvent(event.raw()) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 pub fn on_leave(role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    let name = event_name(role, std::process::id());
-    // SAFETY: a NUL-terminated name; manual reset, not set.
-    let event = Handle::checked(unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) })?;
+    let event = own_event(role, "leave")?;
     std::thread::Builder::new().name("leave".into()).spawn(move || {
         // SAFETY: an event handle we own.
         unsafe { WaitForSingleObject(event.raw(), INFINITE) };
         asked();
     })?;
     Ok(())
+}
+
+/// The leave and restart events, waited for with the child's handle.
+pub struct Asks {
+    leave: Handle,
+    restart: Handle,
+}
+
+impl Asks {
+    pub fn install(role: &str) -> io::Result<Self> {
+        Ok(Self { leave: own_event(role, "leave")?, restart: own_event(role, "restart")? })
+    }
+
+    pub fn wait(&self, child: Option<&Child>, timeout: Option<std::time::Duration>) -> super::Asked {
+        let mut handles = vec![self.leave.raw(), self.restart.raw()];
+        if let Some(child) = child {
+            handles.push(child.as_raw_handle());
+        }
+        let millis = timeout.map_or(INFINITE, |left| left.as_millis().min(u128::from(INFINITE - 1)) as u32);
+        // SAFETY: handles that live across the call; any one wakes it.
+        let woke = unsafe { WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, millis) };
+        // Only the lowest signalled one is reset by the wait: an event set
+        // beside it is found by the next.
+        super::Asked { leave: woke == WAIT_OBJECT_0, restart: woke == WAIT_OBJECT_0 + 1 }
+    }
 }
 
 pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {
@@ -313,6 +337,8 @@ pub fn sleeper(seconds: u32) -> Command {
     command
 }
 
+pub fn raise_file_limit() {}
+
 #[cfg(test)]
 mod tests {
     //! What a detached start does inside a job like the ones Windows
@@ -431,5 +457,3 @@ mod tests {
         std::fs::write(report, pid.to_string()).unwrap();
     }
 }
-
-pub fn raise_file_limit() {}

@@ -1,5 +1,5 @@
-//! The daemon: it owns the ptys, the engine and the list of sessions, and it
-//! outlives every window that shows them (A2).
+//! The daemon: it keeps the engine and the list of sessions, whose ptys
+//! their holders own, and it outlives every window that shows them (A2).
 //!
 //! The window comes to it and goes; the work goes on. Nothing here knows GPUI
 //! or a layout, and nothing here produces a sentence a person reads: what
@@ -34,6 +34,7 @@ pub mod timing;
 mod tracker;
 mod tray;
 
+use std::path::PathBuf;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -72,77 +73,213 @@ impl Words {
 /// Runs as the worker, under the master (`master.rs`): bind, take over the
 /// holders a daemon before left, serve, and leave when the hub says so —
 /// always with exit code 0, the one way out on purpose; a panic aborts,
-/// and the master starts another worker. `tray` starts the tray's process
-/// (TR2); `None` runs without one. `build` is the build's identifier
-/// (D204). `settle` runs before anyone is served, on the only thread: where
-/// the environment is made the login shell's (D208).
+/// and the master starts another worker. An error is what no other worker
+/// would get past either — the socket refused, no `molf-hold` beside this
+/// program — and the master is told so by `master::PERMANENT`.
+///
+/// `tray` starts the tray's process (TR2); `None` runs without one. `build`
+/// is the build's identifier (D204), `masters` the master's, as it gave it
+/// (`master::BUILD_FLAG`). `settle` runs before anyone is served: where the
+/// environment is made the login shell's (D208).
 pub fn worker(
     dirs: Dirs,
     tray: Option<StartTray>,
     build: &str,
+    masters: Option<&str>,
     timing: Timing,
     words: Words,
     settle: impl FnOnce(),
 ) -> std::io::Result<()> {
+    // First: a byte the master writes while this worker is still starting
+    // waits in the pipe, and is read now and kept for when there is a hub
+    // to carry it out (D312). Nothing else is listened to — no signal, no
+    // event — so the master is the one way in.
+    let master = hear_master();
     abort_on_panic();
+    // A master of another build started this program: its file was
+    // replaced under it. The sessions are this build's to show only through
+    // a daemon of this build, master and worker alike; the master leaves on
+    // this exit, and the daemon started here takes the lock after it.
+    if let Some(masters) = masters.filter(|masters| *masters != build) {
+        tracing::warn!(build, masters, "this worker is of another build than its master; handing over");
+        start_next_daemon(&dirs);
+        std::process::exit(0);
+    }
     molf_platform::process::raise_file_limit();
-    // The master is the worker's parent and its standard input's other
-    // end. Without it the worker goes on, unwatched, until it leaves on its
-    // own: the sessions are what matters, and they are here.
-    molf_platform::process::on_input_closed(|| tracing::warn!("the master is gone; running on without it"));
     // The ConPTY is chosen from the environment the daemon was started
     // with, where `MOLF_CONPTY` is; after the log took stderr, so the
     // choice is in it.
     molf_session::choose_conpty();
     settle();
+    // Beside this program and nowhere else (DM16): the holder is part of
+    // the build, and a session must not run under another build's.
+    let holder = std::env::current_exe().map(|exe| molf_hold::beside(&exe))?;
+    if !holder.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("no molf-hold beside this program: {}", holder.display()),
+        ));
+    }
     // The master holds the lock, which is what makes replacing a socket
     // left behind safe here.
     let listener = lifecycle::bind(&dirs)?;
-    let (daemon, leaving) = Daemon::assemble(dirs, tray, Box::new(SystemAddresses), timing, words);
-    // The same orderly stop as `Shutdown` (DM4): every client hears
-    // `ShuttingDown` first. It is how `molf --stop` and a service manager
-    // stop it, through the master; killed outright, every window of this
-    // build would take the end for a crash and start the daemon again
-    // within a second (PR16).
-    let asked = daemon.hub.clone();
-    molf_platform::process::on_leave("daemon", move || {
-        tracing::info!("shutting down: asked to leave");
-        asked.shutdown();
+    let (daemon, leaving) = Daemon::assemble(dirs, holder, tray, Box::new(SystemAddresses), timing, words);
+    let hand_over = Arc::new(AtomicBool::new(false));
+    // What came while the hub was being assembled is done before the first
+    // client: a stop asked in the pause after a crash ends the sessions
+    // this worker has just taken over, and nobody is served in between.
+    let mut said = false;
+    while let Ok(word) = master.try_recv() {
+        said |= obey(word, &daemon.hub, &hand_over);
+    }
+    let (hub, handing) = (daemon.hub.clone(), hand_over.clone());
+    std::thread::Builder::new().name("master".into()).spawn(move || {
+        while let Ok(word) = master.recv() {
+            obey(word, &hub, &handing);
+        }
     })?;
-    // A window of another build replaces this daemon with its own, and the
-    // sessions stay (holders.md, «Окно ставит свою сборку»).
-    let asked = daemon.hub.clone();
-    molf_platform::process::on_restart("daemon", move || {
-        tracing::info!("restarting: asked to leave for another build");
-        asked.restart();
-    })?;
-    let hub = daemon.hub.clone();
-    tracing::info!(build, run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
-    std::thread::Builder::new().name("accept".into()).spawn(move || server::listen(listener, hub))?;
+    if !said {
+        let hub = daemon.hub.clone();
+        tracing::info!(build, run = %hub.run, socket = %hub.dirs.socket().display(), "listening");
+        std::thread::Builder::new().name("accept".into()).spawn(move || server::listen(listener, hub))?;
+    }
     let _ = leaving.recv();
+    let dirs = daemon.hub.dirs.clone();
     daemon.close();
+    if hand_over.load(Ordering::Acquire) {
+        start_next_daemon(&dirs);
+    }
     std::process::exit(0)
+}
+
+/// What the master says, a byte at a time in the worker's standard input.
+enum Word {
+    Stop,
+    Restart,
+    /// Its end of the pipe closed: the master is gone.
+    Gone,
+}
+
+/// Reads the master's words on a thread of its own, with a blocking read:
+/// the end of the pipe reads as 0 on every system, where a `poll` without
+/// reading did not on macOS.
+fn hear_master() -> Receiver<Word> {
+    let (said, heard) = channel();
+    let reading = std::thread::Builder::new().name("stdin".into()).spawn(move || {
+        use std::io::Read as _;
+        let mut input = std::io::stdin().lock();
+        let mut bytes = [0u8; 16];
+        loop {
+            let read = match input.read(&mut bytes) {
+                Ok(0) => 0,
+                Ok(read) => read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    tracing::warn!("the master's pipe: {error}");
+                    0
+                }
+            };
+            if read == 0 {
+                let _ = said.send(Word::Gone);
+                return;
+            }
+            for byte in &bytes[..read] {
+                let word = match *byte {
+                    master::STOP => Word::Stop,
+                    master::RESTART => Word::Restart,
+                    other => {
+                        tracing::warn!(byte = other, "the master said something unknown");
+                        continue;
+                    }
+                };
+                if said.send(word).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    if let Err(error) = reading {
+        tracing::error!("the master cannot be heard: {error}");
+    }
+    heard
+}
+
+/// Carries a word out; whether it started the end of this worker.
+fn obey(word: Word, hub: &Arc<Hub>, hand_over: &AtomicBool) -> bool {
+    match word {
+        // The same orderly stop as `Shutdown` (DM4): every client hears
+        // `ShuttingDown` first, and every holder `HANGUP`.
+        Word::Stop => {
+            tracing::info!("shutting down: asked to leave");
+            hub.shutdown()
+        }
+        // A window of another build replaces this daemon with its own, and
+        // the sessions stay (DM19, DM20).
+        Word::Restart => {
+            tracing::info!("restarting: asked to leave for another build");
+            hub.restart()
+        }
+        // Killed on its own, the master took the lock with it, and nobody
+        // would start a worker after this one. This worker does not keep
+        // the sessions without a master: it leaves them to a daemon it
+        // starts, as a restart leaves them (D312).
+        Word::Gone => {
+            tracing::warn!("the master is gone; handing the sessions to a new daemon");
+            let leaving = hub.restart();
+            if leaving {
+                hand_over.store(true, Ordering::Release);
+            }
+            leaving
+        }
+    }
+}
+
+/// A new daemon — master and worker — of this program, on these
+/// directories, for the sessions this worker leaves. Its master waits a
+/// moment for the lock (`master::LOCK_WAIT`): the one before may not have
+/// let it go yet. A clients' own start may race it; the lock picks one.
+fn start_next_daemon(dirs: &Dirs) {
+    let mut args = vec!["daemon".to_string()];
+    args.extend(dirs.as_args());
+    let started = master::own_exe().and_then(|exe| {
+        #[cfg(unix)]
+        {
+            // `process::spawn_daemon`, with the program's own name for `ps`.
+            let mut command = master::own_command(&exe);
+            command.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
+            command.spawn().and_then(|mut child| child.wait()).map(drop)
+        }
+        #[cfg(windows)]
+        molf_platform::process::spawn_daemon(&exe, &args)
+    });
+    match started {
+        Ok(()) => tracing::info!("the next daemon is on its way"),
+        Err(error) => tracing::error!("the next daemon was not started: {error}"),
+    }
 }
 
 /// The same daemon inside the calling process, without detaching and without
 /// the lock, on the socket of `dirs` — for tests, which each get their own
 /// (DM7). Leaving closes everything the daemon owns but does not end the
 /// process: the test runner is not the daemon's to end.
-pub fn run_in_process(dirs: Dirs) -> std::io::Result<InProcess> {
-    run_in_process_with(dirs, Box::new(SystemAddresses), Timing::default())
+/// `holder` is the `molf-hold` its sessions start under: a test process
+/// has none beside it (`molf_hold::built_for_tests` builds one).
+pub fn run_in_process(dirs: Dirs, holder: PathBuf) -> std::io::Result<InProcess> {
+    run_in_process_with(dirs, holder, Box::new(SystemAddresses), Timing::default())
 }
 
 /// As `run_in_process`, with the interfaces' addresses coming from
 /// `addresses` instead of the kernel: a test makes an interface appear.
 pub fn run_in_process_with(
     dirs: Dirs,
+    holder: PathBuf,
     addresses: Box<dyn AddressSource>,
     timing: Timing,
 ) -> std::io::Result<InProcess> {
     dirs.ensure_runtime()?;
     let _ = std::fs::remove_file(dirs.socket());
     let listener = molf_platform::socket::UnixListener::bind(dirs.socket())?;
-    let (daemon, leaving) = Daemon::assemble(dirs, None, addresses, timing, Words::for_tests());
+    let (daemon, leaving) = Daemon::assemble(dirs, holder, None, addresses, timing, Words::for_tests());
     let hub = daemon.hub.clone();
     let serving = hub.clone();
     std::thread::spawn(move || server::listen(listener, serving));
@@ -236,13 +373,14 @@ impl Daemon {
     /// to leave.
     fn assemble(
         dirs: Dirs,
+        holder: PathBuf,
         tray: Option<StartTray>,
         addresses: Box<dyn AddressSource>,
         timing: Timing,
         words: Words,
     ) -> (Self, Receiver<()>) {
         let config = settings::open(&dirs);
-        let launcher = Launcher::install(&dirs);
+        let launcher = Launcher::install(&dirs, holder);
         let (leave, leaving) = channel();
         let hub = Hub::new(hub::Parts {
             dirs,
@@ -275,13 +413,14 @@ impl Daemon {
     }
 
     /// The socket first, so that nobody new arrives; then what is still to
-    /// be written to the clients.
+    /// be written to the clients, and only then the network — whose stop
+    /// closes the phones' connections whatever is queued on them, and a
+    /// phone then missed `Restarting` or `ShuttingDown`. A phone that comes
+    /// meanwhile is refused: the registry is already leaving.
     fn close(self) {
         let _ = std::fs::remove_file(self.hub.dirs.socket());
-        // A stop got as far as here: the next daemon need not end anything.
-        let _ = std::fs::remove_file(self.hub.dirs.stopping());
-        self.hub.net().stop();
         self.hub.drain_outboxes();
+        self.hub.net().stop();
         tracing::info!("leaving");
     }
 }

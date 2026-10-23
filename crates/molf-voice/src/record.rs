@@ -145,7 +145,7 @@ const SILENCE_WORTH_NAMING: Duration = Duration::from_millis(500);
 pub fn microphones() -> Vec<String> {
     let host = cpal::default_host();
     let mut names: Vec<String> = match host.input_devices() {
-        Ok(devices) => devices.map(|device| device.to_string()).collect(),
+        Ok(devices) => devices.filter_map(|device| name_of(&device)).collect(),
         Err(error) => {
             tracing::debug!(%error, "no list of microphones");
             Vec::new()
@@ -157,13 +157,21 @@ pub fn microphones() -> Vec<String> {
 
 /// The system's default microphone by name, if there is one.
 pub fn default_microphone() -> Option<String> {
-    cpal::default_host().default_input_device().map(|device| device.to_string())
+    cpal::default_host().default_input_device().and_then(|device| name_of(&device))
+}
+
+/// A device's name, `None` when the system will not tell it. Not cpal's
+/// `Display`: it fails on such a device, and `to_string` panics on that —
+/// macOS from an ssh session, the settings page drawn in the tests.
+fn name_of(device: &cpal::Device) -> Option<String> {
+    device.description().ok().map(|description| description.name().to_string())
 }
 
 /// The named microphone, or the default one: a name that is not there any
 /// more — unplugged, renamed — falls back rather than failing.
 fn input_device(host: &cpal::Host, name: Option<&str>) -> Option<cpal::Device> {
-    let named = name.and_then(|name| host.input_devices().ok()?.find(|device| device.to_string() == name));
+    let named =
+        name.and_then(|name| host.input_devices().ok()?.find(|device| name_of(device).as_deref() == Some(name)));
     named.or_else(|| host.default_input_device())
 }
 

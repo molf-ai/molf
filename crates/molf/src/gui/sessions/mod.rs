@@ -466,18 +466,12 @@ fn trouble_details(
                 }
             }))
         }
-        // Destructive: the way out is as near as the way in.
-        Some(Action::Restart) => actions.push(button("host-not-now".into(), t!("host-not-now")).ghost().on_click({
-            let close = close.clone();
-            move |_, _, cx| close(cx)
-        })),
         Some(Action::Start | Action::Bring | Action::Reopen) | None => {}
     }
     if let Some(action) = status.action {
         let id = match action {
             Action::Retry | Action::Pair => "host-retry",
             Action::Start => "host-start",
-            Action::Restart => "host-restart",
             Action::Bring => "host-bring",
             Action::Reopen => "host-reopen",
         };
@@ -486,7 +480,7 @@ fn trouble_details(
             close(cx);
             shell::later(cx, move |shell, cx| shell.act_on(host, action, cx));
         });
-        actions.push(if action.ends_sessions() { button.danger() } else { button.primary() });
+        actions.push(button.primary());
     }
     let copy = status.said.clone().map(|said| {
         Button::new(SharedString::from(format!("host-copy-{host}")))

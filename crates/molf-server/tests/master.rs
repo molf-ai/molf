@@ -1,6 +1,7 @@
-//! The daemon as a master and its worker (holders.md, step 2a, D308), run as
-//! the program a person runs: a worker that dies is started again with the
-//! sessions in place; one that leaves on purpose takes the master along.
+//! The daemon as a master and its worker (D308, D312), run as the program a
+//! person runs: a worker that dies is started again with the sessions in
+//! place; one that leaves on purpose takes the master along; one without
+//! its master, or of another build, hands the sessions to a new daemon.
 #![cfg(unix)]
 
 use std::{
@@ -38,7 +39,12 @@ fn home() -> Home {
 /// The master, started as a window starts it, with crashes restarted after
 /// a tenth of a second instead of a second.
 fn start(home: &Home) -> u32 {
-    let timing = molf_server::Timing { worker_restart: Duration::from_millis(100), ..Default::default() };
+    start_paced(home, Duration::from_millis(100))
+}
+
+/// As `start`, the first pause after a crash `pause` long.
+fn start_paced(home: &Home, pause: Duration) -> u32 {
+    let timing = molf_server::Timing { worker_restart: pause, ..Default::default() };
     let status = Command::new(SERVER)
         .arg("daemon")
         .args(&home.flags)
@@ -117,7 +123,7 @@ fn connect(home: &Home) -> Window {
 impl Window {
     fn spawn(&self, script: &str) -> molf_proto::SessionInfo {
         let request = Spawn {
-            cwd: WirePath::new(&PathBuf::from("/tmp")),
+            cwd: WirePath::new(PathBuf::from("/tmp")),
             program: Some("/bin/sh".into()),
             args: vec!["-c".into(), script.into()],
             cols: 80,
@@ -212,7 +218,8 @@ fn a_worker_that_leaves_on_purpose_takes_the_master_along() {
 }
 
 /// `molf-server restart`: a new master and worker, the same program in the
-/// session.
+/// session. The restart starts the next daemon itself and returns once it
+/// serves, of this build as its record says (D313).
 #[test]
 fn restart_keeps_the_sessions() {
     let home = home();
@@ -224,7 +231,195 @@ fn restart_keeps_the_sessions() {
     assert!(out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("Restarted"), "{out:?}");
     assert!(!alive(master));
-    let next = start(&home);
-    assert_ne!(next, master);
+    let build = String::from_utf8(Command::new(SERVER).arg("version").output().unwrap().stdout).unwrap();
+    match running::daemon(&home.dirs) {
+        running::Daemon::Running { pid, build: now, .. } => {
+            assert_ne!(pid, master);
+            assert_eq!(now, build.trim());
+        }
+        other => panic!("no daemon after the restart: {other:?}"),
+    }
     assert_eq!(connect(&home).sessions(), [session]);
+}
+
+/// A stop that comes while no worker runs — in the pause before a crashed
+/// one comes back — does not wait out the pause: a worker starts with the
+/// stop in its input, hangs every holder up, and the master leaves with it.
+/// Nothing is left for a next daemon to finish.
+#[test]
+fn a_stop_in_the_pause_before_a_worker_ends_the_sessions() {
+    let home = home();
+    let master = start_paced(&home, Duration::from_secs(30));
+    let program = home._temp.path().join("program");
+    connect(&home).spawn(&format!("echo $$ > {}; exec sleep 60", program.display()));
+    let program = read_pid(&program);
+    let first = worker(master).expect("a worker");
+    signal(first, libc::SIGKILL);
+    assert!(until(|| worker(master).is_none()));
+    signal(master, libc::SIGTERM);
+    assert!(until(|| !alive(master)), "the master waited out its pause");
+    assert!(until(|| !alive(program)), "the program outlived the stop");
+    assert!(until(|| held(&home) == 0));
+    assert!(!running::lock_held(&home.dirs).unwrap());
+    assert!(!home.dirs.stopping().exists());
+}
+
+/// In the pause the daemon is starting, and `status` says so, counting the
+/// holders by their names.
+#[test]
+fn status_in_the_pause_says_starting() {
+    let home = home();
+    let master = start_paced(&home, Duration::from_secs(30));
+    connect(&home).spawn("exec sleep 60");
+    signal(worker(master).expect("a worker"), libc::SIGKILL);
+    assert!(until(|| worker(master).is_none()));
+    let out = Command::new(SERVER).arg("status").args(&home.flags).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(said.contains("starting") && said.contains("1 session"), "{said}");
+}
+
+/// The master killed on its own: the worker leaves the sessions to a new
+/// daemon it starts, as a restart does, and the same sessions come back
+/// under a new master.
+#[test]
+fn a_worker_without_its_master_hands_the_sessions_over() {
+    let home = home();
+    let master = start(&home);
+    let worker = worker(master).expect("a worker");
+    let session = connect(&home).spawn("exec sleep 60").id;
+    signal(master, libc::SIGKILL);
+    assert!(until(|| !alive(worker)), "the worker stayed without its master");
+    let mut next = None;
+    assert!(
+        until(|| {
+            next = match running::daemon(&home.dirs) {
+                running::Daemon::Running { pid, .. } if pid != master && pid != worker => Some(pid),
+                _ => None,
+            };
+            next.is_some() && home.dirs.socket().exists()
+        }),
+        "no new daemon:\n{}",
+        std::fs::read_to_string(home.dirs.daemon_log()).unwrap_or_default()
+    );
+    assert_eq!(connect(&home).sessions(), [session]);
+    assert!(self::worker(next.unwrap()).is_some(), "a worker under the new master");
+}
+
+/// A worker whose build is not its master's — the file replaced under a
+/// running master — serves nothing: it starts a daemon of its own build,
+/// which takes the sessions over.
+#[test]
+fn a_worker_of_another_build_hands_over() {
+    let home = home();
+    let master = start(&home);
+    let session = connect(&home).spawn("exec sleep 60").id;
+    // The daemon gone as in a crash: master first, so that nothing hands
+    // over, then the worker.
+    let first = worker(master).expect("a worker");
+    signal(first, libc::SIGSTOP);
+    signal(master, libc::SIGKILL);
+    signal(first, libc::SIGKILL);
+    assert!(until(|| !alive(first) && !running::lock_held(&home.dirs).unwrap()));
+    let mut lone = Command::new(SERVER)
+        .args(["worker", "--build", "another"])
+        .args(&home.flags)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let status = lone.wait().unwrap();
+    assert!(status.success(), "{status:?}");
+    assert!(until(
+        || matches!(running::daemon(&home.dirs), running::Daemon::Running { .. }) && home.dirs.socket().exists()
+    ));
+    assert_eq!(connect(&home).sessions(), [session]);
+}
+
+/// A restart the worker is told before it has read anything is carried out
+/// once it is up: it serves nobody, keeps the sessions in their holders,
+/// and leaves — without starting a daemon, which is the restarter's.
+#[test]
+fn a_restart_told_before_the_worker_reads_is_carried_out() {
+    use std::io::Write as _;
+    let home = home();
+    let master = start(&home);
+    let program = home._temp.path().join("program");
+    connect(&home).spawn(&format!("echo $$ > {}; exec sleep 60", program.display()));
+    let program = read_pid(&program);
+    let first = worker(master).expect("a worker");
+    signal(first, libc::SIGSTOP);
+    signal(master, libc::SIGKILL);
+    signal(first, libc::SIGKILL);
+    assert!(until(|| !alive(first) && !running::lock_held(&home.dirs).unwrap()));
+    let build = Command::new(SERVER).arg("version").output().unwrap().stdout;
+    let build = String::from_utf8_lossy(&build).trim().to_string();
+    let mut lone = Command::new(SERVER)
+        .args(["worker", "--build", &build])
+        .args(&home.flags)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = lone.stdin.take().unwrap();
+    input.write_all(b"R").unwrap();
+    let status = lone.wait().unwrap();
+    assert!(status.success(), "{status:?}");
+    drop(input);
+    assert!(alive(program), "the session ended");
+    assert_eq!(held(&home), 1);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!running::lock_held(&home.dirs).unwrap(), "a daemon was started");
+}
+
+/// A worker that cannot run here at all — its socket's path too long to
+/// bind — says so with its exit code, and the master leaves instead of
+/// starting it again once a minute.
+#[test]
+fn a_worker_that_cannot_run_here_takes_the_master_along() {
+    let temp = tempfile::Builder::new().prefix("molf-m").tempdir_in("/tmp").unwrap();
+    let long = temp.path().join("r".repeat(110));
+    let dirs = Dirs::new(temp.path().join("c"), temp.path().join("s"), long);
+    let status = Command::new(SERVER).arg("daemon").args(dirs.as_args()).status().unwrap();
+    assert!(status.success());
+    let log = || std::fs::read_to_string(dirs.daemon_log()).unwrap_or_default();
+    assert!(until(|| log().contains("cannot run here") && log().contains("leaving")), "{}", log());
+    assert!(until(|| !running::lock_held(&dirs).unwrap()), "the master kept the lock");
+    assert!(!log().contains("worker died"), "{}", log());
+}
+
+/// `molf-server stop` with no daemon at all and sessions in their holders:
+/// a daemon is started to stop them, and they end.
+#[test]
+fn stop_without_a_daemon_ends_the_holders() {
+    let home = home();
+    let master = start(&home);
+    let program = home._temp.path().join("program");
+    connect(&home).spawn(&format!("echo $$ > {}; exec sleep 60", program.display()));
+    let program = read_pid(&program);
+    let first = worker(master).expect("a worker");
+    signal(first, libc::SIGSTOP);
+    signal(master, libc::SIGKILL);
+    signal(first, libc::SIGKILL);
+    assert!(until(|| !alive(first) && !running::lock_held(&home.dirs).unwrap()));
+    assert!(alive(program));
+    let out = Command::new(SERVER).arg("stop").args(&home.flags).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(until(|| !alive(program)), "the program outlived the stop");
+    assert!(until(|| held(&home) == 0));
+    assert!(until(|| !running::lock_held(&home.dirs).unwrap()));
+}
+
+fn read_pid(path: &std::path::Path) -> u32 {
+    let mut pid = None;
+    assert!(until(|| {
+        pid = std::fs::read_to_string(path).ok().and_then(|text| text.trim().parse().ok());
+        pid.is_some()
+    }));
+    pid.unwrap()
+}
+
+/// The holders' names in the test's `runtime/h`.
+fn held(home: &Home) -> usize {
+    std::fs::read_dir(home.dirs.holders()).map(|dir| dir.count()).unwrap_or(0)
 }

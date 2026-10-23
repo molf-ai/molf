@@ -1,7 +1,7 @@
-//! Sessions that outlive their daemon (docs/plan/holders.md, step 4): a
-//! daemon in this process leaves — crashed, restarted, stopped — and the next
-//! one on the same directories takes over what its holders kept.
-#![cfg(unix)]
+//! Sessions that outlive their daemon (DM13–DM19): a daemon in this process
+//! leaves — crashed, restarted, stopped — and the next one on the same
+//! directories takes over what its holders kept. The same on Windows, where
+//! the scripts run in Git Bash and the holder owns a pseudoconsole (WIN9a).
 
 mod common;
 
@@ -75,7 +75,8 @@ fn after_a_crash_the_next_daemon_has_the_same_sessions() {
 fn output_while_no_daemon_listens_waits_for_the_next() {
     let daemon = start();
     let peer = connect(&daemon);
-    let script = "printf 'ready>'; read x; echo \"got-$x\"; sleep 0.5; echo later-line; read y; echo \"and-$y\"; exec sleep 60";
+    let script =
+        "printf 'ready>'; read x; echo \"got-$x\"; sleep 0.5; echo later-line; read y; echo \"and-$y\"; exec sleep 60";
     let session = peer.spawn_program(&tmp(), Some(sh()), &["-c", script]);
     let mut screen = peer.attach(session.id);
     assert!(peer.wait_for_text(session.id, &mut screen, "ready>"));
@@ -150,18 +151,21 @@ fn after_a_shutdown_the_next_daemon_is_empty() {
 }
 
 /// A stop that did not finish — the daemon died half-way — is finished by
-/// the next: the sessions it was ending stay ended.
+/// the next: every holder it finds is hung up by a frame, and the sessions
+/// it was ending stay ended.
 #[test]
 fn a_stop_cut_short_is_finished_by_the_next_daemon() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.spawn_program(&tmp(), Some(sh()), &["-c", "exec sleep 60"]);
+    peer.spawn_program(&tmp(), Some(sh()), &["-c", "exec sleep 60"]);
+    assert_eq!(holders(&daemon), 2);
     daemon.hub.crash();
     gone(&daemon);
     std::fs::write(daemon.dirs.stopping(), b"").unwrap();
     let daemon = start_in(daemon.into_temp());
     assert!(sessions(&connect(&daemon)).is_empty());
-    assert!(until(|| holders(&daemon) == 0), "the holder was not ended");
+    assert!(until(|| holders(&daemon) == 0), "a holder was not ended");
     assert!(!daemon.dirs.stopping().exists());
 }
 
@@ -179,34 +183,154 @@ fn a_program_that_ended_without_a_daemon_is_not_brought_back() {
     assert!(until(|| holders(&daemon) == 0));
 }
 
-/// A holder this build cannot talk to is told to hang up and its socket
-/// goes: no holder lives on that no daemon shows. The process behind the
-/// name is not a holder here — the test is — and is not signalled.
+fn dirs_of(temp: &tempfile::TempDir) -> molf_platform::Dirs {
+    molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"))
+}
+
+/// A holder that needs a newer daemon is neither taken nor ended: the
+/// connection closes without a word, its name stays, and the window is told
+/// that sessions run that this daemon cannot show (D313).
 #[test]
-fn a_holder_of_another_version_is_ended() {
+fn a_holder_that_needs_a_newer_daemon_is_left_running_and_said() {
+    let temp = temp_dir("molf-t");
+    let dirs = dirs_of(&temp);
+    std::fs::create_dir_all(dirs.holders()).unwrap();
+    let name = molf_hold::new_name();
+    let socket = molf_hold::holder_path(&dirs.holders(), &name);
+    let hello = molf_hold::wire::Hello {
+        version: molf_hold::VERSION + 1,
+        id: 77,
+        child: 1,
+        base: 0,
+        end: 0,
+        exit: None,
+        lost: false,
+        min_daemon: molf_hold::VERSION + 1,
+    };
+    let frame = molf_hold::wire::frame(molf_hold::wire::HELLO, &hello.encode());
+    let fake = fake_holder(&name, &socket, frame);
+    let daemon = start_in(temp);
+    assert_eq!(fake.join().unwrap(), None, "told something: no frame goes to a holder over its version");
+    assert!(socket.exists(), "the name of a holder left running is its own");
+    let peer = connect(&daemon);
+    assert!(sessions(&peer).is_empty());
+    let CallResult::State(state) = peer.call(Call::Subscribe) else { panic!("no state") };
+    assert_eq!(state.problems, [DaemonProblem::NewerSessions { count: 1 }]);
+}
+
+/// A holder played by the test under `name`: it says `hello` and gives back
+/// the tag of the first frame it hears, `None` for the connection closed.
+#[cfg(unix)]
+fn fake_holder(_name: &str, socket: &std::path::Path, hello: Vec<u8>) -> std::thread::JoinHandle<Option<u8>> {
     use std::io::Read;
     use std::os::fd::AsRawFd;
     use std::os::unix::net::UnixListener;
 
-    let temp = temp_dir("molf-t");
-    let dirs = molf_platform::Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
-    std::fs::create_dir_all(dirs.holders()).unwrap();
-    let socket = molf_hold::socket_path(&dirs.holders(), 77, std::process::id());
-    let listener = UnixListener::bind(&socket).unwrap();
-    let fake = std::thread::spawn(move || {
+    let listener = UnixListener::bind(socket).unwrap();
+    std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        let hello = molf_hold::wire::Hello { version: 999, id: 77, child: 1, base: 0, end: 0, exit: None };
         let null = std::fs::File::open("/dev/null").unwrap();
-        let frame = molf_hold::wire::frame(molf_hold::wire::HELLO, &hello.encode());
-        molf_hold::wire::send_with_fd(stream.as_raw_fd(), &frame, null.as_raw_fd()).unwrap();
+        molf_hold::wire::send_with_fd(stream.as_raw_fd(), &hello, null.as_raw_fd()).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let mut header = [0u8; molf_hold::wire::HEADER];
         stream.read_exact(&mut header).map(|()| header[0]).ok()
-    });
+    })
+}
+
+/// On Windows the name is an empty marker, and the pipe it names is the
+/// test's own.
+#[cfg(windows)]
+fn fake_holder(name: &str, socket: &std::path::Path, hello: Vec<u8>) -> std::thread::JoinHandle<Option<u8>> {
+    let pipe_name = molf_hold::pipe::name(name).unwrap();
+    let pipe = molf_hold::pipe::Server::new(&pipe_name).unwrap().instance(true).unwrap();
+    std::fs::write(socket, b"").unwrap();
+    std::thread::spawn(move || {
+        pipe.accept().ok()?;
+        pipe.write_all(&hello).ok()?;
+        let mut header = [0u8; molf_hold::wire::HEADER];
+        let mut got = 0;
+        while got < header.len() {
+            match pipe.read(&mut header[got..], Some(Duration::from_secs(10))).ok()? {
+                Some(count) if count > 0 => got += count,
+                _ => return None,
+            }
+        }
+        Some(header[0])
+    })
+}
+
+/// A process the test started on its own, which no daemon may touch.
+#[cfg(unix)]
+fn bystander() -> std::process::Child {
+    std::process::Command::new("sleep").arg("60").spawn().unwrap()
+}
+
+/// The holders' pids, by what they were started with — for the test to
+/// stop one as a wedge would. The daemon itself never looks.
+#[cfg(unix)]
+fn holder_pids(daemon: &Daemon) -> Vec<i32> {
+    let out = std::process::Command::new("pgrep").arg("-f").arg(daemon.dirs.holders()).output().expect("pgrep");
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|pid| pid.trim().parse().ok()).collect()
+}
+
+/// Alive and not a zombie waiting for its reaper.
+#[cfg(unix)]
+fn alive(pid: i32) -> bool {
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        && stat.rsplit_once(") ").is_some_and(|(_, rest)| rest.starts_with('Z'))
+    {
+        return false;
+    }
+    true
+}
+
+/// A name nobody listens under is removed, and that is all: no process is
+/// signalled — not one the test runs beside, whatever its pid.
+#[cfg(unix)]
+#[test]
+fn a_stale_name_is_removed_and_nothing_is_signalled() {
+    let temp = temp_dir("molf-t");
+    let dirs = dirs_of(&temp);
+    std::fs::create_dir_all(dirs.holders()).unwrap();
+    let stale = molf_hold::holder_path(&dirs.holders(), &molf_hold::new_name());
+    drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
+    let mut bystander = bystander();
     let daemon = start_in(temp);
-    assert_eq!(fake.join().unwrap(), Some(molf_hold::wire::HANGUP));
-    assert!(!socket.exists(), "the socket of a holder not taken stays");
+    assert!(!stale.exists(), "the stale name stayed");
     assert!(sessions(&connect(&daemon)).is_empty());
+    assert!(bystander.try_wait().unwrap().is_none(), "a process nobody named was ended");
+    let _ = bystander.kill();
+    let _ = bystander.wait();
+}
+
+/// A holder that takes the connection and says nothing — stopped, here —
+/// is ended through that connection once its time is up; its name goes,
+/// and so does nothing else.
+#[cfg(unix)]
+#[test]
+fn a_holder_that_says_nothing_is_ended_after_its_time() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    peer.spawn_program(&tmp(), Some(sh()), &["-c", "exec sleep 60"]);
+    let [holder] = holder_pids(&daemon)[..] else { panic!("one holder: {:?}", holder_pids(&daemon)) };
+    daemon.hub.crash();
+    gone(&daemon);
+    unsafe { libc::kill(holder, libc::SIGSTOP) };
+    let mut bystander = bystander();
+    let quick = molf_server::Timing { holder_hello: Duration::from_millis(300), ..Default::default() };
+    let started = std::time::Instant::now();
+    let daemon = start_timed_in(daemon.into_temp(), quick);
+    assert!(started.elapsed() < Duration::from_secs(5), "waited {:?} for a silent holder", started.elapsed());
+    assert!(until(|| !alive(holder)), "the silent holder lives");
+    assert_eq!(holders(&daemon), 0, "its name stayed");
+    assert!(sessions(&connect(&daemon)).is_empty());
+    assert!(bystander.try_wait().unwrap().is_none(), "a process nobody named was ended");
+    let _ = bystander.kill();
+    let _ = bystander.wait();
 }
 
 /// The sessions of the daemon before come back in the order they were made,

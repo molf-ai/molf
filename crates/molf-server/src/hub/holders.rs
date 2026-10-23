@@ -15,7 +15,7 @@ use std::{
 };
 
 use molf_proto::{Lifecycle, ProgramNotice, SessionId, Theme, Update};
-use molf_session::{Pending, PtyId, Session};
+use molf_session::{Pending, PtyId, Refused, Session};
 use serde::{Deserialize, Serialize};
 
 use super::Hub;
@@ -29,6 +29,9 @@ use crate::{
 /// A note at most this often per session: every change asks for one, and
 /// output is a change — it moves how far the daemon has read.
 const NOTE_EVERY: Duration = Duration::from_secs(1);
+
+/// How long a program sees its size one row short (`Session::nudge`).
+const NUDGE_FOR: Duration = Duration::from_millis(30);
 
 /// The note's format.
 const NOTE_VERSION: u32 = 1;
@@ -127,11 +130,12 @@ impl Hub {
     /// (holders.md, «Уход демона»): each holder gets the screen and the note
     /// as they are now, and is let go without a word. Clients hear
     /// `Restarting` and hold what is typed until the next daemon is up.
-    pub fn restart(self: &Arc<Self>) {
+    /// Whether it did: a daemon already on its way out goes its own way.
+    pub fn restart(self: &Arc<Self>) -> bool {
         let entries = {
             let mut registry = self.registry.lock().unwrap();
             if registry.shutting_down {
-                return;
+                return false;
             }
             registry.shutting_down = true;
             registry.tell_everyone(Update::Restarting);
@@ -146,6 +150,7 @@ impl Hub {
         }
         tracing::info!(sessions = entries.len(), "restarting: the sessions stay with their holders");
         self.leave();
+        true
     }
 
     /// Lets every session go as a daemon that crashes does: no hangup, no
@@ -176,42 +181,83 @@ impl Hub {
     }
 
     /// Takes over the sessions whose holders a daemon before this one left
-    /// (holders.md, «Подхват при старте»), before any client is served.
-    /// Every holder found is either taken or ended: none is left to live
-    /// on unseen.
+    /// (DM18), before any client is served. Each name in `runtime/h` is
+    /// connected to, and the connection decides — never a pid, never a
+    /// guess from the name (D311):
+    ///
+    /// 1. nobody listens — the name of a holder gone: removed;
+    /// 2. another user's: left alone;
+    /// 3. took the connection and said nothing in time: ended through it;
+    /// 4. needs a newer daemon: left running and said (D313) — never hung
+    ///    up over a version;
+    /// 5. the daemon before was stopping: hung up;
+    /// 6. an id taken already, or none a session can have: hung up;
+    /// 7. its program ended while no daemon listened: released;
+    /// 8. the rest taken, in the order they were made (S3).
     pub fn adopt_holders(self: &Arc<Self>) {
-        let dir = self.dirs.holders();
-        let mut found: Vec<(PathBuf, u64, u32)> = std::fs::read_dir(&dir)
+        let mut found: Vec<PathBuf> = std::fs::read_dir(self.dirs.holders())
             .into_iter()
             .flatten()
             .flatten()
             .map(|entry| entry.path())
-            .filter_map(|path| molf_hold::parse_socket_name(&path).map(|(id, pid)| (path, id, pid)))
+            .filter(|path| molf_hold::is_holder_name(path))
             .collect();
-        found.sort_by_key(|(_, id, _)| *id);
+        // Any order is right; this one is the same from run to run.
+        found.sort();
         // A stop was ending them when its daemon went: they stay ended.
-        let stopping = self.dirs.stopping();
-        if stopping.exists() {
-            for (path, id, pid) in &found {
-                tracing::info!(session = id, holder = pid, "ended: the daemon before was stopping");
-                end_holder(path, *pid);
-            }
-            let _ = std::fs::remove_file(&stopping);
-            return;
-        }
+        let stopping = self.dirs.stopping().exists();
+        let within = self.timing.holder_hello;
+        let mut newer = 0u32;
         let mut taken: Vec<(Pending, Option<Note>)> = Vec::new();
-        for (path, id, pid) in found {
-            let pending = match Session::connect(&path) {
+        for path in found {
+            let holder = path.display();
+            let pending = match Session::connect(&path, within) {
                 Ok(pending) => pending,
-                Err(error) => {
-                    tracing::warn!(session = id, holder = pid, "holder not taken, ended: {error}");
-                    end_holder(&path, pid);
+                Err(Refused::Stale(error)) => {
+                    tracing::debug!("{holder}: nobody listens ({error}), the name removed");
+                    let _ = std::fs::remove_file(&path);
+                    continue;
+                }
+                Err(Refused::Stranger) => {
+                    tracing::warn!("{holder}: a holder of another user, left alone");
+                    continue;
+                }
+                Err(Refused::Silent(silent)) => {
+                    match silent.end() {
+                        Ok(()) => tracing::warn!("{holder}: said nothing within {within:?}, ended"),
+                        Err(error) => tracing::warn!("{holder}: said nothing within {within:?}, not ended: {error}"),
+                    }
+                    let _ = std::fs::remove_file(&path);
+                    continue;
+                }
+                Err(Refused::Newer(hello)) => {
+                    tracing::info!(
+                        session = hello.id,
+                        min_daemon = hello.min_daemon,
+                        "{holder}: needs a newer daemon, left running"
+                    );
+                    newer += 1;
+                    continue;
+                }
+                Err(Refused::Broken(error, connection)) => {
+                    tracing::warn!("{holder}: broke the protocol, hung up: {error}");
+                    connection.hang_up();
+                    continue;
+                }
+                Err(Refused::Io(error)) => {
+                    tracing::warn!("{holder}: no greeting, left alone: {error}");
                     continue;
                 }
             };
+            let id = pending.id();
+            if stopping {
+                tracing::info!(session = id, "hung up: the daemon before was stopping");
+                pending.hang_up();
+                continue;
+            }
             let taken_already = taken.iter().any(|(other, _)| other.id() == id);
-            if pending.id() != id || taken_already || id == 0 || id >= 1 << 53 {
-                tracing::warn!(session = id, holder = pid, said = pending.id(), "a holder of another name, ended");
+            if taken_already || id == 0 || id >= 1 << 53 {
+                tracing::warn!(session = id, "{holder}: an id no session here can have, hung up");
                 pending.hang_up();
                 continue;
             }
@@ -226,6 +272,10 @@ impl Hub {
             }
             taken.push((pending, note));
         }
+        if stopping {
+            let _ = std::fs::remove_file(self.dirs.stopping());
+        }
+        self.registry.lock().unwrap().set_newer_sessions(newer);
         // The list's order is the order sessions were made in (S3); a
         // session without a note goes last.
         taken.sort_by_key(|(_, note)| note.as_ref().map_or(u64::MAX, |note| note.order));
@@ -279,10 +329,12 @@ impl Hub {
         let listener = self.listener(&entry, incarnation);
         match Session::adopt(pending, PtyId(id.0), &launch, read_until, listener) {
             Ok(adopted) => {
-                let session = adopted.session;
+                let session = Arc::new(adopted.session);
                 if adopted.history_lost {
                     session.say(&self.words.history_lost);
                     session.nudge();
+                    let nudged = session.clone();
+                    self.clock.after(NUDGE_FOR, move || nudged.unnudge());
                 }
                 {
                     let mut meta = entry.meta.lock().unwrap();
@@ -292,7 +344,7 @@ impl Hub {
                         meta.cwd = CwdTrack::new(session.cwd());
                     }
                 }
-                entry.set_live(Arc::new(session), incarnation);
+                entry.set_live(session, incarnation);
                 self.note_now(&entry);
                 let mut registry = self.registry.lock().unwrap();
                 registry.list(id);
@@ -307,30 +359,4 @@ impl Hub {
             }
         }
     }
-}
-
-/// A holder this daemon does not take: SIGTERM by the pid in its name — the
-/// same as a hangup to it — and its socket away, whether or not it answers.
-/// Only to a process that is a holder: the name may be older than the pid's
-/// present owner.
-fn end_holder(path: &std::path::Path, pid: u32) {
-    if is_holder(pid)
-        && let Err(error) = molf_platform::process::leave("holder", pid)
-    {
-        tracing::debug!(holder = pid, "no SIGTERM: {error}");
-    }
-    let _ = std::fs::remove_file(path);
-}
-
-#[cfg(target_os = "linux")]
-fn is_holder(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|comm| comm.trim() == "molf-hold")
-}
-
-#[cfg(not(target_os = "linux"))]
-fn is_holder(pid: u32) -> bool {
-    std::process::Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "comm="])
-        .output()
-        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).trim().ends_with("molf-hold"))
 }

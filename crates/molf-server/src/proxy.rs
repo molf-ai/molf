@@ -9,13 +9,13 @@
 //! `molf_proto::ProxyStatus`, the type the window reads it with.
 //!
 //! Codes, not sentences: the window words them from its own catalogue.
-//! `sessions` is counted by the daemon's processes (`null` when they could
-//! not be read), so the window replaces an empty one without asking
-//! (D223). `failed` names the daemon's log there, where it says why; a
-//! window that does not know the field reads `failed` alone. On
-//! `build_mismatch` — a daemon of another protocol — the proxy leaves;
-//! `--replace` stops that daemon first — every session on it stops with it — and starts this
-//! one.
+//! `failed` names the daemon's log there, where it says why; a window that
+//! does not know the field reads `failed` alone. On `build_mismatch` — a
+//! daemon of another protocol — the proxy leaves; `--replace` replaces that
+//! daemon with this one, its sessions kept in their holders (DM20).
+//! `--bring BUILD` is a window's first connection: a daemon of any build but
+//! the window's is replaced the same way — only when this proxy is of that
+//! build, since what it starts is itself (D313).
 //!
 //! The daemon is found and started the way every client here finds it
 //! (`molf_client::daemon`), detached like the window's (DM1, DM2), so a
@@ -43,7 +43,7 @@ use molf_proto::ProxyStatus;
 /// socket before the proxy says `failed` (`Timing::start`). A daemon on its
 /// way holds the lock and is waited for, however long its login shell takes
 /// (D208).
-pub fn run(dirs: &Dirs, bring: bool, replace: bool, build: &str, start: Duration) -> i32 {
+pub fn run(dirs: &Dirs, bring: Option<&str>, replace: bool, build: &str, start: Duration) -> i32 {
     // Nothing tells this process that `ssh` is gone while it waits: it has
     // no terminal, so no SIGHUP comes. Its standard input closing is that
     // word, and the wait ends with it.
@@ -54,7 +54,7 @@ pub fn run(dirs: &Dirs, bring: bool, replace: bool, build: &str, start: Duration
     // holders, a hand that copied one file — would start sessions that
     // fail: the window is told the server is missing, and puts both.
     #[cfg(unix)]
-    if molf_session::find_holder().is_none() {
+    if !std::env::current_exe().is_ok_and(|exe| molf_hold::beside(&exe).is_file()) {
         let platform = std::process::Command::new("uname")
             .arg("-sm")
             .output()
@@ -69,13 +69,20 @@ pub fn run(dirs: &Dirs, bring: bool, replace: bool, build: &str, start: Duration
     }
     let wait = Wait { cancel: Some(gone), give_up: Some(start) };
     let mut start = || daemon::spawn(&std::env::current_exe()?, dirs);
-    let bring = bring.then_some(build);
+    // The window looks for a server of its own build to bring (`reach.rs`);
+    // one of another build that was asked all the same would put itself in
+    // the place of the window's, and two windows would swap the daemon.
+    let bring = bring.filter(|window| {
+        let ours = *window == build;
+        if !ours {
+            tracing::warn!(window = window, "proxy: asked to bring another build than this one; not bringing");
+        }
+        ours
+    });
     let socket = match daemon::ensure(dirs, molf_proto::WIRE, Some(&mut start), bring, replace, &wait) {
         Ok(socket) => socket,
-        Err(NoDaemon::OtherBuild { build: daemon, sessions, keeps }) => {
-            // Counted here, where its processes are, so that the window
-            // treats a host afar as it treats its own (D223).
-            say(&ProxyStatus::BuildMismatch { daemon, proxy: build.to_string(), sessions, keeps });
+        Err(NoDaemon::OtherBuild { build: daemon }) => {
+            say(&ProxyStatus::BuildMismatch { daemon, proxy: build.to_string() });
             return 0;
         }
         Err(NoDaemon::Cancelled) => {

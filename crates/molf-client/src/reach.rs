@@ -40,17 +40,22 @@ impl Local {
     }
 
     /// A socket to the daemon, starting one from the file `server` names
-    /// when none runs. Never gives up on a daemon that is starting: a
-    /// machine under load takes what it takes (DM1, D66). With `replace`, a
-    /// daemon of another protocol is stopped for this one (D204).
+    /// when none runs and `start`. Never gives up on a daemon that is
+    /// starting: a machine under load takes what it takes (DM1, D66). With
+    /// `replace`, a daemon of another protocol is replaced by this one, its
+    /// sessions kept (D204, DM20). Without `start`, a daemon that is not
+    /// there is `NotRunning` at once: the one who restarted it starts the
+    /// next (`molf_core::link::RESTART_HOLD`).
     pub fn reach(
         &self,
         server: impl Fn() -> io::Result<PathBuf>,
+        start: bool,
         bring: Option<&str>,
         replace: bool,
     ) -> Result<UnixStream, NoDaemon> {
         let mut spawn = || daemon::spawn(&server()?, &self.dirs);
-        daemon::ensure(&self.dirs, &self.wire, Some(&mut spawn), bring, replace, &Wait::default())
+        let start: Option<&mut dyn FnMut() -> io::Result<()>> = if start { Some(&mut spawn) } else { None };
+        daemon::ensure(&self.dirs, &self.wire, start, bring, replace, &Wait::default())
     }
 }
 
@@ -404,10 +409,10 @@ impl Ssh {
     }
 
     /// A socket to the daemon of `build` there, or why not. With `replace`,
-    /// a daemon of another build there is stopped for one of `build`
-    /// (D204).
-    /// With `bring` — the window's first connection — a daemon of another
-    /// build that keeps its sessions is replaced by `build`'s there.
+    /// a daemon of another protocol there is replaced by the server's,
+    /// its sessions kept (D204, DM20). With `bring` — the window's first
+    /// connection — a daemon of any other build is replaced by `build`'s
+    /// there, when a server of `build` is there to bring it (D313).
     pub fn connect(self: &Arc<Self>, build: &str, bring: bool, replace: bool) -> Result<UnixStream, Unreached> {
         let failed = |error: io::Error| Unreached::Fault(Fault::Socket(error.to_string()));
         let (ours, theirs) = molf_platform::socket::pair().map_err(failed)?;
@@ -460,6 +465,9 @@ impl Ssh {
 /// put it. Failing that, the first one of this protocol (D286): a window
 /// of last week's build reaches a host updated since. One of another
 /// protocol is passed over: the window would not understand it (D99).
+/// `--bring` and `--replace` go only to a server of `build` itself: the
+/// one of the same protocol and another build runs a plain `proxy`, or it
+/// would put its own build in the place of the window's (D313).
 /// None — a `missing` status line saying
 /// where the copy goes, and on what. Plain `sh` (`dash` will do) whatever
 /// the login shell is, and no single quote inside, so fish and csh pass it
@@ -468,16 +476,18 @@ impl Ssh {
 /// The known places are tried by name, `PATH` last: `ssh host cmd` reads no
 /// profile, so Homebrew's, `~/.local/bin` and an app bundle are not on it.
 fn remote_command(build: &str, bring: bool, replace: bool) -> String {
-    let proxy = match (bring, replace) {
-        (_, true) => "proxy --replace",
-        (true, false) => "proxy --bring",
-        (false, false) => "proxy",
+    // `proxy` is said once, at the `exec`: the live layer's `sshd` puts the
+    // test's directories after the first `proxy` in the command.
+    let flags = match (bring, replace) {
+        (_, true) => "--replace".to_string(),
+        (true, false) => format!("--bring {build}"),
+        (false, false) => String::new(),
     };
     let wire = molf_proto::WIRE;
     // The `missing` line is the one `ProxyStatus` the shell writes: a test
     // below reads it with that type.
     let script = format!(
-        r#"b="{build}"; w="{wire}"; c="$HOME/.molf/server/$b/molf-server"; for t in "version $b" "wire $w"; do for f in "$c" "$HOME/.local/bin/molf-server" "/Applications/molf.app/Contents/MacOS/molf-server" "$HOME/Applications/molf.app/Contents/MacOS/molf-server" "$(command -v molf-server 2>/dev/null)"; do if [ -n "$f" ] && [ -x "$f" ] && [ "$("$f" ${{t% *}} 2>/dev/null)" = "${{t#* }}" ]; then exec "$f" {proxy}; fi; done; done; printf '{{"status":"missing","platform":"%s","path":"%s"}}\n' "$(uname -sm)" "$c""#
+        r#"b="{build}"; w="{wire}"; c="$HOME/.molf/server/$b/molf-server"; for t in "version $b" "wire $w"; do a=; [ "${{t% *}}" = version ] && a="{flags}"; for f in "$c" "$HOME/.local/bin/molf-server" "/Applications/molf.app/Contents/MacOS/molf-server" "$HOME/Applications/molf.app/Contents/MacOS/molf-server" "$(command -v molf-server 2>/dev/null)"; do if [ -n "$f" ] && [ -x "$f" ] && [ "$("$f" ${{t% *}} 2>/dev/null)" = "${{t#* }}" ]; then exec "$f" proxy $a; fi; done; done; printf '{{"status":"missing","platform":"%s","path":"%s"}}\n' "$(uname -sm)" "$c""#
     );
     // The script's own quotes are single ones only in printf's format,
     // which the outer single quotes cannot hold: they are closed and
@@ -551,10 +561,22 @@ mod tests {
     #[test]
     fn the_remote_command_says_where_the_server_was_looked_for() {
         let home = tempfile::tempdir().unwrap();
-        let out = Command::new("sh")
+        // A PATH of `sh` and `uname` alone: an installed `molf-server` on the
+        // real one is found and answers — for the machine's own daemon.
+        let bin = home.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        for tool in ["sh", "uname"] {
+            let found = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .map(|dir| dir.join(tool))
+                .find(|path| path.is_file())
+                .unwrap_or_else(|| panic!("no {tool} on PATH"));
+            std::os::unix::fs::symlink(found, bin.join(tool)).unwrap();
+        }
+        let out = Command::new(bin.join("sh"))
             .arg("-c")
             .arg(remote_command("abc123", false, false))
             .env("HOME", home.path())
+            .env("PATH", &bin)
             .output()
             .unwrap();
         let line = String::from_utf8(out.stdout).unwrap();
@@ -589,12 +611,18 @@ mod tests {
     /// What the far side prints for `remote_command`, with `home` as its
     /// `HOME` and `bin` first on a `PATH` that has nothing else of molf's.
     fn far_side(home: &Path, bin: &Path) -> String {
+        far_side_of(home, bin, false, false)
+    }
+
+    #[cfg(unix)]
+    /// As `far_side`, for a first connection (`bring`) or a replacement.
+    fn far_side_of(home: &Path, bin: &Path, bring: bool, replace: bool) -> String {
         let path = format!("{}:/usr/bin:/bin:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
         // The test's own PATH may hold a real molf-server: it goes after a
         // shadow that is of no build.
         let out = Command::new("sh")
             .arg("-c")
-            .arg(remote_command("abc123", false, false))
+            .arg(remote_command("abc123", bring, replace))
             .env("HOME", home)
             .env("PATH", path)
             .output()
@@ -649,6 +677,29 @@ mod tests {
 
         server_at(&b.join("molf-server"), "abc123");
         assert_eq!(far_side(h, b).trim(), format!("ran {}/molf-server proxy", b.display()), "this build first");
+    }
+
+    #[cfg(unix)]
+    /// `--bring` and `--replace` go to a server of the window's build
+    /// alone, `--bring` naming that build; one that only speaks the
+    /// protocol runs a plain `proxy` and replaces nothing (D313).
+    #[test]
+    fn only_this_build_is_asked_to_replace() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let (h, b) = (home.path(), bin.path());
+        server_at(&b.join("molf-server"), "zzz");
+        let local = h.join(".local/bin/molf-server");
+        server_of(&local, "other", molf_proto::WIRE);
+        for (bring, replace) in [(true, false), (false, true)] {
+            let said = far_side_of(h, b, bring, replace);
+            assert_eq!(said.trim(), format!("ran {} proxy", local.display()), "the fallback, plain");
+        }
+
+        server_at(&b.join("molf-server"), "abc123");
+        let ours = format!("{}/molf-server", b.display());
+        assert_eq!(far_side_of(h, b, true, false).trim(), format!("ran {ours} proxy --bring abc123"));
+        assert_eq!(far_side_of(h, b, false, true).trim(), format!("ran {ours} proxy --replace"));
     }
 
     /// A stand-in for `ssh`: a script that ignores its arguments. Written
@@ -812,7 +863,10 @@ mod tests {
             Body { unix: r#"echo '{"status":"failed"}'"#, windows: r#"echo {"status":"failed"}"# },
             INSTALL_STALL,
         );
-        assert_eq!(ssh.connect("abc123", false, false).err(), Some(Unreached::Answered(ProxyStatus::Failed { log: None })));
+        assert_eq!(
+            ssh.connect("abc123", false, false).err(),
+            Some(Unreached::Answered(ProxyStatus::Failed { log: None }))
+        );
     }
 
     /// A status line of a known status with a field this build cannot

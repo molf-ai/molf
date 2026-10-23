@@ -81,9 +81,11 @@ impl Link {
         if self.link.leaving {
             return out;
         }
-        let before = self.link.state.clone();
+        let (before, grace) = (self.link.state.clone(), self.link.in_grace());
         self.take(event.into(), &mut out);
-        if self.link.state != before {
+        // As the window's: the end of a restart's grace changes only what
+        // is shown, and is said like a change of state.
+        if self.link.state != before || self.link.in_grace() != grace {
             out.push(Effect::Link(super::Effect::Changed));
         }
         out

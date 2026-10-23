@@ -1,7 +1,7 @@
-//! The holder process on Linux and macOS: it owns the pty and the program on
-//! it, keeps what the program printed since the daemon's last snapshot, and
-//! hands all of it to whichever daemon connects (docs/plan/holders.md,
-//! «Жизнь сторожа»).
+//! The holder process on Linux and macOS, the shell around the core
+//! (`core.rs`, D314): it owns the pty and the program on it, the socket a
+//! daemon connects to, and the signals — and moves bytes between them and
+//! the core, which decides everything else (docs/spec/daemon.md DM16).
 //!
 //! It never parses a byte of the program's output and never answers the
 //! terminal's queries: the screen is the daemon's. One thread, asleep in
@@ -16,19 +16,13 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crate::wire::{self, Hello};
+use crate::args::{self, Request};
+use crate::core::{Config, Core, Effect};
+use crate::log::{log, say};
+use crate::wire;
 
-/// Output kept while no daemon listens; past it the program waits for one,
-/// and nothing is lost.
-const TAIL_CAP: usize = 64 << 20;
-/// Output queued to a connected daemon; past it the program waits for the
-/// daemon to catch up.
-const OUTBOX_CAP: usize = 4 << 20;
-/// How long output is still read after the program's exit: the kernel moves
-/// a pty's last bytes to the master on a work queue of its own.
-const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(200);
 /// The longest socket path both systems take, the terminating zero aside:
 /// `sun_path` is 108 bytes on Linux and 104 on macOS.
 const SOCKET_PATH_MAX: usize = 103;
@@ -38,42 +32,18 @@ static WAKE: AtomicI32 = AtomicI32::new(-1);
 const WOKEN_BY_CHILD: u8 = b'c';
 const WOKEN_BY_TERM: u8 = b't';
 
-struct Request {
-    dir: PathBuf,
-    id: u64,
-    cols: u16,
-    rows: u16,
-    login: bool,
-    program: String,
-    args: Vec<String>,
-}
-
-/// `DIR ID COLS ROWS [--login] -- PROGRAM [ARGS…]`.
-fn parse(args: &[String]) -> Option<Request> {
-    let split = args.iter().position(|arg| arg == "--")?;
-    let (head, tail) = (&args[..split], &args[split + 1..]);
-    let (program, rest) = tail.split_first()?;
-    let login = head.iter().any(|arg| arg == "--login");
-    let fixed: Vec<&String> = head.iter().filter(|arg| *arg != "--login").collect();
-    let [dir, id, cols, rows] = fixed.as_slice() else { return None };
-    Some(Request {
-        dir: PathBuf::from(dir),
-        id: id.parse().ok()?,
-        cols: cols.parse().ok()?,
-        rows: rows.parse().ok()?,
-        login,
-        program: program.clone(),
-        args: rest.to_vec(),
-    })
-}
-
 /// The holder's whole life. Standard output is the daemon's pipe: one line,
-/// `ready PID` or `failed ERRNO`, and then it is closed. Standard error is
-/// the log.
+/// `ready` or `failed ERRNO`, and then it is closed — no pid: the daemon
+/// knows the holder by the name it gave and by the connection, never by a
+/// number the system hands to the next process. Standard error is the log.
 pub fn run(args: &[String]) -> ! {
-    let Some(request) = parse(args) else {
+    // Before anything is opened: whatever the daemon's process had without
+    // close-on-exec — another session's master on macOS, where `posix_spawn`
+    // passes what `fork` would — must not live as long as this session.
+    close_inherited();
+    let Some(request) = args::parse(args) else {
         say(&format!("failed {}", libc::EINVAL));
-        log(0, "usage: molf-hold DIR ID COLS ROWS [--login] -- PROGRAM [ARGS…]");
+        log(0, args::USAGE);
         std::process::exit(2);
     };
     // Out of the daemon's process group and session: neither the daemon's
@@ -96,7 +66,7 @@ pub fn run(args: &[String]) -> ! {
     match Holder::start(request) {
         Ok(mut holder) => {
             log(id, &format!("started program {}", holder.child));
-            say(&format!("ready {}", std::process::id()));
+            say("ready");
             close_stdout();
             holder.serve();
             log(id, "leaving");
@@ -110,9 +80,25 @@ pub fn run(args: &[String]) -> ! {
     }
 }
 
-fn say(line: &str) {
-    let _ = writeln!(io::stdout(), "{line}");
-    let _ = io::stdout().flush();
+/// Every descriptor above the standard three, closed. `close_range` on
+/// Linux 5.9 and later; elsewhere — macOS, an older kernel — what
+/// `/dev/fd` lists, collected first, since reading it opens one more.
+fn close_inherited() {
+    #[cfg(target_os = "linux")]
+    if unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) } == 0 {
+        return;
+    }
+    let open: Vec<RawFd> = std::fs::read_dir("/dev/fd")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .filter(|fd| *fd > 2)
+        .collect();
+    for fd in open {
+        // The directory's own descriptor is gone by now: EBADF, harmless.
+        unsafe { libc::close(fd) };
+    }
 }
 
 /// The daemon reads standard output to its end; what replaces it is
@@ -129,61 +115,9 @@ fn close_stdout() {
     }
 }
 
-/// One line on standard error, which the daemon pointed at `hold.log`.
-/// Plain text and no logging library: the holder depends on libc alone.
-fn log(id: u64, message: &str) {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let _ = writeln!(io::stderr(), "{secs} hold {id} [{}] {message}", std::process::id());
-}
-
-struct Connection {
-    stream: UnixStream,
-    inbox: Vec<u8>,
-    outbox: Outbox,
-}
-
-/// Bytes bound for the daemon, written from `at` on. Not drained from the
-/// front on every write: after a long absence the queue starts with up to
-/// 64 MiB of tail, and moving the rest down per write is quadratic — the
-/// test of a full tail took minutes.
-#[derive(Default)]
-struct Outbox {
-    bytes: Vec<u8>,
-    at: usize,
-}
-
-impl Outbox {
-    fn pending(&self) -> &[u8] {
-        &self.bytes[self.at..]
-    }
-
-    fn is_empty(&self) -> bool {
-        self.at == self.bytes.len()
-    }
-
-    fn len(&self) -> usize {
-        self.bytes.len() - self.at
-    }
-
-    fn extend(&mut self, bytes: impl IntoIterator<Item = u8>) {
-        if self.is_empty() {
-            self.bytes.clear();
-            self.at = 0;
-        }
-        self.bytes.extend(bytes);
-    }
-
-    fn written(&mut self, count: usize) {
-        self.at += count;
-        if self.is_empty() {
-            self.bytes = Vec::new();
-            self.at = 0;
-        }
-    }
-}
-
 struct Holder {
     id: u64,
+    core: Core,
     socket: PathBuf,
     master: File,
     child: libc::pid_t,
@@ -192,23 +126,20 @@ struct Holder {
     /// The runtime directory under a shared lock, against cleaners of
     /// `/tmp`, for as long as the holder's socket is in it.
     _runtime: Option<File>,
-    snapshot: Vec<u8>,
-    note: Vec<u8>,
-    /// Output from `base` on: what the snapshot does not cover.
-    tail: Vec<u8>,
-    base: u64,
-    status: Option<i32>,
-    drain_until: Option<Instant>,
-    master_closed: bool,
-    exit_sent: bool,
-    hung_up: bool,
-    released: bool,
-    connection: Option<Connection>,
+    stream: Option<UnixStream>,
+}
+
+/// How a connection's bytes were read.
+enum Received {
+    /// Everything there was; the connection stays.
+    Open,
+    /// The daemon closed it, or broke the protocol.
+    Gone,
 }
 
 impl Holder {
     fn start(request: Request) -> io::Result<Self> {
-        let socket = request.dir.join(format!("{}-{}.sock", request.id, std::process::id()));
+        let socket = crate::holder_path(&request.dir, &request.name);
         // `bind` would cut a long path short without a word on some
         // systems; a session must not end up listening somewhere else.
         if socket.as_os_str().len() > SOCKET_PATH_MAX {
@@ -233,94 +164,48 @@ impl Holder {
         if let Some(dir) = &runtime {
             unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
         }
+        let mut config = Config::default();
+        if let Some(birth) = request.birth {
+            config.birth_deadline = birth;
+        }
         Ok(Holder {
             id: request.id,
+            core: Core::new(config, request.id, child, Instant::now()),
             socket,
             master,
             child,
             listener,
             wake,
             _runtime: runtime,
-            snapshot: Vec::new(),
-            note: Vec::new(),
-            tail: Vec::new(),
-            base: 0,
-            status: None,
-            drain_until: None,
-            master_closed: false,
-            exit_sent: false,
-            hung_up: false,
-            released: false,
-            connection: None,
+            stream: None,
         })
-    }
-
-    fn end(&self) -> u64 {
-        self.base + self.tail.len() as u64
-    }
-
-    fn finished(&self) -> bool {
-        self.status.is_some() && (self.master_closed || self.drain_until.is_some_and(|at| Instant::now() >= at))
-    }
-
-    fn greet(&mut self, stream: UnixStream) {
-        let finished = self.finished();
-        let hello = Hello {
-            version: crate::VERSION,
-            id: self.id,
-            child: self.child,
-            base: self.base,
-            end: self.end(),
-            exit: self.status.filter(|_| finished),
-        };
-        let frame = wire::frame(wire::HELLO, &hello.encode());
-        if wire::send_with_fd(stream.as_raw_fd(), &frame, self.master.as_raw_fd()).is_err()
-            || stream.set_nonblocking(true).is_err()
-        {
-            return;
-        }
-        let mut outbox = Outbox::default();
-        outbox.extend(wire::kept(&self.snapshot, &self.note));
-        outbox.extend(wire::frame(wire::OUT, &self.tail));
-        self.exit_sent = finished;
-        self.connection = Some(Connection { stream, inbox: Vec::new(), outbox });
-        log(self.id, "daemon connected");
     }
 
     fn serve(&mut self) {
         loop {
-            self.report_exit();
-            let flushed = self.connection.as_ref().is_none_or(|c| c.outbox.is_empty());
-            if self.finished() && (self.released || self.hung_up) && flushed {
+            self.core.tick(Instant::now());
+            self.apply_effects();
+            if self.core.done() {
                 break;
             }
-            // Hung up, and the daemon that asked is gone without waiting for
-            // the end: what the kernel did when a daemon that held the
-            // master itself went away — the master closes, and a program
-            // that ignored the hangup reads the end of its terminal.
-            if self.hung_up && self.connection.is_none() {
-                log(self.id, "hung up with nobody to report to");
-                break;
-            }
-            // With a daemon the tail is trimmed by its checkpoints, and what
-            // bounds reading is the daemon keeping up; without one, the tail.
-            let room = match &self.connection {
-                Some(connection) => connection.outbox.len() < OUTBOX_CAP,
-                None => self.tail.len() < TAIL_CAP,
-            };
-            let reading = !self.master_closed && !self.finished() && room;
+            let reading = self.core.wants_read();
             let mut fds = vec![
                 pollfd(self.wake, libc::POLLIN),
                 pollfd(self.listener.as_raw_fd(), libc::POLLIN),
                 pollfd(if reading { self.master.as_raw_fd() } else { -1 }, libc::POLLIN),
             ];
-            if let Some(connection) = &self.connection {
-                let events = libc::POLLIN | if connection.outbox.is_empty() { 0 } else { libc::POLLOUT };
-                fds.push(pollfd(connection.stream.as_raw_fd(), events));
+            if let Some(stream) = &self.stream {
+                let events = libc::POLLIN | if self.core.pending_out().is_empty() { 0 } else { libc::POLLOUT };
+                fds.push(pollfd(stream.as_raw_fd(), events));
             }
-            let timeout = match self.drain_until {
-                Some(at) if !self.finished() => at.saturating_duration_since(Instant::now()).as_millis() as i32 + 1,
-                _ => -1,
+            let timeout = match self.core.next_deadline() {
+                Some(at) => {
+                    let wait = at.saturating_duration_since(Instant::now());
+                    // Rounded up: woken a millisecond early, the deadline
+                    // is not due yet and `poll` spins.
+                    i32::try_from(wait.as_millis() + 1).unwrap_or(i32::MAX)
+                }
+                None => -1,
             };
             let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, timeout) };
             if ready < 0 {
@@ -336,20 +221,46 @@ impl Holder {
             if fds[2].revents != 0 {
                 self.read_master();
             }
-            if fds[1].revents != 0 {
-                self.accept();
-            }
             if let Some(connection) = fds.get(3) {
                 let revents = connection.revents;
                 if revents & libc::POLLOUT != 0 {
                     self.flush();
                 }
-                if revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
-                    self.receive();
+                if revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0
+                    && let Received::Gone = self.receive()
+                {
+                    self.drop_connection();
                 }
+            }
+            // After the connection's own bytes: a daemon that checkpointed
+            // and left just as the next one came has its last word applied
+            // before the next one is greeted.
+            if fds[1].revents != 0 {
+                self.accept();
             }
         }
         let _ = std::fs::remove_file(&self.socket);
+    }
+
+    fn apply_effects(&mut self) {
+        for effect in self.core.take_effects() {
+            match effect {
+                Effect::HangUp => {
+                    if !self.core.ever_connected() {
+                        log(self.id, "nobody connected after the start: hanging up");
+                    }
+                    self.hang_up();
+                    // Nobody's to adopt any more (`Core::hung_up`).
+                    let _ = std::fs::remove_file(&self.socket);
+                }
+                // The daemon writes input and sets the size through the
+                // master it was passed; these are Windows's.
+                Effect::Input(_) | Effect::Resize(..) => {}
+                // No grace on Unix, and the master is the daemon's too: it
+                // stays open, unread, once the program is over.
+                Effect::EndStragglers | Effect::CloseTerminal => {}
+            }
+        }
     }
 
     /// A signal came: the child changed state, or somebody asked the holder
@@ -363,17 +274,13 @@ impl Holder {
             }
             if bytes[..count as usize].contains(&WOKEN_BY_TERM) {
                 log(self.id, "SIGTERM");
-                self.hang_up();
+                self.core.hang_up(Instant::now());
             }
-        }
-        if self.status.is_some() {
-            return;
         }
         let mut status = 0;
         if unsafe { libc::waitpid(self.child, &mut status, libc::WNOHANG) } == self.child {
             log(self.id, &format!("program ended, status {status}"));
-            self.status = Some(status);
-            self.drain_until = Some(Instant::now() + DRAIN_AFTER_EXIT);
+            self.core.program_exited(status, Instant::now());
         }
     }
 
@@ -384,109 +291,106 @@ impl Holder {
     fn read_master(&mut self) {
         let mut buffer = [0u8; 64 * 1024];
         match (&self.master).read(&mut buffer) {
-            Ok(0) => self.master_closed = true,
-            Ok(count) => {
-                self.tail.extend_from_slice(&buffer[..count]);
-                if let Some(connection) = &mut self.connection {
-                    connection.outbox.extend(wire::frame(wire::OUT, &buffer[..count]));
-                }
-            }
+            Ok(0) => self.core.terminal_closed(Instant::now()),
+            Ok(count) => self.core.output(&buffer[..count], Instant::now()),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             // EIO: the program and everything holding the terminal are gone.
-            Err(_) => self.master_closed = true,
-        }
-    }
-
-    fn report_exit(&mut self) {
-        if self.exit_sent || !self.finished() {
-            return;
-        }
-        if let (Some(connection), Some(status)) = (&mut self.connection, self.status) {
-            connection.outbox.extend(wire::frame(wire::EXIT, &status.to_le_bytes()));
-            self.exit_sent = true;
+            Err(_) => self.core.terminal_closed(Instant::now()),
         }
     }
 
     /// A new daemon takes over from the one before: there is only ever one.
+    /// What the one before had sent is delivered first — its last
+    /// checkpoint and note are what the new one is to get.
+    ///
+    /// Only a daemon of this holder's own user: whoever connects gets the
+    /// terminal and displaces the daemon before. The directory is private,
+    /// but a socket can be reached by an open descriptor too (D311, M1).
     fn accept(&mut self) {
         while let Ok((stream, _)) = self.listener.accept() {
             set_cloexec(stream.as_raw_fd());
-            let _ = stream.set_nonblocking(false);
-            self.connection = None;
+            match crate::peer::is_own_user(stream.as_raw_fd()) {
+                Ok(true) => {}
+                Ok(false) => {
+                    log(self.id, "refused a connection of another user");
+                    continue;
+                }
+                Err(error) => {
+                    log(self.id, &format!("refused a connection whose user is not known: {error}"));
+                    continue;
+                }
+            }
+            if self.core.hung_up() {
+                log(self.id, "refused a daemon: the session is being ended");
+                continue;
+            }
+            if self.stream.is_some() {
+                self.receive();
+                self.drop_connection();
+            }
             self.greet(stream);
         }
     }
 
+    /// The hello goes blocking, with the master beside it; the rest is
+    /// queued in the core and goes as the daemon reads.
+    fn greet(&mut self, stream: UnixStream) {
+        let hello = self.core.connected(Instant::now());
+        let frame = wire::frame(wire::HELLO, &hello.encode());
+        if stream.set_nonblocking(false).is_err()
+            || wire::send_with_fd(stream.as_raw_fd(), &frame, self.master.as_raw_fd()).is_err()
+            || stream.set_nonblocking(true).is_err()
+        {
+            self.core.disconnected(Instant::now());
+            return;
+        }
+        self.stream = Some(stream);
+        log(self.id, "daemon connected");
+    }
+
     fn flush(&mut self) {
-        let Some(connection) = &mut self.connection else { return };
-        match (&connection.stream).write(connection.outbox.pending()) {
-            Ok(written) => connection.outbox.written(written),
+        let Some(stream) = &self.stream else { return };
+        match (&*stream).write(self.core.pending_out()) {
+            Ok(written) => self.core.wrote(written, Instant::now()),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock || error.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => self.drop_connection(),
         }
     }
 
     fn drop_connection(&mut self) {
-        if self.connection.take().is_some() {
+        if self.stream.take().is_some() {
+            self.core.disconnected(Instant::now());
             log(self.id, "daemon gone");
         }
     }
 
-    fn receive(&mut self) {
-        let Some(connection) = &mut self.connection else { return };
+    /// Everything the daemon has sent so far, to the core.
+    fn receive(&mut self) -> Received {
+        let Some(stream) = &self.stream else { return Received::Gone };
         let mut buffer = [0u8; 64 * 1024];
-        let open = loop {
-            match (&connection.stream).read(&mut buffer) {
-                Ok(0) => break false,
-                Ok(count) => connection.inbox.extend_from_slice(&buffer[..count]),
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break true,
-                Err(_) => break false,
-            }
-        };
-        let inbox = std::mem::take(&mut connection.inbox);
-        let mut at = 0;
-        while let Some((tag, payload, used)) = wire::parse(&inbox[at..]) {
-            match tag {
-                wire::CHECKPOINT => {
-                    if let Some((offset, blob)) = wire::split_checkpoint(payload) {
-                        self.checkpoint(offset, blob);
+        loop {
+            match (&*stream).read(&mut buffer) {
+                Ok(0) => return Received::Gone,
+                Ok(count) => {
+                    if let Err(error) = self.core.received(&buffer[..count], Instant::now()) {
+                        log(self.id, &format!("daemon dropped: {error}"));
+                        return Received::Gone;
                     }
                 }
-                wire::NOTE => self.note = payload.to_vec(),
-                wire::HANGUP => self.hang_up(),
-                wire::RELEASE => self.released = true,
-                // INPUT and RESIZE are Windows's; anything else is a later
-                // daemon's and means nothing here.
-                _ => {}
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Received::Open,
+                Err(_) => return Received::Gone,
             }
-            at += used;
         }
-        match (&mut self.connection, open) {
-            (Some(connection), true) => connection.inbox = inbox[at..].to_vec(),
-            _ => self.drop_connection(),
-        }
-    }
-
-    fn checkpoint(&mut self, offset: u64, blob: &[u8]) {
-        if offset < self.base || offset > self.end() {
-            return;
-        }
-        self.tail.drain(..(offset - self.base) as usize);
-        self.base = offset;
-        self.snapshot = blob.to_vec();
     }
 
     /// What the kernel does when a real terminal hangs up: SIGHUP and then
     /// SIGCONT to the session leader's group and to the foreground group —
     /// a stopped job acts on a hangup only once continued, and not every
     /// shell passes a hangup on to the job in front. The pid is still the
-    /// child's: only this process reaps it.
-    fn hang_up(&mut self) {
-        self.hung_up = true;
-        if self.status.is_some() {
-            return;
-        }
+    /// child's: only this process reaps it, and the core asks for this only
+    /// before it has heard of the exit.
+    fn hang_up(&self) {
         let foreground = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
         for signal in [libc::SIGHUP, libc::SIGCONT] {
             unsafe { libc::killpg(self.child, signal) };
@@ -501,7 +405,8 @@ impl Holder {
 /// under `umask 077`. Whoever can connect gets the terminal.
 fn listen(dir: &Path, socket: &Path) -> io::Result<UnixListener> {
     let path = CString::new(dir.as_os_str().as_encoded_bytes()).map_err(io::Error::other)?;
-    if unsafe { libc::mkdir(path.as_ptr(), 0o700) } < 0 && io::Error::last_os_error().kind() != io::ErrorKind::AlreadyExists
+    if unsafe { libc::mkdir(path.as_ptr(), 0o700) } < 0
+        && io::Error::last_os_error().kind() != io::ErrorKind::AlreadyExists
     {
         return Err(io::Error::last_os_error());
     }
@@ -558,29 +463,16 @@ fn set_cloexec(fd: RawFd) {
     unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
 }
 
-/// Every descriptor the holder has but the three standard ones goes at the
-/// program's `exec` (D153): the program gets its terminal and nothing else.
-fn cloexec_above_stderr() {
-    let limit = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) }.clamp(256, 65_536) as RawFd;
-    for fd in 3..limit {
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-        if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
-            unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
-        }
-    }
-}
-
 /// The program as the leader of a new session with the pty as its
 /// controlling terminal. The holder ignores SIGHUP and SIGPIPE; the program
 /// gets them back, or `yes | head -1` would not end quietly and a hangup
 /// would not end it at all.
+///
+/// Nothing but the terminal reaches the program (D153): what the holder
+/// inherited is closed at its start, and everything it opens after is
+/// close-on-exec.
 fn start_child(request: &Request, slave: File) -> io::Result<libc::pid_t> {
-    cloexec_above_stderr();
     let mut command = Command::new(&request.program);
-    if request.login {
-        let name = Path::new(&request.program).file_name().and_then(|name| name.to_str()).unwrap_or(&request.program);
-        command.arg0(format!("-{name}"));
-    }
     command.args(&request.args).stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
     unsafe {
         command.pre_exec(|| {

@@ -46,8 +46,10 @@ fn live(passed_on: &[String]) -> ExitCode {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
 
     // `molf-server` too: the window starts the daemon from beside itself.
-    let built =
-        Command::new(&cargo).current_dir(&workspace).args(["build", "-p", "molf", "-p", "molf-server", "-p", "molf-hold"]).status();
+    let built = Command::new(&cargo)
+        .current_dir(&workspace)
+        .args(["build", "-p", "molf", "-p", "molf-server", "-p", "molf-hold"])
+        .status();
     if !built.is_ok_and(|status| status.success()) {
         eprintln!("cargo xtask live: the application did not build");
         return ExitCode::FAILURE;

@@ -64,7 +64,13 @@ fn record(dirs: &Dirs) -> (u32, String) {
 /// The daemon `pid` written down as of `build` and protocol `wire`, as an
 /// update leaves it.
 fn pretend(dirs: &Dirs, pid: u32, build: &str, wire: &str) {
-    std::fs::write(dirs.runtime.join("daemon.lock"), format!("{pid} {build} {wire}\n")).unwrap();
+    std::fs::write(dirs.runtime.join("daemon.lock"), format!("{pid} {build} {wire} {SERVER}\n")).unwrap();
+}
+
+/// This build's protocol, as the window over there looks for it.
+fn wire() -> String {
+    let wire = String::from_utf8(Command::new(SERVER).arg("wire").output().unwrap().stdout).unwrap();
+    wire.trim().to_string()
 }
 
 /// The proxy's status line, read a byte at a time: whatever follows it is
@@ -124,7 +130,7 @@ fn the_proxy_starts_the_daemon_and_then_is_a_pipe() {
 }
 
 /// D204: a daemon of another protocol is named, not spoken to; `--replace`
-/// stops it and starts this build's.
+/// restarts it and starts this build's, the sessions kept (DM20).
 #[test]
 fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     let dirs = dirs();
@@ -140,8 +146,6 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     assert_eq!(answer["status"], "build_mismatch");
     assert_eq!(answer["daemon"], "a1b2c3d");
     assert_eq!(answer["proxy"], ours.as_str());
-    // Counted by its processes there, for the window's D223.
-    assert_eq!(answer["sessions"], 0);
     let _ = child.wait();
 
     let (mut stream, mut child) = local(&dirs, &["--replace"]);
@@ -247,12 +251,39 @@ fn a_daemon_of_another_build_and_this_protocol_is_joined() {
     drop(stream);
     let _ = child.wait();
     let (pid, _) = record(&dirs);
-    let wire = String::from_utf8(Command::new(SERVER).arg("wire").output().unwrap().stdout).unwrap();
-    pretend(&dirs, pid, "a1b2c3d", wire.trim());
+    pretend(&dirs, pid, "a1b2c3d", &wire());
 
     let (mut stream, mut child) = local(&dirs, &[]);
     assert_eq!(status(&mut stream)["status"], "ready");
     assert_eq!(record(&dirs), (pid, "a1b2c3d".to_string()), "the same daemon, not replaced");
+    talk(stream);
+    let _ = child.wait();
+}
+
+/// D313: `--bring` names the window's build, and a proxy brings it only
+/// when it is that build — what it starts is itself. Of the same protocol
+/// too: a window's first connection puts its own build in place (DM20).
+#[test]
+fn bring_replaces_the_daemon_only_with_the_windows_build() {
+    let dirs = dirs();
+    let (mut stream, mut child) = local(&dirs, &[]);
+    assert_eq!(status(&mut stream)["status"], "ready");
+    drop(stream);
+    let _ = child.wait();
+    let (pid, ours) = record(&dirs);
+    pretend(&dirs, pid, "a1b2c3d", &wire());
+
+    let (mut stream, mut child) = local(&dirs, &["--bring", "zzz"]);
+    assert_eq!(status(&mut stream)["status"], "ready");
+    assert_eq!(record(&dirs), (pid, "a1b2c3d".to_string()), "another build than this proxy's: not brought");
+    drop(stream);
+    let _ = child.wait();
+
+    let (mut stream, mut child) = local(&dirs, &["--bring", &ours]);
+    assert_eq!(status(&mut stream)["status"], "ready");
+    let (new, build) = record(&dirs);
+    assert_ne!(new, pid, "a new daemon");
+    assert_eq!(build, ours);
     talk(stream);
     let _ = child.wait();
 }

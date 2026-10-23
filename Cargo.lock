@@ -4713,8 +4713,10 @@ dependencies = [
 name = "molf-hold"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "libc",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4827,6 +4829,7 @@ dependencies = [
  "libc",
  "molf-hold",
  "molf-platform",
+ "tempfile",
  "tracing",
  "windows-sys 0.61.2",
 ]

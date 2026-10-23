@@ -6,7 +6,6 @@
 use std::os::unix::fs::symlink;
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, channel},
     time::Duration,
@@ -190,7 +189,7 @@ fn reading_a_file_is_not_a_reason_to_look() {
     // is silent: only a look would find it, and only a read can cause one.
     let link = elsewhere.join("settings.json");
     fs::hard_link(&file, &link).unwrap();
-    fs::OpenOptions::new().write(true).open(&link).unwrap().write_all(b"[]").unwrap();
+    std::io::Write::write_all(&mut fs::OpenOptions::new().write(true).open(&link).unwrap(), b"[]").unwrap();
     fs::read_to_string(&file).unwrap();
     assert!(changes.recv_timeout(QUIET).is_err(), "a read made the watch look");
 }

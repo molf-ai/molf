@@ -635,4 +635,8 @@ pub enum DaemonProblem {
     /// It is not replaced — a new key would unpair every phone at once —
     /// and nothing is listened on until it is readable again.
     NetIdentity { path: WirePath, detail: String },
+    /// Sessions kept by holders that need a newer daemon than this one
+    /// (`min_daemon`, D313). They are left running, unseen here, for a
+    /// daemon that can read them; none is ended over its version.
+    NewerSessions { count: u32 },
 }

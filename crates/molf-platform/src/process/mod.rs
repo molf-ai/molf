@@ -41,32 +41,61 @@ pub fn kill(pid: u32) -> io::Result<()> {
 
 /// Asks `pid`, a molf process in `role` ("daemon", "tray"), to leave the way
 /// it leaves on its own: `SIGTERM` on Unix, its leave event on Windows
-/// (`on_leave`). One that cannot be asked — on Windows a process killed
-/// half-way through its start, before it made its event — is ended outright.
+/// (`Asks`, `on_leave`). One that cannot be asked — on Windows a process
+/// killed half-way through its start, before it made its event — is ended
+/// outright.
 pub fn leave(role: &str, pid: u32) -> io::Result<()> {
     imp::leave(role, pid)
 }
 
 /// Calls `asked` on a thread of its own when somebody asks this process to
-/// leave (`leave`). On Unix it is the process's one `SIGTERM` handler, and
-/// `role` is not needed; on Windows the event is named by `role` and this
-/// process's pid — whoever knows the pid can ask, whatever its build (D242).
+/// leave (`leave`): the tray's on Windows, whose event is named by `role`
+/// and this process's pid — whoever knows the pid can ask, whatever its
+/// build (D242). On Unix the tray leaves by `SIGTERM`'s own default.
+#[cfg(windows)]
 pub fn on_leave(role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
     imp::on_leave(role, asked)
 }
 
-/// Asks `pid`, a daemon of a build with holders, to leave and keep its
-/// sessions for the next one (docs/plan/holders.md): `SIGUSR1` on Unix, its
-/// restart event on Windows. A signal and not a call: it means the same to
-/// every build, whichever protocol it speaks.
+/// Asks `pid`, a daemon's master, to leave and keep its sessions for the
+/// next one (DM19): `SIGUSR1` on Unix, its restart event on Windows. A
+/// signal and not a call: it means the same to every build, whichever
+/// protocol it speaks.
 pub fn restart(role: &str, pid: u32) -> io::Result<()> {
     imp::restart(role, pid)
 }
 
-/// Calls `asked` on a thread of its own when somebody asks this process to
-/// restart (`restart`).
-pub fn on_restart(role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    imp::on_restart(role, asked)
+/// What a supervising process — the daemon's master (D312) — was asked
+/// since it last looked.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Asked {
+    /// `leave`: `SIGTERM`, the leave event.
+    pub leave: bool,
+    /// `restart`: `SIGUSR1`, the restart event.
+    pub restart: bool,
+}
+
+/// Everything a supervisor waits for, on its one thread: being asked to
+/// leave or restart, and its child's end. On Unix the three signals —
+/// `SIGTERM`, `SIGUSR1`, `SIGCHLD` — land in one pipe; on Windows the
+/// leave and restart events of `role` and this pid sit beside the child's
+/// handle in one `WaitForMultipleObjects`. One per process.
+pub struct Asks(imp::Asks);
+
+impl Asks {
+    /// Before anybody can know the pid: on Windows the events are made
+    /// here, and a name that exists already — somebody took it first — is
+    /// refused rather than shared.
+    pub fn install(role: &str) -> io::Result<Self> {
+        imp::Asks::install(role).map(Self)
+    }
+
+    /// Blocks until asked, until `child` exits, or until `timeout`. What it
+    /// returns is only what was asked: whether the child ended is
+    /// `Child::try_wait`'s to say after every return.
+    pub fn wait(&self, child: Option<&Child>, timeout: Option<std::time::Duration>) -> Asked {
+        self.0.wait(child, timeout)
+    }
 }
 
 /// The soft limit on open files up to the hard one: launchd gives 256 on
@@ -81,7 +110,8 @@ pub fn raise_file_limit() {
 /// hangs up — the word that whoever started it over a pipe is gone, for a
 /// process with no terminal to send it `SIGHUP`. Watched for the hang-up
 /// alone, never read: what comes in stays for its reader. On Windows only a
-/// pipe can say so, peeked twice a second.
+/// pipe can say so, peeked twice a second. The proxy's: it reads its input
+/// itself, for the daemon, and a second reader would take its bytes.
 pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {
     imp::on_input_closed(closed)
 }
@@ -184,7 +214,7 @@ mod tests {
 
     use super::*;
 
-    fn within(what: impl Fn() -> bool) -> bool {
+    fn within(mut what: impl FnMut() -> bool) -> bool {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !what() {
             if Instant::now() > deadline {
@@ -215,6 +245,24 @@ mod tests {
         wait_without_reaping(&child);
         // Exited, and still ours to reap.
         assert!(child.try_wait().unwrap().is_some());
+    }
+
+    /// The master's one wait (D312): what it is asked comes out of it, and
+    /// a second set of asks in one process is refused. Signals of other
+    /// tests' children wake it too, and say nothing.
+    #[test]
+    fn a_supervisor_hears_what_it_is_asked() {
+        let asks = Asks::install("test-asks").unwrap();
+        assert!(Asks::install("test-asks").is_err(), "one per process");
+        restart("test-asks", std::process::id()).unwrap();
+        assert!(within(|| asks.wait(None, Some(Duration::from_millis(100))).restart));
+        assert!(!asks.wait(None, Some(Duration::from_millis(50))).leave);
+        let mut child = sleeper(0).spawn().unwrap();
+        // The child's end wakes it; nothing was asked.
+        assert!(within(|| {
+            asks.wait(Some(&child), Some(Duration::from_millis(100)));
+            child.try_wait().unwrap().is_some()
+        }));
     }
 
     #[test]

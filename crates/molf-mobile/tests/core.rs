@@ -77,9 +77,7 @@ fn start_in(temp: tempfile::TempDir, port: u16) -> Daemon {
     tell_msys_on_failure();
     let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
     daemon_json(&dirs.config, port);
-    #[cfg(unix)]
-    molf_hold::built_for_tests();
-    let hub = molf_server::run_in_process(dirs.clone()).expect("daemon");
+    let hub = molf_server::run_in_process(dirs.clone(), molf_hold::built_for_tests()).expect("daemon");
     assert!(until(|| !hub.net_addrs().is_empty()), "no listener");
     Daemon { hub, dirs, _temp: temp }
 }
@@ -610,6 +608,42 @@ fn a_new_daemon_takes_the_shown_session_away() {
     assert!(!daemon.hub.has_session(session.id));
 }
 
+/// holders.md: a daemon that says it restarts keeps its sessions, and the
+/// phone treats it as the window does — the host stays shown as connected
+/// for the first seconds, the next daemon is tried for at once, and what
+/// was typed in the gap reaches the same session there.
+#[test]
+fn a_restarting_daemon_is_quiet_and_typing_waits_for_the_next() {
+    let port = free_port();
+    let daemon = start(port);
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 40, 12);
+    assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
+
+    daemon.hub.restart();
+    assert!(until(|| daemon.hub.has_left()));
+    assert_eq!(core.hosts()[0].status.kind, HostKind::Connected, "no flash of not connected");
+    core.text(host.clone(), session.id.0, "echo held-across".into());
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    let temp = daemon._temp;
+    drop(daemon.hub);
+
+    let daemon = start_in(temp, port);
+    assert!(until(|| daemon.hub.has_session(session.id)), "the session was kept");
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("\nheld-across")),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
+    assert_eq!(names(&core, &host), vec!["term".to_string()]);
+}
+
 #[test]
 fn the_phone_starts_names_moves_and_stops_sessions() {
     let daemon = start(free_port());
@@ -658,12 +692,14 @@ fn the_phone_starts_names_moves_and_stops_sessions() {
     noted.stops.lock().unwrap().clear();
 
     // A program running is asked about by its name; a yes ends the
-    // process asked about.
+    // process asked about. Windows has no `sleep`; its `ping` waits too.
+    let (sleeper, wait): (&str, &[&str]) =
+        if cfg!(windows) { ("ping", &["-n", "30", "127.0.0.1"]) } else { ("sleep", &["30"]) };
     let busy = match desk.call_blocking(
         Call::Spawn(Spawn {
             cwd: WirePath::new(&folder),
-            program: Some("sleep".into()),
-            args: vec!["30".into()],
+            program: Some(sleeper.into()),
+            args: wait.iter().map(|arg| arg.to_string()).collect(),
             cols: 80,
             rows: 24,
             name: None,
@@ -676,7 +712,10 @@ fn the_phone_starts_names_moves_and_stops_sessions() {
     assert!(until(|| core.sessions(host.clone()).iter().any(|s| s.id == busy.id.0)));
     core.stop(host.clone(), busy.id.0);
     assert!(until(|| !noted.stops.lock().unwrap().is_empty()));
-    assert_eq!(*noted.stops.lock().unwrap(), [(busy.id.0, busy.incarnation, "sleep".to_string())]);
+    // Windows names the program by its image, `PING`.
+    let stops: Vec<_> =
+        noted.stops.lock().unwrap().iter().map(|(id, at, name)| (*id, *at, name.to_lowercase())).collect();
+    assert_eq!(stops, [(busy.id.0, busy.incarnation, sleeper.to_string())]);
     assert!(daemon.hub.has_session(busy.id), "asked, not stopped");
     core.stop_session(host.clone(), busy.id.0, busy.incarnation);
     assert!(until(|| !daemon.hub.has_session(busy.id)));

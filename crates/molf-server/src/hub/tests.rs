@@ -24,7 +24,8 @@ fn hub(temp: &tempfile::TempDir) -> Arc<Hub> {
     Hub::new(super::Parts {
         dirs: dirs.clone(),
         config: file.config(),
-        launcher: Launcher::install(&dirs),
+        // Nothing here starts a session.
+        launcher: Launcher::install(&dirs, "molf-hold-not-started".into()),
         tray: Tray::new(None),
         leaving: mpsc::channel().0,
         addresses: Box::new(crate::SystemAddresses),

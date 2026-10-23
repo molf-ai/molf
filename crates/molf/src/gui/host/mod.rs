@@ -279,9 +279,9 @@ impl Shell {
         self.drive_hosts(hosts::Event::Remove(host), cx);
     }
 
-    /// Try again, Start, Restart: a try now and the quick tries again
-    /// (D222); with `replace`, a daemon of another build there is stopped
-    /// for this build's (D204).
+    /// Try again, Start, Restart with this build: a try now and the quick
+    /// tries again (D222); with `replace`, a daemon of another build there
+    /// is replaced by this build's, its sessions kept (D204, DM20).
     pub fn retry_host(&mut self, host: HostId, replace: bool, cx: &mut Context<Self>) {
         self.drive(host, Event::TryNow { replace }, cx);
         cx.notify();
@@ -295,28 +295,36 @@ impl Shell {
         }
     }
 
-    /// molf was updated here and this window is the older build: it starts
-    /// again as the build of this machine's daemon — the window beside the
-    /// daemon's own program, as its lock names it — and the layout goes
+    /// This machine's daemon is of another build that this window did not
+    /// replace: the window starts again as that build — the window beside
+    /// the daemon's own program, as its lock names it — and the layout goes
     /// with it through `windows.json` (W12). A button, never by itself: on
-    /// Wayland a window started anew loses its place (holders.md).
+    /// Wayland a window started anew loses its place (holders.md). A
+    /// window that cannot start says so and stays: quitting would leave the
+    /// person with no window at all.
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
-        let molf_platform::running::Daemon::Running { holders: Some(holders), .. } =
+        let molf_platform::running::Daemon::Running { exe: Some(exe), .. } =
             molf_platform::running::daemon(self.dirs())
         else {
-            return;
+            tracing::warn!("not reopened: no daemon's record names its program");
+            return self.notice(crate::t!("window-reopen-missing"), cx);
         };
-        let window = holders.exe.with_file_name(format!("molf{}", std::env::consts::EXE_SUFFIX));
+        let window = exe.with_file_name(format!("molf{}", std::env::consts::EXE_SUFFIX));
+        if !window.is_file() {
+            tracing::warn!(path = %window.display(), "not reopened: no window beside the daemon");
+            return self.notice(crate::t!("window-reopen-missing"), cx);
+        }
         // Written down before the next window reads it.
         self.save(cx);
         self.flush();
-        let started = std::process::Command::new(&window)
-            .args(self.dirs().as_args())
-            .stdin(std::process::Stdio::null())
-            .spawn();
+        let started =
+            std::process::Command::new(&window).args(self.dirs().as_args()).stdin(std::process::Stdio::null()).spawn();
         match started {
             Ok(_) => self.quit(cx),
-            Err(error) => tracing::warn!("{} not started: {error}", window.display()),
+            Err(error) => {
+                tracing::warn!(path = %window.display(), "not reopened: {error}");
+                self.notice(crate::t!("window-reopen-failed", reason = error.to_string()), cx);
+            }
         }
     }
 }

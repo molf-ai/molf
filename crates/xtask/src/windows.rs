@@ -321,7 +321,7 @@ fn layer1(ssh: &Ssh, _out: &Path) -> Result<(), String> {
 /// desktop and its keyboard are one for all of them.
 fn layer3(ssh: &Ssh, _out: &Path) -> Result<(), String> {
     ssh.check(&in_tree(
-        "cargo build --locked -p molf -p molf-server -p molf-com && \
+        "cargo build --locked -p molf -p molf-server -p molf-hold -p molf-com && \
          cargo test --locked -p live --test live --no-run",
     ))?;
     let env = [("MOLF_APP_BIN", "M:\\target\\debug\\molf.exe")];
@@ -342,7 +342,7 @@ fn package(home: &Home) -> Result<(), String> {
     let ssh = home.ssh();
     let result = (|| {
         sync(&ssh)?;
-        ssh.check(&in_tree("cargo build --locked --release -p molf -p molf-server -p molf-com"))?;
+        ssh.check(&in_tree("cargo build --locked --release -p molf -p molf-server -p molf-hold -p molf-com"))?;
         ssh.check(&in_tree(
             "powershell -NoProfile -ExecutionPolicy Bypass -File crates\\xtask\\src\\windows\\package.ps1 \
              -Out C:\\stand\\molf-windows-x86_64.zip",
@@ -371,7 +371,7 @@ fn package(home: &Home) -> Result<(), String> {
 /// first start is until the person answers the firewall's question; let in
 /// once the rule that answer makes is there.
 fn phone(ssh: &Ssh, _out: &Path) -> Result<(), String> {
-    ssh.check(&in_tree("cargo build --locked -q -p molf -p molf-server -p molf-com"))?;
+    ssh.check(&in_tree("cargo build --locked -q -p molf -p molf-server -p molf-hold -p molf-com"))?;
     // Copied, not written over ssh: a JSON's quotes do not survive cmd and
     // PowerShell in one line.
     let config = std::env::temp_dir().join(format!("molf-phone-daemon-{}.json", std::process::id()));
@@ -415,7 +415,7 @@ fn phone(ssh: &Ssh, _out: &Path) -> Result<(), String> {
         if expect_refused {
             // Nobody paired: the stand's `--pair` waits for its expiry; it
             // is ended with its daemon below.
-            let _ = ssh.output("taskkill /f /im molf-server.exe /im molf.exe /im molf-com.exe");
+            let _ = ssh.output("taskkill /f /im molf-server.exe /im molf.exe /im molf-com.exe /im molf-hold.exe");
         }
         let _ = waiting.join();
         if passed { Ok(()) } else { Err(format!("the phone's check failed (refused expected: {expect_refused})")) }
@@ -492,7 +492,7 @@ fn hosts(ssh: &Ssh, out: &Path) -> Result<(), String> {
         ssh.put(&far_files.join("id-locked"), "C:/Users/molf/.ssh/molftest_locked")?;
         ssh.put(&far_files.join("config"), "C:/Users/molf/.ssh/config")?;
         ssh.check(&in_tree(
-            "cargo build --locked -q -p molf -p molf-server -p molf-com && \
+            "cargo build --locked -q -p molf -p molf-server -p molf-hold -p molf-com && \
              cargo test --locked -q -p live --test live --no-run",
         ))?;
         // First the host behind a passphrase: the plain one ends the far

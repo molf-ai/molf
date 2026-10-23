@@ -82,7 +82,7 @@ fn the_phone_reconnects_at_once_and_on_a_new_network() {
     let mut link = serving();
     assert_eq!(
         link.apply(L::Closed { attempt: 1, intended: false, at: T0 }),
-        [Effect::Link(E::Connect { attempt: 2, replace: false }), changed()]
+        [Effect::Link(E::Connect { attempt: 2, replace: false, start: true }), changed()]
     );
     assert_eq!(waits(&link.apply(L::Failed(2, unreachable(), T0))), [QUICK]);
     assert_eq!(link.state(), &LinkState::Reconnecting);
@@ -222,4 +222,34 @@ fn a_leaving_client_tries_nothing() {
     let mut link = serving();
     link.apply(L::Leaving);
     assert_eq!(link.apply(Event::Foreground), []);
+}
+
+/// holders.md: a daemon that says it restarts is tried for at once and
+/// then at the restart's pause, not at the pace of a host out of reach;
+/// for its first seconds the host reads as connected, and the end of that
+/// quiet is said like a change.
+#[test]
+fn a_restart_is_tried_for_and_quiet_for_its_first_seconds() {
+    use crate::link::{RESTART_GRACE, RESTART_PAUSE, RESTART_TRIES};
+    let mut link = serving();
+    let restarted = link.apply(L::Restart);
+    assert!(restarted.contains(&Effect::Link(E::Schedule(Timer::Grace, RESTART_GRACE))), "{restarted:?}");
+    let a = link.attempt();
+    // Its close is no stop on purpose, whatever the daemon said.
+    let closed = link.apply(L::Closed { attempt: a, intended: true, at: T0 });
+    assert_eq!(connects(&closed), [a + 1], "the next daemon, at once");
+    assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::Connected);
+    // The phone starts no daemon either way; past the hold its tries count.
+    link.apply(L::Fired(Timer::Hold, T0));
+    for _ in 0..RESTART_TRIES {
+        let a = link.attempt();
+        assert_eq!(waits(&link.apply(L::Failed(a, unreachable(), T0))), [RESTART_PAUSE]);
+        assert_eq!(connects(&link.apply(L::Fired(Timer::Retry(a), T0))), [a + 1]);
+    }
+    assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::Connected, "still quiet");
+    assert!(link.apply(L::Fired(Timer::Grace, T0)).contains(&changed()), "the end of the quiet is drawn");
+    assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::NotConnected);
+    // The tries spent, a host out of reach.
+    let a = link.attempt();
+    assert_eq!(waits(&link.apply(L::Failed(a, unreachable(), T0))), [QUICK]);
 }

@@ -70,18 +70,11 @@ pub fn try_lock(dirs: &Dirs, build: &str) -> std::io::Result<Option<DaemonLock>>
     Ok(None)
 }
 
-/// The lock's record. A daemon whose sessions have holders says so, with
-/// its own program: a window of another build then replaces it keeping
-/// them (holders.md). Not on Windows, which has no holders yet: a
-/// replacement there would end every session unasked.
+/// The lock's record, with the daemon's own program: a window of another
+/// build reopens as the window beside it (DM20).
 fn record(build: &str) -> String {
-    let pid = std::process::id();
-    if cfg!(windows) {
-        return molf_platform::running::record(pid, build, molf_proto::WIRE);
-    }
-    let holders =
-        molf_platform::running::Holders { version: molf_hold::VERSION, exe: std::env::current_exe().unwrap_or_default() };
-    molf_platform::running::record_with_holders(pid, build, molf_proto::WIRE, &holders)
+    let exe = std::env::current_exe().unwrap_or_default();
+    molf_platform::running::record(std::process::id(), build, molf_proto::WIRE, &exe)
 }
 
 /// Detaches from whoever started us (`molf_platform::process::daemonise`),

@@ -153,33 +153,39 @@ pub fn open(window_id: molf_layout::WindowId, fallback: FocusHandle, window: &mu
     });
 }
 
-impl Palette {
-    /// Why a command cannot run from here, or `None` when it can. What it
-    /// needs may come and go while the palette is open — the daemon, the
-    /// last tab — so that part is asked every time.
-    fn reason(&self, row: &Row, shell: &Shell) -> Option<String> {
-        let has_tab = shell.model().window(self.window).is_some_and(|w| !w.is_empty());
-        for need in row.requires {
-            match need {
-                Need::Terminal if !has_tab => return Some(t!("palette-no-terminal")),
-                Need::Tab if !has_tab => return Some(t!("palette-no-tab")),
-                // The host a new terminal of this window would go to.
-                Need::Daemon if !shell.connected_to(shell.host_for(self.window)) => {
-                    return Some(shell.disconnected(shell.host_for(self.window)));
-                }
-                Need::Voice => {
-                    if let Some(why) = shell.voice_unavailable() {
-                        // Off in every daemon: with several, none is named.
-                        let several = shell.hosts().len() > 1;
-                        return Some(why.sentence(|| {
-                            if several { t!("palette-no-voice-anywhere") } else { t!("palette-no-voice") }
-                        }));
-                    }
-                }
-                _ => {}
+/// Why a command that needs `requires` cannot run in `window`, or `None`
+/// when nothing it needs is missing. What it needs may come and go while
+/// the palette is open — the daemon, the last tab — so it is asked every
+/// time.
+pub(in crate::gui) fn unmet(requires: &[Need], window: molf_layout::WindowId, shell: &Shell) -> Option<String> {
+    let has_tab = shell.model().window(window).is_some_and(|w| !w.is_empty());
+    for need in requires {
+        match need {
+            Need::Terminal if !has_tab => return Some(t!("palette-no-terminal")),
+            Need::Tab if !has_tab => return Some(t!("palette-no-tab")),
+            // The host a new terminal of this window would go to.
+            Need::Daemon if !shell.connected_to(shell.host_for(window)) => {
+                return Some(shell.disconnected(shell.host_for(window)));
             }
+            Need::Voice => {
+                if let Some(why) = shell.voice_unavailable() {
+                    // Off in every daemon: with several, none is named.
+                    let several = shell.hosts().len() > 1;
+                    return Some(
+                        why.sentence(|| if several { t!("palette-no-voice-anywhere") } else { t!("palette-no-voice") }),
+                    );
+                }
+            }
+            _ => {}
         }
-        (!row.available).then(|| t!("palette-unavailable"))
+    }
+    None
+}
+
+impl Palette {
+    /// Why a command cannot run from here, or `None` when it can.
+    fn reason(&self, row: &Row, shell: &Shell) -> Option<String> {
+        unmet(row.requires, self.window, shell).or_else(|| (!row.available).then(|| t!("palette-unavailable")))
     }
 
     fn confirm(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {

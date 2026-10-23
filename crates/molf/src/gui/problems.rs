@@ -116,6 +116,7 @@ pub fn daemon_place(problem: &DaemonProblem) -> String {
     match problem {
         DaemonProblem::NetIdentity { path, .. } => path.display(),
         DaemonProblem::NetListen { listen, .. } => listen.clone(),
+        DaemonProblem::NewerSessions { .. } => t!("daemon-newer-sessions-place"),
     }
 }
 
@@ -125,6 +126,7 @@ pub fn daemon_message(problem: &DaemonProblem) -> String {
     match problem {
         DaemonProblem::NetListen { detail, .. } => t!("daemon-net-listen", detail = detail.as_str()),
         DaemonProblem::NetIdentity { detail, .. } => t!("daemon-net-identity", detail = detail.as_str()),
+        &DaemonProblem::NewerSessions { count } => t!("daemon-newer-sessions", count = count),
     }
 }
 

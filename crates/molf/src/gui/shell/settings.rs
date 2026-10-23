@@ -10,7 +10,7 @@ use crate::{
         notify,
         settings::SettingsView,
         shell::Shell,
-        table::{HostId, Key, key},
+        table::{HostId, Key},
     },
     t,
 };
@@ -153,16 +153,6 @@ impl Shell {
             use gpui_kit::component::WindowExt as _;
             window.push_notification(gpui_kit::component::notification::Notification::info(text), cx);
         });
-    }
-
-    /// "Stop every session" of the settings window's host: each one, by
-    /// the process on the row now.
-    pub fn stop_all(&mut self, cx: &mut Context<Self>) {
-        let host = self.settings_host;
-        let all: Vec<(Key, u32)> = self.sessions_of(host).iter().map(|s| (key(host, s.id), s.incarnation)).collect();
-        for (session, incarnation) in all {
-            self.stop_incarnation(session, incarnation, cx);
-        }
     }
 }
 

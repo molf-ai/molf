@@ -23,7 +23,8 @@ fn main() {
     let rev = std::fs::read_to_string(&pin)
         .ok()
         .and_then(|text| {
-            text.lines().find_map(|line| line.strip_prefix("rev = ").map(|rev| rev.trim().trim_matches('"').to_string()))
+            text.lines()
+                .find_map(|line| line.strip_prefix("rev = ").map(|rev| rev.trim().trim_matches('"').to_string()))
         })
         .unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=GHOSTTY_REV={rev}");
@@ -61,8 +62,17 @@ fn main() {
             // `baseline` always: Zig's default is the CPU of the machine that
             // builds, and a daemon built on a new desktop then dies of SIGILL
             // on an older server (research/remote-ssh §3). Ghostty's own nix
-            // package passes the same.
-            zig.current_dir(&ghostty).args(["build", "-Demit-lib-vt=true", "-Doptimize=ReleaseFast", "-Dcpu=baseline"]);
+            // package passes the same. No xcframework: we link the plain
+            // static library, and on macOS Ghostty would otherwise build one
+            // whenever `xcodebuild` is on the path — and the stub the Command
+            // Line Tools put there fails without a full Xcode.
+            zig.current_dir(&ghostty).args([
+                "build",
+                "-Demit-lib-vt=true",
+                "-Doptimize=ReleaseFast",
+                "-Dcpu=baseline",
+                "-Demit-xcframework=false",
+            ]);
             if let Some(target) = zig_target() {
                 zig.arg(format!("-Dtarget={target}"));
             }

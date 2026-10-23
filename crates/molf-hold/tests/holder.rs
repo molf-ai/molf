@@ -17,23 +17,42 @@ fn holder_exe() -> &'static Path {
 
 fn spawn_in(dir: &Path, id: u64, program: &str, args: &[&str]) -> std::io::Result<Held> {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let spawn = client::Spawn { dir, id, cols: 80, rows: 24, login: false, program, args: &args };
+    let name = molf_hold::new_name();
+    let spawn = client::Spawn { dir, name: &name, id, cols: 80, rows: 24, conpty: None, program, args: &args };
     let mut command = client::command(holder_exe(), &spawn);
     command.env("PS1", "$ ").current_dir("/tmp");
-    client::start(command, dir, id, None)
+    client::start(command, &spawn.path(), None)
 }
 
 fn spawn(dir: &Path, id: u64, program: &str, args: &[&str]) -> Held {
     spawn_in(&dir.join("h"), id, program, args).expect("holder started")
 }
 
-fn socket_of(dir: &Path, id: u64) -> PathBuf {
-    std::fs::read_dir(dir.join("h"))
+/// The one holder's socket in the test's own directory: the name is random
+/// and says nothing of the session.
+fn socket_of(dir: &Path) -> PathBuf {
+    let found: Vec<PathBuf> = std::fs::read_dir(dir.join("h"))
         .unwrap()
         .flatten()
         .map(|entry| entry.path())
-        .find(|path| client::parse_socket_name(path).is_some_and(|(found, _)| found == id))
-        .expect("the holder's socket")
+        .filter(|path| molf_hold::is_holder_name(path))
+        .collect();
+    match found.as_slice() {
+        [one] => one.clone(),
+        other => panic!("one holder expected: {other:?}"),
+    }
+}
+
+/// The holder's pid, for a test that signals or inspects it as a person
+/// would: by what it was started with. The daemon never needs it.
+fn holder_pid(dir: &Path) -> i32 {
+    let out = std::process::Command::new("pgrep").arg("-f").arg(dir.join("h")).output().expect("pgrep");
+    let pids: Vec<i32> =
+        String::from_utf8_lossy(&out.stdout).lines().filter_map(|pid| pid.trim().parse().ok()).collect();
+    match pids.as_slice() {
+        [pid] => *pid,
+        other => panic!("one holder expected: {other:?}"),
+    }
 }
 
 fn temp() -> tempfile::TempDir {
@@ -107,15 +126,16 @@ fn a_second_daemon_gets_the_same_program_and_everything_it_said() {
     let dir = temp();
     let held = spawn(dir.path(), 2, "/bin/sh", &["-c", "echo first; sleep 30"]);
     let child = held.hello.child;
-    let Held { reader, control, master, .. } = held;
+    // The tail first: under load "first" is printed before the hello.
+    let Held { reader, control, master, tail, .. } = held;
     let messages = listen(reader);
-    let mut seen = Vec::new();
+    let mut seen = tail;
     assert!(until_text(&messages, &mut seen, "first"));
     control.note(b"the daemon's note").unwrap();
     control.abandon();
     drop((control, master, messages));
     std::thread::sleep(Duration::from_millis(100));
-    let again = client::connect(&socket_of(dir.path(), 2)).expect("reconnected");
+    let again = client::connect(&socket_of(dir.path()), WAIT).expect("reconnected");
     assert_eq!(again.hello.child, child);
     assert!(String::from_utf8_lossy(&again.tail).contains("first"));
     assert!(again.snapshot.is_empty());
@@ -136,7 +156,7 @@ fn a_checkpoint_replaces_what_it_covers() {
     control.abandon();
     drop((control, master, messages));
     std::thread::sleep(Duration::from_millis(100));
-    let again = client::connect(&socket_of(dir.path(), 3)).expect("reconnected");
+    let again = client::connect(&socket_of(dir.path()), WAIT).expect("reconnected");
     assert_eq!(again.snapshot, b"SNAPSHOT");
     assert_eq!(again.hello.end, seen.len() as u64);
     assert_eq!(again.hello.base, again.hello.end - again.tail.len() as u64);
@@ -149,10 +169,10 @@ fn a_checkpoint_replaces_what_it_covers() {
 fn an_exit_while_nobody_listens_waits_for_the_next_daemon() {
     let dir = temp();
     let held = spawn(dir.path(), 4, "/bin/sh", &["-c", "sleep 0.3; echo bye; exit 3"]);
-    let socket = socket_of(dir.path(), 4);
+    let socket = socket_of(dir.path());
     abandon(held);
     std::thread::sleep(Duration::from_millis(1200));
-    let again = client::connect(&socket).expect("the holder waited");
+    let again = client::connect(&socket, WAIT).expect("the holder waited");
     let status = again.hello.exit.expect("exit known");
     assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 3);
     assert!(String::from_utf8_lossy(&again.tail).contains("bye"));
@@ -164,7 +184,7 @@ fn an_exit_while_nobody_listens_waits_for_the_next_daemon() {
 fn a_hangup_ends_the_program_and_the_holder() {
     let dir = temp();
     let held = spawn(dir.path(), 5, "/bin/sh", &["-c", "sleep 30"]);
-    let socket = socket_of(dir.path(), 5);
+    let socket = socket_of(dir.path());
     let messages = listen(held.reader);
     held.control.hang_up().unwrap();
     let status = until_exit(&messages).expect("exit reported");
@@ -172,16 +192,35 @@ fn a_hangup_ends_the_program_and_the_holder() {
     assert!(until_gone(&socket));
 }
 
-/// How a daemon ends a holder it cannot talk to, by the pid in the name.
+/// A session being ended is nobody's to adopt: its name goes at the
+/// hangup, though the program ignores it and lives on — the next daemon
+/// would otherwise take on what the last one was asked to end.
+#[test]
+fn a_hung_up_holder_is_unlisted_while_its_program_lives_on() {
+    let dir = temp();
+    let held = spawn(dir.path(), 15, "/bin/sh", &["-c", "trap '' HUP; echo armed; exec sleep 30"]);
+    let socket = socket_of(dir.path());
+    let child = held.hello.child;
+    let messages = listen(held.reader);
+    let mut seen = held.tail.clone();
+    assert!(until_text(&messages, &mut seen, "armed"));
+    held.control.hang_up().unwrap();
+    assert!(until_gone(&socket), "unlisted at the hangup");
+    assert_eq!(unsafe { libc::kill(child, 0) }, 0, "the program ignored the hangup");
+    unsafe { libc::killpg(child, libc::SIGKILL) };
+}
+
+/// SIGTERM — what a system that shuts down sends every process — is a
+/// hang-up to the holder. No daemon sends it (D311).
 #[test]
 fn sigterm_ends_the_program_and_the_holder() {
     let dir = temp();
     let held = spawn(dir.path(), 6, "/bin/sh", &["-c", "sleep 30"]);
     let child = held.hello.child;
-    let socket = socket_of(dir.path(), 6);
-    let (_, pid) = client::parse_socket_name(&socket).unwrap();
+    let socket = socket_of(dir.path());
+    let pid = holder_pid(dir.path());
     abandon(held);
-    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    unsafe { libc::kill(pid, libc::SIGTERM) };
     assert!(until_gone(&socket));
     let deadline = Instant::now() + WAIT;
     while unsafe { libc::kill(child, 0) } == 0 && Instant::now() < deadline {
@@ -223,10 +262,10 @@ fn with_its_tail_full_the_program_waits_and_nothing_is_lost() {
     let dir = temp();
     let script = format!("head -c {TOTAL} /dev/zero; echo; echo done; sleep 30");
     let held = spawn(dir.path(), 9, "/bin/sh", &["-c", &script]);
-    let socket = socket_of(dir.path(), 9);
+    let socket = socket_of(dir.path());
     abandon(held);
     std::thread::sleep(Duration::from_secs(2));
-    let again = client::connect(&socket).expect("reconnected");
+    let again = client::connect(&socket, WAIT).expect("reconnected");
     assert!(again.hello.exit.is_none(), "the program waits, it did not end");
     assert!((64 << 20..(64 << 20) + 65536).contains(&again.tail.len()), "{}", again.tail.len());
     let messages = listen(again.reader);
@@ -251,12 +290,178 @@ fn until_text_at_end(messages: &mpsc::Receiver<Message>, seen: &mut Vec<u8>, nee
     }
 }
 
+/// A daemon that checkpoints and leaves just as the next one connects: the
+/// holder applies the first one's last frames before it greets the second,
+/// with no pause between them for luck.
+#[test]
+fn a_checkpoint_sent_just_before_leaving_reaches_the_next_daemon() {
+    let dir = temp();
+    let held = spawn(dir.path(), 11, "/bin/sh", &["-c", "echo before; sleep 30"]);
+    let socket = socket_of(dir.path());
+    let Held { reader, control, master, tail, .. } = held;
+    let messages = listen(reader);
+    let mut seen = tail;
+    assert!(until_text(&messages, &mut seen, "before"));
+    control.checkpoint(seen.len() as u64, b"LAST WORD").unwrap();
+    control.note(b"last note").unwrap();
+    control.abandon();
+    let again = client::connect(&socket, WAIT).expect("reconnected");
+    assert_eq!(again.snapshot, b"LAST WORD");
+    assert_eq!(again.note, b"last note");
+    assert!(again.tail.is_empty(), "{:?}", String::from_utf8_lossy(&again.tail));
+    drop((control, master, messages));
+    again.control.hang_up().unwrap();
+}
+
+/// A daemon that reads everything and never checkpoints: the holder keeps
+/// no more than its cap, and the next daemon learns that the oldest output
+/// is gone.
+#[test]
+fn a_daemon_that_never_checkpoints_leaves_the_next_one_told_of_a_gap() {
+    const TOTAL: usize = 70_000_000;
+    let dir = temp();
+    let script = format!("head -c {TOTAL} /dev/zero; echo; echo done; sleep 30");
+    let held = spawn(dir.path(), 12, "/bin/sh", &["-c", &script]);
+    let socket = socket_of(dir.path());
+    let Held { reader, control, master, tail, .. } = held;
+    let messages = listen(reader);
+    let mut seen = tail;
+    assert!(until_text_at_end(&messages, &mut seen, "done"));
+    control.abandon();
+    drop((control, master, messages));
+    let again = client::connect(&socket, WAIT).expect("reconnected");
+    assert!(again.hello.lost);
+    assert_eq!(again.tail.len(), 64 << 20);
+    assert_eq!(again.hello.base, again.hello.end - (64 << 20));
+    assert!(again.hello.end >= TOTAL as u64);
+    again.control.hang_up().unwrap();
+}
+
+/// Started, and nobody ever connected — the daemon that started it died
+/// before it could: the holder hangs the program up and leaves.
+#[test]
+fn nobody_connecting_ends_the_session_at_the_birth_deadline() {
+    use std::process::{Command, Stdio};
+    let dir = temp();
+    let pid_file = dir.path().join("program.pid");
+    let script = format!("echo $$ > {}; exec sleep 30", pid_file.display());
+    let name = molf_hold::new_name();
+    let out = Command::new(holder_exe())
+        .arg(dir.path().join("h"))
+        .args(["13", "80", "24", "--name", &name, "--birth-ms", "300", "--", "/bin/sh", "-c", &script])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ready", "no pid: the name is the holder's");
+    let socket = molf_hold::holder_path(&dir.path().join("h"), &name);
+    assert!(until_gone(&socket), "the holder left");
+    let deadline = Instant::now() + WAIT;
+    let program = loop {
+        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|pid| pid.trim().parse::<i32>().ok()) {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "the program never started");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    while unsafe { libc::kill(program, 0) } == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_ne!(unsafe { libc::kill(program, 0) }, 0, "the program is gone");
+}
+
+/// What the daemon's process had open without close-on-exec does not live
+/// on in the holder — on macOS another session's master did (D314).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_holder_keeps_nothing_it_inherited() {
+    let mut fds = [0; 2];
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let target = std::fs::read_link(format!("/proc/self/fd/{}", fds[0])).unwrap();
+    let dir = temp();
+    let held = spawn(dir.path(), 14, "/bin/sh", &["-c", "sleep 30"]);
+    let pid = holder_pid(dir.path());
+    for fd in fds {
+        unsafe { libc::close(fd) };
+    }
+    let open: Vec<PathBuf> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+        .collect();
+    assert!(!open.contains(&target), "{target:?} in {open:?}");
+    held.control.hang_up().unwrap();
+}
+
 #[test]
 fn a_socket_path_too_long_is_an_error_not_a_cut() {
     let dir = temp();
     let long = dir.path().join("d".repeat(120));
     let error = spawn_in(&long, 10, "/bin/sh", &["-c", "sleep 30"]).err().expect("refused");
     assert_eq!(error.raw_os_error(), Some(libc::ENAMETOOLONG));
+}
+
+/// A name nobody listens under any more is stale, and says so; nothing
+/// is told to anybody.
+#[test]
+fn a_name_nobody_listens_under_is_stale() {
+    let dir = temp();
+    let socket = molf_hold::holder_path(dir.path(), &molf_hold::new_name());
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    assert!(socket.exists());
+    // A test beside this one forking a holder copies the listener into a
+    // child that has not reached `exec` yet, and until then the socket
+    // still takes connections (seen: ECONNRESET under load). A name that
+    // outlived its holder has no such moment.
+    let deadline = Instant::now() + WAIT;
+    while std::os::unix::net::UnixStream::connect(&socket).is_ok() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let refused = client::connect(&socket, WAIT).err();
+    assert!(matches!(refused, Some(client::Refused::Stale(_))), "{refused:?}");
+    let gone = molf_hold::holder_path(dir.path(), &molf_hold::new_name());
+    let refused = client::connect(&gone, WAIT).err();
+    assert!(matches!(refused, Some(client::Refused::Stale(_))), "{refused:?}");
+}
+
+/// A holder that took the connection and says nothing — stopped here — is
+/// ended through the connection: the process at its other end, not a pid
+/// read from anywhere.
+#[test]
+fn a_holder_that_says_nothing_is_ended_through_its_connection() {
+    let dir = temp();
+    let held = spawn(dir.path(), 15, "/bin/sh", &["-c", "sleep 30"]);
+    let socket = socket_of(dir.path());
+    let pid = holder_pid(dir.path());
+    abandon(held);
+    unsafe { libc::kill(pid, libc::SIGSTOP) };
+    let started = Instant::now();
+    let Err(client::Refused::Silent(silent)) = client::connect(&socket, Duration::from_millis(300)) else {
+        panic!("a stopped holder greeted");
+    };
+    assert!(started.elapsed() < WAIT);
+    silent.end().expect("ended");
+    let deadline = Instant::now() + WAIT;
+    while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "the holder is gone");
+}
+
+/// A name that is not one the daemon draws is refused before anything
+/// starts: it ends up in a path.
+#[test]
+fn a_holder_takes_only_a_name_the_daemon_draws() {
+    use std::process::{Command, Stdio};
+    let dir = temp();
+    let out = Command::new(holder_exe())
+        .arg(dir.path().join("h"))
+        .args(["16", "80", "24", "--name", "../escape", "--", "/bin/sh", "-c", "sleep 30"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), format!("failed {}", libc::EINVAL));
 }
 
 #[test]

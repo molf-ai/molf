@@ -150,6 +150,8 @@ pub struct Registry {
     /// What the network side reports: an entry of `net.listen` not
     /// listened on, an unreadable key (MB5).
     net_problems: Vec<DaemonProblem>,
+    /// Sessions whose holders need a newer daemon, left running.
+    newer_sessions: u32,
 }
 
 impl Registry {
@@ -387,7 +389,17 @@ impl Registry {
     // ------------------------------------------------------------ problems
 
     pub fn problems(&self) -> Vec<DaemonProblem> {
-        self.net_problems.clone()
+        let mut problems = self.net_problems.clone();
+        if self.newer_sessions > 0 {
+            problems.push(DaemonProblem::NewerSessions { count: self.newer_sessions });
+        }
+        problems
+    }
+
+    /// Holders left alone at the start for a newer daemon (DM18): known
+    /// once, before any client is served.
+    pub fn set_newer_sessions(&mut self, count: u32) {
+        self.newer_sessions = count;
     }
 
     /// Returns whether it changed.

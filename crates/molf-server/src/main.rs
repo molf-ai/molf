@@ -14,9 +14,9 @@
 //!   molf-server proxy     for a window on another machine, through ssh:
 //!                         start the daemon if need be, then join stdio to
 //!                         its socket (`proxy.rs`); `--replace` replaces a
-//!                         daemon of another build; `--bring` — a window's
-//!                         first connection — one of another build that
-//!                         keeps its sessions
+//!                         daemon of another protocol; `--bring BUILD` — a
+//!                         window's first connection — one of any build
+//!                         but BUILD, the window's
 //!   molf-server print-env FILE
 //!                         this environment into FILE, for `login.rs`
 //!   molf-server version   this build
@@ -67,7 +67,13 @@ fn main() {
             }
         }
         molf_server::master::WORKER => {
-            let (dirs, _) = options(args.collect(), false);
+            let mut rest: Vec<String> = args.collect();
+            // The master's build, which the worker compares with its own.
+            let masters = match rest.iter().position(|arg| arg == molf_server::master::BUILD_FLAG) {
+                Some(at) if at + 1 < rest.len() => Some(rest.drain(at..at + 2).nth(1).unwrap_or_default()),
+                _ => None,
+            };
+            let (dirs, _) = options(rest, false);
             logging::init(logging::Role::Daemon);
             // Not the environment it was started with (D208).
             let runtime = dirs.runtime.clone();
@@ -77,21 +83,31 @@ fn main() {
                 None => tracing::warn!("login: no environment from the login shell; keeping the one given"),
             };
             let words = molf_server::Words { history_lost: t!("terminal-history-lost") };
-            if let Err(error) = molf_server::worker(dirs.clone(), start_tray(&dirs), BUILD, timing, words, settle) {
+            let tray = start_tray(&dirs);
+            if let Err(error) = molf_server::worker(dirs, tray, BUILD, masters.as_deref(), timing, words, settle) {
                 tracing::error!("daemon did not start: {error}");
-                std::process::exit(1);
+                std::process::exit(molf_server::master::PERMANENT);
             }
         }
         "proxy" => {
             let mut rest: Vec<String> = args.collect();
             let replace = rest.iter().any(|arg| arg == "--replace");
-            let bring = rest.iter().any(|arg| arg == "--bring");
-            rest.retain(|arg| arg != "--replace" && arg != "--bring");
+            rest.retain(|arg| arg != "--replace");
+            let bring = rest.iter().position(|arg| arg == "--bring").map(|at| {
+                rest.remove(at);
+                if at < rest.len() { rest.remove(at) } else { String::new() }
+            });
             let (dirs, _) = options(rest, false);
             // Its stderr is the window's ssh's: what goes wrong here is
             // read there.
             logging::init(logging::Role::Window);
-            std::process::exit(proxy::run(&dirs, bring, replace, BUILD, molf_server::Timing::from_env().start));
+            std::process::exit(proxy::run(
+                &dirs,
+                bring.as_deref(),
+                replace,
+                BUILD,
+                molf_server::Timing::from_env().start,
+            ));
         }
         "print-env" => std::process::exit(login::print_env(&args.next().unwrap_or_default())),
         "status" | "stop" | "restart" | "pair" | "devices" => {
@@ -103,7 +119,7 @@ fn main() {
             std::process::exit(match command.as_str() {
                 "status" => cli::status(&dirs, typed),
                 "stop" => cli::stop(&dirs),
-                "restart" => cli::restart(&dirs),
+                "restart" => cli::restart(&dirs, BUILD),
                 "pair" => cli::pair(&dirs, typed),
                 _ => cli::devices(&dirs, revoke.as_deref(), typed),
             });

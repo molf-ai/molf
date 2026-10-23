@@ -126,7 +126,10 @@ fn two_at_once() {
         (None, None) => None,
     });
     assert!(left.success(), "the second window process leaves with {left:?}");
-    assert_eq!(app.daemons().len(), 1, "one daemon");
+    // The master that lost the lock tries it for a moment before it leaves
+    // (`master::LOCK_WAIT`, DM2), and the window it came from is gone by
+    // then.
+    wait_until("one daemon", STARTUP, || (app.daemons().len() == 1).then_some(()));
     live::holds("one window process", Duration::from_secs(1), || app.windows_processes() == vec![stayed]);
     // Without a folder the second start only brings the first window
     // forward; it opens none of its own.

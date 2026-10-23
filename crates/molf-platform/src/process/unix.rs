@@ -66,9 +66,15 @@ const LEAVE: u8 = b'L';
 const RESTART: u8 = b'R';
 const CHILD: u8 = b'C';
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(target_os = "linux")]
 unsafe fn errno() -> *mut libc::c_int {
     unsafe { libc::__errno_location() }
+}
+
+// Bionic names it differently from glibc and musl.
+#[cfg(target_os = "android")]
+unsafe fn errno() -> *mut libc::c_int {
+    unsafe { libc::__errno() }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]

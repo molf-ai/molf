@@ -49,9 +49,10 @@ pub(crate) fn sessions(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     emulator.wait_for_text("tmp")?;
     let _ = alpha;
 
-    // The daemon restarted: the phone is back on its own, with the new
-    // run's list — sessions do not outlive their daemon (D216), so the
-    // rows it showed while the line was down go.
+    // The daemon stopped and started again: the phone is back on its own,
+    // with the new run's list — a stop ends the sessions with their holders
+    // (DM13; a crash or a restart would keep them), so the rows it showed
+    // while the line was down go.
     daemon.stop()?;
     let daemon = Daemon::start_again(daemon)?;
     let desk = daemon.connect()?;

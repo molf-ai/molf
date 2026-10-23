@@ -178,8 +178,16 @@ pub fn stop(dirs: &Dirs) -> io::Result<()> {
 }
 
 /// Asks the daemon of `dirs` to leave and keep its sessions for the next
-/// one, then waits for the lock to come free. A signal, which every build
-/// reads the same, whatever its protocol (`process::restart`).
+/// one, then waits for it to be gone: the lock free, or held by another
+/// process. A signal, which every build reads the same, whatever its
+/// protocol (`process::restart`).
+///
+/// A client that does not hold back after a restart — a window afar's
+/// `proxy` — may start the next daemon before the lock is ever seen free:
+/// measured 2026-10-23, such a starter took the lock 24 ms after the old
+/// daemon let go, and a look every 20 ms then never saw it free and said,
+/// after ten seconds, that a daemon that had gone did not stop. Whose the
+/// new daemon is, is the caller's to read.
 pub fn restart(dirs: &Dirs) -> io::Result<()> {
     let Daemon::Running { pid, .. } = daemon(dirs) else {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "no whole record in the daemon's lock file"));
@@ -187,6 +195,9 @@ pub fn restart(dirs: &Dirs) -> io::Result<()> {
     crate::process::restart("daemon", pid)?;
     let deadline = Instant::now() + LEAVE;
     while lock_held(dirs)? {
+        if matches!(daemon(dirs), Daemon::Running { pid: other, .. } if other != pid) {
+            return Ok(());
+        }
         if Instant::now() > deadline {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "the other daemon did not leave in time"));
         }

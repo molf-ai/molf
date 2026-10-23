@@ -288,6 +288,52 @@ fn bring_replaces_the_daemon_only_with_the_windows_build() {
     let _ = child.wait();
 }
 
+/// A client that does not hold back after a restart — a window afar's
+/// `proxy`, which starts a daemon as soon as the lock is free — may take
+/// the lock before the restarter ever sees it free (measured 2026-10-23:
+/// 24 ms, against a look every 20 ms). The restarter then took a daemon
+/// that had gone for one that did not stop, and said so after ten seconds.
+/// Now the lock held by another process is the old daemon gone: the
+/// restarter says another build came first, restarts that one too, and its
+/// own build serves. The quick starter is played by the test, which takes
+/// the lock the moment it is free in the name of a stand-in process.
+#[test]
+fn a_restart_outrun_by_a_quick_starter_brings_its_build_after_all() {
+    use std::io::Write;
+    let dirs = dirs();
+    let (mut stream, mut child) = local(&dirs, &[]);
+    assert_eq!(status(&mut stream)["status"], "ready");
+    drop(stream);
+    let _ = child.wait();
+    let (old, ours) = record(&dirs);
+    let lock = dirs.runtime.join("daemon.lock");
+    let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+    let stand_in_pid = stand_in.id();
+    let wire = wire();
+    let starter = std::thread::spawn(move || {
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(&lock).unwrap();
+        let deadline = std::time::Instant::now() + WAIT;
+        while !molf_platform::running::try_lock(&file, true).unwrap() {
+            assert!(std::time::Instant::now() < deadline, "the old daemon kept its lock");
+            std::thread::yield_now();
+        }
+        file.set_len(0).unwrap();
+        (&file).write_all(format!("{stand_in_pid} a1b2c3d {wire} {SERVER}\n").as_bytes()).unwrap();
+        // Restarted in its turn, by the signal a daemon hears: it goes,
+        // and its lock with it.
+        let _ = stand_in.wait();
+        drop(file);
+    });
+    let restarted = Command::new(SERVER).arg("restart").args(&dirs.flags).output().unwrap();
+    starter.join().unwrap();
+    assert_eq!(restarted.status.code(), Some(0), "{restarted:?}");
+    let said = String::from_utf8_lossy(&restarted.stdout);
+    assert!(said.contains("a1b2c3d"), "the build that came first is named: {said}");
+    let (new, build) = record(&dirs);
+    assert!(new != old && new != stand_in_pid, "a new daemon");
+    assert_eq!(build, ours);
+}
+
 /// D229: the commands find the daemon as the proxy does, so one of another
 /// build is never spoken to — `status` names it, `devices` refuses, and
 /// `stop` stops it by its lock.

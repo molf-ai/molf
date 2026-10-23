@@ -214,6 +214,14 @@ pub fn restart(dirs: &Dirs, build: &str) -> i32 {
         eprintln!("{}", t!("cli-daemon-not-stopped"));
         return 2;
     }
+    // A client that does not hold back after a restart started the next
+    // daemon first (`running::restart`). Bringing this build restarts it
+    // once more; said, so the second restart is not a surprise in the log.
+    if let running::Daemon::Running { build: other, .. } = running::daemon(dirs)
+        && other != build
+    {
+        println!("{}", t!("cli-restart-other-first", build = other));
+    }
     let reached = reach_bringing(dirs, build).map(|(client, _)| client.close(GOODBYE));
     restarted(dirs, build, reached)
 }
@@ -536,6 +544,8 @@ mod no_daemon_tests {
     #[test]
     fn the_build_that_came_is_named() {
         let said = t!("cli-restart-other-build", build = "a1b2c3d");
+        assert!(said.contains("a1b2c3d"), "{said}");
+        let said = t!("cli-restart-other-first", build = "a1b2c3d");
         assert!(said.contains("a1b2c3d"), "{said}");
     }
 }

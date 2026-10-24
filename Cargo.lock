@@ -4656,6 +4656,7 @@ dependencies = [
  "molf-layout",
  "molf-platform",
  "molf-proto",
+ "molf-server",
  "molf-settings",
  "molf-voice",
  "objc2 0.6.5",

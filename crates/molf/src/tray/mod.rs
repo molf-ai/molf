@@ -26,6 +26,8 @@ use std::{
 };
 
 use molf_client::{Client, Event};
+
+use crate::t;
 use molf_platform::Dirs;
 use molf_proto::{Call, CallResult, ClientHello, DESKTOP_VARS, Encoding, Role, SessionId, SessionInfo, Update};
 
@@ -90,18 +92,53 @@ impl Actions {
 /// with, and a daemon started over ssh or from a TTY knows no display —
 /// `molf` there would only say so. On Linux alone: macOS and Windows put a
 /// window on the session the process is in, whatever its environment.
+///
+/// When even the daemon knows of no display, a window would only say so in
+/// the daemon's log and the click would do nothing anyone sees: the tray
+/// says it instead, as a notification — the notification server is on the
+/// desktop the click came from (D323).
 fn start_window(client: &Client, dirs: Dirs, extra: &'static [&'static str]) {
     if !cfg!(target_os = "linux") {
         spawn_window(&dirs, extra, None);
         return;
     }
-    client.request_with(Call::Desktop, move |result| match result {
-        CallResult::Desktop { desktop } => spawn_window(&dirs, extra, desktop),
-        other => {
-            tracing::warn!(?other, "tray: Desktop was not answered");
-            spawn_window(&dirs, extra, None);
+    client.request_with(Call::Desktop, move |result| {
+        let desktop = match result {
+            CallResult::Desktop { desktop } => desktop,
+            other => {
+                tracing::warn!(?other, "tray: Desktop was not answered");
+                None
+            }
+        };
+        if !draws(desktop.as_deref(), |name| std::env::var(name).ok()) {
+            tracing::warn!("tray: no display known to open a window on");
+            let body =
+                if extra.contains(&"--stop-all") { t!("tray-no-display-to-ask-on") } else { t!("tray-no-display") };
+            tell(&t!("tray-no-window"), &body);
+            return;
         }
+        spawn_window(&dirs, extra, desktop);
     });
+}
+
+/// Whether a window started with `desktop` applied would have a display:
+/// GPUI's own test (D317) on the environment it would get — the desktop's
+/// when there is one, else the tray's (`own`).
+fn draws(desktop: Option<&[(String, String)]>, own: impl Fn(&str) -> Option<String>) -> bool {
+    let set = |name: &str| match desktop {
+        Some(desktop) => desktop.iter().any(|(named, value)| named == name && !value.is_empty()),
+        None => own(name).is_some_and(|value| !value.is_empty()),
+    };
+    set("WAYLAND_DISPLAY") || set("DISPLAY")
+}
+
+/// A notification from the tray: what the person must know of a click that
+/// otherwise did nothing visible. Linux only; elsewhere the log has it.
+fn tell(summary: &str, body: &str) {
+    #[cfg(target_os = "linux")]
+    linux::tell(summary, body);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (summary, body);
 }
 
 /// `desktop` applied: the variables it names set, the others of the list
@@ -135,9 +172,25 @@ fn spawn_window(dirs: &Dirs, extra: &[&str], desktop: Option<Vec<(String, String
     });
     match started {
         // Reaped on a thread of its own: the window may outlive the menu
-        // click by hours, and must not stay a zombie after it leaves.
+        // click by hours, and must not stay a zombie after it leaves. One
+        // that fails — a display gone since a window last said it, which
+        // GPUI cannot reach and panics on — leaves its words in the
+        // daemon's log, where the tray's stderr goes; the person is told
+        // where. A window ended by a signal, as at a logout, is not a
+        // failure to tell of.
         Ok(mut child) => {
-            std::thread::spawn(move || child.wait());
+            let log = dirs.daemon_log();
+            std::thread::spawn(move || {
+                if let Ok(status) = child.wait()
+                    && status.code().is_some_and(|code| code != 0)
+                {
+                    tracing::warn!(%status, "tray: the window did not start");
+                    tell(
+                        &t!("tray-window-failed"),
+                        &t!("tray-window-failed-see-log", path = log.display().to_string()),
+                    );
+                }
+            });
         }
         Err(error) => tracing::warn!("window not started: {error}"),
     }
@@ -327,5 +380,23 @@ mod tests {
         // Waiting wants a look even after it was seen: it waits for the person.
         let waiting = [session(1, Some((AgentState::Waiting, true))), session(2, Some((AgentState::Waiting, false)))];
         assert_eq!(Summary::of(&waiting), Summary { sessions: 2, waiting: 2, attention: true });
+    }
+
+    /// D323: the window is started only where it would have a display —
+    /// the daemon's desktop when it names one, else the tray's own.
+    #[test]
+    fn a_window_is_started_only_where_it_would_have_a_display() {
+        let pairs =
+            |list: &[(&str, &str)]| list.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect::<Vec<_>>();
+        let none = |_: &str| None;
+        let tty = |name: &str| (name == "XDG_RUNTIME_DIR").then(|| "/run/user/1000".to_string());
+        let desk = |name: &str| (name == "WAYLAND_DISPLAY").then(|| "wayland-1".to_string());
+
+        assert!(draws(Some(&pairs(&[("WAYLAND_DISPLAY", "wayland-1")])), none));
+        assert!(draws(Some(&pairs(&[("DISPLAY", ":0")])), none), "X11 counts, as for GPUI");
+        assert!(!draws(Some(&pairs(&[("XDG_RUNTIME_DIR", "/run/user/1000")])), desk), "the daemon's word wins");
+        assert!(!draws(Some(&pairs(&[("WAYLAND_DISPLAY", "")])), none));
+        assert!(draws(None, desk), "no word from the daemon: the tray's own");
+        assert!(!draws(None, tty));
     }
 }

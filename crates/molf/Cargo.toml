@@ -97,6 +97,9 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 fluent-syntax = "0.12"
+# A daemon inside the test process, for `molf` with no display to hand its
+# request to (`tests/no_display.rs`).
+molf-server.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"
 

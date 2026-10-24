@@ -144,6 +144,26 @@ fn pixmap(marked: bool) -> ksni::Icon {
     ksni::Icon { width, height, data }
 }
 
+/// One notification, through the desktop's notification server; nothing
+/// replaces or takes it back, unlike the window's per session
+/// (`gui/notify.rs`). A server that is not there is logged, not retried.
+pub fn tell(summary: &str, body: &str) {
+    let told = zbus::blocking::Connection::session().and_then(|bus| {
+        let hints: std::collections::HashMap<&str, zbus::zvariant::Value<'_>> =
+            std::collections::HashMap::from([("desktop-entry", "molf".into())]);
+        bus.call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "Notify",
+            &("molf", 0u32, "molf", summary, body, Vec::<&str>::new(), hints, -1i32),
+        )
+    });
+    if let Err(error) = told {
+        tracing::warn!("tray: notification not shown: {error}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

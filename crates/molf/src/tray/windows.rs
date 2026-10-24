@@ -124,15 +124,6 @@ pub fn run(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
         tracing::warn!("tray: list thread not started: {error}");
         return 1;
     }
-    // Asked to leave by the daemon (`want(false)`, `molf_server::tray`).
-    let asked = molf_platform::process::on_leave("tray", move || {
-        // SAFETY: a message to a window of this process.
-        unsafe { PostMessageW(window as HWND, CLOSE, 0, 0) };
-    });
-    if let Err(error) = asked {
-        tracing::warn!("tray: no leave event: {error}");
-    }
-
     // SAFETY: the thread's message loop, until `CLOSE` quits it.
     unsafe {
         let mut message: MSG = std::mem::zeroed();

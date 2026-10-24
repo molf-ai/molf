@@ -414,7 +414,7 @@ impl Shell {
     }
 }
 
-fn request_id() -> String {
+pub(crate) fn request_id() -> String {
     format!(
         "{}-{}",
         std::process::id(),

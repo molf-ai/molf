@@ -55,6 +55,9 @@ pub(super) struct StandIn {
     pub(super) installs: std::cell::Cell<u32>,
     /// What the window last said of its questions (`Backend::asking`).
     pub(super) asking: std::cell::Cell<bool>,
+    /// How many times it was asked to stop (`Backend::stop`): of the
+    /// master, not by a call (D319).
+    pub(super) stops: std::cell::Cell<u32>,
 }
 
 impl StandIn {
@@ -146,14 +149,10 @@ impl StandIn {
                 sessions.retain(|s| s.id != session);
                 (CallResult::Ok, vec![Update::SessionRemoved { session }])
             }
-            // Stop all sessions (D302): refused while a program runs.
-            Call::Shutdown { if_idle } => {
-                let busy = self.busy.borrow().len() as u32;
-                if if_idle && busy > 0 {
-                    return (CallResult::Error(molf_proto::CallError::programs_running(busy, "claude")), Vec::new());
-                }
-                sessions.clear();
-                (CallResult::Ok, vec![Update::ShuttingDown])
+            // What Stop all sessions would end (D302).
+            Call::RunningPrograms => {
+                let count = self.busy.borrow().len() as u32;
+                (CallResult::RunningPrograms { count, program: (count > 0).then(|| "claude".into()) }, Vec::new())
             }
             Call::MarkSeen { session } => match sessions.iter_mut().find(|s| s.id == session) {
                 Some(info) => {
@@ -206,6 +205,11 @@ impl Daemon {
 impl Backend for Daemon {
     fn replace_next(&self) {
         self.0.replace.set(true);
+    }
+
+    fn stop(&self) -> std::io::Result<()> {
+        self.0.stops.set(self.0.stops.get() + 1);
+        Ok(())
     }
 
     fn asking(&self, open: bool) {

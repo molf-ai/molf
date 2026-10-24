@@ -341,21 +341,20 @@ impl Shell {
 
     /// `workspace::StopAllSessions` (DM4, D302): every session of this
     /// machine ends, and the windows with them. With a program running the
-    /// daemon refuses, naming one, and `window` — or the window in front —
-    /// asks the person; with only shells at their prompts nothing is asked.
-    /// This machine's: the others are not this window's to stop.
+    /// daemon says which, and `window` — or the window in front — asks the
+    /// person; with only shells at their prompts nothing is asked. This
+    /// machine's: the others are not this window's to stop.
     pub fn stop_all_sessions(&mut self, window: Option<AnyWindowHandle>, _: &mut Context<Self>) {
         if !self.connected_to(LOCAL) {
             return;
         }
-        self.request(LOCAL, Call::Shutdown { if_idle: true }, move |shell, result, cx| match result {
-            CallResult::Ok => shell.quit(cx),
-            CallResult::Error(error) if error.reason() == Some(molf_proto::RefusedReason::ProgramRunning) => {
-                let running = error.running().unwrap_or(1) as usize;
-                let program = error.program().unwrap_or_default().to_string();
+        self.request(LOCAL, Call::RunningPrograms, move |shell, result, cx| match result {
+            CallResult::RunningPrograms { count: 0, .. } => shell.stop_all_sessions_now(cx),
+            CallResult::RunningPrograms { count, program } => {
+                let program = program.unwrap_or_default();
                 let Some(window) = window.or_else(|| shell.handle(shell.active_window())) else { return };
                 let _ = cx.update_window(window, |_, window, cx| {
-                    crate::gui::sessions::ask_stop_all(running, &program, window, cx);
+                    crate::gui::sessions::ask_stop_all(count as usize, &program, window, cx);
                 });
             }
             CallResult::Error(error) => shell.fail(LOCAL, &error, cx),
@@ -363,13 +362,18 @@ impl Shell {
         });
     }
 
-    /// The yes to Stop all sessions: whatever runs, it ends; and the windows
-    /// leave once the daemon has said so — or at once, if it cannot.
+    /// The yes to Stop all sessions: whatever runs, it ends. The layout is
+    /// written first, with every session still in it (D105); the stop is
+    /// the daemon's master's to carry out (D319), and the window does not
+    /// wait for it — a window left open would only show the sessions go.
     pub fn stop_all_sessions_now(&mut self, cx: &mut Context<Self>) {
         self.leave(cx);
         self.save(cx);
         self.flush();
-        self.request(LOCAL, Call::Shutdown { if_idle: false }, |_, _, cx| cx.quit());
+        if let Err(error) = self.link(LOCAL).driver.stop() {
+            tracing::warn!("the daemon was not asked to stop: {error}");
+        }
+        cx.quit();
     }
 
     /// The window process is going: no link tries anything any more.

@@ -278,7 +278,7 @@ impl Connection {
                 // sessions start (D208).
                 (None, Role::Window { desktop }) => {
                     if let Some(desktop) = desktop {
-                        self.hub.launcher().set_desktop(desktop);
+                        self.hub.launcher().set_desktop(self.client, desktop);
                     }
                 }
             },

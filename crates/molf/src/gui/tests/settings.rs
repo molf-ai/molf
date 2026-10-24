@@ -141,7 +141,8 @@ fn the_settings_stop_all_is_the_one_stop_all(cx: &mut TestAppContext) {
     press(cx, settings, "stop-all");
     assert!(!dialog_open(cx, settings));
     let calls = daemon.0.calls.borrow().clone();
-    assert!(calls.iter().any(|call| matches!(call, Call::Shutdown { if_idle: true })), "{calls:?}");
+    assert!(calls.iter().any(|call| matches!(call, Call::RunningPrograms)), "{calls:?}");
+    assert_eq!(daemon.0.stops.get(), 1, "asked of the master");
     assert!(!calls.iter().any(|call| matches!(call, Call::Kill { .. })), "no stop of its own: {calls:?}");
     assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
 }

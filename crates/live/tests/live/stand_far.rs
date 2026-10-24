@@ -52,7 +52,7 @@ fn far_side_for_the_windows_stand() {
     std::fs::write(out.join("ready"), "").unwrap();
 
     wait_until("a daemon started over ssh from the stand", STAND, || sshd.dirs.socket().exists().then_some(()));
-    let mut there = Observer::new(sshd.dirs.socket());
+    let mut there = Observer::new(sshd.dirs.clone());
     let spawn = Spawn {
         cwd: WirePath::new(&sshd.home),
         program: Some("/bin/sh".into()),

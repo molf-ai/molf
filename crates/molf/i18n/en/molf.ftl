@@ -13,6 +13,12 @@ cli-no-folder-with = { $option } takes no folder.
 cli-revoke-alone = --revoke goes with --devices.
 cli-no-server = molf-server could not be run from beside molf: { $error }
 cli-server-missing = molf-server is missing: it should be at { $path }.
+cli-no-display = There is no display here to show a window on. To start the sessions without a window, run: molf-server daemon
+cli-no-window-to-hand-to = There is no display here to show a window on, and no window of molf is open on a desktop to hand this to. Open molf on your desktop.
+cli-window-opened-there = A window in { $path } opened on the desktop where molf is running.
+cli-window-shown-there = molf showed its window on the desktop where it is running.
+cli-stop-all-asked-there = molf asks on the desktop where it is running whether to stop all sessions.
+cli-window-unconfirmed = molf on its desktop did not confirm that the window opened.
 
 ## The tray icon (TR4)
 
@@ -27,6 +33,11 @@ tray-agents-waiting = { $count ->
 }
 tray-open-window = Open window
 tray-stop-all-sessions = Stop all sessions
+tray-no-window = molf cannot open a window
+tray-no-display = molf does not know which display to open it on. Open molf once on your desktop.
+tray-no-display-to-ask-on = molf does not know which display to ask on whether to stop all sessions. Open molf once on your desktop.
+tray-window-failed = The window of molf did not start
+tray-window-failed-see-log = The reason is in { $path }.
 
 daemon-connecting = Connecting…
 daemon-connecting-on = Connecting to { $host }…

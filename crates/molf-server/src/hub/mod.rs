@@ -64,7 +64,7 @@ use crate::{
     tray::Tray,
 };
 
-/// How long `Shutdown` waits for ptys to end after SIGHUP before leaving.
+/// How long a stop waits for ptys to end after SIGHUP before leaving.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
 /// How long leaving waits for connections to write what is queued for them.
@@ -240,8 +240,9 @@ impl Hub {
         });
     }
 
-    /// `Shutdown` (DM4): every holder is told to hang its program up, and
-    /// the process ends once the programs are gone, or after a short wait.
+    /// The stop (DM4), as the master hands it on (`S`, D319): every holder
+    /// is told to hang its program up, and the process ends once the
+    /// programs are gone, or after a short wait.
     ///
     /// From the moment a holder has `HANGUP` the stop is its own — it ends
     /// the program whether or not this daemon waits (DM16). So `stopping`

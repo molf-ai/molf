@@ -8,7 +8,7 @@ use std::{
     path::PathBuf,
 };
 
-use molf_platform::socket::{UnixListener, UnixStream};
+use molf_platform::socket::UnixStream;
 
 use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui_kit::Context;
@@ -91,7 +91,9 @@ pub fn listen(dirs: &molf_platform::Dirs, cx: &mut Context<Shell>) -> Option<Lis
     let path = crate::askpass::socket(&dirs.runtime);
     let _ = std::fs::remove_file(&path);
     remove_stale(&dirs.runtime);
-    let listener = match UnixListener::bind(&path) {
+    // Whoever connects is answered what the person types — a password, too:
+    // only this user, as the daemon's socket (`bind_private`).
+    let listener = match molf_platform::socket::bind_private(&path) {
         Ok(listener) => listener,
         Err(error) => {
             tracing::warn!("ssh questions cannot be asked here: {error}");
@@ -201,6 +203,8 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
+    use molf_platform::socket::UnixListener;
+
     use super::*;
 
     /// A socket nobody listens on is a gone window's and goes; one that is

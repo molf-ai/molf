@@ -56,6 +56,9 @@ windows-sys = "0.61"
 # AF_UNIX on Windows: the same socket, readiness and half-close as on Unix,
 # which the ssh proxy's relay rests on (spec/windows.md, slice 2).
 uds_windows = "1.2"
+# D-Bus on Linux (D322): pure Rust, so the static `molf-server` stays static;
+# async-io rather than a tokio runtime of its own, as GPUI drives it.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 # The microphone (V3, D135). From master until 0.19 is released: the PipeWire host's
 # capture fixes (buffer offset, detection without XDG_RUNTIME_DIR) are not
 # released yet. `pipewire` is the host on Linux; ALSA stays as cpal's

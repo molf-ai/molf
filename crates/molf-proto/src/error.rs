@@ -109,10 +109,6 @@ pub struct ErrorDetails {
     /// command line: arguments may hold anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
-    /// For `program_running` from `Shutdown`: how many sessions run a
-    /// program, of which `program` is one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub running: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,26 +151,6 @@ impl CallError {
             })),
             message: None,
         }
-    }
-
-    /// `Shutdown` with `if_idle` found `running` sessions with a program in
-    /// front, `program` among them.
-    pub fn programs_running(running: u32, program: impl Into<String>) -> Self {
-        Self {
-            code: ErrorCode::Refused,
-            details: Some(Box::new(ErrorDetails {
-                reason: Some(RefusedReason::ProgramRunning),
-                program: Some(program.into()),
-                running: Some(running),
-                ..Default::default()
-            })),
-            message: None,
-        }
-    }
-
-    /// How many sessions run a program, for a refused `Shutdown`.
-    pub fn running(&self) -> Option<u32> {
-        self.details.as_ref()?.running
     }
 
     pub fn mismatch(code: ErrorCode, expected: impl Into<u64>, actual: impl Into<u64>) -> Self {

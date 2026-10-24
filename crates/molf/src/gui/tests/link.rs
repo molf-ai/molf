@@ -334,7 +334,8 @@ fn stop_all_sessions_without_programs_asks_nothing(cx: &mut TestAppContext) {
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_all_sessions(Some(window), cx)));
     cx.run_until_parked();
     assert!(!dialog_open(cx, window));
-    assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::Shutdown { if_idle: true })));
+    assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::RunningPrograms)));
+    assert_eq!(daemon.0.stops.get(), 1, "asked of the master");
     assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
 }
 
@@ -350,10 +351,11 @@ fn stop_all_sessions_with_a_program_running_asks_first(cx: &mut TestAppContext) 
     assert!(dialog_open(cx, window), "the question");
     assert!(!cx.update(|cx| shell::shell(cx).read(cx).quitting()));
     assert_eq!(sessions(cx).len(), 2, "nothing stopped yet");
+    assert_eq!(daemon.0.stops.get(), 0);
 
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_all_sessions_now(cx)));
     cx.run_until_parked();
-    assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::Shutdown { if_idle: false })));
+    assert_eq!(daemon.0.stops.get(), 1);
     assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
 }
 

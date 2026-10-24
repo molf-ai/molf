@@ -137,3 +137,136 @@ fn a_worker_ended_leaves_the_program_and_the_next_one_types_into_it_and_resizes_
     assert_eq!(held_programs(&dirs).first().map(|p| p.0), Some(program), "the same program");
     window.ok(Call::Kill { session: after.id, incarnation: after.incarnation, if_idle: false });
 }
+
+/// The daemon of `dirs` started as a window starts it, with `timing`; the
+/// master's pid once its socket is there. The timing travels in the
+/// environment, set under a lock: each test sets its own before its spawn.
+fn start_master(dirs: &Dirs, timing: molf_server::Timing) -> u32 {
+    static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let mut args = vec!["daemon".to_string()];
+    args.extend(dirs.as_args());
+    {
+        let _one = SPAWN.lock().unwrap();
+        // SAFETY: on Windows the environment block is the system's, guarded
+        // by it; the lock keeps one test's value until its spawn has read it.
+        unsafe { std::env::set_var(molf_server::timing::ENV, timing.to_env()) };
+        molf_platform::process::spawn_detached(Path::new(SERVER), &args).expect("the daemon started");
+    }
+    let mut master = None;
+    assert!(until(|| {
+        master = match running::daemon(dirs) {
+            running::Daemon::Running { pid, .. } => Some(pid),
+            _ => None,
+        };
+        master.is_some() && dirs.socket().exists()
+    }));
+    master.unwrap()
+}
+
+fn sessions_of(dirs: &Dirs) -> Vec<SessionId> {
+    let mut connected = None;
+    assert!(until(|| {
+        connected = molf_client::connect(&dirs.socket(), Encoding::MessagePack, ClientHello::window("test")).ok();
+        connected.is_some()
+    }));
+    match peer(connected.unwrap()).call(Call::ListSessions) {
+        CallResult::Sessions { sessions } => sessions.into_iter().map(|s| s.id).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A daemon other than `not` holding the lock of `dirs`, with its socket.
+fn next_daemon(dirs: &Dirs, not: &[u32]) -> Option<u32> {
+    let mut next = None;
+    let found = until(|| {
+        next = match running::daemon(dirs) {
+            running::Daemon::Running { pid, .. } if !not.contains(&pid) => Some(pid),
+            _ => None,
+        };
+        next.is_some() && dirs.socket().exists()
+    });
+    found.then(|| next.unwrap())
+}
+
+/// DM15 on Windows: the master ended on its own, its worker hears its stdin
+/// close, leaves the sessions to a daemon it starts through `spawn_daemon`,
+/// and the same session, the same program, comes back under a new master.
+#[test]
+fn a_worker_without_its_master_hands_the_sessions_over() {
+    molf_hold::built_for_tests();
+    let temp = temp_dir("molf-m");
+    let dirs = Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
+    let _stop = Stop(dirs.as_args());
+    let timing = molf_server::Timing { worker_restart: Duration::from_millis(100), ..Default::default() };
+    let master = start_master(&dirs, timing);
+    let worker = worker(master).expect("a worker");
+    let session = {
+        let mut connected = None;
+        assert!(until(|| {
+            connected = molf_client::connect(&dirs.socket(), Encoding::MessagePack, ClientHello::window("test")).ok();
+            connected.is_some()
+        }));
+        peer(connected.unwrap()).spawn_program(&tmp(), Some("cmd.exe"), &["/d", "/q", "/k", "prompt $G"]).id
+    };
+    let mut programs = Vec::new();
+    assert!(until(|| {
+        programs = held_programs(&dirs);
+        !programs.is_empty()
+    }));
+    molf_platform::process::kill(master).unwrap();
+    assert!(until(|| !molf_platform::process::alive(worker)), "the worker stayed without its master");
+    let next = next_daemon(&dirs, &[master, worker]).unwrap_or_else(|| {
+        panic!("no new daemon:\n{}", std::fs::read_to_string(dirs.daemon_log()).unwrap_or_default())
+    });
+    assert_eq!(sessions_of(&dirs), [session]);
+    assert!(self::worker(next).is_some(), "a worker under the new master");
+    assert_eq!(held_programs(&dirs).first().map(|p| p.0), Some(programs[0].0), "the same program");
+}
+
+/// D312 on Windows: a worker whose build is not its master's starts a daemon
+/// of its own build through `spawn_daemon`, serving nothing itself, and that
+/// daemon takes the sessions over.
+#[test]
+fn a_worker_of_another_build_hands_over() {
+    molf_hold::built_for_tests();
+    let temp = temp_dir("molf-m");
+    let dirs = Dirs::new(temp.path().join("c"), temp.path().join("s"), temp.path().join("r"));
+    let flags = dirs.as_args();
+    let _stop = Stop(flags.clone());
+    // A pause long enough that the master, its worker gone, starts none
+    // before it is ended too: the sessions are left to their holders alone.
+    let timing = molf_server::Timing { worker_restart: Duration::from_secs(60), ..Default::default() };
+    let master = start_master(&dirs, timing);
+    let session = {
+        let mut connected = None;
+        assert!(until(|| {
+            connected = molf_client::connect(&dirs.socket(), Encoding::MessagePack, ClientHello::window("test")).ok();
+            connected.is_some()
+        }));
+        peer(connected.unwrap()).spawn_program(&tmp(), Some("cmd.exe"), &["/d", "/q", "/k", "prompt $G"]).id
+    };
+    let mut programs = Vec::new();
+    assert!(until(|| {
+        programs = held_programs(&dirs);
+        !programs.is_empty()
+    }));
+    let first = worker(master).expect("a worker");
+    molf_platform::process::kill(first).unwrap();
+    assert!(until(|| !molf_platform::process::alive(first)));
+    molf_platform::process::kill(master).unwrap();
+    assert!(until(|| !running::lock_held(&dirs).unwrap()), "the lock outlived the master");
+    let mut lone = Command::new(SERVER)
+        .args(["worker", "--build", "another"])
+        .args(&flags)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let status = lone.wait().unwrap();
+    assert!(status.success(), "{status:?}");
+    next_daemon(&dirs, &[master, first]).unwrap_or_else(|| {
+        panic!("no new daemon:\n{}", std::fs::read_to_string(dirs.daemon_log()).unwrap_or_default())
+    });
+    assert_eq!(sessions_of(&dirs), [session]);
+    assert_eq!(held_programs(&dirs).first().map(|p| p.0), Some(programs[0].0), "the same program");
+}

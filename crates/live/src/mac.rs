@@ -115,7 +115,7 @@ impl App {
             std::fs::write(dirs.settings_file(), settings).expect("the config directory was just created");
         }
         App {
-            observer: RefCell::new(Observer::new(dirs.socket())),
+            observer: RefCell::new(Observer::new(dirs.clone())),
             dirs,
             root,
             binary,

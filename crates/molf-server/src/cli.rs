@@ -1,14 +1,15 @@
 //! `status` and `stop` (TR8): the daemon from a terminal, where there is no
-//! tray. Both connect as watchers, and neither keeps a daemon that was
-//! about to leave; neither starts one, but for `stop` when sessions live in
-//! holders with no daemon at all (D312). `pair` and `devices` (MB4) are the
+//! tray. `status` connects as a watcher and keeps no daemon that was about
+//! to leave; `stop` asks the daemon's master, as every stop is asked
+//! (D319). Neither starts one, but for `stop` when sessions live in holders
+//! with no daemon at all (D312). `pair` and `devices` (MB4) are the
 //! pairing dialog and the device list for a machine without a window;
 //! `pair` starts the daemon like the window does, since without one there
 //! would be nothing to pair with.
 //!
 //! Every one of them finds the daemon the way the window does
 //! (`molf_client::daemon`), so a daemon of another protocol is never spoken
-//! to (D204): `status` names it, `stop` stops it by its lock, and `pair`
+//! to (D204): `status` names it, `stop` stops it all the same, and `pair`
 //! and `devices` say so and leave it running — its sessions are the
 //! person's. `restart` puts this build in its place, the sessions kept.
 //!
@@ -42,8 +43,8 @@ const ANSWER: Duration = Duration::from_secs(5);
 /// How long a leaving process waits for its close frame to be written.
 const GOODBYE: Duration = Duration::from_millis(500);
 
-/// How long `--stop` waits for the daemon to be gone: its own wait for the
-/// shells (DM4) plus the time to write what it holds.
+/// How long a command waits for a daemon it starts: one that cannot start
+/// here at all leaves the lock free.
 const GONE: Duration = Duration::from_secs(10);
 
 /// Which command the person typed: `molf --status` hands over to
@@ -83,7 +84,7 @@ fn no_daemon(error: NoDaemon, typed: Typed) -> String {
 /// 0 — running, 1 — not running, 2 — running and not answering (starting,
 /// D312), or a daemon of another build, which is not spoken to (D229).
 pub fn status(dirs: &Dirs, typed: Typed) -> i32 {
-    let (client, _) = match connect(dirs) {
+    let client = match connect(dirs) {
         Ok(connected) => connected,
         Err(NoDaemon::OtherBuild { build }) => {
             println!("{}", other_build(build, Some(held(dirs)).filter(|count| *count > 0), typed));
@@ -138,51 +139,23 @@ fn held(dirs: &Dirs) -> usize {
 /// A daemon that is not there is success with nothing to do (DM22 in the
 /// archive): the person wanted it gone, and it is — unless sessions live in
 /// holders with no daemon at all, which a daemon is started for, to stop
-/// them (D312). One of another build cannot be asked, so it is told — a
-/// signal to the pid in its lock, as `proxy --replace` does (D204).
+/// them (D312). Otherwise asked of the master as every stop is, whatever
+/// the daemon's build and whether its worker answers (D319): a worker in
+/// the pause after a crash, one still starting and one that hangs are
+/// stopped the same way.
 pub fn stop(dirs: &Dirs) -> i32 {
-    let connected = match connect(dirs) {
-        Err(NoDaemon::NotRunning(_)) if !running::lock_held(dirs).unwrap_or(true) && held(dirs) > 0 => {
-            reach_watcher(dirs, true)
-        }
-        other => other,
-    };
-    let (client, closed) = match connected {
-        Ok(connected) => connected,
-        Err(NoDaemon::OtherBuild { .. }) => return stop_by_signal(dirs),
-        // The lock held and nobody at the socket: a worker in the pause
-        // after a crash, or one still starting. Its master is told, and
-        // starts a worker with the stop at once, or hands it to the one
-        // starting (D312). Taken for "not running", the stop left the
-        // daemon running.
-        Err(_) if matches!(running::daemon(dirs), running::Daemon::Running { .. }) => return stop_by_signal(dirs),
-        Err(_) => {
+    if running::daemon(dirs) == running::Daemon::None {
+        if held(dirs) == 0 {
             println!("{}", t!("cli-daemon-not-running"));
             return 0;
         }
-    };
-    client.send(Call::Shutdown { if_idle: false });
-    // Returns once the daemon is really gone, so that `molf --stop && molf`
-    // starts a new one rather than finding the old one on its way out: the
-    // worker's connection closes first, the master's lock a moment after.
-    let deadline = std::time::Instant::now() + GONE;
-    let gone = closed.recv_timeout(GONE).is_ok() && {
-        while running::lock_held(dirs).unwrap_or(false) && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(20));
+        // Started to be stopped: the master's record is whole once its
+        // worker answers.
+        if let Err(error) = reach_watcher(dirs, true, None).map(|client| client.close(GOODBYE)) {
+            eprintln!("{}", no_daemon(error, Typed::Server));
+            return 2;
         }
-        !running::lock_held(dirs).unwrap_or(false)
-    };
-    if gone {
-        println!("{}", t!("cli-daemon-stopped"));
-        0
-    } else {
-        eprintln!("{}", t!("cli-daemon-not-stopped"));
-        2
     }
-}
-
-/// `SIGTERM` to the pid in the lock, and the wait for the lock to go.
-fn stop_by_signal(dirs: &Dirs) -> i32 {
     match running::stop(dirs) {
         Ok(()) => {
             println!("{}", t!("cli-daemon-stopped"));
@@ -214,7 +187,15 @@ pub fn restart(dirs: &Dirs, build: &str) -> i32 {
         eprintln!("{}", t!("cli-daemon-not-stopped"));
         return 2;
     }
-    let reached = reach_bringing(dirs, build).map(|(client, _)| client.close(GOODBYE));
+    // A client that does not hold back after a restart started the next
+    // daemon first (`running::restart`). Bringing this build restarts it
+    // once more; said, so the second restart is not a surprise in the log.
+    if let running::Daemon::Running { build: other, .. } = running::daemon(dirs)
+        && other != build
+    {
+        println!("{}", t!("cli-restart-other-first", build = other));
+    }
+    let reached = reach_watcher(dirs, true, Some(build)).map(|client| client.close(GOODBYE));
     restarted(dirs, build, reached)
 }
 
@@ -346,7 +327,7 @@ fn wait_for_pairing(updates: &Receiver<Option<(u64, PairingClosedReason)>>, id: 
 /// the first eight digits of the fingerprint; `--revoke` takes the whole
 /// one or a prefix that names exactly one device.
 pub fn devices(dirs: &Dirs, revoke: Option<&str>, typed: Typed) -> i32 {
-    let (client, _) = match connect(dirs) {
+    let client = match connect(dirs) {
         Ok(connected) => connected,
         Err(NoDaemon::OtherBuild { build }) => {
             eprintln!("{}", other_build(build, None, typed));
@@ -398,38 +379,19 @@ pub fn devices(dirs: &Dirs, revoke: Option<&str>, typed: Typed) -> i32 {
     }
 }
 
-/// A watcher's connection, and a channel that hears it close. A daemon that
-/// answers no hello is reported as not running: there is nothing these
-/// commands could do with it either way.
-fn connect(dirs: &Dirs) -> Result<(Arc<Client>, Receiver<()>), NoDaemon> {
-    reach_watcher(dirs, false)
+/// A watcher's connection. A daemon that answers no hello is reported as
+/// not running: there is nothing these commands could do with it either
+/// way.
+fn connect(dirs: &Dirs) -> Result<Arc<Client>, NoDaemon> {
+    reach_watcher(dirs, false, None)
 }
 
-/// As `connect`, starting a daemon when `start` and none runs.
-fn reach_watcher(dirs: &Dirs, start: bool) -> Result<(Arc<Client>, Receiver<()>), NoDaemon> {
-    reach_watcher_bringing(dirs, start, None)
-}
-
-/// A watcher's connection to a daemon of `build`, started when none runs
-/// and put in the place of one of another build (`daemon::ensure`'s
-/// `bring`).
-fn reach_bringing(dirs: &Dirs, build: &str) -> Result<(Arc<Client>, Receiver<()>), NoDaemon> {
-    reach_watcher_bringing(dirs, true, Some(build))
-}
-
-fn reach_watcher_bringing(
-    dirs: &Dirs,
-    start: bool,
-    bring: Option<&str>,
-) -> Result<(Arc<Client>, Receiver<()>), NoDaemon> {
-    let (closed, gone) = channel();
-    let sink: Sink = Box::new(move |event| {
-        if let Event::Closed { .. } = event {
-            let _ = closed.send(());
-        }
-    });
-    match reach(dirs, start, true, bring, sink) {
-        Ok(client) => Ok((client, gone)),
+/// As `connect`, starting a daemon when `start` and none runs; with
+/// `bring`, one of `bring`'s build, put in the place of one of another
+/// build (`daemon::ensure`'s `bring`).
+fn reach_watcher(dirs: &Dirs, start: bool, bring: Option<&str>) -> Result<Arc<Client>, NoDaemon> {
+    match reach(dirs, start, true, bring, Box::new(|_| {})) {
+        Ok(client) => Ok(client),
         Err(Reach::Daemon(error)) => Err(error),
         Err(Reach::Silent) => Err(NoDaemon::NotRunning(std::io::Error::other("no hello"))),
     }
@@ -536,6 +498,8 @@ mod no_daemon_tests {
     #[test]
     fn the_build_that_came_is_named() {
         let said = t!("cli-restart-other-build", build = "a1b2c3d");
+        assert!(said.contains("a1b2c3d"), "{said}");
+        let said = t!("cli-restart-other-first", build = "a1b2c3d");
         assert!(said.contains("a1b2c3d"), "{said}");
     }
 }

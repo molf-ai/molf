@@ -16,6 +16,7 @@ pub mod process;
 pub mod running;
 pub mod socket;
 pub mod system;
+pub mod user_session;
 pub mod wake;
 #[cfg(windows)]
 pub mod windows;

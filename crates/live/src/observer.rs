@@ -5,22 +5,23 @@
 //! resizes nor scrolls what the window shows (DM10), so looking cannot change
 //! what is looked at.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use molf_client::{Client, Event, ScreenReplica};
+use molf_platform::Dirs;
 use molf_proto::{Call, CallResult, Encoding, SessionId, SessionInfo};
 
 /// How long one call may take before it counts as unanswered.
 const ANSWER: Duration = Duration::from_secs(5);
 
 pub struct Observer {
-    socket: PathBuf,
+    dirs: Dirs,
     client: Option<Arc<Client>>,
 }
 
 impl Observer {
-    pub fn new(socket: PathBuf) -> Self {
-        Self { socket, client: None }
+    pub fn new(dirs: Dirs) -> Self {
+        Self { dirs, client: None }
     }
 
     /// A connection to whatever daemon answers now; a daemon that was killed
@@ -31,9 +32,12 @@ impl Observer {
         {
             return Some(client.clone());
         }
-        let (framed, hello) =
-            molf_client::connect(&self.socket, Encoding::MessagePack, molf_proto::ClientHello::window("molf-live"))
-                .ok()?;
+        let (framed, hello) = molf_client::connect(
+            &self.dirs.socket(),
+            Encoding::MessagePack,
+            molf_proto::ClientHello::window("molf-live"),
+        )
+        .ok()?;
         let client = Client::start(framed, hello, Box::new(|_: Event| {})).ok()?;
         self.client = Some(client.clone());
         Some(client)
@@ -99,7 +103,11 @@ impl Observer {
         )
     }
 
+    /// Stops the daemon as every client does, through its master (D319),
+    /// and waits for it to be gone.
     pub fn shutdown(&mut self) {
-        let _ = self.call(Call::Shutdown { if_idle: false });
+        if let Err(error) = molf_platform::running::stop(&self.dirs) {
+            eprintln!("the daemon did not stop: {error}");
+        }
     }
 }

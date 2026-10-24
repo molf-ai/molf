@@ -118,6 +118,12 @@ pub trait Backend: 'static {
     fn asking(&self, open: bool) {
         let _ = open;
     }
+    /// Asks this machine's daemon to stop (DM4): of its master, as every
+    /// stop is asked, never over the link (D319). Another host's is not
+    /// this window's to stop.
+    fn stop(&self) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
     /// Puts this build's `molf-server` at `path` over there (D212); the
     /// progress and the outcome arrive through `events`.
     fn install(&self, path: String, events: Events) {
@@ -237,6 +243,11 @@ impl Driver {
         self.backend.asking(open);
     }
 
+    /// This machine's daemon asked to stop (`Backend::stop`).
+    pub fn stop(&self) -> std::io::Result<()> {
+        self.backend.stop()
+    }
+
     /// This build's server over there, at `path` (D212).
     pub fn install(&self, path: String) {
         self.backend.install(path, self.untied());
@@ -292,6 +303,10 @@ impl Daemon {
 impl Backend for Daemon {
     fn replace_next(&self) {
         self.replace.store(true, Ordering::Release);
+    }
+
+    fn stop(&self) -> std::io::Result<()> {
+        molf_platform::running::ask_stop(&self.dirs).map(drop)
     }
 
     fn hold_next(&self) {

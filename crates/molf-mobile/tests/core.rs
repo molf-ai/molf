@@ -365,7 +365,7 @@ fn the_list_comes_back_by_itself_after_the_daemon_restarts() {
     assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
 
     // Stopped on purpose: the phone sees it go and keeps trying.
-    desk.send(Call::Shutdown { if_idle: false });
+    daemon.hub.stop();
     assert!(until(|| daemon.hub.has_left()));
     assert!(until(|| core.hosts()[0].status.kind != HostKind::Connected));
     let temp = daemon._temp;
@@ -580,7 +580,7 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     assert!(until(|| noted.notices.lock().unwrap().contains(&Notice::NoSuchSession)));
 }
 
-/// DM13: a new daemon has none of the old sessions. The phone connects to
+/// DM13: after a stop the next daemon has none of the old sessions. The phone connects to
 /// it by itself, and the session it showed is gone from its list and its
 /// screen (a showing that survives a reconnect: the network change below).
 #[test]
@@ -597,7 +597,7 @@ fn a_new_daemon_takes_the_shown_session_away() {
     core.attach(host.clone(), session.id.0, 40, 12);
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
 
-    desk.send(Call::Shutdown { if_idle: false });
+    daemon.hub.stop();
     assert!(until(|| daemon.hub.has_left()));
     let temp = daemon._temp;
     drop(daemon.hub);
@@ -736,7 +736,7 @@ fn rows_of_a_host_away_still_move() {
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
     let (one, two) = (spawn(&desk, &folder, "one"), spawn(&desk, &folder, "two"));
     assert!(until(|| core.sessions(host.clone()).len() == 2));
-    desk.send(Call::Shutdown { if_idle: false });
+    daemon.hub.stop();
     assert!(until(|| core.hosts()[0].status.kind != HostKind::Connected));
     let before = core.sessions(host.clone());
     assert_eq!(before.len(), 2, "the rows stay while the host is away");

@@ -81,3 +81,19 @@ fn the_desk_agent_and_runtime_dir_reach_a_session_and_the_proxy_link_stands_in_f
         "a window without an agent leaves the link: {env}"
     );
 }
+
+/// D321: the tray asks where a window it starts should draw — the desktop
+/// sessions start on. A daemon in a test has no session manager, so before
+/// a window there is none.
+#[test]
+fn the_tray_is_told_the_desktop_sessions_start_on() {
+    let daemon = start();
+    let tray = connect_with(&daemon, ClientHello::new("test-tray", Role::Watcher));
+    assert!(matches!(tray.call(Call::Desktop), CallResult::Desktop { desktop: None }));
+
+    let window = connect_with(&daemon, hello(&[("WAYLAND_DISPLAY", "wayland-test-7")], false));
+    // A round trip on the window's own connection: its hello is behind it.
+    window.call(Call::RunningPrograms);
+    let CallResult::Desktop { desktop: Some(desktop) } = tray.call(Call::Desktop) else { panic!("no desktop") };
+    assert_eq!(desktop, [("WAYLAND_DISPLAY".to_string(), "wayland-test-7".to_string())]);
+}

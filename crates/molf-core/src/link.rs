@@ -300,6 +300,10 @@ pub struct Link {
     restart_tries: u8,
     /// Within a restart's first seconds: shown as connected while it lasts.
     grace: bool,
+    /// The grace's time is up while a reached daemon's list was on its
+    /// way: it ends with the list, or with the connection that never
+    /// brought it.
+    grace_over: bool,
     /// Within `RESTART_HOLD` of a restart and not reached a daemon since:
     /// no daemon is started from here.
     hold: bool,
@@ -324,6 +328,7 @@ impl Link {
             restarting: false,
             restart_tries: 0,
             grace: false,
+            grace_over: false,
             hold: false,
             away: false,
             leaving: false,
@@ -429,6 +434,15 @@ impl Link {
         out.push(Effect::Disconnect);
         self.reached = false;
         self.attempt += 1;
+        self.end_grace_if_over();
+    }
+
+    /// A grace kept past its time for a list on its way ends when that
+    /// connection does: bounded by the list's own wait, or the link's end.
+    fn end_grace_if_over(&mut self) {
+        if std::mem::take(&mut self.grace_over) {
+            self.grace = false;
+        }
     }
 
     /// The try reached a daemon.
@@ -454,11 +468,15 @@ impl Link {
             Ok(()) => {
                 self.state = LinkState::Connected;
                 self.grace = false;
+                self.grace_over = false;
             }
             // A client that waits as long as the connection lives says the
             // refusal: the daemon beside the window that will not list
             // leaves it nothing else to show.
-            Err(error) if self.policy.list_wait.is_none() => self.state = LinkState::NoSessionList(error),
+            Err(error) if self.policy.list_wait.is_none() => {
+                self.state = LinkState::NoSessionList(error);
+                self.end_grace_if_over();
+            }
             // A client that bounds the wait: a link that serves nothing is a
             // link that broke, tried again at the pace of one out of reach.
             Err(error) => {
@@ -520,6 +538,7 @@ impl Link {
     fn closing(&mut self, intended: bool) -> bool {
         self.reached = false;
         self.trying = false;
+        self.end_grace_if_over();
         intended && !std::mem::take(&mut self.restarting)
     }
 
@@ -561,6 +580,12 @@ impl Link {
                     self.list_failed(Failure::NoAnswer, at, out);
                 }
             }
+            // A daemon reached and not yet listed is a moment from serving:
+            // ending the grace now drew "Not connected" for the few
+            // milliseconds before its list (measured on the emulator,
+            // 2026-10-23: 8 of 12 `molf --restart`, the connection up at
+            // 2.000 s). The list ends the grace, or the connection's end.
+            Timer::Grace if self.reached && !self.connected() => self.grace_over = true,
             Timer::Grace => self.grace = false,
             Timer::Hold => self.hold = false,
         }
@@ -577,6 +602,7 @@ impl Link {
         self.restarting = true;
         self.restart_tries = RESTART_TRIES;
         self.grace = true;
+        self.grace_over = false;
         self.hold = true;
         out.push(Effect::Schedule(Timer::Grace, RESTART_GRACE));
         out.push(Effect::Schedule(Timer::Hold, RESTART_HOLD));

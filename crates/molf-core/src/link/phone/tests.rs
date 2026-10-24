@@ -253,3 +253,40 @@ fn a_restart_is_tried_for_and_quiet_for_its_first_seconds() {
     let a = link.attempt();
     assert_eq!(waits(&link.apply(L::Failed(a, unreachable(), T0))), [QUICK]);
 }
+
+/// The grace's time running out while the next daemon is reached and its
+/// list is on its way ends nothing: the list ends it, and the host never
+/// reads as not connected in between (measured on the emulator, 2026-10-23:
+/// a frame of "Not connected" in 8 of 12 `molf --restart`). A list that
+/// never comes ends it with the connection that did not bring it.
+#[test]
+fn a_restart_reached_at_the_end_of_its_grace_waits_for_the_list() {
+    let mut link = serving();
+    link.apply(L::Restart);
+    let a = link.attempt();
+    link.apply(L::Closed { attempt: a, intended: true, at: T0 });
+    let next = link.attempt();
+    link.apply(L::Reached(next));
+    assert!(!link.apply(L::Fired(Timer::Grace, T0)).contains(&changed()), "nothing to draw yet");
+    assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::Connected);
+    link.apply(L::Synced(next, Ok(()), T0));
+    assert!(link.connected());
+    assert!(!link.in_grace());
+    // The connection drops later: an ordinary loss, no grace left over.
+    link.apply(L::Closed { attempt: next, intended: false, at: T0 });
+    assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::NotConnected);
+
+    // The list does not come: its wait ends the connection, and the grace.
+    let mut link = serving();
+    link.apply(L::Restart);
+    let a = link.attempt();
+    link.apply(L::Closed { attempt: a, intended: true, at: T0 });
+    let next = link.attempt();
+    link.apply(L::Reached(next));
+    link.apply(L::Fired(Timer::Grace, T0));
+    assert!(link.in_grace());
+    let effects = link.apply(L::Fired(Timer::List(next), T0));
+    assert_eq!(effects[0], Effect::Link(E::Disconnect));
+    assert!(!link.in_grace(), "a grace past its time ends with the connection");
+    assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::NotConnected);
+}

@@ -30,11 +30,11 @@ pub fn kill(pid: u32) -> io::Result<()> {
     signal(pid, libc::SIGKILL)
 }
 
-pub fn leave(_role: &str, pid: u32) -> io::Result<()> {
+pub fn leave(pid: u32) -> io::Result<()> {
     signal(pid, libc::SIGTERM)
 }
 
-pub fn restart(_role: &str, pid: u32) -> io::Result<()> {
+pub fn restart(pid: u32) -> io::Result<()> {
     signal(pid, libc::SIGUSR1)
 }
 
@@ -91,7 +91,7 @@ pub struct Asks {
 }
 
 impl Asks {
-    pub fn install(_role: &str) -> io::Result<Self> {
+    pub fn install() -> io::Result<Self> {
         use std::os::fd::FromRawFd as _;
         let mut ends = [0; 2];
         // SAFETY: plain syscalls; both ends are owned right after.
@@ -213,18 +213,6 @@ pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {
             }
         }
     });
-}
-
-pub fn wait_without_reaping(child: &Child) {
-    let pid = child.id();
-    loop {
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        // SAFETY: a plain syscall on our own child.
-        let rc = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
-        if rc == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            break;
-        }
-    }
 }
 
 pub fn no_console(_command: &mut Command) {}

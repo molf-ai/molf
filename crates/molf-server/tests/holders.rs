@@ -143,7 +143,7 @@ fn after_a_shutdown_the_next_daemon_is_empty() {
     let daemon = start();
     let peer = connect(&daemon);
     peer.spawn_program(&tmp(), Some(sh()), &["-c", "exec sleep 60"]);
-    peer.ok(Call::Shutdown { if_idle: false });
+    daemon.hub.stop();
     assert!(peer.wait_for(|u| matches!(u, Update::ShuttingDown).then_some(())).is_some());
     let daemon = again(daemon);
     assert!(until(|| holders(&daemon) == 0), "a holder outlived the stop");
@@ -350,4 +350,35 @@ fn the_order_survives() {
     for session in after {
         peer.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
     }
+}
+
+/// A query answered a moment before the daemon crashed is not answered
+/// again by the next one. The note saying how far the daemon had read went
+/// at most once a second, and the next daemon replayed the tail after it as
+/// live output: a crash within that second gave the program a second
+/// `\e[?62;22c` as input — at a shell prompt, "62;22c" typed by nobody
+/// (measured 2026-10-23). Now the note goes as soon as an answer does. Unix
+/// only: Windows' console host answers this query itself.
+#[cfg(unix)]
+#[test]
+fn a_query_answered_just_before_a_crash_is_not_answered_again() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let script = "stty raw -echo; printf 'asking\\033[c'; exec cat -v";
+    let session = peer.spawn_program(&tmp(), Some(sh()), &["-c", script]);
+    let mut screen = peer.attach(session.id);
+    // `cat -v` shows the answer: the daemon answered, and read all of it.
+    assert!(peer.wait_for_text(session.id, &mut screen, "^[[?"), "{}", text_of(&screen));
+    daemon.hub.crash();
+    let daemon = again(daemon);
+    let peer = connect(&daemon);
+    let after = sessions(&peer);
+    let mut screen = peer.attach(session.id);
+    assert!(peer.wait_for_text(session.id, &mut screen, "^[[?"), "{}", text_of(&screen));
+    // Time for a second answer to come back through `cat -v`, were there one.
+    std::thread::sleep(Duration::from_millis(500));
+    peer.settle(session.id, &mut screen);
+    let text = text_of(&screen);
+    assert_eq!(text.matches("^[[?").count(), 1, "answered twice: {text}");
+    peer.ok(Call::Kill { session: session.id, incarnation: after[0].incarnation, if_idle: false });
 }

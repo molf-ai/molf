@@ -554,6 +554,10 @@ impl Worker {
         let (addrs, identity, fingerprint, to_self) =
             (self.addrs.clone(), self.identity.clone(), self.fingerprint, self.to_self.clone());
         let name = format!("molf-android/{} {}", env!("CARGO_PKG_VERSION"), self.inner.device_name);
+        // When each try starts, beside "not reached" and "connected": a
+        // restart's retry landing at 2 s instead of 0.5 s (emulator,
+        // 2026-10-23) was not explained by the log without it.
+        tracing::info!(host = %fingerprint.short(), attempt, addrs = addrs.len(), "trying");
         let _ = std::thread::Builder::new().name(format!("try {}", fingerprint.short())).spawn(move || {
             let outcome = molf_tls::client_config(&identity, fingerprint)
                 .map_err(|e| Failure::Unreachable(e.to_string()))

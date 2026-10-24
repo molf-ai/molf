@@ -88,6 +88,9 @@ fn status(stream: &mut UnixStream) -> serde_json::Value {
 fn proxy(command: &mut Command) -> (UnixStream, Child) {
     let (ours, theirs) = UnixStream::pair().unwrap();
     let child = command
+        // A session bus with nobody on it: the person's own systemd would
+        // tell the daemon's sessions of the person's desktop (D322).
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/molf-test-bus")
         .stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs.try_clone().unwrap())))
         .stdout(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
         .stderr(Stdio::inherit())
@@ -286,6 +289,74 @@ fn bring_replaces_the_daemon_only_with_the_windows_build() {
     assert_eq!(build, ours);
     talk(stream);
     let _ = child.wait();
+}
+
+/// A client that does not hold back after a restart — a window afar's
+/// `proxy`, which starts a daemon as soon as the lock is free — may take
+/// the lock before the restarter ever sees it free (measured 2026-10-23:
+/// 24 ms, against a look every 20 ms). The restarter then took a daemon
+/// that had gone for one that did not stop, and said so after ten seconds.
+/// Now the lock held by another process is the old daemon gone: the
+/// restarter says another build came first, restarts that one too, and its
+/// own build serves. The quick starter is played by the test, which takes
+/// the lock the moment it is free in the name of a stand-in process.
+///
+/// Whether the restarter names the stand-in's build is a race the test
+/// cannot win every time: a starter preempted between the old daemon's
+/// release and its own take leaves the lock free for one of the
+/// restarter's looks, and the restarter then brings its build over the
+/// stand-in without having seen it (or before the stand-in comes at all).
+/// Both ends are right; the claim is the exit code and the build that
+/// serves. The words are `the_build_that_came_is_named`'s.
+#[test]
+fn a_restart_outrun_by_a_quick_starter_brings_its_build_after_all() {
+    use std::io::Write;
+    let dirs = dirs();
+    let (mut stream, mut child) = local(&dirs, &[]);
+    assert_eq!(status(&mut stream)["status"], "ready");
+    drop(stream);
+    let _ = child.wait();
+    let (old, ours) = record(&dirs);
+    let lock = dirs.runtime.join("daemon.lock");
+    let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+    let stand_in_pid = stand_in.id();
+    let wire = wire();
+    let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let restarter_done = over.clone();
+    let starter = std::thread::spawn(move || {
+        use std::sync::atomic::Ordering;
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(&lock).unwrap();
+        let deadline = std::time::Instant::now() + WAIT;
+        while !molf_platform::running::try_lock(&file, true).unwrap() {
+            // The restarter's own build took the lock first: nothing to
+            // outrun any more.
+            if restarter_done.load(Ordering::Acquire) {
+                let _ = stand_in.kill();
+                let _ = stand_in.wait();
+                return false;
+            }
+            assert!(std::time::Instant::now() < deadline, "the old daemon kept its lock");
+            std::thread::yield_now();
+        }
+        file.set_len(0).unwrap();
+        (&file).write_all(format!("{stand_in_pid} a1b2c3d {wire} {SERVER}\n").as_bytes()).unwrap();
+        // Restarted in its turn, by the signal a daemon hears: it goes,
+        // and its lock with it.
+        let _ = stand_in.wait();
+        drop(file);
+        true
+    });
+    let restarted = Command::new(SERVER).arg("restart").args(&dirs.flags).output().unwrap();
+    over.store(true, std::sync::atomic::Ordering::Release);
+    let outrun = starter.join().unwrap();
+    assert_eq!(restarted.status.code(), Some(0), "{restarted:?}");
+    let said = String::from_utf8_lossy(&restarted.stdout);
+    if !said.contains("a1b2c3d") {
+        eprintln!("the restarter saw the lock free (outrun: {outrun}): {said}");
+    }
+    let (new, build) = record(&dirs);
+    assert!(new != old && new != stand_in_pid, "a new daemon");
+    assert_eq!(build, ours);
 }
 
 /// D229: the commands find the daemon as the proxy does, so one of another

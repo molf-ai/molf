@@ -33,7 +33,7 @@ fn remote() {
 
     // The proxy over there started a daemon on the far side's directories.
     wait_until("a daemon over ssh", STARTUP, || sshd.dirs.socket().exists().then_some(()));
-    let mut there = Observer::new(sshd.dirs.socket());
+    let mut there = Observer::new(sshd.dirs.clone());
     let marker = format!("far-{}", nonce());
     let spawn = Spawn {
         cwd: WirePath::new(&sshd.home),

@@ -91,11 +91,18 @@ impl Hub {
             Event::Prompt => self.prompt_began(entry),
             Event::Notification { title, body } => self.notice(entry, &title, &body),
             Event::Pwd(None) => {}
+            // The timer's note would come within the second; a worker that
+            // crashes inside it left the next daemon to answer the same
+            // query again, from the holder's tail (DM18). Before the
+            // session is live this finds none, and the note written once
+            // it is live covers the answer: both go through the `live`
+            // lock, after the chunk was counted.
+            Event::Answered => self.note_now(entry),
             // The leading process ended on its own: the session goes, with
             // its output and its tab (DM10).
             Event::Exited(_) => {
                 let mut registry = self.registry.lock().unwrap();
-                // Shutdown's SIGHUP is not a natural exit: every client has
+                // A stop's SIGHUP is not a natural exit: every client has
                 // heard `ShuttingDown`, and a removal per session on top of it
                 // would only make windows close tabs one by one.
                 if registry.shutting_down {

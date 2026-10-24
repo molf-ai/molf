@@ -6,9 +6,7 @@ use std::{
 };
 
 use windows_sys::Win32::{
-    Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT,
-    },
+    Foundation::{ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::{
         CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, SetEvent, TerminateProcess, WaitForMultipleObjects,
@@ -46,36 +44,37 @@ pub fn kill(pid: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// The leave event of process `pid` in `role`:
-/// `Global\molf-<SID>-<role>-<pid>-leave`. `Global\`, so that a process of
-/// another Terminal Services session of the same user — an ssh session
-/// asking the desktop's daemon — reaches it; the user's SID in the name and
-/// an owner-only DACL on it, so that another user can neither take the name
-/// first nor set it (D312).
-fn event_name(role: &str, pid: u32, what: &str) -> io::Result<Vec<u16>> {
-    Ok(wide(format!("Global\\molf-{}-{role}-{pid}-{what}", crate::windows::user_sid()?)))
+/// Event `what` of daemon master `pid`: `Global\molf-<SID>-daemon-<pid>-<what>`.
+/// `Global\`, so that a process of another Terminal Services session of
+/// the same user — an ssh session asking the desktop's daemon — reaches it;
+/// the user's SID in the name and an owner-only DACL on it, so that another
+/// user can neither take the name first nor set it (D312).
+fn event_name(pid: u32, what: &str) -> io::Result<Vec<u16>> {
+    Ok(wide(format!("Global\\molf-{}-daemon-{pid}-{what}", crate::windows::user_sid()?)))
 }
 
-/// Makes this process's event `what` of `role`: auto-reset, so that each
-/// `SetEvent` wakes one wait once. A name that exists already is somebody
-/// else's — another process got there first, or a pid reused while its
-/// owner's handle lives — and is refused rather than shared.
-fn own_event(role: &str, what: &str) -> io::Result<Handle> {
-    let name = event_name(role, std::process::id(), what)?;
+/// Makes this process's event `what`: auto-reset, so that each `SetEvent`
+/// wakes one wait once. A name that exists already is somebody else's —
+/// another process got there first, or a pid reused while its owner's
+/// handle lives — and is refused rather than shared.
+fn own_event(what: &str) -> io::Result<Handle> {
+    let name = event_name(std::process::id(), what)?;
     let only_me = crate::windows::OnlyMe::new()?;
     let attributes = only_me.attributes();
     // SAFETY: a NUL-terminated name and attributes that outlive the call.
     let event = Handle::checked(unsafe { CreateEventW(&attributes, 0, 0, name.as_ptr()) })?;
     // SAFETY: reads the calling thread's last error, set by the call above.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("the {role} {what} event exists already")));
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("the {what} event exists already")));
     }
     Ok(event)
 }
 
-/// Sets event `what` of process `pid` in `role`.
-fn set_event(role: &str, pid: u32, what: &str) -> io::Result<()> {
-    let name = event_name(role, pid, what)?;
+/// Sets event `what` of master `pid`. It made its events before it took
+/// the lock whose record names it, so a pid read from a whole record has
+/// them: there is nothing to fall back on.
+fn set_event(pid: u32, what: &str) -> io::Result<()> {
+    let name = event_name(pid, what)?;
     // SAFETY: a NUL-terminated name; the handle is owned right after.
     let event = Handle::checked(unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) })?;
     // SAFETY: an event handle we own.
@@ -85,28 +84,12 @@ fn set_event(role: &str, pid: u32, what: &str) -> io::Result<()> {
     Ok(())
 }
 
-pub fn restart(role: &str, pid: u32) -> io::Result<()> {
-    set_event(role, pid, "restart")
+pub fn restart(pid: u32) -> io::Result<()> {
+    set_event(pid, "restart")
 }
 
-pub fn leave(role: &str, pid: u32) -> io::Result<()> {
-    match set_event(role, pid, "leave") {
-        Err(error) if error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) => {
-            tracing::warn!(role, pid, "no leave event; terminating it");
-            kill(pid)
-        }
-        other => other,
-    }
-}
-
-pub fn on_leave(role: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    let event = own_event(role, "leave")?;
-    std::thread::Builder::new().name("leave".into()).spawn(move || {
-        // SAFETY: an event handle we own.
-        unsafe { WaitForSingleObject(event.raw(), INFINITE) };
-        asked();
-    })?;
-    Ok(())
+pub fn leave(pid: u32) -> io::Result<()> {
+    set_event(pid, "leave")
 }
 
 /// The leave and restart events, waited for with the child's handle.
@@ -116,8 +99,8 @@ pub struct Asks {
 }
 
 impl Asks {
-    pub fn install(role: &str) -> io::Result<Self> {
-        Ok(Self { leave: own_event(role, "leave")?, restart: own_event(role, "restart")? })
+    pub fn install() -> io::Result<Self> {
+        Ok(Self { leave: own_event("leave")?, restart: own_event("restart")? })
     }
 
     pub fn wait(&self, child: Option<&Child>, timeout: Option<std::time::Duration>) -> super::Asked {
@@ -162,11 +145,6 @@ pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
     });
-}
-
-pub fn wait_without_reaping(child: &Child) {
-    // SAFETY: the child's own handle, open while `child` lives.
-    unsafe { WaitForSingleObject(child.as_raw_handle(), INFINITE) };
 }
 
 pub fn no_console(command: &mut Command) {

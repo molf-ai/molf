@@ -21,6 +21,7 @@ cli-daemon-starting = { $count ->
 }
 cli-daemon-stopped = The daemon has stopped.
 cli-restarted = Restarted; sessions kept running.
+cli-restart-other-first = A daemon of another build ({ $build }) started before this one; restarting it with this build.
 cli-restart-other-build = The daemon was restarted, but a daemon of another build ({ $build }) took its place. Sessions kept running.
 cli-daemon-no-answer = The daemon is running but did not answer.
 cli-daemon-not-stopped = The daemon did not stop in time.

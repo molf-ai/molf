@@ -110,7 +110,7 @@ impl App {
         let provider = env.provider();
         App {
             x: X::new(&env.display),
-            observer: RefCell::new(Observer::new(dirs.socket())),
+            observer: RefCell::new(Observer::new(dirs.clone())),
             dirs,
             root,
             binary,

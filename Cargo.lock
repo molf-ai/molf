@@ -4656,6 +4656,7 @@ dependencies = [
  "molf-layout",
  "molf-platform",
  "molf-proto",
+ "molf-server",
  "molf-settings",
  "molf-voice",
  "objc2 0.6.5",
@@ -4770,6 +4771,8 @@ dependencies = [
 name = "molf-platform"
 version = "0.1.0"
 dependencies = [
+ "async-io",
+ "futures-lite",
  "libc",
  "serde",
  "serde_json",
@@ -4778,6 +4781,7 @@ dependencies = [
  "tracing-subscriber",
  "uds_windows",
  "windows-sys 0.61.2",
+ "zbus",
 ]
 
 [[package]]

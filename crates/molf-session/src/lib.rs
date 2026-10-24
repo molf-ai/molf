@@ -92,6 +92,13 @@ pub enum Event {
         clipboard: Clipboard,
         text: String,
     },
+    /// The daemon queued an answer to a query the program made — the
+    /// engine's, or the status query's. Said once per chunk of output,
+    /// after the chunk is counted in [`Session::fed`]: a daemon after this
+    /// one must hear at once how far it need not answer again, or a crash
+    /// within the second answers the program twice (docs/spec/daemon.md
+    /// DM18).
+    Answered,
     Exited(Exit),
 }
 
@@ -273,6 +280,9 @@ struct Shared {
     /// Bytes of output fed to the engine, in the holder's numbering: what a
     /// snapshot covers. Counted under the engine lock.
     fed: AtomicU64,
+    /// An answer went into the input queue during the current `feed`; told
+    /// as [`Event::Answered`] once the chunk is counted.
+    answered: AtomicBool,
     /// Output fed now is one the daemon before already acted on: no answer
     /// goes to the program and no event is told (holders.md, step 5 of
     /// adoption).
@@ -307,7 +317,9 @@ impl Shared {
         for item in found {
             match item {
                 status::Found::Query => {
-                    let _ = self.input.push(status::QUERY_REPLY.to_vec());
+                    if self.input.push(status::QUERY_REPLY.to_vec()).is_ok() {
+                        self.answered.store(true, Ordering::Release);
+                    }
                 }
                 status::Found::Status(report) => self.emit(Event::Status(report)),
                 status::Found::Prompt => self.emit(Event::Prompt),
@@ -320,6 +332,13 @@ impl Shared {
         }
         self.bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
         self.deliver_reported();
+        // After `fed` has moved past the query: a note written on this
+        // event covers it. The answer may still be in the queue, not yet
+        // in the pty — a crash in those microseconds loses it rather than
+        // doubles it, where the timer's note left a second for doubling.
+        if self.answered.swap(false, Ordering::AcqRel) {
+            self.emit(Event::Answered);
+        }
     }
 
     /// Output a daemon before this one already read and answered: into the
@@ -420,8 +439,9 @@ impl Hooks for EngineHooks {
         // thirty-two megabytes of unread input and is not waiting for it.
         if let Some(shared) = self.0.upgrade()
             && !shared.quiet.load(Ordering::SeqCst)
+            && shared.input.push(bytes.to_vec()).is_ok()
         {
-            let _ = shared.input.push(bytes.to_vec());
+            shared.answered.store(true, Ordering::Release);
         }
     }
 
@@ -542,6 +562,7 @@ impl Session {
                 status: Mutex::new(status::Scanner::default()),
                 exit: Mutex::new(None),
                 fed: AtomicU64::new(base),
+                answered: AtomicBool::new(false),
                 quiet: AtomicBool::new(false),
                 silenced: AtomicBool::new(false),
             }

@@ -19,6 +19,14 @@ tracing.workspace = true
 # server's install the same one.
 tracing-subscriber.workspace = true
 
+# The user's login session as systemd keeps it (`user_session`, D322): a
+# client of the session bus, never a service on it; one deadline over the
+# whole exchange, which zbus's method timeout alone does not give.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+async-io = "2"
+futures-lite = "2"
+
 [target.'cfg(windows)'.dependencies]
 uds_windows.workspace = true
 windows-sys = { workspace = true, features = [

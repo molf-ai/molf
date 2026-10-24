@@ -14,8 +14,10 @@ publish.workspace = true
 # (DM7).
 #
 # The binary is that daemon as a program of its own and the commands beside
-# it: no GPUI, no D-Bus, no sound — static under musl, so the file that runs
-# here every day is the one that goes to a server.
+# it: no GPUI, nothing it shows, no sound, no C library — static under musl,
+# so the file that runs here every day is the one that goes to a server. On
+# Linux it asks the session bus where the desktop is, through
+# `molf-platform`'s pure-Rust zbus (D322).
 [lib]
 name = "molf_server"
 path = "src/lib.rs"

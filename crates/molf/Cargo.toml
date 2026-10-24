@@ -51,7 +51,7 @@ qrcode = { version = "0.14", default-features = false }
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 # Agent notifications with an icon, replaced and taken back per session (S11):
 # GPUI's own carry neither.
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+zbus.workspace = true
 
 # The tray as an NSStatusItem (TR1, TR7): AppKit through the objc2 crates
 # GPUI already brings, with the main queue for the thread that follows the
@@ -97,6 +97,9 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 fluent-syntax = "0.12"
+# A daemon inside the test process, for `molf` with no display to hand its
+# request to (`tests/no_display.rs`).
+molf-server.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"
 

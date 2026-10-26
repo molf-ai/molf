@@ -201,6 +201,8 @@ impl Connection {
                     Err(error) => CallResult::Error(error),
                 }
             }
+            // Claude Code on OpenRouter's key (D459); not a phone's (gate).
+            call @ Call::SpawnOpenRouter { .. } => self.spawn_openrouter(call),
 
             // Worktrees (D315, D317, D332, D351): `worktrees`.
             worktree @ (Call::WorktreeBases { .. }
@@ -217,6 +219,19 @@ impl Connection {
             | Call::PublishPaste { .. }) => return self.integration(id, call),
             Call::ReadFile { session, path } => return self.read_file(id, session, path),
         })
+    }
+
+    /// `SpawnOpenRouter`: the terminal, with this connection's colours.
+    fn spawn_openrouter(&self, call: Call) -> CallResult {
+        let Call::SpawnOpenRouter { cwd, model, small_model, flags, cols, rows, name } = call else {
+            return CallResult::Error(CallError::failed("not SpawnOpenRouter"));
+        };
+        let request = crate::hub::openrouter::Request { cwd, model, small_model, flags, cols, rows, name };
+        let theme = self.theme.map(|theme| (self.client, theme));
+        match self.hub.spawn_openrouter(request, theme) {
+            Ok(session) => CallResult::Spawned { session },
+            Err(error) => CallResult::Error(error),
+        }
     }
 
     /// A file a terminal names, for the window's panel (D449), read on a

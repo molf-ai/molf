@@ -16,7 +16,7 @@ use std::time::Duration;
 use molf_proto::{IntegrationFailure, PasteKind};
 use serde_json::{Value, json};
 
-use super::store::Token;
+use super::{VERIFY_TIMEOUT, Verified, agent, store::Token, user_agent};
 
 /// Where the service is unless the person says otherwise. The CLI has no
 /// default; the address is the one its page and the owner give.
@@ -28,34 +28,8 @@ pub const LIMIT: usize = 1_048_576;
 /// The longest name the service takes, in bytes.
 const NAME_MAX: usize = 255;
 
-/// Whom the token is for: a moment's question.
-const VERIFY_TIMEOUT: Duration = Duration::from_secs(15);
-
 /// A megabyte up a slow link.
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// What the service said of a token.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Verified {
-    pub account: Option<String>,
-    /// `false`: an instance without the endpoint to ask — kept, and the
-    /// first publish is the first word on it.
-    pub verified: bool,
-}
-
-fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        // A refusal is an answer with a status and the service's envelope,
-        // not an error to lose them in.
-        .http_status_as_error(false)
-        .timeout_global(Some(timeout))
-        .build()
-        .new_agent()
-}
-
-fn user_agent() -> String {
-    format!("flof/{}", env!("CARGO_PKG_VERSION"))
-}
 
 /// A test never reaches the real service: every one names a listener of
 /// its own.

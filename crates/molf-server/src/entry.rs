@@ -48,6 +48,9 @@ pub struct Meta {
     pub move_working_run: Option<String>,
     /// Startup owns the prompt until its one continuation finishes or cancels.
     pub restoring: bool,
+    /// What the session was started as besides its program: Claude Code on
+    /// OpenRouter (D459). Kept with it, never its key.
+    pub profile: Option<crate::openrouter::Profile>,
 }
 
 impl Meta {

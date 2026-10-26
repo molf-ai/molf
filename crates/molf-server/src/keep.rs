@@ -52,6 +52,11 @@ pub struct KeptSession {
     /// Captured before shutdown kills the PTY, never inferred from old output.
     #[serde(default)]
     pub mid_turn: bool,
+    /// What it was started as besides its program (D459): its environment
+    /// is made again from this and what the daemon holds. Absent for
+    /// every other session, and in a file of a build before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<crate::openrouter::Profile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -152,6 +157,7 @@ mod tests {
             claude,
             queue: Default::default(),
             mid_turn: false,
+            profile: None,
         }
     }
 

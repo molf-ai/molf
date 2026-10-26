@@ -1,13 +1,16 @@
 //! `ctl integrations` (D400): what this host is connected to, connecting it
 //! with a token read from a file or standard input — never a word of the
 //! command line, which `ps` and a shell's history keep — and publishing.
-//! Also the words for an integration's failure, which `molf-server mcp`
-//! says to an agent too.
+//! Also the words for an integration's failure, each service's in its own
+//! name (D459), which `molf-server mcp` says to an agent too.
 
 use std::{io::Read as _, time::Duration};
 
 use molf_platform::Dirs;
-use molf_proto::{Call, CallError, CallResult, IntegrationFailure, IntegrationInfo, PasteKind, PasteSource, Secret};
+use molf_proto::{
+    Call, CallError, CallResult, IntegrationFailure, IntegrationInfo, OPENROUTER, PASTEDEV, PasteKind, PasteSource,
+    Secret,
+};
 use serde_json::{Value, json};
 
 use super::{Answer, Failure, conn::Conn};
@@ -27,7 +30,7 @@ fn info_json(info: &IntegrationInfo) -> Value {
         "account": info.account,
         "base_url": info.base_url,
         "unverified": info.unverified,
-        "problem": info.problem.as_ref().map(describe),
+        "problem": info.problem.as_ref().map(|problem| describe(&info.id, problem)),
     })
 }
 
@@ -43,13 +46,14 @@ fn lines(list: &[IntegrationInfo]) -> String {
         .join("\n")
 }
 
-fn listed(result: CallResult) -> Result<Answer, Failure> {
+/// The list a call answered with; a failure of `id`'s in its words.
+fn listed(id: &str, result: CallResult) -> Result<Answer, Failure> {
     match result {
         CallResult::Integrations { list } => {
             let values: Vec<Value> = list.iter().map(info_json).collect();
             Ok(Answer::ok(json!({ "integrations": values }), lines(&list)))
         }
-        CallResult::Error(error) => Err(failure(&error)),
+        CallResult::Error(error) => Err(failure(id, &error)),
         other => Err(super::conn::unexpected(other)),
     }
 }
@@ -58,7 +62,8 @@ pub fn list(dirs: &Dirs) -> Result<Answer, Failure> {
     let conn = Conn::open(dirs, false)?;
     let answered = conn.call(Call::ListIntegrations);
     conn.close();
-    listed(answered)
+    // Listing is no service's: nothing of one's can fail it.
+    listed("", answered)
 }
 
 pub fn connect(dirs: &Dirs, id: &str, token_file: &str, base_url: Option<String>) -> Result<Answer, Failure> {
@@ -69,14 +74,14 @@ pub fn connect(dirs: &Dirs, id: &str, token_file: &str, base_url: Option<String>
     let call = Call::ConnectIntegration { id: id.to_string(), token: Secret::new(token), base_url };
     let answered = conn.client.call_blocking(call, SERVICE_ANSWER);
     conn.close();
-    listed(answered)
+    listed(id, answered)
 }
 
 pub fn disconnect(dirs: &Dirs, id: &str) -> Result<Answer, Failure> {
     let conn = Conn::open(dirs, false)?;
     let answered = conn.call(Call::DisconnectIntegration { id: id.to_string() });
     conn.close();
-    listed(answered)
+    listed(id, answered)
 }
 
 pub fn publish(dirs: &Dirs, file: &str, name: Option<String>, kind: Option<PasteKind>) -> Result<Answer, Failure> {
@@ -92,7 +97,7 @@ pub fn publish(dirs: &Dirs, file: &str, name: Option<String>, kind: Option<Paste
     conn.close();
     match answered {
         CallResult::Published { url } => Ok(Answer::ok(json!({ "url": url }), url)),
-        CallResult::Error(error) => Err(failure(&error)),
+        CallResult::Error(error) => Err(failure(PASTEDEV, &error)),
         other => Err(super::conn::unexpected(other)),
     }
 }
@@ -112,30 +117,44 @@ fn read(path: &str, max: u64) -> Result<String, Failure> {
         .map_err(|_| Failure::new("unreadable", 2, t!("ctl-file-not-text", path = path.to_string())))
 }
 
-fn failure(error: &CallError) -> Failure {
+fn failure(id: &str, error: &CallError) -> Failure {
     match error.integration_failure() {
-        Some(failure) => Failure::new("integration", 2, describe(failure)),
+        Some(failure) => Failure::new("integration", 2, describe(id, failure)),
         None => super::conn::refused(error),
     }
 }
 
-/// An integration's failure in a sentence: for a person at a terminal, and
-/// for an agent that called the tool.
-pub fn describe(failure: &IntegrationFailure) -> String {
+/// `id`'s failure in a sentence: for a person at a terminal, and for an
+/// agent that called the tool. A sentence that names the service is whole
+/// for each one; any id but OpenRouter's is paste.dev.su's.
+pub fn describe(id: &str, failure: &IntegrationFailure) -> String {
+    let openrouter = id == OPENROUTER;
     match failure {
         IntegrationFailure::UnknownIntegration => t!("integration-unknown"),
+        IntegrationFailure::NotConnected if openrouter => t!("integration-openrouter-not-connected"),
         IntegrationFailure::NotConnected => t!("integration-not-connected"),
         IntegrationFailure::BadToken => t!("integration-bad-token"),
         IntegrationFailure::BadBaseUrl => t!("integration-bad-base-url"),
         IntegrationFailure::Empty => t!("integration-empty"),
         IntegrationFailure::TooLarge { limit } => t!("integration-too-large", limit = limit.to_string()),
+        IntegrationFailure::Refused { status: 401, .. } if openrouter => t!("integration-openrouter-unauthorized"),
         IntegrationFailure::Refused { status: 401, .. } => t!("integration-unauthorized"),
+        IntegrationFailure::Refused { status: 429, .. } if openrouter => t!("integration-openrouter-rate-limited"),
         IntegrationFailure::Refused { status: 429, .. } => t!("integration-rate-limited"),
+        IntegrationFailure::Refused { status, message: Some(message), .. } if openrouter => {
+            t!("integration-openrouter-refused", status = status.to_string(), message = message.clone())
+        }
         IntegrationFailure::Refused { status, message: Some(message), .. } => {
             t!("integration-refused", status = status.to_string(), message = message.clone())
         }
+        IntegrationFailure::Refused { status, message: None, .. } if openrouter => {
+            t!("integration-openrouter-refused-bare", status = status.to_string())
+        }
         IntegrationFailure::Refused { status, message: None, .. } => {
             t!("integration-refused-bare", status = status.to_string())
+        }
+        IntegrationFailure::Unreachable { detail } if openrouter => {
+            t!("integration-openrouter-unreachable", detail = detail.clone())
         }
         IntegrationFailure::Unreachable { detail } => t!("integration-unreachable", detail = detail.clone()),
         IntegrationFailure::Unreadable { detail } => t!("integration-unreadable", detail = detail.clone()),

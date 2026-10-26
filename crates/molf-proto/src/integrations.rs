@@ -1,5 +1,6 @@
 //! Integrations (D400): services a host is connected to — paste.dev.su the
-//! first — that the person and the agents of that host both use.
+//! first, OpenRouter the second (D459) — that the person and the agents of
+//! that host both use.
 //!
 //! The credential is the host's: it travels once, from a window of that
 //! host's machine (or from `molf-server ctl` on it) to its daemon, which
@@ -16,6 +17,21 @@ use crate::session::SessionId;
 /// The id of paste.dev.su among the integrations: the word on the wire, the
 /// name of its file on the host, and what `ctl integrations` takes.
 pub const PASTEDEV: &str = "pastedev";
+
+/// The id of OpenRouter (D459): its key starts Claude Code on another
+/// vendor's models (`Call::SpawnOpenRouter`), and is the host's as
+/// paste.dev.su's token is.
+pub const OPENROUTER: &str = "openrouter";
+
+/// A model's id as OpenRouter names it — `deepseek/deepseek-v3.2`,
+/// `~deepseek/deepseek-pro-latest` for the vendor's latest — checked on
+/// both ends (D459): what the window offers and what the daemon types. A
+/// word every shell takes once quoted, and nothing that could end a line or
+/// start another: letters, digits and `._:/~-`, at most 128 of them.
+pub fn openrouter_model_ok(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'~' | b'-'))
+}
 
 /// A credential on its way to the daemon. Serialized as the plain string it
 /// is — the daemon needs it whole — and never printed: `{:?}` of a call
@@ -47,7 +63,7 @@ impl std::fmt::Debug for Secret {
 /// could connect too.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntegrationInfo {
-    /// [`PASTEDEV`].
+    /// [`PASTEDEV`] or [`OPENROUTER`].
     pub id: String,
     pub connected: bool,
     /// Who the service says the token belongs to, when it says.

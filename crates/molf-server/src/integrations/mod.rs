@@ -1,25 +1,70 @@
 //! The services this host is connected to (D400): their tokens on disk
-//! (`store`, D401), the requests made with them (`pastedev`, D402), and what
-//! clients are told — never the token.
+//! (`store`, D401), the requests made with them (`pastedev`, D402; the key's
+//! check of `openrouter`, D459), and what clients are told — never the
+//! token.
 //!
 //! The hub's side — connecting, publishing, telling every subscriber — is
 //! `hub/integrations.rs`; the calls on a connection are
-//! `server/integrations.rs`; the agents' way in is `molf-server mcp`.
+//! `server/integrations.rs`; the agents' way in is `molf-server mcp`, and
+//! OpenRouter's key goes into a session's environment (`hub/openrouter.rs`).
 
+pub mod openrouter;
 pub mod pastedev;
 pub mod store;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
 use molf_platform::Dirs;
-use molf_proto::{IntegrationFailure, IntegrationInfo, PASTEDEV};
+use molf_proto::{IntegrationFailure, IntegrationInfo, OPENROUTER, PASTEDEV};
 
 use self::store::{Store, Stored, Token};
 
 /// Every integration this build knows, in the order a page lists them.
-pub const KNOWN: &[&str] = &[PASTEDEV];
+pub const KNOWN: &[&str] = &[PASTEDEV, OPENROUTER];
+
+/// Whom a token is for: a moment's question, to either service.
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// What a service said of a token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verified {
+    pub account: Option<String>,
+    /// `false`: an instance without the endpoint to ask — kept, and the
+    /// first use is the first word on it.
+    pub verified: bool,
+}
+
+fn agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        // A refusal is an answer with a status and the service's envelope,
+        // not an error to lose them in.
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .build()
+        .new_agent()
+}
+
+fn user_agent() -> String {
+    format!("flof/{}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Where `id`'s service is unless the person says otherwise.
+pub fn default_base(id: &'static str) -> &'static str {
+    match id {
+        OPENROUTER => openrouter::BASE,
+        _ => pastedev::BASE,
+    }
+}
+
+/// Whether `id`'s service at `base` takes `token`: its own question.
+pub fn verify(id: &'static str, base: &str, token: &Token) -> Result<Verified, IntegrationFailure> {
+    match id {
+        OPENROUTER => openrouter::verify(base, token),
+        _ => pastedev::verify(base, token),
+    }
+}
 
 /// What the daemon holds of one connected integration.
 struct Entry {
@@ -38,9 +83,9 @@ pub struct Integrations {
 /// A kept integration as the checks of a new one would take it: a file
 /// edited by hand to `http://` elsewhere, or to a token no header holds, is
 /// not used — the token would go out in the clear, or break the request.
-fn usable(id: &str, stored: Stored) -> Option<Stored> {
+fn usable(id: &'static str, stored: Stored) -> Option<Stored> {
     let token = Token::parse(stored.token.expose()).ok();
-    let base = store::base_url(Some(&stored.base_url), pastedev::BASE).ok();
+    let base = store::base_url(Some(&stored.base_url), default_base(id)).ok();
     match (token, base) {
         (Some(token), Some(base_url)) => Some(Stored { token, base_url, ..stored }),
         _ => {
@@ -92,8 +137,12 @@ impl Integrations {
             .collect()
     }
 
-    pub fn any_connected(&self) -> bool {
-        !self.entries.lock().unwrap().is_empty()
+    /// Whether something with tools for the agents is connected: the MCP
+    /// server carries paste.dev.su's only (D404). OpenRouter is no tool —
+    /// its key starts a session (D459) — and an empty server in every
+    /// agent is what D404 ruled out.
+    pub fn has_tools(&self) -> bool {
+        self.entries.lock().unwrap().contains_key(PASTEDEV)
     }
 
     /// The token and the address of `id`, for one request.

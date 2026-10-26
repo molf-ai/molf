@@ -106,7 +106,20 @@ impl Hub {
                 tracing::warn!(session = %SessionId(session.id), "not restored: neither its folder nor home is there");
                 continue;
             };
-            let revival = keep::revival(&session, default_account.as_deref(), is_shell);
+            let mut revival = keep::revival(&session, default_account.as_deref(), is_shell);
+            // OpenRouter's (D459): its environment again from the key kept
+            // now, or a plain shell when there is none to make it from.
+            let profile = match self.openrouter_revival(&session) {
+                None => None,
+                Some(Some((env, profile))) => {
+                    crate::openrouter::overlay(&mut revival.env, env);
+                    Some(profile)
+                }
+                Some(None) => {
+                    revival = keep::Revival { program: None, args: Vec::new(), env: Vec::new(), typed: None };
+                    None
+                }
+            };
             let continuing = session.mid_turn
                 && session.claude.is_some()
                 && (revival.typed.is_some() || revival.env.iter().any(|(key, _)| key == "MOLF_CLAUDE_ACCOUNT"));
@@ -122,6 +135,7 @@ impl Hub {
                 cols: 80,
                 rows: 24,
                 restoring: continuing,
+                profile,
             };
             match self.bear(born, None) {
                 Ok(entry) => {
@@ -321,5 +335,6 @@ fn kept(entry: &Entry, stopping: bool) -> Option<KeptSession> {
         // Working only: an agent Waiting asked the person something, and a
         // "continue" after the restart would go on without their answer.
         mid_turn: stopping && meta.agent.info().is_some_and(|agent| agent.state == AgentState::Working),
+        profile: meta.profile.clone(),
     })
 }

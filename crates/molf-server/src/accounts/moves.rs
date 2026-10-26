@@ -133,6 +133,21 @@ pub fn command_line(shell: &str, (name, value): (&str, &str), program: &str, arg
     line
 }
 
+/// The line typed at `shell` to run `program` with `args` and nothing set
+/// in front: what a terminal whose environment says it all types — Claude
+/// Code on OpenRouter (D459), its account and its key in the shell's
+/// environment and not on the screen. Quoted and led by a space as
+/// [`command_line`] is.
+pub fn plain_line(shell: &str, program: &str, args: &[String]) -> String {
+    let flavour = flavour(shell);
+    let mut line = format!(" {program}");
+    for arg in args {
+        line.push(' ');
+        line.push_str(&quote(arg, flavour));
+    }
+    line
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

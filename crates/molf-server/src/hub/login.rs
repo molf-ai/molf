@@ -104,6 +104,7 @@ impl Hub {
                 cols,
                 rows,
                 restoring: false,
+                profile: None,
             },
             theme,
         )?;

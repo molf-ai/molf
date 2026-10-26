@@ -41,6 +41,8 @@ fn calls() -> Vec<Call> {
             base_url: Some("http://127.0.0.1:9".into()),
         },
         Call::DisconnectIntegration { id: PASTEDEV.into() },
+        Call::ConnectIntegration { id: OPENROUTER.into(), token: Secret::new(TOKEN), base_url: None },
+        Call::DisconnectIntegration { id: OPENROUTER.into() },
         Call::PublishPaste { source: PasteSource::Text { content: "fn main() {}".into() }, name: None, kind: None },
         Call::PublishPaste {
             source: PasteSource::Diff { session: SessionId(7), path: Some("src/a.rs".into()) },
@@ -132,4 +134,66 @@ fn the_token_is_never_printed_and_never_in_the_state() {
         let bytes = bytes.unwrap();
         assert!(!bytes.windows(TOKEN.len()).any(|window| window == TOKEN.as_bytes()));
     }
+}
+
+/// D459: Claude Code on an OpenRouter model is a call of its own — the
+/// model, the small one and the person's flags — with no key in it: the
+/// daemon has that. Without flags they are not on the wire at all.
+#[test]
+fn starting_claude_on_openrouter_is_a_call_without_a_key() {
+    let calls = [
+        Call::SpawnOpenRouter {
+            cwd: WirePath::from("/home/u/src/app"),
+            model: "~deepseek/deepseek-pro-latest".into(),
+            small_model: "~deepseek/deepseek-flash-latest".into(),
+            flags: vec!["--dangerously-skip-permissions".into()],
+            cols: 80,
+            rows: 24,
+            name: None,
+        },
+        Call::SpawnOpenRouter {
+            cwd: WirePath::from("/srv"),
+            model: "deepseek/deepseek-v3.2".into(),
+            small_model: "deepseek/deepseek-v3.2".into(),
+            flags: Vec::new(),
+            cols: 100,
+            rows: 30,
+            name: Some("deepseek".into()),
+        },
+    ];
+    for call in calls {
+        let message = ClientMessage::Request(Request { id: 6, call: call.clone() });
+        for back in round_trip(&message) {
+            let ClientMessage::Request(Request { id: 6, call: back }) = back else { panic!("shape changed") };
+            assert_eq!(format!("{back:?}"), format!("{call:?}"));
+        }
+    }
+    let bare =
+        json!({"call": "spawn_open_router", "cwd": "/srv", "model": "m", "small_model": "s", "cols": 80, "rows": 24});
+    let Call::SpawnOpenRouter { flags, name, .. } = serde_json::from_value(bare.clone()).unwrap() else { panic!() };
+    assert!(flags.is_empty() && name.is_none());
+    let call = Call::SpawnOpenRouter {
+        cwd: WirePath::from("/srv"),
+        model: "m".into(),
+        small_model: "s".into(),
+        flags: Vec::new(),
+        cols: 80,
+        rows: 24,
+        name: None,
+    };
+    assert_eq!(serde_json::to_value(call).unwrap(), bare);
+}
+
+#[test]
+fn a_model_id_is_openrouters_words_and_nothing_a_shell_would_read() {
+    for good in
+        ["~deepseek/deepseek-pro-latest", "deepseek/deepseek-v3.2", "deepseek/deepseek-v4.1-flash-1017", "a:free", "x"]
+    {
+        assert!(openrouter_model_ok(good), "{good}");
+    }
+    let long = "m".repeat(129);
+    for bad in ["", "deepseek v3", "x;rm -rf ~", "$(id)", "a'b", "a\nb", "модель", long.as_str()] {
+        assert!(!openrouter_model_ok(bad), "{bad:?}");
+    }
+    assert!(openrouter_model_ok(&"m".repeat(128)));
 }

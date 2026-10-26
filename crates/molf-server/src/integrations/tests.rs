@@ -1,5 +1,6 @@
-//! paste.dev.su against a listener on this machine — the real service is
-//! never asked by a test — and the token's file.
+//! paste.dev.su and OpenRouter's key check against a listener on this
+//! machine — the real services are never asked by a test — and the token's
+//! file.
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -10,7 +11,7 @@ use std::{
 use molf_proto::{IntegrationFailure, PasteKind};
 
 use super::{
-    pastedev,
+    Verified, openrouter, pastedev,
     store::{self, Store, Stored, Token, base_url},
 };
 
@@ -160,14 +161,14 @@ fn a_token_is_checked_by_asking_whom_it_is_for() {
     let user = r#"{"id": "1", "username": "fleffy", "role": "user", "status": "approved", "created_at": "x"}"#;
     let (base, served) = serve_once("200 OK", user.into());
     let verified = pastedev::verify(&base, &token()).unwrap();
-    assert_eq!(verified, pastedev::Verified { account: Some("fleffy".into()), verified: true });
+    assert_eq!(verified, Verified { account: Some("fleffy".into()), verified: true });
     let head: Vec<String> = served.join().unwrap().head.iter().map(|l| l.to_ascii_lowercase()).collect();
     assert!(head[0].starts_with("get /api/v1/auth/me "), "{head:?}");
     assert!(head.contains(&format!("authorization: bearer {TOKEN}")));
 
     // An instance without the endpoint: kept, unconfirmed.
     let (base, served) = serve_once("404 Not Found", String::new());
-    assert_eq!(pastedev::verify(&base, &token()).unwrap(), pastedev::Verified { account: None, verified: false });
+    assert_eq!(pastedev::verify(&base, &token()).unwrap(), Verified { account: None, verified: false });
     served.join().unwrap();
 
     let (base, served) = serve_once("403 Forbidden", r#"{"error":{"code":"forbidden","message":"pending"}}"#.into());
@@ -253,9 +254,11 @@ fn what_a_client_is_told_has_no_token() {
     let state = tempfile::tempdir().unwrap();
     let dirs = molf_platform::Dirs::new(state.path().join("c"), state.path().join("s"), state.path().join("r"));
     let integrations = super::Integrations::new(&dirs);
-    assert!(!integrations.any_connected());
+    assert!(!integrations.has_tools());
     let list = integrations.list();
-    assert_eq!((list.len(), list[0].connected), (1, false));
+    let ids: Vec<&str> = list.iter().map(|info| info.id.as_str()).collect();
+    assert_eq!(ids, ["pastedev", "openrouter"], "every known one, connected or not");
+    assert!(list.iter().all(|info| !info.connected));
     integrations.put(
         "pastedev",
         Stored { token: token(), base_url: "https://p.example".into(), account: None, verified: false, stored_at: 0 },
@@ -274,8 +277,84 @@ fn a_kept_token_for_plain_http_elsewhere_is_not_used() {
     let stored =
         Stored { token: token(), base_url: "http://example.com".into(), account: None, verified: true, stored_at: 0 };
     Store::new(&dirs.state).save("pastedev", &stored).unwrap();
-    assert!(!super::Integrations::new(&dirs).any_connected());
+    assert!(!super::Integrations::new(&dirs).has_tools());
     let here = Stored { base_url: "http://127.0.0.1:9".into(), ..stored };
     Store::new(&dirs.state).save("pastedev", &here).unwrap();
-    assert!(super::Integrations::new(&dirs).any_connected());
+    assert!(super::Integrations::new(&dirs).has_tools());
+}
+
+/// A fake OpenRouter key: no test holds a real one.
+const KEY: &str = "sk-or-v1-test";
+
+fn key() -> Token {
+    Token::parse(KEY).unwrap()
+}
+
+/// D459: OpenRouter's key is checked by asking for the key itself, its
+/// label the account shown; a key it does not know, or an answer that is
+/// not its own, keeps nothing.
+#[test]
+fn an_openrouter_key_is_checked_by_asking_for_the_key() {
+    let answer = format!(r#"{{"data": {{"label": "flof on opolelink {KEY}", "limit": null, "usage": 0.25}}}}"#);
+    let (base, served) = serve_once("200 OK", answer);
+    let verified = openrouter::verify(&base, &key()).unwrap();
+    assert_eq!(verified, Verified { account: Some("flof on opolelink …".into()), verified: true });
+    let head: Vec<String> = served.join().unwrap().head.iter().map(|l| l.to_ascii_lowercase()).collect();
+    assert!(head[0].starts_with("get /v1/key "), "under the base Claude Code is given: {head:?}");
+    assert!(head.contains(&format!("authorization: bearer {KEY}")));
+
+    // No label: connected all the same, named by nothing.
+    let (base, served) = serve_once("200 OK", r#"{"data": {"usage": 0}}"#.into());
+    assert_eq!(openrouter::verify(&base, &key()).unwrap(), Verified { account: None, verified: true });
+    served.join().unwrap();
+
+    let refusal = format!(r#"{{"error": {{"code": 401, "message": "No auth credentials found for {KEY}"}}}}"#);
+    let (base, served) = serve_once("401 Unauthorized", refusal);
+    assert_eq!(
+        openrouter::verify(&base, &key()),
+        Err(IntegrationFailure::Refused {
+            status: 401,
+            code: None,
+            message: Some("No auth credentials found for …".into())
+        })
+    );
+    served.join().unwrap();
+
+    let (base, served) = serve_once("500 Internal Server Error", "<html>oops</html>".into());
+    assert_eq!(
+        openrouter::verify(&base, &key()),
+        Err(IntegrationFailure::Refused { status: 500, code: None, message: None })
+    );
+    served.join().unwrap();
+
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    match openrouter::verify(&format!("http://{closed}"), &key()) {
+        Err(IntegrationFailure::Unreachable { detail }) => assert!(!detail.contains(KEY), "{detail}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// D459: each service has its own address unless the person says another,
+/// and a kept OpenRouter key is OpenRouter's — not a tool for the agents.
+#[test]
+fn each_service_has_its_own_address_and_only_paste_has_tools() {
+    assert_eq!(base_url(None, super::default_base("openrouter")).unwrap(), "https://openrouter.ai/api");
+    assert_eq!(base_url(None, super::default_base("pastedev")).unwrap(), "https://paste.dev.su");
+    let state = tempfile::tempdir().unwrap();
+    let dirs = molf_platform::Dirs::new(state.path().join("c"), state.path().join("s"), state.path().join("r"));
+    let stored = Stored {
+        token: key(),
+        base_url: "https://openrouter.ai/api".into(),
+        account: None,
+        verified: true,
+        stored_at: 0,
+    };
+    Store::new(&dirs.state).save("openrouter", &stored).unwrap();
+    let integrations = super::Integrations::new(&dirs);
+    assert!(!integrations.has_tools(), "OpenRouter alone: no MCP server for the agents");
+    let (kept, base) = integrations.credentials("openrouter").expect("the kept key is used");
+    assert_eq!((kept.expose(), base.as_str()), (KEY, "https://openrouter.ai/api"));
+    let list = integrations.list();
+    assert!(list[1].connected && !list[0].connected);
+    assert!(!serde_json::to_string(&list).unwrap().contains(KEY));
 }

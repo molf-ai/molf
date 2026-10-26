@@ -32,6 +32,7 @@ mod launch;
 mod lifecycle;
 mod names;
 mod net;
+mod openrouter;
 mod ports;
 mod pump;
 mod queue;

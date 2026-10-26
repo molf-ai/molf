@@ -24,6 +24,7 @@
 //!   (`accounts`);
 //! - `integrations` — the services this host is connected to, and the
 //!   agents' MCP file that follows them (`integrations`, D400);
+//!   `openrouter` — Claude Code started on OpenRouter's key (D459);
 //! - `kept` — the sessions written down for the next daemon, and brought
 //!   back by it (`keeper`);
 //! - this file — the struct, the screens' and the history's wake-ups
@@ -45,6 +46,7 @@ mod integrations;
 mod kept;
 mod login;
 mod net;
+pub(crate) mod openrouter;
 mod ports;
 mod queue;
 mod sessions;

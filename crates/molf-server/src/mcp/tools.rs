@@ -177,7 +177,7 @@ fn publish(dirs: &Dirs, content: String, name: Option<String>, kind: Option<Past
     match answered {
         CallResult::Published { url } => Ok(url),
         CallResult::Error(error) => Err(match error.integration_failure() {
-            Some(failure) => describe(failure),
+            Some(failure) => describe(PASTEDEV, failure),
             None => t!("ctl-daemon-refused", error = error.to_string()),
         }),
         _ => Err(t!("cli-daemon-no-answer")),

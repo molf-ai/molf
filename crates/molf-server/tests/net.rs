@@ -658,6 +658,17 @@ fn a_phone_may_not_stop_the_daemon_or_take_the_seat() {
         Call::Pair { secret: "0".repeat(32), name: "again".into() },
         // A new account's folder and login terminal are the desk's (D372).
         Call::AddAccount { provider: Provider::Codex, name: "phone".into(), title: None, cols: 80, rows: 24 },
+        // OpenRouter's key is used from the desk, as it is connected there
+        // (D459).
+        Call::SpawnOpenRouter {
+            cwd: WirePath::new(std::path::Path::new("~")),
+            model: "deepseek/deepseek-v3.2".into(),
+            small_model: "deepseek/deepseek-v3.2".into(),
+            flags: Vec::new(),
+            cols: 80,
+            rows: 24,
+            name: None,
+        },
         // A conversation deleted for good is the desk's, as their list is
         // (D444).
         Call::DeleteConversation {

@@ -2,8 +2,9 @@
 //! token connected and kept where only the daemon reads it, what every
 //! client is told — never the token — publishing text and a repository's
 //! diff, a token the service stops taking, and the agents' MCP file that
-//! follows it all. paste.dev.su is a stand-in on this machine
-//! (`common/paste.rs`); the tokens are fake.
+//! follows it all — paste.dev.su's only, OpenRouter's key being no tool
+//! (D459). Both services are stand-ins on this machine (`common/paste.rs`,
+//! `common/openrouter.rs`); the tokens are fake.
 
 #![cfg(unix)]
 
@@ -61,7 +62,9 @@ fn a_token_is_checked_kept_privately_and_told_to_nobody() {
     let window = connect_as(&daemon, Encoding::Json);
     let CallResult::State(state) = window.call(Call::Subscribe) else { panic!() };
     let before = state.integrations.expect("the state lists the integrations");
-    assert_eq!((before.len(), before[0].connected), (1, false));
+    let ids: Vec<&str> = before.iter().map(|info| info.id.as_str()).collect();
+    assert_eq!(ids, [PASTEDEV, OPENROUTER]);
+    assert!(before.iter().all(|info| !info.connected));
     assert!(!mcp_file(&daemon).exists(), "nothing connected, no server for agents");
 
     let desk = connect(&daemon);
@@ -71,7 +74,7 @@ fn a_token_is_checked_kept_privately_and_told_to_nobody() {
     assert_eq!(info.base_url.as_deref(), Some(service.base.as_str()));
 
     let told = integrations_told(&window).expect("the window hears of it");
-    assert_eq!(told, vec![info.clone()]);
+    assert_eq!(told, vec![info.clone(), before[1].clone()], "the whole list, OpenRouter as it was");
     // Nothing a client was sent holds the token.
     let sent = serde_json::to_string(&told).unwrap() + &format!("{:?}", listed(desk.call(Call::ListIntegrations)));
     assert!(!sent.contains(TOKEN));
@@ -306,4 +309,81 @@ fn ctl_connects_with_a_token_from_standard_input_and_publishes() {
 
     let (gone, code) = ctl(&daemon, &["integrations", "disconnect", "pastedev"], "");
     assert_eq!((code, &gone["integrations"][0]["connected"]), (0, &serde_json::json!(false)));
+}
+
+fn openrouter_call(base: &str, key: &str) -> Call {
+    Call::ConnectIntegration { id: OPENROUTER.into(), token: Secret::new(key), base_url: Some(base.into()) }
+}
+
+fn openrouter_listed(result: CallResult) -> IntegrationInfo {
+    match result {
+        CallResult::Integrations { list } => list.into_iter().find(|i| i.id == OPENROUTER).expect("openrouter listed"),
+        other => panic!("expected the integrations, got {other:?}"),
+    }
+}
+
+/// D459: OpenRouter is a second integration — its key checked by asking
+/// for the key, kept as paste.dev.su's token is, told to nobody — and no
+/// tool for the agents: connected alone it gives them no MCP server.
+#[test]
+fn openrouter_is_kept_like_paste_and_gives_the_agents_no_server() {
+    let openrouter = common::openrouter::start();
+    let service = paste::start();
+    let daemon = start();
+    let desk = connect(&daemon);
+    let key = common::openrouter::KEY;
+
+    let refused = failure(&desk, openrouter_call(&openrouter.base, "sk-or-v1-wrong"));
+    assert!(matches!(refused, IntegrationFailure::Refused { status: 401, .. }), "{refused:?}");
+    let file = daemon.dirs.state.join("integrations").join("openrouter.json");
+    assert!(!file.exists(), "a refused key is not kept");
+
+    let info = openrouter_listed(desk.call(openrouter_call(&openrouter.base, key)));
+    assert!(info.connected && !info.unverified);
+    assert_eq!(info.account.as_deref(), Some(common::openrouter::LABEL));
+    assert_eq!(info.base_url.as_deref(), Some(openrouter.base.as_str()));
+    let heard = openrouter.heard();
+    assert_eq!(heard.last().map(|(path, _)| path.as_str()), Some("/api/v1/key"));
+    assert_eq!(heard.last().and_then(|(_, auth)| auth.clone()), Some(format!("Bearer {key}")));
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    let told = format!("{:?}", desk.call(Call::ListIntegrations));
+    assert!(!told.contains(key), "{told}");
+    assert!(!mcp_file(&daemon).exists(), "OpenRouter is no tool: no MCP server for the agents");
+    assert!(!listed_paste(&desk).connected, "paste.dev.su untouched");
+
+    // paste.dev.su beside it brings the server; gone again, takes it away.
+    listed(desk.call(connect_call(&service.base, TOKEN)));
+    assert!(mcp_file(&daemon).exists());
+    listed(desk.call(Call::DisconnectIntegration { id: PASTEDEV.into() }));
+    assert!(!mcp_file(&daemon).exists(), "OpenRouter still connected, and still no server");
+    assert!(openrouter_listed(desk.call(Call::ListIntegrations)).connected);
+
+    let gone = openrouter_listed(desk.call(Call::DisconnectIntegration { id: OPENROUTER.into() }));
+    assert!(!gone.connected);
+    assert!(!file.exists());
+}
+
+fn listed_paste(peer: &Peer) -> IntegrationInfo {
+    listed(peer.call(Call::ListIntegrations))
+}
+
+/// D459: `ctl` connects OpenRouter as it does paste.dev.su, and says what
+/// went wrong in OpenRouter's name.
+#[test]
+fn ctl_connects_openrouter_and_speaks_of_it_by_name() {
+    let openrouter = common::openrouter::start();
+    let daemon = start();
+    let _window = connect(&daemon);
+    let base = openrouter.base.as_str();
+    let connect = ["integrations", "connect", "openrouter", "--token-file", "-", "--base-url", base];
+    let (refused, code) = ctl(&daemon, &connect, "sk-or-v1-wrong\n");
+    assert_eq!((code, refused["error"]["code"].as_str()), (2, Some("integration")));
+    let said = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("OpenRouter") && !said.contains("paste.dev.su"), "{said}");
+    let (connected, code) = ctl(&daemon, &connect, &format!("{}\n", common::openrouter::KEY));
+    assert_eq!(code, 0, "{connected}");
+    assert_eq!(connected["integrations"][1]["id"], "openrouter");
+    assert_eq!(connected["integrations"][1]["account"], common::openrouter::LABEL);
+    let text = connected.to_string();
+    assert!(!text.contains(common::openrouter::KEY), "{text}");
 }

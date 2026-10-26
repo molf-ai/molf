@@ -13,8 +13,9 @@ use molf_proto::{CallError, IntegrationFailure, IntegrationInfo, PasteKind, Secr
 
 use super::Hub;
 use crate::integrations::{
-    known, pastedev,
+    default_base, known, pastedev,
     store::{self, Stored, Token},
+    verify,
 };
 
 fn failure(failure: IntegrationFailure) -> CallError {
@@ -44,8 +45,8 @@ impl Hub {
     ) -> Result<Vec<IntegrationInfo>, CallError> {
         let id = known(id).map_err(failure)?;
         let token = Token::parse(token.expose()).map_err(failure)?;
-        let base = store::base_url(base_url, pastedev::BASE).map_err(failure)?;
-        let verified = pastedev::verify(&base, &token).map_err(|refused| {
+        let base = store::base_url(base_url, default_base(id)).map_err(failure)?;
+        let verified = verify(id, &base, &token).map_err(|refused| {
             tracing::info!(integration = id, base = %base, ?refused, "token not taken");
             failure(refused)
         })?;
@@ -125,7 +126,8 @@ impl Hub {
         }
     }
 
-    /// Agents get flof's MCP server while something is connected and
+    /// Agents get flof's MCP server while a service with tools for them is
+    /// connected — paste.dev.su; OpenRouter has none (D459) — and
     /// `integrations.agents` allows it (D404): the file the shim looks for,
     /// there or not. Called whenever either changes, and at the start — a
     /// runtime directory may be new, or left by another build.
@@ -133,7 +135,7 @@ impl Hub {
         // Decided and done under one lock: two of these at once — a
         // connection and daemon.json reread — must leave the later answer.
         let _writing = self.integrations.writing.lock().unwrap();
-        let wanted = self.config().integrations.agents && self.integrations.any_connected();
+        let wanted = self.config().integrations.agents && self.integrations.has_tools();
         let done = if wanted {
             molf_agents::mcp::enable(&self.dirs.runtime)
         } else {

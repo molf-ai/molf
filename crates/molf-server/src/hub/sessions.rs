@@ -29,6 +29,8 @@ pub(super) struct Born {
     pub cols: u16,
     pub rows: u16,
     pub restoring: bool,
+    /// OpenRouter's (D459): `env` holds what it needs.
+    pub profile: Option<crate::openrouter::Profile>,
 }
 
 /// Names of shells, for "a shell is in the foreground" (T14, D115): only
@@ -68,6 +70,7 @@ impl Hub {
             cols: request.cols,
             rows: request.rows,
             restoring: false,
+            profile: None,
         };
         let entry = self.bear(born, theme)?;
         self.keep();
@@ -77,7 +80,7 @@ impl Hub {
     /// A session into the registry and its process started: a new one, or
     /// one a restart brings back under its own id (D296).
     pub(super) fn bear(self: &Arc<Self>, born: Born, theme: Option<(u64, Theme)>) -> Result<Arc<Entry>, CallError> {
-        let Born { id, name, pinned, cwd, program, args, env, cols, rows, restoring } = born;
+        let Born { id, name, pinned, cwd, program, args, env, cols, rows, restoring, profile } = born;
         let entry = {
             let mut registry = self.registry.lock().unwrap();
             if registry.shutting_down {
@@ -95,6 +98,7 @@ impl Hub {
                     // Not yet listed: nobody else can see it to disagree.
                     pinned,
                     restoring,
+                    profile,
                     ..Default::default()
                 },
             );
@@ -340,7 +344,7 @@ pub(super) fn canonical(path: &Path) -> Option<PathBuf> {
 
 /// `~` is the daemon's home: a phone cannot know it and asks for it by
 /// name (spec/mobile.md, MB-4). Anything else is taken as written (DM11).
-fn existing_dir(path: &Path) -> Result<PathBuf, CallError> {
+pub(super) fn existing_dir(path: &Path) -> Result<PathBuf, CallError> {
     let not_a_folder =
         |path: &Path| CallError::new(ErrorCode::Missing).with_message(format!("{} is not a folder", path.display()));
     if path == Path::new("~") {

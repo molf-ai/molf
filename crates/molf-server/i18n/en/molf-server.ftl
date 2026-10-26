@@ -77,7 +77,7 @@ ctl-usage =
                                         add a git worktree beside the repository, start a session in it
       integrations [list]               what this host is connected to
       integrations connect ID --token-file FILE [--base-url URL]
-                                        connect ID (pastedev) with the token in FILE ("-" reads standard input)
+                                        connect ID (pastedev or openrouter) with the token in FILE ("-" reads standard input)
       integrations disconnect ID        forget ID's token
       integrations publish [FILE] [--name NAME] [--kind code|markdown|html]
                                         publish FILE ("-" or none reads standard input) and print its address
@@ -118,13 +118,13 @@ ctl-voice-no-python = Python could not be started for the local recogniser ({ $c
 ctl-voice-no-whisper = { $command } has no faster-whisper ({ $error }). Install it with “{ $command } -m pip install faster-whisper”, or name another Python in “voice.whisper.command”.
 ctl-voice-no-model = The whisper model { $model } could not be loaded: { $error }
 ctl-voice-recogniser = The local recogniser failed: { $error }
-ctl-missing-integration = Which integration? Give its id: pastedev.
+ctl-missing-integration = Which integration? Give its id: pastedev or openrouter.
 ctl-bad-kind = --kind takes code, markdown or html, not { $value }.
 ctl-file-not-text = { $path } is not text.
 
 ## Integrations (D400): ctl, and what the MCP server tells an agent
 
-integration-unknown = There is no integration of that name here. The one there is: pastedev.
+integration-unknown = There is no integration of that name here. The ones there are: pastedev and openrouter.
 integration-not-connected = paste.dev.su is not connected on this host. Connect it in flof under Settings, Integrations, or with "molf-server ctl integrations connect pastedev --token-file -".
 integration-bad-token = That is not a token: it is empty, or has spaces or line breaks in it.
 integration-bad-base-url = The address must start with https:// — plain http:// only to this machine.
@@ -136,6 +136,13 @@ integration-refused = paste.dev.su refused ({ $status }): { $message }
 integration-refused-bare = paste.dev.su refused with status { $status }.
 integration-unreachable = paste.dev.su could not be reached: { $detail }
 integration-unreadable = The answer could not be read: { $detail }
+# OpenRouter (D459): its key starts Claude Code on other models; the same failures in its name.
+integration-openrouter-not-connected = OpenRouter is not connected on this host. Connect it in flof under Settings, Integrations, or with "molf-server ctl integrations connect openrouter --token-file -".
+integration-openrouter-unauthorized = OpenRouter did not accept the key. Connect again with a new one.
+integration-openrouter-rate-limited = OpenRouter says too many requests. Try again in a minute.
+integration-openrouter-refused = OpenRouter refused ({ $status }): { $message }
+integration-openrouter-refused-bare = OpenRouter refused with status { $status }.
+integration-openrouter-unreachable = OpenRouter could not be reached: { $detail }
 
 ## flof's MCP server: what an agent and its client read
 

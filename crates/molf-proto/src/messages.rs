@@ -544,6 +544,27 @@ pub enum Call {
         cols: u16,
         rows: u16,
     },
+    /// Claude Code on an OpenRouter model (D459): a terminal in `cwd`,
+    /// `cols`×`rows`, called `name` or like any other, whose environment
+    /// the daemon makes from the key it keeps — OpenRouter's address, the
+    /// key, `model` for every tier and `small_model` for the small one —
+    /// with `claude <flags> --model <model>` typed at its shell. Its own
+    /// configuration folder, which no account of the person's is. Answered
+    /// by `Spawned`; refused `not_connected` without the key. Windows only:
+    /// the key's use is the desk's, as connecting it is.
+    SpawnOpenRouter {
+        cwd: WirePath,
+        model: String,
+        small_model: String,
+        /// The person's words for Claude Code (`--dangerously-skip-permissions`),
+        /// each a plain word.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        flags: Vec<String>,
+        cols: u16,
+        rows: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     // ---- git worktrees (D315, D317); windows only
     /// What a new worktree of the repository `folder` is in can start
     /// from, and what comes with it: the answer is `WorktreeBases`.

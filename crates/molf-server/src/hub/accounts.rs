@@ -147,12 +147,16 @@ impl Hub {
         self.auto_switch(provider, accounts::automatic::now());
     }
 
+    /// Whether the automatic switch needs the usage asked now: a session
+    /// runs the provider's agent on one of the person's accounts. Claude
+    /// Code on OpenRouter (D459) spends none of them.
     pub fn automatic_usage_needed(&self, provider: Provider) -> bool {
         self.auto_switch_at(provider) > 0.0
-            && self
-                .entries()
-                .iter()
-                .any(|entry| entry.meta.lock().unwrap().agent.running() == Some(accounts::agent(provider)))
+            && self.entries().iter().any(|entry| {
+                let meta = entry.meta.lock().unwrap();
+                meta.agent.running() == Some(accounts::agent(provider))
+                    && !(provider == Provider::Claude && self.outside_accounts(&meta))
+            })
     }
 
     fn auto_switch_at(&self, provider: Provider) -> f32 {
@@ -185,7 +189,9 @@ impl Hub {
                 if provider == Provider::Claude {
                     for entry in &entries {
                         let mut meta = entry.meta.lock().unwrap();
+                        // OpenRouter's (D459) is on no account to switch from.
                         if meta.agent.running() == Some(Agent::Claude)
+                            && !self.outside_accounts(&meta)
                             && shown.project_for(meta.cwd.cwd()).is_none()
                             && meta.agent.conversation().is_some_and(|c| {
                                 account_of(&c.transcript).is_some_and(|from| !same_dir(from, reason.to.as_path()))
@@ -364,6 +370,9 @@ impl Hub {
         let (place, idle) = {
             let meta = entry.meta.lock().unwrap();
             let place = match (meta.agent.running(), meta.agent.conversation()) {
+                // Claude Code on OpenRouter (D459): no account of the
+                // person's is its, so none is anywhere else.
+                (Some(Agent::Claude), _) if self.outside_accounts(&meta) => Place::Here,
                 (Some(Agent::Claude), None) => Place::Unknown,
                 (Some(Agent::Claude), Some(conversation)) => match account_of(&conversation.transcript) {
                     Some(from) if !same_dir(from, active.as_path()) => Place::Elsewhere,
@@ -458,7 +467,7 @@ impl Hub {
             let (Some(run), Some(conversation)) = (meta.agent.run(), meta.agent.conversation()) else {
                 return Moved::Gone;
             };
-            if meta.agent.running() != Some(Agent::Claude) {
+            if meta.agent.running() != Some(Agent::Claude) || self.outside_accounts(&meta) {
                 return Moved::Gone;
             }
             if !meta.agent.idle() {

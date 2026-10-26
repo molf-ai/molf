@@ -228,3 +228,199 @@ fn the_codex_page_edits_its_command_line(cx: &mut TestAppContext) {
     assert!(text.contains(r#""codex_command": "codex -m gpt-5""#), "{text}");
     assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).codex_command()).as_deref(), Some("codex -m gpt-5"));
 }
+
+/// A fake OpenRouter key: the stand-in speaks no HTTP.
+const KEY: &str = "sk-or-v1-test";
+
+/// Every `SpawnOpenRouter` the daemon heard: where, the model, the small
+/// one and the flags.
+fn openrouter_spawns(daemon: &Daemon) -> Vec<(String, String, String, Vec<String>)> {
+    let calls = daemon.0.calls.borrow();
+    calls
+        .iter()
+        .filter_map(|call| match call {
+            Call::SpawnOpenRouter { cwd, model, small_model, flags, .. } => {
+                Some((cwd.display(), model.clone(), small_model.clone(), flags.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A daemon whose host has OpenRouter's key connected already.
+fn with_openrouter() -> Daemon {
+    let daemon = Daemon::default();
+    *daemon.0.openrouter.borrow_mut() = Some(molf_proto::IntegrationInfo {
+        id: molf_proto::OPENROUTER.into(),
+        connected: true,
+        account: Some("tester".into()),
+        base_url: Some("https://openrouter.ai/api".into()),
+        unverified: false,
+        problem: None,
+    });
+    daemon
+}
+
+/// D459: DeepSeek is in the "+" menu only on a host whose OpenRouter key
+/// is connected — without it the third item is Terminal — and connected
+/// from the settings page it is there, between Codex and Terminal: a model
+/// picked asks the daemon for Claude Code on it, with the small model and
+/// the flags of the Claude Code line, in the folder the agent key uses.
+#[gpui_kit::test]
+fn deepseek_is_offered_only_where_the_host_has_the_openrouter_key(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_in_app(cx, daemon.clone(), SETTINGS);
+    let before = spawned_in(&daemon).len();
+    press(cx, window, "tab-plus");
+    cx.simulate_keystrokes(window, "down down down enter");
+    cx.run_until_parked();
+    assert_eq!(spawned_in(&daemon).len(), before + 1, "the third item is Terminal");
+    assert!(openrouter_spawns(&daemon).is_empty());
+
+    let settings = open_settings(cx, window, "nav-integrations");
+    assert!(has(cx, settings, "integration-connect-openrouter") && has(cx, settings, "integration-connect-pastedev"));
+    press(cx, settings, "integration-connect-openrouter");
+    cx.simulate_input(settings, KEY);
+    press(cx, settings, "integration-confirm");
+    let connected = daemon.0.calls.borrow().iter().any(|call| {
+        matches!(call, Call::ConnectIntegration { id, token, base_url: None }
+            if id == molf_proto::OPENROUTER && token.expose() == KEY)
+    });
+    assert!(connected, "the key went to the daemon, with OpenRouter's usual address left to it");
+    assert!(has(cx, settings, "integration-disconnect-openrouter"));
+    assert!(has(cx, settings, "integration-connect-pastedev"), "paste.dev.su untouched");
+    assert!(!settings_text(cx).contains(KEY), "the key is in no file of the window's");
+
+    let typed = submitted(&daemon).len();
+    press(cx, window, "tab-plus");
+    assert!(menu_open(cx, window), "the keyed items are all still there");
+    cx.simulate_keystrokes(window, "down down down right");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    // Where the agent key would start: the terminal in front's folder, the
+    // one just opened in `/g/app/src`, which says no repository.
+    assert_eq!(
+        openrouter_spawns(&daemon),
+        [(
+            "/g/app/src".to_string(),
+            "~deepseek/deepseek-pro-latest".to_string(),
+            "~deepseek/deepseek-flash-latest".to_string(),
+            vec!["--dangerously-skip-permissions".to_string()]
+        )]
+    );
+    assert_eq!(submitted(&daemon).len(), typed, "the daemon types its line itself");
+    let front = cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        shell.model().selected_session(shell.model().windows()[0].id)
+    });
+    assert_eq!(front.map(|s| s.id), Some(3), "shown where the person is");
+}
+
+/// D459: a project head's "+" starts Claude Code on OpenRouter in the
+/// project's folder on its host, the window gone over to the project; a
+/// model further down the list is that one; and an agent line that is not
+/// Claude Code's gives it no flags.
+#[gpui_kit::test]
+fn deepseek_of_a_project_starts_in_its_folder(cx: &mut TestAppContext) {
+    let daemon = with_openrouter();
+    let settings = r#"{ "agent": { "command": "my-agent --fast" },
+                       "openrouter": { "small_model": "not an id" },
+                       "projects": [ { "name": "app", "path": "/g/app" }, { "name": "api", "path": "/g/api" } ] }"#;
+    let window = start_in_app(cx, daemon.clone(), settings);
+    press_head_plus(cx, window, 1);
+    cx.simulate_keystrokes(window, "down down down right");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "down down enter");
+    cx.run_until_parked();
+    let model = "deepseek/deepseek-v4-pro-0813".to_string();
+    assert_eq!(
+        openrouter_spawns(&daemon),
+        [("/g/api".to_string(), model.clone(), model, vec![])],
+        "the third model; no small model that is an id: the model itself; another agent's flags are not Claude Code's"
+    );
+    let space = cx.update(|cx| shell::shell(cx).read(cx).model().windows()[0].space().cloned());
+    assert_eq!(space, Some(Space { host: 0, root: Some("/g/api".into()) }));
+}
+
+/// D459: with the key but an empty list there is no DeepSeek; the
+/// person's own programs come after it, each a terminal with its command
+/// typed — and they alone are reason enough for a menu.
+#[gpui_kit::test]
+fn the_persons_programs_start_a_terminal_and_type_their_command(cx: &mut TestAppContext) {
+    let daemon = with_openrouter();
+    let settings = r#"{ "agent": { "command": "", "codex_command": "",
+                                   "programs": [ { "label": "fleffy-agent", "command": "fleffy-agent --fast" },
+                                                 { "label": "  ", "command": "nameless" } ] },
+                       "openrouter": { "models": [] },
+                       "projects": [ { "name": "app", "path": "/g/app" } ] }"#;
+    let window = start_in_app(cx, daemon.clone(), settings);
+    let before = spawned_in(&daemon).len();
+    press(cx, window, "tab-plus");
+    assert!(has(cx, window, TERMINAL_KEY), "a menu: the program and Terminal");
+    assert_eq!(spawned_in(&daemon).len(), before, "nothing started yet");
+    cx.simulate_keystrokes(window, "down enter");
+    cx.run_until_parked();
+    assert_eq!(spawned_in(&daemon).last().map(String::as_str), Some("/g/app"));
+    assert_eq!(submitted(&daemon), [(2, "fleffy-agent --fast".to_string())]);
+    assert!(openrouter_spawns(&daemon).is_empty());
+
+    press(cx, window, "tab-plus");
+    cx.simulate_keystrokes(window, "down down enter");
+    cx.run_until_parked();
+    assert_eq!(spawned_in(&daemon).len(), before + 2, "the second item is Terminal: no nameless program");
+    assert_eq!(submitted(&daemon).len(), 1);
+}
+
+/// The settings page scrolled to its end, under the pointer.
+fn to_the_end_of_the_page(cx: &mut TestAppContext, settings: AnyWindowHandle) {
+    use gpui_kit::{ScrollDelta, ScrollWheelEvent, TouchPhase};
+    let mut vcx = VisualTestContext::from_window(settings, cx);
+    let at = center(&mut vcx, "integration-connect-pastedev");
+    vcx.simulate_mouse_move(at, None, Modifiers::default());
+    vcx.simulate_event(ScrollWheelEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+        modifiers: Modifiers::default(),
+        touch_phase: TouchPhase::Moved,
+    });
+    vcx.run_until_parked();
+}
+
+fn models(cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(|cx| shell::shell(cx).read(cx).settings().openrouter.models.clone())
+}
+
+/// D459: the integrations page lists the models DeepSeek offers — the
+/// window's own `settings.json` — adds one typed, refuses what is no
+/// model's id, and changes the small model.
+#[gpui_kit::test]
+fn the_integrations_page_edits_the_models_deepseek_offers(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_in_app(cx, daemon.clone(), SETTINGS);
+    let settings = open_settings(cx, window, "nav-integrations");
+    to_the_end_of_the_page(cx, settings);
+    press(cx, settings, "openrouter-model-add");
+    cx.simulate_input(settings, "qwen/qwen3-coder");
+    cx.simulate_keystrokes(settings, "enter");
+    cx.run_until_parked();
+    let list = models(cx);
+    assert_eq!(list.len(), 6, "{list:?}");
+    assert_eq!(list.last().map(String::as_str), Some("qwen/qwen3-coder"));
+    assert!(settings_text(cx).contains("qwen/qwen3-coder"));
+
+    cx.simulate_input(settings, "rm -rf ~");
+    cx.simulate_keystrokes(settings, "enter");
+    cx.run_until_parked();
+    assert!(has(cx, settings, "openrouter-model-wrong"), "said, not written");
+    assert_eq!(models(cx).len(), 6);
+
+    press(cx, settings, "openrouter-small-model");
+    cx.simulate_keystrokes(settings, "ctrl-a");
+    cx.simulate_input(settings, "deepseek/deepseek-v3.2");
+    cx.simulate_keystrokes(settings, "enter");
+    cx.run_until_parked();
+    let small = cx.update(|cx| shell::shell(cx).read(cx).settings().openrouter.small_model.clone());
+    assert_eq!(small, "deepseek/deepseek-v3.2");
+    assert!(!has(cx, settings, "openrouter-model-wrong"), "a good one clears what was said");
+}

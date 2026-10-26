@@ -67,7 +67,7 @@ fn the_page_connects_with_the_typed_token_and_disconnects_after_asking(cx: &mut 
     let window = start_with(cx, 1, daemon.clone());
     let settings = open_settings(cx, window, "nav-integrations");
     assert!(has(cx, settings, "integration-connect-pastedev"), "not connected: Connect");
-    assert!(!has(cx, settings, "integration-disconnect"));
+    assert!(!has(cx, settings, "integration-disconnect-pastedev"));
     assert!(!ready(cx));
 
     press(cx, settings, "integration-connect-pastedev");
@@ -79,7 +79,7 @@ fn the_page_connects_with_the_typed_token_and_disconnects_after_asking(cx: &mut 
     // To the daemon, once, with the usual address left to it.
     assert_eq!(connects(&daemon), [(TOKEN.to_string(), None)]);
     assert!(!dialog_open(cx, settings), "connected: the sheet closes");
-    assert!(has(cx, settings, "integration-disconnect"));
+    assert!(has(cx, settings, "integration-disconnect-pastedev"));
     let account = cx.update(|cx| shell::shell(cx).read(cx).pastedev_of(LOCAL).and_then(|i| i.account.clone()));
     assert_eq!(account.as_deref(), Some("tester"), "what the daemon said back");
     assert!(ready(cx));
@@ -90,7 +90,7 @@ fn the_page_connects_with_the_typed_token_and_disconnects_after_asking(cx: &mut 
         assert!(!std::fs::read_to_string(&file).unwrap_or_default().contains(TOKEN), "{}", file.display());
     }
 
-    press(cx, settings, "integration-disconnect");
+    press(cx, settings, "integration-disconnect-pastedev");
     assert!(dialog_open(cx, settings), "asked first");
     let disconnects = |daemon: &Daemon| {
         daemon.0.calls.borrow().iter().filter(|c| matches!(c, Call::DisconnectIntegration { .. })).count()

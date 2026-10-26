@@ -109,7 +109,28 @@
     // The tab bar's and a project's + open a menu: Claude Code, Codex or a
     // terminal. false: + opens a terminal at once; the agent keys and the
     // command lines above stay as they are.
-    "plus_menu": true
+    "plus_menu": true,
+    // More entries of the + menu, after Codex and DeepSeek: each starts a
+    // terminal and types its command there, as Codex does. For example
+    // [{ "label": "fleffy-agent", "command": "fleffy-agent" }].
+    "programs": []
+  },
+  "openrouter": {
+    // Claude Code on OpenRouter's models: the + menu's DeepSeek lists these
+    // on a host whose OpenRouter key is connected (Settings, Integrations).
+    // An id as OpenRouter names it; "~vendor/…-latest" follows the vendor's
+    // latest. The model is every tier Claude Code picks in that session.
+    // Empty: no DeepSeek in the menu.
+    "models": [
+      "~deepseek/deepseek-pro-latest",
+      "~deepseek/deepseek-flash-latest",
+      "deepseek/deepseek-v4-pro-0813",
+      "deepseek/deepseek-v4.1-flash-1017",
+      "deepseek/deepseek-v3.2"
+    ],
+    // The model of Claude Code's small, quick requests — titles, summaries —
+    // in every session the menu starts.
+    "small_model": "~deepseek/deepseek-flash-latest"
   },
   "microphone": {
     // The input dictation records from, by the name the sound system gives

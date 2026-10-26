@@ -347,6 +347,10 @@ plus-claude = Claude Code
 plus-codex = Codex
 plus-agent = Agent
 plus-terminal = Terminal
+# The submenu of Claude Code on OpenRouter's models (D459): a vendor's name,
+# its items the model ids as data. Shown only on a host whose OpenRouter key
+# is connected.
+plus-openrouter = DeepSeek
 session-in-window = window { $n }
 session-not-open = not open
 session-bring-here = Bring here
@@ -1567,7 +1571,7 @@ settings-integration-connected-as = Connected as { $account }
 settings-integration-connected-unverified = Connected; the service could not confirm the token yet
 settings-integration-not-connected = Not connected
 settings-integrations-agents = Give agents these services
-settings-integrations-agents-about = Claude Code and Codex started on { $host } get a tool for each connected service, and ask you before they use it. Your own MCP servers stay as they are. New agent runs only.
+settings-integrations-agents-about = Claude Code and Codex started on { $host } get a tool for paste.dev.su while it is connected, and ask you before they use it. Your own MCP servers stay as they are. New agent runs only.
 settings-integrations-note = Tokens are kept by the daemon on { $host } and never come back to this window. Pages on paste.dev.su are public: publish nothing secret.
 settings-integration-connect-title = Connect paste.dev.su on { $host }
 settings-integration-token = Token
@@ -1579,6 +1583,27 @@ settings-integration-base-about = Where the service is: empty is paste.dev.su. C
 settings-integration-checking = Checking the token with paste.dev.su…
 settings-integration-disconnect-title = Disconnect paste.dev.su on { $host }?
 settings-integration-disconnect-body = Its token is forgotten on { $host }. Pages already published stay where they are, and agents lose the tool from their next start.
+# OpenRouter (D459): its key starts Claude Code on other vendors' models from the + menu.
+settings-integration-openrouter-about = Claude Code on DeepSeek and other models, from the + menu, on this host's key.
+settings-integration-key = Key
+settings-integration-key-missing = Paste the key first.
+settings-integration-openrouter-connect-title = Connect OpenRouter on { $host }
+settings-integration-openrouter-key-placeholder = sk-or-v1-…
+settings-integration-openrouter-key-about = Make one on openrouter.ai under Keys. It is checked with OpenRouter and kept on { $host } only; Claude Code started there from the + menu gets it in its environment.
+settings-integration-openrouter-base-about = Where OpenRouter is: empty is openrouter.ai/api. Change it only for a gateway of your own.
+settings-integration-openrouter-checking = Checking the key with OpenRouter…
+settings-integration-openrouter-disconnect-title = Disconnect OpenRouter on { $host }?
+settings-integration-openrouter-disconnect-body = Its key is forgotten on { $host }. Sessions already running keep it until they end; DeepSeek leaves the + menu for that host.
+settings-openrouter = DeepSeek on OpenRouter
+settings-openrouter-models = Models
+settings-openrouter-models-about = What DeepSeek in the + menu offers, as OpenRouter names them; each is every model Claude Code picks in the session it starts. ~ in front follows the vendor's latest.
+settings-openrouter-model-add = Add a model id
+settings-openrouter-model-wrong = “{ $model }” is not a model id: letters, digits and . _ : / ~ - only.
+settings-openrouter-small = Small model
+settings-openrouter-small-about = What Claude Code asks for its small, quick requests: titles, summaries.
+settings-openrouter-deepseek-page = DeepSeek models on OpenRouter
+settings-openrouter-models-page = All models
+settings-openrouter-note = These are this window's, for every host: DeepSeek is in the + menu on a host whose OpenRouter key is connected.
 
 terminal-menu-copy = Copy
 terminal-menu-paste = Paste
@@ -1609,6 +1634,14 @@ integration-refused = paste.dev.su refused ({ $status }): { $detail }
 integration-refused-bare = paste.dev.su refused with status { $status }.
 integration-unreachable = paste.dev.su could not be reached: { $detail }
 integration-unreadable = The answer could not be read: { $detail }
+integration-openrouter-not-connected = OpenRouter is not connected here. Connect its key in Settings, Integrations.
+integration-openrouter-not-connected-on = OpenRouter is not connected on { $host }. Connect its key in Settings, Integrations.
+integration-openrouter-unauthorized = OpenRouter did not accept the key. Connect again with a new one.
+integration-openrouter-forbidden = OpenRouter refused the key: it may be disabled, or out of credit.
+integration-openrouter-rate-limited = OpenRouter says too many requests. Try again in a minute.
+integration-openrouter-refused = OpenRouter refused ({ $status }): { $detail }
+integration-openrouter-refused-bare = OpenRouter refused with status { $status }.
+integration-openrouter-unreachable = OpenRouter could not be reached: { $detail }
 
 # Chat dictation and the daemon's pending turns.
 chat-dictate = Dictate

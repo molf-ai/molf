@@ -47,6 +47,13 @@ impl Shell {
     /// the window has several (D258), and logged with the daemon's own words — "That
     /// did not work." alone says neither what nor where (D217).
     pub fn fail(&mut self, host: HostId, error: &CallError, cx: &mut Context<Self>) {
+        self.fail_about(host, None, error, cx);
+    }
+
+    /// [`Shell::fail`] of a call about the integration `integration`: its
+    /// failure said in that service's name (D459) — the failure itself
+    /// does not say whose it is.
+    pub fn fail_about(&mut self, host: HostId, integration: Option<&str>, error: &CallError, cx: &mut Context<Self>) {
         let name = self.far_name(host);
         tracing::warn!(host, name = name.as_deref().unwrap_or("here"), "refused: {error}");
         // Another host off the link has its own row at the foot of the
@@ -61,7 +68,11 @@ impl Shell {
             return;
         }
         let named = self.daemon_named(host);
-        self.notice(crate::errors::describe_on(error, named.as_deref()), cx);
+        let words = match integration {
+            Some(id) => crate::errors::describe_for(id, error, named.as_deref()),
+            None => crate::errors::describe_on(error, named.as_deref()),
+        };
+        self.notice(words, cx);
     }
 
     /// News with the address it is about and a button that opens it, gone

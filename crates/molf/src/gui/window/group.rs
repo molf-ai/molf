@@ -413,10 +413,12 @@ impl WindowView {
         // command, as its key — in the tab in front's folder, on its host,
         // in the project the window shows. With the menu off or no agent to
         // offer, "+" is the terminal it always was.
-        let plus = if crate::gui::plus::has_menu(shell) {
+        // The host it starts on decides DeepSeek (D459): the tab in front's.
+        let (host, here) = (shell.agent_folder(self.id).0, self.id);
+        let plus = if crate::gui::plus::has_menu(shell, host) {
             plus.accessibility_label(t!("plus-new"))
                 .tooltip(t!("plus-new"))
-                .dropdown_menu(|menu, _, cx| crate::gui::plus::menu(menu, shell::shell(cx).read(cx), None))
+                .dropdown_menu(move |menu, window, cx| crate::gui::plus::menu(menu, host, here, None, window, cx))
                 .into_any_element()
         } else {
             plus.accessibility_label(t!("sessions-new-terminal"))

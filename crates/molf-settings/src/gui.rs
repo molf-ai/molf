@@ -20,6 +20,7 @@ pub struct GuiSettings {
     pub terminal: TerminalLook,
     pub sidebar: Sidebar,
     pub agent: Agent,
+    pub openrouter: OpenRouter,
     pub ports: Ports,
     pub microphone: Microphone,
     pub voice: Voice,
@@ -221,6 +222,34 @@ pub struct Agent {
     /// once, as before the menu — with both command lines and their keys
     /// kept, which emptying them would not.
     pub plus_menu: bool,
+    /// More programs in the "+" menu, after Codex and DeepSeek (D459): each
+    /// starts a terminal and types its command line there, as Codex's is.
+    pub programs: Vec<Program>,
+}
+
+/// One more entry of the "+" menu (D459). Unknown fields are left alone
+/// rather than refused, as a project's are.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Program {
+    /// What the menu says: the person's word, shown as written.
+    pub label: String,
+    /// What is typed into the new terminal's shell; its `PATH` finds it.
+    pub command: String,
+}
+
+/// Claude Code on OpenRouter's models (D459): what the "+" menu's DeepSeek
+/// offers on a host whose OpenRouter key is connected. The key is the
+/// host's (Settings → Integrations); the models are this window's.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct OpenRouter {
+    /// Model ids as OpenRouter names them, in the menu's order:
+    /// `deepseek/deepseek-v3.2`, or `~deepseek/deepseek-pro-latest` for
+    /// the vendor's latest of a kind. Each one is every tier of Claude
+    /// Code's in the session it starts. Empty: no DeepSeek in the menu.
+    pub models: Vec<String>,
+    /// The model of Claude Code's small, quick requests — titles,
+    /// summaries — in every session started from the menu.
+    pub small_model: String,
 }
 
 /// The sound of each note an agent's request makes (S11, D380): a turn

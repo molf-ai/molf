@@ -6,10 +6,11 @@
 //! clipboard, and a toast that says so with a button to open it.
 //!
 //! Every way in is hidden while the host it would publish through has
-//! nothing connected: a menu item that can only fail is not offered.
+//! nothing connected: a menu item that can only fail is not offered. So is
+//! the "+" menu's DeepSeek while the host has no OpenRouter key (D459).
 
 use gpui_kit::{ClipboardItem, Context};
-use molf_proto::{Call, CallResult, IntegrationInfo, PASTEDEV, PasteKind, PasteSource, Secret};
+use molf_proto::{Call, CallResult, IntegrationInfo, OPENROUTER, PASTEDEV, PasteKind, PasteSource, Secret};
 
 use crate::{
     gui::{shell::Shell, table::HostId},
@@ -26,6 +27,12 @@ impl Shell {
     /// paste.dev.su as `host` has it connected, if it has.
     pub fn pastedev_of(&self, host: HostId) -> Option<&IntegrationInfo> {
         self.integrations_of(host).iter().find(|info| info.id == PASTEDEV && info.connected)
+    }
+
+    /// OpenRouter as `host` has it connected, if it has (D459): its key
+    /// starts Claude Code on another vendor's models there.
+    pub fn openrouter_of(&self, host: HostId) -> Option<&IntegrationInfo> {
+        self.integrations_of(host).iter().find(|info| info.id == OPENROUTER && info.connected)
     }
 
     /// Whether publishing through `host` can work: its daemon is here and
@@ -64,13 +71,13 @@ impl Shell {
         self.request(host, call, then);
     }
 
-    pub fn disconnect_integration(&mut self, host: HostId, id: &str) {
+    pub fn disconnect_integration(&mut self, host: HostId, id: &'static str) {
         if !self.connected_to(host) {
             return;
         }
         self.request(host, Call::DisconnectIntegration { id: id.to_string() }, move |shell, result, cx| {
             if let CallResult::Error(error) = result {
-                shell.fail(host, &error, cx);
+                shell.fail_about(host, Some(id), &error, cx);
             }
         });
     }

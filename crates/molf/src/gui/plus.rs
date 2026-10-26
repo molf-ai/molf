@@ -5,25 +5,43 @@
 //! there is no menu at all: "+" opens a terminal at once, as it did before.
 //! The switch is its own, so that getting the old "+" back costs neither
 //! the agent key nor a new worktree's agent, as emptying the lines would.
+//!
+//! Between Codex and Terminal (D459): DeepSeek, a submenu of the models of
+//! `openrouter.models`, each Claude Code on that model through OpenRouter —
+//! there only while the host the "+" starts on has its OpenRouter key, as a
+//! way to publish is there only while a paste service is — and then the
+//! person's own programs of `agent.programs`. These have no key, so an item
+//! of theirs is always its own click.
 
 use std::rc::Rc;
 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::{Action, App};
+use gpui_kit::{Action, App, Context, Window};
 use molf_keymap::actions::workspace as ws_actions;
+use molf_layout::{Place, WindowId};
+use molf_proto::{Call, CallResult, OPENROUTER, WirePath, openrouter_model_ok};
 
 use crate::{
-    gui::{shell::Shell, worktrees::runs_claude},
+    gui::{
+        shell::{self, Shell},
+        table::HostId,
+        worktrees::{command_line, runs_claude},
+    },
     t,
 };
 
 /// One thing a "+" starts, in the menu's order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Start {
     /// `agent.command` (D318): Claude Code unless the person said another.
     Agent,
     /// `agent.codex_command`.
     Codex,
+    /// Claude Code on this OpenRouter model (D459): the host's daemon makes
+    /// its environment from the key it keeps.
+    OpenRouter(String),
+    /// One of `agent.programs` (D459): the command line typed.
+    Program(String),
     /// A plain shell.
     Terminal,
 }
@@ -33,8 +51,8 @@ pub(crate) enum Start {
 pub(crate) type Pick = Rc<dyn Fn(Start, &mut App)>;
 
 impl Start {
-    /// What the menu offers. An agent whose command line is empty is left
-    /// out: "Terminal" opens the same thing.
+    /// What the menu offers that has a key. An agent whose command line is
+    /// empty is left out: "Terminal" opens the same thing.
     pub fn offered(shell: &Shell) -> Vec<Start> {
         let agent = shell.agent_command().is_some().then_some(Start::Agent);
         let codex = shell.codex_command().is_some().then_some(Start::Codex);
@@ -43,54 +61,150 @@ impl Start {
 
     /// The line typed into the new terminal's shell, so that its `PATH`,
     /// the agents' shims among it, finds the program as for one typed by
-    /// hand (D318); none for a terminal.
-    pub fn line(self, shell: &Shell) -> Option<String> {
+    /// hand (D318); none for a terminal, nor for OpenRouter's, which the
+    /// daemon types itself.
+    pub fn line(&self, shell: &Shell) -> Option<String> {
         match self {
             Start::Agent => shell.agent_command(),
             Start::Codex => shell.codex_command(),
-            Start::Terminal => None,
+            Start::Program(command) => command_line(command),
+            Start::OpenRouter(_) | Start::Terminal => None,
         }
     }
 
     /// The command of the same start: its key is said beside the item, and
-    /// in the tab bar a pick is that command.
-    pub fn action(self) -> Box<dyn Action> {
+    /// in the tab bar a pick is that command. None for what has no key.
+    pub fn action(&self) -> Option<Box<dyn Action>> {
         match self {
-            Start::Agent => Box::new(ws_actions::NewAgent),
-            Start::Codex => Box::new(ws_actions::NewCodex),
-            Start::Terminal => Box::new(ws_actions::NewTerminal),
+            Start::Agent => Some(Box::new(ws_actions::NewAgent)),
+            Start::Codex => Some(Box::new(ws_actions::NewCodex)),
+            Start::Terminal => Some(Box::new(ws_actions::NewTerminal)),
+            Start::OpenRouter(_) | Start::Program(_) => None,
         }
     }
 
     /// The item's name: the product's, unless `agent.command` starts
-    /// another agent than Claude Code.
-    fn label(self, shell: &Shell) -> String {
+    /// another agent than Claude Code; a model's or a program's own.
+    fn label(&self, shell: &Shell) -> String {
         match self {
             Start::Agent if shell.agent_command().is_some_and(|line| runs_claude(&line)) => t!("plus-claude"),
             Start::Agent => t!("plus-agent"),
             Start::Codex => t!("plus-codex"),
+            Start::OpenRouter(model) => model_label(model).to_string(),
+            Start::Program(command) => command.clone(),
             Start::Terminal => t!("plus-terminal"),
         }
     }
 }
 
-/// Whether a "+" opens the menu: the person has not turned it off, and
-/// there is something besides a terminal.
-pub(crate) fn has_menu(shell: &Shell) -> bool {
-    shell.settings().agent.plus_menu && Start::offered(shell).len() > 1
+/// A model as DeepSeek's submenu shows it: the id without the leading `~`
+/// of "the latest" and without the vendor the submenu already names.
+pub(crate) fn model_label(id: &str) -> &str {
+    let id = id.strip_prefix('~').unwrap_or(id);
+    id.strip_prefix("deepseek/").unwrap_or(id)
 }
 
-/// The menu's items, read from the settings as it opens. Without `pick`
-/// an item runs its command, as its key would.
-pub(crate) fn menu(mut menu: PopupMenu, shell: &Shell, pick: Option<Pick>) -> PopupMenu {
-    for start in Start::offered(shell) {
-        let mut item = PopupMenuItem::new(start.label(shell)).action(start.action());
+/// The models DeepSeek offers on `host`: none while the host has no
+/// OpenRouter key (D459), and none that is not a model's id — the daemon
+/// would refuse it.
+fn models_on(shell: &Shell, host: HostId) -> Vec<String> {
+    if shell.openrouter_of(host).is_none() {
+        return Vec::new();
+    }
+    shell
+        .settings()
+        .openrouter
+        .models
+        .iter()
+        .map(|id| id.trim())
+        .filter(|id| openrouter_model_ok(id))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The person's programs (`agent.programs`) with a label and a command line.
+fn programs(shell: &Shell) -> Vec<(String, String)> {
+    shell
+        .settings()
+        .agent
+        .programs
+        .iter()
+        .filter_map(|program| {
+            let label = program.label.trim();
+            (!label.is_empty()).then(|| Some((label.to_string(), command_line(&program.command)?))).flatten()
+        })
+        .collect()
+}
+
+/// Whether a "+" starting on `host` opens the menu: the person has not
+/// turned it off, and there is something besides a terminal.
+pub(crate) fn has_menu(shell: &Shell, host: HostId) -> bool {
+    shell.settings().agent.plus_menu
+        && (Start::offered(shell).len() > 1 || !programs(shell).is_empty() || !models_on(shell, host).is_empty())
+}
+
+/// The menu's items for a "+" that starts on `host`, read from the
+/// settings as it opens. Without `pick` an item with a key runs its
+/// command, as its key would, and one without starts where the key of a
+/// new agent of the window `here` would.
+pub(crate) fn menu(
+    mut menu: PopupMenu,
+    host: HostId,
+    here: WindowId,
+    pick: Option<Pick>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    // Read out before a submenu, which wants the menu's context whole.
+    let (keyed, models, programs) = {
+        let shell = shell::shell(cx).read(cx);
+        let keyed: Vec<(Start, String)> =
+            Start::offered(shell).into_iter().map(|start| (start.clone(), start.label(shell))).collect();
+        (keyed, models_on(shell, host), programs(shell))
+    };
+    let picked: Pick = pick.clone().unwrap_or_else(|| {
+        Rc::new(move |start, cx| shell::later(cx, move |shell, cx| shell.launch_front(here, start, cx)))
+    });
+    for (start, label) in keyed {
+        if start == Start::Terminal {
+            if !models.is_empty() {
+                let (models, picked) = (models.clone(), picked.clone());
+                menu = menu.submenu(t!("plus-openrouter"), window, cx, move |menu, _, _| {
+                    models.iter().fold(menu, |menu, model| {
+                        let (start, picked) = (Start::OpenRouter(model.clone()), picked.clone());
+                        menu.item(
+                            PopupMenuItem::new(model_label(model).to_string())
+                                .on_click(move |_, _, cx| picked(start.clone(), cx)),
+                        )
+                    })
+                });
+            }
+            for (label, command) in &programs {
+                let (start, picked) = (Start::Program(command.clone()), picked.clone());
+                menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| picked(start.clone(), cx)));
+            }
+        }
+        let mut item = PopupMenuItem::new(label);
+        if let Some(action) = start.action() {
+            item = item.action(action);
+        }
         if let Some(pick) = pick.clone() {
-            item = item.on_click(move |_, _, cx| pick(start, cx));
+            item = item.on_click(move |_, _, cx| pick(start.clone(), cx));
         }
         menu = menu.item(item);
     }
     menu
+}
+
+/// The words of `agent.command` after its program, when that is Claude
+/// Code: what Claude Code on OpenRouter is started with too (D459) —
+/// `--dangerously-skip-permissions` as shipped. Another agent's flags are
+/// not Claude Code's.
+fn claude_flags(command: &str) -> Vec<String> {
+    if !runs_claude(command) {
+        return Vec::new();
+    }
+    command.split_whitespace().skip_while(|word| word.contains('=')).skip(1).map(str::to_string).collect()
 }
 
 impl Shell {
@@ -98,12 +212,79 @@ impl Shell {
     pub fn launch(
         &mut self,
         start: Start,
-        host: crate::gui::table::HostId,
+        host: HostId,
         cwd: std::path::PathBuf,
-        place: molf_layout::Place,
-        cx: &mut gpui_kit::Context<Self>,
+        place: Place,
+        cx: &mut Context<Self>,
     ) {
-        let line = start.line(self);
-        self.start_in(host, cwd, line, None, place, cx);
+        match start {
+            Start::OpenRouter(model) => self.start_openrouter(host, cwd, model, place, cx),
+            start => {
+                let line = start.line(self);
+                self.start_in(host, cwd, line, None, place, cx);
+            }
+        }
+    }
+
+    /// `start` where a new agent of `window` would start (D318): what the
+    /// tab bar's "+" starts that has no key of its own.
+    pub fn launch_front(&mut self, window: WindowId, start: Start, cx: &mut Context<Self>) {
+        let (host, folder) = self.agent_folder(window);
+        self.launch(start, host, folder, Place::Window(window), cx);
+    }
+
+    /// Claude Code on OpenRouter's `model` in a new terminal (D459): the
+    /// small model of the settings — the model itself when that is no
+    /// model's id — and the flags of `agent.command`. The key never comes
+    /// here: the daemon has it.
+    fn start_openrouter(
+        &mut self,
+        host: HostId,
+        cwd: std::path::PathBuf,
+        model: String,
+        place: Place,
+        _: &mut Context<Self>,
+    ) {
+        if !self.connected_to(host) {
+            return;
+        }
+        let small = self.settings().openrouter.small_model.trim().to_string();
+        let small_model = if openrouter_model_ok(&small) { small } else { model.clone() };
+        let flags = self.agent_command().map(|line| claude_flags(&line)).unwrap_or_default();
+        let target = self.spawn_place(place);
+        let call = Call::SpawnOpenRouter {
+            cwd: WirePath::new(cwd),
+            model,
+            small_model,
+            flags,
+            cols: 80,
+            rows: 24,
+            name: None,
+        };
+        self.request(host, call, move |shell, result, cx| match result {
+            CallResult::Spawned { session } => shell.show_spawned(host, session, target, cx),
+            CallResult::Error(error) => shell.fail_about(host, Some(OPENROUTER), &error, cx),
+            _ => {}
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_is_shown_without_the_latest_mark_and_its_vendor() {
+        assert_eq!(model_label("~deepseek/deepseek-pro-latest"), "deepseek-pro-latest");
+        assert_eq!(model_label("deepseek/deepseek-v3.2"), "deepseek-v3.2");
+        assert_eq!(model_label("qwen/qwen3-coder"), "qwen/qwen3-coder");
+    }
+
+    #[test]
+    fn claude_on_openrouter_takes_the_flags_of_the_claude_line_only() {
+        assert_eq!(claude_flags("claude --dangerously-skip-permissions"), ["--dangerously-skip-permissions"]);
+        assert_eq!(claude_flags("FOO=1 /usr/bin/claude --verbose -c"), ["--verbose", "-c"]);
+        assert!(claude_flags("claude").is_empty());
+        assert!(claude_flags("codex --yolo").is_empty(), "another agent's flags are not Claude Code's");
     }
 }

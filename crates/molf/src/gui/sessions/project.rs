@@ -573,7 +573,7 @@ impl SessionList {
         // What to start in the project's folder, from a menu at the button
         // (D445); with the menu off or no agent to offer, a terminal at
         // once, as before.
-        if !crate::gui::plus::has_menu(shell) {
+        if !crate::gui::plus::has_menu(shell, host) {
             let (slot, plus) = button(format!("project-new-{group}"), t!("project-new-terminal"));
             buttons.push(
                 slot.child(plus.icon(IconName::Plus).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -597,7 +597,7 @@ impl SessionList {
             .tooltip(t!("plus-new-here"))
             // The menu opens on the press; the head under it takes no click.
             .on_click(|_, _, cx| cx.stop_propagation())
-            .dropdown_menu(move |menu, _, cx| {
+            .dropdown_menu(move |menu, window, cx| {
                 menu_opened(&list, cx);
                 plus_opened(&list, fold.clone(), cx);
                 let (root, space, list) = (root.clone(), space.clone(), list.clone());
@@ -612,7 +612,7 @@ impl SessionList {
                     });
                     let _ = list.update(cx, |this, cx| this.keyboard_to_terminal(cx));
                 });
-                crate::gui::plus::menu(menu, shell::shell(cx).read(cx), Some(pick))
+                crate::gui::plus::menu(menu, host, here, Some(pick), window, cx)
             });
         buttons.push(slot.child(plus).into_any_element());
         buttons
@@ -1028,7 +1028,7 @@ fn start_item(
     space: Space,
 ) -> PopupMenuItem {
     PopupMenuItem::new(label).on_click(move |_, _, cx| {
-        let (path, space) = (path.clone(), space.clone());
+        let (start, path, space) = (start.clone(), path.clone(), space.clone());
         shell::later(cx, move |shell, cx| {
             shell.enter_space(here, Some(space), cx);
             shell.launch(start, host, path, Place::Window(here), cx)

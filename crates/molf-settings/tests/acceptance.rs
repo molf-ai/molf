@@ -549,6 +549,70 @@ fn the_plus_menu_is_on_unless_the_person_turns_it_off() {
     assert!(store.settings().agent.plus_menu, "a bad value keeps the default");
 }
 
+/// D459: the "+" menu's DeepSeek offers OpenRouter's DeepSeek models
+/// unless the person lists others — the list replaced whole, not added to —
+/// with the flash model for the small requests; a value of the wrong type
+/// keeps the default and is said.
+#[test]
+fn openrouter_models_are_deepseeks_unless_the_person_lists_others() {
+    const SHIPPED: [&str; 5] = [
+        "~deepseek/deepseek-pro-latest",
+        "~deepseek/deepseek-flash-latest",
+        "deepseek/deepseek-v4-pro-0813",
+        "deepseek/deepseek-v4.1-flash-1017",
+        "deepseek/deepseek-v3.2",
+    ];
+    const FLASH: &str = "~deepseek/deepseek-flash-latest";
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert_eq!(store.settings().openrouter.models, SHIPPED);
+    assert_eq!(store.settings().openrouter.small_model, FLASH);
+    let schema = molf_settings::schema::document_schema::<GuiSettings>(Platform::Linux);
+    assert_eq!(schema["$defs"]["OpenRouter"]["properties"]["models"]["default"], json!(SHIPPED));
+    assert_eq!(schema["$defs"]["OpenRouter"]["properties"]["small_model"]["type"], "string");
+
+    fs::write(&file, r#"{ "openrouter": { "models": ["deepseek/deepseek-v3.2"], "small_model": "x/y" } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert!(store.snapshot().problems.is_empty(), "{:?}", store.snapshot().problems);
+    assert_eq!(store.settings().openrouter.models, ["deepseek/deepseek-v3.2"], "replaced, not added to");
+    assert_eq!(store.settings().openrouter.small_model, "x/y");
+
+    fs::write(&file, r#"{ "openrouter": { "models": "deepseek/deepseek-v3.2", "small_model": 3 } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    let mut bad: Vec<&str> = store.snapshot().problems.iter().filter_map(key).collect();
+    bad.sort();
+    assert_eq!(bad, ["openrouter.models", "openrouter.small_model"]);
+    assert_eq!(store.settings().openrouter.models, SHIPPED, "a bad value keeps the default");
+    assert_eq!(store.settings().openrouter.small_model, FLASH);
+}
+
+/// D459: more programs in the "+" menu, none unless the person names them,
+/// each a label and the command line typed; one of another shape is said
+/// and the list keeps its default.
+#[test]
+fn more_programs_for_the_plus_menu_are_the_persons_own() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert!(store.settings().agent.programs.is_empty());
+    let schema = molf_settings::schema::document_schema::<GuiSettings>(Platform::Linux);
+    assert_eq!(schema["$defs"]["Agent"]["properties"]["programs"]["default"], json!([]));
+
+    fs::write(&file, r#"{ "agent": { "programs": [ { "label": "fleffy-agent", "command": "fleffy-agent" } ] } }"#)
+        .unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert!(store.snapshot().problems.is_empty(), "{:?}", store.snapshot().problems);
+    let programs = &store.settings().agent.programs;
+    assert_eq!(programs, &[gui::Program { label: "fleffy-agent".into(), command: "fleffy-agent".into() }]);
+    assert_eq!(store.settings().agent.command, "claude --dangerously-skip-permissions", "the rest of the section kept");
+
+    fs::write(&file, r#"{ "agent": { "programs": [ { "label": "x" } ] } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert_eq!(store.snapshot().problems.iter().filter_map(key).collect::<Vec<_>>(), ["agent.programs"]);
+    assert!(store.settings().agent.programs.is_empty(), "a bad value keeps the default");
+}
+
 /// D380: a sound for a finished turn and one for a question, Glass and
 /// Ping unless the person says otherwise, at a volume of their own; a path
 /// that names no audio file, or a volume out of range, keeps the default.

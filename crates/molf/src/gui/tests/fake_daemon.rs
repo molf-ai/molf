@@ -115,6 +115,8 @@ pub(super) struct StandIn {
     /// paste.dev.su as this host has it (D400): `None` is not connected.
     /// The stand-in speaks no HTTP: any token connects.
     pub(super) pastedev: RefCell<Option<molf_proto::IntegrationInfo>>,
+    /// OpenRouter as this host has it (D459), the same way.
+    pub(super) openrouter: RefCell<Option<molf_proto::IntegrationInfo>>,
 
     /// The files `ReadFile` reads (D449), by absolute path; a relative
     /// path is read in the session's folder, as the daemon reads it.
@@ -175,17 +177,28 @@ impl StandIn {
         }
     }
 
-    /// The integrations as this daemon tells them.
+    /// The integrations as this daemon tells them: both, connected or not.
     pub(super) fn integrations(&self) -> Vec<molf_proto::IntegrationInfo> {
-        let none = molf_proto::IntegrationInfo {
-            id: molf_proto::PASTEDEV.into(),
+        let none = |id: &str| molf_proto::IntegrationInfo {
+            id: id.into(),
             connected: false,
             account: None,
             base_url: None,
             unverified: false,
             problem: None,
         };
-        vec![self.pastedev.borrow().clone().unwrap_or(none)]
+        vec![
+            self.pastedev.borrow().clone().unwrap_or_else(|| none(molf_proto::PASTEDEV)),
+            self.openrouter.borrow().clone().unwrap_or_else(|| none(molf_proto::OPENROUTER)),
+        ]
+    }
+
+    /// The integration of `id` as this daemon holds it.
+    fn integration_of(&self, id: &str) -> &RefCell<Option<molf_proto::IntegrationInfo>> {
+        match id {
+            molf_proto::OPENROUTER => &self.openrouter,
+            _ => &self.pastedev,
+        }
     }
 
     /// What an integration call does here, and the change it tells.
@@ -195,19 +208,21 @@ impl StandIn {
             (CallResult::Integrations { list }, vec![Update::StateChanged(change)])
         };
         match call {
-            Call::ConnectIntegration { base_url, .. } => {
-                *self.pastedev.borrow_mut() = Some(molf_proto::IntegrationInfo {
-                    id: molf_proto::PASTEDEV.into(),
+            Call::ConnectIntegration { id, base_url, .. } => {
+                let usual =
+                    if id == molf_proto::OPENROUTER { "https://openrouter.ai/api" } else { "https://paste.dev.su" };
+                *self.integration_of(&id).borrow_mut() = Some(molf_proto::IntegrationInfo {
+                    id: id.clone(),
                     connected: true,
                     account: Some("tester".into()),
-                    base_url: Some(base_url.unwrap_or_else(|| "https://paste.dev.su".into())),
+                    base_url: Some(base_url.unwrap_or_else(|| usual.into())),
                     unverified: false,
                     problem: None,
                 });
                 told(self.integrations())
             }
-            Call::DisconnectIntegration { .. } => {
-                *self.pastedev.borrow_mut() = None;
+            Call::DisconnectIntegration { id } => {
+                *self.integration_of(&id).borrow_mut() = None;
                 told(self.integrations())
             }
             Call::PublishPaste { .. } if self.pastedev.borrow().is_some() => {
@@ -397,6 +412,37 @@ impl StandIn {
                 accounts.active = dir;
                 let change = molf_proto::StateChange::of_accounts(provider, accounts.clone());
                 (CallResult::Ok, vec![Update::StateChanged(change)])
+            }
+            // Claude Code on OpenRouter (D459): a terminal in its folder, as
+            // `Spawn` answers; the line and the key are the daemon's. Refused
+            // as the daemon refuses it on a host without the key.
+            Call::SpawnOpenRouter { .. } if self.openrouter.borrow().is_none() => (
+                CallResult::Error(molf_proto::CallError::integration(molf_proto::IntegrationFailure::NotConnected)),
+                Vec::new(),
+            ),
+            Call::SpawnOpenRouter { cwd, .. } => {
+                let mut next = self.next.borrow_mut();
+                *next += 1;
+                let info = SessionInfo {
+                    id: molf_proto::SessionId(*next),
+                    incarnation: 1,
+                    name: format!("session {next}"),
+                    user_name: None,
+                    cwd,
+                    title: String::new(),
+                    cols: 80,
+                    rows: 24,
+                    lifecycle: molf_proto::Lifecycle::Running,
+                    agent: None,
+                    pinned: false,
+                    repo: None,
+                    ports: None,
+                    port_details: None,
+                    queued: Vec::new(),
+                    last_reply: None,
+                };
+                sessions.push(info.clone());
+                (CallResult::Spawned { session: info.clone() }, vec![Update::SessionAdded { session: info }])
             }
             // A new account's terminal (D372): a shell in home, as `Spawn`
             // answers; the login itself is the daemon's.

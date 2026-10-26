@@ -29,9 +29,10 @@ pub fn describe_on(error: &CallError, host: Option<&str>) -> String {
             Some(host) => t!("error-unsupported-on", host = host),
             None => t!("error-unsupported"),
         },
-        // An integration says why in its own terms (D400).
+        // An integration says why in its own terms (D400); one a caller
+        // does not name is paste.dev.su, whose publishing ends here.
         ErrorCode::Failed if error.integration_failure().is_some() => {
-            describe_integration(error.integration_failure().expect("checked"), host)
+            describe_integration(molf_proto::PASTEDEV, error.integration_failure().expect("checked"), host)
         }
         // `Transcribe` says why in its own terms (V6); the details in slots
         // are the service's words, quoted, not ours to translate.
@@ -98,13 +99,28 @@ pub fn describe_on(error: &CallError, host: Option<&str>) -> String {
     }
 }
 
-/// Why an integration call did nothing (D400). The service's and the
-/// transport's words go into slots quoted; a status is a code, shown as it
-/// is.
-pub fn describe_integration(failure: &molf_proto::IntegrationFailure, host: Option<&str>) -> String {
+/// [`describe_on`] of a call about the integration `id`: a failure of the
+/// integration's said in its service's name (D459).
+pub fn describe_for(id: &str, error: &CallError, host: Option<&str>) -> String {
+    match error.integration_failure() {
+        Some(failure) => describe_integration(id, failure, host),
+        None => describe_on(error, host),
+    }
+}
+
+/// Why a call about the integration `id` did nothing (D400). The service's
+/// and the transport's words go into slots quoted; a status is a code,
+/// shown as it is. A sentence that names the service is whole for each one
+/// (D459); any id but OpenRouter's is paste.dev.su's.
+pub fn describe_integration(id: &str, failure: &molf_proto::IntegrationFailure, host: Option<&str>) -> String {
     use molf_proto::IntegrationFailure as F;
+    let openrouter = id == molf_proto::OPENROUTER;
     match failure {
         F::UnknownIntegration => t!("integration-unknown"),
+        F::NotConnected if openrouter => match host {
+            Some(host) => t!("integration-openrouter-not-connected-on", host = host),
+            None => t!("integration-openrouter-not-connected"),
+        },
         F::NotConnected => match host {
             Some(host) => t!("integration-not-connected-on", host = host),
             None => t!("integration-not-connected"),
@@ -113,13 +129,23 @@ pub fn describe_integration(failure: &molf_proto::IntegrationFailure, host: Opti
         F::BadBaseUrl => t!("integration-bad-base-url"),
         F::Empty => t!("integration-empty"),
         F::TooLarge { limit } => t!("integration-too-large", limit = limit.to_string()),
+        F::Refused { status: 401, .. } if openrouter => t!("integration-openrouter-unauthorized"),
         F::Refused { status: 401, .. } => t!("integration-unauthorized"),
+        F::Refused { status: 403, .. } if openrouter => t!("integration-openrouter-forbidden"),
         F::Refused { status: 403, .. } => t!("integration-forbidden"),
+        F::Refused { status: 429, .. } if openrouter => t!("integration-openrouter-rate-limited"),
         F::Refused { status: 429, .. } => t!("integration-rate-limited"),
+        F::Refused { status, message: Some(message), .. } if openrouter => {
+            t!("integration-openrouter-refused", status = status.to_string(), detail = message.as_str())
+        }
         F::Refused { status, message: Some(message), .. } => {
             t!("integration-refused", status = status.to_string(), detail = message.as_str())
         }
+        F::Refused { status, message: None, .. } if openrouter => {
+            t!("integration-openrouter-refused-bare", status = status.to_string())
+        }
         F::Refused { status, message: None, .. } => t!("integration-refused-bare", status = status.to_string()),
+        F::Unreachable { detail } if openrouter => t!("integration-openrouter-unreachable", detail = detail.as_str()),
         F::Unreachable { detail } => t!("integration-unreachable", detail = detail.as_str()),
         F::Unreadable { detail } => t!("integration-unreadable", detail = detail.as_str()),
     }

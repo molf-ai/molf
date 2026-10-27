@@ -9,6 +9,35 @@
 
 ## Записи
 
+- **2026-10-27** — Claude Code на моделях OpenRouter из меню «+» (D459).
+  Владелец хочет иногда работать на DeepSeek через OpenRouter со всем,
+  что flof даёт сессии Claude Code, и своего агента `fleffy-agent` в том
+  же меню. OpenRouter — вторая интеграция хоста: ключ хранится, как
+  токен paste.dev.su, проверяется `GET /api/v1/key`, MCP-сервер агентов
+  от него не появляется. Новый вызов `SpawnOpenRouter`: демон сам
+  собирает окружение вкладки из ключа (адрес, ключ, пустой
+  `ANTHROPIC_API_KEY`, модель во всех уровнях, малая — для haiku), своя
+  папка Claude Code `<state>/openrouter/claude` с пропущенным
+  онбордингом, у приглашения набрано `claude <флаги> --model <модель>` —
+  ключа нет ни в строке, ни в `sessions.json`, ни в журнале. Сессия
+  помечена и после перезапуска демона возвращается на OpenRouter, без
+  ключа — простой оболочкой; аккаунты человека её не трогают. В окне —
+  подменю «DeepSeek» между Codex и Terminal на хосте с ключом,
+  `openrouter.models`/`small_model` и `agent.programs` в `settings.json`,
+  вторая карточка и раздел моделей в Settings → Integrations. Протокол
+  изменился: отпечаток новый, окно, демон и приложение телефона
+  пересобираются вместе. Проверки на opolelink (Rust 1.95.0):
+  `cargo test` — `molf-proto` **63 passed**, `molf-settings` **70
+  passed**, `molf-agents` **76 passed**, `molf-core` **129 passed**,
+  `molf-server` **509 passed, 6 ignored** (новые `tests/openrouter.rs`
+  — 3, `tests/integrations.rs` — 9), `molf` **450 passed, 3 ignored**
+  (гейт каталога — 5 passed); всего **1297 passed, 0 failed, 9
+  ignored**. `cargo fmt --check` чистый; clippy изменённых крейтов без
+  новых предупреждений (прежнее «too many lines» у `Connection::call`
+  осталось, функция выросла на строку). С настоящим ключом OpenRouter,
+  настоящим Claude Code и меню на Mac не проверено — приёмка 11–14
+  [integrations.md](spec/integrations.md); `cargo xtask live` не
+  запускался.
 - **2026-10-22** — файлы на хост идут со скоростью канала (D458).
   Владелец: режим чата завис, фотки уходят очень долго. Замер: вверх до
   opolelink 24–61 КБ/с при RTT 340 мс, вниз около 566 КБ/с, остальной

@@ -122,7 +122,21 @@
 меню нет (D445); обе строки правятся и на странице агента в окне
 настроек (C16); `agent.plus_menu: false` — `+` полосы вкладок и шапки
 проекта сразу открывают терминал, без меню, а строки агентов и их
-клавиши остаются (D445; только в файле, в окне настроек строки нет); `microphone.device` — вход по имени, которое
+клавиши остаются (D445; только в файле, в окне настроек строки нет);
+`agent.programs` — ещё пункты меню `+` после Codex и DeepSeek:
+`[{ "label", "command" }]`, по умолчанию пусто; пункт открывает терминал
+и набирает в него `command`, как Codex (D459; только в файле);
+`openrouter.models` — модели подменю «DeepSeek» меню `+`, как их называет
+OpenRouter (`~deepseek/deepseek-pro-latest` — последняя модель вида), по
+умолчанию пять DeepSeek: `~deepseek/deepseek-pro-latest`,
+`~deepseek/deepseek-flash-latest`, `deepseek/deepseek-v4-pro-0813`,
+`deepseek/deepseek-v4.1-flash-1017`, `deepseek/deepseek-v3.2`; пусто —
+DeepSeek в меню нет; `openrouter.small_model` — модель малых запросов
+Claude Code (заголовки, сводки), по умолчанию
+`~deepseek/deepseek-flash-latest`. Обе — окна, одни для всех хостов;
+ключ OpenRouter — у каждого хоста свой, в интеграциях
+([integrations.md](integrations.md) IN16–IN19, D459); правятся и в
+Settings → Integrations, раздел «DeepSeek on OpenRouter»; `microphone.device` — вход по имени, которое
 даёт звуковой стек, `null` — системный по умолчанию ([voice.md](voice.md)
 V3); `voice.host` — на каком хосте распознаётся диктовка, по имени
 хоста в окне, `null` — само ([voice.md](voice.md), [remote.md](remote.md)
@@ -152,7 +166,8 @@ S20); `hosts` — другие хосты окна, по имени для
 машины в ОС ([remote.md](remote.md) RM7a, D218); `agents.track: false` — новые сессии без шимов агентов, агент
 работает как обычная программа ([sessions.md](sessions.md));
 `integrations.agents: false` — агенты хоста не получают MCP-сервер flof,
-токены интеграций остаются ([integrations.md](integrations.md) IN12, D404).
+токены интеграций остаются ([integrations.md](integrations.md) IN12, D404);
+OpenRouter на этот ключ не смотрит: инструментов у него нет (D459).
 Токенов в `daemon.json` нет: они у демона в каталоге состояния (D401). Секция
 `sessions` из первой версии стала `agents` (D155): совместимости нет, в
 старом файле она — неизвестный ключ.
@@ -643,6 +658,19 @@ Settings → хост → Accounts: по карточке Claude Code и Codex, 
 с `agent.plus_menu: false` оба `+` сразу открывают терминал, клавиша
 агента набирает свою строку, `true` возвращает меню на лету. Вживую на
 Mac не проверялось.
+
+**Проверено для D459.** Слой 1:
+`openrouter_models_are_deepseeks_unless_the_person_lists_others` — пять
+моделей и малая по умолчанию (и в схеме), список человека заменяет
+умолчание целиком, строка вместо списка и число вместо малой — две
+проблемы и умолчания; `more_programs_for_the_plus_menu_are_the_persons_own`
+— `agent.programs` пуст по умолчанию (и в схеме), программа человека
+читается без проблем и не трогает остальных ключей `agent`, программа без
+`command` — проблема `agent.programs` и пустой список;
+`the_two_owners_share_no_key` — ни `openrouter.*`, ни `agent.programs` нет
+в `daemon.json`. Слой 2: `the_integrations_page_edits_the_models_deepseek_offers`
+— модель добавляется в `settings.json`, не-идентификатор сказан и не
+записан, малая модель пишется Enter.
 
 ## Из архива
 

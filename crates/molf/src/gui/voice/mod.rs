@@ -334,7 +334,8 @@ impl Shell {
         let window = self.window_of_session(target.session).unwrap_or_else(|| self.active_window());
         let (Some(view), Some(handle)) = (view, self.handle(window)) else {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
-            return self.notice(t!("voice-terminal-gone"), cx);
+            // Nothing is lost: the text waits in the clipboard (D157: news).
+            return self.inform(t!("voice-terminal-gone"), cx);
         };
         // Outside the shell's update: the paste may open a dialog, which
         // updates the window.

@@ -21,6 +21,23 @@ pub fn place(problem: &Problem) -> String {
     }
 }
 
+/// Whether a problem is D157's error — the file is not applied as a whole,
+/// or what should be kept may be lost — rather than a warning: one entry
+/// passed over while the rest works.
+pub fn is_error(kind: &ProblemKind) -> bool {
+    matches!(
+        kind,
+        ProblemKind::Read { .. } | ProblemKind::Syntax { .. } | ProblemKind::NotAnObject | ProblemKind::Unrepairable
+    )
+}
+
+/// The same for the daemon's: without its key no phone is let in; an entry
+/// of `net.listen` passed over, or sessions left for a newer daemon, leave
+/// the rest working.
+pub fn daemon_is_error(problem: &DaemonProblem) -> bool {
+    matches!(problem, DaemonProblem::NetIdentity { .. })
+}
+
 /// What, as a sentence.
 pub fn message(kind: &ProblemKind) -> String {
     match kind {
@@ -144,6 +161,19 @@ pub fn not_saved(error: &ApplyError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D157: a file not applied is red; a key passed over is a warning.
+    #[test]
+    fn a_file_not_applied_is_an_error_and_a_key_passed_over_a_warning() {
+        assert!(is_error(&ProblemKind::Syntax { detail: String::new() }));
+        assert!(!is_error(&ProblemKind::UnknownKey { key: "x".into(), near: None }));
+        assert!(!is_error(&ProblemKind::BadBinding));
+        assert!(daemon_is_error(&DaemonProblem::NetIdentity {
+            path: molf_proto::WirePath::new("/k"),
+            detail: String::new()
+        }));
+        assert!(!daemon_is_error(&DaemonProblem::NewerSessions { count: 1 }));
+    }
 
     /// D250: an old section names its new name, whole, in the window's
     /// words.

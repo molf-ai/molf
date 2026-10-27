@@ -487,9 +487,10 @@ impl Shell {
                 }
                 cx.notify();
             }
-            // A phone came in through the pairing dialog or `molf --pair`
-            // (MB4): said where the person is, whichever of the two it was.
-            Update::DevicePaired { device } => self.notice(t!("device-paired", name = device.name), cx),
+            // A phone came in: the pairing dialog — `molf --pair` opens one
+            // too — already shows it with its check mark, and a toast here
+            // would say it a second time, behind that dialog (D157).
+            Update::DevicePaired { .. } => {}
             Update::PairingClosed { id, reason } => self.pairing_closed(id, reason, cx),
             Update::DaemonSettings(state) => self.take_daemon_settings(host, state, cx),
         }

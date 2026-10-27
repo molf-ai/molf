@@ -2,7 +2,7 @@
 //! it about this machine's daemon, and the panel for a daemon of another
 //! build.
 
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::{AnyElement, App, SharedString, div, prelude::*};
 use molf_keymap::actions::{settings as settings_actions, workspace as ws_actions};
 use molf_layout::WindowId;
@@ -25,6 +25,12 @@ impl WindowView {
     pub(super) fn top_bar(&self, shell: &Shell, cx: &App) -> AnyElement {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
         let theme = cx.theme();
+        // The badge is coloured by the worst of them (D157).
+        let error = shell.config_problems().iter().any(|problem| crate::gui::problems::is_error(&problem.kind))
+            || shell
+                .hosts()
+                .into_iter()
+                .any(|host| shell.daemon_problems_of(host).iter().any(crate::gui::problems::daemon_is_error));
         let problems: Vec<(SharedString, SharedString)> = shell
             .config_problems()
             .iter()
@@ -55,7 +61,8 @@ impl WindowView {
             Button::new("config-problems")
                 .debug_selector(|| "config-problems".into())
                 .label(SharedString::from(t!("config-problems", count = count)))
-                .danger()
+                .when(error, |button| button.danger())
+                .when(!error, |button| button.warning())
                 .xsmall()
                 .on_click(move |_, window, cx| {
                     let problems = problems.clone();
@@ -228,15 +235,20 @@ impl WindowView {
             return None;
         }
         let theme = cx.theme();
+        // A wait is grey; what did not happen is red, with its sign (D157).
+        let error = status.level == molf_core::status::Level::Error;
+        let (background, text) =
+            if error { (theme.danger.opacity(0.12), theme.danger) } else { (theme.secondary, theme.muted_foreground) };
         Some(
             h_flex()
                 .w_full()
                 .px_3()
                 .py_1()
-                .gap_3()
+                .gap_2()
                 .text_sm()
-                .bg(theme.secondary)
-                .text_color(theme.muted_foreground)
+                .bg(background)
+                .text_color(text)
+                .when(error, |this| this.child(Icon::new(IconName::CircleX).size_4().text_color(text)))
                 .child(div().flex_1().child(status.title))
                 .into_any_element(),
         )

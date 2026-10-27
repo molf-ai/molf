@@ -564,8 +564,9 @@ pub enum Update {
     /// To every subscriber: a part of `DaemonState` other than the list is
     /// different now (D259).
     StateChanged(StateChange),
-    /// To every subscriber: a phone was just paired, for the window's
-    /// notification (MB4). A phone gets it too and has no use for it.
+    /// To every subscriber: a phone was just paired (MB4). The window's
+    /// pairing dialog already learns it from `PairingClosed`, so no client
+    /// acts on it today — a devices list that should follow pairing would.
     DevicePaired {
         device: DeviceInfo,
     },

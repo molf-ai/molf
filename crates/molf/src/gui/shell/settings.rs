@@ -120,7 +120,7 @@ impl Shell {
     /// "Send test notification": one note now, the way a waiting agent's
     /// would come, with the sound the settings give it. Without a desktop
     /// to show it the settings window says so (D157: a toast where the
-    /// person acted).
+    /// person acted, which `inform` finds).
     pub fn test_notification(&mut self, cx: &mut Context<Self>) {
         let note = notify::Note {
             title: t!("notify-test-title"),
@@ -128,7 +128,7 @@ impl Shell {
             quiet: self.settings().agent.sound == Sound::Never,
         };
         let Some(desktop) = &self.desktop else {
-            return self.settings_toast(t!("notify-unavailable"), cx);
+            return self.inform(t!("notify-unavailable"), cx);
         };
         desktop.show(TEST_NOTE, note, cx);
         #[cfg(target_os = "macos")]
@@ -139,20 +139,11 @@ impl Shell {
             });
             cx.spawn(async move |this, cx| {
                 if answered.await == Ok(false) {
-                    let _ = this.update(cx, |shell: &mut Shell, cx| shell.settings_toast(t!("notify-denied"), cx));
+                    let _ = this.update(cx, |shell: &mut Shell, cx| shell.inform(t!("notify-denied"), cx));
                 }
             })
             .detach();
         }
-    }
-
-    /// A word in the settings window, where the person acted (D157).
-    fn settings_toast(&self, text: String, cx: &mut Context<Self>) {
-        let Some((handle, _)) = self.settings_window.clone() else { return };
-        let _ = handle.update(cx, |_, window, cx| {
-            use gpui_kit::component::WindowExt as _;
-            window.push_notification(gpui_kit::component::notification::Notification::info(text), cx);
-        });
     }
 }
 

@@ -58,10 +58,16 @@ impl Shell {
     }
 }
 
-/// The notices waiting for a window, into the active one.
+/// The notices waiting for a window, into the one the person is in (D157):
+/// the settings window when it has the focus — a change made there that
+/// was not saved, said behind it in the main window, was never seen —
+/// else the active main window.
 pub(in crate::gui) fn show_notices(cx: &mut App) {
     let shell = shell(cx);
-    let Some(handle) = shell.read(cx).handle(shell.read(cx).layout.model().active_window()) else { return };
+    let main = shell.read(cx).handle(shell.read(cx).layout.model().active_window());
+    let settings = shell.read(cx).settings_window().map(|(handle, _)| handle);
+    let focused = cx.active_window();
+    let Some(handle) = focused.filter(|focused| Some(*focused) == settings).or(main) else { return };
     let notices = shell.update(cx, |shell, _| std::mem::take(&mut shell.notices));
     if notices.is_empty() {
         return;

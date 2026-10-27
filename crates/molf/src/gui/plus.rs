@@ -17,9 +17,10 @@
 //!
 //! What the person does not use, they tick off (D460): a right click on
 //! either "+" opens the chooser — every entry that "+" could offer but a
-//! terminal, ticked while it is shown — and a click writes
-//! `agent.plus_hidden`. The empty island leaves out the same. The keys stay:
-//! hiding is the menu's, not the command's.
+//! terminal, ticked while it is shown — and the menu ends in the same
+//! chooser, a submenu; a click writes `agent.plus_hidden`. The empty island
+//! leaves out the same. The keys stay: hiding is the menu's, not the
+//! command's.
 
 use std::rc::Rc;
 
@@ -235,10 +236,18 @@ fn entries(shell: &Shell, host: HostId) -> Vec<Entry> {
 }
 
 /// The chooser of a "+" starting on `host` (D460), which a right click on
-/// it opens: "Show in +", then each entry it could offer, ticked while it
-/// does; a click ticks it off or on, in the window's `settings.json`.
-/// Nothing to choose, no items — and an empty menu is not drawn.
-pub(crate) fn chooser(mut menu: PopupMenu, host: HostId, cx: &mut Context<PopupMenu>) -> PopupMenu {
+/// it opens: "Show in +", then each entry it could offer. Nothing to
+/// choose, no items — and an empty menu is not drawn.
+pub(crate) fn chooser(menu: PopupMenu, host: HostId, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    if entries(shell::shell(cx).read(cx), host).is_empty() {
+        return menu;
+    }
+    choices(menu.label(t!("plus-show-in")), host, cx)
+}
+
+/// Each entry a "+" starting on `host` could offer, ticked while it does;
+/// a click ticks it off or on, in the window's `settings.json`.
+fn choices(mut menu: PopupMenu, host: HostId, cx: &mut Context<PopupMenu>) -> PopupMenu {
     let items: Vec<(Entry, String, bool)> = {
         let shell = shell::shell(cx).read(cx);
         entries(shell, host)
@@ -249,10 +258,6 @@ pub(crate) fn chooser(mut menu: PopupMenu, host: HostId, cx: &mut Context<PopupM
             })
             .collect()
     };
-    if items.is_empty() {
-        return menu;
-    }
-    menu = menu.label(t!("plus-show-in"));
     for (entry, label, shown) in items {
         // Named for the window's tests, as the chat's choices are: an item
         // without a key has nothing else to be found by.
@@ -322,7 +327,10 @@ pub(crate) fn menu(
         }
         menu = menu.item(item);
     }
-    menu
+    // The ticks where a click on "+" goes too (D460): the owner asked for
+    // them there. Last, under a line, so that every item above keeps its
+    // place; a right click on "+" opens them alone.
+    menu.separator().submenu(t!("plus-show-in"), window, cx, move |menu, _, cx| choices(menu, host, cx))
 }
 
 /// The words of `agent.command` after its program, when that is Claude

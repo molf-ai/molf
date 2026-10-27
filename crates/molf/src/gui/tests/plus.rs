@@ -552,6 +552,36 @@ fn a_right_click_on_the_plus_ticks_codex_off_and_on(cx: &mut TestAppContext) {
     assert!(menu_open(cx, window), "Codex back in the menu");
 }
 
+/// D460: a click on "+" reaches the ticks too — the owner asked for them
+/// there — as the menu's last item, under a line, a submenu: every start
+/// above keeps its place and its key. The tab bar's and a head's alike.
+#[gpui_kit::test]
+fn the_plus_menu_ends_in_the_chooser(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_in_app(cx, daemon.clone(), SETTINGS);
+    let before = spawned_in(&daemon).len();
+    press(cx, window, "tab-plus");
+    assert!(menu_open(cx, window), "the starts, each with its key");
+    assert!(!has(cx, window, "plus-show-codex"), "the chooser folded");
+    cx.simulate_keystrokes(window, "up right");
+    cx.run_until_parked();
+    assert!(has(cx, window, "plus-show-agent") && has(cx, window, "plus-show-codex"), "the last item opens it");
+    cx.simulate_keystrokes(window, "down enter");
+    cx.run_until_parked();
+    assert_eq!(hidden(cx), ["codex"]);
+    assert!(!has(cx, window, TERMINAL_KEY), "the menu goes with the choice");
+    assert_eq!(spawned_in(&daemon).len(), before, "nothing started");
+    assert!(submitted(&daemon).is_empty());
+
+    press_head_plus(cx, window, 1);
+    assert!(has(cx, window, CLAUDE_KEY) && !has(cx, window, CODEX_KEY));
+    cx.simulate_keystrokes(window, "up right down enter");
+    cx.run_until_parked();
+    assert!(hidden(cx).is_empty(), "Codex ticked back on from a head's menu");
+    press(cx, window, "tab-plus");
+    assert!(menu_open(cx, window));
+}
+
 /// D460: a right click on a project head's "+" is its chooser, not the
 /// head's menu, which a right click on the head itself still opens; the
 /// agent ticked off there leaves both "+" menus, and with everything

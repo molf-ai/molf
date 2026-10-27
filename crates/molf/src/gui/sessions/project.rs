@@ -1,7 +1,8 @@
 //! A folder of the list (S12, D290): its head — the project's mark in its
 //! colour or its image (D393), its name, what its agents are doing (D390),
 //! how many sessions, and on hover the chevron that folds it and a "+" for
-//! Claude Code, Codex or a terminal in its folder (D445) — a line per
+//! Claude Code, Codex, DeepSeek, the person's programs or a terminal in its
+//! folder (D445, D459) — a line per
 //! worktree sessions work in, over its rows, the ones nobody works in
 //! folded into one line (D332, D391), and
 //! under the rows, while no agent works there, the agents' past
@@ -516,8 +517,8 @@ impl SessionList {
 
     /// A head's buttons under the pointer: the clean-up when some of its
     /// worktrees are old (D352, where the broom stands at rest), an agent
-    /// in its folder (D318) and "+" — Claude Code, Codex or a terminal there
-    /// (D445). None for "Other".
+    /// in its folder (D318) and "+" — Claude Code, Codex, DeepSeek, the
+    /// person's programs or a terminal there (D445, D459). None for "Other".
     fn head_actions(
         &self,
         folder: &ListFolder,
@@ -571,8 +572,9 @@ impl SessionList {
         }
         let space = folder.space();
         // What to start in the project's folder, from a menu at the button
-        // (D445); with the menu off or no agent to offer, a terminal at
-        // once, as before.
+        // (D445); with the menu off or nothing but a terminal to offer (no
+        // agent line, no program, no DeepSeek on the project's host), a
+        // terminal at once, as before.
         if !crate::gui::plus::has_menu(shell, host) {
             let (slot, plus) = button(format!("project-new-{group}"), t!("project-new-terminal"));
             buttons.push(

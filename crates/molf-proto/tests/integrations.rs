@@ -197,3 +197,31 @@ fn a_model_id_is_openrouters_words_and_nothing_a_shell_would_read() {
     }
     assert!(openrouter_model_ok(&"m".repeat(128)));
 }
+
+#[test]
+fn a_flag_for_claude_on_openrouter_is_a_plain_word_and_never_a_model() {
+    for good in ["--dangerously-skip-permissions", "--permission-mode=plan", "--verbose", "-c", "opus", "--models"] {
+        assert!(openrouter_flag_ok(good), "{good}");
+    }
+    let bad = [
+        "",
+        "--a b",
+        "--x;id",
+        "$(id)",
+        "`id`",
+        "--a'b",
+        "\"be",
+        "~",
+        "~/notes",
+        "#x",
+        "--x\n",
+        "--a|b",
+        "--a&b",
+        "--a>b",
+        "--model",
+        "--model=opus",
+    ];
+    for bad in bad {
+        assert!(!openrouter_flag_ok(bad), "{bad:?}");
+    }
+}

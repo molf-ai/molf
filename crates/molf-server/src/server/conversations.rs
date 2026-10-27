@@ -63,7 +63,7 @@ impl Connection {
             // The Undo.
             Call::RestoreConversation { trashed } => Box::new(move |hub| {
                 let home = hub.dirs.home.clone().ok_or(ConversationFailure::NotFound)?;
-                trash::restore(&home, &trash::dir(&hub.dirs.state), &trashed)?;
+                trash::restore(&home, &own(hub), &trash::dir(&hub.dirs.state), &trashed)?;
                 Ok(CallResult::Ok)
             }),
             other => answer(CallResult::Error(CallError::failed(format!("not a conversation call: {other:?}")))),
@@ -100,7 +100,7 @@ impl Connection {
                 return Err(ConversationFailure::DidNotStop);
             }
             let home = hub.dirs.home.clone().ok_or(ConversationFailure::NotFound)?;
-            let (id, files) = trash::of_transcript(&home, &conversation.transcript)?;
+            let (id, files) = trash::of_transcript(&home, &own(hub), &conversation.transcript)?;
             // No quiet minute: the write a moment ago was its own agent's,
             // and that agent has gone.
             put(hub, id, &files)
@@ -122,6 +122,13 @@ impl Connection {
             Err(error) => Some(CallResult::Error(CallError::failed(format!("no thread for the request: {error}")))),
         }
     }
+}
+
+/// The daemon's own folders of Claude Code that a session's conversation
+/// may be in though no list shows them: OpenRouter's (D459), which "Stop
+/// and delete" empties of its conversation as it does an account's.
+fn own(hub: &Hub) -> [PathBuf; 1] {
+    [crate::openrouter::config_dir(&hub.dirs.state)]
 }
 
 /// Work that has nothing left to do but say `result`.

@@ -627,3 +627,78 @@ fn claude_on_openrouter_follows_no_account_choice() {
     hub.registry.lock().unwrap().remove(SessionId(1));
     assert!(!hub.automatic_usage_needed(Provider::Claude), "OpenRouter alone spends no account");
 }
+
+/// D296, D459: a restart makes OpenRouter's environment again from the
+/// session's mark, whatever `--model` its run kept. A `--model opus` of the
+/// Claude Code line before the model picked — Claude Code ran on the last
+/// — never gets into the tiers, where it would have `/model` and subagents
+/// send Claude's ids through OpenRouter on the person's key. A run in
+/// OpenRouter's folder with no mark comes back on its last `--model` only
+/// when that is one of OpenRouter's, and as a shell otherwise.
+#[test]
+fn openrouter_comes_back_on_the_models_of_its_mark() {
+    use crate::{
+        keep::{KeptClaude, KeptSession},
+        openrouter::Profile,
+    };
+    const PRO: &str = "~deepseek/deepseek-pro-latest";
+    const FLASH: &str = "~deepseek/deepseek-flash-latest";
+    let temp = tempfile::tempdir().unwrap();
+    let integrations = temp.path().join("state/integrations");
+    std::fs::create_dir_all(&integrations).unwrap();
+    let stored =
+        serde_json::json!({ "token": "sk-or-v1-fake", "base_url": "http://127.0.0.1:9/api", "verified": true });
+    std::fs::write(integrations.join("openrouter.json"), stored.to_string()).unwrap();
+    let hub = hub(&temp);
+    let dir = crate::openrouter::config_dir(&temp.path().join("state"));
+    let kept = |resume: &[&str], profile: Option<Profile>| KeptSession {
+        id: 7,
+        name: None,
+        cwd: temp.path().to_path_buf(),
+        pinned: false,
+        program: None,
+        args: Vec::new(),
+        claude: Some(KeptClaude { account: dir.clone(), resume: resume.iter().map(|w| w.to_string()).collect() }),
+        queue: Default::default(),
+        mid_turn: false,
+        profile,
+    };
+    let tiers = |kept: &KeptSession| -> Option<Vec<String>> {
+        let (env, _) = hub.openrouter_revival(kept).expect("OpenRouter's")?;
+        let get = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, value)| value.clone()).unwrap();
+        Some(
+            [
+                "ANTHROPIC_MODEL",
+                "ANTHROPIC_DEFAULT_FABLE_MODEL",
+                "ANTHROPIC_DEFAULT_OPUS_MODEL",
+                "ANTHROPIC_DEFAULT_SONNET_MODEL",
+                "CLAUDE_CODE_SUBAGENT_MODEL",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            ]
+            .map(get)
+            .to_vec(),
+        )
+    };
+    let all = |model: &str, small: &str| Some([model, model, model, model, model, small].map(str::to_string).to_vec());
+
+    let marked = Profile::OpenRouter { model: PRO.into(), small_model: FLASH.into() };
+    let resumed = ["--resume", "x", "--model", "opus", "--dangerously-skip-permissions", "--model", PRO];
+    let back = kept(&resumed, Some(marked.clone()));
+    assert_eq!(tiers(&back), all(PRO, FLASH), "the mark's models, not the Claude Code line's opus");
+    let (_, profile) = hub.openrouter_revival(&back).unwrap().unwrap();
+    assert_eq!(profile, marked, "and the mark kept as it was");
+    let by_hand = kept(&["--resume", "x", "--model", "sonnet"], Some(marked.clone()));
+    assert_eq!(tiers(&by_hand), all(PRO, FLASH), "a `claude --model sonnet` typed in it ran on the mark's model");
+
+    // Without a mark: its last model, if it is OpenRouter's.
+    let unmarked = kept(&["--resume", "x", "--model", "opus", "--model", "deepseek/deepseek-v3.2"], None);
+    assert_eq!(tiers(&unmarked), all("deepseek/deepseek-v3.2", "deepseek/deepseek-v3.2"));
+    for claudes in
+        [&["--resume", "x", "--model", "opus"][..], &["--resume", "x", "--model=claude-opus-4-1"], &["--resume", "x"]]
+    {
+        assert_eq!(hub.openrouter_revival(&kept(claudes, None)), Some(None), "a shell: {claudes:?}");
+    }
+    let mut elsewhere = kept(&["--resume", "x", "--model", "opus"], None);
+    elsewhere.claude.as_mut().unwrap().account = temp.path().join(".claude");
+    assert_eq!(hub.openrouter_revival(&elsewhere), None, "the person's own account's: none of OpenRouter's business");
+}

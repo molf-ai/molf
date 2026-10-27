@@ -351,6 +351,9 @@ plus-terminal = Terminal
 # its items the model ids as data. Shown only on a host whose OpenRouter key
 # is connected.
 plus-openrouter = DeepSeek
+# A word of agent.command that Claude Code on OpenRouter is not started with
+# (D459), quoted as typed: nothing starts until the line is changed.
+plus-openrouter-word = Claude Code on OpenRouter starts with the words of the Claude Code line, and “{ $word }” is not a plain one: no spaces, quotes or ~. Change the line in Settings, Agents.
 session-in-window = window { $n }
 session-not-open = not open
 session-bring-here = Bring here

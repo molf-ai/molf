@@ -64,7 +64,11 @@
   "agent": { "notify": "done", "sounds": { "done": "Glass", "waiting": "Ping" }, "volume": 0.6,
              "command": "claude --dangerously-skip-permissions",
              "codex_command": "codex --dangerously-bypass-approvals-and-sandbox",
-             "plus_menu": true },
+             "plus_menu": true, "programs": [] },
+  "openrouter": { "models": ["~deepseek/deepseek-pro-latest", "~deepseek/deepseek-flash-latest",
+                             "deepseek/deepseek-v4-pro-0813", "deepseek/deepseek-v4.1-flash-1017",
+                             "deepseek/deepseek-v3.2"],
+                  "small_model": "~deepseek/deepseek-flash-latest" },
   "microphone": { "device": null },
   "voice": { "host": null },
   "hosts": [],
@@ -669,8 +673,10 @@ Mac не проверялось.
 `command` — проблема `agent.programs` и пустой список;
 `the_two_owners_share_no_key` — ни `openrouter.*`, ни `agent.programs` нет
 в `daemon.json`. Слой 2: `the_integrations_page_edits_the_models_deepseek_offers`
-— модель добавляется в `settings.json`, не-идентификатор сказан и не
-записан, малая модель пишется Enter.
+— модель добавляется в `settings.json`, не-идентификатор сказан под
+списком и не записан; малая модель пишется Enter, не-идентификатор
+малой сказан под её полем, а не под списком, и уходит, когда поле снова
+показывает малую в силе.
 
 ## Из архива
 

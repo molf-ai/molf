@@ -60,7 +60,7 @@ impl Hub {
         if !molf_proto::openrouter_model_ok(&model) || !molf_proto::openrouter_model_ok(&small_model) {
             return Err(CallError::new(ErrorCode::Unsupported).with_message("not a model's id"));
         }
-        if !flags.iter().all(|flag| openrouter::flag_ok(flag)) {
+        if !flags.iter().all(|flag| molf_proto::openrouter_flag_ok(flag)) {
             return Err(CallError::new(ErrorCode::Unsupported).with_message("not a plain word for claude"));
         }
         let cwd = super::sessions::existing_dir(cwd.as_path())?;
@@ -97,28 +97,45 @@ impl Hub {
 
     /// How a kept session comes back if it is OpenRouter's — by its mark, or
     /// by a conversation in OpenRouter's folder: `None` when it is not;
-    /// `Some(None)` when it is and cannot be, the key gone or the model
-    /// never said — a plain shell then, not Claude Code on the person's
-    /// own account; else its environment and its mark. The model is the one
-    /// its run was resumed with, else the one it started with.
+    /// `Some(None)` when it is and cannot be, the key gone or no model of
+    /// OpenRouter's to give it — a plain shell then, not Claude Code on the
+    /// person's own account; else its environment and its mark.
+    ///
+    /// The models are the mark's: the environment it had before the
+    /// restart, checked when it was started. Its run's own `--model` is not
+    /// — a `claude --model opus` typed in the terminal by hand ran on
+    /// OpenRouter's model, the alias mapped by this environment; put into
+    /// every tier, it would have `/model` and subagents send Claude's own
+    /// ids to OpenRouter, and the person pay for real Claude. Only a run in
+    /// the folder without a mark is brought back on its last `--model`, and
+    /// only on one of OpenRouter's.
     pub(super) fn openrouter_revival(&self, kept: &KeptSession) -> Option<Revived> {
         let dir = self.openrouter_dir();
         let in_folder = kept.claude.as_ref().is_some_and(|claude| crate::accounts::same_dir(&claude.account, &dir));
         if kept.profile.is_none() && !in_folder {
             return None;
         }
-        let resumed = kept.claude.as_ref().and_then(|claude| openrouter::model_of(&claude.resume));
-        let (model, small_model) = match (&kept.profile, resumed) {
-            (Some(Profile::OpenRouter { model, small_model }), resumed) => {
-                (resumed.unwrap_or(model).to_string(), small_model.clone())
-            }
+        let (model, small_model) = match &kept.profile {
+            Some(Profile::OpenRouter { model, small_model }) => (model.clone(), small_model.clone()),
             // A run in the folder started by hand: its model for both.
-            (None, Some(resumed)) => (resumed.to_string(), resumed.to_string()),
-            (None, None) => {
-                tracing::warn!(session = %molf_proto::SessionId(kept.id), "OpenRouter's session has no model: back as a shell");
-                return Some(None);
+            None => {
+                let resumed = kept.claude.as_ref().and_then(|claude| openrouter::model_of(&claude.resume));
+                match resumed.filter(|model| openrouter::routed(model)) {
+                    Some(resumed) => (resumed.to_string(), resumed.to_string()),
+                    None => {
+                        tracing::warn!(
+                            session = %molf_proto::SessionId(kept.id),
+                            "OpenRouter's session has no model of OpenRouter's: back as a shell"
+                        );
+                        return Some(None);
+                    }
+                }
             }
         };
+        if !molf_proto::openrouter_model_ok(&model) || !molf_proto::openrouter_model_ok(&small_model) {
+            tracing::warn!(session = %molf_proto::SessionId(kept.id), "OpenRouter's session kept no model's id: back as a shell");
+            return Some(None);
+        }
         let Some((key, base)) = self.integrations.credentials(OPENROUTER) else {
             tracing::warn!(
                 session = %molf_proto::SessionId(kept.id),

@@ -1,10 +1,12 @@
 //! What a "+" starts (D445): Claude Code, Codex or a plain terminal, chosen
 //! from a small menu at the button — the tab bar's and a project head's.
 //! Each item says its key, so the menu teaches the keys; it remembers
-//! nothing. With `agent.plus_menu` off, or no agent's command line left,
-//! there is no menu at all: "+" opens a terminal at once, as it did before.
-//! The switch is its own, so that getting the old "+" back costs neither
-//! the agent key nor a new worktree's agent, as emptying the lines would.
+//! nothing. With `agent.plus_menu` off, or nothing but a terminal to offer
+//! — no agent's command line, no program of the person's, no DeepSeek on
+//! that host — there is no menu at all: "+" opens a terminal at once, as it
+//! did before. The switch is its own, so that getting the old "+" back
+//! costs neither the agent key nor a new worktree's agent, as emptying the
+//! lines would.
 //!
 //! Between Codex and Terminal (D459): DeepSeek, a submenu of the models of
 //! `openrouter.models`, each Claude Code on that model through OpenRouter —
@@ -19,7 +21,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{Action, App, Context, Window};
 use molf_keymap::actions::workspace as ws_actions;
 use molf_layout::{Place, WindowId};
-use molf_proto::{Call, CallResult, OPENROUTER, WirePath, openrouter_model_ok};
+use molf_proto::{Call, CallResult, OPENROUTER, WirePath, openrouter_flag_ok, openrouter_model_ok};
 
 use crate::{
     gui::{
@@ -199,12 +201,24 @@ pub(crate) fn menu(
 /// The words of `agent.command` after its program, when that is Claude
 /// Code: what Claude Code on OpenRouter is started with too (D459) —
 /// `--dangerously-skip-permissions` as shipped. Another agent's flags are
-/// not Claude Code's.
+/// not Claude Code's, and the line's own model is not OpenRouter's: a
+/// `--model` and its value are left out — the model picked is the one.
 fn claude_flags(command: &str) -> Vec<String> {
     if !runs_claude(command) {
         return Vec::new();
     }
-    command.split_whitespace().skip_while(|word| word.contains('=')).skip(1).map(str::to_string).collect()
+    let mut words = command.split_whitespace().skip_while(|word| word.contains('=')).skip(1);
+    let mut flags = Vec::new();
+    while let Some(word) = words.next() {
+        match word {
+            "--model" => {
+                words.next();
+            }
+            word if word.starts_with("--model=") => {}
+            word => flags.push(word.to_string()),
+        }
+    }
+    flags
 }
 
 impl Shell {
@@ -235,15 +249,17 @@ impl Shell {
 
     /// Claude Code on OpenRouter's `model` in a new terminal (D459): the
     /// small model of the settings — the model itself when that is no
-    /// model's id — and the flags of `agent.command`. The key never comes
-    /// here: the daemon has it.
+    /// model's id — and the flags of `agent.command`. A word of those that
+    /// the daemon would refuse is said by name, here, and nothing starts:
+    /// left out, it could leave its flag to take the next word for its
+    /// value. The key never comes here: the daemon has it.
     fn start_openrouter(
         &mut self,
         host: HostId,
         cwd: std::path::PathBuf,
         model: String,
         place: Place,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         if !self.connected_to(host) {
             return;
@@ -251,6 +267,10 @@ impl Shell {
         let small = self.settings().openrouter.small_model.trim().to_string();
         let small_model = if openrouter_model_ok(&small) { small } else { model.clone() };
         let flags = self.agent_command().map(|line| claude_flags(&line)).unwrap_or_default();
+        if let Some(word) = flags.iter().find(|word| !openrouter_flag_ok(word)) {
+            self.notice(t!("plus-openrouter-word", word = word.as_str()), cx);
+            return;
+        }
         let target = self.spawn_place(place);
         let call = Call::SpawnOpenRouter {
             cwd: WirePath::new(cwd),
@@ -286,5 +306,12 @@ mod tests {
         assert_eq!(claude_flags("FOO=1 /usr/bin/claude --verbose -c"), ["--verbose", "-c"]);
         assert!(claude_flags("claude").is_empty());
         assert!(claude_flags("codex --yolo").is_empty(), "another agent's flags are not Claude Code's");
+    }
+
+    #[test]
+    fn the_model_of_the_claude_line_is_left_to_the_one_picked() {
+        let line = "claude --model opus --dangerously-skip-permissions --model=claude-opus-4-1 -c";
+        assert_eq!(claude_flags(line), ["--dangerously-skip-permissions", "-c"]);
+        assert!(claude_flags("claude --model").is_empty());
     }
 }

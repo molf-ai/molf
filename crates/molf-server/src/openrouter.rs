@@ -45,18 +45,6 @@ pub fn config_dir(state: &Path) -> PathBuf {
     state.join("openrouter").join("claude")
 }
 
-/// One of the person's words for Claude Code — `--dangerously-skip-permissions`,
-/// `--permission-mode=plan` — as a plain word: no space, quote or anything
-/// else a shell reads. The line is quoted anyway; what is refused here is
-/// what `agent.command` was never meant to carry.
-pub fn flag_ok(word: &str) -> bool {
-    (1..=128).contains(&word.len())
-        && !word.starts_with(['=', '~', '#'])
-        && word
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'=' | b':' | b'/' | b','))
-}
-
 /// The session's environment: the folder, OpenRouter's address and the
 /// key, and the models of every tier. `MOLF_CLAUDE_ACCOUNT` is what the
 /// shim keeps over the host's and a folder's account choice (D452);
@@ -125,13 +113,26 @@ pub fn line(shell: &str, flags: &[String], model: &str) -> String {
     accounts::moves::plain_line(shell, "claude", &args)
 }
 
-/// The model of a kept run's arguments (`--model X`, `--model=X`).
+/// The model of a kept run's arguments (`--model X`, `--model=X`): the
+/// last one, as Claude Code takes the last of a flag said twice.
 pub fn model_of(args: &[String]) -> Option<&str> {
-    args.iter().enumerate().find_map(|(at, word)| match word.strip_prefix("--model") {
+    args.iter().enumerate().rev().find_map(|(at, word)| match word.strip_prefix("--model") {
         Some("") => args.get(at + 1).map(String::as_str),
         Some(inline) => inline.strip_prefix('='),
         None => None,
     })
+}
+
+/// Whether `model` is one of OpenRouter's, `vendor/name`, and so no name
+/// of Claude Code's own — `opus`, `claude-opus-4-1` — which OpenRouter
+/// would take to Anthropic's models on the person's key: what a run
+/// started by hand in OpenRouter's folder is brought back on.
+pub fn routed(model: &str) -> bool {
+    molf_proto::openrouter_model_ok(model)
+        && model
+            .trim_start_matches('~')
+            .split_once('/')
+            .is_some_and(|(vendor, name)| !vendor.is_empty() && !name.is_empty())
 }
 
 /// Whether `meta`'s Claude Code is out of the person's accounts' reach: an
@@ -167,16 +168,6 @@ mod tests {
     }
 
     #[test]
-    fn a_flag_is_a_plain_word() {
-        for good in ["--dangerously-skip-permissions", "--permission-mode=plan", "--verbose", "-c"] {
-            assert!(flag_ok(good), "{good}");
-        }
-        for bad in ["", "--a b", "--x;id", "$(id)", "`id`", "--a'b", "~", "#x", "--x\n", "--a|b", "--a&b", "--a>b"] {
-            assert!(!flag_ok(bad), "{bad:?}");
-        }
-    }
-
-    #[test]
     fn every_tier_is_the_model_and_the_small_one_is_its_own() {
         let env = env(Path::new("/s/openrouter/claude"), "https://openrouter.ai/api", "sk-or-v1-x", "pro", "flash");
         let get = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
@@ -201,11 +192,24 @@ mod tests {
     }
 
     #[test]
-    fn the_model_of_kept_arguments() {
+    fn the_model_of_kept_arguments_is_the_last_one_said() {
         assert_eq!(model_of(&words(&["--resume", "x", "--model", "~a/b"])), Some("~a/b"));
         assert_eq!(model_of(&words(&["--model=c/d"])), Some("c/d"));
         assert_eq!(model_of(&words(&["--resume", "x", "--models"])), None);
         assert_eq!(model_of(&words(&["--model"])), None);
+        let twice = words(&["--resume", "x", "--model", "opus", "--dangerously-skip-permissions", "--model", "~a/b"]);
+        assert_eq!(model_of(&twice), Some("~a/b"), "Claude Code runs on the last");
+        assert_eq!(model_of(&words(&["--model=c/d", "--model", "e/f"])), Some("e/f"));
+    }
+
+    #[test]
+    fn a_model_brought_back_is_openrouters_and_no_name_of_claude_codes() {
+        for theirs in ["~deepseek/deepseek-pro-latest", "deepseek/deepseek-v3.2", "qwen/qwen3-coder:free"] {
+            assert!(routed(theirs), "{theirs}");
+        }
+        for claudes in ["opus", "sonnet", "haiku", "fable", "claude-opus-4-1", "", "/x", "x/", "~/x", "a b/c"] {
+            assert!(!routed(claudes), "{claudes:?}");
+        }
     }
 
     #[cfg(unix)]

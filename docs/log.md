@@ -26,12 +26,19 @@
   `openrouter.models`/`small_model` и `agent.programs` в `settings.json`,
   вторая карточка и раздел моделей в Settings → Integrations. Протокол
   изменился: отпечаток новый, окно, демон и приложение телефона
-  пересобираются вместе. Проверки на opolelink (Rust 1.95.0):
-  `cargo test` — `molf-proto` **63 passed**, `molf-settings` **70
+  пересобираются вместе. Ревью до слияния поправило четыре места (D459):
+  после перезапуска модели берутся из отметки сессии, а не из первого
+  `--model` возобновления (иначе `claude --model opus …` в
+  `agent.command` отправил бы субагентов в настоящий Claude через
+  OpenRouter), `--model` не проходит во флаги; слово `agent.command`,
+  которое демон не примет (`~/notes`), окно называет само; «Stop and
+  delete» удаляет и разговор из папки OpenRouter, Undo его возвращает;
+  отказ малой модели — под её полем. Проверки на opolelink (Rust 1.95.0):
+  `cargo test` — `molf-proto` **64 passed**, `molf-settings` **70
   passed**, `molf-agents` **76 passed**, `molf-core` **129 passed**,
-  `molf-server` **509 passed, 6 ignored** (новые `tests/openrouter.rs`
-  — 3, `tests/integrations.rs` — 9), `molf` **450 passed, 3 ignored**
-  (гейт каталога — 5 passed); всего **1297 passed, 0 failed, 9
+  `molf-server` **512 passed, 6 ignored** (новые `tests/openrouter.rs`
+  — 4, `tests/integrations.rs` — 9), `molf` **452 passed, 3 ignored**
+  (гейт каталога — 5 passed); всего **1303 passed, 0 failed, 9
   ignored**. `cargo fmt --check` чистый; clippy изменённых крейтов без
   новых предупреждений (прежнее «too many lines» у `Connection::call`
   осталось, функция выросла на строку). С настоящим ключом OpenRouter,

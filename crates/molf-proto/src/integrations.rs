@@ -33,6 +33,25 @@ pub fn openrouter_model_ok(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'~' | b'-'))
 }
 
+/// One of the person's words for Claude Code on OpenRouter (D459) —
+/// `--dangerously-skip-permissions`, `--permission-mode=plan` — checked on
+/// both ends, as a model's id is: the window says which word of its line
+/// will not do, the daemon refuses what a window did not check. A plain
+/// word: no space, quote, `~` or anything else a shell reads — the line is
+/// quoted anyway, but `~/notes` quoted is no folder, and what is refused
+/// here is what `agent.command` was never meant to carry. Never `--model`:
+/// the model is the call's own, and a second one in the flags would be
+/// what a run resumed after a restart keeps.
+pub fn openrouter_flag_ok(word: &str) -> bool {
+    (1..=128).contains(&word.len())
+        && !word.starts_with(['=', '~', '#'])
+        && word != "--model"
+        && !word.starts_with("--model=")
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'=' | b':' | b'/' | b','))
+}
+
 /// A credential on its way to the daemon. Serialized as the plain string it
 /// is — the daemon needs it whole — and never printed: `{:?}` of a call
 /// that carries one shows `Secret(…)`, so a log line of the call cannot

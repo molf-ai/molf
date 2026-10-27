@@ -411,8 +411,9 @@ impl WindowView {
         let plus = Button::new(("new-terminal", gid.0)).icon(IconName::Plus).ghost().small();
         // What to start, at the button (D445): an item picked is its
         // command, as its key — in the tab in front's folder, on its host,
-        // in the project the window shows. With the menu off or no agent to
-        // offer, "+" is the terminal it always was.
+        // in the project the window shows. With the menu off or nothing but
+        // a terminal to offer (no agent line, no program, no DeepSeek on
+        // that host), "+" is the terminal it always was.
         // The host it starts on decides DeepSeek (D459): the tab in front's.
         let (host, here) = (shell.agent_folder(self.id).0, self.id);
         let plus = if crate::gui::plus::has_menu(shell, host) {

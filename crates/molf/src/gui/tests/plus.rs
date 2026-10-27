@@ -343,6 +343,43 @@ fn deepseek_of_a_project_starts_in_its_folder(cx: &mut TestAppContext) {
     assert_eq!(space, Some(Space { host: 0, root: Some("/g/api".into()) }));
 }
 
+/// D459: a word of the Claude Code line that Claude Code on OpenRouter is
+/// not started with is said by name, and nothing is asked of the daemon —
+/// whose refusal would say only that it does not do that; the line's own
+/// `--model` is left out, the model picked being the one.
+#[gpui_kit::test]
+fn a_word_of_the_claude_line_deepseek_cannot_take_is_said_by_name(cx: &mut TestAppContext) {
+    let daemon = with_openrouter();
+    let settings = r#"{ "agent": { "command": "claude --dangerously-skip-permissions --add-dir ~/x" },
+                       "projects": [ { "name": "app", "path": "/g/app" } ] }"#;
+    let window = start_in_app(cx, daemon.clone(), settings);
+    let pick_the_first_model = |cx: &mut TestAppContext| {
+        press(cx, window, "tab-plus");
+        cx.simulate_keystrokes(window, "down down down right");
+        cx.run_until_parked();
+        cx.simulate_keystrokes(window, "enter");
+        cx.run_until_parked();
+    };
+    let before = spawned_in(&daemon).len();
+    pick_the_first_model(cx);
+    assert!(openrouter_spawns(&daemon).is_empty(), "nothing asked of the daemon");
+    assert_eq!(spawned_in(&daemon).len(), before, "nor a terminal opened");
+    let said = cx.update(|cx| shell::shell(cx).read(cx).said.clone());
+    assert!(said.last().is_some_and(|text| text.contains("“~/x”")), "the word, by name: {said:?}");
+
+    let line = molf_settings::Edit::set(&["agent", "command"], "claude --model opus --dangerously-skip-permissions");
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.edit_settings(vec![line], cx)));
+    cx.run_until_parked();
+    pick_the_first_model(cx);
+    let asked: Vec<(String, Vec<String>)> =
+        openrouter_spawns(&daemon).into_iter().map(|(_, model, _, flags)| (model, flags)).collect();
+    assert_eq!(
+        asked,
+        [("~deepseek/deepseek-pro-latest".to_string(), vec!["--dangerously-skip-permissions".to_string()])],
+        "Claude's opus is no flag of DeepSeek's"
+    );
+}
+
 /// D459: with the key but an empty list there is no DeepSeek; the
 /// person's own programs come after it, each a terminal with its command
 /// typed — and they alone are reason enough for a menu.
@@ -413,14 +450,35 @@ fn the_integrations_page_edits_the_models_deepseek_offers(cx: &mut TestAppContex
     cx.simulate_keystrokes(settings, "enter");
     cx.run_until_parked();
     assert!(has(cx, settings, "openrouter-model-wrong"), "said, not written");
+    assert!(!has(cx, settings, "openrouter-small-wrong"), "under the models, not the small one");
     assert_eq!(models(cx).len(), 6);
 
+    let small =
+        |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).settings().openrouter.small_model.clone());
     press(cx, settings, "openrouter-small-model");
+    cx.simulate_keystrokes(settings, "ctrl-a");
+    cx.simulate_input(settings, "deepseek v3");
+    cx.simulate_keystrokes(settings, "enter");
+    cx.run_until_parked();
+    assert!(has(cx, settings, "openrouter-small-wrong"), "said under its own field");
+    assert_eq!(small(cx), "~deepseek/deepseek-flash-latest", "and not written");
+
     cx.simulate_keystrokes(settings, "ctrl-a");
     cx.simulate_input(settings, "deepseek/deepseek-v3.2");
     cx.simulate_keystrokes(settings, "enter");
     cx.run_until_parked();
-    let small = cx.update(|cx| shell::shell(cx).read(cx).settings().openrouter.small_model.clone());
-    assert_eq!(small, "deepseek/deepseek-v3.2");
-    assert!(!has(cx, settings, "openrouter-model-wrong"), "a good one clears what was said");
+    assert_eq!(small(cx), "deepseek/deepseek-v3.2");
+    assert!(!has(cx, settings, "openrouter-small-wrong"), "a good one clears what was said of it");
+    assert!(has(cx, settings, "openrouter-model-wrong"), "and only of it");
+
+    // A refused one left: the field shows the one in use again, and what
+    // was said of it goes with the words it was said of.
+    cx.simulate_keystrokes(settings, "ctrl-a");
+    cx.simulate_input(settings, "not an id");
+    cx.simulate_keystrokes(settings, "enter");
+    cx.run_until_parked();
+    assert!(has(cx, settings, "openrouter-small-wrong"));
+    press(cx, settings, "openrouter-model-add");
+    assert!(!has(cx, settings, "openrouter-small-wrong"), "the field holds the small model in use");
+    assert_eq!(small(cx), "deepseek/deepseek-v3.2");
 }

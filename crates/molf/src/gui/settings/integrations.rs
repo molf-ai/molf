@@ -182,9 +182,13 @@ impl Service {
 pub struct State {
     model: Entity<InputState>,
     small: Entity<InputState>,
-    /// What was typed and is no model's id: said under the fields until
-    /// the next try.
-    wrong: Option<String>,
+    /// What was typed to add and is no model's id: said under the models
+    /// until the next try.
+    wrong_model: Option<String>,
+    /// What was typed as the small model and is no model's id: said under
+    /// its own field while the field holds something other than the one
+    /// in use.
+    wrong_small: Option<String>,
 }
 
 impl State {
@@ -202,7 +206,7 @@ impl State {
                 view.commit_small_model(cx);
             }
         }));
-        Self { model, small, wrong: None }
+        Self { model, small, wrong_model: None, wrong_small: None }
     }
 }
 
@@ -274,6 +278,10 @@ impl SettingsView {
             let value = settings.small_model.clone();
             small.update(cx, |input, cx| input.set_value(value, window, cx));
         }
+        // Shown again, the one in use was not refused.
+        if small.read(cx).value() == settings.small_model.as_str() {
+            self.integrations.wrong_small = None;
+        }
         let chips = settings.models.iter().enumerate().map(|(index, model)| {
             let removed = model.clone();
             chip(
@@ -295,13 +303,9 @@ impl SettingsView {
                         .child(Input::new(&self.integrations.model).small().font_family(font.clone())),
                 ),
             )
-            .children(self.integrations.wrong.clone().map(|wrong| {
-                div()
-                    .debug_selector(|| "openrouter-model-wrong".into())
-                    .text_xs()
-                    .text_color(colors.warning)
-                    .child(t!("settings-openrouter-model-wrong", model = wrong.as_str()))
-            }));
+            .children(
+                self.integrations.wrong_model.clone().map(|wrong| refusal(colors, "openrouter-model-wrong", &wrong)),
+            );
         let links = h_flex()
             .px_4()
             .py(rems_from_px(12.))
@@ -327,10 +331,20 @@ impl SettingsView {
                             colors,
                             t!("settings-openrouter-small"),
                             Some(t!("settings-openrouter-small-about").into()),
-                            div()
-                                .debug_selector(|| "openrouter-small-model".into())
+                            v_flex()
                                 .w(rems_from_px(260.))
-                                .child(Input::new(&small).font_family(font)),
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .debug_selector(|| "openrouter-small-model".into())
+                                        .child(Input::new(&small).font_family(font)),
+                                )
+                                .children(
+                                    self.integrations
+                                        .wrong_small
+                                        .clone()
+                                        .map(|wrong| refusal(colors, "openrouter-small-wrong", &wrong)),
+                                ),
                         ),
                         links.into_any_element(),
                     ],
@@ -347,11 +361,11 @@ impl SettingsView {
             return;
         }
         if !openrouter_model_ok(&typed) {
-            self.integrations.wrong = Some(typed);
+            self.integrations.wrong_model = Some(typed);
             cx.notify();
             return;
         }
-        self.integrations.wrong = None;
+        self.integrations.wrong_model = None;
         self.integrations.model.update(cx, |input, cx| input.set_value("", window, cx));
         let mut models = shell::shell(cx).read(cx).settings().openrouter.models.clone();
         if models.contains(&typed) {
@@ -370,23 +384,32 @@ impl SettingsView {
         });
     }
 
-    /// The small model as typed; one that is no model's id is said, and
-    /// the field shows the one in use again once it is left.
+    /// The small model as typed; one that is no model's id is said under
+    /// its field, and the field shows the one in use again once it is left.
     fn commit_small_model(&mut self, cx: &mut Context<Self>) {
         let typed = self.integrations.small.read(cx).value().trim().to_string();
         if typed == shell::shell(cx).read(cx).settings().openrouter.small_model {
             return;
         }
         if !openrouter_model_ok(&typed) {
-            self.integrations.wrong = Some(typed);
+            self.integrations.wrong_small = Some(typed);
             cx.notify();
             return;
         }
-        self.integrations.wrong = None;
+        self.integrations.wrong_small = None;
         with_shell(cx, move |shell, cx| {
             shell.edit_settings(vec![Edit::set(&["openrouter", "small_model"], typed)], cx)
         });
     }
+}
+
+/// What was typed into a models field and is no model's id, said under it.
+fn refusal(colors: Colors, selector: &'static str, typed: &str) -> impl IntoElement + use<> {
+    div()
+        .debug_selector(move || selector.into())
+        .text_xs()
+        .text_color(colors.warning)
+        .child(t!("settings-openrouter-model-wrong", model = typed))
 }
 
 /// A service: what it is, how it stands, and Connect or Disconnect.

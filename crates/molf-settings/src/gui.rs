@@ -218,9 +218,11 @@ pub struct Agent {
     /// out of the menu.
     pub codex_command: String,
     /// The tab bar's and a project head's "+" open the menu of Claude
-    /// Code, Codex and a terminal (D445); off, "+" opens a terminal at
+    /// Code, Codex, DeepSeek on a host with OpenRouter's key, the
+    /// `programs` and a terminal (D445, D459); off, "+" opens a terminal at
     /// once, as before the menu — with both command lines and their keys
-    /// kept, which emptying them would not.
+    /// kept, which emptying them would not. On, a menu of a terminal alone
+    /// is none either: "+" is that terminal.
     pub plus_menu: bool,
     /// More programs in the "+" menu, after Codex and DeepSeek (D459): each
     /// starts a terminal and types its command line there, as Codex's is.

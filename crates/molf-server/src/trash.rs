@@ -11,6 +11,12 @@
 //! from. Nothing else is looked for: the rest of what Claude Code keeps of a
 //! conversation shows nowhere, and a guess at another program's layout could
 //! take a file that is not the conversation's.
+//!
+//! A session's "Stop and delete" may take one more: the daemon's own
+//! folder of Claude Code on OpenRouter (D459), which no list shows — that
+//! is what keeps it out of the accounts — but whose session the window
+//! offers to stop and delete as any Claude Code's. Its conversation goes
+//! to the trash, and back with the Undo, like the others.
 
 use std::{
     fs, io,
@@ -83,14 +89,19 @@ pub fn listed(home: &Path, agent: &str, id: &str, config: Option<&Path>) -> Resu
 /// The id and the files of the conversation whose transcript an agent's
 /// hook named, held to what a listed one is: a transcript of a plain id, in
 /// a folder of `projects` of a configuration directory `Conversations`
-/// lists from.
-pub fn of_transcript(home: &Path, transcript: &Path) -> Result<(String, Vec<PathBuf>), ConversationFailure> {
+/// lists from — or of one of the daemon's `own`.
+pub fn of_transcript(
+    home: &Path,
+    own: &[PathBuf],
+    transcript: &Path,
+) -> Result<(String, Vec<PathBuf>), ConversationFailure> {
     let id = transcript.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_string();
     if !plain(&id) || transcript.extension().is_none_or(|extension| extension != "jsonl") {
         return Err(ConversationFailure::Outside);
     }
     let Some(config) = crate::accounts::account_of(transcript) else { return Err(ConversationFailure::Outside) };
-    let configs = configs(home);
+    let mut configs = configs(home);
+    configs.extend(own.iter().cloned());
     if !configs.iter().any(|dir| crate::accounts::same_dir(dir, config)) {
         return Err(ConversationFailure::Outside);
     }
@@ -236,17 +247,18 @@ pub fn put(trash: &Path, id: &str, files: &[PathBuf], now: SystemTime) -> Result
 }
 
 /// The conversation in entry `name` of `trash` back where it was: its id.
-/// Back only under a configuration directory of Claude Code in `home`
-/// — the note lies in a folder this user can write — and only where
-/// nothing has taken its place.
-pub fn restore(home: &Path, trash: &Path, name: &str) -> Result<String, ConversationFailure> {
+/// Back only under a configuration directory of Claude Code in `home` or
+/// one of the daemon's `own` — the note lies in a folder this user can
+/// write — and only where nothing has taken its place.
+pub fn restore(home: &Path, own: &[PathBuf], trash: &Path, name: &str) -> Result<String, ConversationFailure> {
     if !plain(name) {
         return Err(ConversationFailure::Outside);
     }
     let entry = trash.join(name);
     let Ok(note) = fs::read(entry.join(NOTE)) else { return Err(ConversationFailure::NotFound) };
     let Ok(origin) = serde_json::from_slice::<Origin>(&note) else { return Err(ConversationFailure::NotFound) };
-    let configs = configs(home);
+    let mut configs = configs(home);
+    configs.extend(own.iter().cloned());
     for moved in &origin.files {
         // A name of the entry's own for the file it was, which a note
         // cannot make lead out of the entry.
@@ -397,12 +409,12 @@ mod tests {
         assert!(folder.join("two.jsonl").is_file() && other.is_file(), "the others stay");
         assert_eq!(listed(&home, "claude", "one", None), Err(ConversationFailure::NotFound), "and is not found again");
 
-        assert_eq!(restore(&home, &trash, &name), Ok("one".to_string()));
+        assert_eq!(restore(&home, &[], &trash, &name), Ok("one".to_string()));
         assert_eq!(fs::read_to_string(&transcript).unwrap(), "{\"cwd\":\"/w/app\"}\n");
         assert!(folder.join("one/subagents/agent-1.jsonl").is_file());
         assert_eq!(fs::read_to_string(&copy).unwrap(), "left by a move\n");
         assert!(!entry.exists(), "the entry goes with it");
-        assert_eq!(restore(&home, &trash, &name), Err(ConversationFailure::NotFound), "once");
+        assert_eq!(restore(&home, &[], &trash, &name), Err(ConversationFailure::NotFound), "once");
 
         // Another account's, named by its directory as the list names it.
         let second = home.join(".claude-b");
@@ -423,9 +435,9 @@ mod tests {
         }
         assert_eq!(listed(&home, "claude", "one", Some(&home.join("notes"))), Err(ConversationFailure::Outside));
         assert_eq!(listed(&home, "codex", "one", None), Err(ConversationFailure::Outside));
-        assert_eq!(of_transcript(&home, &elsewhere), Err(ConversationFailure::Outside), "a hook's path elsewhere");
+        assert_eq!(of_transcript(&home, &[], &elsewhere), Err(ConversationFailure::Outside), "a hook's path elsewhere");
         let held = home.join(".claude/projects/-w-app/one.jsonl");
-        assert_eq!(of_transcript(&home, &held), Ok(("one".to_string(), vec![held.clone()])));
+        assert_eq!(of_transcript(&home, &[], &held), Ok(("one".to_string(), vec![held.clone()])));
 
         // A note changed to lead elsewhere: nothing goes there.
         let name = put(&trash, "one", std::slice::from_ref(&held), at(5)).unwrap();
@@ -435,13 +447,35 @@ mod tests {
         ] {
             let note = Origin { id: "one".into(), files: vec![moved] };
             fs::write(trash.join(&name).join(NOTE), serde_json::to_vec(&note).unwrap()).unwrap();
-            assert_eq!(restore(&home, &trash, &name), Err(ConversationFailure::Outside));
+            assert_eq!(restore(&home, &[], &trash, &name), Err(ConversationFailure::Outside));
         }
         assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "mine\n");
         assert!(!held.exists());
         for name in ["../escape", "5-one/../../x", ""] {
-            assert_eq!(restore(&home, &trash, name), Err(ConversationFailure::Outside), "{name:?}");
+            assert_eq!(restore(&home, &[], &trash, name), Err(ConversationFailure::Outside), "{name:?}");
         }
+    }
+
+    /// D459: the daemon's own folder of OpenRouter is no account and no
+    /// list shows it, but a session's "Stop and delete" takes its
+    /// conversation, and the Undo puts it back; without it, it is outside.
+    #[test]
+    fn a_conversation_in_the_daemon_s_own_folder_goes_by_its_session() {
+        let Home { home, trash, .. } = home();
+        let own = home.join("state/openrouter/claude");
+        let transcript = own.join("projects/-w-app/one.jsonl");
+        write(&transcript, "x\n");
+        write(&own.join("projects/-w-app/one/tool-results/r.txt"), "y\n");
+        assert_eq!(of_transcript(&home, &[], &transcript), Err(ConversationFailure::Outside));
+        assert_eq!(listed(&home, "claude", "one", Some(&own)), Err(ConversationFailure::Outside), "listed nowhere");
+        let owns = [own.clone()];
+        let (id, files) = of_transcript(&home, &owns, &transcript).unwrap();
+        assert_eq!((id.as_str(), files.clone()), ("one", vec![transcript.clone(), own.join("projects/-w-app/one")]));
+        let name = put(&trash, &id, &files, at(5)).unwrap();
+        assert!(!transcript.exists());
+        assert_eq!(restore(&home, &[], &trash, &name), Err(ConversationFailure::Outside));
+        assert_eq!(restore(&home, &owns, &trash, &name), Ok("one".to_string()));
+        assert!(transcript.is_file() && own.join("projects/-w-app/one/tool-results/r.txt").is_file());
     }
 
     /// D444: the Undo does not overwrite what took the conversation's place.
@@ -452,7 +486,7 @@ mod tests {
         write(&transcript, "old\n");
         let name = put(&trash, "one", std::slice::from_ref(&transcript), at(5)).unwrap();
         write(&transcript, "new\n");
-        assert_eq!(restore(&home, &trash, &name), Err(ConversationFailure::Occupied));
+        assert_eq!(restore(&home, &[], &trash, &name), Err(ConversationFailure::Occupied));
         assert_eq!(fs::read_to_string(&transcript).unwrap(), "new\n");
         assert!(trash.join(&name).join("0-one.jsonl").is_file(), "still in the trash");
     }

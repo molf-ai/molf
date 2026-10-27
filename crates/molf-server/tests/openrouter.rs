@@ -271,6 +271,11 @@ fn a_bad_model_or_flag_and_a_host_without_the_key_start_nothing() {
         spawn_call(&keyed.project, PRO, "$(id)", &[]),
         spawn_call(&keyed.project, PRO, FLASH, &["--a b"]),
         spawn_call(&keyed.project, PRO, FLASH, &["--x;id"]),
+        spawn_call(&keyed.project, PRO, FLASH, &["--add-dir", "~/notes"]),
+        // The model is the call's own: a second one in the flags would be
+        // the one a restart reads.
+        spawn_call(&keyed.project, PRO, FLASH, &["--model", "opus"]),
+        spawn_call(&keyed.project, PRO, FLASH, &["--model=opus"]),
     ] {
         let error = keyed.peer.error(call.clone());
         assert_eq!(error.code, ErrorCode::Unsupported, "{call:?}");
@@ -282,6 +287,31 @@ fn a_bad_model_or_flag_and_a_host_without_the_key_start_nothing() {
     let error = bare.peer.error(spawn_call(&bare.project, PRO, FLASH, &[]));
     assert_eq!(error.integration_failure(), Some(&IntegrationFailure::NotConnected));
     assert!(!openrouter_dir(&bare.daemon).exists(), "nothing made for a key that is not there");
+}
+
+/// D444, D459: "Stop and delete" on Claude Code on OpenRouter stops the
+/// session and takes its conversation from OpenRouter's folder — which no
+/// list shows, and which is still where it was — into the trash; the Undo
+/// puts it back.
+#[test]
+fn stop_and_delete_takes_its_conversation_from_openrouters_folder() {
+    let stage = stage(true);
+    let session = stage.spawn();
+    let (pid, _) = stage.launched(1, &session).remove(0);
+    let dir = openrouter_dir(&stage.daemon);
+    let transcript = dir.join("projects/-project").join(format!("{ID}.jsonl"));
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, "{}\n").unwrap();
+    stage.hooks(&session, pid, &transcript);
+
+    let call = WhichConversation::Session { session: session.id, incarnation: session.incarnation };
+    let result = stage.peer.call(Call::DeleteConversation { conversation: call });
+    let CallResult::ConversationDeleted(deleted) = result else { panic!("{result:?}") };
+    assert_eq!(deleted.id, ID);
+    assert!(!stage.daemon.hub.has_session(session.id), "stopped");
+    assert!(!transcript.exists(), "and its conversation in the trash");
+    stage.peer.ok(Call::RestoreConversation { trashed: deleted.trashed });
+    assert!(transcript.is_file(), "back with the Undo");
 }
 
 /// Stops the daemon as an update does, and starts the next one on the same

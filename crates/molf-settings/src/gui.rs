@@ -227,12 +227,12 @@ pub struct Agent {
     /// More programs in the "+" menu, after Codex and DeepSeek (D459): each
     /// starts a terminal and types its command line there, as Codex's is.
     pub programs: Vec<Program>,
-    /// What the "+" leaves out (D460), ticked off in the menu a right click
-    /// on a "+" opens: `"agent"`, `"codex"`, `"deepseek"`, or
-    /// `"program:<label>"` for one of `programs`. The empty island leaves
-    /// them out too; the keys keep working — hiding is the menu's, not the
-    /// command's. A word that names nothing is left alone, so a program
-    /// renamed comes back until it is hidden again.
+    /// What the "+" leaves out (D460), ticked off in the chooser a right
+    /// click on a "+" opens, or its menu's last item: `"agent"`, `"codex"`,
+    /// `"deepseek"`, or `"program:<label>"` for one of `programs`. The
+    /// empty island leaves them out too; the keys keep working — hiding is
+    /// the menu's, not the command's. A word that names nothing is left
+    /// alone, so a program renamed comes back until it is hidden again.
     pub plus_hidden: Vec<String>,
 }
 

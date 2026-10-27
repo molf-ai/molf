@@ -117,8 +117,8 @@
     "programs": [],
     // What the + menus and the empty island leave out: "agent", "codex",
     // "deepseek", or "program:<label>" for one of the programs above. A
-    // right click on a + ticks them off and on. The keys of the agent and
-    // of Codex keep working.
+    // right click on a +, or the last item of its menu, ticks them off and
+    // on. The keys of the agent and of Codex keep working.
     "plus_hidden": []
   },
   "openrouter": {

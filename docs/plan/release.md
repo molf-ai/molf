@@ -12,7 +12,10 @@
 | 4 | Сборки Windows, macOS, Linux с установщиками; `molf-server` для скачивания (D296) | [desktop-release.md](desktop-release.md), [server-builds.md](server-builds.md) | `windows-package` (zip), `molf.app` из Nix, таблица поставки в [server-builds.md](server-builds.md) |
 | 5 | Окна, раскладки и прочее переживают перезапуск | [holders.md](holders.md) — демон (D306), [restore.md](restore.md) — машина и выход | по [holders.md](holders.md) — только допущения; после перезагрузки машины и выхода из системы на Linux без linger сессий нет. `--resume` после перезагрузки сделан на `resilient`. Обновление на Windows без выхода — в пункте 4 ([desktop-release.md](desktop-release.md)) |
 | 6 | Голосовой ввод: допилить, сделать универсальным | [voice-next.md](voice-next.md) | диктовка в терминал через демон, один провайдер — Gemini |
-| 7 | Уведомления по одному стандарту (D296) | [notifications.md](notifications.md) | решено (D157, D298, D301); что осталось — в файле |
+
+Пункт 7, уведомления, закрыт 2026-10-27 (D324): сделано то, что вводило в
+заблуждение, остальное — вид; что потом — [notifications.md](notifications.md),
+что ждёт владельца — Mac и niri в [README](README.md#ждут-владельца).
 
 ## Ветка `resilient`
 

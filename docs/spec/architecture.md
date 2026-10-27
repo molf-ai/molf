@@ -208,7 +208,7 @@ workspace не входят — у каждого свой. **Всё, что м�
 | `shell/config.rs` | `settings.json` и `keymap.json`: вотч, применение, правка по одной записи вне потока GPUI, тема, масштаб, файл в редакторе |
 | `shell/layout.rs` | исполнитель `molf_core::layout`: `windows.json`, виды терминалов вкладок, `reconcile` — окна GPUI вслед модели; где открыть терминал и отпущенное в полосе — `molf_core::window` |
 | `shell/sessions.rs` | исполнитель списка и внимания: вид терминала на сессию, вызовы `MarkSeen` и `Kill`, скрытие вкладки при отказе закрыть (что делает закрытие — `molf_core::window`), уведомление агента |
-| `shell/notices.rs` | что сказано в окне: проблема, новость, отказ демона — с именем хоста, когда их несколько (D258) |
+| `shell/notices.rs` | что сказано в окне: проблема, новость, отказ демона — с именем хоста, когда их несколько (D258); в окне настроек, когда фокус в нём, иначе в активном главном (D157, D324) |
 | `shell/settings.rs` | что спрашивает окно настроек: о каком хосте страницы демона, его `daemon.json`, перезапуск |
 | `host/mod.rs` | хосты окна: исполнитель `molf_core::hosts` — связи, одна запись `settings.json` на изменение; как их называть |
 | `host/driver.rs` | связь с демоном: `molf_client::reach` (свой демон или `ssh`) на потоках вне GPUI, их новости — одним каналом в GPUI; `ClientSlot` — клиент связи, один на хост, его читают её вызовы и терминалы (D237) |
@@ -377,9 +377,15 @@ libghostty-vt собирает nix-выражение самого Ghostty из 
 уведомления агента на macOS показывает только запуск из `.app`.
 `NSMicrophoneUsageDescription` — свой: разрешение на микрофон теперь
 спрашивают у molf, а не у терминала, из которого его запустили (V3).
-Подпись — ad-hoc, её ставит линковщик nixpkgs на aarch64-darwin;
-`Info.plist` она не покрывает, поэтому разрешения TCC привязаны к сборке и
-после пересборки macOS может спросить их заново. libghostty-vt на darwin
+Подпись — ad-hoc. Линковщик nixpkgs на aarch64-darwin подписывает окно
+именем файла, `molf`, а bundle называется `molf.app`; с таким расхождением
+`usernotificationsd` отказывает каждому запросу («addRequest not allowed»,
+просит закрытое право `com.apple.private.usernotifications.bundle-identifiers`),
+и ни одно уведомление не показывается. Поэтому `postFixup` подписывает
+окно заново, sigtool из nixpkgs, с идентификатором `molf.app` (D324).
+`Info.plist` подпись не покрывает — sigtool этого не умеет, а проверке
+нужен только идентификатор; разрешения TCC привязаны к сборке, и после
+пересборки macOS может спросить их заново. libghostty-vt на darwin
 собирает то же nix-выражение Ghostty, что на Linux.
 
 **A10c. Zip для Windows** ([windows.md](windows.md)
@@ -430,7 +436,18 @@ fmt --check`, `cargo xtask live` — сценарии macOS (TS9). `.app` (A10b,
 2026-09-28): `nix build .#molf` на aarch64-darwin, `plutil -lint` на
 `Info.plist`, `codesign -dv` — подпись `adhoc, linker-signed`, `molf
 --status` из пакета отвечает; уведомления агента, вопрос про микрофон и
-иконка в Dock вживую ждут владельца.
+иконка в Dock вживую ждут владельца. 2026-10-27, по ssh: уведомления
+`molf.app` из nix-darwin не доходили никогда — отказ
+`usernotificationsd` в системном логе (`log stream`, процессы
+`usernotificationsd`, `usernoted`, `NotificationCenter`); после
+переподписи (`nix build path:…#molf` на ноутбуке, `codesign -dv` —
+`Identifier=molf.app`) запрос принят, доставлен, `willPresent` отвечает
+`sound, list, banner`, у «ждёт» `hasSound: true`, «закончил» заменяет
+прежнее. В окне нет `rustls` и `ureq` (`nm`, D273). Запрос разрешения при
+этом приходит с `UNErrorDomain 1` «Notifications are not allowed for this
+application» — так же и у отдельного ad-hoc пробника на Swift, запущенного
+через `open`; в настройках уведомлений molf нет. Показ баннера и звук
+ждут владельца у экрана (вопрос в [плане](../plan/README.md#ждут-владельца)).
 
 Патчи чужих крейтов (A9a, 2026-10-16): `vendor/patch-crates.sh` в
 `shellHook` на Linux и на ноутбуке (BSD `tar`, `patch`, `shasum`) собирает

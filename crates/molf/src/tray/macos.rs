@@ -18,14 +18,14 @@ use dispatch2::DispatchQueue;
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
-    runtime::{AnyObject, NSObject, NSObjectProtocol},
+    runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject},
     sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSColor, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusBarButton,
-    NSStatusItem, NSVariableStatusItemLength,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply, NSColor, NSImage,
+    NSMenu, NSMenuItem, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager, NSData, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
 
 use super::{Actions, Icon, Message, Summary, follow};
@@ -61,6 +61,57 @@ define_class!(
         }
     }
 );
+
+define_class!(
+    // SAFETY: `NSObject` has no subclassing requirements; `Delegate` has no
+    // ivars.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "MolfTrayDelegate"]
+    struct Delegate;
+
+    unsafe impl NSObjectProtocol for Delegate {}
+
+    unsafe impl NSApplicationDelegate for Delegate {
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn application_should_terminate(&self, _sender: &NSApplication) -> NSApplicationTerminateReply {
+            if session_ends() {
+                NSApplicationTerminateReply::TerminateNow
+            } else {
+                tracing::info!("tray: a Quit refused, the daemon runs");
+                NSApplicationTerminateReply::TerminateCancel
+            }
+        }
+    }
+);
+
+impl Delegate {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        // SAFETY: NSObject's plain init on a freshly allocated instance.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// Whether the Quit being handled is the session's end: loginwindow names
+/// its reason in the event's `kAEQuitReason` attribute, a Quit from the
+/// Dock or a script names none. A refused logout would be molf holding the
+/// whole session up — and the daemon goes with the session anyway.
+fn session_ends() -> bool {
+    const fn code(name: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*name)
+    }
+    // kAELogOut, kAEReallyLogOut, kAEShowRestartDialog, kAEShowShutdownDialog,
+    // kAERestart, kAEShutDown (AERegistry.h).
+    const ENDS: [u32; 6] = [code(b"logo"), code(b"rlgo"), code(b"rrst"), code(b"rsdn"), code(b"rest"), code(b"shut")];
+    let Some(event) = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent() else { return false };
+    // SAFETY: `attributeDescriptorForKeyword:` takes an AEKeyword (a
+    // FourCharCode) and returns a descriptor or nil; the typed binding sits
+    // behind a feature that would bring all of CoreServices for one call.
+    let reason: Option<Retained<NSAppleEventDescriptor>> =
+        unsafe { msg_send![&event, attributeDescriptorForKeyword: code(b"why?")] };
+    reason.is_some_and(|reason| ENDS.contains(&reason.enumCodeValue()))
+}
 
 impl Target {
     fn new(mtm: MainThreadMarker, actions: Arc<Actions>) -> Retained<Self> {
@@ -211,6 +262,11 @@ pub fn run(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
     let app = NSApplication::sharedApplication(mtm);
     // No Dock icon, no menu bar of its own: the item is all there is.
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    // The application holds its delegate weakly; this one lives as long as
+    // the process, which ends in `exit`.
+    let delegate = Delegate::new(mtm);
+    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    std::mem::forget(delegate);
     let Some(shown) = Shown::new(mtm, actions) else {
         tracing::warn!("tray: not shown: the status bar gave no button or the icon did not decode");
         return 0;

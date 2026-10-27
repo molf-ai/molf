@@ -234,6 +234,9 @@ pub struct SessionList {
     /// The head whose "+" menu is open (D445): it keeps its buttons while
     /// the pointer is on the menu, or the menu would go with its button.
     plus_open: Option<Fold>,
+    /// The head whose "+" the right click just pressed is on (D460): its
+    /// menu, built after the press, is that "+"'s chooser, once.
+    plus_chooser: Option<Fold>,
     /// How far the rows are scrolled. Kept here, not in the element's
     /// state: that is found by the ids of every element above it, and a
     /// switch of project (W13) puts the list in a group of a new id — the
@@ -297,6 +300,7 @@ impl SessionList {
             hovered: None,
             menu: None,
             plus_open: None,
+            plus_chooser: None,
             scroll: ScrollHandle::new(),
             _subscription: cx.observe(&shell, |_, _, cx| cx.notify()),
         }

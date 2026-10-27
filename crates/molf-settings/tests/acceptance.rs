@@ -613,6 +613,33 @@ fn more_programs_for_the_plus_menu_are_the_persons_own() {
     assert!(store.settings().agent.programs.is_empty(), "a bad value keeps the default");
 }
 
+/// D460: the "+" leaves nothing out unless the person ticks it off; what
+/// it leaves out is a list of words, kept as written next to the rest of
+/// the section; a value of another shape is said and the list keeps its
+/// default.
+#[test]
+fn the_plus_leaves_out_only_what_the_person_ticks_off() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert!(store.settings().agent.plus_hidden.is_empty());
+    let schema = molf_settings::schema::document_schema::<GuiSettings>(Platform::Linux);
+    assert_eq!(schema["$defs"]["Agent"]["properties"]["plus_hidden"]["default"], json!([]));
+    assert_eq!(schema["$defs"]["Agent"]["properties"]["plus_hidden"]["type"], "array");
+
+    fs::write(&file, r#"{ "agent": { "plus_hidden": ["codex", "program:fleffy-agent"] } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert!(store.snapshot().problems.is_empty(), "{:?}", store.snapshot().problems);
+    assert_eq!(store.settings().agent.plus_hidden, ["codex", "program:fleffy-agent"]);
+    assert_eq!(store.settings().agent.codex_command, "codex --dangerously-bypass-approvals-and-sandbox", "kept");
+    assert!(store.settings().agent.plus_menu, "the rest of the section from the defaults");
+
+    fs::write(&file, r#"{ "agent": { "plus_hidden": "codex" } }"#).unwrap();
+    let store = Store::<GuiSettings>::open(&file, Platform::Linux);
+    assert_eq!(store.snapshot().problems.iter().filter_map(key).collect::<Vec<_>>(), ["agent.plus_hidden"]);
+    assert!(store.settings().agent.plus_hidden.is_empty(), "a bad value keeps the default");
+}
+
 /// D380: a sound for a finished turn and one for a question, Glass and
 /// Ping unless the person says otherwise, at a volume of their own; a path
 /// that names no audio file, or a volume out of range, keeps the default.

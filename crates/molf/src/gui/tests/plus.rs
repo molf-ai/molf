@@ -482,3 +482,261 @@ fn the_integrations_page_edits_the_models_deepseek_offers(cx: &mut TestAppContex
     assert!(!has(cx, settings, "openrouter-small-wrong"), "the field holds the small model in use");
     assert_eq!(small(cx), "deepseek/deepseek-v3.2");
 }
+
+/// A right click in the middle of `selector`, the pointer brought there
+/// first, as a hand would.
+fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &'static str) {
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let at = center(&mut vcx, selector);
+    vcx.simulate_mouse_move(at, None, Modifiers::default());
+    vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// The pointer over a project's head, then on its "+", which it right
+/// clicks.
+fn right_click_head_plus(cx: &mut TestAppContext, window: AnyWindowHandle, group: usize) {
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+    let head = center(&mut vcx, leak(format!("project-{group}")));
+    vcx.simulate_mouse_move(head, None, Modifiers::default());
+    vcx.run_until_parked();
+    right_click(cx, window, leak(format!("project-new-{group}")));
+}
+
+/// What the "+" leaves out, as the window's settings say.
+fn hidden(cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(|cx| shell::shell(cx).read(cx).settings().agent.plus_hidden.clone())
+}
+
+/// D460: a right click on the tab bar's "+" opens its chooser, not its
+/// menu: what it offers but a terminal. Codex ticked off is written to
+/// `settings.json` and gone from the tab bar's "+", a project head's and
+/// the keys' hints there — while its key still starts it; ticked back on,
+/// it is in the menu again, read on the fly.
+#[gpui_kit::test]
+fn a_right_click_on_the_plus_ticks_codex_off_and_on(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_in_app(cx, daemon.clone(), SETTINGS);
+    let before = spawned_in(&daemon).len();
+    right_click(cx, window, "tab-plus");
+    assert!(has(cx, window, "plus-show-agent") && has(cx, window, "plus-show-codex"), "the chooser");
+    assert!(!has(cx, window, "plus-show-deepseek"), "no OpenRouter key on this host: no DeepSeek to choose");
+    assert!(!has(cx, window, CLAUDE_KEY) && !has(cx, window, TERMINAL_KEY), "not the menu");
+    assert_eq!(spawned_in(&daemon).len(), before, "nothing started");
+
+    press(cx, window, "plus-show-codex");
+    assert_eq!(hidden(cx), ["codex"]);
+    assert!(settings_text(cx).contains(r#""plus_hidden""#), "{}", settings_text(cx));
+    assert!(!has(cx, window, "plus-show-codex"), "the chooser goes with the choice");
+
+    press(cx, window, "tab-plus");
+    assert!(has(cx, window, CLAUDE_KEY) && has(cx, window, TERMINAL_KEY), "the menu, without Codex");
+    assert!(!has(cx, window, CODEX_KEY), "nor its key's hint");
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    press_head_plus(cx, window, 1);
+    assert!(has(cx, window, CLAUDE_KEY) && !has(cx, window, CODEX_KEY), "a project head's too");
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+
+    cx.simulate_keystrokes(window, "ctrl-alt-shift-t");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon).last(), Some(&(2, CODEX.to_string())), "the key keeps its command");
+
+    right_click(cx, window, "tab-plus");
+    press(cx, window, "plus-show-codex");
+    assert!(hidden(cx).is_empty(), "ticked back on");
+    press(cx, window, "tab-plus");
+    assert!(menu_open(cx, window), "Codex back in the menu");
+}
+
+/// D460: a right click on a project head's "+" is its chooser, not the
+/// head's menu, which a right click on the head itself still opens; the
+/// agent ticked off there leaves both "+" menus, and with everything
+/// ticked off the "+" is a terminal at once — a menu of a terminal alone
+/// is none — while the chooser stays the way back.
+#[gpui_kit::test]
+fn the_chooser_of_a_project_head_and_a_plus_with_nothing_left(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    let window = start_in_app(cx, daemon.clone(), SETTINGS);
+    right_click_head_plus(cx, window, 1);
+    assert!(has(cx, window, "plus-show-agent") && has(cx, window, "plus-show-codex"), "the chooser");
+    press(cx, window, "plus-show-agent");
+    assert_eq!(hidden(cx), ["agent"]);
+
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let head = center(&mut vcx, "project-1");
+    vcx.simulate_mouse_move(head, None, Modifiers::default());
+    vcx.simulate_mouse_down(head, MouseButton::Right, Modifiers::default());
+    vcx.simulate_mouse_up(head, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    assert!(!has(cx, window, "plus-show-codex"), "on the head itself, the head's own menu");
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+
+    press_head_plus(cx, window, 1);
+    assert!(has(cx, window, CODEX_KEY) && !has(cx, window, CLAUDE_KEY), "the agent gone from the head's +");
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    press(cx, window, "tab-plus");
+    assert!(has(cx, window, CODEX_KEY) && !has(cx, window, CLAUDE_KEY), "and from the tab bar's");
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+
+    right_click(cx, window, "tab-plus");
+    press(cx, window, "plus-show-codex");
+    assert_eq!(hidden(cx), ["agent", "codex"], "the list grows, the rest as it was");
+    let before = spawned_in(&daemon).len();
+    press(cx, window, "tab-plus");
+    assert!(!has(cx, window, TERMINAL_KEY), "no menu");
+    assert_eq!(spawned_in(&daemon).len(), before + 1, "a terminal at once");
+    assert!(submitted(&daemon).is_empty(), "a plain shell");
+    press_head_plus(cx, window, 1);
+    assert_eq!(spawned_in(&daemon).last().map(String::as_str), Some("/g/api"), "the head's: one in its folder");
+
+    right_click(cx, window, "tab-plus");
+    assert!(has(cx, window, "plus-show-agent"), "the chooser still opens: the way back");
+    press(cx, window, "plus-show-agent");
+    assert_eq!(hidden(cx), ["codex"]);
+    let started = spawned_in(&daemon).len();
+    press(cx, window, "tab-plus");
+    assert!(has(cx, window, CLAUDE_KEY) && has(cx, window, TERMINAL_KEY), "a menu again");
+    assert_eq!(spawned_in(&daemon).len(), started);
+}
+
+/// D460: the chooser lists the person's programs by their labels, and
+/// DeepSeek where the host has the key; a program ticked off is hidden by
+/// its label, and the only one gone leaves no menu.
+#[gpui_kit::test]
+fn the_chooser_lists_the_programs_by_label_and_deepseek(cx: &mut TestAppContext) {
+    let daemon = with_openrouter();
+    let settings = r#"{ "agent": { "command": "", "codex_command": "",
+                                   "programs": [ { "label": "fleffy-agent", "command": "fleffy-agent --fast" } ] },
+                       "projects": [ { "name": "app", "path": "/g/app" } ] }"#;
+    let window = start_in_app(cx, daemon.clone(), settings);
+    right_click(cx, window, "tab-plus");
+    assert!(has(cx, window, "plus-show-deepseek") && has(cx, window, "plus-show-program:fleffy-agent"));
+    assert!(!has(cx, window, "plus-show-agent") && !has(cx, window, "plus-show-codex"), "no lines, nothing to hide");
+    press(cx, window, "plus-show-deepseek");
+    assert_eq!(hidden(cx), ["deepseek"]);
+
+    let before = spawned_in(&daemon).len();
+    press(cx, window, "tab-plus");
+    assert!(has(cx, window, TERMINAL_KEY), "the program and Terminal");
+    cx.simulate_keystrokes(window, "down enter");
+    cx.run_until_parked();
+    assert_eq!(
+        submitted(&daemon).last(),
+        Some(&(2, "fleffy-agent --fast".to_string())),
+        "the first item is the program"
+    );
+    assert!(openrouter_spawns(&daemon).is_empty(), "no DeepSeek before it");
+
+    right_click(cx, window, "tab-plus");
+    press(cx, window, "plus-show-program:fleffy-agent");
+    assert_eq!(hidden(cx), ["deepseek", "program:fleffy-agent"]);
+    let started = spawned_in(&daemon).len();
+    press(cx, window, "tab-plus");
+    assert!(!has(cx, window, TERMINAL_KEY), "nothing but a terminal left: no menu");
+    assert_eq!(spawned_in(&daemon).len(), started + 1, "a terminal at once");
+    assert_eq!(spawned_in(&daemon).len(), before + 2);
+}
+
+/// The window with nothing on it: its one terminal kept, its tab hidden.
+fn emptied(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    pin(cx, 1);
+    cx.simulate_keystrokes(window, "ctrl-shift-w");
+    cx.run_until_parked();
+    assert!(has(cx, window, "island-empty"));
+}
+
+/// D460: the empty island offers DeepSeek after Codex only where its host
+/// has OpenRouter's key — Claude Code on the first model, as the "+"
+/// menu's item starts it, with the Claude Code line's flags — and leaves
+/// out what the "+" leaves out, whose key still starts it.
+#[gpui_kit::test]
+fn the_empty_island_offers_deepseek_and_leaves_out_what_the_plus_does(cx: &mut TestAppContext) {
+    let daemon = with_openrouter();
+    let window = start_in_app(cx, daemon.clone(), SETTINGS);
+    emptied(cx, window);
+    for selector in ["empty-new-agent", "empty-new-codex", "empty-new-deepseek", "empty-new-terminal"] {
+        assert!(has(cx, window, selector), "{selector}");
+    }
+    let (codex, deepseek) = {
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        (center(&mut vcx, "empty-new-codex"), center(&mut vcx, "empty-new-deepseek"))
+    };
+    assert!(deepseek.y > codex.y, "after Codex");
+    press(cx, window, "empty-new-deepseek");
+    let asked: Vec<(String, Vec<String>)> =
+        openrouter_spawns(&daemon).into_iter().map(|(_, model, _, flags)| (model, flags)).collect();
+    assert_eq!(
+        asked,
+        [("~deepseek/deepseek-flash-latest".to_string(), vec!["--dangerously-skip-permissions".to_string()])],
+        "the first model, the Claude Code line's flags"
+    );
+
+    emptied_again(cx, window);
+    let hide = molf_settings::Edit::set(&["agent", "plus_hidden"], ["codex", "deepseek"]);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.edit_settings(vec![hide], cx)));
+    cx.run_until_parked();
+    assert!(has(cx, window, "empty-new-agent") && has(cx, window, "empty-new-terminal"));
+    assert!(!has(cx, window, "empty-new-codex") && !has(cx, window, "empty-new-deepseek"), "left out");
+    let typed = submitted(&daemon).len();
+    cx.simulate_keystrokes(window, "ctrl-alt-shift-t");
+    cx.run_until_parked();
+    assert_eq!(submitted(&daemon).len(), typed + 1, "Codex's key still starts it");
+    assert_eq!(submitted(&daemon).last().map(|(_, text)| text.as_str()), Some(CODEX));
+}
+
+/// The window emptied once more: the session the island just started
+/// hidden too.
+fn emptied_again(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    let front = cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        shell.model().selected_session(shell.model().windows()[0].id)
+    });
+    let front = front.expect("the session the island started is in front").id;
+    pin(cx, front);
+    cx.simulate_keystrokes(window, "ctrl-shift-w");
+    cx.run_until_parked();
+    assert!(has(cx, window, "island-empty"));
+}
+
+/// D460: the island's DeepSeek is its host's: an empty window opens on the
+/// other host, and the key of this machine's daemon does not bring it
+/// there; devbox's own key, connected as its settings page would, does,
+/// and the session is asked of devbox.
+#[gpui_kit::test]
+fn the_island_s_deepseek_needs_the_key_of_its_own_host(cx: &mut TestAppContext) {
+    let local = with_openrouter();
+    // Without workspaces the window stands in no project, not even this
+    // machine's "Other", and emptied it opens where the work is: devbox.
+    let settings = r#"{ "hosts": ["devbox"], "sidebar": { "workspaces": "off" } }"#;
+    launch_with_settings(cx, local.clone(), Some(settings));
+    let devbox = Others::get(cx, "devbox");
+    *devbox.0.machine.borrow_mut() = Some(crate::gui::host::driver::unknown("devbox"));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_host(1, false, cx)));
+    cx.run_until_parked();
+    let window = cx.windows()[0];
+    emptied(cx, window);
+    assert!(has(cx, window, "empty-new-terminal"));
+    assert!(!has(cx, window, "empty-new-deepseek"), "this machine's key, devbox's island");
+
+    cx.update(|cx| {
+        shell::shell(cx).update(cx, |shell, _| {
+            shell.connect_integration(1, molf_proto::OPENROUTER, molf_proto::Secret::new(KEY), None, |_, _, _| {})
+        })
+    });
+    cx.run_until_parked();
+    assert!(has(cx, window, "empty-new-deepseek"), "devbox's own key");
+    press(cx, window, "empty-new-deepseek");
+    let asked =
+        devbox.0.calls.borrow().iter().any(
+            |call| matches!(call, Call::SpawnOpenRouter { model, .. } if model == "~deepseek/deepseek-flash-latest"),
+        );
+    assert!(asked, "the first model, asked of devbox's daemon");
+    assert!(openrouter_spawns(&local).is_empty(), "nothing of this machine's");
+}

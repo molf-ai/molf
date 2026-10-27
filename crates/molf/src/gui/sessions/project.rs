@@ -22,7 +22,8 @@ use gpui_kit::component::{
     tooltip::Tooltip,
 };
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, DragMoveEvent, Hsla, Role, SharedString, StyledImage as _, div, img, prelude::*,
+    AnyElement, ClickEvent, Context, DragMoveEvent, Hsla, MouseButton, MouseDownEvent, Role, SharedString,
+    StyledImage as _, div, img, prelude::*,
 };
 use molf_core::{
     projects::{Kind, Mark, worktree_name},
@@ -485,6 +486,12 @@ impl SessionList {
         let resumable = Rc::new(resumable);
         head.context_menu(move |menu, window, cx| {
             menu_opened(&list, cx);
+            // The right click was on the head's "+" (D460): its chooser,
+            // not the head's menu.
+            let chooser = list.update(cx, |this, _| this.plus_chooser.take()).ok().flatten();
+            if chooser.as_ref() == Some(&menu_fold) {
+                return crate::gui::plus::chooser(menu, host, cx);
+            }
             let menu = folder_menu(menu, &menu_folder, &resumable, here, list.clone(), window, cx);
             // A repository's worktrees, a tool's own too (D332): only
             // where the host listed any.
@@ -518,7 +525,8 @@ impl SessionList {
     /// A head's buttons under the pointer: the clean-up when some of its
     /// worktrees are old (D352, where the broom stands at rest), an agent
     /// in its folder (D318) and "+" — Claude Code, Codex, DeepSeek, the
-    /// person's programs or a terminal there (D445, D459). None for "Other".
+    /// person's programs or a terminal there (D445, D459), less what the
+    /// person ticked off in its chooser (D460). None for "Other".
     fn head_actions(
         &self,
         folder: &ListFolder,
@@ -571,12 +579,23 @@ impl SessionList {
             );
         }
         let space = folder.space();
+        let fold = Fold::of(folder);
+        // A right click on "+" opens its chooser (D460) — with the menu or
+        // without, so that everything ticked off can come back. The head's
+        // own menu takes every right click on the head, its buttons' too,
+        // and hears of it first: the "+" only says the click was its own,
+        // and the head's menu builds the chooser instead.
+        let chooser = {
+            let fold = fold.clone();
+            cx.listener(move |this: &mut SessionList, _: &MouseDownEvent, _, _| this.plus_chooser = Some(fold.clone()))
+        };
         // What to start in the project's folder, from a menu at the button
         // (D445); with the menu off or nothing but a terminal to offer (no
-        // agent line, no program, no DeepSeek on the project's host), a
-        // terminal at once, as before.
+        // agent line, no program, no DeepSeek on the project's host — none
+        // ticked off, D460), a terminal at once, as before.
         if !crate::gui::plus::has_menu(shell, host) {
             let (slot, plus) = button(format!("project-new-{group}"), t!("project-new-terminal"));
+            let slot = slot.on_mouse_down(MouseButton::Right, chooser);
             buttons.push(
                 slot.child(plus.icon(IconName::Plus).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -593,7 +612,8 @@ impl SessionList {
             return buttons;
         }
         let (slot, plus) = button(format!("project-new-{group}"), t!("plus-new-here"));
-        let (list, fold) = (cx.entity().downgrade(), Fold::of(folder));
+        let slot = slot.on_mouse_down(MouseButton::Right, chooser);
+        let list = cx.entity().downgrade();
         let plus = plus
             .icon(IconName::Plus)
             .tooltip(t!("plus-new-here"))

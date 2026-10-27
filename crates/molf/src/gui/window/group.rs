@@ -371,7 +371,7 @@ impl WindowView {
     /// others (D211); `+` itself goes where the tab in front is.
     pub(super) fn new_terminal_buttons(&self, gid: GroupId, shell: &Shell) -> impl IntoElement + use<> {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
-        use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+        use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
         // More than one host: an arrow beside "+" for the
         // others (D211); "+" itself goes where the tab in front is.
         let choose = (shell.hosts().len() > 1).then(|| {
@@ -432,7 +432,17 @@ impl WindowView {
             .h_full()
             .flex()
             .items_center()
-            .child(div().flex_none().debug_selector(|| "tab-plus".into()).child(plus))
+            .child(
+                div()
+                    .id(("tab-plus", gid.0))
+                    .flex_none()
+                    .debug_selector(|| "tab-plus".into())
+                    .child(plus)
+                    // What it offers, ticked off and on (D460) — with the
+                    // menu or without, so that everything ticked off can
+                    // come back.
+                    .context_menu(move |menu, _, cx| crate::gui::plus::chooser(menu, host, cx)),
+            )
             .children(choose)
     }
 }

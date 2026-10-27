@@ -323,6 +323,9 @@ sessions-title = Sessions
 sidebar-search = Search or run…
 island-empty-new-agent = New agent on { $host }
 island-empty-new-codex = New Codex on { $host }
+# Claude Code on the first of openrouter.models (D460): on a host whose
+# OpenRouter key is connected, unless DeepSeek is ticked off the "+".
+island-empty-new-deepseek = New DeepSeek on { $host }
 island-empty-new-worktree = New worktree…
 island-empty-new-terminal = New terminal on { $host }
 island-empty-resume = Resume a Claude conversation
@@ -354,6 +357,9 @@ plus-openrouter = DeepSeek
 # A word of agent.command that Claude Code on OpenRouter is not started with
 # (D459), quoted as typed: nothing starts until the line is changed.
 plus-openrouter-word = Claude Code on OpenRouter starts with the words of the Claude Code line, and “{ $word }” is not a plain one: no spaces, quotes or ~. Change the line in Settings, Agents.
+# The header of the menu a right click on a "+" opens (D460): each entry the
+# "+" could offer, ticked while it does; "+" is the button's name.
+plus-show-in = Show in +
 session-in-window = window { $n }
 session-not-open = not open
 session-bring-here = Bring here

@@ -16,6 +16,7 @@ use crate::gui::look::{self, AgentLook};
 use crate::gui::scale::{rems_from_px, scaled_px};
 use crate::gui::{
     host::status::Action,
+    plus::{Entry, Start},
     shell::{self, Dragged, Shell},
     table::LOCAL,
     voice,
@@ -258,9 +259,10 @@ impl WindowView {
     }
 
     /// The island with nothing on it (D289): plain ways to start — the
-    /// agents first, then a worktree and a terminal — rather than the
-    /// session list stretched across the window. A row or a tab let go on it
-    /// opens there.
+    /// agents first, DeepSeek among them where its host has the key, less
+    /// what the "+" leaves out (D460), then a worktree and a terminal —
+    /// rather than the session list stretched across the window. A row or a
+    /// tab let go on it opens there.
     pub(super) fn empty_island(&self, shell: &Shell, frame: &Frame, cx: &Context<Self>) -> AnyElement {
         let chrome = frame.chrome;
         // The bar a group's tabs would stand in, with what the window says
@@ -281,33 +283,53 @@ impl WindowView {
         let middle = match self.other_build(shell, cx) {
             Some(panel) => panel,
             None => {
-                let host = shell.host_name(shell.new_terminal_at(self.id, None).0);
+                let at = shell.new_terminal_at(self.id, None).0;
+                let host = shell.host_name(at);
+                let entry = |id: &'static str, label: String, key: Option<SharedString>| {
+                    div()
+                        .id(id)
+                        .debug_selector(move || id.into())
+                        .w(rems_from_px(340.))
+                        .h(rems_from_px(34.))
+                        .px(rems_from_px(12.))
+                        .flex()
+                        .items_center()
+                        .gap(rems_from_px(10.))
+                        .rounded(rems_from_px(look::ROW_RADIUS))
+                        .text_size(rems_from_px(look::TEXT_BODY))
+                        .text_color(chrome.secondary)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(chrome.hover()).text_color(chrome.text))
+                        .child(div().flex_1().child(SharedString::from(label)))
+                        .children(key.map(|key| {
+                            div()
+                                .flex_none()
+                                .text_size(rems_from_px(look::TEXT_SMALL))
+                                .text_color(chrome.muted)
+                                .child(key)
+                        }))
+                };
                 let action =
                     |id: &'static str, label: String, key: Option<SharedString>, act: Box<dyn gpui_kit::Action>| {
-                        div()
-                            .id(id)
-                            .debug_selector(move || id.into())
-                            .w(rems_from_px(340.))
-                            .h(rems_from_px(34.))
-                            .px(rems_from_px(12.))
-                            .flex()
-                            .items_center()
-                            .gap(rems_from_px(10.))
-                            .rounded(rems_from_px(look::ROW_RADIUS))
-                            .text_size(rems_from_px(look::TEXT_BODY))
-                            .text_color(chrome.secondary)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(chrome.hover()).text_color(chrome.text))
-                            .child(div().flex_1().child(SharedString::from(label)))
-                            .children(key.map(|key| {
-                                div()
-                                    .flex_none()
-                                    .text_size(rems_from_px(look::TEXT_SMALL))
-                                    .text_color(chrome.muted)
-                                    .child(key)
-                            }))
+                        entry(id, label, key)
                             .on_click(move |_, window, cx| window.dispatch_action(act.boxed_clone(), cx))
                     };
+                // What the "+" leaves out, the island leaves out too (D460):
+                // the person ticked it off as not theirs. The keys still
+                // start it.
+                let (agent, codex) = (Entry::Agent.shown(shell), Entry::Codex.shown(shell));
+                // DeepSeek after Codex, as in the "+" menu (D459, D460): on
+                // the first model, where the agent key would start —
+                // nothing in front, so on the host named here.
+                let deepseek = crate::gui::plus::first_model(shell, at).map(|model| {
+                    let here = self.id;
+                    entry("empty-new-deepseek", t!("island-empty-new-deepseek", host = host.as_str()), None).on_click(
+                        move |_, _, cx| {
+                            let start = Start::OpenRouter(model.clone());
+                            shell::later(cx, move |shell, cx| shell.launch_front(here, start, cx));
+                        },
+                    )
+                });
                 v_flex()
                     .size_full()
                     .items_center()
@@ -317,7 +339,7 @@ impl WindowView {
                     // takes for the middle of a window.
                     .pb(rems_from_px(look::TAB_BAR_HEIGHT))
                     // The agent first: what the window is for (D318).
-                    .children(shell.agent_command().map(|_| {
+                    .children(shell.agent_command().filter(|_| agent).map(|_| {
                         action(
                             "empty-new-agent",
                             t!("island-empty-new-agent", host = host.as_str()),
@@ -326,7 +348,7 @@ impl WindowView {
                         )
                     }))
                     // The other agent, as "+" offers it (D445).
-                    .children(shell.codex_command().map(|_| {
+                    .children(shell.codex_command().filter(|_| codex).map(|_| {
                         action(
                             "empty-new-codex",
                             t!("island-empty-new-codex", host = host.as_str()),
@@ -334,6 +356,7 @@ impl WindowView {
                             Box::new(ws_actions::NewCodex),
                         )
                     }))
+                    .children(deepseek)
                     .child(action(
                         "empty-new-worktree",
                         t!("island-empty-new-worktree"),

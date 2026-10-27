@@ -114,7 +114,12 @@
     // More entries of the + menu, after Codex and DeepSeek: each starts a
     // terminal and types its command there, as Codex does. For example
     // [{ "label": "fleffy-agent", "command": "fleffy-agent" }].
-    "programs": []
+    "programs": [],
+    // What the + menus and the empty island leave out: "agent", "codex",
+    // "deepseek", or "program:<label>" for one of the programs above. A
+    // right click on a + ticks them off and on. The keys of the agent and
+    // of Codex keep working.
+    "plus_hidden": []
   },
   "openrouter": {
     // Claude Code on OpenRouter's models: the + menu's DeepSeek lists these

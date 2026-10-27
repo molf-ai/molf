@@ -121,12 +121,13 @@
     // on a host whose OpenRouter key is connected (Settings, Integrations).
     // An id as OpenRouter names it; "~vendor/…-latest" follows the vendor's
     // latest. The model is every tier Claude Code picks in that session.
-    // Empty: no DeepSeek in the menu.
+    // Empty: no DeepSeek in the menu. Flash first: fast and cheap, the
+    // model for routine work; Pro for the hard tasks.
     "models": [
-      "~deepseek/deepseek-pro-latest",
       "~deepseek/deepseek-flash-latest",
-      "deepseek/deepseek-v4-pro-0813",
+      "~deepseek/deepseek-pro-latest",
       "deepseek/deepseek-v4.1-flash-1017",
+      "deepseek/deepseek-v4-pro-0813",
       "deepseek/deepseek-v3.2"
     ],
     // The model of Claude Code's small, quick requests — titles, summaries —

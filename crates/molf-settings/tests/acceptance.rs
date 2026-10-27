@@ -556,10 +556,10 @@ fn the_plus_menu_is_on_unless_the_person_turns_it_off() {
 #[test]
 fn openrouter_models_are_deepseeks_unless_the_person_lists_others() {
     const SHIPPED: [&str; 5] = [
-        "~deepseek/deepseek-pro-latest",
         "~deepseek/deepseek-flash-latest",
-        "deepseek/deepseek-v4-pro-0813",
+        "~deepseek/deepseek-pro-latest",
         "deepseek/deepseek-v4.1-flash-1017",
+        "deepseek/deepseek-v4-pro-0813",
         "deepseek/deepseek-v3.2",
     ];
     const FLASH: &str = "~deepseek/deepseek-flash-latest";

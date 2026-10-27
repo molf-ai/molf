@@ -14415,7 +14415,8 @@ Claude Code не меняется: адрес `https://openrouter.ai/api` в
   (`openrouter::outside_accounts`) в пяти местах. «Stop and delete»
   (D444) её разговор всё же удаляет: корзина по сессии и Undo принимают
   папку OpenRouter демона, список — нет.
-- Окно: `openrouter.models` (пять моделей DeepSeek) и
+- Окно: `openrouter.models` (пять моделей DeepSeek, Flash первым:
+  быстрая и дешёвая — для рутины, по просьбе владельца) и
   `openrouter.small_model` в `settings.json`; подменю «DeepSeek» между
   Codex и Terminal, пока у хоста, где `+` запустит сессию, подключён
   OpenRouter; выбор — `SpawnOpenRouter` с флагами `agent.command`, если

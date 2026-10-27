@@ -65,8 +65,8 @@
              "command": "claude --dangerously-skip-permissions",
              "codex_command": "codex --dangerously-bypass-approvals-and-sandbox",
              "plus_menu": true, "programs": [] },
-  "openrouter": { "models": ["~deepseek/deepseek-pro-latest", "~deepseek/deepseek-flash-latest",
-                             "deepseek/deepseek-v4-pro-0813", "deepseek/deepseek-v4.1-flash-1017",
+  "openrouter": { "models": ["~deepseek/deepseek-flash-latest", "~deepseek/deepseek-pro-latest",
+                             "deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4-pro-0813",
                              "deepseek/deepseek-v3.2"],
                   "small_model": "~deepseek/deepseek-flash-latest" },
   "microphone": { "device": null },
@@ -132,9 +132,10 @@
 и набирает в него `command`, как Codex (D459; только в файле);
 `openrouter.models` — модели подменю «DeepSeek» меню `+`, как их называет
 OpenRouter (`~deepseek/deepseek-pro-latest` — последняя модель вида), по
-умолчанию пять DeepSeek: `~deepseek/deepseek-pro-latest`,
-`~deepseek/deepseek-flash-latest`, `deepseek/deepseek-v4-pro-0813`,
-`deepseek/deepseek-v4.1-flash-1017`, `deepseek/deepseek-v3.2`; пусто —
+умолчанию пять DeepSeek, Flash первым — быстрая и дешёвая модель для
+рутины: `~deepseek/deepseek-flash-latest`, `~deepseek/deepseek-pro-latest`,
+`deepseek/deepseek-v4.1-flash-1017`, `deepseek/deepseek-v4-pro-0813`,
+`deepseek/deepseek-v3.2`; пусто —
 DeepSeek в меню нет; `openrouter.small_model` — модель малых запросов
 Claude Code (заголовки, сводки), по умолчанию
 `~deepseek/deepseek-flash-latest`. Обе — окна, одни для всех хостов;

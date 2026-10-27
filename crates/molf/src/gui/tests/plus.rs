@@ -304,7 +304,7 @@ fn deepseek_is_offered_only_where_the_host_has_the_openrouter_key(cx: &mut TestA
         openrouter_spawns(&daemon),
         [(
             "/g/app/src".to_string(),
-            "~deepseek/deepseek-pro-latest".to_string(),
+            "~deepseek/deepseek-flash-latest".to_string(),
             "~deepseek/deepseek-flash-latest".to_string(),
             vec!["--dangerously-skip-permissions".to_string()]
         )]
@@ -333,7 +333,7 @@ fn deepseek_of_a_project_starts_in_its_folder(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_keystrokes(window, "down down enter");
     cx.run_until_parked();
-    let model = "deepseek/deepseek-v4-pro-0813".to_string();
+    let model = "deepseek/deepseek-v4.1-flash-1017".to_string();
     assert_eq!(
         openrouter_spawns(&daemon),
         [("/g/api".to_string(), model.clone(), model, vec![])],
@@ -375,7 +375,7 @@ fn a_word_of_the_claude_line_deepseek_cannot_take_is_said_by_name(cx: &mut TestA
         openrouter_spawns(&daemon).into_iter().map(|(_, model, _, flags)| (model, flags)).collect();
     assert_eq!(
         asked,
-        [("~deepseek/deepseek-pro-latest".to_string(), vec!["--dangerously-skip-permissions".to_string()])],
+        [("~deepseek/deepseek-flash-latest".to_string(), vec!["--dangerously-skip-permissions".to_string()])],
         "Claude's opus is no flag of DeepSeek's"
     );
 }

@@ -64,7 +64,7 @@
   "agent": { "notify": "done", "sounds": { "done": "Glass", "waiting": "Ping" }, "volume": 0.6,
              "command": "claude --dangerously-skip-permissions",
              "codex_command": "codex --dangerously-bypass-approvals-and-sandbox",
-             "plus_menu": true, "programs": [] },
+             "plus_menu": true, "programs": [], "plus_hidden": [] },
   "openrouter": { "models": ["~deepseek/deepseek-flash-latest", "~deepseek/deepseek-pro-latest",
                              "deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4-pro-0813",
                              "deepseek/deepseek-v3.2"],
@@ -130,6 +130,13 @@
 `agent.programs` — ещё пункты меню `+` после Codex и DeepSeek:
 `[{ "label", "command" }]`, по умолчанию пусто; пункт открывает терминал
 и набирает в него `command`, как Codex (D459; только в файле);
+`agent.plus_hidden` — что меню `+` и пустой остров не показывают:
+список слов `"agent"`, `"codex"`, `"deepseek"`, `"program:<имя>"`, по
+умолчанию пусто; пишется галочками меню «Show in +» — правым кликом по
+`+` или его последним подменю — и правится в файле; клавиши агента и
+Codex от него не меняются, слово, которое ничего не называет, ничему не
+мешает ([sessions.md](sessions.md) S5b, D460; в окне настроек строки
+нет);
 `openrouter.models` — модели подменю «DeepSeek» меню `+`, как их называет
 OpenRouter (`~deepseek/deepseek-pro-latest` — последняя модель вида), по
 умолчанию пять DeepSeek, Flash первым — быстрая и дешёвая модель для
@@ -678,6 +685,15 @@ Mac не проверялось.
 списком и не записан; малая модель пишется Enter, не-идентификатор
 малой сказан под её полем, а не под списком, и уходит, когда поле снова
 показывает малую в силе.
+
+**Проверено для D460.** Слой 1:
+`the_plus_leaves_out_only_what_the_person_ticks_off` — `agent.plus_hidden`
+пуст по умолчанию (и в схеме, `array`), список человека читается как
+написан и не трогает остальных ключей `agent`, строка вместо списка —
+проблема `agent.plus_hidden` и пустой список. Слой 2 (`gui::tests::plus`):
+галочка выбора пишет `plus_hidden` в `settings.json`, вторая — дописывает,
+не затирая первую, снятая обратно — убирает только своё слово
+(подробно — [sessions.md](sessions.md) «Проверено для D460»).
 
 ## Из архива
 

@@ -485,11 +485,15 @@ impl SessionList {
         }
         let resumable = Rc::new(resumable);
         head.context_menu(move |menu, window, cx| {
-            menu_opened(&list, cx);
             // The right click was on the head's "+" (D460): its chooser,
-            // not the head's menu.
-            let chooser = list.update(cx, |this, _| this.plus_chooser.take()).ok().flatten();
-            if chooser.as_ref() == Some(&menu_fold) {
+            // not the head's menu — while it has something to tick. With
+            // nothing, the chooser would be an empty menu, never drawn and
+            // so never dismissed, holding the list's tooltips (D426): the
+            // head's own menu, as before.
+            let on_plus =
+                list.update(cx, |this, _| this.plus_chooser.take()).ok().flatten().as_ref() == Some(&menu_fold);
+            menu_opened(&list, cx);
+            if on_plus && crate::gui::plus::has_choices(shell::shell(cx).read(cx), host) {
                 return crate::gui::plus::chooser(menu, host, cx);
             }
             let menu = folder_menu(menu, &menu_folder, &resumable, here, list.clone(), window, cx);

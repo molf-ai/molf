@@ -235,11 +235,17 @@ fn entries(shell: &Shell, host: HostId) -> Vec<Entry> {
     entries
 }
 
+/// Whether a "+" starting on `host` has anything to tick in its chooser
+/// (D460): no agent line, no program, no DeepSeek there — nothing.
+pub(crate) fn has_choices(shell: &Shell, host: HostId) -> bool {
+    !entries(shell, host).is_empty()
+}
+
 /// The chooser of a "+" starting on `host` (D460), which a right click on
 /// it opens: "Show in +", then each entry it could offer. Nothing to
 /// choose, no items — and an empty menu is not drawn.
 pub(crate) fn chooser(menu: PopupMenu, host: HostId, cx: &mut Context<PopupMenu>) -> PopupMenu {
-    if entries(shell::shell(cx).read(cx), host).is_empty() {
+    if !has_choices(shell::shell(cx).read(cx), host) {
         return menu;
     }
     choices(menu.label(t!("plus-show-in")), host, cx)

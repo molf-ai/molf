@@ -726,6 +726,49 @@ fn a_head_s_card_waits_while_its_menu_is_open(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("worktree-card").is_some(), "the card again, the menu gone");
 }
 
+/// D460, D426: a right click on a head's "+" with nothing to tick — no
+/// agent line, no program, no DeepSeek — is the head's own menu, as before
+/// the chooser, not an empty one that is never drawn: once it is gone the
+/// card comes up again.
+#[gpui_kit::test]
+fn a_plus_with_nothing_to_tick_leaves_its_right_click_to_the_head(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    with_worktrees(&daemon, vec![facts_of("old", 30)]);
+    let settings = r#"{ "agent": { "command": "", "codex_command": "" },
+                       "projects": [ { "name": "app", "path": "/g/app" } ] }"#;
+    let window = start_in_project(cx, daemon.clone(), settings);
+    let right_click_plus = |cx: &mut TestAppContext| {
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+        let head = center(&mut vcx, "project-0");
+        vcx.simulate_mouse_move(head, None, Modifiers::default());
+        vcx.run_until_parked();
+        let plus = center(&mut vcx, "project-new-0");
+        vcx.simulate_mouse_move(plus, None, Modifiers::default());
+        vcx.simulate_mouse_down(plus, MouseButton::Right, Modifiers::default());
+        vcx.simulate_mouse_up(plus, MouseButton::Right, Modifiers::default());
+        vcx.run_until_parked();
+    };
+    right_click_plus(cx);
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+    vcx.run_until_parked();
+    let head = center(&mut vcx, "project-0");
+    vcx.simulate_mouse_move(head, None, Modifiers::default());
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("worktree-card").is_some(), "the list's tooltips not held by a menu never drawn");
+
+    right_click_plus(cx);
+    // The head's menu ends in its clean-up (D354).
+    cx.simulate_keystrokes(window, "up enter");
+    cx.run_until_parked();
+    assert!(dialog_open(cx, window) && has(cx, window, "worktree-cleanup"), "the head's own menu");
+    assert_eq!(spawned_in(&daemon).len(), 1, "nothing started");
+}
+
 /// At the reviewer's 190–200 pt width the head has room for its name,
 /// and its stale hint retains real bounds beside the session count.
 #[gpui_kit::test]

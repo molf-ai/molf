@@ -255,6 +255,35 @@ class CoreBridgeTest {
         assertEquals(emptyList<String>(), core.calls)
     }
 
+    /// D157: with several computers the subtext is the session's computer;
+    /// a program's title it pushes out opens the expanded text. With one,
+    /// the subtext is the program's title, as before.
+    @Test
+    fun aNoteNamesItsComputerWhileThereAreSeveral() {
+        val context = RuntimeEnvironment.getApplication()
+        org.robolectric.Shadows.shadowOf(context).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        bridge.notifier = Notifier(context)
+        val manager = org.robolectric.Shadows.shadowOf(context.getSystemService(android.app.NotificationManager::class.java))
+        fun posted(): android.os.Bundle = manager.allNotifications.single().extras
+
+        val waiting = AgentRow("claude-code", AgentDot.WAITING, need = null, message = null, seen = false)
+        listener.attention("a", 1u, "fix the tests", "studio", waiting, null)
+        assertEquals("studio", posted().getCharSequence(android.app.Notification.EXTRA_SUB_TEXT))
+        assertEquals("Waiting for you", posted().getCharSequence(android.app.Notification.EXTRA_TEXT).toString())
+        bridge.notifier?.retract("a", 1u)
+
+        val build = molf.core.NoticeRow(title = "cargo", body = "Build finished")
+        listener.attention("a", 1u, "fix the tests", "studio", null, build)
+        assertEquals("studio", posted().getCharSequence(android.app.Notification.EXTRA_SUB_TEXT))
+        assertEquals("Build finished", posted().getCharSequence(android.app.Notification.EXTRA_TEXT).toString())
+        assertEquals("cargo\nBuild finished", posted().getCharSequence(android.app.Notification.EXTRA_BIG_TEXT).toString())
+        bridge.notifier?.retract("a", 1u)
+
+        listener.attention("a", 1u, "fix the tests", null, null, build)
+        assertEquals("cargo", posted().getCharSequence(android.app.Notification.EXTRA_SUB_TEXT))
+        assertEquals("Build finished", posted().getCharSequence(android.app.Notification.EXTRA_BIG_TEXT).toString())
+    }
+
     @Test
     fun noticeStaysUntilShown() {
         listener.notice("a", Notice.RENAME_REFUSED)

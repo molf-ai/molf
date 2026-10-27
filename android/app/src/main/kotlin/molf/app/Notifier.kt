@@ -39,7 +39,9 @@ class Notifier(private val context: Context) {
         )
     }
 
-    fun show(host: String, session: ULong, name: String, agent: AgentRow?, notice: NoticeRow?) {
+    /// `hostName` is the computer's, only while the phone knows several
+    /// (D157): the session's name alone does not say which one waits.
+    fun show(host: String, session: ULong, name: String, hostName: String?, agent: AgentRow?, notice: NoticeRow?) {
         val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         android.util.Log.i("molf", "notification for $name (${agent?.state ?: "notice"}), allowed=$allowed")
         if (!allowed) return
@@ -73,12 +75,21 @@ class Notifier(private val context: Context) {
             .setContentTitle(context.getString(R.string.app_name))
             .setContentText(status)
             .build()
+        // One slot beside the title, the subtext: the computer's name when
+        // there are several — which machine is the first thing to know —
+        // else the program's title, as before. A program's title pushed
+        // out of it opens the expanded text, the program's own words in the
+        // program's own order; the line folded shows its body, which says
+        // what it wants. Neither is a catalogue string, so joining them
+        // translates nothing.
+        val subText = hostName ?: programTitle
+        val expanded = if (hostName != null && programTitle != null) "$programTitle\n$text" else text
         val note = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(name)
             .setContentText(text)
-            .setSubText(programTitle)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setSubText(subText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(expanded))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
             .setContentIntent(open)

@@ -99,10 +99,7 @@ impl Core {
         let hearer = self.dictation_host(host.clone());
         // What the hearer's daemon refuses is said with its name when
         // there are several (D258) — it need not be the session's.
-        let daemon_on = hearer.as_ref().and_then(|hearer| {
-            let hosts = self.hosts();
-            (hosts.len() > 1).then(|| hosts.into_iter().find(|c| &c.id == hearer).map(|c| c.name)).flatten()
-        });
+        let daemon_on = hearer.as_ref().and_then(|hearer| self.inner.named_among_several(hearer));
         let done = |text: String, delivered: bool, notice: Option<Notice>| {
             listener.dictation_done(host.clone(), session, text, delivered, notice, daemon_on.clone());
         };

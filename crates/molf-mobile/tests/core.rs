@@ -156,6 +156,10 @@ fn devices(desk: &Client) -> usize {
 /// and what the person is told.
 type Dictated = (u64, String, bool, Option<Notice>, Option<String>);
 
+/// A note as told: the session, its name, its computer's name and its
+/// agent's state.
+type Note = (u64, String, Option<String>, Option<molf_mobile::AgentDot>);
+
 #[derive(Default)]
 struct Noted {
     hosts: Mutex<u32>,
@@ -163,7 +167,7 @@ struct Noted {
     screens: Mutex<Vec<u64>>,
     settings: Mutex<Vec<String>>,
     notices: Mutex<Vec<Notice>>,
-    attention: Mutex<Vec<(u64, String, Option<molf_mobile::AgentDot>)>>,
+    attention: Mutex<Vec<Note>>,
     dictations: Mutex<Vec<Dictated>>,
     stops: Mutex<Vec<(u64, u32, String)>>,
 }
@@ -189,14 +193,15 @@ impl Listener for Noted {
         _host: String,
         session: u64,
         name: String,
+        host_name: Option<String>,
         agent: Option<molf_mobile::AgentRow>,
         _notice: Option<molf_mobile::NoticeRow>,
     ) {
         let state = agent.map(|a| a.state);
-        self.attention.lock().unwrap().push((session, name, state));
+        self.attention.lock().unwrap().push((session, name, host_name, state));
     }
     fn attention_gone(&self, _host: String, session: u64) {
-        self.attention.lock().unwrap().push((session, String::new(), None));
+        self.attention.lock().unwrap().push((session, String::new(), None, None));
     }
     fn dictation_done(
         &self,
@@ -854,7 +859,7 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
         .lock()
         .unwrap()
         .iter()
-        .any(|(s, _, k)| *s == session.id.0 && *k == Some(molf_mobile::AgentDot::Waiting))));
+        .any(|(s, _, h, k)| *s == session.id.0 && h.is_none() && *k == Some(molf_mobile::AgentDot::Waiting))));
     let count = noted.attention.lock().unwrap().len();
     // The same state again: no second note.
     daemon.hub.agent_status(session.id, report(Blocked));
@@ -862,9 +867,61 @@ fn an_agent_that_waits_is_news_once_and_taken_back_when_seen() {
     assert_eq!(noted.attention.lock().unwrap().len(), count, "{:?}", noted.attention.lock().unwrap());
     // Seen from the phone: the note is taken back.
     core.mark_seen(host.clone(), session.id.0);
-    assert!(until(|| noted.attention.lock().unwrap().iter().any(|(s, _, k)| *s == session.id.0 && k.is_none())));
+    assert!(until(|| noted.attention.lock().unwrap().iter().any(|(s, _, _, k)| *s == session.id.0 && k.is_none())));
     // Seen, it still waits for its answer: counted as the desk counts it.
     assert_eq!(core.hosts()[0].waiting, 1);
+}
+
+/// D157: with two computers paired, a note says which one its session is
+/// on — by the name the host gives itself, as the hosts list shows it.
+#[test]
+fn a_note_names_its_computer_while_there_are_several() {
+    let (first, second) = (start(free_port()), start(free_port()));
+    let ((desk1, _), (desk2, _)) = (desk(&first), desk(&second));
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    core.pair(link_of(&desk1)).expect("paired");
+    let two = core.pair(link_of(&desk2)).expect("paired");
+    assert!(until(|| core.hosts().iter().all(|h| h.status.kind == HostKind::Connected)));
+    let edit = SettingEdit { path: vec!["name".into()], value: Some(serde_json::json!("studio")) };
+    assert!(matches!(desk2.call_blocking(Call::EditDaemonSettings { edits: vec![edit] }, WAIT), CallResult::Ok));
+    assert!(until(|| core.hosts().iter().any(|h| h.id == two && h.name == "studio")), "{:?}", core.hosts());
+
+    let folder = second.dirs.state.parent().unwrap().to_path_buf();
+    // Not the shell: its first prompt may end the agent (see above).
+    let program = if cfg!(windows) { ("cmd.exe", vec!["/d", "/k"]) } else { ("/bin/sh", vec!["-c", "exec sleep 600"]) };
+    let session = match desk2.call_blocking(
+        Call::Spawn(Spawn {
+            cwd: WirePath::new(&folder),
+            program: Some(program.0.into()),
+            args: program.1.into_iter().map(String::from).collect(),
+            cols: 80,
+            rows: 24,
+            name: Some("agent".into()),
+        }),
+        WAIT,
+    ) {
+        CallResult::Spawned { session } => session,
+        other => panic!("spawn: {other:?}"),
+    };
+    assert!(until(|| !names(&core, &two).is_empty()));
+    second.hub.agent_status(
+        session.id,
+        molf_session::ProgramStatus {
+            id: None,
+            state: molf_session::StatusState::Blocked,
+            kind: Some("permission".into()),
+            app: Some("claude-code".into()),
+            title: None,
+            msg: None,
+        },
+    );
+    assert!(
+        until(|| noted.attention.lock().unwrap().iter().any(|(s, _, h, k)| *s == session.id.0
+            && h.as_deref() == Some("studio")
+            && *k == Some(molf_mobile::AgentDot::Waiting))),
+        "{:?}",
+        noted.attention.lock().unwrap()
+    );
 }
 
 #[test]
@@ -941,6 +998,7 @@ impl Listener for Echo {
         _host: String,
         _session: u64,
         _name: String,
+        _host_name: Option<String>,
         _agent: Option<molf_mobile::AgentRow>,
         _notice: Option<molf_mobile::NoticeRow>,
     ) {

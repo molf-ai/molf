@@ -116,7 +116,7 @@ class CoreOnJvmTest {
         override fun screenChanged(host: String, session: ULong) { calls += "screenChanged $host $session" }
         override fun settingsChanged(host: String) { calls += "settingsChanged $host" }
         override fun notice(host: String, notice: Notice) { calls += "notice $host $notice" }
-        override fun attention(host: String, session: ULong, name: String, agent: AgentRow?, notice: NoticeRow?) { calls += "attention $host $session" }
+        override fun attention(host: String, session: ULong, name: String, hostName: String?, agent: AgentRow?, notice: NoticeRow?) { calls += "attention $host $session" }
         override fun attentionGone(host: String, session: ULong) { calls += "attentionGone $host $session" }
         override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, notice: Notice?, daemonOn: String?) { calls += "dictationDone $host $session" }
         override fun stopAsked(host: String, session: ULong, incarnation: UInt, program: String) { calls += "stopAsked $host $session" }

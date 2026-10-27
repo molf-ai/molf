@@ -216,8 +216,8 @@ class CoreBridge(
             _state.update { it.copy(notice = notice, noticeOn = null) }
         }
 
-        override fun attention(host: String, session: ULong, name: String, agent: AgentRow?, notice: NoticeRow?) {
-            notifier?.show(host, session, name, agent, notice)
+        override fun attention(host: String, session: ULong, name: String, hostName: String?, agent: AgentRow?, notice: NoticeRow?) {
+            notifier?.show(host, session, name, hostName, agent, notice)
         }
 
         override fun attentionGone(host: String, session: ULong) {

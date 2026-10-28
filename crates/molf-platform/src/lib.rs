@@ -5,6 +5,7 @@
 //! are about the platform rather than about molf's model.
 
 pub mod atomic;
+pub mod bundle;
 #[cfg(unix)]
 pub mod fds;
 pub mod install;

@@ -55,7 +55,6 @@ daemon-newer-sessions = { $count ->
     [one] One session was started by a newer molf, which this one cannot show. It is left running.
    *[other] { $count } sessions were started by a newer molf, which this one cannot show. They are left running.
 }
-device-paired = { $name } paired.
 daemon-no-session-list = The list of sessions did not come: { $reason } Restart molf to try again.
 daemon-no-session-list-on = The list of sessions on { $host } did not come: { $reason } Restart molf to try again.
 # A problem of another host's daemon: where, on which host.

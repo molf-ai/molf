@@ -83,6 +83,9 @@ fn word(kind: Kind) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
     pub kind: Kind,
+    /// D157's level, for the window's bar: a daemon that did not come up
+    /// is an error, not the grey of "Connecting…".
+    pub level: molf_core::status::Level,
     /// The kind in a word: beside the host in the sidebar, at the foot
     /// of the list, in "Disconnect a host…".
     pub word: String,
@@ -132,10 +135,11 @@ pub struct Context<'a> {
 
 pub fn of(link: &Link, facts: &Context) -> Status {
     let (here, name) = (link.policy().local, facts.name);
-    let Standing { kind, action, bar, foot, .. } = molf_core::status::of(link, !facts.sessions.is_empty());
+    let Standing { kind, level, action, bar, foot, .. } = molf_core::status::of(link, !facts.sessions.is_empty());
     let word = word(kind);
     let blank = |title: String| Status {
         kind,
+        level,
         head: word.clone(),
         word: word.clone(),
         title,

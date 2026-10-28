@@ -149,7 +149,7 @@ fn tell(summary: &str, body: &str) {
 /// the daemon of — with none.
 fn spawn_window(dirs: &Dirs, extra: &[&str], desktop: Option<Vec<(String, String)>>) {
     let started = std::env::current_exe().and_then(|exe| {
-        let mut molf = std::process::Command::new(exe);
+        let mut molf = std::process::Command::new(window_exe(exe));
         molf.args(extra).args(dirs.as_args()).stdin(std::process::Stdio::null());
         if let Some(desktop) = &desktop {
             for name in DESKTOP_VARS {
@@ -194,6 +194,16 @@ fn spawn_window(dirs: &Dirs, extra: &[&str], desktop: Option<Vec<(String, String
         }
         Err(error) => tracing::warn!("window not started: {error}"),
     }
+}
+
+/// The `molf` a window runs as. On macOS the tray is a copy in a bundle of
+/// its own (D326); a window started from it would be that bundle — no Dock
+/// icon and no menu bar (`LSUIElement`), not the app the Dock knows, and
+/// not the identifier notifications are allowed for — so it is the app's
+/// `molf`. Anywhere else, the tray's own executable.
+fn window_exe(exe: std::path::PathBuf) -> std::path::PathBuf {
+    let window = if cfg!(target_os = "macos") { molf_platform::bundle::window_of_tray(&exe) } else { None };
+    window.unwrap_or(exe)
 }
 
 /// The tray's own list: the answer to `Subscribe`, then every change.

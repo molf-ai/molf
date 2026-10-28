@@ -209,7 +209,9 @@ pub fn run(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
         return 0;
     };
     let app = NSApplication::sharedApplication(mtm);
-    // No Dock icon, no menu bar of its own: the item is all there is.
+    // No Dock icon, no menu bar of its own: the item is all there is. The
+    // package's tray bundle says so too (`LSUIElement`, D326); a cargo build
+    // has no bundle, and this is all it has.
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let Some(shown) = Shown::new(mtm, actions) else {
         tracing::warn!("tray: not shown: the status bar gave no button or the icon did not decode");

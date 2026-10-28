@@ -65,6 +65,8 @@ pub(crate) fn background(emulator: &Emulator, out: &Path, workspace: &Path) -> R
     })?;
     emulator.wait_for_notification("android.title=String (term)")?;
     emulator.screenshot(&out.join("background-notification.png"))?;
+    // The row, not the notification: the heads-up first, over it.
+    emulator.wait_out_heads_up("term")?;
     emulator.tap_text("term")?;
     emulator.wait_for_tag("TerminalView")?;
     desk.wait_for_sessions("seen", |list| list.iter().any(|s| s.agent.as_ref().is_some_and(|a| a.seen)))?;

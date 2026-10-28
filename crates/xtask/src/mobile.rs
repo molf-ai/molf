@@ -22,7 +22,13 @@ use std::{
 use self::emulator::Emulator;
 
 pub fn run(args: &[String]) -> ExitCode {
+    // Without `..`: the scenarios put directories under it on the shell's
+    // `PATH`, and zsh leaves an entry with a `..` component out of its
+    // command table (`zsh -f`, `$commands[claude]`): with zsh as the login
+    // shell, `claude` typed into a session ran the person's real Claude Code,
+    // further down the path, instead of the stand-in in `fake-bin`.
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let workspace = workspace.canonicalize().unwrap_or(workspace);
     let out = target_dir(&workspace).join("mobile-live");
     if let Err(error) = std::fs::create_dir_all(&out) {
         eprintln!("cargo xtask mobile-live: cannot create {}: {error}", out.display());

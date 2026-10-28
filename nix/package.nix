@@ -154,8 +154,21 @@ let
     # After the fixup hooks: the shrink step would otherwise drop the rpath
     # of a library the binary does not link, which is exactly the dlopened
     # ones. Linux only — macOS links the frameworks by name.
-    postFixup = lib.optionalString isLinux ''
+    #
+    # macOS: the linker signs the window as `molf`, its file name, while the
+    # bundle says `molf.app`; usernotificationsd then refuses every request
+    # ("addRequest not allowed", wanting a private entitlement) and no agent
+    # notification ever shows (measured on the laptop, 2026-10-27). Signed
+    # again with the bundle's identifier, after fixup so that nothing touches
+    # the file later. sigtool does not bind Info.plist; the identifier is all
+    # the check reads. The tray's copy gets its own bundle's (D326).
+    postFixup = if isLinux then ''
       patchelf --add-rpath "${lib.makeLibraryPath gpuiLibs}" "$out/bin/molf"
+    '' else ''
+      ${pkgs.darwin.sigtool}/bin/codesign --force --sign - --identifier molf.app \
+        "$out/Applications/molf.app/Contents/MacOS/molf"
+      ${pkgs.darwin.sigtool}/bin/codesign --force --sign - --identifier molf.app.tray \
+        "$out/Applications/molf.app/Contents/Helpers/molf-tray.app/Contents/MacOS/molf"
     '';
 
     meta = {

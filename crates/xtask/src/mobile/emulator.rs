@@ -596,6 +596,34 @@ impl Emulator {
         Err(format!("the notification about {needle:?} stayed"))
     }
 
+    /// Until the heads-up of the notification titled `title` has come and
+    /// gone. It slides in over the top of the app a moment after it is
+    /// posted, and a tap meant for the row beneath its edge lands on it
+    /// instead — expanding it, opening nothing — as a session's first row
+    /// in the list does. Not seen within a few seconds, it is taken as
+    /// never shown.
+    pub fn wait_out_heads_up(&self, title: &str) -> Result<(), String> {
+        let node = format!("text=\"{title}\" resource-id=\"android:id/title\"");
+        let showing = |dump: &str| {
+            dump.split("<window ")
+                .any(|window| window.contains("package=\"com.android.systemui\"") && window.contains(&node))
+        };
+        let start = Instant::now();
+        let mut seen = false;
+        while start.elapsed() < SCREEN_WAIT {
+            if let Ok(dump) = self.ui_dump_windows() {
+                match (seen, showing(&dump)) {
+                    (false, true) => seen = true,
+                    (true, false) => return Ok(()),
+                    (false, false) if start.elapsed() > Duration::from_secs(5) => return Ok(()),
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        Err(format!("the heads-up about {title:?} stayed"))
+    }
+
     pub fn wait_for_text(&self, needle: &str) -> Result<(), String> {
         self.wait_for_text_within(needle, SCREEN_WAIT)
     }

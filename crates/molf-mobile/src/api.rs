@@ -49,7 +49,18 @@ pub trait Listener: Send + Sync {
     /// asked for a notification (MB9): the interface posts one per session,
     /// replaced. One of `agent` — what it needs and in its own words (D299)
     /// — and `notice` — the program's words (D300) — says what about.
-    fn attention(&self, host: String, session: u64, name: String, agent: Option<AgentRow>, notice: Option<NoticeRow>);
+    /// `host_name` names the session's computer only while the phone knows
+    /// several (D157, the rule of `daemon_on`): with one, it says nothing
+    /// the person does not know.
+    fn attention(
+        &self,
+        host: String,
+        session: u64,
+        name: String,
+        host_name: Option<String>,
+        agent: Option<AgentRow>,
+        notice: Option<NoticeRow>,
+    );
     /// The person looked, or the agent moved on: the note is taken back.
     fn attention_gone(&self, host: String, session: u64);
     /// A dictation ended (MB12): `text` recognised, or empty when nothing
@@ -672,6 +683,18 @@ impl Inner {
         self.write(write);
     }
 
+    /// `host`'s name — its own, live, else the one remembered (D218) — while
+    /// the phone knows more than one host (D258); `None` with one. `links`
+    /// is let go before `stored` is taken (see `Core::hosts`).
+    pub(crate) fn named_among_several(&self, host: &str) -> Option<String> {
+        let live = Fingerprint::parse(host).and_then(|fp| self.links.lock().get(&fp).and_then(HostLink::name));
+        let stored = self.stored.lock();
+        if stored.hosts.len() < 2 {
+            return None;
+        }
+        stored.hosts.iter().find(|h| h.fingerprint == host).map(|h| live.unwrap_or_else(|| h.name.clone()))
+    }
+
     /// The link to `host` serves, or no longer does: "seen" waits for it
     /// (D244).
     pub(crate) fn online(self: &Arc<Self>, host: &str, online: bool) {
@@ -762,7 +785,8 @@ impl Inner {
                         continue;
                     }
                     let Key { host, id: session } = key;
-                    self.listener.attention(host, session, name, agent, notice);
+                    let host_name = self.named_among_several(&host);
+                    self.listener.attention(host, session, name, host_name, agent, notice);
                 }
                 attention::Effect::Retract(Key { host, id }) => self.listener.attention_gone(host, id),
                 attention::Effect::MarkSeen(Key { host, id }) => {
@@ -900,7 +924,16 @@ mod tests {
         fn screen_changed(&self, _: String, _: u64) {}
         fn settings_changed(&self, _: String) {}
         fn notice(&self, _: String, _: Notice) {}
-        fn attention(&self, _: String, _: u64, _: String, _: Option<AgentRow>, _: Option<NoticeRow>) {}
+        fn attention(
+            &self,
+            _: String,
+            _: u64,
+            _: String,
+            _: Option<String>,
+            _: Option<AgentRow>,
+            _: Option<NoticeRow>,
+        ) {
+        }
         fn attention_gone(&self, _: String, _: u64) {}
         fn dictation_done(&self, _: String, _: u64, _: String, _: bool, _: Option<Notice>, _: Option<String>) {}
         fn stop_asked(&self, _: String, _: u64, _: u32, _: String) {}

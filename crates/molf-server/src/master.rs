@@ -128,7 +128,7 @@ pub fn run(dirs: Dirs, build: &str) -> io::Result<()> {
                     }
                     // On macOS a file removed under a running program cannot
                     // be started again: the sessions wait in their holders
-                    // for the next window (holders.md, assumption 2).
+                    // for the next daemon (checked 2026-10-28).
                     Err(error) => {
                         failed += 1;
                         tracing::error!(failed, "worker not started from {}: {error}", exe.display());

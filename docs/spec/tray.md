@@ -234,9 +234,13 @@ Quit (2026-10-27, D325): прежний пакет, отдельный демо�
 на Swift) трей принял и ушёл без строки в логе; так и у владельца от Dock.
 Свой bundle (D326): раскладка — тест
 `the_tray_and_the_window_find_each_other_in_the_package`
-(`molf_platform::bundle`); сам пакет на macOS ещё не собран и не запущен.
-Не проверено на macOS: трей своим bundle в пакете (D326, «Ждут
-владельца»), Open window и Stop daemon из меню и клик по иконке
+(`molf_platform::bundle`); пакет из nix-darwin на ноутбуке (2026-10-28):
+`codesign -dv` — окно `molf.app`, копия трея `molf.app.tray`; демон,
+запущенный через `bin/molf-server`, поднял трей из `Helpers/molf-tray.app`;
+`lsappinfo` — трей `molf.app.tray`, `UIElement`, а среди приложений
+`molf.app` его нет (у прежнего пакета трей был в их числе).
+Не проверено на macOS: Quit из Dock и Open window из трея своим bundle
+(D326, «Ждут владельца»), Open window и Stop daemon из меню и клик по иконке
 (на ноутбуке нет доступа к Accessibility со стороны ssh), как выглядят
 глиф и точка (Screen Recording), точка с агентом (5), выход по
 `idle_exit_seconds` с одним треем (4) — в «Ждут владельца».

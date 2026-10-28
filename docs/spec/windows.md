@@ -297,7 +297,7 @@ D301); тихий toast — `<audio silent="true"/>`. Звук проверен 
   или PowerShell); служба, переживающая logoff (вместе с
   [server-service.md](../plan/server-service.md)); Windows 10 и ARM64.
 
-Вопрос владельцу (D310, [holders.md](../plan/holders.md)): обновление
+Вопрос владельцу (D310, [desktop-release.md](../plan/desktop-release.md)): обновление
 без выхода — мастер и трей работают из папки установки и держат её
 `molf-server.exe` и `molf.exe`; из копии запускаются только сторожа.
 

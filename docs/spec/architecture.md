@@ -452,8 +452,9 @@ fmt --check`, `cargo xtask live` — сценарии macOS (TS9). `.app` (A10b,
 прежнее. В окне нет `rustls` и `ureq` (`nm`, D273). Запрос разрешения при
 этом приходит с `UNErrorDomain 1` «Notifications are not allowed for this
 application» — так же и у отдельного ad-hoc пробника на Swift, запущенного
-через `open`; в настройках уведомлений molf нет. Показ баннера и звук
-ждут владельца у экрана (вопрос в [плане](../plan/README.md#ждут-владельца)).
+через `open`; в настройках уведомлений molf нет. Владелец у экрана
+(2026-10-28, `just switch` с этой подписью): уведомления показываются —
+ad-hoc подписи с идентификатором bundle хватает.
 
 Патчи чужих крейтов (A9a, 2026-10-16): `vendor/patch-crates.sh` в
 `shellHook` на Linux и на ноутбуке (BSD `tar`, `patch`, `shasum`) собирает

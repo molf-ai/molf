@@ -382,3 +382,39 @@ fn a_query_answered_just_before_a_crash_is_not_answered_again() {
     assert_eq!(text.matches("^[[?").count(), 1, "answered twice: {text}");
     peer.ok(Call::Kill { session: session.id, incarnation: after[0].incarnation, if_idle: false });
 }
+
+/// A query asked while no daemon listens is answered late, not lost: the
+/// holder answers nothing (it parses no output), and the next daemon reads
+/// the query in the tail as live output and answers it, once. A program
+/// that waits less than the gap gives up first — a limit accepted, since
+/// answering in the holder means parsing VT there.
+#[cfg(unix)]
+#[test]
+fn a_query_asked_with_no_daemon_is_answered_by_the_next() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let script = format!(
+        "stty raw -echo; while [ ! -e '{}' ]; do sleep 0.05; done; printf 'asking\\033[c'; exec cat -v",
+        go.display()
+    );
+    let session = peer.spawn_program(&tmp(), Some(sh()), &["-c", &script]);
+    let mut screen = peer.attach(session.id);
+    peer.settle(session.id, &mut screen);
+    daemon.hub.crash();
+    gone(&daemon);
+    std::fs::write(&go, "").unwrap();
+    // The query sits in the holder's tail with nobody to answer it.
+    std::thread::sleep(Duration::from_secs(1));
+    let daemon = start_in(daemon.into_temp());
+    let peer = connect(&daemon);
+    let after = sessions(&peer);
+    let mut screen = peer.attach(session.id);
+    assert!(peer.wait_for_text(session.id, &mut screen, "^[[?"), "{}", text_of(&screen));
+    std::thread::sleep(Duration::from_millis(500));
+    peer.settle(session.id, &mut screen);
+    let text = text_of(&screen);
+    assert_eq!(text.matches("^[[?").count(), 1, "answered twice: {text}");
+    peer.ok(Call::Kill { session: session.id, incarnation: after[0].incarnation, if_idle: false });
+}

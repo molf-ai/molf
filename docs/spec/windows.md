@@ -248,8 +248,10 @@ GPUI: `set_app_identity("molf.app", "molf")` регистрирует AppUserMod
 снимает (`Hide`), клик — сессия в окне. Пробная заметка из настроек (C13)
 идёт тем же toast, не заметкой Kit (`gui/notify.rs`, D284). Звук —
 системный звук toast, когда `agent.sound` его даёт (патч `gpui-pre-windows`,
-D301); тихий toast — `<audio silent="true"/>`. Живьём на стенде звук не
-проверен.
+D301); тихий toast — `<audio silent="true"/>`. Звук проверен на стенде
+(2026-10-28): звуковая карта VM временно писала в wav (`-audiodev wav`),
+живой `an_agent_waiting_out_of_sight_is_a_toast` — 1,4 с звука в записи
+при `"sound"` по умолчанию, ни байта при `"never"`.
 
 **WIN18. Трей** (TR1). `molf --tray` — `Shell_NotifyIconW` на скрытом окне
 верхнего уровня (не message-only: после перезапуска Explorer иконка

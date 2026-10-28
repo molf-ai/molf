@@ -171,13 +171,17 @@ fn options(args: Vec<String>, revoke: bool) -> (Dirs, Option<String>) {
 }
 
 /// The tray is `molf --tray` with the daemon's directories (TR2), when `molf`
-/// lies beside this file. On a server it does not, and there is no tray —
-/// nor a desktop to show one on.
+/// lies beside this file, or the tray's bundle in `molf.app` (D326). On a
+/// server neither does, and there is no tray — nor a desktop to show one on.
 fn start_tray(dirs: &Dirs) -> Option<molf_server::StartTray> {
     if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
         return None;
     }
-    let molf = std::env::current_exe().ok()?.with_file_name(format!("molf{}", std::env::consts::EXE_SUFFIX));
+    let exe = std::env::current_exe().ok()?;
+    // macOS: the tray's own bundle inside `molf.app` (D326); a build without
+    // the bundle — cargo's — runs the `molf` beside.
+    let helper = if cfg!(target_os = "macos") { molf_platform::bundle::tray_beside(&exe) } else { None };
+    let molf = helper.unwrap_or_else(|| exe.with_file_name(format!("molf{}", std::env::consts::EXE_SUFFIX)));
     if !molf.is_file() {
         return None;
     }

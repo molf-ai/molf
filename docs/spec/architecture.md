@@ -383,6 +383,12 @@ libghostty-vt собирает nix-выражение самого Ghostty из 
 просит закрытое право `com.apple.private.usernotifications.bundle-identifiers`),
 и ни одно уведомление не показывается. Поэтому `postFixup` подписывает
 окно заново, sigtool из nixpkgs, с идентификатором `molf.app` (D324).
+Трей — свой bundle внутри, `Contents/Helpers/molf-tray.app` со своим
+`Info.plist` (`assets/macos/Info-tray.plist`: `molf.app.tray`,
+`LSUIElement`) и копией `molf`, подписанной как `molf.app.tray` (D326):
+так устроены помощники Chromium и orca, и Quit приложения до трея не
+доходит. Копия, а не ссылка: процесс для системы — bundle, в котором
+лежит разрешённый путь его исполняемого файла.
 `Info.plist` подпись не покрывает — sigtool этого не умеет, а проверке
 нужен только идентификатор; разрешения TCC привязаны к сборке, и после
 пересборки macOS может спросить их заново. libghostty-vt на darwin

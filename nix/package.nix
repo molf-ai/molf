@@ -161,12 +161,14 @@ let
     # notification ever shows (measured on the laptop, 2026-10-27). Signed
     # again with the bundle's identifier, after fixup so that nothing touches
     # the file later. sigtool does not bind Info.plist; the identifier is all
-    # the check reads.
+    # the check reads. The tray's copy gets its own bundle's (D326).
     postFixup = if isLinux then ''
       patchelf --add-rpath "${lib.makeLibraryPath gpuiLibs}" "$out/bin/molf"
     '' else ''
       ${pkgs.darwin.sigtool}/bin/codesign --force --sign - --identifier molf.app \
         "$out/Applications/molf.app/Contents/MacOS/molf"
+      ${pkgs.darwin.sigtool}/bin/codesign --force --sign - --identifier molf.app.tray \
+        "$out/Applications/molf.app/Contents/Helpers/molf-tray.app/Contents/MacOS/molf"
     '';
 
     meta = {

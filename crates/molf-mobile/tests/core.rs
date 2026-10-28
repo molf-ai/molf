@@ -613,7 +613,7 @@ fn a_new_daemon_takes_the_shown_session_away() {
     assert!(!daemon.hub.has_session(session.id));
 }
 
-/// holders.md: a daemon that says it restarts keeps its sessions, and the
+/// DM13–DM20: a daemon that says it restarts keeps its sessions, and the
 /// phone treats it as the window does — the host stays shown as connected
 /// for the first seconds, the next daemon is tried for at once, and what
 /// was typed in the gap reaches the same session there.

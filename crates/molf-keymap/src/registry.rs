@@ -291,7 +291,7 @@ commands! {
         /// Close the windows; the sessions live on (W9).
         Quit () => "cmd-workspace-quit";
         /// End every session of this machine and the windows with them,
-        /// asking first while a program runs (D302, holders.md). It is the
+        /// asking first while a program runs (D302, DM13–DM20). It is the
         /// daemon that ends them: with no link there is nothing to ask.
         StopAllSessions () needs [Daemon] => "cmd-workspace-stop-all-sessions";
     }

@@ -487,7 +487,7 @@ impl TerminalView {
     }
 
     /// Typing goes somewhere: to the daemon, or held for the next one while
-    /// the daemon restarts (holders.md).
+    /// the daemon restarts (DM13–DM20).
     fn takes_input(&self) -> bool {
         self.info.lifecycle.is_running() && (self.connected || self.client.holding())
     }

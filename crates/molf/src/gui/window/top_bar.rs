@@ -176,7 +176,7 @@ impl WindowView {
     /// A daemon of another build here, and this window has no terminal to
     /// show: the Reopen in the terminal's place, not only at the foot of
     /// the list, since `molf DIR` from a hotkey otherwise opens a window
-    /// with nothing in it (holders.md). With the list's edge.
+    /// with nothing in it (DM13–DM20). With the list's edge.
     pub(super) fn other_build(&self, shell: &Shell, cx: &App) -> Option<(AnyElement, bool)> {
         use gpui_kit::component::{button::Button, v_flex};
         let status = shell.status(LOCAL);

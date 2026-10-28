@@ -92,7 +92,7 @@ fn two_at_once() {
 /// What survives what (DM13): a crashed window leaves the daemon and its
 /// processes untouched, and a new window puts back the layout that was
 /// written; a crashed daemon leaves them in their holders, and the next one
-/// takes them over (holders.md).
+/// takes them over (DM13–DM20).
 #[test]
 fn restore() {
     let mut app = App::launch();

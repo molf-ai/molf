@@ -5,7 +5,7 @@
 //!                         is the master (`master.rs`), and runs the daemon
 //!                         proper as `molf-server worker` under it
 //!   molf-server restart   replace the daemon with this build's, the
-//!                         sessions kept (holders.md)
+//!                         sessions kept (DM13–DM20)
 //!   molf-server status    whether the daemon runs, and with how many sessions
 //!   molf-server stop      stop the daemon and every session in it (DM4)
 //!   molf-server pair      show a code for pairing a phone (MB4)

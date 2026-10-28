@@ -11,7 +11,7 @@
 //!   molf --stop-all the window, asking whether to stop all sessions: how
 //!                   the tray asks while a program runs
 //!   molf --restart  replace the daemon with this build's, the sessions
-//!                   kept (docs/plan/holders.md)
+//!                   kept (DM13–DM20)
 //!   molf --pair     show a code for pairing a phone (MB4); starts the
 //!                   daemon when none answers, as the window does
 //!   molf --devices  the paired phones; with --revoke FINGERPRINT, forget one
@@ -57,7 +57,7 @@ struct Cli {
     /// `--revoke FINGERPRINT`, with `--devices`.
     revoke: Option<String>,
     /// `--stop-all`: the window asks whether to stop all sessions (the
-    /// tray's way to a question, holders.md).
+    /// tray's way to a question, DM13–DM20).
     stop_all: bool,
 }
 

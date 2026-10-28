@@ -516,7 +516,7 @@ fn trouble_details(
 }
 
 /// The question before Stop all sessions while programs run (D302,
-/// holders.md): how many, and one of them by name.
+/// DM13–DM20): how many, and one of them by name.
 pub(in crate::gui) fn ask_stop_all(running: usize, program: &str, window: &mut Window, cx: &mut App) {
     let title = t!("stop-all-confirm-title", running = running);
     let body = if program.is_empty() {

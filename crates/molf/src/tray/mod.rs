@@ -1,6 +1,6 @@
 //! `molf --tray`: the icon that says sessions run (TR1–TR5): while there
 //! are, there is a daemon, and what works in the background is seen
-//! (holders.md, D307).
+//! (DM13–DM20, D307).
 //!
 //! The daemon starts this process and it leaves the moment the daemon's socket
 //! closes, so there is no "stopped" state to draw: no daemon, no icon. The

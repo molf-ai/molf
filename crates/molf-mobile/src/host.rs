@@ -81,7 +81,7 @@ pub(crate) struct HostModel {
     name: Option<String>,
     showings: HashMap<SessionId, Showing>,
     /// Typing while a daemon that said it restarts is away, for the next
-    /// one (holders.md, «Нажатия в разрыве»).
+    /// one (DM13–DM20).
     held: molf_core::link::held::Held,
 }
 
@@ -756,7 +756,7 @@ impl Worker {
             // The daemon leaves for another and its sessions stay, as in the
             // window: typing is held for the next one, which is tried for at
             // once, and the host looks connected for a moment longer
-            // (holders.md, «Нажатия в разрыве»).
+            // (DM13–DM20).
             Update::Restarting => {
                 self.model.lock().held.start(Instant::now());
                 self.link(common::Event::Restart.into());

@@ -212,7 +212,7 @@ fn this_machines_failure_opens_the_window() {
     assert_eq!(link.state(), &LinkState::Failed(failure));
 }
 
-/// holders.md: after `Restarting` the end is not molf's, and the next
+/// DM13–DM20: after `Restarting` the end is not molf's, and the next
 /// daemon is tried for, every second, while the old one steps aside.
 #[test]
 fn a_restart_tries_for_the_next_daemon() {
@@ -279,7 +279,7 @@ fn a_restart_holds_the_start_for_whoever_restarted() {
     assert_eq!(starts(&link.apply(L::Fired(Timer::Retry(a), T0))), [true]);
 }
 
-/// holders.md: for its first two seconds a restart reads as connected —
+/// DM13–DM20: for its first two seconds a restart reads as connected —
 /// no "Not connected" flashes for a daemon that is back within one — and
 /// after them as what it is.
 #[test]

@@ -284,7 +284,7 @@ struct Shared {
     /// as [`Event::Answered`] once the chunk is counted.
     answered: AtomicBool,
     /// Output fed now is one the daemon before already acted on: no answer
-    /// goes to the program and no event is told (holders.md, step 5 of
+    /// goes to the program and no event is told (DM13–DM20
     /// adoption).
     quiet: AtomicBool,
     /// Set by `kill`: whoever kills a session no longer wants to hear from

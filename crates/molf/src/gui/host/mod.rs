@@ -299,7 +299,7 @@ impl Shell {
     /// replace: the window starts again as that build — the window beside
     /// the daemon's own program, as its lock names it — and the layout goes
     /// with it through `windows.json` (W12). A button, never by itself: on
-    /// Wayland a window started anew loses its place (holders.md). A
+    /// Wayland a window started anew loses its place (DM13–DM20). A
     /// window that cannot start says so and stays: quitting would leave the
     /// person with no window at all.
     pub fn reopen(&mut self, cx: &mut Context<Self>) {

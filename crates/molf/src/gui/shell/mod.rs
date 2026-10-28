@@ -102,7 +102,7 @@ pub(super) struct Launch {
     /// Where `molf` was started: the first terminal opens here (W12).
     pub(super) start_dir: PathBuf,
     /// `molf --stop-all`: once the sessions are in, ask whether to stop
-    /// them all (the tray's Stop all sessions, holders.md).
+    /// them all (the tray's Stop all sessions, DM13–DM20).
     pub(super) stop_all: bool,
 }
 
@@ -465,7 +465,7 @@ impl Shell {
             Update::ShuttingDown => self.drive(host, molf_core::link::window::Event::ShuttingDown, cx),
             // The daemon leaves for another and its sessions stay: typing
             // is held for the next one, and the host looks connected for a
-            // moment longer (holders.md, «Нажатия в разрыве»).
+            // moment longer (DM13–DM20).
             Update::Restarting => {
                 self.link(host).driver.client().hold_input();
                 self.drive(host, molf_core::link::Event::Restart, cx);

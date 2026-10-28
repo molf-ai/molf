@@ -254,7 +254,7 @@ pub enum Call {
         #[serde(default)]
         cwd: Option<WirePath>,
         /// `molf --stop-all`, from the tray: ask in a window whether to stop
-        /// all sessions, rather than open one (holders.md).
+        /// all sessions, rather than open one (DM13–DM20).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         stop_all: bool,
     },
@@ -558,7 +558,7 @@ pub enum Update {
     ShuttingDown,
     /// The daemon is leaving for another — a window brought its own build —
     /// and its sessions stay with their holders for the next one
-    /// (docs/plan/holders.md). A client holds what is typed for a moment
+    /// (DM13–DM20). A client holds what is typed for a moment
     /// and sends it once it is back.
     Restarting,
     /// To every subscriber: a part of `DaemonState` other than the list is

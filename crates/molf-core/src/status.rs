@@ -58,7 +58,7 @@ pub enum Reason {
     Failed,
     /// This machine's daemon is of another build, and this window did not
     /// replace it: builds are not ordered, so neither is called newer
-    /// (holders.md, D313).
+    /// (DM13–DM20, D313).
     OtherBuildHere,
     /// Another host's daemon is of another build: replacing it with this
     /// build's ends nothing, its sessions live in holders.

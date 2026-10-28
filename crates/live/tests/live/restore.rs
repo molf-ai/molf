@@ -1,4 +1,4 @@
-//! What survives what (DM13, W12, holders.md). A crashed window leaves the
+//! What survives what (DM13–DM20, W12). A crashed window leaves the
 //! daemon and its processes untouched, and a new window puts back exactly
 //! the layout that was written. A crashed daemon leaves them too: each
 //! session lives in its holder, and the next daemon — started by the master

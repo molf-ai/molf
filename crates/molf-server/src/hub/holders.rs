@@ -1,4 +1,4 @@
-//! Sessions that outlive the daemon (docs/plan/holders.md): what each
+//! Sessions that outlive the daemon (DM13–DM20): what each
 //! holder is told to keep, how the daemon leaves them for the next one, and
 //! how it takes over the ones a daemon before it left.
 //!
@@ -127,7 +127,7 @@ impl Hub {
     }
 
     /// Leaves for another daemon and keeps every session for it
-    /// (holders.md, «Уход демона»): each holder gets the screen and the note
+    /// (DM13–DM20): each holder gets the screen and the note
     /// as they are now, and is let go without a word. Clients hear
     /// `Restarting` and hold what is typed until the next daemon is up.
     /// Whether it did: a daemon already on its way out goes its own way.

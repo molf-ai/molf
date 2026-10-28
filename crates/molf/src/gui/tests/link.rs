@@ -289,7 +289,7 @@ fn with_two_hosts_the_daemon_is_named(cx: &mut TestAppContext) {
     assert_eq!(said, crate::t!("palette-disconnected-on", host = devbox.as_str()));
 }
 
-/// holders.md: a window at a daemon of another build, when it did not
+/// DM13–DM20: a window at a daemon of another build, when it did not
 /// replace it, offers to reopen as that build, in
 /// the terminal's place and at the foot of the list — and calls neither
 /// build newer.
@@ -325,7 +325,7 @@ fn a_reopen_that_cannot_start_says_so_and_stays(cx: &mut TestAppContext) {
     assert!(!cx.update(|cx| shell.read(cx).quitting()), "the window stays");
 }
 
-/// D302, holders.md: Stop all sessions with nothing but shells at their
+/// D302, DM13–DM20: Stop all sessions with nothing but shells at their
 /// prompts ends everything without a question.
 #[gpui_kit::test]
 fn stop_all_sessions_without_programs_asks_nothing(cx: &mut TestAppContext) {
@@ -380,7 +380,7 @@ fn stop_all_sessions_is_not_offered_without_the_daemon(cx: &mut TestAppContext) 
     assert_eq!(unmet(cx), Some(away));
 }
 
-/// holders.md: a daemon that says it restarts is not shown as gone for its
+/// DM13–DM20: a daemon that says it restarts is not shown as gone for its
 /// first seconds; the window does not quit, and reconnects.
 #[gpui_kit::test]
 fn a_restarting_daemon_is_not_news_for_its_first_seconds(cx: &mut TestAppContext) {

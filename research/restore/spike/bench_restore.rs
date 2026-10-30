@@ -17,6 +17,10 @@ const KEEP: u64 = 2_000;
 impl Term {
     /// The last `lines` rows of the active screen as VT, styles kept.
     fn tail_vt(&self, lines: u64) -> Vec<u8> {
+        self.tail_vt_with(lines, true)
+    }
+
+    fn tail_vt_with(&self, lines: u64, unwrap: bool) -> Vec<u8> {
         let (cols, _) = self.size();
         let total = self.scrollbar().total;
         let selection = Selection {
@@ -28,7 +32,7 @@ impl Term {
         let options = SelectionFormatOptions {
             size: std::mem::size_of::<SelectionFormatOptions>(),
             emit: FORMAT_VT,
-            unwrap: false,
+            unwrap,
             trim: true,
             selection: &selection,
         };
@@ -139,6 +143,39 @@ fn bench_restore() {
     println!("primary  tail_vt({KEEP}) live:       median {med:?} max {max:?}, {} KiB", tail.len() / 1024);
     let (med, max, _) = time(runs, || term.tail_vt(SCROLLBACK as u64));
     println!("primary  tail_vt(10000) live:      median {med:?} max {max:?}");
+    let (med, max, _) = time(runs, || term.tail_vt_with(KEEP, false));
+    println!("primary  tail_vt({KEEP}) no unwrap:  median {med:?} max {max:?}");
+
+    // The history compressed as an idle session's is (DM11): reading it
+    // back inflates pages, and the compressor has to run again after.
+    let mut cold = filled();
+    let compress = |term: &mut Term| {
+        let start = Instant::now();
+        let mut steps = 0;
+        while term.compress_step() == crate::Compression::Pending {
+            steps += 1;
+        }
+        (start.elapsed(), steps)
+    };
+    let (took, steps) = compress(&mut cold);
+    println!("compress the whole history: {took:?} in {steps} steps, rss {} KiB", rss_kib());
+    let mut cycle = Vec::new();
+    for _ in 0..runs {
+        let start = Instant::now();
+        let out = cold.tail_vt(KEEP);
+        let read = start.elapsed();
+        let (again, _) = compress(&mut cold);
+        cycle.push((read, again, out.len()));
+    }
+    cycle.sort();
+    let (read, again, len) = cycle[runs / 2];
+    println!("cold     tail_vt({KEEP}) compressed:  median {read:?} max {:?}, {} KiB; compress again {again:?}", cycle[runs - 1].0, len / 1024);
+    let (med, max, blob) = time(runs, || {
+        let blob = cold.snapshot().unwrap();
+        compress(&mut cold);
+        blob
+    });
+    println!("cold     snapshot+recompress:     median {med:?} max {max:?}, {} KiB", blob.len() / 1024);
 
     // Round trip: the tail fed into a fresh terminal reads the same.
     let mut back = Term::new(COLS, ROWS, SCROLLBACK);

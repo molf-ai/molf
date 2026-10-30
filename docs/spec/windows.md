@@ -369,7 +369,7 @@ con` после `Resize` видит 100 колонок. Слой 3 — все `w
 (мастер поднимает нового, окно переподключается к тем же сессиям), убитых
 мастера и рабочего вместе с окном (следующее окно — те же id и экран), и
 кончается с `molf --stop`; `tray` — трей ребёнок рабочего, меню «1 session
-running · Open window · Stop all sessions». Поставка (`package.ps1` и
+running · Open window · Shut down daemon». Поставка (`package.ps1` и
 `package-smoke.ps1` в работающей VM, release): в zip есть `molf-hold.exe`,
 первый терминал окна держит сторож из
 `state\hold\<хеш>\molf-hold.exe`, после `--stop` сторожей нет; описание

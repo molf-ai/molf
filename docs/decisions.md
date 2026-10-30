@@ -9639,6 +9639,11 @@ libghostty-vt двигаются при reflow и обрезке (`ghostty_termi
 как у `HistoryWatch`); снимок сторожа их не хранит — метки кладутся рядом
 со снимком. «Есть рабочий стол» — то же определение, что в D321/D322.
 
+> 2026-10-30: оба плана сделаны и ушли в спеку — `plan/problems.md` в
+> [settings.md](spec/settings.md) C19 и [daemon.md](spec/daemon.md) PR6a,
+> `plan/restore.md` в [daemon.md](spec/daemon.md) DM12–DM12e; ссылки ниже
+> ведут на удалённые файлы.
+
 **Что тянет за собой.** [plan/problems.md](plan/problems.md) — шаг до
 истории вывода; [restore.md](plan/restore.md); `DaemonState.problems` →
 `conditions` (без совместимости, D209); `is_error` / `daemon_is_error`

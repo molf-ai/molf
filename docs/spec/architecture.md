@@ -121,6 +121,7 @@ workspace не входят — у каждого свой. **Всё, что м�
 | `molf-tls` | нет | взаимный TLS телефона и демона: ключ и сертификат `rcgen`, верификаторы по отпечатку, ссылка спаривания ([mobile.md](mobile.md) MB4, MB5) | **новый**, D122, D126 |
 | `molf-mobile` | нет | ядро телефона (cdylib, UniFFI) — исполнитель `molf-core`: спаривание, поток на хост (`host.rs`), который превращает случившееся в события связи и списка и исполняет их эффекты, реплики экранов и показ (`showing.rs`) ([mobile.md](mobile.md#стек)). Замки — `parking_lot`: паника под замком приходит в Kotlin исключением, и следующий вызов не должен падать за ней (D259) | **новый**, D124 |
 | `molf-platform` | нет | каталоги и платформа, атомарная запись, фоновый писатель состояния, пробуждение потока; машина (`system`: имя, дом, оболочка входа, оболочки из `/etc/shells`, программа в каталоге), подписчик `tracing` процесса (`logging`), запущенный демон по его файлам (`running`), чистка унаследованных дескрипторов (`fds`); чужие процессы и свой запуск (`process`, D284), интерфейсы сети (`net`), файлы, которые сейчас исполняются (`install`), куски Win32 (`windows`: строки, handle, известные папки, командная строка, чужой процесс изнутри — `inspect`) | `persist.rs` из `molf-model`, `paths.rs` и атомарная запись из `molf-settings`, `wake.rs` из `molf-proto`; `names.rs` из `molf-model` ушёл в демон (`molf-server`), `project.rs` не берётся |
+| `molf-restore` | нет | сессии на диске ([daemon.md](daemon.md) DM12): открытая запись, вывод под ключом (`seal.rs`: gzip, ChaCha20-Poly1305 из `ring`), папка с атомарной записью и загрузкой на старте (`store.rs`), один поток записи и удаления (`writer.rs`), ключ в хранилище системы (`keys/`: Secret Service через нижний API `oo7` на названной шине, Keychain, Credential Manager; подмена для тестов — `keys::testing`). Демона крейт не знает: сессия для него — запись и способ прочитать терминал | **новый**, D327–D336 |
 | `molf-layout` | нет | модель раскладки: окна, сплиты, группы, вкладки | **новый**, по итогам спайка ([windowing.md](windowing.md#спайк)) |
 | `molf-settings` | нет | слои, слияние, происхождение значений, вотч, схемы, правка через CST (`edit.rs`: установить или удалить ключ) | правка — для окна настроек, меню тем и демона, который пишет свой файл по просьбе окна (C12–C14) |
 | `molf-keymap` | да (типы действий) | загрузчик слоёв, реестр команд, схема, правка `keymap.json` через CST (`edit.rs`: переназначить, сбросить; C15) | `edit.rs` написан заново под окно настроек; умолчания — только команды C10 ([settings.md](settings.md#клавиши)) |
@@ -265,6 +266,7 @@ jiffy.
 |---|---|---|
 | `settings.json`, `keymap.json`, `daemon.json`, `schemas/` | `$XDG_CONFIG_HOME/molf/` | `~/Library/Application Support/molf/` |
 | `windows.json` — раскладка | `$XDG_STATE_HOME/molf/` | `~/Library/Application Support/molf/state/` |
+| сессии на диске — `sessions/<id>/record.json`, `output.bin` (DM12) | `$XDG_STATE_HOME/molf/sessions/` | `~/Library/Application Support/molf/state/sessions/` |
 | журнал демона | `$XDG_STATE_HOME/molf/daemon.log` | `~/Library/Logs/molf/daemon.log` |
 | сокет и замок демона — runtime-каталог | `/tmp/molf-<uid>/` | `/var/folders/…/T/molf-<uid>/` (`confstr`) |
 | скрипты интеграции оболочки — каталог поддержки (D292, D294) | `$XDG_DATA_HOME/molf/` (`~/.local/share/molf/`) | `~/Library/Application Support/molf/`, рядом с настройками |
@@ -287,7 +289,9 @@ Linux. Скрипты интеграции проверяются перед к�
 `%LOCALAPPDATA%\molf\run` (WIN4).
 Флаги `--config-dir`, `--state-dir`, `--runtime-dir`, `--support-dir` у всех ролей `molf` — для
 тестов.
-Вывод терминала на диск не пишется никогда (D62).
+Вывод терминала на диск идёт только последними строками, зашифрованными
+ключом из хранилища системы, и только с `sessions.keep_output` (DM12;
+было D62 — «никогда»).
 
 Журнал у обоих процессов — события `tracing` в stderr (D102); у демона stderr
 и есть `daemon.log`. Что проходит, задаёт `MOLF_LOG` в синтаксисе `RUST_LOG`

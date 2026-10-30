@@ -81,6 +81,8 @@ Open file (D330). Проблемы `daemon.json` демон шлёт окну с
                 "notifications": true,      // OSC 9 / 777 программ (T10a, D300)
                 "notification_filters": [], // текст, по которому их выбросить (D301)
                 "option_as_alt": false },   // macOS only: true, "left", "right" — Option как Alt (D133)
+  "sessions": { "restore": true, "keep_output": true,  // после перезагрузки и Shut down daemon (DM12, D329)
+                "keep_output_lines": 2000 },
   "agents": { "names_from_agent": true },
   "notify": { "devices": "last_active", "away_minutes": 5 },   // кому уведомление (S11, D300)
   "voice": { "enabled": false, "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
@@ -261,15 +263,25 @@ host…». Страница самого хоста — вид одной стр
 **C16. Страницы Daemon.** Sessions — оболочка новых сессий (логин-оболочка
 и `/etc/shells` машины демона — из `Hello`, `machine`; по строке на программу: пути, ведущие к одному файлу под
 тем же именем, схлопываются в самый короткий, так что NixOS не показывает длинные
-пути `/nix/store`; «Other…» — путь полем), scrollback; «Running now» — сколько
-сессий и сколько агентов работает; Stop all — та же Stop all sessions,
-что в палитре и трее (DM4, D302, D319): вопрос `RunningPrograms`,
+пути `/nix/store`; «Other…» — путь полем), scrollback; группа «After a
+restart» (D329, [daemon.md](daemon.md) DM12e): Bring sessions back
+(`sessions.restore`), Keep recent output (`sessions.keep_output`; под ней
+— состояния `History*` хранилища, DM12b: строки знают свой ключ, C19) и
+Lines kept (`sessions.keep_output_lines`, поле с числом, как scrollback);
+«Running now» — сколько
+сессий и сколько агентов работает; Shut down daemon — та же, что в
+палитре и трее (DM4, D302, D319, D336): вопрос `RunningPrograms`,
 спрашивают только при работающей программе — в окне настроек, —
-остановка у мастера демона, и molf уходит вместе с сессиями. Только у этой машины: демон другого хоста не
+остановка у мастера демона, и molf уходит вместе с программами. Строка
+говорит, что вернётся, — три целых предложения по `sessions.restore` и
+`sessions.keep_output`, выбор снаружи (правило 3 AGENTS.md); так же
+вопрос перед ней: окно спрашивает `daemon.json` своей машины перед
+`RunningPrograms` на том же соединении (`Shell::returns`). Только у этой машины: демон другого хоста не
 этому окну останавливать, и на его странице Sessions строки нет
 (подтверждено владельцем 2026-10-22). До
 2026-10-22 здесь был свой Stop all (каждая сессия по своему `Kill`,
-вопрос всегда, с числом агентов) — убран. Restart… убран (D307):
+вопрос всегда, с числом агентов) — убран; до D336 строка звалась Stop
+every session. Restart… убран (D307):
 чинить им нечего, а обновление ставит окно само
 ([daemon.md](daemon.md) DM20). Agents — одна страница (D297):
 выключатель `names_from_agent` и строка о том, откуда molf знает
@@ -346,11 +358,11 @@ Turn off) и команда реестра (C10). Каждый источник 
 
 Команда, которая имеет смысл только на машине демона, помечена в реестре
 `Need::Here` — её кнопка у чужого хоста не показывается: `daemon::UnlockKeyring`
-(окно пароля хранилища открывается на экране машины демона; демон отвечает
-`unsupported`, пока у истории вывода нет хранилища, и отказывает окну
-издалека, `local_only`). Виды истории вывода — `HistoryNoKeyring`,
-`HistoryKeyringLocked`, `HistoryKeyringFailed` — со словами в каталоге,
-производителя пока нет ([plan/restore.md](../plan/restore.md)). Телефон
+(окно пароля хранилища открывается на экране машины демона; демон
+отказывает окну издалека, `local_only`). Виды истории вывода —
+`HistoryNoKeyring`, `HistoryKeyringLocked`, `HistoryKeyringFailed`,
+`HistoryNotWritten` — производит демон ([daemon.md](daemon.md) DM12a,
+DM12b). Телефон
 состояния не показывает (D330). Новое состояние — вариант
 `ConditionKind`, производитель, ветка функции слов и строка
 `i18n/en/molf.ftl`; вёрстки не нужно.
@@ -413,6 +425,12 @@ Appearance.
     справа «Not listening»; точка у Devices и у хоста.
 21. Плохое значение `terminal.scrollback` в `daemon.json` — под строкой
     Scrollback на Sessions строка Status с Open file, точка у Sessions.
+22. Хранилище заперто — значок «внимание», в «Problems» Unlock…, Show
+    setting, Turn off; Show setting — строка Keep recent output с Status
+    под ней; Turn off пишет `sessions.keep_output: false`, состояние уходит.
+23. `sessions.restore: false` — строка Shut down daemon и вопрос перед
+    ней говорят, что вкладки закроются; `keep_output: false` — что
+    вернутся без вывода.
 
 Проверено (шаг 8). Слой 1: `molf-settings`
 (`tests/acceptance.rs` — этот список в той части, что проверяется без окна)
@@ -487,6 +505,19 @@ Remote access, `lo:7337` слушается, диалог спаривания, 
 `daemon.json` другого хоста запускает редактор там. Слой 3 (неизвестный
 ключ → значок вживую) и взгляд на диалог и строки снимками — не
 делались.
+
+История вывода (DM12, 2026-10-30, приёмка 22–23). Слой 1: `molf-server`
+`restore.rs` (модульные — набор состояний по ответу хранилища и
+рабочему столу) и `tests/restore.rs` (`a_locked_keyring_is_attention_until_it_is_unlocked`
+— «внимание» о `sessions.keep_output` с Unlock… первым и Turn off, после
+Unlock уходит и ключ создаётся; `turning_output_off_takes_the_condition_and_the_output_away`;
+`no_keyring_without_a_desktop_is_only_a_fact`), `tests/settings.rs`
+`unlocking_the_keyring_is_answered` (без хранилища — `failed`, окну
+издалека — `refused`). Слой 2 (`gui/tests/link.rs`):
+`without_restore_the_question_says_the_tabs_close`,
+`without_output_the_question_says_only_the_tabs_come_back`; кнопка в
+настройках — `the_settings_shut_down_*`. Вид группы «After a restart» и
+строк Status под ней — не смотрелся.
 
 ## Из архива
 

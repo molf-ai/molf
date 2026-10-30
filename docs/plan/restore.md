@@ -8,7 +8,7 @@
 molf поднимает человек (D333); полноэкранная программа — её последним
 кадром под историей (D334); как писать, не тормозя, — D335 по
 замеру; Stop all гасит программы, а сессии возвращаются, кнопка —
-Shut down molf (D336). Начинается после
+Shut down daemon (D336). Начинается после
 [problems.md](problems.md). Не начат. Ресёрч —
 [research/restore](../../research/restore/README.md).
 
@@ -204,36 +204,39 @@ Shut down molf (D336). Начинается после
 | делаю | вижу в следующий раз |
 |---|---|
 | `exit`, крестик на вкладке, Stop на одной сессии | её нет |
-| Shut down molf (трей, палитра, настройки), `molf --stop` | те же вкладки, прежний вывод, «Restored session…», свежие оболочки |
+| Shut down daemon (трей, палитра, настройки), `molf --stop` | те же вкладки, прежний вывод, «Restored session…», свежие оболочки |
 | перезагрузка, выход, батарея села | то же |
 | хочу чистый лист | закрываю вернувшиеся вкладки |
 | не хочу возвращать никогда | `sessions.restore: false` |
 
 **Кнопка переименована.** «Stop all sessions» обещает, что сессий не
 станет, а они вернутся. «Quit» занят: он закрывает только окна, а демон
-работает дальше (W9). Новое имя — **Shut down molf**: выключается всё
-фоновое, как компьютер, и, как компьютер, потом возвращается. Тексты
+работает дальше (W9, Cmd+Q / Ctrl+Shift+Q), а «Exit» — его синоним, да
+ещё и противоположность `exit` в оболочке. Новое имя — **Shut down
+daemon** (выбор владельца): называет то, что выключается, — фоновую
+часть molf, а не окна; и, как выключенный компьютер, она потом
+возвращает всё на место. Тексты
 (`crates/molf/i18n/en/molf.ftl`, ключи переименовываются вместе с
 текстом):
 
-- трей и палитра: `Shut down molf` (было `tray-stop-all-sessions`,
+- трей и палитра: `Shut down daemon` (было `tray-stop-all-sessions`,
   `cmd-workspace-stop-all-sessions`);
 - вопрос, когда работают программы (D302): заголовок `A program is
-  running. Shut down molf?` / `{ $running } programs are running. Shut
-  down molf?`; текст — `{ $program } and every other program stop. Your
+  running. Shut down the daemon?` / `{ $running } programs are running.
+  Shut down the daemon?`; текст — `{ $program } and every other program stop. Your
   tabs and their recent output come back the next time you open molf.`,
   без имени — `Every program in molf stops. Your tabs…`; кнопка `Shut
   down`;
 - при `sessions.restore: false` — свои целые предложения: `{ $program }
   and every other program stop, and their tabs close.` (правило 3:
   без вставки обрывков);
-- строка настроек: `Shut down molf` — `Every program in molf stops, and
-  molf with it. Your tabs and their recent output come back the next
+- строка настроек: `Shut down daemon` — `Every program in molf stops, and
+  the daemon with it. Your tabs and their recent output come back the next
   time you open molf. While a program runs, it asks first and names
   it.`; кнопка `Shut down`;
 - `tray-no-display-to-ask-on`, `cli-stop-all-asked-there`,
   `settings-tray-about` — «stop all sessions» в них меняется на «shut
-  down molf».
+  down the daemon».
 
 Команда `molf --stop` остаётся как есть: её имя про демон, а не про
 сессии.
@@ -300,7 +303,7 @@ Shut down molf (D336). Начинается после
   последние строки, кадр vim и метка на местах, id те же;
 - то же через `kill -9` всех процессов molf, то есть внезапное отключение;
 - закрытая до этого сессия не вернулась;
-- Shut down molf → `molf`: сессии вернулись с историей и меткой; с
+- Shut down daemon → `molf`: сессии вернулись с историей и меткой; с
   `sessions.restore: false` — пусто, и `windows.json` не тянет пустых
   вкладок;
 - живой сторож другой сборки не пересоздаётся из записи;

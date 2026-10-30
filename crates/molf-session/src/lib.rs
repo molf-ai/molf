@@ -31,6 +31,7 @@ use std::{
 };
 
 mod input;
+mod marks;
 mod process;
 mod pty;
 mod pwd;
@@ -43,6 +44,7 @@ pub use ghostty_vt::{
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
+pub use marks::MarkKind;
 pub use molf_hold::client::Refused;
 pub use process::Foreground;
 pub use pty::{HoldPlace, Pending};
@@ -61,6 +63,9 @@ pub struct Snapshot {
     pub above: Vec<Vec<Span>>,
     /// Rows right below it, when it is scrolled back; none at the bottom.
     pub below: Vec<Vec<Span>>,
+    /// The marks on the rows above, on and below the viewport that come
+    /// along, by absolute row (D330).
+    pub marks: Vec<(u64, MarkKind)>,
 }
 
 /// The number a session's pty is told under, as the daemon hands it in.
@@ -260,6 +265,9 @@ pub struct Session {
 struct Shared {
     id: PtyId,
     listener: Listener,
+    /// Before the engine, so that they are dropped first: a tracked row
+    /// freed while its terminal lives unregisters itself (D330).
+    marks: Mutex<marks::Marks>,
     term: Mutex<Term>,
     /// Everything bound for the pty goes through here; see `input`.
     input: InputQueue,
@@ -523,6 +531,7 @@ impl Session {
             term.resize(size.cols, size.rows);
             term
         };
+        let (snapshot, saved_marks) = marks::unwrap(&snapshot);
         let (mut term, history_lost) = if lost {
             // The snapshot ends before the tail begins: on top of it the
             // tail would draw into a screen it never saw.
@@ -531,7 +540,7 @@ impl Session {
         } else if snapshot.is_empty() {
             (fresh(), false)
         } else {
-            match Term::restore(&snapshot, launch.scrollback) {
+            match Term::restore(snapshot, launch.scrollback) {
                 Ok(term) => (term, false),
                 Err(error) => {
                     tracing::warn!(session = id.0, "the holder's snapshot is not readable: {error}");
@@ -549,11 +558,17 @@ impl Session {
         let (cols, rows) = term.size();
         let meta = Meta { title: term.title(), pwd: decode_pwd(&term.pwd()).and_then(Location::here), bytes: 0 };
 
+        // Back on the rows they were on when the snapshot was taken, before
+        // the tail moves anything; on a clean screen there is nothing to
+        // hang them on.
+        let kept_marks = if history_lost || snapshot.is_empty() { Vec::new() } else { saved_marks };
+        let placed = marks::place(&term, kept_marks);
         let shared = Arc::new_cyclic(|weak| {
             term.set_hooks(Box::new(EngineHooks(weak.clone())));
             Shared {
                 id,
                 listener,
+                marks: Mutex::new(placed),
                 term: Mutex::new(term),
                 input: InputQueue::default(),
                 meta: Mutex::new(meta),
@@ -681,7 +696,7 @@ impl Session {
     /// recolours or reflows them.
     pub fn frame_snapshot(&self, overscan: u16) -> Snapshot {
         let mut renderer = self.renderer.lock().unwrap();
-        let (scrollbar, revision, above, below) = {
+        let (scrollbar, revision, above, below, marks) = {
             let term = self.shared.term.lock().unwrap();
             renderer.update(&term);
             let scrollbar = term.scrollbar();
@@ -693,9 +708,13 @@ impl Session {
             } else {
                 term.rows_at(scrollbar.offset + scrollbar.len, overscan as usize)
             };
-            (scrollbar, term.history_revision(), above, below)
+            // In the numbering of these rows, read under the same lock.
+            let last = scrollbar.offset + scrollbar.len + n;
+            let mut marks = marks::on_view(&term, &mut self.shared.marks.lock().unwrap());
+            marks.retain(|(row, _)| (first..last).contains(row));
+            (scrollbar, term.history_revision(), above, below, marks)
         };
-        Snapshot { frame: renderer.frame(), scrollbar, revision, above, below }
+        Snapshot { frame: renderer.frame(), scrollbar, revision, above, below, marks }
     }
 
     /// Both halves of a resize: the grid reflows, the program is told (W2).

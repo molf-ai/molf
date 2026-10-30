@@ -69,6 +69,38 @@ fn after_a_crash_the_next_daemon_has_the_same_sessions() {
     peer.ok(Call::Kill { session: second.id, incarnation: after[1].incarnation, if_idle: false });
 }
 
+/// D330: a mark the daemon put on a row reaches a client with the screen,
+/// and is on the same row under the next daemon: the holder kept it beside
+/// the screen, which the engine's snapshot alone would not.
+#[test]
+fn a_mark_is_told_and_outlives_its_daemon() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(&tmp(), Some(sh()), &["-c", "echo one; echo two; echo three; exec sleep 60"]);
+    let mut screen = peer.attach(session.id);
+    assert!(peer.wait_for_text(session.id, &mut screen, "three"));
+    let restored = MarkKind::Restored { written: Some(1_793_378_520) };
+    assert!(daemon.hub.mark(session.id, 1, molf_session::MarkKind::Restored { written: Some(1_793_378_520) }));
+    let told = peer.wait_for(|u| match u {
+        Update::Screen { delta } if delta.session == session.id => delta.marks.clone(),
+        _ => None,
+    });
+    assert_eq!(told, Some(vec![Mark(1, restored)]));
+    assert!(!daemon.hub.mark(SessionId(session.id.0 ^ 1), 1, molf_session::MarkKind::Restored { written: None }));
+    std::thread::sleep(NOTED);
+
+    daemon.hub.crash();
+    let daemon = again(daemon);
+    let peer = connect(&daemon);
+    let screen = peer.attach(session.id);
+    assert_eq!(screen.screen.marks, [Mark(1, restored)], "{}", text_of(&screen));
+    peer.ok(Call::Kill { session: session.id, incarnation: screen_incarnation(&peer, session.id), if_idle: false });
+}
+
+fn screen_incarnation(peer: &Peer, id: SessionId) -> u32 {
+    sessions(peer).into_iter().find(|s| s.id == id).map(|s| s.incarnation).expect("the session")
+}
+
 /// What the program printed while no daemon listened is on the screen of
 /// the next, and typing reaches the same program.
 #[test]

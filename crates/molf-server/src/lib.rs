@@ -326,6 +326,12 @@ impl InProcess {
         }
     }
 
+    /// A mark on a row of a session's history, as restoring after a reboot
+    /// puts one (D330).
+    pub fn mark(&self, session: SessionId, row: u64, kind: molf_session::MarkKind) -> bool {
+        self.hub.mark(session, row, kind)
+    }
+
     /// Leaves as a daemon that crashes does: no holder hears a word, and
     /// the next daemon on these directories takes the sessions over.
     pub fn crash(&self) {

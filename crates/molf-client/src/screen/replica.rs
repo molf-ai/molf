@@ -111,6 +111,10 @@ impl ScreenReplica {
         if let Some(mouse) = delta.mouse {
             self.screen.mouse = mouse;
         }
+        // The whole set on the rows this copy holds, when it changed (D330).
+        if let Some(marks) = &delta.marks {
+            self.screen.marks = marks.clone();
+        }
         self.generation = delta.generation;
         for Around(row, line) in &delta.around {
             self.around.insert(*row, line.clone());

@@ -24,8 +24,9 @@ mod grid;
 mod input;
 mod snapshot;
 
-pub use grid::{Direction, Pos, SearchAnchor, SearchMatch};
+pub use grid::TrackedRow;
 pub use grid::{Capture, SavedOutput};
+pub use grid::{Direction, Pos, SearchAnchor, SearchMatch};
 pub use input::{KeyAction, KeyEvent, MouseAction, MouseButton, MouseEvent, OptionAsAlt, mods};
 pub use snapshot::SnapshotError;
 

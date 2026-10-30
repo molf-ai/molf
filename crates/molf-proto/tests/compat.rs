@@ -282,6 +282,10 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
         scrollback: Some(Scrollbar { total: 100, offset: 76, len: 24 }),
         history_revision: Some(7),
         mouse: Some(true),
+        marks: Some(vec![
+            Mark(75, MarkKind::Restored { written: Some(1_793_378_520) }),
+            Mark(76, MarkKind::Restored { written: None }),
+        ]),
     };
     for back in round_trip(&delta) {
         assert_eq!(back, delta);
@@ -339,6 +343,7 @@ fn a_link_survives_both_encodings() {
         scrollback: None,
         history_revision: None,
         mouse: None,
+        marks: None,
     };
     for back in round_trip(&delta) {
         assert_eq!(back.rows[0].1[0].link.as_deref(), Some("https://example.com"));

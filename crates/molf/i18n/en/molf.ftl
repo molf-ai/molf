@@ -112,6 +112,21 @@ state-untouchable = The saved layout could not be read ({ $reason }). It was lef
 tab-close = Close tab
 tab-hide = Hide tab
 terminal-screen = Terminal
+terminal-mark-restored = Restored session: { $day } { $month ->
+    [1] Jan
+    [2] Feb
+    [3] Mar
+    [4] Apr
+    [5] May
+    [6] Jun
+    [7] Jul
+    [8] Aug
+    [9] Sep
+    [10] Oct
+    [11] Nov
+   *[12] Dec
+} { $year }, { $time }
+terminal-mark-restored-unread = Earlier output could not be restored.
 
 window-title = molf
 window-title-numbered = molf — { $n }
@@ -189,6 +204,7 @@ cmd-keymap-open-file = Open keymap.json
 cmd-daemon-open-file = Open daemon.json
 cmd-daemon-pair-phone = Pair a phone
 cmd-daemon-paired-devices = Paired devices
+cmd-daemon-unlock-keyring = Unlock keyring…
 
 ## Pairing a phone (MB4)
 
@@ -204,7 +220,6 @@ pair-reach = The phone has to reach one of these addresses: the same Wi-Fi, or T
 pair-reach-firewall = Windows Defender Firewall has to allow molf-server on this network. Windows asks once for private networks and once for public ones; if the answer was Cancel, allow molf-server in Windows Security → Firewall & network protection → Allow an app through firewall.
 pair-copy-link = Copy link
 pair-copy-why = to open it on the phone by hand.
-cmd-daemon-unlock-keyring = Unlock keyring…
 pair-link-copied = Link copied.
 pair-done = Done
 pair-paired = The phone is paired

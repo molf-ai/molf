@@ -276,6 +276,25 @@ impl Hub {
         entry.dirty.store(true, Ordering::Release);
         self.request_pump();
     }
+
+    /// Puts a mark on absolute row `row` of a session's history (D330) —
+    /// `Restored` on the blank row under output brought back after a
+    /// reboot. The engine moves it with its row from then on, the holder
+    /// keeps it beside the screen, and every client hears of it with the
+    /// next frame. `false` when the session or the row is not there.
+    pub fn mark(&self, id: SessionId, row: u64, kind: molf_session::MarkKind) -> bool {
+        let Some(entry) = self.registry.lock().unwrap().get(id) else { return false };
+        let Some(live) = entry.live() else { return false };
+        if !live.mark(row, kind) {
+            return false;
+        }
+        entry.dirty.store(true, Ordering::Release);
+        self.request_pump();
+        // The holder's copy carries it from now on: a daemon that adopts
+        // the session puts it back.
+        live.checkpoint();
+        true
+    }
 }
 
 /// Whether a process called `comm` is a shell: one of the known ones, or the

@@ -466,6 +466,18 @@ impl TerminalView {
         self.on_view
     }
 
+    /// The marks' captions as this frame would draw them, by row of the
+    /// picture.
+    #[cfg(test)]
+    pub(crate) fn captions(&mut self, window: &Window, cx: &App) -> Vec<(u64, String)> {
+        let snapshot = self.snapshot(window, cx);
+        snapshot
+            .marks
+            .iter()
+            .filter_map(|(row, text)| row.checked_sub(snapshot.offset).map(|row| (row, text.to_string())))
+            .collect()
+    }
+
     /// Stop taking screens: the tab is gone or out of sight (T2a). Its first
     /// frame after being shown again attaches anew.
     pub fn detach(&mut self, cx: &App) {
@@ -713,6 +725,12 @@ impl TerminalView {
             selection_color: theme.selection,
             match_color: theme.warning.opacity(0.35),
             current_match_color: theme.warning.opacity(0.7),
+            marks: screen
+                .marks
+                .iter()
+                .map(|molf_proto::Mark(row, kind)| (*row, super::mark::caption(kind).into()))
+                .collect(),
+            mark_color: theme.muted_foreground,
         }
     }
 }

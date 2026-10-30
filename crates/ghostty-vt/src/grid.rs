@@ -17,6 +17,8 @@ use crate::{
 
 mod output;
 pub use output::{Capture, SavedOutput};
+mod mark;
+pub use mark::TrackedRow;
 
 /// A cell by absolute row and column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

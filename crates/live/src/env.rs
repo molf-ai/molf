@@ -53,20 +53,60 @@ pub struct Env {
     /// For `DBUS_SESSION_BUS_ADDRESS`.
     pub bus: String,
     notifications: Arc<Mutex<Vec<Notification>>>,
+    /// The bus's own data and runtime folders (`Sandbox`).
+    pub sandbox: PathBuf,
     // Dropped in this order: the server's connection before the bus, the
-    // accessibility daemons before the bus they talk on, the display last.
+    // accessibility daemons before the bus they talk on, the display last,
+    // the folders of what the bus started after all of them.
     _notification_server: Connection,
     _registry: Proc,
     _launcher: Proc,
     _bus: Proc,
     _display: Proc,
+    _sandbox: Sandbox,
+}
+
+/// Folders a test's bus gives whatever it starts on demand — the keyring
+/// above all. The bus activates services from the machine's own files, and
+/// `gnome-keyring-daemon` started on it would otherwise open the person's
+/// keyrings (`~/.local/share/keyrings`) and find their running daemon by
+/// its control socket in `XDG_RUNTIME_DIR` (plan restore.md: a test never
+/// touches the person's keyring).
+struct Sandbox(PathBuf);
+
+impl Sandbox {
+    fn new() -> Sandbox {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static SERIAL: AtomicU32 = AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "molf-live-bus-{}-{}",
+            std::process::id(),
+            SERIAL.fetch_add(1, Ordering::Relaxed)
+        ));
+        for dir in ["data", "run", "home"] {
+            std::fs::create_dir_all(root.join(dir)).expect("the temporary folder is writable");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(root.join("run"), std::fs::Permissions::from_mode(0o700));
+        }
+        Sandbox(root)
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 impl Env {
     pub fn start() -> Env {
         preflight();
         let display = display();
-        let (bus, bus_address) = bus();
+        let sandbox = Sandbox::new();
+        let (bus, bus_address) = bus(&sandbox.0);
         let (launcher, registry) = accessibility(&bus_address, &display.1);
         let notifications = Arc::new(Mutex::new(Vec::new()));
         let server = notification_server(&bus_address, notifications.clone());
@@ -74,6 +114,8 @@ impl Env {
             display: display.1,
             bus: bus_address,
             notifications,
+            sandbox: sandbox.0.clone(),
+            _sandbox: sandbox,
             _notification_server: server,
             _registry: registry,
             _launcher: launcher,
@@ -156,11 +198,15 @@ fn display() -> (Proc, String) {
     (server, format!(":{number}"))
 }
 
-fn bus() -> (Proc, String) {
+fn bus(sandbox: &std::path::Path) -> (Proc, String) {
     let mut daemon = Proc::spawn(
         "dbus-daemon",
         Command::new("dbus-daemon")
             .args(["--session", "--nofork", "--print-address=1"])
+            // Inherited by every service the bus activates (`Sandbox`).
+            .env("XDG_DATA_HOME", sandbox.join("data"))
+            .env("XDG_RUNTIME_DIR", sandbox.join("run"))
+            .env("HOME", sandbox.join("home"))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),

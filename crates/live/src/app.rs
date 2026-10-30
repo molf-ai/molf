@@ -39,6 +39,8 @@ pub struct Options {
     /// `settings.json` before the first start: what the window reads on the
     /// way up rather than as a change.
     pub settings: Option<String>,
+    /// `daemon.json` before the first start, instead of the default one.
+    pub daemon_json: Option<String>,
     /// Environment naming a directory the fixture creates under the test's
     /// root, such as the stand-in agent's gates: the root does not exist
     /// before the launch, and a directory elsewhere would outlive the test.
@@ -100,9 +102,13 @@ impl App {
             std::fs::create_dir_all(dir).unwrap_or_else(|err| panic!("could not create {}: {err}", dir.display()));
         }
         // The person's login shell would bring their prompt and rc files into
-        // every screen a test reads.
-        std::fs::write(dirs.daemon_file(), r#"{ "terminal": { "shell": "/bin/sh" }, "voice": { "enabled": true } }"#)
-            .expect("the config directory was just created");
+        // every screen a test reads. No output history unless a test asks:
+        // it would ask the test bus's keyring at every start.
+        let daemon_json = options.daemon_json.clone().unwrap_or_else(|| {
+            r#"{ "terminal": { "shell": "/bin/sh" }, "voice": { "enabled": true }, "sessions": { "keep_output": false } }"#
+                .to_string()
+        });
+        std::fs::write(dirs.daemon_file(), daemon_json).expect("the config directory was just created");
         if let Some(settings) = &options.settings {
             std::fs::write(dirs.settings_file(), settings).expect("the config directory was just created");
         }

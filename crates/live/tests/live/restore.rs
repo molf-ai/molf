@@ -2,8 +2,9 @@
 //! daemon and its processes untouched, and a new window puts back exactly
 //! the layout that was written. A crashed daemon leaves them too: each
 //! session lives in its holder, and the next daemon — started by the master
-//! at once, or by the next window — takes them over, screen and all. Stop
-//! all sessions ends everything for good, asking first while a program runs.
+//! at once, or by the next window — takes them over, screen and all. Shut
+//! down daemon ends every program, asking first while one runs; the tabs
+//! coming back afterwards are `reboot`'s.
 
 use std::time::Duration;
 
@@ -77,12 +78,12 @@ fn restore() {
     let restored = app.x.geometry(app.main_window()).unwrap();
     assert_eq!(restored, geometry, "the window where it was");
 
-    // Stop all sessions, from the palette, with the sleep running: asked
+    // Shut down daemon, from the palette, with the sleep running: asked
     // first; the yes ends everything, and nothing starts it again.
     app.key("ctrl+shift+p");
-    app.x.type_text(app.main_window(), "Stop all sessions");
+    app.x.type_text(app.main_window(), "Shut down daemon");
     app.key("Return");
-    let yes = live::named(role::BUTTON, "Stop all");
+    let yes = live::named(role::BUTTON, "Shut down");
     wait_until("the question", SOON, || (!app.all(&yes).is_empty()).then_some(()));
     assert!(procs::alive(sleeper), "nothing stopped before the yes");
     let (x, y) = live::centre(app.locate(1, &yes));
@@ -98,13 +99,13 @@ fn restore() {
     });
 }
 
-/// Stop all sessions with nothing but a shell at its prompt asks nothing.
+/// Shut down daemon with nothing but a shell at its prompt asks nothing.
 #[test]
-fn stop_all_with_idle_shells_asks_nothing() {
+fn shut_down_with_idle_shells_asks_nothing() {
     let mut app = App::launch();
     wait_until("a session", STARTUP, || app.sessions().filter(|s| !s.is_empty()));
     app.key("ctrl+shift+p");
-    app.x.type_text(app.main_window(), "Stop all sessions");
+    app.x.type_text(app.main_window(), "Shut down daemon");
     app.key("Return");
     let status = app.wait_window_exit(SOON);
     assert!(status.success(), "the window exits with {status:?}");

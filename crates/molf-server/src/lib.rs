@@ -27,6 +27,7 @@ mod net;
 mod presence;
 mod pump;
 mod registry;
+mod restore;
 mod seat;
 mod server;
 mod settings;
@@ -62,12 +63,20 @@ pub use crate::{
 pub struct Words {
     /// The dim line on a screen whose earlier output could not be restored.
     pub history_lost: String,
+    /// What the keyring's own window calls the key of the output history.
+    pub keyring_item: String,
+    /// What it calls a keyring Unlock… has to create, when there is none.
+    pub keyring_name: String,
 }
 
 impl Words {
     /// The keys themselves, for a daemon inside a test.
     pub fn for_tests() -> Self {
-        Self { history_lost: "terminal-history-lost".into() }
+        Self {
+            history_lost: "terminal-history-lost".into(),
+            keyring_item: "restore-keyring-item".into(),
+            keyring_name: "restore-keyring-name".into(),
+        }
     }
 }
 
@@ -114,6 +123,8 @@ pub fn worker(
     // Before `settle`: the environment the daemon was started with names
     // the user's session bus; the login shell's does not.
     let manager = desktop::ManagerDesktop::from_start();
+    // The keyring is on that bus too (restore.md, step 3).
+    let keys = molf_restore::keys::system(words.keyring_item.clone(), words.keyring_name.clone(), manager.bus());
     settle();
     // Beside this program and nowhere else (DM16): the holder is part of
     // the build, and a session must not run under another build's.
@@ -127,13 +138,48 @@ pub fn worker(
     // The master holds the lock, which is what makes replacing a socket
     // left behind safe here.
     let listener = lifecycle::bind(&dirs)?;
-    let (daemon, leaving) =
-        Daemon::assemble(dirs, holder, tray, Box::new(manager), Box::new(SystemAddresses), timing, words);
+    // A worker whose master already said to stop was started only to stop
+    // (`molf --stop` with no daemon, DM4): it brings nothing back from disk,
+    // or it would start shells only to hang them up (restore.md, step 5).
+    let mut early = Vec::new();
+    let restore = || {
+        while let Ok(word) = master.try_recv() {
+            early.push(word);
+        }
+        !early.iter().any(|word| matches!(word, Word::Stop))
+    };
+    let parts = Assembly {
+        dirs,
+        holder,
+        tray,
+        desktop: Box::new(manager),
+        addresses: Box::new(SystemAddresses),
+        timing,
+        words,
+        keys: Some(keys),
+    };
+    let (daemon, leaving) = Daemon::assemble(parts, restore);
+    // A logout or a shutdown sends `SIGTERM` to every process of the
+    // session at once, this one with them: before it dies of it, the last
+    // output goes to disk (restore.md, step 2). What it dies of is
+    // unchanged — the master reads it as before.
+    let flushing = daemon.hub.clone();
+    let hooked = molf_platform::process::before_dying_of_sigterm(move || {
+        tracing::info!("SIGTERM: the sessions' last output is written first");
+        flushing.keeping().stopping();
+        flushing.keeping().flush();
+    });
+    if let Err(error) = hooked {
+        tracing::warn!("SIGTERM is not heard; the last output may be older: {error}");
+    }
     let hand_over = Arc::new(AtomicBool::new(false));
     // What came while the hub was being assembled is done before the first
     // client: a stop asked in the pause after a crash ends the sessions
     // this worker has just taken over, and nobody is served in between.
     let mut said = false;
+    for word in early {
+        said |= obey(word, &daemon.hub, &hand_over);
+    }
     while let Ok(word) = master.try_recv() {
         said |= obey(word, &daemon.hub, &hand_over);
     }
@@ -281,13 +327,35 @@ pub fn run_in_process_with(
     addresses: Box<dyn AddressSource>,
     timing: Timing,
 ) -> std::io::Result<InProcess> {
+    run_in_process_keeping(dirs, holder, addresses, timing, None)
+}
+
+/// As `run_in_process_with`, with `keys` as the keyring output history's
+/// key lives in (`molf_restore::keys::testing`); `None` keeps no output and
+/// says nothing of a keyring.
+pub fn run_in_process_keeping(
+    dirs: Dirs,
+    holder: PathBuf,
+    addresses: Box<dyn AddressSource>,
+    timing: Timing,
+    keys: Option<Arc<dyn molf_restore::KeyStore>>,
+) -> std::io::Result<InProcess> {
     dirs.ensure_runtime()?;
     let _ = std::fs::remove_file(dirs.socket());
     let listener = molf_platform::socket::UnixListener::bind(dirs.socket())?;
     // No desktop but the test's window: the person's own session is not
     // the test's (D321).
-    let (daemon, leaving) =
-        Daemon::assemble(dirs, holder, None, Box::new(desktop::NoDesktop), addresses, timing, Words::for_tests());
+    let parts = Assembly {
+        dirs,
+        holder,
+        tray: None,
+        desktop: Box::new(desktop::NoDesktop),
+        addresses,
+        timing,
+        words: Words::for_tests(),
+        keys,
+    };
+    let (daemon, leaving) = Daemon::assemble(parts, || true);
     let hub = daemon.hub.clone();
     let serving = hub.clone();
     std::thread::spawn(move || server::listen(listener, serving));
@@ -349,6 +417,25 @@ impl InProcess {
         self.hub.restart();
     }
 
+    /// Every session marked since its last write, written to disk now, as
+    /// a `SIGTERM` has it written (plan restore.md).
+    pub fn flush_sessions(&self) {
+        self.hub.keeping().flush();
+    }
+
+    /// Ends as a `SIGTERM` from a logout ends a worker: the last output
+    /// written, the sessions left in their holders' hands, nothing said.
+    pub fn terminated(&self) {
+        self.hub.keeping().stopping();
+        self.hub.keeping().flush();
+        self.hub.abandon_all();
+    }
+
+    /// What output history's state says, as every window hears it.
+    pub fn conditions(&self) -> Vec<molf_proto::Condition> {
+        self.hub.conditions()
+    }
+
     /// Whether the daemon has decided to leave and closed what it owns.
     pub fn has_left(&self) -> bool {
         self.left.load(Ordering::Acquire)
@@ -388,20 +475,26 @@ struct Daemon {
     _config: DaemonConfigFile,
 }
 
+/// What a daemon is assembled from.
+struct Assembly {
+    dirs: Dirs,
+    holder: PathBuf,
+    tray: Option<StartTray>,
+    desktop: Box<dyn desktop::DesktopSource>,
+    addresses: Box<dyn AddressSource>,
+    timing: Timing,
+    words: Words,
+    keys: Option<Arc<dyn molf_restore::KeyStore>>,
+}
+
 impl Daemon {
     /// The daemon's parts, and the channel on which the hub says it is time
-    /// to leave.
-    fn assemble(
-        dirs: Dirs,
-        holder: PathBuf,
-        tray: Option<StartTray>,
-        session: Box<dyn desktop::DesktopSource>,
-        addresses: Box<dyn AddressSource>,
-        timing: Timing,
-        words: Words,
-    ) -> (Self, Receiver<()>) {
+    /// to leave. `restore` says, once the holders are taken over, whether
+    /// sessions on disk are brought back.
+    fn assemble(parts: Assembly, restore: impl FnOnce() -> bool) -> (Self, Receiver<()>) {
+        let Assembly { dirs, holder, tray, desktop, addresses, timing, words, keys } = parts;
         let config = settings::open(&dirs);
-        let launcher = Launcher::install(&dirs, holder, session);
+        let launcher = Launcher::install(&dirs, holder, desktop);
         let (leave, leaving) = channel();
         let hub = Hub::new(hub::Parts {
             dirs,
@@ -413,11 +506,21 @@ impl Daemon {
             settings: config.file(),
             timing,
             words,
+            keys,
         });
         config.attach(&hub);
         // Before the first client: a window that comes sees the sessions
-        // that were there before.
-        hub.adopt_holders();
+        // that were there before — the living ones first, then the ones on
+        // disk no holder kept (restore.md, step 5).
+        let adoption = hub.adopt_holders();
+        if restore() {
+            let key = hub.keeping().start();
+            hub.restore_sessions(key.as_ref(), &adoption);
+        } else {
+            hub.keeping().start_aside(&hub);
+        }
+        hub.publish_history();
+        hub.keeping().watch(&hub);
         hub.net().start();
 
         let pumping = hub.clone();
@@ -442,6 +545,9 @@ impl Daemon {
         let _ = std::fs::remove_file(self.hub.dirs.socket());
         self.hub.drain_outboxes();
         self.hub.net().stop();
+        // What a stop or a restart left marked is written before the
+        // process ends.
+        self.hub.keeping().close();
         tracing::info!("leaving");
     }
 }

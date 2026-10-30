@@ -32,6 +32,7 @@ fn hub(temp: &tempfile::TempDir) -> Arc<Hub> {
         settings: file.file(),
         timing: Default::default(),
         words: crate::Words::for_tests(),
+        keys: None,
     })
 }
 

@@ -149,7 +149,7 @@ impl StandIn {
                 sessions.retain(|s| s.id != session);
                 (CallResult::Ok, vec![Update::SessionRemoved { session }])
             }
-            // What Stop all sessions would end (D302).
+            // What Shut down daemon would end (D302).
             Call::RunningPrograms => {
                 let count = self.busy.borrow().len() as u32;
                 (CallResult::RunningPrograms { count, program: (count > 0).then(|| "claude".into()) }, Vec::new())

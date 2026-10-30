@@ -15,9 +15,17 @@ impl Hub {
         self.config.read().unwrap().clone()
     }
 
-    pub fn set_config(&self, config: DaemonSettings) {
+    pub fn set_config(self: &Arc<Self>, config: DaemonSettings) {
         self.tray.want(config.tray);
         self.net.configure(&config.net);
+        // The keyring is asked again on every reread (D330): the person may
+        // have just turned history on, or unlocked it and come to look.
+        self.keeping.configure(&config, || self.entries());
+        if config.sessions.restore && config.sessions.keep_output {
+            self.keeping.refresh(self);
+        } else {
+            self.publish_history();
+        }
         // Written and told under the registry lock, which `subscribe` reads
         // the configuration under: a subscriber gets the new values either
         // in its answer or in the change, never the old ones last.
@@ -75,15 +83,26 @@ impl Hub {
 
     /// The system's password window for the keyring output history keeps
     /// its key in (D329, D330). It opens on this machine's screen, so a
-    /// window of another machine is refused: nobody there would see it.
-    /// Until output history has its keyring (restore.md, step 2) there is
-    /// nothing to open, and the answer says so.
-    pub fn unlock_keyring(&self, client: u64) -> molf_proto::CallResult {
-        use molf_proto::{CallError, CallResult, ErrorCode, RefusedReason};
-        if self.registry.lock().unwrap().is_window_afar(client) {
-            return CallResult::Error(CallError::refused(RefusedReason::LocalOnly));
+    /// window of another machine or a phone is refused: nobody there would
+    /// see it. Answered once the window is: `None` here, the reply later.
+    pub fn unlock_keyring(self: &Arc<Self>, client: u64, reply_id: u32) -> Option<molf_proto::CallResult> {
+        use molf_proto::{CallError, CallResult, RefusedReason};
+        {
+            let registry = self.registry.lock().unwrap();
+            if registry.is_window_afar(client) || registry.is_peer(client) {
+                return Some(CallResult::Error(CallError::refused(RefusedReason::LocalOnly)));
+            }
         }
-        CallResult::Error(CallError::new(ErrorCode::Unsupported).with_message("output history keeps no key yet"))
+        let hub = Arc::downgrade(self);
+        self.keeping.unlock(self, move |result| {
+            let Some(hub) = hub.upgrade() else { return };
+            let answer = match result {
+                Ok(()) => CallResult::Ok,
+                Err(reason) => CallResult::Error(CallError::failed(reason)),
+            };
+            hub.registry.lock().unwrap().reply_to(client, reply_id, answer);
+        });
+        None
     }
 
     pub fn settings_changed(&self, state: DaemonSettingsState) {

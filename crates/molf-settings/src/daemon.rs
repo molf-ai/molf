@@ -20,11 +20,27 @@ pub struct DaemonSettings {
     /// An icon in the system tray for as long as the daemon runs (TR1).
     pub tray: bool,
     pub terminal: TerminalService,
+    pub sessions: Sessions,
     pub agents: Agents,
     pub notify: Notify,
     pub voice: Voice,
     pub net: Net,
     pub mobile: Mobile,
+}
+
+/// What a session leaves on disk to come back after a reboot, a logout or
+/// Shut down daemon (D327–D336, plan restore.md).
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Sessions {
+    /// Sessions come back with the same tabs, folders and names; off,
+    /// nothing is written and what was written is deleted.
+    pub restore: bool,
+    /// Their recent output comes back too, sealed with a key from the
+    /// system's keyring; off, output files are deleted.
+    pub keep_output: bool,
+    /// How many lines of output, apart from the switch, so that turning it
+    /// off and on again keeps the number.
+    pub keep_output_lines: u32,
 }
 
 /// Which of the devices a person uses shows a system notification (D300).

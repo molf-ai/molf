@@ -515,14 +515,26 @@ fn trouble_details(
         .into_any_element()
 }
 
-/// The question before Stop all sessions while programs run (D302,
-/// DM13–DM20): how many, and one of them by name.
-pub(in crate::gui) fn ask_stop_all(running: usize, program: &str, window: &mut Window, cx: &mut App) {
-    let title = t!("stop-all-confirm-title", running = running);
-    let body = if program.is_empty() {
-        t!("stop-all-confirm-body-unnamed")
-    } else {
-        t!("stop-all-confirm-body", program = program)
+/// The question before Shut down daemon while programs run (D302, D336):
+/// how many, one of them by name, and what comes back afterwards — which
+/// `sessions.restore` and `sessions.keep_output` decide, each case its own
+/// sentence.
+pub(in crate::gui) fn ask_shut_down(
+    running: usize,
+    program: &str,
+    returns: shell::Returns,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    use shell::Returns;
+    let title = t!("shut-down-confirm-title", running = running);
+    let body = match (returns, program.is_empty()) {
+        (Returns::Output, true) => t!("shut-down-confirm-body-unnamed"),
+        (Returns::Output, false) => t!("shut-down-confirm-body", program = program),
+        (Returns::Tabs, true) => t!("shut-down-confirm-body-tabs-unnamed"),
+        (Returns::Tabs, false) => t!("shut-down-confirm-body-tabs", program = program),
+        (Returns::Nothing, true) => t!("shut-down-confirm-body-gone-unnamed"),
+        (Returns::Nothing, false) => t!("shut-down-confirm-body-gone", program = program),
     };
     window.open_alert_dialog(cx, move |alert, _, _| {
         alert
@@ -532,11 +544,11 @@ pub(in crate::gui) fn ask_stop_all(running: usize, program: &str, window: &mut W
             .button_props(
                 DialogButtonProps::default()
                     .show_cancel(true)
-                    .ok_text(t!("stop-all-confirm-ok"))
+                    .ok_text(t!("shut-down-confirm-ok"))
                     .cancel_text(t!("dialog-cancel")),
             )
             .on_ok(move |_, _, cx| {
-                shell::later(cx, move |shell, cx| shell.stop_all_sessions_now(cx));
+                shell::later(cx, move |shell, cx| shell.shut_down_daemon_now(cx));
                 true
             })
     });

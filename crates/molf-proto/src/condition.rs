@@ -75,6 +75,10 @@ pub enum ConditionKind {
     HistoryKeyringLocked,
     /// The keyring answered with an error of its own.
     HistoryKeyringFailed { detail: String },
+    /// Sessions could not be written to disk — a full disk, no permission,
+    /// a file another program holds: what is on disk is older than what is
+    /// on screen. Gone once a write passes again (restore.md, step 3).
+    HistoryNotWritten { detail: String },
 }
 
 /// A problem of a settings file as data — the kinds `daemon.json` can have

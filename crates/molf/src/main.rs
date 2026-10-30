@@ -8,7 +8,7 @@
 //!   molf --tray     the icon in the system tray; the daemon starts it (TR2)
 //!   molf --status   whether the daemon runs, and with how many sessions
 //!   molf --stop     stop the daemon and every session in it (DM4)
-//!   molf --stop-all the window, asking whether to stop all sessions: how
+//!   molf --stop-all the window, asking whether to shut down the daemon: how
 //!                   the tray asks while a program runs
 //!   molf --restart  replace the daemon with this build's, the sessions
 //!                   kept (DM13–DM20)
@@ -56,7 +56,7 @@ struct Cli {
     folder: Option<String>,
     /// `--revoke FINGERPRINT`, with `--devices`.
     revoke: Option<String>,
-    /// `--stop-all`: the window asks whether to stop all sessions (the
+    /// `--stop-all`: the window asks whether to shut down the daemon (the
     /// tray's way to a question, DM13–DM20).
     stop_all: bool,
 }
@@ -223,7 +223,7 @@ fn main() {
     // GPUI with neither a Wayland nor an X display runs headless: windows
     // "open" with no surface and the process lives on. Such a window would
     // take the seat (A4) and every later `molf` — a key binding, the tray's
-    // Stop all — would hand its request to a window nobody can see (D317).
+    // Shut down daemon — would hand its request to a window nobody can see (D317).
     // Asked of GPUI itself, so the answer is the one it acts on. Here the
     // request goes to the window that has a display, if one holds the seat
     // (D323); nothing is started either way.

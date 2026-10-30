@@ -33,6 +33,7 @@ mod events;
 mod holders;
 mod net;
 mod presence;
+mod restored;
 mod sessions;
 mod settings;
 #[cfg(test)]
@@ -114,6 +115,10 @@ pub struct Hub {
     // net
     /// The phone's network (MB5): listeners, devices, pairing.
     net: Arc<Net>,
+
+    // restore
+    /// Sessions on disk, to come back after a reboot (`restore.rs`).
+    keeping: crate::restore::Keeping,
 }
 
 /// Everything the daemon's parts are, handed to [`Hub::new`] once, by
@@ -128,16 +133,21 @@ pub struct Parts {
     pub settings: Arc<SettingsFile>,
     pub timing: Timing,
     pub words: Words,
+    /// The keyring the output history's key lives in; `None` keeps no
+    /// output (a daemon inside a test that does not ask for one).
+    pub keys: Option<Arc<dyn molf_restore::KeyStore>>,
 }
 
 impl Hub {
     pub fn new(parts: Parts) -> Arc<Self> {
-        let Parts { dirs, config, launcher, tray, leaving, addresses, settings, timing, words } = parts;
+        let Parts { dirs, config, launcher, tray, leaving, addresses, settings, timing, words, keys } = parts;
         let clock = Clock::start();
         Arc::new_cyclic(|hub: &Weak<Hub>| {
             let net = Arc::new(Net::new(hub.clone(), &dirs, addresses));
+            let keeping = crate::restore::Keeping::new(&dirs.state, &config, keys, hub.clone());
             Self {
                 net,
+                keeping,
                 run: new_run_id(),
                 started: Instant::now(),
                 timing,
@@ -157,6 +167,29 @@ impl Hub {
                 settings,
             }
         })
+    }
+
+    pub fn keeping(&self) -> &crate::restore::Keeping {
+        &self.keeping
+    }
+
+    /// Every condition the daemon says now (D330).
+    pub fn conditions(&self) -> Vec<molf_proto::Condition> {
+        self.registry.lock().unwrap().conditions()
+    }
+
+    /// What output history's state means now, to every subscriber when it
+    /// changed (D330).
+    pub fn publish_history(&self) {
+        // Asked with no lock held: with no window connected it is a round
+        // trip to the service manager.
+        let desktop = self.launcher.desktop().is_some();
+        let conditions = self.keeping.conditions(desktop);
+        let mut registry = self.registry.lock().unwrap();
+        if registry.set_history_conditions(conditions) {
+            let conditions = Some(registry.conditions());
+            registry.tell_changed(&molf_proto::StateChange { conditions, ..Default::default() });
+        }
     }
 
     /// Runs `job` on the clock's thread after `delay`.
@@ -263,6 +296,9 @@ impl Hub {
             registry.tell_everyone(Update::ShuttingDown);
             registry.all().cloned().collect::<Vec<Arc<Entry>>>()
         };
+        // Before any program is hung up: their ends are the stop's, not
+        // the person's, and their records stay (restore.md, step 4).
+        self.keeping.stopping();
         if let Err(error) = std::fs::write(self.dirs.stopping(), b"") {
             tracing::warn!("stopping not written: {error}");
         }

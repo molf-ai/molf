@@ -36,6 +36,15 @@ const NUDGE_FOR: Duration = Duration::from_millis(30);
 /// The note's format.
 const NOTE_VERSION: u32 = 1;
 
+/// What taking the holders over found that the sessions on disk must not
+/// be brought back over.
+pub struct Adoption {
+    /// Holders left running for a newer daemon (item 4): theirs stay theirs.
+    pub left: Vec<u64>,
+    /// Programs that ended while no daemon listened (item 7).
+    pub ended: Vec<u64>,
+}
+
 /// What the daemon says of a session to its holder.
 #[derive(Serialize, Deserialize)]
 struct Note {
@@ -194,7 +203,10 @@ impl Hub {
     /// 6. an id taken already, or none a session can have: hung up;
     /// 7. its program ended while no daemon listened: released;
     /// 8. the rest taken, in the order they were made (S3).
-    pub fn adopt_holders(self: &Arc<Self>) {
+    ///
+    /// Returns what the sessions on disk must not be brought back over
+    /// (restore.md, step 5).
+    pub fn adopt_holders(self: &Arc<Self>) -> Adoption {
         let mut found: Vec<PathBuf> = std::fs::read_dir(self.dirs.holders())
             .into_iter()
             .flatten()
@@ -207,7 +219,8 @@ impl Hub {
         // A stop was ending them when its daemon went: they stay ended.
         let stopping = self.dirs.stopping().exists();
         let within = self.timing.holder_hello;
-        let mut newer = 0u32;
+        let mut newer = Vec::new();
+        let mut ended = Vec::new();
         let mut taken: Vec<(Pending, Option<Note>)> = Vec::new();
         for path in found {
             let holder = path.display();
@@ -236,7 +249,7 @@ impl Hub {
                         min_daemon = hello.min_daemon,
                         "{holder}: needs a newer daemon, left running"
                     );
-                    newer += 1;
+                    newer.push(hello.id);
                     continue;
                 }
                 Err(Refused::Broken(error, connection)) => {
@@ -264,6 +277,9 @@ impl Hub {
             if let Some(exit) = pending.exit() {
                 tracing::info!(session = id, ?exit, "ended while no daemon listened");
                 pending.release();
+                // It ended by itself: not brought back, and its record goes
+                // as an exit's would (restore.md, step 4).
+                ended.push(id);
                 continue;
             }
             let note = Note::read(pending.note());
@@ -275,13 +291,17 @@ impl Hub {
         if stopping {
             let _ = std::fs::remove_file(self.dirs.stopping());
         }
-        self.registry.lock().unwrap().set_newer_sessions(newer);
+        self.registry.lock().unwrap().set_newer_sessions(newer.len() as u32);
         // The list's order is the order sessions were made in (S3); a
         // session without a note goes last.
         taken.sort_by_key(|(_, note)| note.as_ref().map_or(u64::MAX, |note| note.order));
         for (pending, note) in taken {
             self.adopt(pending, note);
         }
+        for id in &ended {
+            self.keeping.forget(*id);
+        }
+        Adoption { left: newer, ended }
     }
 
     fn adopt(self: &Arc<Self>, pending: Pending, note: Option<Note>) {
@@ -349,6 +369,7 @@ impl Hub {
                 let mut registry = self.registry.lock().unwrap();
                 registry.list(id);
                 drop(registry);
+                self.keeping.add(&entry);
                 tracing::info!(session = id.0, "taken over from its holder");
                 self.request_pump();
                 self.arm_proc_poll();

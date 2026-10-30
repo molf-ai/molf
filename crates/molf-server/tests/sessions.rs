@@ -401,12 +401,12 @@ fn json_and_msgpack_clients_see_the_same_daemon() {
     assert_eq!(packed.client.hello.run, plain.client.hello.run);
 }
 
-/// DM4 and DM13: the sessions end with the daemon that held them, and the
-/// next one starts with none — a `state.json` an older build left behind
-/// included.
+/// DM4 and DM13: with `sessions.restore: false` the sessions end with the
+/// daemon that held them, and the next one starts with none — a
+/// `state.json` an older build left behind included.
 #[test]
 fn after_shutdown_the_next_daemon_starts_with_no_sessions() {
-    let daemon = start();
+    let daemon = start_forgetting();
     let peer = connect(&daemon);
     let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     daemon.hub.stop();

@@ -38,6 +38,77 @@ pub fn restart(pid: u32) -> io::Result<()> {
     signal(pid, libc::SIGUSR1)
 }
 
+/// Where `on_term` writes: the write end of the pipe its thread reads. -1
+/// until `before_dying_of_sigterm`.
+static TERM_PIPE: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn on_term(_: libc::c_int) {
+    let fd = TERM_PIPE.load(Ordering::Relaxed);
+    // SAFETY: as in `on_ask`: one write, errno kept.
+    unsafe {
+        let errno = errno();
+        let saved = *errno;
+        libc::write(fd, [LEAVE].as_ptr().cast(), 1);
+        *errno = saved;
+    }
+}
+
+pub fn before_dying_of_sigterm(last: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    use std::io::Read as _;
+    use std::os::fd::FromRawFd as _;
+    let mut ends = [0; 2];
+    // SAFETY: plain syscalls; both ends are owned right after.
+    if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: on descriptors just made. The write end non-blocking: the
+    // handler must never wait.
+    unsafe {
+        for end in ends {
+            libc::fcntl(end, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+        libc::fcntl(ends[1], libc::F_SETFL, libc::fcntl(ends[1], libc::F_GETFL) | libc::O_NONBLOCK);
+    }
+    if TERM_PIPE.compare_exchange(-1, ends[1], Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        // SAFETY: the two descriptors just made, closed once.
+        unsafe {
+            libc::close(ends[0]);
+            libc::close(ends[1]);
+        }
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "SIGTERM is handled already"));
+    }
+    // SAFETY: the read end, owned from here on.
+    let mut reader = unsafe { std::fs::File::from_raw_fd(ends[0]) };
+    std::thread::Builder::new().name("sigterm".into()).spawn(move || {
+        let mut byte = [0u8; 1];
+        while let Err(error) = reader.read_exact(&mut byte) {
+            if error.kind() != io::ErrorKind::Interrupted {
+                return;
+            }
+        }
+        last();
+        // SAFETY: the default action back, and the signal again: the
+        // process ends as one killed by it, which is what its parent
+        // reads from its status.
+        unsafe {
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            libc::raise(libc::SIGTERM);
+        }
+        std::process::exit(128 + libc::SIGTERM);
+    })?;
+    // SAFETY: the handler only writes to a pipe.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = on_term as extern "C" fn(libc::c_int) as libc::sighandler_t;
+        action.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut action.sa_mask);
+        if libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 /// Where the handler writes what it heard: the write end of the pipe
 /// `Asks::wait` polls. -1 until `Asks::install`.
 static ASKS_PIPE: AtomicI32 = AtomicI32::new(-1);

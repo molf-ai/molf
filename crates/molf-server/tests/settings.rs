@@ -149,12 +149,16 @@ fn an_unknown_key_in_the_file_is_a_condition_until_it_is_fixed() {
     assert_eq!(cleared, Some(Vec::new()));
 }
 
-/// Until output history has its keyring, asking to open it is answered,
-/// not left hanging.
+/// A daemon with no keyring to ask answers Unlock… with a failure, not
+/// silence; a window of another machine is refused before anything opens
+/// (D330: the password window would open on a screen nobody there sees).
 #[test]
 fn unlocking_the_keyring_is_answered() {
     let daemon = start();
     let peer = connect(&daemon);
     let error = peer.error(Call::UnlockKeyring);
-    assert_eq!(error.code, ErrorCode::Unsupported, "{error:?}");
+    assert_eq!(error.code, ErrorCode::Failed, "{error:?}");
+    let afar = connect_afar(&daemon);
+    let error = afar.error(Call::UnlockKeyring);
+    assert_eq!(error.code, ErrorCode::Refused, "{error:?}");
 }

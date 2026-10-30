@@ -46,11 +46,14 @@ pub struct Config {
     pub exit_grace: Duration,
     /// Lines of history kept (`sessions.keep_output_lines`).
     pub lines: u64,
+    /// Whether output is written at all (`sessions.keep_output`); without
+    /// it only records are, and the output already on disk is deleted.
+    pub keep_output: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { interval: Duration::from_secs(5), exit_grace: Duration::from_secs(10), lines: 2_000 }
+        Self { interval: Duration::from_secs(5), exit_grace: Duration::from_secs(10), lines: 2_000, keep_output: true }
     }
 }
 
@@ -114,6 +117,7 @@ enum Command {
     Exited(u64),
     Stopping,
     Key(Option<Key>),
+    Output { keep: bool, lines: u64 },
     DeleteAll,
     Flush(SyncSender<()>),
     Quit,
@@ -178,6 +182,14 @@ impl Writer {
         let _ = self.tx.send(Command::Key(key));
     }
 
+    /// `sessions.keep_output` and `sessions.keep_output_lines` as they are
+    /// now. Turned off, the output files on disk are deleted with the next
+    /// command — through this thread, so a write under way cannot put one
+    /// back — and only records are written from then on.
+    pub fn set_output(&self, keep: bool, lines: u64) {
+        let _ = self.tx.send(Command::Output { keep, lines });
+    }
+
     /// Forget every session on disk, and stop writing the ones known
     /// (`sessions.restore: false`).
     pub fn delete_all(&self) {
@@ -211,6 +223,7 @@ struct Worker {
     store: Store,
     key: Option<Key>,
     lines: u64,
+    keep_output: bool,
     schedule: Schedule,
     report: Report,
     failing: bool,
@@ -218,7 +231,15 @@ struct Worker {
 
 impl Worker {
     fn new(store: Store, key: Option<Key>, config: Config, report: Report) -> Self {
-        Self { store, key, lines: config.lines, schedule: Schedule::new(&config), report, failing: false }
+        Self {
+            store,
+            key,
+            lines: config.lines,
+            keep_output: config.keep_output,
+            schedule: Schedule::new(&config),
+            report,
+            failing: false,
+        }
     }
 
     fn run(mut self, rx: Receiver<Command>) {
@@ -250,6 +271,16 @@ impl Worker {
                     Command::Exited(id) => self.schedule.exited(id, now),
                     Command::Stopping => self.schedule.stopping(now),
                     Command::Key(key) => self.key = key,
+                    Command::Output { keep, lines } => {
+                        self.lines = lines;
+                        if self.keep_output
+                            && !keep
+                            && let Err(error) = self.store.delete_outputs()
+                        {
+                            tracing::warn!("restore: the output on disk is not deleted: {error}");
+                        }
+                        self.keep_output = keep;
+                    }
                     Command::DeleteAll => {
                         self.schedule.clear();
                         if let Err(error) = self.store.delete_all() {
@@ -289,6 +320,7 @@ impl Worker {
         };
         let mut result = Ok(());
         if flags & OUTPUT != 0
+            && self.keep_output
             && let Some(key) = &self.key
             && let Some(output) = output_of(session.as_ref(), id, self.lines)
         {
@@ -511,7 +543,7 @@ mod tests {
     }
 
     fn quick() -> Config {
-        Config { interval: Duration::from_millis(50), exit_grace: Duration::from_secs(10), lines: 2_000 }
+        Config { interval: Duration::from_millis(50), ..Config::default() }
     }
 
     fn started(dir: &std::path::Path, config: Config) -> (Writer, Store) {
@@ -637,6 +669,31 @@ mod tests {
         writer.add(4, session.clone()).output();
         assert!(writer.flush(WAIT));
         assert_ne!(std::fs::read(store.dir(4).join("output.bin")).unwrap(), before, "new output over the old");
+        writer.close();
+    }
+
+    #[test]
+    fn turning_output_off_deletes_it_and_writes_records_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let (writer, store) = started(temp.path(), quick());
+        let session = TermSession::new(2, "secret\r\n");
+        let handle = writer.add(2, session.clone());
+        handle.output();
+        assert!(writer.flush(WAIT));
+        assert!(store.dir(2).join("output.bin").is_file());
+
+        writer.set_output(false, 2_000);
+        handle.output();
+        handle.changed();
+        assert!(writer.flush(WAIT));
+        assert!(!store.dir(2).join("output.bin").exists(), "deleted, and not written again");
+        assert!(store.dir(2).join("record.json").is_file(), "the record stays");
+        assert_eq!(session.captures(), 1, "nor is the terminal read for it");
+
+        writer.set_output(true, 2_000);
+        handle.output();
+        assert!(writer.flush(WAIT));
+        assert!(store.dir(2).join("output.bin").is_file(), "on again: written from the next output");
         writer.close();
     }
 

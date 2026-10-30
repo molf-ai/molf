@@ -222,18 +222,26 @@ pub fn availability(state: &KeyState, desktop: bool) -> Availability {
 }
 
 /// This system's keyring. `label` is what the keyring's own window shows
-/// for the item — a person reads it, so it comes from the caller's
-/// catalogue.
-pub fn system(label: String) -> Arc<dyn KeyStore> {
+/// for the item, and `keyring` what it calls a default collection Unlock…
+/// has to create — a person reads both, so they come from the caller's
+/// catalogue. `bus` is the session bus's address the daemon was started
+/// with (Linux only; elsewhere the keyring is the logged-in user's).
+pub fn system(label: String, keyring: String, bus: Option<String>) -> Arc<dyn KeyStore> {
     #[cfg(target_os = "linux")]
-    return Arc::new(SecretService::new(label));
+    return Arc::new(SecretService::new(label, keyring, bus));
     #[cfg(target_os = "macos")]
-    return Arc::new(Keychain::new(label));
+    {
+        let _ = (keyring, bus);
+        return Arc::new(Keychain::new(label));
+    }
     #[cfg(windows)]
-    return Arc::new(CredentialManager::new(label));
+    {
+        let _ = (keyring, bus);
+        return Arc::new(CredentialManager::new(label));
+    }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
-        let _ = label;
+        let _ = (label, keyring, bus);
         Arc::new(NoKeyring)
     }
 }

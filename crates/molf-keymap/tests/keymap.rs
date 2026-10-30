@@ -196,7 +196,7 @@ fn the_macos_layer_is_table_w11() {
 fn commands_without_a_default_key_have_none() {
     let loaded = load(Platform::Linux, None);
     for name in [
-        "workspace::StopAllSessions",
+        "workspace::ShutDownDaemon",
         "workspace::MoveTabToWindow",
         "workspace::ToggleSidebar",
         "settings::OpenFile",

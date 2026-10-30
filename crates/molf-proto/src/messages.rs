@@ -263,7 +263,7 @@ pub enum Call {
     WindowOpened {
         request_id: String,
     },
-    /// What Stop all sessions would end unasked (D302): how many sessions
+    /// What Shut down daemon would end unasked (D302): how many sessions
     /// have more than a shell at its prompt in front, and one program's
     /// name. Only a question — the stop itself is asked of the daemon's
     /// master, never over this protocol (DM4, D319).
@@ -539,7 +539,7 @@ pub enum Update {
         notify: bool,
     },
     /// To the registered GUI: somebody ran `molf DIR` (A1/A4), or the
-    /// tray's Stop all sessions found programs running (`stop_all`).
+    /// tray's Shut down daemon found programs running (`stop_all`).
     OpenWindow {
         request_id: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

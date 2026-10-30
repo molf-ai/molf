@@ -17,7 +17,7 @@ cli-no-display = There is no display here to show a window on. To start the sess
 cli-no-window-to-hand-to = There is no display here to show a window on, and no window of molf is open on a desktop to hand this to. Open molf on your desktop.
 cli-window-opened-there = A window in { $path } opened on the desktop where molf is running.
 cli-window-shown-there = molf showed its window on the desktop where it is running.
-cli-stop-all-asked-there = molf asks on the desktop where it is running whether to stop all sessions.
+cli-stop-all-asked-there = molf asks on the desktop where it is running whether to shut down the daemon.
 cli-window-unconfirmed = molf on its desktop did not confirm that the window opened.
 
 ## The tray icon (TR4)
@@ -32,10 +32,10 @@ tray-agents-waiting = { $count ->
    *[other] { $count } agents waiting
 }
 tray-open-window = Open window
-tray-stop-all-sessions = Stop all sessions
+tray-shut-down-daemon = Shut down daemon
 tray-no-window = molf cannot open a window
 tray-no-display = molf does not know which display to open it on. Open molf once on your desktop.
-tray-no-display-to-ask-on = molf does not know which display to ask on whether to stop all sessions. Open molf once on your desktop.
+tray-no-display-to-ask-on = molf does not know which display to ask on whether to shut down the daemon. Open molf once on your desktop.
 tray-window-failed = The window of molf did not start
 tray-window-failed-see-log = The reason is in { $path }.
 
@@ -65,6 +65,7 @@ problem-details-hide = Hide details
 condition-history-no-keyring = There is no keyring on this computer to keep the key of the output history in, so the output is not written down.
 condition-history-keyring-locked = The keyring is locked, so the output is not written down until it is unlocked.
 condition-history-keyring-failed = The keyring refused to keep the key of the output history, so the output is not written down.
+condition-history-not-written = Sessions could not be written to disk, so what comes back after a restart may be older than what you see.
 remedy-open-file = Open file
 remedy-show-setting = Show setting
 remedy-turn-off = Turn off
@@ -161,7 +162,7 @@ cmd-workspace-command-palette = Command palette
 cmd-workspace-switch-session = Switch session
 cmd-workspace-new-window = New window
 cmd-workspace-quit = Quit
-cmd-workspace-stop-all-sessions = Stop all sessions
+cmd-workspace-shut-down-daemon = Shut down daemon
 
 cmd-sessions-select-next = Next session
 cmd-sessions-select-previous = Previous session
@@ -356,13 +357,19 @@ ask-other = ssh asks
 ask-not-kept = Asked by ssh. molf does not keep it.
 ask-connect = Connect
 ask-trust = Trust
-stop-all-confirm-title = { $running ->
-    [one] A program is running. Stop all sessions?
-   *[other] { $running } programs are running. Stop all sessions?
+shut-down-confirm-title = { $running ->
+    [one] A program is running. Shut down the daemon?
+   *[other] { $running } programs are running. Shut down the daemon?
 }
-stop-all-confirm-body = { $program } and everything else in molf ends.
-stop-all-confirm-body-unnamed = Everything in molf ends.
-stop-all-confirm-ok = Stop all
+# What comes back depends on sessions.restore and sessions.keep_output in
+# daemon.json: each variant is its own sentence.
+shut-down-confirm-body = { $program } and every other program stop. Your tabs and their recent output come back the next time you open molf.
+shut-down-confirm-body-unnamed = Every program in molf stops. Your tabs and their recent output come back the next time you open molf.
+shut-down-confirm-body-tabs = { $program } and every other program stop. Your tabs come back the next time you open molf.
+shut-down-confirm-body-tabs-unnamed = Every program in molf stops. Your tabs come back the next time you open molf.
+shut-down-confirm-body-gone = { $program } and every other program stop, and their tabs close.
+shut-down-confirm-body-gone-unnamed = Every program in molf stops, and its tabs close.
+shut-down-confirm-ok = Shut down
 stop-confirm-title = Stop the session?
 stop-confirm-body = { $program } is running in “{ $name }”. Stopping the session ends it too.
 stop-confirm-body-unnamed = A program is running in “{ $name }”. Stopping the session ends it too.
@@ -673,7 +680,7 @@ settings-shell-about = What a new terminal starts. By default, your login shell.
 settings-shell-login = Login shell
 settings-shell-other = Other…
 settings-scrollback = Scrollback
-settings-scrollback-about = Lines you can scroll back per session. Kept in memory, never on disk: ten thousand lines of a busy session take a few megabytes.
+settings-scrollback-about = Lines you can scroll back per session, kept in memory: ten thousand lines of a busy session take a few megabytes.
 settings-shell-integration-note = Shell integration stays on and out of sight: it is how the session list learns a terminal’s folder. Turning it off is left to daemon.json.
 settings-running-now = Running now · { $sessions ->
     [one] one session
@@ -683,9 +690,20 @@ settings-running-now = Running now · { $sessions ->
     [one] one agent working
    *[other] { $agents } agents working
 }
-settings-stop-all = Stop every session
-settings-stop-all-about = Every session on this computer ends, and molf with it. While a program runs, it asks first and names it.
-settings-stop-all-button = Stop all
+settings-after-restart = After a restart
+settings-restore = Bring sessions back
+settings-restore-about = After a reboot, a logout or Shut down daemon, the next molf opens the same tabs, each with a fresh shell in its folder. Nothing is started for you.
+settings-keep-output = Keep recent output
+settings-keep-output-about = The last lines of each session come back too, encrypted on disk with a key from the system’s keyring.
+settings-keep-output-lines = Lines kept
+settings-keep-output-lines-about = How many lines of output come back per session.
+settings-shut-down = Shut down daemon
+# Like shut-down-confirm-body, one sentence per setting of sessions.restore
+# and sessions.keep_output.
+settings-shut-down-about = Every program in molf stops, and the daemon with it. Your tabs and their recent output come back the next time you open molf. While a program runs, it asks first and names it.
+settings-shut-down-about-tabs = Every program in molf stops, and the daemon with it. Your tabs come back the next time you open molf. While a program runs, it asks first and names it.
+settings-shut-down-about-gone = Every program in molf stops, and the daemon with it, and their tabs close. While a program runs, it asks first and names it.
+settings-shut-down-button = Shut down
 
 settings-agents = Agents
 settings-agents-about = The coding agents molf follows: their state and their names.
@@ -760,7 +778,7 @@ settings-revoke-note = Revoke forgets the device and drops its connection; to co
 settings-background = Background
 settings-background-about = What molf does when no window is open.
 settings-tray = Tray icon
-settings-tray-about = Open a window, stop all sessions, see which agents wait. On Linux it needs a tray host: KDE, waybar, quickshell; GNOME with AppIndicator.
+settings-tray-about = Open a window, shut down the daemon, see which agents wait. On Linux it needs a tray host: KDE, waybar, quickshell; GNOME with AppIndicator.
 settings-idle = Stop when idle
 settings-idle-about = Seconds after the last window closes with no terminal left.
 settings-idle-net = Not used while devices are let in: molf stays up for them.

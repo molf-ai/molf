@@ -44,6 +44,27 @@ impl Session {
         self.shared.term.lock().unwrap().cursor_row()
     }
 
+    /// The last `lines` of output for the disk (plan restore.md, step 2)
+    /// and the kinds of the marks on them, in the order of the lines the
+    /// capture gives them. Under the engine's lock only text is read; a
+    /// full-screen program's snapshot is decoded by `Capture::finish`, by
+    /// whoever calls this, after the lock is gone. `None` when the engine
+    /// could not take its snapshot.
+    pub fn capture_output(&self, lines: u64) -> Option<(ghostty_vt::Capture, Vec<MarkKind>)> {
+        let term = self.shared.term.lock().unwrap();
+        let marks = on_view(&term, &mut self.shared.marks.lock().unwrap());
+        let rows: Vec<u64> = marks.iter().map(|(row, _)| *row).collect();
+        let capture = term.capture_output(lines, &rows);
+        drop(term);
+        match capture {
+            Ok(capture) => Some((capture, marks.into_iter().map(|(_, kind)| kind).collect())),
+            Err(error) => {
+                tracing::warn!(session = self.id.0, "the output could not be captured: {error}");
+                None
+            }
+        }
+    }
+
     /// Every mark on view now, by absolute row; marks whose rows left the
     /// history are forgotten on the way.
     pub fn marks(&self) -> Vec<(u64, MarkKind)> {

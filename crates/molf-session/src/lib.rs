@@ -38,8 +38,8 @@ mod pwd;
 mod status;
 
 pub use ghostty_vt::{
-    Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll, Scrollbar,
-    SearchMatch, Span, attrs,
+    Capture, Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll,
+    Scrollbar, SearchMatch, Span, attrs,
 };
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
@@ -141,6 +141,21 @@ pub struct Launch {
     pub option_as_alt: OptionAsAlt,
     /// Where the session's holder lives and what it is.
     pub hold: HoldPlace,
+    /// What the engine shows before the program's first byte: output
+    /// brought back after a reboot (plan restore.md, step 5). Fed to the
+    /// engine only — the program never sees it and nothing in it is
+    /// answered — and before the first checkpoint, so the holder keeps it
+    /// from the start.
+    pub prelude: Vec<Prelude>,
+}
+
+/// One piece of a [`Launch::prelude`], in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Prelude {
+    /// Bytes for the engine, as if a program had printed them.
+    Text(Vec<u8>),
+    /// A mark on the row the cursor is on at this point.
+    Mark(MarkKind),
 }
 
 impl Launch {
@@ -160,6 +175,7 @@ impl Launch {
             palette: None,
             option_as_alt: OptionAsAlt::default(),
             hold,
+            prelude: Vec::new(),
         }
     }
 }
@@ -562,7 +578,21 @@ impl Session {
         // the tail moves anything; on a clean screen there is nothing to
         // hang them on.
         let kept_marks = if history_lost || snapshot.is_empty() { Vec::new() } else { saved_marks };
-        let placed = marks::place(&term, kept_marks);
+        let mut placed = marks::place(&term, kept_marks);
+        // Before the hooks are set and before the reader runs: no hook
+        // answers a query in it, no event is told of it, and the program's
+        // first output lands under it. `fed` stays where it is: these bytes
+        // are not the holder's, and its numbering must not count them.
+        for piece in &launch.prelude {
+            match piece {
+                Prelude::Text(bytes) => term.feed(bytes),
+                Prelude::Mark(kind) => {
+                    if let Some(pin) = term.cursor_row().and_then(|row| term.track_row(row)) {
+                        placed.push((pin, *kind));
+                    }
+                }
+            }
+        }
         let shared = Arc::new_cyclic(|weak| {
             term.set_hooks(Box::new(EngineHooks(weak.clone())));
             Shared {

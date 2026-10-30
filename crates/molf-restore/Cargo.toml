@@ -30,7 +30,10 @@ ring = "0.17"
 # the rest of molf's D-Bus runs on (D322), with its own crypto rather than
 # OpenSSL so the static build needs no C library.
 [target.'cfg(target_os = "linux")'.dependencies]
-oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
+# `unstable` is its D-Bus API under the wrapper: the wrapper connects only
+# through this process's environment, and the bus wanted is the one the
+# daemon was started with (keys/secret_service.rs).
+oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto", "unstable"] }
 async-io = "2"
 futures-lite = "2"
 

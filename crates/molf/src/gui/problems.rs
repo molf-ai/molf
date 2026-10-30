@@ -155,6 +155,9 @@ fn daemon_condition(host: HostId, condition: &Condition) -> Shown {
         ConditionKind::HistoryKeyringFailed { detail } => {
             (t!("problem-place-history"), t!("condition-history-keyring-failed"), Some(detail.clone()))
         }
+        ConditionKind::HistoryNotWritten { detail } => {
+            (t!("problem-place-history"), t!("condition-history-not-written"), Some(detail.clone()))
+        }
     };
     let remedies = condition.remedies.iter().filter(|remedy| offered(host, remedy)).cloned().collect();
     Shown {

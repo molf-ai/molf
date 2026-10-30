@@ -73,7 +73,11 @@ impl Shell {
 
     /// Once per connection: the answer, and every change after it.
     pub fn ask_daemon_settings(&mut self) {
-        let host = self.settings_host;
+        self.ask_daemon_settings_of(self.settings_host);
+    }
+
+    /// [`ask_daemon_settings`](Self::ask_daemon_settings) of a given host.
+    pub fn ask_daemon_settings_of(&mut self, host: HostId) {
         if !self.connected_to(host) || self.link(host).settings_asked {
             return;
         }

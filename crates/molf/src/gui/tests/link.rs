@@ -320,13 +320,13 @@ fn a_reopen_that_cannot_start_says_so_and_stays(cx: &mut TestAppContext) {
     assert!(!cx.update(|cx| shell.read(cx).quitting()), "the window stays");
 }
 
-/// D302, DM13–DM20: Stop all sessions with nothing but shells at their
-/// prompts ends everything without a question.
+/// D302, D336: Shut down daemon with nothing but shells at their prompts
+/// ends everything without a question.
 #[gpui_kit::test]
-fn stop_all_sessions_without_programs_asks_nothing(cx: &mut TestAppContext) {
+fn shut_down_daemon_without_programs_asks_nothing(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     let window = start_with(cx, 2, daemon.clone());
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_all_sessions(Some(window), cx)));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.shut_down_daemon(Some(window), cx)));
     cx.run_until_parked();
     assert!(!dialog_open(cx, window));
     assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::RunningPrograms)));
@@ -335,32 +335,63 @@ fn stop_all_sessions_without_programs_asks_nothing(cx: &mut TestAppContext) {
 }
 
 /// With a program running it asks first, naming it; no stops nothing, and
-/// yes ends it all.
+/// yes ends it all. The question says what comes back, by daemon.json.
 #[gpui_kit::test]
-fn stop_all_sessions_with_a_program_running_asks_first(cx: &mut TestAppContext) {
+fn shut_down_daemon_with_a_program_running_asks_first(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     let window = start_with(cx, 2, daemon.clone());
     daemon.0.busy.borrow_mut().insert(1);
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_all_sessions(Some(window), cx)));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.shut_down_daemon(Some(window), cx)));
     cx.run_until_parked();
     assert!(dialog_open(cx, window), "the question");
     assert!(!cx.update(|cx| shell::shell(cx).read(cx).quitting()));
     assert_eq!(sessions(cx).len(), 2, "nothing stopped yet");
     assert_eq!(daemon.0.stops.get(), 0);
+    assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::SubscribeDaemonSettings)));
+    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).returns()), shell::Returns::Output);
 
-    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.stop_all_sessions_now(cx)));
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.shut_down_daemon_now(cx)));
     cx.run_until_parked();
     assert_eq!(daemon.0.stops.get(), 1);
     assert!(cx.update(|cx| shell::shell(cx).read(cx).quitting()));
 }
 
-/// Stop all sessions is the daemon's to carry out: without a link it is
+/// The question before Shut down daemon, asked with `sessions` of
+/// daemon.json as given: what it says comes back.
+fn shut_down_question(cx: &mut TestAppContext, sessions_json: serde_json::Value) -> shell::Returns {
+    let daemon = Daemon::default();
+    let mut json = daemon.0.daemon_settings().values;
+    json["sessions"] = sessions_json;
+    *daemon.0.daemon_json.borrow_mut() = Some(json);
+    let window = start_with(cx, 1, daemon.clone());
+    daemon.0.busy.borrow_mut().insert(1);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.shut_down_daemon(Some(window), cx)));
+    cx.run_until_parked();
+    assert!(dialog_open(cx, window), "the question");
+    cx.update(|cx| shell::shell(cx).read(cx).returns())
+}
+
+/// With `sessions.restore: false` the question says the tabs close (D336).
+#[gpui_kit::test]
+fn without_restore_the_question_says_the_tabs_close(cx: &mut TestAppContext) {
+    let sessions = serde_json::json!({ "restore": false, "keep_output": true, "keep_output_lines": 2000 });
+    assert_eq!(shut_down_question(cx, sessions), shell::Returns::Nothing);
+}
+
+/// With `sessions.keep_output: false`, that they come back without output.
+#[gpui_kit::test]
+fn without_output_the_question_says_only_the_tabs_come_back(cx: &mut TestAppContext) {
+    let sessions = serde_json::json!({ "restore": true, "keep_output": false, "keep_output_lines": 2000 });
+    assert_eq!(shut_down_question(cx, sessions), shell::Returns::Tabs);
+}
+
+/// Shut down daemon is the daemon's to carry out: without a link it is
 /// shown in the palette as what cannot run, saying why.
 #[gpui_kit::test]
-fn stop_all_sessions_is_not_offered_without_the_daemon(cx: &mut TestAppContext) {
+fn shut_down_daemon_is_not_offered_without_the_daemon(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     start_with(cx, 1, daemon.clone());
-    let requires = molf_keymap::command("workspace::StopAllSessions").unwrap().requires;
+    let requires = molf_keymap::command("workspace::ShutDownDaemon").unwrap().requires;
     let unmet = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             let shell = shell::shell(cx).read(cx);

@@ -85,6 +85,25 @@ fn git_tool(relative: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// `sessions.restore: false` in the daemon.json of `dirs`: a stop ends the
+/// sessions for good, as before D336 — for tests about that end.
+pub fn forget_sessions(dirs: &Dirs) {
+    std::fs::create_dir_all(&dirs.config).unwrap();
+    std::fs::write(dirs.daemon_file(), r#"{ "sessions": { "restore": false } }"#).unwrap();
+}
+
+/// A daemon whose stop ends its sessions for good (`forget_sessions`).
+pub fn start_forgetting() -> Daemon {
+    let temp = temp_dir("molf-t");
+    forget_sessions(&dirs_in(temp.path()));
+    start_in(temp)
+}
+
+/// The directories a daemon in `root` runs on.
+pub fn dirs_in(root: &Path) -> Dirs {
+    Dirs::new(root.join("config"), root.join("state"), root.join("run"))
+}
+
 pub fn start_in(temp: tempfile::TempDir) -> Daemon {
     start_timed_in(temp, Timing::default())
 }
@@ -102,7 +121,7 @@ pub fn holder() -> PathBuf {
 }
 
 pub fn start_timed_in(temp: tempfile::TempDir, timing: Timing) -> Daemon {
-    let dirs = Dirs::new(temp.path().join("config"), temp.path().join("state"), temp.path().join("run"));
+    let dirs = dirs_in(temp.path());
     let hub = molf_server::run_in_process_with(dirs.clone(), holder(), Box::new(molf_server::SystemAddresses), timing)
         .expect("daemon");
     Daemon { hub, dirs, _temp: temp }

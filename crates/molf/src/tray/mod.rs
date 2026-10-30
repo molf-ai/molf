@@ -67,12 +67,12 @@ impl Actions {
         start_window(&self.client, self.dirs.clone(), &[]);
     }
 
-    /// Stop all sessions (DM4, D302): with nothing but shells at their
+    /// Shut down daemon (DM4, D302, D336): with nothing but shells at their
     /// prompts, at once — asked of the daemon's master, as every stop is
     /// (D319); with a program running, the question is a window's — the
     /// tray has no dialog of its own — so `molf --stop-all` asks it in one.
     /// The icon goes when the socket closes, like after any other end.
-    pub fn stop_all_sessions(&self) {
+    pub fn shut_down_daemon(&self) {
         let dirs = self.dirs.clone();
         let client = self.client.clone();
         self.client.request_with(Call::RunningPrograms, move |result| match result {

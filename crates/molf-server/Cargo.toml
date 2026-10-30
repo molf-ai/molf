@@ -36,6 +36,8 @@ molf-hold.workspace = true
 serde_json.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
+# Sessions on disk, to come back after a reboot (plan restore.md).
+molf-restore.workspace = true
 # The speech request behind `Transcribe` (D101): the provider and its key are
 # the daemon's, so any client dictates through one configuration.
 molf-voice = { workspace = true, features = ["service"] }
@@ -72,6 +74,8 @@ windows-sys = { workspace = true, features = [
 # the path of a built binary (`CARGO_BIN_EXE_molf-server`) only to the tests
 # of the package that owns it.
 [dev-dependencies]
+# Restored output fed to an engine in `restore.rs`'s tests.
+ghostty-vt.workspace = true
 # Signals the tests send a daemon of their own.
 libc.workspace = true
 # `tests/net.rs` plays the phone, over TLS; the tracker's tests build their

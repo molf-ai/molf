@@ -371,7 +371,7 @@ impl Shell {
             OnList::Restore => {
                 self.restore(cx);
                 if host == LOCAL && std::mem::take(&mut self.launch.stop_all) {
-                    self.stop_all_sessions(None, cx);
+                    self.shut_down_daemon(None, cx);
                 }
             }
             // A host heard from for the first time this run kept the

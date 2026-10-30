@@ -279,6 +279,9 @@ impl Connection {
                 (None, Role::Window { desktop }) => {
                     if let Some(desktop) = desktop {
                         self.hub.launcher().set_desktop(self.client, desktop);
+                        // A host with a desktop now: no keyring there is
+                        // "attention", not a fact beside the setting (D330).
+                        self.hub.publish_history();
                     }
                 }
             },

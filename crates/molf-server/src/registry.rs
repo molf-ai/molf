@@ -154,6 +154,11 @@ pub struct Registry {
     settings_conditions: Vec<Condition>,
     /// Sessions whose holders need a newer daemon, left running.
     newer_sessions: u32,
+    /// Whether output history can be kept (D329, D330; `restore.rs`).
+    history_conditions: Vec<Condition>,
+    /// Ids of sessions on disk (plan restore.md, step 5): taken for new
+    /// sessions, so that one never lands on a session waiting to come back.
+    reserved: std::collections::HashSet<SessionId>,
 }
 
 impl Registry {
@@ -352,6 +357,16 @@ impl Registry {
         self.sessions.contains_key(&id)
     }
 
+    /// Whether a new session may not take `id`: one has it, or one on disk
+    /// does.
+    pub fn is_taken(&self, id: SessionId) -> bool {
+        self.contains(id) || self.reserved.contains(&id)
+    }
+
+    pub fn reserve(&mut self, ids: impl IntoIterator<Item = SessionId>) {
+        self.reserved.extend(ids);
+    }
+
     /// Registered, not yet in the list: a program that exits at once still
     /// finds the record its exit belongs to (DM6).
     pub fn register(&mut self, entry: Arc<Entry>) {
@@ -395,6 +410,7 @@ impl Registry {
     pub fn conditions(&self) -> Vec<Condition> {
         let mut conditions = self.settings_conditions.clone();
         conditions.extend(self.net_conditions.iter().cloned());
+        conditions.extend(self.history_conditions.iter().cloned());
         if self.newer_sessions > 0 {
             conditions.push(Condition {
                 kind: molf_proto::ConditionKind::NewerSessions { count: self.newer_sessions },
@@ -418,6 +434,15 @@ impl Registry {
             return false;
         }
         self.net_conditions = conditions;
+        true
+    }
+
+    /// Returns whether it changed.
+    pub fn set_history_conditions(&mut self, conditions: Vec<Condition>) -> bool {
+        if self.history_conditions == conditions {
+            return false;
+        }
+        self.history_conditions = conditions;
         true
     }
 

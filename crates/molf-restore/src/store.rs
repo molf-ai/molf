@@ -90,6 +90,19 @@ impl Store {
         }
     }
 
+    /// Every session's output, the records left (`sessions.keep_output:
+    /// false`). A file already gone is not an error.
+    pub fn delete_outputs(&self) -> io::Result<()> {
+        let mut result = Ok(());
+        for id in self.ids() {
+            match fs::remove_file(self.dir(id).join(OUTPUT)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => result = Err(error),
+                _ => {}
+            }
+        }
+        result
+    }
+
     /// Every session (`sessions.restore: false`).
     pub fn delete_all(&self) -> io::Result<()> {
         match fs::remove_dir_all(&self.root) {

@@ -297,7 +297,7 @@ commands! {
         /// End every session of this machine and the windows with them,
         /// asking first while a program runs (D302, DM13–DM20). It is the
         /// daemon that ends them: with no link there is nothing to ask.
-        StopAllSessions () needs [Daemon] => "cmd-workspace-stop-all-sessions";
+        ShutDownDaemon () needs [Daemon] => "cmd-workspace-shut-down-daemon";
     }
 
     sessions {
@@ -543,7 +543,7 @@ mod tests {
             assert_eq!(spec.requires, [Need::Terminal], "{}", spec.id);
         }
         assert_eq!(command("workspace::NewWindow").unwrap().requires, [Need::Daemon]);
-        assert_eq!(command("workspace::StopAllSessions").unwrap().requires, [Need::Daemon]);
+        assert_eq!(command("workspace::ShutDownDaemon").unwrap().requires, [Need::Daemon]);
         assert_eq!(command("workspace::Quit").unwrap().requires, []);
     }
 

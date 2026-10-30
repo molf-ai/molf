@@ -9,6 +9,7 @@
 | [references-local.md](references-local.md) | herdr, orca, VS Code, zed, kitty, ghostty, paneflow и остальные из `references/` |
 | [external.md](external.md) | tmux-resurrect, zellij, iTerm2, Windows Terminal, Superset, cmux, linger/launchd/Windows, CRIU, флаги `resume` у агентов |
 | [alt-screen.md](alt-screen.md) | полноэкранные программы (vim, opencode) при записи вывода: кто сохраняет кадр, кто теряет историю; что даёт libghostty-vt |
+| [write-cost.md](write-cost.md) | замер: сколько стоит записать вывод на диск, что держит замок терминала, память, диск; тест в [spike/](spike/bench_restore.rs) |
 
 ## Что видно у всех
 

@@ -1800,3 +1800,28 @@ Keychain, Credential Manager; новый ключ — только на прям
 `cargo check --target x86_64-pc-windows-gnu -p molf-restore`); Keychain
 на Mac и Credential Manager вживую не проверены, Secret Service — только
 сборкой.
+
+## 2026-10-30 — проблемы одной моделью и метки у строк
+
+Сделан план `problems.md` целиком (D330), план ушёл в
+спеку: [settings.md](spec/settings.md) C3, C19, [daemon.md](spec/daemon.md)
+PR6, PR6a, [terminal.md](spec/terminal.md) T10b. `Level` теперь в
+`molf-proto`; `DaemonProblem` заменён состоянием `Condition` (вид, уровень
+от источника, `about`, действия данными), поле на проводе —
+`conditions`, без совместимости (D209). Проблемы `daemon.json` наконец
+доходят до окна — состояниями с местом и Open file, а не строкой в
+журнале демона. В окне одна функция слов (`gui/problems.rs`); диалог
+«Problems» — блоками в 460, с Details и кнопками; каждая строка страниц
+настроек знает свой ключ и показывает под собой состояния о нём
+(`widgets::status_line`, тем же виджетом теперь — проверка микрофона и
+отказ пробной диктовки); точки у страниц и хостов в боковой панели; Show
+setting у занятого порта открывает Devices и отмечает строку сети.
+`Need::Here`, `daemon::UnlockKeyring` и `Call::UnlockKeyring` есть (демон
+пока отвечает `unsupported`), виды `History*` — со словами, без
+производителя. Метки: `TrackedRow` в `ghostty-vt`, `Session::mark` и
+`Hub::mark`, метки едут в кадре и к сторожу вместе со снимком; окно пишет
+«Restored session: 30 Oct 2026, 18:42» серым в пустой строке. Слои 1 и 2
+зелёные (`cargo test` по затронутым крейтам, гейт каталога); слой 3 и вид
+вживую не смотрелись. Открыто для владельца: «Not listening» у сети без
+адреса по-прежнему из `NetStatus` — состояния о такой записи демон не
+шлёт; засечка меток на полосе прокрутки (D330) не сделана.

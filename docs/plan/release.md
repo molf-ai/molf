@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 3 | Приложение под iPhone | [ios.md](ios.md) | готовое приложение SwiftUI на ветке `resilient` (`apple/iOS`), см. ниже; D124 «iOS не планируется» пересмотрен (D291) |
 | 4 | Сборки Windows, macOS, Linux с установщиками; `molf-server` для скачивания (D296) | [desktop-release.md](desktop-release.md), [server-builds.md](server-builds.md) | `windows-package` (zip), `molf.app` из Nix, таблица поставки в [server-builds.md](server-builds.md) |
-| 5 | Сессии переживают выход из системы и перезагрузку: сначала терминалы с историей, потом агенты (D332) | [problems.md](problems.md) → [restore.md](restore.md) → [agent-resume.md](agent-resume.md) (D327–D336) | перезапуск демона переживают сторожа (DM13–DM20); `--resume` после перезагрузки сделан на `resilient`. Обновление на Windows без выхода — в пункте 4 ([desktop-release.md](desktop-release.md)) |
+| 5 | Сессии переживают выход из системы и перезагрузку: сначала терминалы с историей, потом агенты (D332) | модель состояний (сделана, [spec/settings.md](../spec/settings.md) C19) → [restore.md](restore.md) → [agent-resume.md](agent-resume.md) (D327–D336) | перезапуск демона переживают сторожа (DM13–DM20); `--resume` после перезагрузки сделан на `resilient`. Обновление на Windows без выхода — в пункте 4 ([desktop-release.md](desktop-release.md)) |
 | 6 | Голосовой ввод: допилить, сделать универсальным | [voice-next.md](voice-next.md) | диктовка в терминал через демон, один провайдер — Gemini |
 
 Пункт 7, уведомления, закрыт 2026-10-27 (D324): сделано то, что вводило в

@@ -122,6 +122,11 @@ pub struct Entry {
     render: Mutex<Option<Instant>>,
     published: Mutex<Published>,
     watchers: Mutex<Vec<Watcher>>,
+    /// What tells the restore writer this session changed (`restore.rs`);
+    /// `None` while sessions are not kept on disk. A lock on the output
+    /// path, uncontended: it is replaced only when `sessions.restore` is
+    /// turned on again.
+    keeper: Mutex<Option<molf_restore::Handle>>,
 }
 
 impl Entry {
@@ -151,7 +156,26 @@ impl Entry {
             render: Mutex::new(None),
             published: Mutex::new(Published::default()),
             watchers: Mutex::new(Vec::new()),
+            keeper: Mutex::new(None),
         })
+    }
+
+    pub fn set_keeper(&self, keeper: Option<molf_restore::Handle>) {
+        *self.keeper.lock().unwrap() = keeper;
+    }
+
+    /// The program wrote something: worth writing to disk again.
+    pub fn kept_output(&self) {
+        if let Some(keeper) = &*self.keeper.lock().unwrap() {
+            keeper.output();
+        }
+    }
+
+    /// Its name, folder or size changed.
+    pub fn kept_changed(&self) {
+        if let Some(keeper) = &*self.keeper.lock().unwrap() {
+            keeper.changed();
+        }
     }
 
     pub fn live(&self) -> Option<Arc<Session>> {

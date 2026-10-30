@@ -169,7 +169,7 @@ pub fn stop(dirs: &Dirs) -> i32 {
     }
 }
 
-/// The daemon replaced by this build's, its sessions kept (holders.md):
+/// The daemon replaced by this build's, its sessions kept (DM13–DM20):
 /// for scripts and uninstallers, what a window does when it brings its
 /// build (DM20). A signal rather than a call, so it works across
 /// protocols; then the wait for the lock to come free, this build started

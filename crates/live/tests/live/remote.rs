@@ -175,7 +175,7 @@ fn an_installed_server_is_found() {
     let installed = far_root.join("installed");
     std::fs::create_dir_all(&installed).unwrap();
     std::fs::copy(server_binary(), installed.join("molf-server")).unwrap();
-    // A package puts the holder beside it (holders.md, step 7).
+    // A package puts the holder beside it (DM13–DM20).
     std::fs::copy(server_binary().with_file_name("molf-hold"), installed.join("molf-hold")).unwrap();
     // Every command over there runs through the sshd's script: the
     // installed directory goes first on its PATH, as a package's would.

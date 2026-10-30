@@ -5,7 +5,7 @@
 //!                         is the master (`master.rs`), and runs the daemon
 //!                         proper as `molf-server worker` under it
 //!   molf-server restart   replace the daemon with this build's, the
-//!                         sessions kept (holders.md)
+//!                         sessions kept (DM13–DM20)
 //!   molf-server status    whether the daemon runs, and with how many sessions
 //!   molf-server stop      stop the daemon and every session in it (DM4)
 //!   molf-server pair      show a code for pairing a phone (MB4)
@@ -82,7 +82,11 @@ fn main() {
                 Some(env) => login::become_(env),
                 None => tracing::warn!("login: no environment from the login shell; keeping the one given"),
             };
-            let words = molf_server::Words { history_lost: t!("terminal-history-lost") };
+            let words = molf_server::Words {
+                history_lost: t!("terminal-history-lost"),
+                keyring_item: t!("restore-keyring-item"),
+                keyring_name: t!("restore-keyring-name"),
+            };
             let tray = start_tray(&dirs);
             if let Err(error) = molf_server::worker(dirs, tray, BUILD, masters.as_deref(), timing, words, settle) {
                 tracing::error!("daemon did not start: {error}");

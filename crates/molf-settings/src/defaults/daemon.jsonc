@@ -13,7 +13,8 @@
   "terminal": {
     // null: the login shell from the password database. New sessions only.
     "shell": null,
-    // Lines kept per session, in the daemon's memory only; never on disk.
+    // Lines kept per session in the daemon's memory. What goes to disk is
+    // sessions.keep_output_lines.
     "scrollback": 10000,
     // Scripts for zsh, bash and fish that report the folder (OSC 7) and the
     // prompt (OSC 133). No file of yours is touched. New sessions only.
@@ -29,6 +30,18 @@
     // alt-b, alt-. and alt-enter in a shell want true. New sessions only.
     // Not a knob on Linux, where Alt is Alt.
     "option_as_alt": false
+  },
+  "sessions": {
+    // After a reboot, a logout or Shut down daemon, the next molf brings the
+    // sessions back: the same tabs, names and folders, each with a fresh
+    // shell. Nothing is started for you. false: nothing is written, and what
+    // was written is deleted.
+    "restore": true,
+    // Their last lines of output come back too, encrypted on disk with a key
+    // kept in the system's keyring. false: only tabs, names and folders.
+    "keep_output": true,
+    // How many lines of output come back per session.
+    "keep_output_lines": 2000
   },
   "agents": {
     // The name an agent gives the conversation names a session that has no

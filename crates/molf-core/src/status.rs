@@ -22,18 +22,9 @@ pub enum Kind {
     ActionNeeded,
 }
 
-/// D157's four levels, by what the state means to the person.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Level {
-    /// A fact; nothing to do.
-    Info,
-    /// All is well.
-    Done,
-    /// Something is wrong, and work goes on.
-    Attention,
-    /// What should be is not.
-    Error,
-}
+/// D157's four levels: the protocol's, so that a condition a daemon
+/// sends (D330) and a host's state are coloured by one scale.
+pub use molf_proto::Level;
 
 /// Why it stands so: the link's state without its data, and a try under
 /// way told from the wait between tries. Each client words it; the data a
@@ -58,7 +49,7 @@ pub enum Reason {
     Failed,
     /// This machine's daemon is of another build, and this window did not
     /// replace it: builds are not ordered, so neither is called newer
-    /// (holders.md, D313).
+    /// (DM13–DM20, D313).
     OtherBuildHere,
     /// Another host's daemon is of another build: replacing it with this
     /// build's ends nothing, its sessions live in holders.

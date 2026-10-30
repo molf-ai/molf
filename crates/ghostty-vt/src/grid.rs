@@ -15,6 +15,11 @@ use crate::{
     StyleColor, Term, Terminal, apply_style, ghostty_free, ghostty_terminal_get, push_cell,
 };
 
+mod output;
+pub use output::{Capture, SavedOutput};
+mod mark;
+pub use mark::TrackedRow;
+
 /// A cell by absolute row and column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Pos {

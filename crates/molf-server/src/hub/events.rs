@@ -37,6 +37,7 @@ impl Hub {
             // The hot path: every chunk a program prints. No lock but the
             // pump's flag.
             Event::Output => {
+                entry.kept_output();
                 entry.dirty.store(true, Ordering::Release);
                 entry.activity.store(true, Ordering::Release);
                 self.request_pump();
@@ -101,6 +102,10 @@ impl Hub {
             // The leading process ended on its own: the session goes, with
             // its output and its tab (DM10).
             Event::Exited(_) => {
+                // Before the look at a stop: during one the writer keeps
+                // the record anyway, and outside one it goes after the
+                // grace (restore.md, step 4).
+                self.keeping.exited(entry);
                 let mut registry = self.registry.lock().unwrap();
                 // A stop's SIGHUP is not a natural exit: every client has
                 // heard `ShuttingDown`, and a removal per session on top of it
@@ -200,6 +205,7 @@ impl Hub {
         // The folder is the name unless a prompt or a person gave another
         // (S4), so the list hears of every settled move.
         if entry.meta.lock().unwrap().cwd.set(cwd) {
+            entry.kept_changed();
             self.changed(entry);
         }
     }

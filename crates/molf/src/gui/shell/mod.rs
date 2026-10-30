@@ -95,6 +95,17 @@ pub(super) struct Wiring {
     pub(super) encoding: Encoding,
 }
 
+/// What Shut down daemon leaves for the next molf (D336).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Returns {
+    /// The tabs and their recent output.
+    Output,
+    /// The tabs without it (`sessions.keep_output: false`).
+    Tabs,
+    /// Nothing (`sessions.restore: false`).
+    Nothing,
+}
+
 /// How this window process came to be (W12, A1).
 pub(super) struct Launch {
     /// `molf DIR`: a window with a terminal there once the daemon answers.
@@ -102,7 +113,7 @@ pub(super) struct Launch {
     /// Where `molf` was started: the first terminal opens here (W12).
     pub(super) start_dir: PathBuf,
     /// `molf --stop-all`: once the sessions are in, ask whether to stop
-    /// them all (the tray's Stop all sessions, holders.md).
+    /// them all (the tray's Shut down daemon, D336).
     pub(super) stop_all: bool,
 }
 
@@ -282,6 +293,12 @@ impl Shell {
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));
         cx.set_global(GlobalShell(shell.clone()));
+        // From wherever the button is — the Problems dialog or a setting's
+        // Status line in the settings window — and always this machine's
+        // daemon (`Need::Here`).
+        cx.on_action(|_: &molf_keymap::actions::daemon::UnlockKeyring, cx| {
+            later(cx, |shell, cx| shell.unlock_keyring(cx));
+        });
         // Global, not on a window's root: the zoom is the same in every
         // window, the settings window included, which has no workspace
         // actions of its own.
@@ -339,22 +356,28 @@ impl Shell {
         cx.quit();
     }
 
-    /// `workspace::StopAllSessions` (DM4, D302): every session of this
-    /// machine ends, and the windows with them. With a program running the
-    /// daemon says which, and `window` — or the window in front — asks the
-    /// person; with only shells at their prompts nothing is asked. This
+    /// `workspace::ShutDownDaemon` (DM4, D302, D336): every program of this
+    /// machine ends, and the daemon and the windows with them; the tabs
+    /// come back the next time, as after a reboot. With a program running
+    /// the daemon says which, and `window` — or the window in front — asks
+    /// the person; with only shells at their prompts nothing is asked. This
     /// machine's: the others are not this window's to stop.
-    pub fn stop_all_sessions(&mut self, window: Option<AnyWindowHandle>, _: &mut Context<Self>) {
+    pub fn shut_down_daemon(&mut self, window: Option<AnyWindowHandle>, _: &mut Context<Self>) {
         if !self.connected_to(LOCAL) {
             return;
         }
+        // The question says what comes back, which is daemon.json's to
+        // say: asked first, on the same connection, so its answer is in
+        // before the one below.
+        self.ask_daemon_settings_of(LOCAL);
         self.request(LOCAL, Call::RunningPrograms, move |shell, result, cx| match result {
-            CallResult::RunningPrograms { count: 0, .. } => shell.stop_all_sessions_now(cx),
+            CallResult::RunningPrograms { count: 0, .. } => shell.shut_down_daemon_now(cx),
             CallResult::RunningPrograms { count, program } => {
                 let program = program.unwrap_or_default();
+                let returns = shell.returns();
                 let Some(window) = window.or_else(|| shell.handle(shell.active_window())) else { return };
                 let _ = cx.update_window(window, |_, window, cx| {
-                    crate::gui::sessions::ask_stop_all(count as usize, &program, window, cx);
+                    crate::gui::sessions::ask_shut_down(count as usize, &program, returns, window, cx);
                 });
             }
             CallResult::Error(error) => shell.fail(LOCAL, &error, cx),
@@ -362,11 +385,22 @@ impl Shell {
         });
     }
 
-    /// The yes to Stop all sessions: whatever runs, it ends. The layout is
+    /// What Shut down daemon brings back next time, by this machine's
+    /// daemon.json; as by default until it has said.
+    pub fn returns(&self) -> Returns {
+        let Some(daemon) = self.daemon_settings_of(LOCAL) else { return Returns::Output };
+        match (daemon.settings.sessions.restore, daemon.settings.sessions.keep_output) {
+            (false, _) => Returns::Nothing,
+            (true, false) => Returns::Tabs,
+            (true, true) => Returns::Output,
+        }
+    }
+
+    /// The yes to Shut down daemon: whatever runs, it ends. The layout is
     /// written first, with every session still in it (D105); the stop is
     /// the daemon's master's to carry out (D319), and the window does not
     /// wait for it — a window left open would only show the sessions go.
-    pub fn stop_all_sessions_now(&mut self, cx: &mut Context<Self>) {
+    pub fn shut_down_daemon_now(&mut self, cx: &mut Context<Self>) {
         self.leave(cx);
         self.save(cx);
         self.flush();
@@ -465,7 +499,7 @@ impl Shell {
             Update::ShuttingDown => self.drive(host, molf_core::link::window::Event::ShuttingDown, cx),
             // The daemon leaves for another and its sessions stay: typing
             // is held for the next one, and the host looks connected for a
-            // moment longer (holders.md, «Нажатия в разрыве»).
+            // moment longer (DM13–DM20).
             Update::Restarting => {
                 self.link(host).driver.client().hold_input();
                 self.drive(host, molf_core::link::Event::Restart, cx);
@@ -476,8 +510,8 @@ impl Shell {
             // chosen per dictation (D203). The extra keys are a phone's.
             Update::StateChanged(change) => {
                 let link = self.link_mut(host);
-                if let Some(problems) = change.problems {
-                    link.problems = problems;
+                if let Some(conditions) = change.conditions {
+                    link.conditions = conditions;
                 }
                 if let Some(voice) = change.voice {
                     link.voice = voice;
@@ -511,7 +545,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if stop_all {
-            self.stop_all_sessions(None, cx);
+            self.shut_down_daemon(None, cx);
         }
         match cwd {
             Some(dir) => self.spawn_at(LOCAL, dir, Place::NewWindow { bounds: None }, cx),

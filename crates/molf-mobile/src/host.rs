@@ -81,7 +81,7 @@ pub(crate) struct HostModel {
     name: Option<String>,
     showings: HashMap<SessionId, Showing>,
     /// Typing while a daemon that said it restarts is away, for the next
-    /// one (holders.md, «Нажатия в разрыве»).
+    /// one (DM13–DM20).
     held: molf_core::link::held::Held,
 }
 
@@ -620,7 +620,7 @@ impl Worker {
                 tracing::info!(host = %self.fingerprint.short(), sessions = sessions.len(), "state received");
                 self.model.lock().showings.retain(|id, _| sessions.iter().any(|s| s.id == *id));
                 self.take_state(StateChange {
-                    problems: None,
+                    conditions: None,
                     voice: Some(state.voice),
                     name: Some(state.name.clone()),
                     extra_keys: state.extra_keys.clone(),
@@ -634,7 +634,7 @@ impl Worker {
         self.link(common::Event::Synced(attempt, synced, SystemTime::now()).into());
     }
 
-    /// What the phone shows of its daemon besides the list. The problems
+    /// What the phone shows of its daemon besides the list. The conditions
     /// are the window's to show.
     fn take_state(&mut self, change: StateChange) {
         if let Some(name) = change.name.filter(|name| !name.is_empty()) {
@@ -756,7 +756,7 @@ impl Worker {
             // The daemon leaves for another and its sessions stay, as in the
             // window: typing is held for the next one, which is tried for at
             // once, and the host looks connected for a moment longer
-            // (holders.md, «Нажатия в разрыве»).
+            // (DM13–DM20).
             Update::Restarting => {
                 self.model.lock().held.start(Instant::now());
                 self.link(common::Event::Restart.into());

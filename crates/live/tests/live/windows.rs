@@ -225,7 +225,7 @@ fn tray() {
     };
     let items = app.tray_menu(tray);
     let names: Vec<&str> = items.iter().map(|(text, _)| text.as_str()).collect();
-    assert_eq!(names, ["1 session running", "Open window", "Stop all sessions"], "the menu");
+    assert_eq!(names, ["1 session running", "Open window", "Shut down daemon"], "the menu");
     // With a window open, Open window is `molf` without a folder: the window
     // there comes to the front (TR4, «Расхождение»), handed the right to by
     // the `molf` the tray started.
@@ -244,7 +244,7 @@ fn tray() {
     let tray = wait_until("the tray's process back", SOON, || app.trays().first().copied());
 
     let items = app.tray_menu(tray);
-    app.click(at(&items, "Stop all sessions"));
+    app.click(at(&items, "Shut down daemon"));
     wait_until("the daemon stopped from the tray", SOON, || app.daemons().is_empty().then_some(()));
     wait_until("the tray to leave with the daemon", SOON, || app.trays().is_empty().then_some(()));
     let window = app.wait_window_exit(SOON);

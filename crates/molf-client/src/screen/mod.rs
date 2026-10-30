@@ -39,6 +39,7 @@ pub mod testing {
             mouse: false,
             above: Vec::new(),
             below: Vec::new(),
+            marks: Vec::new(),
         }
     }
 }

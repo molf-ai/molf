@@ -554,18 +554,8 @@ fn the_top_bar_says_every_hosts_problems(cx: &mut TestAppContext) {
     let (devbox, window) = with_devbox(cx);
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_host(devbox, cx)));
     assert!(!has(cx, window, "config-problems"));
-    let problem = molf_proto::DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
-    let say = |cx: &mut TestAppContext, host, problems: Vec<molf_proto::DaemonProblem>| {
-        cx.update(|cx| {
-            shell::shell(cx).update(cx, |shell, cx| {
-                shell.on_update(
-                    host,
-                    Update::StateChanged(molf_proto::StateChange { problems: Some(problems), ..Default::default() }),
-                    cx,
-                )
-            })
-        });
-    };
+    let problem = super::problems::port_taken("wlan0:7600");
+    let say = super::problems::say;
     say(cx, crate::gui::table::LOCAL, vec![problem.clone()]);
     assert!(has(cx, window, "config-problems"), "this machine's, with the settings on devbox");
     say(cx, crate::gui::table::LOCAL, Vec::new());

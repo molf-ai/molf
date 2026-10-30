@@ -130,15 +130,15 @@ fn a_taken_key_asks_first(cx: &mut TestAppContext) {
     assert!(text.contains("\"ctrl-shift-d\": \"workspace::NewTerminal\""), "{text}");
 }
 
-/// D302: "Stop every session" on the Sessions page is the Stop all of the
-/// tray and the palette — the daemon is asked once, and with only shells at
+/// D302, D336: Shut down daemon on the Sessions page is the one of the tray
+/// and the palette — the daemon is asked once, and with only shells at
 /// their prompts molf ends without a question.
 #[gpui_kit::test]
-fn the_settings_stop_all_is_the_one_stop_all(cx: &mut TestAppContext) {
+fn the_settings_shut_down_is_the_one_shut_down(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     let window = start_with(cx, 2, daemon.clone());
     let settings = open_settings(cx, window, "nav-sessions");
-    press(cx, settings, "stop-all");
+    press(cx, settings, "shut-down");
     assert!(!dialog_open(cx, settings));
     let calls = daemon.0.calls.borrow().clone();
     assert!(calls.iter().any(|call| matches!(call, Call::RunningPrograms)), "{calls:?}");
@@ -149,12 +149,12 @@ fn the_settings_stop_all_is_the_one_stop_all(cx: &mut TestAppContext) {
 
 /// With a program running the question is asked where the button was.
 #[gpui_kit::test]
-fn the_settings_stop_all_asks_in_the_settings_window(cx: &mut TestAppContext) {
+fn the_settings_shut_down_asks_in_the_settings_window(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     let window = start_with(cx, 2, daemon.clone());
     daemon.0.busy.borrow_mut().insert(1);
     let settings = open_settings(cx, window, "nav-sessions");
-    press(cx, settings, "stop-all");
+    press(cx, settings, "shut-down");
     assert!(dialog_open(cx, settings), "the question");
     assert!(!cx.update(|cx| shell::shell(cx).read(cx).quitting()));
 }

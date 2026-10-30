@@ -68,7 +68,7 @@ impl Hub {
             entry
         };
 
-        match self.start_process(&entry, cwd, request.program, request.args) {
+        match self.start_process(&entry, cwd, request.program, request.args, Vec::new()) {
             Ok(()) => {
                 let mut registry = self.registry.lock().unwrap();
                 let info = entry.info();
@@ -77,6 +77,8 @@ impl Hub {
                 // (DM10).
                 if registry.list(entry.id) {
                     registry.broadcast(Update::SessionAdded { session: info.clone() });
+                    drop(registry);
+                    self.keeping.add(&entry);
                 }
                 Ok(info)
             }
@@ -88,12 +90,15 @@ impl Hub {
     }
 
     /// A new pty and a new engine for this session: a new incarnation.
-    fn start_process(
+    /// `prelude` is what its engine shows before the program's first byte
+    /// (a restored session's output, `restore.rs`).
+    pub(super) fn start_process(
         self: &Arc<Self>,
         entry: &Arc<Entry>,
         cwd: PathBuf,
         program: Option<String>,
         args: Vec<String>,
+        prelude: Vec<molf_session::Prelude>,
     ) -> Result<(), CallError> {
         // Checked again right at the start, and never replaced by home or `/`
         // (DM9): a shell in another folder than the one asked for is worse
@@ -117,7 +122,8 @@ impl Hub {
         };
 
         let start = Start { cwd, program, args, cols, rows, theme };
-        let launch = self.launcher.launch(&config, start);
+        let mut launch = self.launcher.launch(&config, start);
+        launch.prelude = prelude;
         let listener = self.listener(entry, incarnation);
         match Session::spawn(molf_session::PtyId(entry.id.0), launch, listener) {
             Ok(session) => {
@@ -174,6 +180,8 @@ impl Hub {
         if current != incarnation {
             return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
         }
+        // The person closed it: it does not come back (restore.md, step 4).
+        self.keeping.kill(&entry);
         if let Some(session) = entry.live() {
             session.kill();
         }
@@ -192,13 +200,14 @@ impl Hub {
     pub fn rename(self: &Arc<Self>, id: SessionId, name: Option<String>) -> Result<(), CallError> {
         let entry = self.find(id)?;
         entry.meta.lock().unwrap().user_name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        entry.kept_changed();
         self.changed(&entry);
         self.note_later(&entry);
         Ok(())
     }
 
     /// How many sessions run more than a shell at its prompt, and the first
-    /// one's program: what Stop all sessions would end unasked (D302).
+    /// one's program: what Shut down daemon would end unasked (D302).
     pub fn programs_running(&self) -> Option<(u32, String)> {
         let running: Vec<String> = self.entries().iter().filter_map(|entry| self.running_program(entry)).collect();
         let first = running.first()?.clone();
@@ -244,10 +253,15 @@ impl Hub {
         if let Some(live) = entry.live() {
             live.resize(cols, rows);
         }
-        {
+        let resized = {
             let mut meta = entry.meta.lock().unwrap();
+            let resized = (meta.cols, meta.rows) != (cols, rows);
             meta.cols = cols;
             meta.rows = rows;
+            resized
+        };
+        if resized {
+            entry.kept_changed();
         }
         entry.dirty.store(true, Ordering::Release);
         self.request_pump();
@@ -276,6 +290,25 @@ impl Hub {
         entry.dirty.store(true, Ordering::Release);
         self.request_pump();
     }
+
+    /// Puts a mark on absolute row `row` of a session's history (D330) —
+    /// `Restored` on the blank row under output brought back after a
+    /// reboot. The engine moves it with its row from then on, the holder
+    /// keeps it beside the screen, and every client hears of it with the
+    /// next frame. `false` when the session or the row is not there.
+    pub fn mark(&self, id: SessionId, row: u64, kind: molf_session::MarkKind) -> bool {
+        let Some(entry) = self.registry.lock().unwrap().get(id) else { return false };
+        let Some(live) = entry.live() else { return false };
+        if !live.mark(row, kind) {
+            return false;
+        }
+        entry.dirty.store(true, Ordering::Release);
+        self.request_pump();
+        // The holder's copy carries it from now on: a daemon that adopts
+        // the session puts it back.
+        live.checkpoint();
+        true
+    }
 }
 
 /// Whether a process called `comm` is a shell: one of the known ones, or the
@@ -296,7 +329,7 @@ fn program_name(comm: &str) -> String {
 fn new_session_id(registry: &Registry) -> SessionId {
     loop {
         let id = SessionId(random_u64() & ((1 << 53) - 1));
-        if id.0 != 0 && !registry.contains(id) {
+        if id.0 != 0 && !registry.is_taken(id) {
             return id;
         }
     }

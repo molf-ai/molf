@@ -31,18 +31,20 @@ use std::{
 };
 
 mod input;
+mod marks;
 mod process;
 mod pty;
 mod pwd;
 mod status;
 
 pub use ghostty_vt::{
-    Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll, Scrollbar,
-    SearchMatch, Span, attrs,
+    Capture, Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll,
+    Scrollbar, SearchMatch, Span, attrs,
 };
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
 pub use input::{InputError, Key, KeyAction, MAX_QUEUED_INPUT_BYTES, Mouse, MouseButton, MouseKind, mods};
+pub use marks::MarkKind;
 pub use molf_hold::client::Refused;
 pub use process::Foreground;
 pub use pty::{HoldPlace, Pending};
@@ -61,6 +63,9 @@ pub struct Snapshot {
     pub above: Vec<Vec<Span>>,
     /// Rows right below it, when it is scrolled back; none at the bottom.
     pub below: Vec<Vec<Span>>,
+    /// The marks on the rows above, on and below the viewport that come
+    /// along, by absolute row (D330).
+    pub marks: Vec<(u64, MarkKind)>,
 }
 
 /// The number a session's pty is told under, as the daemon hands it in.
@@ -136,6 +141,21 @@ pub struct Launch {
     pub option_as_alt: OptionAsAlt,
     /// Where the session's holder lives and what it is.
     pub hold: HoldPlace,
+    /// What the engine shows before the program's first byte: output
+    /// brought back after a reboot (plan restore.md, step 5). Fed to the
+    /// engine only — the program never sees it and nothing in it is
+    /// answered — and before the first checkpoint, so the holder keeps it
+    /// from the start.
+    pub prelude: Vec<Prelude>,
+}
+
+/// One piece of a [`Launch::prelude`], in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Prelude {
+    /// Bytes for the engine, as if a program had printed them.
+    Text(Vec<u8>),
+    /// A mark on the row the cursor is on at this point.
+    Mark(MarkKind),
 }
 
 impl Launch {
@@ -155,6 +175,7 @@ impl Launch {
             palette: None,
             option_as_alt: OptionAsAlt::default(),
             hold,
+            prelude: Vec::new(),
         }
     }
 }
@@ -260,6 +281,9 @@ pub struct Session {
 struct Shared {
     id: PtyId,
     listener: Listener,
+    /// Before the engine, so that they are dropped first: a tracked row
+    /// freed while its terminal lives unregisters itself (D330).
+    marks: Mutex<marks::Marks>,
     term: Mutex<Term>,
     /// Everything bound for the pty goes through here; see `input`.
     input: InputQueue,
@@ -284,7 +308,7 @@ struct Shared {
     /// as [`Event::Answered`] once the chunk is counted.
     answered: AtomicBool,
     /// Output fed now is one the daemon before already acted on: no answer
-    /// goes to the program and no event is told (holders.md, step 5 of
+    /// goes to the program and no event is told (DM13–DM20
     /// adoption).
     quiet: AtomicBool,
     /// Set by `kill`: whoever kills a session no longer wants to hear from
@@ -523,6 +547,7 @@ impl Session {
             term.resize(size.cols, size.rows);
             term
         };
+        let (snapshot, saved_marks) = marks::unwrap(&snapshot);
         let (mut term, history_lost) = if lost {
             // The snapshot ends before the tail begins: on top of it the
             // tail would draw into a screen it never saw.
@@ -531,7 +556,7 @@ impl Session {
         } else if snapshot.is_empty() {
             (fresh(), false)
         } else {
-            match Term::restore(&snapshot, launch.scrollback) {
+            match Term::restore(snapshot, launch.scrollback) {
                 Ok(term) => (term, false),
                 Err(error) => {
                     tracing::warn!(session = id.0, "the holder's snapshot is not readable: {error}");
@@ -549,11 +574,31 @@ impl Session {
         let (cols, rows) = term.size();
         let meta = Meta { title: term.title(), pwd: decode_pwd(&term.pwd()).and_then(Location::here), bytes: 0 };
 
+        // Back on the rows they were on when the snapshot was taken, before
+        // the tail moves anything; on a clean screen there is nothing to
+        // hang them on.
+        let kept_marks = if history_lost || snapshot.is_empty() { Vec::new() } else { saved_marks };
+        let mut placed = marks::place(&term, kept_marks);
+        // Before the hooks are set and before the reader runs: no hook
+        // answers a query in it, no event is told of it, and the program's
+        // first output lands under it. `fed` stays where it is: these bytes
+        // are not the holder's, and its numbering must not count them.
+        for piece in &launch.prelude {
+            match piece {
+                Prelude::Text(bytes) => term.feed(bytes),
+                Prelude::Mark(kind) => {
+                    if let Some(pin) = term.cursor_row().and_then(|row| term.track_row(row)) {
+                        placed.push((pin, *kind));
+                    }
+                }
+            }
+        }
         let shared = Arc::new_cyclic(|weak| {
             term.set_hooks(Box::new(EngineHooks(weak.clone())));
             Shared {
                 id,
                 listener,
+                marks: Mutex::new(placed),
                 term: Mutex::new(term),
                 input: InputQueue::default(),
                 meta: Mutex::new(meta),
@@ -681,7 +726,7 @@ impl Session {
     /// recolours or reflows them.
     pub fn frame_snapshot(&self, overscan: u16) -> Snapshot {
         let mut renderer = self.renderer.lock().unwrap();
-        let (scrollbar, revision, above, below) = {
+        let (scrollbar, revision, above, below, marks) = {
             let term = self.shared.term.lock().unwrap();
             renderer.update(&term);
             let scrollbar = term.scrollbar();
@@ -693,9 +738,13 @@ impl Session {
             } else {
                 term.rows_at(scrollbar.offset + scrollbar.len, overscan as usize)
             };
-            (scrollbar, term.history_revision(), above, below)
+            // In the numbering of these rows, read under the same lock.
+            let last = scrollbar.offset + scrollbar.len + n;
+            let mut marks = marks::on_view(&term, &mut self.shared.marks.lock().unwrap());
+            marks.retain(|(row, _)| (first..last).contains(row));
+            (scrollbar, term.history_revision(), above, below, marks)
         };
-        Snapshot { frame: renderer.frame(), scrollbar, revision, above, below }
+        Snapshot { frame: renderer.frame(), scrollbar, revision, above, below, marks }
     }
 
     /// Both halves of a resize: the grid reflows, the program is told (W2).

@@ -56,7 +56,7 @@ impl Hub {
         let config = self.config();
         let state = DaemonState {
             sessions: registry.snapshot(),
-            problems: registry.problems(),
+            conditions: registry.conditions(),
             voice: config.voice.enabled,
             name: self.name(),
             extra_keys: Some(extra_keys(&config)),

@@ -69,6 +69,38 @@ fn after_a_crash_the_next_daemon_has_the_same_sessions() {
     peer.ok(Call::Kill { session: second.id, incarnation: after[1].incarnation, if_idle: false });
 }
 
+/// D330: a mark the daemon put on a row reaches a client with the screen,
+/// and is on the same row under the next daemon: the holder kept it beside
+/// the screen, which the engine's snapshot alone would not.
+#[test]
+fn a_mark_is_told_and_outlives_its_daemon() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(&tmp(), Some(sh()), &["-c", "echo one; echo two; echo three; exec sleep 60"]);
+    let mut screen = peer.attach(session.id);
+    assert!(peer.wait_for_text(session.id, &mut screen, "three"));
+    let restored = MarkKind::Restored { written: Some(1_793_378_520) };
+    assert!(daemon.hub.mark(session.id, 1, molf_session::MarkKind::Restored { written: Some(1_793_378_520) }));
+    let told = peer.wait_for(|u| match u {
+        Update::Screen { delta } if delta.session == session.id => delta.marks.clone(),
+        _ => None,
+    });
+    assert_eq!(told, Some(vec![Mark(1, restored)]));
+    assert!(!daemon.hub.mark(SessionId(session.id.0 ^ 1), 1, molf_session::MarkKind::Restored { written: None }));
+    std::thread::sleep(NOTED);
+
+    daemon.hub.crash();
+    let daemon = again(daemon);
+    let peer = connect(&daemon);
+    let screen = peer.attach(session.id);
+    assert_eq!(screen.screen.marks, [Mark(1, restored)], "{}", text_of(&screen));
+    peer.ok(Call::Kill { session: session.id, incarnation: screen_incarnation(&peer, session.id), if_idle: false });
+}
+
+fn screen_incarnation(peer: &Peer, id: SessionId) -> u32 {
+    sessions(peer).into_iter().find(|s| s.id == id).map(|s| s.incarnation).expect("the session")
+}
+
 /// What the program printed while no daemon listened is on the screen of
 /// the next, and typing reaches the same program.
 #[test]
@@ -136,11 +168,12 @@ fn a_restart_keeps_everything_and_says_so() {
     peer.ok(Call::Kill { session: session.id, incarnation: after[0].incarnation, if_idle: false });
 }
 
-/// `Shutdown` ends the sessions with their holders: the next daemon is
-/// empty and no holder is left (DM13).
+/// `Shutdown` ends the sessions with their holders: with
+/// `sessions.restore: false` the next daemon is empty and no holder is left
+/// (DM13; with it on they come back from disk, `tests/restore.rs`).
 #[test]
 fn after_a_shutdown_the_next_daemon_is_empty() {
-    let daemon = start();
+    let daemon = start_forgetting();
     let peer = connect(&daemon);
     peer.spawn_program(&tmp(), Some(sh()), &["-c", "exec sleep 60"]);
     daemon.hub.stop();
@@ -155,7 +188,7 @@ fn after_a_shutdown_the_next_daemon_is_empty() {
 /// it was ending stay ended.
 #[test]
 fn a_stop_cut_short_is_finished_by_the_next_daemon() {
-    let daemon = start();
+    let daemon = start_forgetting();
     let peer = connect(&daemon);
     peer.spawn_program(&tmp(), Some(sh()), &["-c", "exec sleep 60"]);
     peer.spawn_program(&tmp(), Some(sh()), &["-c", "exec sleep 60"]);
@@ -170,7 +203,8 @@ fn a_stop_cut_short_is_finished_by_the_next_daemon() {
 }
 
 /// A program that ended while no daemon listened is gone when the next
-/// comes, and so is its holder.
+/// comes, and so are its holder and its record on disk: it ended by itself
+/// (restore.md, step 4).
 #[test]
 fn a_program_that_ended_without_a_daemon_is_not_brought_back() {
     let daemon = start();
@@ -181,6 +215,11 @@ fn a_program_that_ended_without_a_daemon_is_not_brought_back() {
     let daemon = again(daemon);
     assert!(sessions(&connect(&daemon)).is_empty());
     assert!(until(|| holders(&daemon) == 0));
+    assert!(until(|| sessions_on_disk(&daemon) == 0), "its record stayed");
+}
+
+fn sessions_on_disk(daemon: &Daemon) -> usize {
+    std::fs::read_dir(daemon.dirs.state.join("sessions")).map(|dir| dir.count()).unwrap_or(0)
 }
 
 fn dirs_of(temp: &tempfile::TempDir) -> molf_platform::Dirs {
@@ -209,13 +248,25 @@ fn a_holder_that_needs_a_newer_daemon_is_left_running_and_said() {
     };
     let frame = molf_hold::wire::frame(molf_hold::wire::HELLO, &hello.encode());
     let fake = fake_holder(&name, &socket, frame);
+    // Its session written down, as after a reboot: still the newer
+    // daemon's, not brought back here as a fresh shell (restore.md, step 5).
+    let record = dirs.state.join("sessions").join(format!("{:x}", 77));
+    std::fs::create_dir_all(&record).unwrap();
+    std::fs::write(
+        record.join("record.json"),
+        r#"{"version":1,"id":77,"name":"newer","order":0,"cwd":"/tmp","cols":80,"rows":24,"written":1,
+            "agent":{"kind":null,"id":null,"resume":null}}"#,
+    )
+    .unwrap();
     let daemon = start_in(temp);
     assert_eq!(fake.join().unwrap(), None, "told something: no frame goes to a holder over its version");
     assert!(socket.exists(), "the name of a holder left running is its own");
     let peer = connect(&daemon);
     assert!(sessions(&peer).is_empty());
     let CallResult::State(state) = peer.call(Call::Subscribe) else { panic!("no state") };
-    assert_eq!(state.problems, [DaemonProblem::NewerSessions { count: 1 }]);
+    let kinds: Vec<_> = state.conditions.iter().map(|condition| (&condition.kind, condition.level)).collect();
+    assert_eq!(kinds, [(&ConditionKind::NewerSessions { count: 1 }, Level::Attention)]);
+    assert!(record.join("record.json").is_file(), "its record is left for the daemon that can show it");
 }
 
 /// A holder played by the test under `name`: it says `hello` and gives back
@@ -322,6 +373,9 @@ fn a_holder_that_says_nothing_is_ended_after_its_time() {
     unsafe { libc::kill(holder, libc::SIGSTOP) };
     let mut bystander = bystander();
     let quick = molf_server::Timing { holder_hello: Duration::from_millis(300), ..Default::default() };
+    // Its record would bring the session back with a fresh shell (D336):
+    // what is looked at here is the holder.
+    forget_sessions(&daemon.dirs);
     let started = std::time::Instant::now();
     let daemon = start_timed_in(daemon.into_temp(), quick);
     assert!(started.elapsed() < Duration::from_secs(5), "waited {:?} for a silent holder", started.elapsed());

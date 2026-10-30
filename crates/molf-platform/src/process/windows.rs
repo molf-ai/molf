@@ -117,6 +117,13 @@ impl Asks {
     }
 }
 
+/// Nothing to hook: the worker of a Windows daemon hears of a logoff from
+/// its master (`CTRL_LOGOFF_EVENT` is not delivered to a process without a
+/// console), and a write cut short leaves the last finished one.
+pub fn before_dying_of_sigterm(_last: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    Ok(())
+}
+
 pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {
     use windows_sys::Win32::{
         Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},

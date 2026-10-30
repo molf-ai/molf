@@ -17,11 +17,11 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString, Styled as _,
     Subscription, Window, div, prelude::*,
 };
 use molf_core::provider::{Capability, Choice};
-use molf_proto::{Call, CallResult};
+use molf_proto::{Call, CallResult, ConfigFile};
 use molf_settings::daemon::VoiceMode;
 use serde_json::Value;
 
@@ -184,7 +184,26 @@ impl SettingsView {
             menu
         });
         let picker = div().debug_selector(|| "runs-on".into()).child(picker);
-        Some(row(colors, t!("runs-on"), Some(now.into()), picker))
+        Some(self.keyed(
+            ConfigFile::Settings,
+            &["voice", "host"],
+            row(colors, t!("runs-on"), Some(now.into()), picker),
+            colors,
+            cx,
+        ))
+    }
+
+    /// The switch of dictation for the whole host (V8).
+    fn enabled_row(&self, enabled: bool, colors: Colors, cx: &App) -> AnyElement {
+        let row = row(
+            colors,
+            t!("settings-dictation"),
+            Some(t!("settings-dictation-switch-about").into()),
+            switch("voice-enabled", t!("settings-dictation"), enabled, |on, _, cx| {
+                with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["voice", "enabled"], on)], cx))
+            }),
+        );
+        self.keyed(ConfigFile::Daemon, &["voice", "enabled"], row, colors, cx)
     }
 
     pub(super) fn dictation_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -209,17 +228,7 @@ impl SettingsView {
             self.dictation.key.update(cx, |input, cx| input.set_value(key.clone(), window, cx));
         }
 
-        let enabled = card(
-            colors,
-            [row(
-                colors,
-                t!("settings-dictation"),
-                Some(t!("settings-dictation-switch-about").into()),
-                switch("voice-enabled", t!("settings-dictation"), voice.enabled, |on, _, cx| {
-                    with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["voice", "enabled"], on)], cx))
-                }),
-            )],
-        );
+        let enabled = card(colors, [self.enabled_row(voice.enabled, colors, cx)]);
 
         let model = voice.gemini.model.clone();
         let picker = model_picker(colors, &model);
@@ -256,20 +265,36 @@ impl SettingsView {
                 with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["voice", "mode"], value)], cx))
             },
         );
+        let keyed = |key: &[&str], row| self.keyed(ConfigFile::Daemon, key, row, colors, cx);
+        let uses = t!("settings-uses-words", count = voice.vocabulary.len());
         let options = card(
             colors,
             [
-                row(colors, t!("settings-google-key"), Some(t!("settings-google-key-about").into()), key_field),
-                row(colors, t!("settings-clean-up"), Some(t!("settings-clean-up-about").into()), mode),
-                stacked_row(colors, t!("settings-languages"), Some(t!("settings-languages-about").into()), languages),
-                row(
-                    colors,
-                    t!("settings-vocabulary"),
-                    Some(t!("settings-vocabulary-gemini").into()),
-                    div()
-                        .text_xs()
-                        .text_color(colors.success)
-                        .child(t!("settings-uses-words", count = voice.vocabulary.len())),
+                keyed(
+                    &["voice", "gemini", "api_key"],
+                    row(colors, t!("settings-google-key"), Some(t!("settings-google-key-about").into()), key_field),
+                ),
+                keyed(
+                    &["voice", "mode"],
+                    row(colors, t!("settings-clean-up"), Some(t!("settings-clean-up-about").into()), mode),
+                ),
+                keyed(
+                    &["voice", "languages"],
+                    stacked_row(
+                        colors,
+                        t!("settings-languages"),
+                        Some(t!("settings-languages-about").into()),
+                        languages,
+                    ),
+                ),
+                keyed(
+                    &["voice", "vocabulary"],
+                    row(
+                        colors,
+                        t!("settings-vocabulary"),
+                        Some(t!("settings-vocabulary-gemini").into()),
+                        div().text_xs().text_color(colors.success).child(uses),
+                    ),
                 ),
             ],
         );
@@ -287,7 +312,13 @@ impl SettingsView {
                     .when(dimmed, |this| this.opacity(0.45))
                     .child(v_flex().gap_2().child(caption_text(colors, t!("settings-speech-model"))).child(card(
                         colors,
-                        [row(colors, t!("settings-model"), Some(t!("settings-model-google-about").into()), picker)],
+                        [self.keyed(
+                            ConfigFile::Daemon,
+                            &["voice", "gemini", "model"],
+                            row(colors, t!("settings-model"), Some(t!("settings-model-google-about").into()), picker),
+                            colors,
+                            cx,
+                        )],
                     )))
                     .child(
                         v_flex()
@@ -485,7 +516,13 @@ impl SettingsView {
                 )
             }
             Trial::Failed(reason) => {
-                body = body.child(div().text_xs().text_color(colors.danger).child(SharedString::from(reason.clone())))
+                body = body.child(super::widgets::status_line(
+                    colors,
+                    molf_proto::Level::Error,
+                    SharedString::from(reason.clone()),
+                    None,
+                    Vec::new(),
+                ))
             }
             _ => {}
         }

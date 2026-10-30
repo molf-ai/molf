@@ -38,7 +38,7 @@ use std::{
 
 use molf_platform::Dirs;
 use molf_proto::{
-    CallError, CallResult, DaemonProblem, DeviceInfo, ErrorCode, PairingClosedReason, RefusedReason, Update, WirePath,
+    CallError, CallResult, Condition, DeviceInfo, ErrorCode, PairingClosedReason, RefusedReason, Update, WirePath,
 };
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
@@ -91,8 +91,8 @@ struct State {
     listen: Vec<String>,
     identity: Option<Arc<Identity>>,
     server_config: Option<Arc<rustls::ServerConfig>>,
-    identity_problem: Option<DaemonProblem>,
-    listen_problems: Vec<DaemonProblem>,
+    identity_problem: Option<Condition>,
+    listen_problems: Vec<Condition>,
     /// By the address asked for; the listener knows the one bound (`lo:0`
     /// asks for port 0 and gets one).
     listeners: HashMap<SocketAddr, Listener>,
@@ -219,7 +219,7 @@ impl Net {
         molf_proto::NetStatus { listening, connected, interfaces }
     }
 
-    pub fn problems(&self) -> Vec<DaemonProblem> {
+    pub fn problems(&self) -> Vec<Condition> {
         let state = self.state.lock().unwrap();
         state.identity_problem.iter().chain(&state.listen_problems).cloned().collect()
     }
@@ -281,10 +281,7 @@ impl Net {
                 let identity = Identity::generate("molf");
                 if let Err(error) = identity.save(&self.dir) {
                     tracing::error!("network identity not written: {error}");
-                    state.identity_problem = Some(DaemonProblem::NetIdentity {
-                        path: WirePath::new(self.dir.join("key.pem")),
-                        detail: error.to_string(),
-                    });
+                    state.identity_problem = Some(identity_condition(self.dir.join("key.pem"), &error));
                     return;
                 }
                 tracing::info!(fingerprint = %identity.fingerprint.short(), "made the daemon's network identity");
@@ -292,10 +289,7 @@ impl Net {
             }
             Err(error) => {
                 tracing::error!("network identity unreadable: {error}");
-                state.identity_problem = Some(DaemonProblem::NetIdentity {
-                    path: WirePath::new(self.dir.join("key.pem")),
-                    detail: error.to_string(),
-                });
+                state.identity_problem = Some(identity_condition(self.dir.join("key.pem"), &error));
                 return;
             }
         };
@@ -311,47 +305,46 @@ impl Net {
             }
             Err(error) => {
                 tracing::error!("network tls configuration failed: {error}");
-                state.identity_problem = Some(DaemonProblem::NetIdentity {
-                    path: WirePath::new(self.dir.join("cert.pem")),
-                    detail: error.to_string(),
-                });
+                state.identity_problem = Some(identity_condition(self.dir.join("cert.pem"), &error));
             }
         }
     }
 
     fn reconcile_listeners(self: &Arc<Self>, state: &mut State, to_close: &mut Vec<Listener>) {
-        let mut wanted: Vec<SocketAddr> = Vec::new();
+        // Each address with the entry that asked for it: a port taken is
+        // said about the entry, which is what the Devices page has a row
+        // for (D330), while the address stays what was tried.
+        let mut wanted: Vec<(SocketAddr, &String)> = Vec::new();
         let mut problems = Vec::new();
         for entry in &state.listen {
             match ListenSpec::parse(entry) {
-                Ok(spec) => wanted.extend(spec.resolve(self.addresses.as_ref())),
-                Err(detail) => {
-                    problems.push(DaemonProblem::NetListen { listen: entry.clone(), detail });
-                }
+                Ok(spec) => wanted.extend(spec.resolve(self.addresses.as_ref()).into_iter().map(|addr| (addr, entry))),
+                Err(detail) => problems.push(listen_condition(entry.clone(), entry, detail)),
             }
         }
         wanted.sort();
-        wanted.dedup();
-        let gone: Vec<SocketAddr> = state.listeners.keys().filter(|addr| !wanted.contains(addr)).copied().collect();
+        wanted.dedup_by_key(|(addr, _)| *addr);
+        let gone: Vec<SocketAddr> =
+            state.listeners.keys().filter(|addr| !wanted.iter().any(|(want, _)| want == *addr)).copied().collect();
         for addr in gone {
             if let Some(listener) = state.listeners.remove(&addr) {
                 to_close.push(listener);
             }
         }
-        for addr in wanted {
+        let mut bound = Vec::new();
+        for (addr, entry) in wanted {
             if state.listeners.contains_key(&addr) {
                 continue;
             }
             match Listener::bind(addr, self.hub.clone()) {
-                Ok(listener) => {
-                    state.listeners.insert(addr, listener);
-                }
+                Ok(listener) => bound.push((addr, listener)),
                 Err(error) => {
                     // Tried again at the next look: a port in use frees up.
-                    problems.push(DaemonProblem::NetListen { listen: addr.to_string(), detail: error.to_string() });
+                    problems.push(listen_condition(addr.to_string(), entry, error.to_string()));
                 }
             }
         }
+        state.listeners.extend(bound);
         if state.listen_problems != problems {
             for problem in &problems {
                 tracing::warn!("{problem:?}");
@@ -537,5 +530,31 @@ impl Net {
             hub.close_peers(|peer| peer == fingerprint);
         }
         Ok(())
+    }
+}
+
+/// An entry of `net.listen` not listened on: about its row on the Devices
+/// page, which is where it is turned off or changed (D330).
+fn listen_condition(listen: String, entry: &str, detail: String) -> Condition {
+    Condition {
+        kind: molf_proto::ConditionKind::NetListen { listen, detail },
+        level: molf_proto::Level::Attention,
+        about: Some(molf_proto::About {
+            file: molf_proto::ConfigFile::Daemon,
+            key: vec!["net".into(), "listen".into(), entry.to_string()],
+            place: None,
+        }),
+        remedies: vec![molf_proto::Remedy::ShowSetting],
+    }
+}
+
+/// Without its key no phone is let in at all: an error, not a warning.
+/// Nothing for a button to do — the file is the person's to look at.
+fn identity_condition(path: std::path::PathBuf, error: &dyn std::fmt::Display) -> Condition {
+    Condition {
+        kind: molf_proto::ConditionKind::NetIdentity { path: WirePath::new(path), detail: error.to_string() },
+        level: molf_proto::Level::Error,
+        about: Some(molf_proto::About { file: molf_proto::ConfigFile::Daemon, key: vec!["net".into()], place: None }),
+        remedies: Vec::new(),
     }
 }

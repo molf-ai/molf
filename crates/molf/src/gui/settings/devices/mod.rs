@@ -25,7 +25,7 @@ use gpui_kit::{
     AnyElement, ClipboardItem, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, Subscription, Window, div, prelude::*,
 };
-use molf_proto::{Call, CallResult, DeviceInfo, Interface, NetStatus};
+use molf_proto::{Call, CallResult, ConfigFile, DeviceInfo, Interface, NetStatus};
 
 use super::{
     SettingsView, daemon_set, mono,
@@ -167,10 +167,28 @@ impl SettingsView {
         }
 
         let rows = networks(status.as_ref(), &net.listen);
-        let networks = rows
+        let source = Some(self.about(cx));
+        let networks: Vec<AnyElement> = rows
             .into_iter()
             .enumerate()
-            .map(|(index, network)| network_row(index, network, &net, port, status.as_ref(), colors, font.clone()));
+            .map(|(index, network)| {
+                // Said by the daemon, the same condition the Problems
+                // dialog lists (D330), with its reason under the row.
+                let key = network.entry.clone().map(|entry| ["net".to_string(), "listen".into(), entry]);
+                let refused = key.as_ref().is_some_and(|key| {
+                    let key: Vec<&str> = key.iter().map(String::as_str).collect();
+                    self.conditions.iter().any(|shown| shown.is_about(source, ConfigFile::Daemon, &key))
+                });
+                let line = network_row(index, network, &net, port, status.as_ref(), refused, colors, font.clone());
+                match &key {
+                    Some(key) => {
+                        let key: Vec<&str> = key.iter().map(String::as_str).collect();
+                        self.keyed(ConfigFile::Daemon, &key, line, colors, cx)
+                    }
+                    None => line,
+                }
+            })
+            .collect();
         let port_row = row(
             colors,
             t!("devices-port"),
@@ -179,20 +197,28 @@ impl SettingsView {
         );
         let top = card(
             colors,
-            [row(
+            [self.keyed(
+                ConfigFile::Daemon,
+                &["net", "enabled"],
+                row(
+                    colors,
+                    t!("devices-let-in"),
+                    Some(t!("devices-let-in-about").into()),
+                    switch("devices-enabled", t!("devices-let-in"), net.enabled, |on, _, cx| {
+                        with_shell(cx, move |shell, cx| {
+                            shell.edit_daemon(vec![daemon_set(&["net", "enabled"], on)], cx)
+                        })
+                    }),
+                ),
                 colors,
-                t!("devices-let-in"),
-                Some(t!("devices-let-in-about").into()),
-                switch("devices-enabled", t!("devices-let-in"), net.enabled, |on, _, cx| {
-                    with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["net", "enabled"], on)], cx))
-                }),
+                cx,
             )],
         );
         let reachable = v_flex()
             .gap_2()
             .when(!net.enabled, |this| this.opacity(0.45))
             .child(caption_text(colors, t!("devices-reachable-on")))
-            .child(card(colors, networks.chain(std::iter::once(port_row))))
+            .child(card(colors, networks.into_iter().chain(std::iter::once(port_row))))
             .child(note(colors, t!("devices-reachable-note")));
 
         let devices_block = self.devices_block(colors, cx);
@@ -400,22 +426,28 @@ fn networks(status: Option<&NetStatus>, listen: &[String]) -> Vec<Network> {
 
 /// One network as a line to tick: the whole line is the target, not only
 /// the box.
+#[allow(clippy::too_many_arguments)]
 fn network_row(
     index: usize,
     network: Network,
     net: &molf_settings::daemon::Net,
     port: u16,
     status: Option<&NetStatus>,
+    refused: bool,
     colors: Colors,
     font: gpui_kit::SharedString,
 ) -> AnyElement {
     let Network { name, label, addrs, entry } = network;
     let ticked = entry.is_some();
-    let bound = entry.as_ref().is_some_and(|entry| {
-        status.is_some_and(|status| {
-            status.listening.iter().any(|listen| listen.entry == *entry && !listen.bound.is_empty())
-        })
-    });
+    // A refusal is the daemon's condition about this entry (D330). Bound
+    // is still asked of the status: an interface with no address now is
+    // neither refused nor listened on.
+    let bound = !refused
+        && entry.as_ref().is_some_and(|entry| {
+            status.is_some_and(|status| {
+                status.listening.iter().any(|listen| listen.entry == *entry && !listen.bound.is_empty())
+            })
+        });
     let state = match (ticked, net.enabled, bound) {
         (false, _, _) => None,
         (true, false, _) => Some((t!("settings-listen-off"), colors.description)),

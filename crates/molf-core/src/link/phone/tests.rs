@@ -224,7 +224,7 @@ fn a_leaving_client_tries_nothing() {
     assert_eq!(link.apply(Event::Foreground), []);
 }
 
-/// holders.md: a daemon that says it restarts is tried for at once and
+/// DM13–DM20: a daemon that says it restarts is tried for at once and
 /// then at the restart's pause, not at the pace of a host out of reach;
 /// for its first seconds the host reads as connected, and the end of that
 /// quiet is said like a change.

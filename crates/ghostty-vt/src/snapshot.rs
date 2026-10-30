@@ -1,5 +1,5 @@
 //! The whole terminal as bytes and back: what a session's holder keeps for
-//! the next daemon (docs/plan/holders.md, «Снимки»).
+//! the next daemon (DM13–DM20).
 //!
 //! Carried over from the `resilient` branch. The engine's format is
 //! "a work in progress without a binary-compatibility guarantee"

@@ -245,9 +245,9 @@ impl WindowView {
             crate::gui::settings::open(Some(crate::gui::settings::Section::Devices), cx)
         }))
         .on_action(cx.listener(|this, _: &ws_actions::Quit, _, cx| this.act(cx, |shell, _, cx| shell.quit(cx))))
-        .on_action(cx.listener(|this, _: &ws_actions::StopAllSessions, window, cx| {
+        .on_action(cx.listener(|this, _: &ws_actions::ShutDownDaemon, window, cx| {
             let handle = window.window_handle();
-            this.act(cx, move |shell, _, cx| shell.stop_all_sessions(Some(handle), cx))
+            this.act(cx, move |shell, _, cx| shell.shut_down_daemon(Some(handle), cx))
         }))
         .on_action(cx.listener(Self::cancel_drag))
     }

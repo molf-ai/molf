@@ -27,6 +27,7 @@ gpui-kit = { version = "=0.7.1", default-features = false }
 ghostty-vt = { path = "crates/ghostty-vt" }
 molf-layout = { path = "crates/molf-layout" }
 molf-session = { path = "crates/molf-session" }
+molf-restore = { path = "crates/molf-restore" }
 molf-proto = { path = "crates/molf-proto" }
 molf-platform = { path = "crates/molf-platform" }
 molf-settings = { path = "crates/molf-settings" }

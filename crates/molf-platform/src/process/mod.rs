@@ -88,6 +88,16 @@ impl Asks {
     }
 }
 
+/// Runs `last` when this process gets `SIGTERM`, and then lets it die of
+/// the signal, as it would have without this: whoever reads its status
+/// sees the same end. For the daemon's worker, which a logout or a shutdown
+/// ends this way together with everything else in its cgroup — the moment
+/// to put the sessions' last output on disk (plan restore.md, step 2).
+/// Once per process. Nothing on Windows.
+pub fn before_dying_of_sigterm(last: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    imp::before_dying_of_sigterm(last)
+}
+
 /// The soft limit on open files up to the hard one: launchd gives 256 on
 /// macOS, and a daemon holds two per session — the socket to its holder and
 /// the pty's master (herdr ran out at about forty panes). Nothing to raise

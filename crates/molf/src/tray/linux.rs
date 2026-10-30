@@ -64,7 +64,7 @@ impl Tray for Item {
         }
         items.push(MenuItem::Separator);
         items.push(action(t!("tray-open-window"), |item| item.actions.open_window()));
-        items.push(action(t!("tray-stop-all-sessions"), |item| item.actions.stop_all_sessions()));
+        items.push(action(t!("tray-shut-down-daemon"), |item| item.actions.shut_down_daemon()));
         items
     }
 

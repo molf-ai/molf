@@ -280,7 +280,7 @@ fn menu(hwnd: HWND) {
         }
         AppendMenuW(popup, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(popup, MF_STRING, OPEN_WINDOW, label(t!("tray-open-window")).as_ptr());
-        AppendMenuW(popup, MF_STRING, STOP_ALL, label(t!("tray-stop-all-sessions")).as_ptr());
+        AppendMenuW(popup, MF_STRING, STOP_ALL, label(t!("tray-shut-down-daemon")).as_ptr());
         let mut at = POINT { x: 0, y: 0 };
         GetCursorPos(&mut at);
         SetForegroundWindow(hwnd);
@@ -292,7 +292,7 @@ fn menu(hwnd: HWND) {
         tracing::info!(chosen, "tray: menu closed");
         match chosen {
             OPEN_WINDOW => with_actions(|actions| actions.open_window()),
-            STOP_ALL => with_actions(|actions| actions.stop_all_sessions()),
+            STOP_ALL => with_actions(|actions| actions.shut_down_daemon()),
             _ => {}
         }
     }

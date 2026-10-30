@@ -31,13 +31,14 @@ use gpui_kit::{
     ScrollHandle, SharedString, Styled as _, Subscription, Window, WindowBounds, WindowOptions, div, prelude::*, px,
     size,
 };
-use molf_proto::SettingEdit;
+use molf_proto::{About, ConfigFile, Level, SettingEdit};
 use serde::Serialize;
 
 use super::{
     host::status::Kind,
+    problems::Shown,
     shell::{self, Shell, config::FileToOpen},
-    table::LOCAL,
+    table::{HostId, LOCAL},
 };
 use crate::gui::scale::rems_from_px;
 use crate::{gui::assets::Glyph, t};
@@ -84,6 +85,36 @@ impl Section {
         }
     }
 
+    /// The page a setting is on, by its file and the first parts of its
+    /// key: where Show setting takes the person (D330), and which page's
+    /// item in the sidebar carries the dot. `None` for a key no page shows.
+    pub fn of(file: ConfigFile, key: &[String]) -> Option<Section> {
+        let first = key.first().map(String::as_str);
+        let second = key.get(1).map(String::as_str);
+        Some(match (file, first) {
+            (ConfigFile::Keymap, _) => Section::Keyboard,
+            (ConfigFile::Settings, Some("appearance")) => Section::Appearance,
+            (ConfigFile::Settings, Some("terminal")) => Section::Terminal,
+            (ConfigFile::Settings, Some("agent")) => Section::Notifications,
+            (ConfigFile::Settings, Some("microphone")) => Section::Microphone,
+            (ConfigFile::Settings, Some("voice")) => Section::Dictation,
+            (ConfigFile::Daemon, Some("net" | "mobile")) => Section::Devices,
+            (ConfigFile::Daemon, Some("agents")) => Section::Agents,
+            (ConfigFile::Daemon, Some("voice")) => Section::Dictation,
+            (ConfigFile::Daemon, Some("tray" | "idle_exit_seconds")) => Section::Background,
+            (ConfigFile::Daemon, Some("name")) => Section::Host,
+            // The option key is the terminal's, set on the Terminal page.
+            (ConfigFile::Daemon, Some("terminal")) if second == Some("option_as_alt") => Section::Terminal,
+            (ConfigFile::Daemon, Some("terminal" | "sessions")) => Section::Sessions,
+            _ => return None,
+        })
+    }
+
+    /// Whether the page is one of a host's, its settings in `daemon.json`.
+    fn is_hosts(self) -> bool {
+        self.file() == Some(File::Daemon)
+    }
+
     fn id(self) -> &'static str {
         match self {
             Section::Appearance => "appearance",
@@ -119,6 +150,23 @@ pub fn open(section: Option<Section>, cx: &mut App) {
 /// and the window opens outside the shell's update all the same.
 pub fn open_on(section: Option<Section>, host: Option<u16>, cx: &mut App) {
     cx.defer(move |cx| open_now(section, host, cx));
+}
+
+/// The settings window on the page and the row of a setting a condition
+/// is about (D330): `host` is whose condition it is, `None` the window's
+/// own files.
+pub fn show(about: About, host: Option<HostId>, cx: &mut App) {
+    let section = Section::of(about.file, &about.key);
+    let host = if about.file == ConfigFile::Daemon { host } else { None };
+    cx.defer(move |cx| {
+        open_now(section, host, cx);
+        if let Some((_, view)) = shell::shell(cx).read(cx).settings_window() {
+            view.update(cx, |view, cx| {
+                view.pointed = Some((about.file, about.key));
+                cx.notify();
+            });
+        }
+    });
 }
 
 fn open_now(section: Option<Section>, host: Option<u16>, cx: &mut App) {
@@ -211,6 +259,12 @@ pub struct SettingsView {
     devices: devices::State,
     keyboard: keyboard::State,
     microphone: microphone::State,
+    /// Every condition, in words, as of this frame (D330): read once a
+    /// frame, and every row looks for its own in it.
+    conditions: Vec<Shown>,
+    /// The setting Show setting brought the person to: its row is marked
+    /// until they go to another page.
+    pointed: Option<(ConfigFile, Vec<String>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -236,12 +290,20 @@ impl SettingsView {
             devices: devices::State::new(window, cx, &mut subscriptions),
             keyboard: keyboard::State::new(window, cx, &mut subscriptions),
             microphone: microphone::State::default(),
+            conditions: Vec::new(),
+            pointed: None,
             _subscriptions: Vec::new(),
         };
         view._subscriptions = subscriptions;
         view.entered(cx);
         view.focus.focus(window, cx);
         view
+    }
+
+    /// The page on view.
+    #[cfg(test)]
+    pub fn section(&self) -> Section {
+        self.section
     }
 
     /// To another page. What a page asks the daemon for is asked when it is
@@ -252,6 +314,7 @@ impl SettingsView {
         }
         self.left(cx);
         self.section = section;
+        self.pointed = None;
         self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
         self.entered(cx);
         cx.notify();
@@ -295,6 +358,7 @@ impl SettingsView {
                 .on_click(move |_, _, cx| view.update(cx, |view, cx| view.go(section, cx)))
                 .children(icon.map(|icon| Icon::new(icon).size(rems_from_px(15.))))
                 .child(div().flex_1().child(label))
+                .children(dot(self.section_level(section, cx), format!("dot-{}", section.id()), cx))
         };
         let group = |label: SharedString| {
             div()
@@ -376,6 +440,7 @@ impl SettingsView {
                             .text_color(if warn { colors.warning } else { colors.faint })
                             .child(word)
                     }))
+                    .children(dot(self.host_level(host), format!("dot-host-{host}"), cx))
                     .into_any_element(),
             );
             if host != current {
@@ -410,6 +475,7 @@ impl SettingsView {
             .when(!on, |this| this.text_color(colors.text).hover(|this| this.bg(colors.selected.opacity(0.5))))
             .on_click(move |_, _, cx| view.update(cx, |view, cx| view.go(section, cx)))
             .child(div().flex_1().child(label))
+            .children(dot(self.section_level(section, cx), format!("dot-{}", section.id()), cx))
             .into_any_element()
     }
 
@@ -503,6 +569,91 @@ impl SettingsView {
     }
 }
 
+impl SettingsView {
+    /// Whose conditions a setting of `file` is shown with: a host's page
+    /// is about the host the window is on, the window's own files are
+    /// nobody's host.
+    fn source(&self, file: ConfigFile, cx: &App) -> Option<HostId> {
+        (file == ConfigFile::Daemon).then(|| self.about(cx))
+    }
+
+    /// A setting's row with what is so about it under it (D157's Status,
+    /// D330) — the same words and buttons as in Problems, less Show setting
+    /// — and marked when Show setting brought the person here.
+    fn keyed(&self, file: ConfigFile, key: &[&str], row: AnyElement, colors: Colors, cx: &App) -> AnyElement {
+        let source = self.source(file, cx);
+        let id = format!("status-{}", key.join("-"));
+        let lines: Vec<AnyElement> = self
+            .conditions
+            .iter()
+            .filter(|shown| shown.is_about(source, file, key))
+            .enumerate()
+            .map(|(index, shown)| {
+                let id = format!("{id}-{index}");
+                let buttons = super::problems::remedy_buttons(shown, &id, true);
+                div()
+                    .px_4()
+                    .pb_3()
+                    .debug_selector(move || id.clone())
+                    .child(widgets::status_line(
+                        colors,
+                        shown.level,
+                        shown.message.clone(),
+                        shown.detail.clone().map(SharedString::from),
+                        buttons,
+                    ))
+                    .into_any_element()
+            })
+            .collect();
+        let pointed = self.pointed.as_ref().is_some_and(|(at, path)| *at == file && path == key);
+        if lines.is_empty() && !pointed {
+            return row;
+        }
+        v_flex()
+            .when(pointed, |this| this.debug_selector(|| "setting-pointed".into()).bg(colors.selected.opacity(0.35)))
+            .child(row)
+            .children(lines)
+            .into_any_element()
+    }
+
+    /// The worst of what the badge counts (D330), among the conditions of
+    /// `section`'s page — of the host the pages are about, for a host's.
+    fn section_level(&self, section: Section, cx: &App) -> Option<Level> {
+        let source = if section.is_hosts() { Some(self.about(cx)) } else { None };
+        self.conditions
+            .iter()
+            .filter(|shown| shown.is_listed() && shown.host == source)
+            .filter(|shown| {
+                shown.about.as_ref().is_some_and(|about| Section::of(about.file, &about.key) == Some(section))
+            })
+            .map(|shown| shown.level)
+            .max()
+    }
+
+    /// The worst of a host's own, for its item in the sidebar.
+    fn host_level(&self, host: HostId) -> Option<Level> {
+        self.conditions
+            .iter()
+            .filter(|shown| shown.is_listed() && shown.host == Some(host))
+            .map(|shown| shown.level)
+            .max()
+    }
+}
+
+/// A dot the colour of a level, beside a page or a host in the sidebar.
+fn dot(level: Option<Level>, id: String, cx: &App) -> Option<AnyElement> {
+    let level = level?;
+    Some(
+        div()
+            .flex_none()
+            .size(rems_from_px(7.))
+            .rounded_full()
+            .bg(super::problems::level_color(level, cx))
+            .debug_selector(move || id.clone())
+            .into_any_element(),
+    )
+}
+
 impl Focusable for SettingsView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -512,6 +663,7 @@ impl Focusable for SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = widgets::colors(cx);
+        self.conditions = super::problems::shown(shell::shell(cx).read(cx));
         let theme = cx.theme();
         let (title_bar, title_bar_border) = (theme.title_bar, theme.title_bar_border);
         let page = self.page(colors, window, cx);

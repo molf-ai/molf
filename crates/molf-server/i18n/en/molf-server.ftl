@@ -65,3 +65,10 @@ device-dates-never-seen = paired { $paired }, not seen since pairing
 ## What the daemon writes on a screen, for every client alike
 
 terminal-history-lost = Earlier output could not be restored.
+
+## What the system's keyring shows of molf (plan restore.md)
+
+# The item that holds the key the sessions' recent output is encrypted with.
+restore-keyring-item = molf: key for recent terminal output
+# A keyring Unlock… creates when the system has none yet.
+restore-keyring-name = Default keyring

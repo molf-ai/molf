@@ -499,7 +499,7 @@ impl Backend for Remote {
     }
 
     /// This executable's `molf-server` to `path` over there (D212), and
-    /// the holder its sessions run under beside it (holders.md). The
+    /// the holder its sessions run under beside it (DM13–DM20). The
     /// holder first: a server in its place is what says the copy is done.
     fn install(&self, path: String, events: Events) {
         let ssh = self.ssh.clone();

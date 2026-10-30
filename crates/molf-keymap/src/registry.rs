@@ -48,6 +48,10 @@ pub enum Need {
     Daemon,
     /// Voice input turned on in the daemon's settings (V8).
     Voice,
+    /// The daemon's own machine: what it does shows on that machine's
+    /// screen — a password window — so it is offered only for this
+    /// machine's daemon, never for another host's (D330).
+    Here,
 }
 
 /// The catalogue key of a command's name.
@@ -291,9 +295,9 @@ commands! {
         /// Close the windows; the sessions live on (W9).
         Quit () => "cmd-workspace-quit";
         /// End every session of this machine and the windows with them,
-        /// asking first while a program runs (D302, holders.md). It is the
+        /// asking first while a program runs (D302, DM13–DM20). It is the
         /// daemon that ends them: with no link there is nothing to ask.
-        StopAllSessions () needs [Daemon] => "cmd-workspace-stop-all-sessions";
+        ShutDownDaemon () needs [Daemon] => "cmd-workspace-shut-down-daemon";
     }
 
     sessions {
@@ -373,6 +377,10 @@ commands! {
         PairPhone () needs [Daemon] => "cmd-daemon-pair-phone";
         /// The paired phones, each with a Revoke.
         PairedDevices () needs [Daemon] => "cmd-daemon-paired-devices";
+        /// The system's password window for the keyring output history
+        /// keeps its key in (D329, D330): offered where it is locked, as a
+        /// condition's button, so not in the palette.
+        UnlockKeyring () needs [Here], hidden => "cmd-daemon-unlock-keyring";
     }
 }
 
@@ -535,7 +543,7 @@ mod tests {
             assert_eq!(spec.requires, [Need::Terminal], "{}", spec.id);
         }
         assert_eq!(command("workspace::NewWindow").unwrap().requires, [Need::Daemon]);
-        assert_eq!(command("workspace::StopAllSessions").unwrap().requires, [Need::Daemon]);
+        assert_eq!(command("workspace::ShutDownDaemon").unwrap().requires, [Need::Daemon]);
         assert_eq!(command("workspace::Quit").unwrap().requires, []);
     }
 

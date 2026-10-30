@@ -46,7 +46,7 @@ pub const RESTART_PAUSE: Duration = Duration::from_millis(500);
 /// How long a daemon that said it is restarting may be away before its host
 /// is shown as not connected: the next one takes its sessions over within
 /// a second, and a flash of "Not connected" would be news of nothing
-/// (holders.md, «Нажатия в разрыве»).
+/// (DM13–DM20).
 pub const RESTART_GRACE: Duration = Duration::from_secs(2);
 
 /// How long after a restart a client starts no daemon of its own: it only
@@ -251,7 +251,7 @@ pub enum Event {
         replace: bool,
     },
     /// The daemon said it restarts (`Update::Restarting`): its end is not
-    /// molf's, and the next one is tried for (holders.md).
+    /// molf's, and the next one is tried for (DM13–DM20).
     Restart,
     /// The client is going: nothing more is tried.
     Leaving,

@@ -125,6 +125,10 @@ pub struct Snapshot {
     pub selection_color: Hsla,
     pub match_color: Hsla,
     pub current_match_color: Hsla,
+    /// The marks on the rows held, by absolute row, already in words
+    /// (D330): a grey caption on its blank row, in the terminal's face.
+    pub marks: Vec<(u64, SharedString)>,
+    pub mark_color: Hsla,
 }
 
 /// What the element keeps between frames, owned by the view.
@@ -299,6 +303,8 @@ pub struct Layout {
     cursor: Option<Cursor>,
     /// Drawn over the text: the hovered link's underline.
     underline: Option<Bounds<Pixels>>,
+    /// The marks' captions, each at the start of its row.
+    captions: Vec<(Point<Pixels>, ShapedLine)>,
 }
 
 struct Cursor {
@@ -517,7 +523,28 @@ impl Element for TerminalElement {
             .cursor
             .filter(|(at, _)| at.row < drawn)
             .map(|(at, shape)| cursor(snapshot, grid, at, shape, &base, window));
-        Layout { metrics, hitbox, rows: laid_out, overlays, cursor, underline }
+        // On the row itself, which the daemon left blank for it: no band,
+        // no frame — a terminal's own grey line (D330).
+        let captions = snapshot
+            .marks
+            .iter()
+            .filter_map(|(row, text)| {
+                let row = grid.visible(snapshot, *row, drawn)? as u16;
+                let run = TextRun {
+                    len: text.len(),
+                    font: base.clone(),
+                    color: snapshot.mark_color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                Some((
+                    grid.cell(0, row, 1).origin,
+                    window.text_system().shape_line(text.clone(), font_size, &[run], None),
+                ))
+            })
+            .collect();
+        Layout { metrics, hitbox, rows: laid_out, overlays, cursor, underline, captions }
     }
 
     fn paint(
@@ -577,6 +604,9 @@ impl Element for TerminalElement {
             }
             if let Some(underline) = layout.underline {
                 window.paint_quad(fill(underline, fg));
+            }
+            for (origin, caption) in &layout.captions {
+                let _ = caption.paint(*origin, metrics.line_height, TextAlign::Left, None, window, cx);
             }
             let Some(cursor) = &layout.cursor else { return };
             let paint = self.snapshot.cursor_color.unwrap_or(fg);

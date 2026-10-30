@@ -15,9 +15,17 @@ impl Hub {
         self.config.read().unwrap().clone()
     }
 
-    pub fn set_config(&self, config: DaemonSettings) {
+    pub fn set_config(self: &Arc<Self>, config: DaemonSettings) {
         self.tray.want(config.tray);
         self.net.configure(&config.net);
+        // The keyring is asked again on every reread (D330): the person may
+        // have just turned history on, or unlocked it and come to look.
+        self.keeping.configure(&config, || self.entries());
+        if config.sessions.restore && config.sessions.keep_output {
+            self.keeping.refresh(self);
+        } else {
+            self.publish_history();
+        }
         // Written and told under the registry lock, which `subscribe` reads
         // the configuration under: a subscriber gets the new values either
         // in its answer or in the change, never the old ones last.
@@ -31,7 +39,7 @@ impl Hub {
             // are this host's, and the phone hears of them the moment
             // daemon.json is reread (MB6); so does everyone of voice (V8).
             let change = StateChange {
-                problems: None,
+                conditions: None,
                 voice: (current.voice.enabled != config.voice.enabled).then_some(config.voice.enabled),
                 name: (was != now).then_some(now),
                 extra_keys: (current.mobile.extra_keys != config.mobile.extra_keys).then(|| extra_keys(&config)),
@@ -61,6 +69,40 @@ impl Hub {
     /// in between is either in the answer or comes after it.
     pub fn subscribe_settings(&self, client: u64, reply_id: u32) {
         self.settings.with_state(|state| self.registry.lock().unwrap().subscribe_settings(client, reply_id, state));
+    }
+
+    /// What `daemon.json` could not apply, after every read: every
+    /// subscriber hears the whole set again when it differs (D330).
+    pub fn set_settings_conditions(&self, conditions: Vec<molf_proto::Condition>) {
+        let mut registry = self.registry.lock().unwrap();
+        if registry.set_settings_conditions(conditions) {
+            let conditions = Some(registry.conditions());
+            registry.tell_changed(&StateChange { conditions, ..Default::default() });
+        }
+    }
+
+    /// The system's password window for the keyring output history keeps
+    /// its key in (D329, D330). It opens on this machine's screen, so a
+    /// window of another machine or a phone is refused: nobody there would
+    /// see it. Answered once the window is: `None` here, the reply later.
+    pub fn unlock_keyring(self: &Arc<Self>, client: u64, reply_id: u32) -> Option<molf_proto::CallResult> {
+        use molf_proto::{CallError, CallResult, RefusedReason};
+        {
+            let registry = self.registry.lock().unwrap();
+            if registry.is_window_afar(client) || registry.is_peer(client) {
+                return Some(CallResult::Error(CallError::refused(RefusedReason::LocalOnly)));
+            }
+        }
+        let hub = Arc::downgrade(self);
+        self.keeping.unlock(self, move |result| {
+            let Some(hub) = hub.upgrade() else { return };
+            let answer = match result {
+                Ok(()) => CallResult::Ok,
+                Err(reason) => CallResult::Error(CallError::failed(reason)),
+            };
+            hub.registry.lock().unwrap().reply_to(client, reply_id, answer);
+        });
+        None
     }
 
     pub fn settings_changed(&self, state: DaemonSettingsState) {

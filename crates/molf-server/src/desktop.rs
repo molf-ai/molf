@@ -44,6 +44,12 @@ impl ManagerDesktop {
     pub fn from_start() -> Self {
         Self(UserManager::from_env())
     }
+
+    /// The session bus the manager is on: the person's login session, the
+    /// keyring's too (plan restore.md, step 3).
+    pub fn bus(&self) -> Option<String> {
+        self.0.bus()
+    }
 }
 
 impl DesktopSource for ManagerDesktop {

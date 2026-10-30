@@ -35,6 +35,9 @@ fn daemon_json(config: &Path, port: u16) {
 }
 
 /// The network on, and `extra` — more members of the object — as written.
+/// Sessions are not brought back after a stop (`sessions.restore`, D336):
+/// the phone's tests stop a daemon to see its sessions end, and sessions
+/// coming back are the daemon's own tests' (`molf-server/tests/restore.rs`).
 /// On Windows the shell is Git Bash's `sh`: the tests type POSIX into it,
 /// and the default there is PowerShell.
 fn daemon_json_with(config: &Path, port: u16, extra: &str) {
@@ -51,7 +54,9 @@ fn daemon_json_with(config: &Path, port: u16, extra: &str) {
     };
     std::fs::write(
         config.join("daemon.json"),
-        format!(r#"{{ "net": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}{shell}{extra} }}"#),
+        format!(
+            r#"{{ "net": {{ "enabled": true, "listen": ["127.0.0.1:{port}"] }}, "sessions": {{ "restore": false }}{shell}{extra} }}"#
+        ),
     )
     .unwrap();
 }
@@ -613,7 +618,7 @@ fn a_new_daemon_takes_the_shown_session_away() {
     assert!(!daemon.hub.has_session(session.id));
 }
 
-/// holders.md: a daemon that says it restarts keeps its sessions, and the
+/// DM13–DM20: a daemon that says it restarts keeps its sessions, and the
 /// phone treats it as the window does — the host stays shown as connected
 /// for the first seconds, the next daemon is tried for at once, and what
 /// was typed in the gap reaches the same session there.

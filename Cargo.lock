@@ -4797,10 +4797,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "molf-restore"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "flate2",
+ "futures-lite",
+ "ghostty-vt",
+ "oo7",
+ "ring",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "molf-server"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "ghostty-vt",
  "i18n-embed",
  "i18n-embed-fl",
  "libc",
@@ -4808,6 +4827,7 @@ dependencies = [
  "molf-hold",
  "molf-platform",
  "molf-proto",
+ "molf-restore",
  "molf-session",
  "molf-settings",
  "molf-tls",

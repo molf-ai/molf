@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use molf_proto::{
-    Cell, Cells, Colour, Cursor, CursorShape, KeyAction, MouseButton, MouseInput, MouseKind, Screen, Scrollbar, Span,
+    Cell, Cells, Colour, Cursor, CursorShape, KeyAction, Mark, MarkKind, MouseButton, MouseInput, MouseKind, Screen,
+    Scrollbar, Span,
 };
 
 pub fn to_rgb(value: u32) -> molf_session::Rgb {
@@ -72,7 +73,7 @@ pub fn mouse(input: MouseInput) -> molf_session::Mouse {
 /// Takes the frame by value: its text moves into the wire spans instead of
 /// being copied, which on a busy screen is most of what a frame weighs.
 pub fn to_screen(snapshot: molf_session::Snapshot) -> Screen {
-    let molf_session::Snapshot { frame, scrollbar: bar, revision: history_revision, above, below } = snapshot;
+    let molf_session::Snapshot { frame, scrollbar: bar, revision: history_revision, above, below, marks } = snapshot;
     let line = |row: Vec<molf_session::Span>| row.into_iter().map(span).collect::<Arc<[Span]>>();
     let cursor = match frame.cursor {
         None => Cursor::Hidden,
@@ -100,6 +101,13 @@ pub fn to_screen(snapshot: molf_session::Snapshot) -> Screen {
         mouse: frame.mouse,
         above: above.into_iter().map(line).collect(),
         below: below.into_iter().map(line).collect(),
+        marks: marks.into_iter().map(|(row, kind)| Mark(row, mark_kind(kind))).collect(),
+    }
+}
+
+fn mark_kind(kind: molf_session::MarkKind) -> MarkKind {
+    match kind {
+        molf_session::MarkKind::Restored { written } => MarkKind::Restored { written },
     }
 }
 

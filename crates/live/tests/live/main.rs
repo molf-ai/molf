@@ -11,6 +11,8 @@ mod macos;
 #[cfg(target_os = "linux")]
 mod other_build;
 #[cfg(target_os = "linux")]
+mod reboot;
+#[cfg(target_os = "linux")]
 mod remote;
 #[cfg(target_os = "linux")]
 mod restore;

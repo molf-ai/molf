@@ -179,6 +179,29 @@ pub struct Screen {
     /// never these vectors as they are.
     pub above: Vec<Line>,
     pub below: Vec<Line>,
+    /// The marks on any of those rows (D330), by absolute row. Each client
+    /// is sent those on the rows it holds (`ScreenDelta::marks`).
+    pub marks: Vec<Mark>,
+}
+
+/// A mark the daemon put on a row of history (D330): its absolute row,
+/// in the numbering of the rows it comes with, and what it says. A client
+/// that knows no marks shows the row as it is — blank.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark(pub u64, pub MarkKind);
+
+/// What a mark says, as data: the words are the viewer's, in its language
+/// and its time zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MarkKind {
+    /// The output above came back after the daemon was gone (D328);
+    /// `written` is when it was written, seconds since the Unix epoch, and
+    /// `None` when it could not be read back.
+    Restored {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        written: Option<i64>,
+    },
 }
 
 impl Screen {
@@ -297,6 +320,10 @@ pub struct ScreenDelta {
     pub history_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mouse: Option<bool>,
+    /// Every mark on the rows this client holds, the whole set, when it
+    /// differs from what it was told last. Absent means unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marks: Option<Vec<Mark>>,
 }
 
 fn is_false(value: &bool) -> bool {

@@ -18,8 +18,8 @@ use std::{
 
 use molf_platform::wake::Waker;
 use molf_proto::{
-    CallError, CallResult, DaemonProblem, DaemonSettingsState, DaemonState, Reply, ServerMessage, SessionId,
-    SessionInfo, StateChange, Update,
+    CallError, CallResult, Condition, DaemonSettingsState, DaemonState, Reply, ServerMessage, SessionId, SessionInfo,
+    StateChange, Update,
 };
 use molf_tls::Fingerprint;
 
@@ -149,9 +149,16 @@ pub struct Registry {
     pub shutting_down: bool,
     /// What the network side reports: an entry of `net.listen` not
     /// listened on, an unreadable key (MB5).
-    net_problems: Vec<DaemonProblem>,
+    net_conditions: Vec<Condition>,
+    /// What `daemon.json` could not apply (C3, D330).
+    settings_conditions: Vec<Condition>,
     /// Sessions whose holders need a newer daemon, left running.
     newer_sessions: u32,
+    /// Whether output history can be kept (D329, D330; `restore.rs`).
+    history_conditions: Vec<Condition>,
+    /// Ids of sessions on disk (plan restore.md, step 5): taken for new
+    /// sessions, so that one never lands on a session waiting to come back.
+    reserved: std::collections::HashSet<SessionId>,
 }
 
 impl Registry {
@@ -350,6 +357,16 @@ impl Registry {
         self.sessions.contains_key(&id)
     }
 
+    /// Whether a new session may not take `id`: one has it, or one on disk
+    /// does.
+    pub fn is_taken(&self, id: SessionId) -> bool {
+        self.contains(id) || self.reserved.contains(&id)
+    }
+
+    pub fn reserve(&mut self, ids: impl IntoIterator<Item = SessionId>) {
+        self.reserved.extend(ids);
+    }
+
     /// Registered, not yet in the list: a program that exits at once still
     /// finds the record its exit belongs to (DM6).
     pub fn register(&mut self, entry: Arc<Entry>) {
@@ -386,14 +403,23 @@ impl Registry {
         self.sessions.values()
     }
 
-    // ------------------------------------------------------------ problems
+    // ------------------------------------------------------------ conditions
 
-    pub fn problems(&self) -> Vec<DaemonProblem> {
-        let mut problems = self.net_problems.clone();
+    /// Every part's set together (D330): the file first, then the network,
+    /// then the sessions left for a newer daemon.
+    pub fn conditions(&self) -> Vec<Condition> {
+        let mut conditions = self.settings_conditions.clone();
+        conditions.extend(self.net_conditions.iter().cloned());
+        conditions.extend(self.history_conditions.iter().cloned());
         if self.newer_sessions > 0 {
-            problems.push(DaemonProblem::NewerSessions { count: self.newer_sessions });
+            conditions.push(Condition {
+                kind: molf_proto::ConditionKind::NewerSessions { count: self.newer_sessions },
+                level: molf_proto::Level::Attention,
+                about: None,
+                remedies: Vec::new(),
+            });
         }
-        problems
+        conditions
     }
 
     /// Holders left alone at the start for a newer daemon (DM18): known
@@ -403,11 +429,29 @@ impl Registry {
     }
 
     /// Returns whether it changed.
-    pub fn set_net_problems(&mut self, problems: Vec<DaemonProblem>) -> bool {
-        if self.net_problems == problems {
+    pub fn set_net_conditions(&mut self, conditions: Vec<Condition>) -> bool {
+        if self.net_conditions == conditions {
             return false;
         }
-        self.net_problems = problems;
+        self.net_conditions = conditions;
+        true
+    }
+
+    /// Returns whether it changed.
+    pub fn set_history_conditions(&mut self, conditions: Vec<Condition>) -> bool {
+        if self.history_conditions == conditions {
+            return false;
+        }
+        self.history_conditions = conditions;
+        true
+    }
+
+    /// Returns whether it changed.
+    pub fn set_settings_conditions(&mut self, conditions: Vec<Condition>) -> bool {
+        if self.settings_conditions == conditions {
+            return false;
+        }
+        self.settings_conditions = conditions;
         true
     }
 }

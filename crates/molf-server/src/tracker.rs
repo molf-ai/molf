@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use molf_proto::{Around, Line, Row, Screen, ScreenDelta, SessionId};
+use molf_proto::{Around, Line, Mark, Row, Screen, ScreenDelta, SessionId};
 
 /// One of these per attachment, not per session: two clients of the same
 /// session are at different generations, and a phone that just woke up must
@@ -18,6 +18,8 @@ pub struct ScreenTracker {
     overscan: u16,
     /// The rows around the viewport the peer holds, by absolute row.
     known_around: HashMap<u64, Line>,
+    /// The marks on those rows the peer was told (D330).
+    known_marks: Vec<Mark>,
 }
 
 impl ScreenTracker {
@@ -29,6 +31,7 @@ impl ScreenTracker {
     pub fn reset(&mut self) {
         self.known = None;
         self.known_around.clear();
+        self.known_marks.clear();
     }
 
     /// Produces the update to send, or `None` when nothing changed at all —
@@ -76,6 +79,12 @@ impl ScreenTracker {
         let scrollback_moved = known.is_none_or(|k| k.scrollback != screen.scrollback);
         let history_moved = known.is_none_or(|k| k.history_revision != screen.history_revision);
         let mouse_moved = known.is_none_or(|k| k.mouse != screen.mouse);
+        // The marks on the rows the peer holds: few, so sent whole when
+        // any of them differs.
+        let (first, last) = held_rows(screen, self.overscan);
+        let marks: Vec<Mark> =
+            screen.marks.iter().filter(|Mark(row, _)| (first..last).contains(row)).copied().collect();
+        let marks_moved = known.is_none() || full || marks != self.known_marks;
         self.known_around = known_around;
         if indices.is_empty()
             && around.is_empty()
@@ -85,6 +94,7 @@ impl ScreenTracker {
             && !scrollback_moved
             && !history_moved
             && !mouse_moved
+            && !marks_moved
         {
             return None;
         }
@@ -106,10 +116,20 @@ impl ScreenTracker {
             scrollback: (scrollback_moved || full).then_some(screen.scrollback),
             history_revision: (history_moved || full).then_some(screen.history_revision),
             mouse: (mouse_moved || full).then_some(screen.mouse),
+            marks: marks_moved.then(|| marks.clone()),
         };
+        self.known_marks = marks;
         self.known = Some(screen.clone());
         Some(delta)
     }
+}
+
+/// The absolute rows a peer with `overscan` holds: the viewport and that
+/// many on either side.
+fn held_rows(screen: &Screen, overscan: u16) -> (u64, u64) {
+    let offset = screen.scrollback.offset;
+    let n = u64::from(overscan);
+    (offset.saturating_sub(n), offset + screen.rows.len() as u64 + n)
 }
 
 /// Rows are shared between screens that did not change them
@@ -192,6 +212,31 @@ mod tests {
 
     fn delta(tracker: &mut ScreenTracker, lines: &[&str]) -> Option<ScreenDelta> {
         tracker.delta(SessionId(1), 1, &Arc::new(screen(lines)))
+    }
+
+    /// D330: a mark goes to a client once, with the rows it holds; a mark
+    /// off those rows stays home, and one that goes is told by a set
+    /// without it.
+    #[test]
+    fn marks_are_told_once_and_only_on_rows_the_client_holds() {
+        use molf_proto::MarkKind;
+        let mut tracker = ScreenTracker::default();
+        let mut replica = ScreenReplica::default();
+        let mut picture = screen(&["$ ls", "", "$"]);
+        let restored = Mark(1, MarkKind::Restored { written: Some(60) });
+        picture.marks = vec![restored, Mark(40, MarkKind::Restored { written: None })];
+        let first = tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).unwrap();
+        assert_eq!(first.marks, Some(vec![restored]), "only the one on a row the client holds");
+        replica.apply(&first).unwrap();
+        assert_eq!(replica.screen.marks, [restored]);
+
+        assert!(tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).is_none(), "nothing new");
+
+        picture.marks.clear();
+        let gone = tracker.delta(SessionId(1), 1, &Arc::new(picture)).unwrap();
+        assert_eq!(gone.marks, Some(Vec::new()));
+        replica.apply(&gone).unwrap();
+        assert!(replica.screen.marks.is_empty());
     }
 
     #[test]

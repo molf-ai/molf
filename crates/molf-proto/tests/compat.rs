@@ -148,14 +148,35 @@ fn every_error_code_round_trips_and_a_code_nobody_knows_is_an_error() {
 }
 
 #[test]
-fn the_daemon_state_and_its_changes_round_trip_and_a_problem_nobody_knows_is_an_error() {
-    let problems = vec![
-        DaemonProblem::NetListen { listen: "*:7600".into(), detail: "a wildcard".into() },
-        DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() },
-    ];
+fn the_daemon_state_and_its_changes_round_trip_and_a_condition_nobody_knows_is_an_error() {
+    let listen = |listen: &str, detail: &str| Condition {
+        kind: ConditionKind::NetListen { listen: listen.into(), detail: detail.into() },
+        level: Level::Attention,
+        about: Some(About {
+            file: ConfigFile::Daemon,
+            key: vec!["net".into(), "listen".into(), listen.into()],
+            place: None,
+        }),
+        remedies: vec![Remedy::ShowSetting],
+    };
+    let unknown = Condition {
+        kind: ConditionKind::Config { problem: ConfigProblem::UnknownKey { key: "tery".into(), near: None } },
+        level: Level::Attention,
+        about: Some(About {
+            file: ConfigFile::Daemon,
+            key: vec!["tery".into()],
+            place: Some(FilePlace { line: 4, column: 3 }),
+        }),
+        remedies: vec![
+            Remedy::OpenFile,
+            Remedy::Set { key: vec!["tery".into()], value: Some(json!(false)), label: SetLabel::TurnOff },
+            Remedy::Command { id: "daemon::UnlockKeyring".into(), args: None },
+        ],
+    };
+    let problems = vec![listen("*:7600", "a wildcard"), listen("wlan0:7600", "port taken"), unknown];
     let state = DaemonState {
         sessions: vec![session()],
-        problems: problems.clone(),
+        conditions: problems.clone(),
         voice: true,
         name: "studio".into(),
         extra_keys: Some(vec![vec![ExtraKey { key: "ESC".into(), popup: None }]]),
@@ -168,14 +189,14 @@ fn the_daemon_state_and_its_changes_round_trip_and_a_problem_nobody_knows_is_an_
         assert_eq!(back, state);
     }
     // A part left out is a part unchanged, in both encodings: not a default.
-    let change = StateChange { problems: Some(problems), name: Some("studio".into()), ..Default::default() };
+    let change = StateChange { conditions: Some(problems), name: Some("studio".into()), ..Default::default() };
     let update = ServerMessage::Update(Update::StateChanged(change.clone()));
     for back in round_trip(&update) {
         let ServerMessage::Update(Update::StateChanged(back)) = back else { panic!("shape changed") };
         assert_eq!(back, change);
         assert_eq!((back.voice, back.extra_keys), (None, None));
     }
-    let future = json!({"t": "update", "body": {"update": "state_changed", "body": {"problems": [{"kind": "disk_on_fire", "how": "badly"}]}}});
+    let future = json!({"t": "update", "body": {"update": "state_changed", "body": {"conditions": [{"kind": {"kind": "disk_on_fire", "how": "badly"}, "level": "error"}]}}});
     for encoding in BOTH {
         let bytes = encoding.encode(&future).unwrap();
         assert!(encoding.decode::<ServerMessage>(&bytes).is_err());
@@ -261,6 +282,10 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
         scrollback: Some(Scrollbar { total: 100, offset: 76, len: 24 }),
         history_revision: Some(7),
         mouse: Some(true),
+        marks: Some(vec![
+            Mark(75, MarkKind::Restored { written: Some(1_793_378_520) }),
+            Mark(76, MarkKind::Restored { written: None }),
+        ]),
     };
     for back in round_trip(&delta) {
         assert_eq!(back, delta);
@@ -318,6 +343,7 @@ fn a_link_survives_both_encodings() {
         scrollback: None,
         history_revision: None,
         mouse: None,
+        marks: None,
     };
     for back in round_trip(&delta) {
         assert_eq!(back.rows[0].1[0].link.as_deref(), Some("https://example.com"));

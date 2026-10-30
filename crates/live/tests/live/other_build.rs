@@ -52,7 +52,7 @@ fn other_build_without_sessions() {
     assert!(app.all(&line).is_empty(), "nothing was asked");
 }
 
-/// holders.md: a window started after an update replaces the daemon with
+/// DM13–DM20: a window started after an update replaces the daemon with
 /// its own build, of another protocol or of this one, and the sessions
 /// stay — the same program, the same screen — with nothing asked.
 #[test]

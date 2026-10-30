@@ -5,6 +5,7 @@
 
 mod element;
 mod keys;
+mod mark;
 mod view;
 
 pub use view::{TerminalEvent, TerminalView};

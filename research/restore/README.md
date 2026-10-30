@@ -1,13 +1,14 @@
 # Сессии после выхода из системы и перезагрузки — ресёрч
 
 2026-10-30, к шагу [restore.md](../../docs/plan/restore.md) (D327).
-Подробности — в трёх записках рядом:
+Подробности — в записках рядом:
 
 | записка | о чём |
 |---|---|
 | [tern.md](tern.md) | tern 0.9.5 по бинарнику и в песочнице |
 | [references-local.md](references-local.md) | herdr, orca, VS Code, zed, kitty, ghostty, paneflow и остальные из `references/` |
 | [external.md](external.md) | tmux-resurrect, zellij, iTerm2, Windows Terminal, Superset, cmux, linger/launchd/Windows, CRIU, флаги `resume` у агентов |
+| [alt-screen.md](alt-screen.md) | полноэкранные программы (vim, opencode) при записи вывода: кто сохраняет кадр, кто теряет историю; что даёт libghostty-vt |
 
 ## Что видно у всех
 

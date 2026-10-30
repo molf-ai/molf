@@ -17,7 +17,7 @@ use molf_core::{
         window::{Effect, Event, Seat},
     },
 };
-use molf_proto::{Call, CallResult, DaemonProblem, DaemonState, Machine, RefusedReason, SettingEdit, WirePath};
+use molf_proto::{Call, CallResult, Condition, DaemonState, Machine, RefusedReason, SettingEdit, WirePath};
 
 pub use molf_core::link::LinkState;
 
@@ -46,9 +46,9 @@ pub(in crate::gui) struct Link {
     /// Calls answered in order with the updates (`Link::request`).
     pub(in crate::gui) replies: HashMap<u64, Reply>,
     next_token: u64,
-    /// What is wrong with the daemon's own files, as it last said: the
-    /// whole set each time.
-    pub(in crate::gui) problems: Vec<DaemonProblem>,
+    /// What is so with the daemon, as it last said (D330): the whole set
+    /// each time.
+    pub(in crate::gui) conditions: Vec<Condition>,
     /// `daemon.json` as the daemon last said it (C13). Asked for when the
     /// settings window first opens on this connection, and kept up to date
     /// by the daemon from then on.
@@ -102,7 +102,7 @@ impl Link {
             machine,
             replies: HashMap::new(),
             next_token: 1,
-            problems: Vec::new(),
+            conditions: Vec::new(),
             daemon_settings: None,
             daemon_settings_revision: 0,
             settings_asked: false,
@@ -354,7 +354,7 @@ impl Shell {
     fn on_snapshot(&mut self, host: HostId, state: DaemonState, cx: &mut Context<Self>) {
         // The extra keys are a phone's; a window is never given them.
         let link = self.link_mut(host);
-        link.problems = state.problems.clone();
+        link.conditions = state.conditions.clone();
         link.voice = state.voice;
         link.machine.name = state.name.clone();
         // What is in front now, before the list goes in: the front it held
@@ -406,7 +406,7 @@ impl Shell {
         let link = self.link_mut(host);
         link.driver.set_client(None);
         // Said by a daemon that is gone; the next one says its own.
-        link.problems.clear();
+        link.conditions.clear();
         link.settings_asked = false;
         for (_, (view, _)) in self.views.iter().filter(|(k, _)| k.host == host) {
             view.update(cx, |view, cx| view.connection_changed(false, cx));

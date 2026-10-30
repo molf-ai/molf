@@ -45,23 +45,18 @@ fn a_session_stopped_before_its_spawn_is_answered_leaves_no_tab(cx: &mut TestApp
 fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
     let _window = start(cx, 1);
     let problems = |cx: &mut TestAppContext| {
-        cx.update(|cx| shell::shell(cx).read(cx).daemon_problems_of(crate::gui::table::LOCAL).to_vec())
+        cx.update(|cx| shell::shell(cx).read(cx).daemon_conditions_of(crate::gui::table::LOCAL).to_vec())
     };
-    let say = |cx: &mut TestAppContext, problems: Vec<molf_proto::DaemonProblem>| {
-        cx.update(|cx| {
-            shell::shell(cx).update(cx, |shell, cx| {
-                shell.on_update(
-                    crate::gui::table::LOCAL,
-                    Update::StateChanged(molf_proto::StateChange { problems: Some(problems), ..Default::default() }),
-                    cx,
-                )
-            })
-        });
-    };
-    let not_written = molf_proto::DaemonProblem::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
-    let set_aside = molf_proto::DaemonProblem::NetIdentity {
-        path: molf_proto::WirePath::new("/state/remote/key.pem"),
-        detail: "EOF".into(),
+    let say = |cx: &mut TestAppContext, problems| super::problems::say(cx, crate::gui::table::LOCAL, problems);
+    let not_written = super::problems::port_taken("wlan0:7600");
+    let set_aside = molf_proto::Condition {
+        kind: molf_proto::ConditionKind::NetIdentity {
+            path: molf_proto::WirePath::new("/state/remote/key.pem"),
+            detail: "EOF".into(),
+        },
+        level: molf_proto::Level::Error,
+        about: None,
+        remedies: Vec::new(),
     };
     say(cx, vec![not_written.clone(), set_aside]);
     assert_eq!(problems(cx).len(), 2);

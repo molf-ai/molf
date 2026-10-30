@@ -48,6 +48,10 @@ pub enum Need {
     Daemon,
     /// Voice input turned on in the daemon's settings (V8).
     Voice,
+    /// The daemon's own machine: what it does shows on that machine's
+    /// screen — a password window — so it is offered only for this
+    /// machine's daemon, never for another host's (D330).
+    Here,
 }
 
 /// The catalogue key of a command's name.
@@ -373,6 +377,10 @@ commands! {
         PairPhone () needs [Daemon] => "cmd-daemon-pair-phone";
         /// The paired phones, each with a Revoke.
         PairedDevices () needs [Daemon] => "cmd-daemon-paired-devices";
+        /// The system's password window for the keyring output history
+        /// keeps its key in (D329, D330): offered where it is locked, as a
+        /// condition's button, so not in the palette.
+        UnlockKeyring () needs [Here], hidden => "cmd-daemon-unlock-keyring";
     }
 }
 

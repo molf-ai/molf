@@ -215,7 +215,8 @@ fn a_holder_that_needs_a_newer_daemon_is_left_running_and_said() {
     let peer = connect(&daemon);
     assert!(sessions(&peer).is_empty());
     let CallResult::State(state) = peer.call(Call::Subscribe) else { panic!("no state") };
-    assert_eq!(state.problems, [DaemonProblem::NewerSessions { count: 1 }]);
+    let kinds: Vec<_> = state.conditions.iter().map(|condition| (&condition.kind, condition.level)).collect();
+    assert_eq!(kinds, [(&ConditionKind::NewerSessions { count: 1 }, Level::Attention)]);
 }
 
 /// A holder played by the test under `name`: it says `hello` and gives back

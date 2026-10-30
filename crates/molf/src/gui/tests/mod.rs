@@ -11,6 +11,7 @@ mod link;
 mod list;
 mod pairing;
 mod settings;
+mod problems;
 mod terminal;
 mod voice;
 

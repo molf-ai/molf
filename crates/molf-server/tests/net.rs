@@ -74,7 +74,7 @@ fn listening(daemon: &Daemon) -> SocketAddr {
         let peer = connect(daemon);
         let status = peer.call(Call::NetStatus);
         let problems = match peer.call(Call::Subscribe) {
-            CallResult::State(state) => format!("{:?}", state.problems),
+            CallResult::State(state) => format!("{:?}", state.conditions),
             other => format!("{other:?}"),
         };
         panic!("no listener came up: {status:?}; problems: {problems}");
@@ -150,12 +150,12 @@ fn subscribe(peer: &Peer) -> DaemonState {
 
 /// Whether the daemon's problems come to satisfy `accept`: those of the
 /// snapshot, then each set told after it.
-fn problems_reach(peer: &Peer, state: &DaemonState, accept: impl Fn(&[DaemonProblem]) -> bool) -> bool {
-    if accept(&state.problems) {
+fn problems_reach(peer: &Peer, state: &DaemonState, accept: impl Fn(&[Condition]) -> bool) -> bool {
+    if accept(&state.conditions) {
         return true;
     }
     while let Some(problems) = peer.wait_for(|u| match u {
-        Update::StateChanged(StateChange { problems: Some(problems), .. }) => Some(problems.clone()),
+        Update::StateChanged(StateChange { conditions: Some(problems), .. }) => Some(problems.clone()),
         _ => None,
     }) {
         if accept(&problems) {
@@ -530,7 +530,11 @@ fn a_wildcard_is_a_problem_and_not_a_port() {
     let desk = connect(&daemon);
     let state = subscribe(&desk);
     let found = problems_reach(&desk, &state, |problems| {
-        problems.iter().any(|p| matches!(p, DaemonProblem::NetListen { listen, .. } if listen == "0.0.0.0:0"))
+        problems.iter().any(|p| {
+            matches!(&p.kind, ConditionKind::NetListen { listen, .. } if listen == "0.0.0.0:0")
+                && p.level == Level::Attention
+                && p.about.as_ref().is_some_and(|about| about.key == ["net", "listen", "0.0.0.0:0"])
+        })
     });
     assert!(found, "no problem about the wildcard");
     // The good entry is served all the same.
@@ -558,7 +562,7 @@ fn an_unreadable_key_is_a_problem_and_never_a_new_key() {
     let desk = connect(&daemon);
     let state = subscribe(&desk);
     let found = problems_reach(&desk, &state, |problems| {
-        problems.iter().any(|p| matches!(p, DaemonProblem::NetIdentity { .. }))
+        problems.iter().any(|p| matches!(p.kind, ConditionKind::NetIdentity { .. }) && p.level == Level::Error)
     });
     assert!(found, "no problem about the key");
     std::thread::sleep(Duration::from_millis(300));

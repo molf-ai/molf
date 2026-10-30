@@ -47,8 +47,8 @@ daemon-failed = molf could not start its sessions. See { $log }
 daemon-failed-on = molf on { $host } could not start its sessions. See { $log }
 daemon-seat-taken = Another molf window follows these sessions now. This one no longer does; close it and use the other.
 daemon-seat-taken-on = Another molf window follows the sessions on { $host } now. This one no longer does; close it and use the other.
-daemon-net-listen = This entry of net.listen in daemon.json is not listened on. { $detail }
-daemon-net-identity = molf cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone. { $detail }
+daemon-net-listen = This entry of net.listen in daemon.json is not listened on.
+daemon-net-identity = molf cannot read its own key for phones and does not listen for them; it does not make a new key, which would unpair every phone.
 # Sessions whose holders need a newer daemon (D313): left running, not shown.
 daemon-newer-sessions-place = Sessions
 daemon-newer-sessions = { $count ->
@@ -59,6 +59,16 @@ daemon-no-session-list = The list of sessions did not come: { $reason } Restart 
 daemon-no-session-list-on = The list of sessions on { $host } did not come: { $reason } Restart molf to try again.
 # A problem of another host's daemon: where, on which host.
 problem-place-on = { $host }: { $place }
+problem-place-history = Output history
+problem-details = Details
+problem-details-hide = Hide details
+condition-history-no-keyring = There is no keyring on this computer to keep the key of the output history in, so the output is not written down.
+condition-history-keyring-locked = The keyring is locked, so the output is not written down until it is unlocked.
+condition-history-keyring-failed = The keyring refused to keep the key of the output history, so the output is not written down.
+remedy-open-file = Open file
+remedy-show-setting = Show setting
+remedy-turn-off = Turn off
+keyring-not-unlocked = The keyring was not unlocked: { $reason }
 
 error-failed = That did not work.
 error-failed-on = That did not work on { $host }.
@@ -194,6 +204,7 @@ pair-reach = The phone has to reach one of these addresses: the same Wi-Fi, or T
 pair-reach-firewall = Windows Defender Firewall has to allow molf-server on this network. Windows asks once for private networks and once for public ones; if the answer was Cancel, allow molf-server in Windows Security → Firewall & network protection → Allow an app through firewall.
 pair-copy-link = Copy link
 pair-copy-why = to open it on the phone by hand.
+cmd-daemon-unlock-keyring = Unlock keyring…
 pair-link-copied = Link copied.
 pair-done = Done
 pair-paired = The phone is paired

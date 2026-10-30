@@ -2,7 +2,7 @@
 //! Daemon pages are about, that daemon's `daemon.json`, its restart.
 
 use gpui_kit::{AnyWindowHandle, Context, Entity};
-use molf_proto::{Call, CallResult, DaemonProblem, DaemonSettingsState, SettingEdit};
+use molf_proto::{Call, CallResult, Condition, DaemonSettingsState, SettingEdit};
 use molf_settings::{DaemonSettings, gui::Sound};
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
         notify,
         settings::SettingsView,
         shell::Shell,
-        table::{HostId, Key},
+        table::{HostId, Key, LOCAL},
     },
     t,
 };
@@ -56,9 +56,9 @@ impl Shell {
         }
     }
 
-    /// What a host's daemon says is wrong with its files.
-    pub fn daemon_problems_of(&self, host: HostId) -> &[DaemonProblem] {
-        &self.link(host).problems
+    /// What a host's daemon says is so (D330), as it said it.
+    pub fn daemon_conditions_of(&self, host: HostId) -> &[Condition] {
+        &self.link(host).conditions
     }
 
     /// `daemon.json` as the daemon said it; `None` before it has, or without
@@ -107,12 +107,31 @@ impl Shell {
     /// Changes of `daemon.json`, written by the daemon (C13). A refusal is
     /// said; what is on screen follows the daemon's word either way.
     pub fn edit_daemon(&mut self, edits: Vec<SettingEdit>, cx: &mut Context<Self>) {
-        if !self.connected_to(self.settings_host) {
-            return self.notice(self.daemon_away(self.settings_host), cx);
+        self.edit_daemon_on(self.settings_host, edits, cx)
+    }
+
+    /// [`edit_daemon`](Self::edit_daemon) of a given host's file: a
+    /// condition's remedy acts on the host the condition came from.
+    pub fn edit_daemon_on(&mut self, host: HostId, edits: Vec<SettingEdit>, cx: &mut Context<Self>) {
+        if !self.connected_to(host) {
+            return self.notice(self.daemon_away(host), cx);
         }
-        self.request(self.settings_host, Call::EditDaemonSettings { edits }, |shell, result, cx| {
+        self.request(host, Call::EditDaemonSettings { edits }, |shell, result, cx| {
             if let CallResult::Error(error) = result {
                 shell.notice(t!("settings-not-saved", reason = crate::errors::describe(&error)), cx);
+            }
+        });
+    }
+
+    /// Asks this machine's daemon to have the system open the keyring
+    /// (D330). The keyring's own window answers; a refusal is said here.
+    pub fn unlock_keyring(&mut self, cx: &mut Context<Self>) {
+        if !self.connected_to(LOCAL) {
+            return self.notice(self.daemon_away(LOCAL), cx);
+        }
+        self.request(LOCAL, Call::UnlockKeyring, |shell, result, cx| {
+            if let CallResult::Error(error) = result {
+                shell.notice(t!("keyring-not-unlocked", reason = crate::errors::describe(&error)), cx);
             }
         });
     }

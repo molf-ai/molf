@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Styled as _, Subscription,
     Window, div, prelude::*,
 };
-use molf_proto::AgentState;
+use molf_proto::{AgentState, ConfigFile};
 use serde_json::Value;
 
 use super::{
@@ -154,11 +154,17 @@ impl SettingsView {
                 })
             }))
         });
-        let mut shell_rows = vec![row(
+        let mut shell_rows = vec![self.keyed(
+            ConfigFile::Daemon,
+            &["terminal", "shell"],
+            row(
+                colors,
+                h_flex().gap_2().child(t!("settings-shell")).child(tag(colors, t!("settings-new-sessions"))),
+                Some(t!("settings-shell-about").into()),
+                shell_select,
+            ),
             colors,
-            h_flex().gap_2().child(t!("settings-shell")).child(tag(colors, t!("settings-new-sessions"))),
-            Some(t!("settings-shell-about").into()),
-            shell_select,
+            cx,
         )];
         if self.daemon.other {
             shell_rows.push(
@@ -169,16 +175,28 @@ impl SettingsView {
                     .into_any_element(),
             );
         }
-        shell_rows.push(row(
-            colors,
-            t!("settings-scrollback"),
-            Some(t!("settings-scrollback-about").into()),
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(div().w(rems_from_px(110.)).child(Input::new(&self.daemon.scrollback).font_family(font.clone())))
-                .child(div().text_xs().text_color(colors.description).child(t!("settings-lines"))),
-        ));
+        shell_rows.push(
+            self.keyed(
+                ConfigFile::Daemon,
+                &["terminal", "scrollback"],
+                row(
+                    colors,
+                    t!("settings-scrollback"),
+                    Some(t!("settings-scrollback-about").into()),
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(rems_from_px(110.))
+                                .child(Input::new(&self.daemon.scrollback).font_family(font.clone())),
+                        )
+                        .child(div().text_xs().text_color(colors.description).child(t!("settings-lines"))),
+                ),
+                colors,
+                cx,
+            ),
+        );
 
         let host = shell.read(cx).settings_host();
         let sessions = shell.read(cx).sessions_of(host);
@@ -220,15 +238,21 @@ impl SettingsView {
         let shell = shell::shell(cx);
         let Some(daemon) = shell.read(cx).daemon_settings_of(self.about(cx)) else { return self.waiting(colors, cx) };
         let names_from_agent = daemon.settings.agents.names_from_agent;
-        let names = row(
+        let names = self.keyed(
+            ConfigFile::Daemon,
+            &["agents", "names_from_agent"],
+            row(
+                colors,
+                t!("settings-follow-title"),
+                Some(t!("settings-follow-title-about").into()),
+                switch("names-from-agent", t!("settings-follow-title"), names_from_agent, |on, _, cx| {
+                    with_shell(cx, move |shell, cx| {
+                        shell.edit_daemon(vec![daemon_set(&["agents", "names_from_agent"], on)], cx)
+                    })
+                }),
+            ),
             colors,
-            t!("settings-follow-title"),
-            Some(t!("settings-follow-title-about").into()),
-            switch("names-from-agent", t!("settings-follow-title"), names_from_agent, |on, _, cx| {
-                with_shell(cx, move |shell, cx| {
-                    shell.edit_daemon(vec![daemon_set(&["agents", "names_from_agent"], on)], cx)
-                })
-            }),
+            cx,
         );
         v_flex().gap_6().child(card(colors, [names])).child(note(colors, t!("settings-agents-note"))).into_any_element()
     }
@@ -250,32 +274,44 @@ impl SettingsView {
         // desktop to put an icon on (spec/remote.md RM13).
         let here = shell.read(cx).settings_host() == crate::gui::table::LOCAL;
         let tray_row = here.then(|| {
-            row(
+            self.keyed(
+                ConfigFile::Daemon,
+                &["tray"],
+                row(
+                    colors,
+                    t!("settings-tray"),
+                    Some(t!("settings-tray-about").into()),
+                    switch("tray", t!("settings-tray"), tray, |on, _, cx| {
+                        with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["tray"], on)], cx))
+                    }),
+                ),
                 colors,
-                t!("settings-tray"),
-                Some(t!("settings-tray-about").into()),
-                switch("tray", t!("settings-tray"), tray, |on, _, cx| {
-                    with_shell(cx, move |shell, cx| shell.edit_daemon(vec![daemon_set(&["tray"], on)], cx))
-                }),
+                cx,
             )
         });
         v_flex()
             .gap_6()
             .child(card(
                 colors,
-                tray_row.into_iter().chain([row(
+                tray_row.into_iter().chain([self.keyed(
+                    ConfigFile::Daemon,
+                    &["idle_exit_seconds"],
+                    row(
+                        colors,
+                        div().when(remote, |this| this.text_color(colors.faint)).child(t!("settings-idle")),
+                        Some(about.into()),
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w(rems_from_px(80.))
+                                    .child(Input::new(&self.daemon.idle).font_family(font).disabled(remote)),
+                            )
+                            .child(div().text_xs().text_color(colors.description).child(t!("settings-seconds"))),
+                    ),
                     colors,
-                    div().when(remote, |this| this.text_color(colors.faint)).child(t!("settings-idle")),
-                    Some(about.into()),
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .w(rems_from_px(80.))
-                                .child(Input::new(&self.daemon.idle).font_family(font).disabled(remote)),
-                        )
-                        .child(div().text_xs().text_color(colors.description).child(t!("settings-seconds"))),
+                    cx,
                 )]),
             ))
             .into_any_element()

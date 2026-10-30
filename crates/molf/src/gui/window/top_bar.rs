@@ -2,14 +2,14 @@
 //! it about this machine's daemon, and the panel for a daemon of another
 //! build.
 
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::{AnyElement, App, SharedString, div, prelude::*};
 use molf_keymap::actions::{settings as settings_actions, workspace as ws_actions};
 use molf_layout::WindowId;
 use molf_settings::gui::Side as SidebarSide;
 
 use super::WindowView;
-use crate::gui::scale::{rems_from_px, scaled_px};
+use crate::gui::scale::rems_from_px;
 use crate::gui::{
     host::status::Action,
     shell::{self, Shell},
@@ -25,38 +25,11 @@ impl WindowView {
     pub(super) fn top_bar(&self, shell: &Shell, cx: &App) -> AnyElement {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
         let theme = cx.theme();
-        // The badge is coloured by the worst of them (D157).
-        let error = shell.config_problems().iter().any(|problem| crate::gui::problems::is_error(&problem.kind))
-            || shell
-                .hosts()
-                .into_iter()
-                .any(|host| shell.daemon_problems_of(host).iter().any(crate::gui::problems::daemon_is_error));
-        let problems: Vec<(SharedString, SharedString)> = shell
-            .config_problems()
-            .iter()
-            .map(|problem| {
-                (crate::gui::problems::place(problem).into(), crate::gui::problems::message(&problem.kind).into())
-            })
-            // Every host's, not only the one the settings window is
-            // about: the list beside shows all their sessions (D211), and
-            // a broken file of any of them is this window's business.
-            // With several hosts the place names whose (D258).
-            .chain(shell.hosts().into_iter().flat_map(|host| {
-                let name = shell.daemon_named(host);
-                shell.daemon_problems_of(host).iter().map(move |problem| {
-                    let place = crate::gui::problems::daemon_place(problem);
-                    let place = match &name {
-                        Some(name) => t!("problem-place-on", host = name.as_str(), place = place),
-                        None => place,
-                    };
-                    (place.into(), crate::gui::problems::daemon_message(problem).into())
-                })
-            }))
-            .collect();
-        let count = problems.len();
-        let muted = theme.muted_foreground;
-        // A place in a file reads best in the terminal's own face.
-        let mono: SharedString = shell.settings().terminal.font_family.clone().into();
+        // One list for every place (D330): the badge counts and colours
+        // what the dialog lists, by the worst of it (D157).
+        let all = crate::gui::problems::shown(shell);
+        let count = all.iter().filter(|shown| shown.is_listed()).count();
+        let error = crate::gui::problems::worst(&all) == Some(molf_proto::Level::Error);
         let badge = (count > 0).then(|| {
             Button::new("config-problems")
                 .debug_selector(|| "config-problems".into())
@@ -64,28 +37,7 @@ impl WindowView {
                 .when(error, |button| button.danger())
                 .when(!error, |button| button.warning())
                 .xsmall()
-                .on_click(move |_, window, cx| {
-                    let problems = problems.clone();
-                    let mono = mono.clone();
-                    window.open_dialog(cx, move |dialog, window, _| {
-                        dialog.title(SharedString::from(t!("config-problems-title"))).w(scaled_px(720., window)).child(
-                            gpui_kit::component::v_flex().gap_1().children(problems.iter().map(|(place, message)| {
-                                gpui_kit::component::h_flex()
-                                    .gap_2()
-                                    .items_start()
-                                    .text_sm()
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .font_family(mono.clone())
-                                            .text_color(muted)
-                                            .child(place.clone()),
-                                    )
-                                    .child(div().child(message.clone()))
-                            })),
-                        )
-                    });
-                })
+                .on_click(move |_, window, cx| crate::gui::problems::open_dialog(window, cx))
         });
         // The theme menu that used to sit here went once the settings window
         // had an Appearance page: two places for one choice, and the palette

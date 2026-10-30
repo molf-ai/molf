@@ -20,6 +20,7 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
+use molf_proto::ConfigFile;
 use molf_settings::Edit;
 use molf_voice::{Recorder, record::Level};
 
@@ -181,18 +182,24 @@ impl SettingsView {
         let device_card = card(
             colors,
             [
-                row(
-                    colors,
-                    t!("settings-microphone"),
-                    Some(
-                        if none {
-                            t!("settings-microphone-none-about")
-                        } else {
-                            t!("settings-microphone-about-device")
-                        }
-                        .into(),
+                self.keyed(
+                    ConfigFile::Settings,
+                    &["microphone", "device"],
+                    row(
+                        colors,
+                        t!("settings-microphone"),
+                        Some(
+                            if none {
+                                t!("settings-microphone-none-about")
+                            } else {
+                                t!("settings-microphone-about-device")
+                            }
+                            .into(),
+                        ),
+                        picker,
                     ),
-                    picker,
+                    colors,
+                    cx,
                 ),
                 row(colors, t!("settings-input-level"), Some(t!("settings-input-level-about").into()), meter),
             ],
@@ -347,28 +354,23 @@ impl SettingsView {
                     .into_any_element()
             }
             Check::Silent | Check::Failed(_) => {
-                let (title, about) = match &self.microphone.check {
-                    Check::Failed(reason) => (reason.clone(), None),
-                    _ => (t!("settings-only-silence"), Some(t!("settings-only-silence-about"))),
+                // Not a condition: the page's own answer to the person's
+                // check, drawn as every Status line is (D330).
+                let (level, title, about) = match &self.microphone.check {
+                    Check::Failed(reason) => (molf_proto::Level::Error, reason.clone(), None),
+                    _ => (
+                        molf_proto::Level::Attention,
+                        t!("settings-only-silence"),
+                        Some(t!("settings-only-silence-about")),
+                    ),
                 };
-                h_flex()
-                    .gap_3()
-                    .items_start()
-                    .child(Icon::new(Glyph::Alert).size_4().text_color(colors.warning))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .gap_1()
-                            .child(div().text_sm().child(title))
-                            .children(about.map(|about| div().text_xs().text_color(colors.description).child(about))),
-                    )
-                    .child(
-                        Button::new("again-test")
-                            .label(t!("settings-again"))
-                            .small()
-                            .h(rems_from_px(32.))
-                            .on_click(cx.listener(|view, _, _, cx| view.start_check(cx))),
-                    )
+                let again = Button::new("again-test")
+                    .label(t!("settings-again"))
+                    .small()
+                    .h(rems_from_px(32.))
+                    .on_click(cx.listener(|view, _, _, cx| view.start_check(cx)))
+                    .into_any_element();
+                super::widgets::status_line(colors, level, title, about.map(gpui_kit::SharedString::from), vec![again])
                     .into_any_element()
             }
         };

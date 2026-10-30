@@ -92,6 +92,7 @@ impl Connection {
             }
             Call::EditDaemonSettings { edits } => ok(hub.settings().edit(edits)),
             Call::NetStatus => CallResult::NetStatus(hub.net_status()),
+            Call::UnlockKeyring => hub.unlock_keyring(self.client),
 
             // The phones (MB4).
             Call::OpenPairing => match hub.net().open_pairing(self.client) {

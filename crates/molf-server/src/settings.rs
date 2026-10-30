@@ -9,8 +9,11 @@
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use molf_platform::{Dirs, Platform};
-use molf_proto::{CallError, DaemonSettingsState, SettingEdit};
-use molf_settings::{ApplyError, DaemonSettings, Edit, Store, Watch};
+use molf_proto::{
+    About, CallError, Condition, ConditionKind, ConfigFile, ConfigProblem, DaemonSettingsState, FilePlace, Level,
+    Remedy, SettingEdit,
+};
+use molf_settings::{ApplyError, DaemonSettings, Edit, Problem, ProblemKind, Store, Watch};
 
 use crate::hub::Hub;
 
@@ -37,7 +40,6 @@ pub struct SettingsFile {
 /// starts from what the store read, so a save in between is not lost.
 pub fn open(dirs: &Dirs) -> DaemonConfigFile {
     let store = Store::<DaemonSettings>::open(dirs.daemon_file(), Platform::current());
-    log_problems(&store);
     // Written only when it differs: the schema is what makes the file
     // checkable in an editor (C2).
     if let Err(error) = molf_settings::schema::write_all(&dirs.schemas_dir(), Platform::current()) {
@@ -83,6 +85,7 @@ impl DaemonConfigFile {
         let store = self.file.store.lock().unwrap();
         let _ = self.file.hub.set(Arc::downgrade(hub));
         hub.set_config(store.settings().clone());
+        hub.set_settings_conditions(conditions(&store));
     }
 }
 
@@ -129,9 +132,9 @@ impl SettingsFile {
     /// New values take effect for what starts from now on: a running shell
     /// is never restarted to apply a setting.
     fn changed(&self, store: &Store<DaemonSettings>) {
-        log_problems(store);
         if let Some(hub) = self.hub.get().and_then(Weak::upgrade) {
             hub.set_config(store.settings().clone());
+            hub.set_settings_conditions(conditions(store));
             hub.settings_changed(state(store));
         }
     }
@@ -156,9 +159,39 @@ pub fn extra_keys(settings: &DaemonSettings) -> Vec<Vec<molf_proto::ExtraKey>> {
         .collect()
 }
 
-fn log_problems(store: &Store<DaemonSettings>) {
-    for problem in &store.snapshot().problems {
-        // A place and a reason; never the content of the file.
-        tracing::warn!("{problem}");
-    }
+/// What the file could not apply, as conditions every window shows (C3,
+/// D330) — once only the daemon's log heard of them. Replaced whole on every
+/// read: a fixed key is gone from the next set.
+fn conditions(store: &Store<DaemonSettings>) -> Vec<Condition> {
+    store.snapshot().problems.iter().filter_map(condition).collect()
+}
+
+fn condition(problem: &Problem) -> Option<Condition> {
+    let (wire, key) = match &problem.kind {
+        ProblemKind::Read { detail } => (ConfigProblem::Read { detail: detail.clone() }, None),
+        ProblemKind::Syntax { detail } => (ConfigProblem::Syntax { detail: detail.clone() }, None),
+        ProblemKind::NotAnObject => (ConfigProblem::NotAnObject, None),
+        ProblemKind::UnknownKey { key, near } => {
+            (ConfigProblem::UnknownKey { key: key.clone(), near: near.clone() }, Some(key))
+        }
+        ProblemKind::Renamed { key, now } => (ConfigProblem::Renamed { key: key.clone(), now: now.clone() }, Some(key)),
+        ProblemKind::BadValue { key, detail } => {
+            (ConfigProblem::BadValue { key: key.clone(), detail: detail.clone() }, Some(key))
+        }
+        ProblemKind::Unrepairable => (ConfigProblem::Unrepairable, None),
+        // The kinds of keymap.json: never a problem of this file.
+        _ => return None,
+    };
+    Some(Condition {
+        kind: ConditionKind::Config { problem: wire },
+        level: if problem.kind.stops_the_file() { Level::Error } else { Level::Attention },
+        about: Some(About {
+            file: ConfigFile::Daemon,
+            key: key.map(|key| key.split('.').map(str::to_string).collect()).unwrap_or_default(),
+            place: problem.place.map(|place| FilePlace { line: place.line, column: place.column }),
+        }),
+        // One button, Open file (D330): a fix written into the person's
+        // file from a list is a decision the file's owner makes there.
+        remedies: vec![Remedy::OpenFile],
+    })
 }

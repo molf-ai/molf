@@ -31,14 +31,14 @@ impl Hub {
         devices
     }
 
-    /// The network side's problems changed: every subscriber hears the
-    /// whole set again (D91).
+    /// The network side's conditions changed: every subscriber hears the
+    /// whole set again (D91, D330).
     pub fn net_problems_changed(&self) {
-        let problems = self.net.problems();
+        let conditions = self.net.problems();
         let mut registry = self.registry.lock().unwrap();
-        if registry.set_net_problems(problems) {
-            let problems = Some(registry.problems());
-            registry.tell_changed(&StateChange { problems, ..Default::default() });
+        if registry.set_net_conditions(conditions) {
+            let conditions = Some(registry.conditions());
+            registry.tell_changed(&StateChange { conditions, ..Default::default() });
         }
     }
 

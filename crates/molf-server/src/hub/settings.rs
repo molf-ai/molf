@@ -31,7 +31,7 @@ impl Hub {
             // are this host's, and the phone hears of them the moment
             // daemon.json is reread (MB6); so does everyone of voice (V8).
             let change = StateChange {
-                problems: None,
+                conditions: None,
                 voice: (current.voice.enabled != config.voice.enabled).then_some(config.voice.enabled),
                 name: (was != now).then_some(now),
                 extra_keys: (current.mobile.extra_keys != config.mobile.extra_keys).then(|| extra_keys(&config)),
@@ -61,6 +61,29 @@ impl Hub {
     /// in between is either in the answer or comes after it.
     pub fn subscribe_settings(&self, client: u64, reply_id: u32) {
         self.settings.with_state(|state| self.registry.lock().unwrap().subscribe_settings(client, reply_id, state));
+    }
+
+    /// What `daemon.json` could not apply, after every read: every
+    /// subscriber hears the whole set again when it differs (D330).
+    pub fn set_settings_conditions(&self, conditions: Vec<molf_proto::Condition>) {
+        let mut registry = self.registry.lock().unwrap();
+        if registry.set_settings_conditions(conditions) {
+            let conditions = Some(registry.conditions());
+            registry.tell_changed(&StateChange { conditions, ..Default::default() });
+        }
+    }
+
+    /// The system's password window for the keyring output history keeps
+    /// its key in (D329, D330). It opens on this machine's screen, so a
+    /// window of another machine is refused: nobody there would see it.
+    /// Until output history has its keyring (restore.md, step 2) there is
+    /// nothing to open, and the answer says so.
+    pub fn unlock_keyring(&self, client: u64) -> molf_proto::CallResult {
+        use molf_proto::{CallError, CallResult, ErrorCode, RefusedReason};
+        if self.registry.lock().unwrap().is_window_afar(client) {
+            return CallResult::Error(CallError::refused(RefusedReason::LocalOnly));
+        }
+        CallResult::Error(CallError::new(ErrorCode::Unsupported).with_message("output history keeps no key yet"))
     }
 
     pub fn settings_changed(&self, state: DaemonSettingsState) {

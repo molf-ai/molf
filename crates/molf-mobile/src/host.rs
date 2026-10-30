@@ -620,7 +620,7 @@ impl Worker {
                 tracing::info!(host = %self.fingerprint.short(), sessions = sessions.len(), "state received");
                 self.model.lock().showings.retain(|id, _| sessions.iter().any(|s| s.id == *id));
                 self.take_state(StateChange {
-                    problems: None,
+                    conditions: None,
                     voice: Some(state.voice),
                     name: Some(state.name.clone()),
                     extra_keys: state.extra_keys.clone(),
@@ -634,7 +634,7 @@ impl Worker {
         self.link(common::Event::Synced(attempt, synced, SystemTime::now()).into());
     }
 
-    /// What the phone shows of its daemon besides the list. The problems
+    /// What the phone shows of its daemon besides the list. The conditions
     /// are the window's to show.
     fn take_state(&mut self, change: StateChange) {
         if let Some(name) = change.name.filter(|name| !name.is_empty()) {

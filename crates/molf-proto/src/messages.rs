@@ -16,6 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    condition::Condition,
     error::CallError,
     input::Input,
     net::{DeviceInfo, ExtraKey, PairingClosedReason},
@@ -281,6 +282,11 @@ pub enum Call {
     },
     /// What the network side listens on now, and who is connected.
     NetStatus,
+    /// Ask the system to open the keyring output history keeps its key in
+    /// (D329, D330): the system's own password window, on this machine's
+    /// screen. Only when the keyring is locked, and only by a person's
+    /// click; a window of another machine is refused (`local_only`).
+    UnlockKeyring,
     // ---- the phone (spec/mobile.md, MB4)
     /// Opens the pairing window for five minutes: the answer is the link
     /// the QR shows. A second one replaces the first, whose secret is then
@@ -597,9 +603,9 @@ pub enum Update {
 pub struct DaemonState {
     /// In the order of the list (S3).
     pub sessions: Vec<SessionInfo>,
-    /// What is wrong with the daemon that no call caused and the person
-    /// should know about; empty when nothing is.
-    pub problems: Vec<DaemonProblem>,
+    /// What is so with the daemon that no call caused and the person
+    /// should know about (D330), the whole set; empty when nothing is.
+    pub conditions: Vec<Condition>,
     /// `voice.enabled` in daemon.json (V8): with it off the window's key
     /// and the phone's microphone are not there.
     pub voice: bool,
@@ -618,7 +624,7 @@ pub struct DaemonState {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StateChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub problems: Option<Vec<DaemonProblem>>,
+    pub conditions: Option<Vec<Condition>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -632,25 +638,4 @@ impl StateChange {
     pub fn is_empty(&self) -> bool {
         *self == StateChange::default()
     }
-}
-
-/// A code and its data; the words are the window's (L5). `detail` is what
-/// the operating system or the parser said, verbatim and untranslated: for
-/// an explicitly opened "details", never the label.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum DaemonProblem {
-    /// An entry of `net.listen` in daemon.json is not listened on: a
-    /// wildcard, a spelling that is neither `<interface>:<port>` nor
-    /// `<ip>:<port>`, or a port that is taken (MB5). The other entries
-    /// are served.
-    NetListen { listen: String, detail: String },
-    /// The daemon's own key or certificate under `net/` cannot be read.
-    /// It is not replaced — a new key would unpair every phone at once —
-    /// and nothing is listened on until it is readable again.
-    NetIdentity { path: WirePath, detail: String },
-    /// Sessions kept by holders that need a newer daemon than this one
-    /// (`min_daemon`, D313). They are left running, unseen here, for a
-    /// daemon that can read them; none is ended over its version.
-    NewerSessions { count: u32 },
 }

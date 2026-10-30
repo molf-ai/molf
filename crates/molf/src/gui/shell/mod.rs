@@ -282,6 +282,12 @@ impl Shell {
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));
         cx.set_global(GlobalShell(shell.clone()));
+        // From wherever the button is — the Problems dialog or a setting's
+        // Status line in the settings window — and always this machine's
+        // daemon (`Need::Here`).
+        cx.on_action(|_: &molf_keymap::actions::daemon::UnlockKeyring, cx| {
+            later(cx, |shell, cx| shell.unlock_keyring(cx));
+        });
         // Global, not on a window's root: the zoom is the same in every
         // window, the settings window included, which has no workspace
         // actions of its own.
@@ -476,8 +482,8 @@ impl Shell {
             // chosen per dictation (D203). The extra keys are a phone's.
             Update::StateChanged(change) => {
                 let link = self.link_mut(host);
-                if let Some(problems) = change.problems {
-                    link.problems = problems;
+                if let Some(conditions) = change.conditions {
+                    link.conditions = conditions;
                 }
                 if let Some(voice) = change.voice {
                     link.voice = voice;

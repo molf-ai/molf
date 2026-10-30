@@ -107,3 +107,54 @@ fn the_name_is_in_the_hello_and_told_when_it_changes() {
     assert_eq!(told.as_deref(), Some("studio"));
     assert_eq!(hello(&daemon).machine.name, "studio");
 }
+
+/// D330: what `daemon.json` cannot apply reaches every window as a
+/// condition about its key, with Open file, and goes once the file is
+/// fixed — no longer only the daemon's log.
+#[test]
+fn an_unknown_key_in_the_file_is_a_condition_until_it_is_fixed() {
+    let daemon = start();
+    let file = daemon.dirs.daemon_file();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let peer = connect(&daemon);
+    let CallResult::State(state) = peer.call(Call::Subscribe) else { panic!("no state") };
+    assert!(state.conditions.is_empty(), "{:?}", state.conditions);
+
+    std::fs::write(&file, "{\n  \"terminal\": { \"scrolback\": 5 }\n}\n").unwrap();
+    let told = peer
+        .wait_for(|u| match u {
+            Update::StateChanged(StateChange { conditions: Some(conditions), .. }) if !conditions.is_empty() => {
+                Some(conditions.clone())
+            }
+            _ => None,
+        })
+        .expect("the condition is told");
+    let [condition] = told.as_slice() else { panic!("{told:?}") };
+    assert!(matches!(
+        &condition.kind,
+        ConditionKind::Config { problem: ConfigProblem::UnknownKey { key, .. } } if key == "terminal.scrolback"
+    ));
+    assert_eq!(condition.level, Level::Attention);
+    let about = condition.about.as_ref().expect("about the key");
+    assert_eq!(about.file, ConfigFile::Daemon);
+    assert_eq!(about.key, ["terminal", "scrolback"]);
+    assert_eq!(about.place.map(|place| place.line), Some(2));
+    assert_eq!(condition.remedies, [Remedy::OpenFile]);
+
+    std::fs::write(&file, "{ \"terminal\": { \"scrollback\": 5000 } }\n").unwrap();
+    let cleared = peer.wait_for(|u| match u {
+        Update::StateChanged(StateChange { conditions: Some(conditions), .. }) => Some(conditions.clone()),
+        _ => None,
+    });
+    assert_eq!(cleared, Some(Vec::new()));
+}
+
+/// Until output history has its keyring, asking to open it is answered,
+/// not left hanging.
+#[test]
+fn unlocking_the_keyring_is_answered() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let error = peer.error(Call::UnlockKeyring);
+    assert_eq!(error.code, ErrorCode::Unsupported, "{error:?}");
+}

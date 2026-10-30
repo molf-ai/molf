@@ -7,6 +7,7 @@ use gpui_kit::component::{Sizable as _, ThemeMode, ThemeRegistry, h_flex, v_flex
 use gpui_kit::{
     AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, div, prelude::*, px,
 };
+use molf_proto::ConfigFile;
 use molf_settings::{
     Edit,
     daemon::{OptionAsAlt, OptionSide},
@@ -114,25 +115,55 @@ impl SettingsView {
             .child(card(
                 colors,
                 [
-                    row(colors, t!("settings-mode"), Some(t!("settings-mode-about").into()), mode),
-                    row(
+                    self.keyed(
+                        ConfigFile::Settings,
+                        &["appearance", "mode"],
+                        row(colors, t!("settings-mode"), Some(t!("settings-mode-about").into()), mode),
                         colors,
-                        t!("settings-dark-theme"),
-                        Some(t!("settings-dark-theme-about").into()),
-                        theme_select("theme-dark", true, appearance.dark.clone(), cx),
+                        cx,
                     ),
-                    row(
+                    self.keyed(
+                        ConfigFile::Settings,
+                        &["appearance", "dark"],
+                        row(
+                            colors,
+                            t!("settings-dark-theme"),
+                            Some(t!("settings-dark-theme-about").into()),
+                            theme_select("theme-dark", true, appearance.dark.clone(), cx),
+                        ),
                         colors,
-                        t!("settings-light-theme"),
-                        Some(t!("settings-light-theme-about").into()),
-                        theme_select("theme-light", false, appearance.light.clone(), cx),
+                        cx,
                     ),
-                    row(colors, t!("settings-zoom"), Some(t!("settings-zoom-about").into()), zoom),
+                    self.keyed(
+                        ConfigFile::Settings,
+                        &["appearance", "light"],
+                        row(
+                            colors,
+                            t!("settings-light-theme"),
+                            Some(t!("settings-light-theme-about").into()),
+                            theme_select("theme-light", false, appearance.light.clone(), cx),
+                        ),
+                        colors,
+                        cx,
+                    ),
+                    self.keyed(
+                        ConfigFile::Settings,
+                        &["appearance", "zoom"],
+                        row(colors, t!("settings-zoom"), Some(t!("settings-zoom-about").into()), zoom),
+                        colors,
+                        cx,
+                    ),
                 ],
             ))
             .child(card(
                 colors,
-                [row(colors, t!("settings-language"), Some(t!("settings-language-about").into()), language_select)],
+                [self.keyed(
+                    ConfigFile::Settings,
+                    &["appearance", "language"],
+                    row(colors, t!("settings-language"), Some(t!("settings-language-about").into()), language_select),
+                    colors,
+                    cx,
+                )],
             ))
             .into_any_element()
     }
@@ -181,29 +212,58 @@ impl SettingsView {
             })
         };
         let mut behavior = vec![
-            row(colors, t!("settings-bell"), Some(t!("settings-bell-about").into()), bell),
-            row(
+            self.keyed(
+                ConfigFile::Settings,
+                &["terminal", "bell"],
+                row(colors, t!("settings-bell"), Some(t!("settings-bell-about").into()), bell),
                 colors,
-                t!("settings-copy-on-select"),
-                Some(t!("settings-copy-on-select-about").into()),
-                toggle("copy-on-select", "copy_on_select", t!("settings-copy-on-select"), terminal.copy_on_select),
+                cx,
             ),
-            row(
-                colors,
-                t!("settings-clipboard-write"),
-                Some(t!("settings-clipboard-write-about").into()),
-                toggle("clipboard-write", "clipboard_write", t!("settings-clipboard-write"), terminal.clipboard_write),
-            ),
-            row(
-                colors,
-                t!("settings-confirm-paste"),
-                Some(t!("settings-confirm-paste-about").into()),
-                toggle(
-                    "confirm-paste",
-                    "confirm_multiline_paste",
-                    t!("settings-confirm-paste"),
-                    terminal.confirm_multiline_paste,
+            self.keyed(
+                ConfigFile::Settings,
+                &["terminal", "copy_on_select"],
+                row(
+                    colors,
+                    t!("settings-copy-on-select"),
+                    Some(t!("settings-copy-on-select-about").into()),
+                    toggle("copy-on-select", "copy_on_select", t!("settings-copy-on-select"), terminal.copy_on_select),
                 ),
+                colors,
+                cx,
+            ),
+            self.keyed(
+                ConfigFile::Settings,
+                &["terminal", "clipboard_write"],
+                row(
+                    colors,
+                    t!("settings-clipboard-write"),
+                    Some(t!("settings-clipboard-write-about").into()),
+                    toggle(
+                        "clipboard-write",
+                        "clipboard_write",
+                        t!("settings-clipboard-write"),
+                        terminal.clipboard_write,
+                    ),
+                ),
+                colors,
+                cx,
+            ),
+            self.keyed(
+                ConfigFile::Settings,
+                &["terminal", "confirm_multiline_paste"],
+                row(
+                    colors,
+                    t!("settings-confirm-paste"),
+                    Some(t!("settings-confirm-paste-about").into()),
+                    toggle(
+                        "confirm-paste",
+                        "confirm_multiline_paste",
+                        t!("settings-confirm-paste"),
+                        terminal.confirm_multiline_paste,
+                    ),
+                ),
+                colors,
+                cx,
             ),
         ];
         behavior.extend(self.option_as_alt(colors, cx));
@@ -216,9 +276,27 @@ impl SettingsView {
                 card(
                     colors,
                     [
-                        row(colors, t!("settings-font"), Some(t!("settings-font-about").into()), font_select),
-                        row(colors, t!("settings-font-size"), None, size_stepper),
-                        row(colors, t!("settings-cursor"), Some(t!("settings-cursor-about").into()), cursor),
+                        self.keyed(
+                            ConfigFile::Settings,
+                            &["terminal", "font_family"],
+                            row(colors, t!("settings-font"), Some(t!("settings-font-about").into()), font_select),
+                            colors,
+                            cx,
+                        ),
+                        self.keyed(
+                            ConfigFile::Settings,
+                            &["terminal", "font_size"],
+                            row(colors, t!("settings-font-size"), None, size_stepper),
+                            colors,
+                            cx,
+                        ),
+                        self.keyed(
+                            ConfigFile::Settings,
+                            &["terminal", "cursor"],
+                            row(colors, t!("settings-cursor"), Some(t!("settings-cursor-about").into()), cursor),
+                            colors,
+                            cx,
+                        ),
                         div().px_4().pb(rems_from_px(14.)).child(preview).into_any_element(),
                     ],
                 ),
@@ -238,31 +316,37 @@ impl SettingsView {
         }
         let daemon = shell.read(cx).daemon_settings_of(host)?;
         let current = daemon.settings.terminal.option_as_alt;
-        Some(row(
-            colors,
-            t!("settings-option-as-alt"),
-            Some(t!("settings-option-as-alt-about").into()),
-            segmented(
+        Some(self.keyed(
+            ConfigFile::Daemon,
+            &["terminal", "option_as_alt"],
+            row(
                 colors,
-                "option-as-alt",
-                vec![
-                    (OptionAsAlt::Both(false), t!("settings-option-off").into()),
-                    (OptionAsAlt::Both(true), t!("settings-option-both").into()),
-                    (OptionAsAlt::Side(OptionSide::Left), t!("settings-option-left").into()),
-                    (OptionAsAlt::Side(OptionSide::Right), t!("settings-option-right").into()),
-                ],
-                current,
-                |value, _, cx| {
-                    let value = match value {
-                        OptionAsAlt::Both(on) => serde_json::json!(on),
-                        OptionAsAlt::Side(OptionSide::Left) => serde_json::json!("left"),
-                        OptionAsAlt::Side(OptionSide::Right) => serde_json::json!("right"),
-                    };
-                    with_shell(cx, move |shell, cx| {
-                        shell.edit_daemon(vec![daemon_set(&["terminal", "option_as_alt"], value)], cx)
-                    })
-                },
+                t!("settings-option-as-alt"),
+                Some(t!("settings-option-as-alt-about").into()),
+                segmented(
+                    colors,
+                    "option-as-alt",
+                    vec![
+                        (OptionAsAlt::Both(false), t!("settings-option-off").into()),
+                        (OptionAsAlt::Both(true), t!("settings-option-both").into()),
+                        (OptionAsAlt::Side(OptionSide::Left), t!("settings-option-left").into()),
+                        (OptionAsAlt::Side(OptionSide::Right), t!("settings-option-right").into()),
+                    ],
+                    current,
+                    |value, _, cx| {
+                        let value = match value {
+                            OptionAsAlt::Both(on) => serde_json::json!(on),
+                            OptionAsAlt::Side(OptionSide::Left) => serde_json::json!("left"),
+                            OptionAsAlt::Side(OptionSide::Right) => serde_json::json!("right"),
+                        };
+                        with_shell(cx, move |shell, cx| {
+                            shell.edit_daemon(vec![daemon_set(&["terminal", "option_as_alt"], value)], cx)
+                        })
+                    },
+                ),
             ),
+            colors,
+            cx,
         ))
     }
 
@@ -400,12 +484,24 @@ impl SettingsView {
                     .child(card(
                         colors,
                         [
-                            row(colors, t!("settings-sound"), Some(t!("settings-sound-about").into()), sound),
-                            row(
+                            self.keyed(
+                                ConfigFile::Settings,
+                                &["agent", "sound"],
+                                row(colors, t!("settings-sound"), Some(t!("settings-sound-about").into()), sound),
                                 colors,
-                                t!("settings-attention"),
-                                Some(t!("settings-attention-about").into()),
-                                attention,
+                                cx,
+                            ),
+                            self.keyed(
+                                ConfigFile::Settings,
+                                &["agent", "attention"],
+                                row(
+                                    colors,
+                                    t!("settings-attention"),
+                                    Some(t!("settings-attention-about").into()),
+                                    attention,
+                                ),
+                                colors,
+                                cx,
                             ),
                             row(colors, t!("settings-try-it"), Some(tested.into()), test),
                         ],

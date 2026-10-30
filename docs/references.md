@@ -43,7 +43,7 @@ molf: у нас другой план — минимальное ядро и п�
 | Система плагинов, права, супервизия воркеров | `references/orca/src/{main,shared}/plugins/` |
 | Манифест плагина без SDK, панель как PTY-команда | `references/herdr/docs/next/website/src/content/docs/plugins.mdx` |
 | Socket API, статусы агентов, ожидание блокировки | `references/herdr/docs/next/api/herdr-api.schema.json` |
-| Восстановление сессий | `references/herdr/src/persist/`, `references/agent_resume.rs` |
+| Восстановление сессий | `references/herdr/src/persist/`, `references/herdr/src/agent_resume.rs` |
 | Голосовой ввод, нарезка аудио, каталог моделей | `references/orca/src/main/speech/` |
 | Зрелые решения общего назначения: вкладки, плавающие окна, настройки, вклады расширений | `references/vscode/` — см. раздел ниже |
 | Готовые виджеты и примитивы для GPUI | `references/gpui-component/crates/{base,ui}/` (в GPUI Kit — `crates/{base,component}/`) |

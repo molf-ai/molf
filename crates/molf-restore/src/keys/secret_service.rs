@@ -14,7 +14,7 @@
 //! asks the person for a new keyring password — a prompt out of nowhere at
 //! the daemon's start. A missing default collection is reported as locked,
 //! and Unlock… is what creates it, on the person's word (an assumption:
-//! gnome-keyring behaves so; spec/sessions.md says where it is recorded).
+//! gnome-keyring behaves so; spec/daemon.md DM12b records it).
 
 use std::sync::Arc;
 use std::time::Duration;

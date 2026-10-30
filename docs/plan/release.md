@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 3 | Приложение под iPhone | [ios.md](ios.md) | готовое приложение SwiftUI на ветке `resilient` (`apple/iOS`), см. ниже; D124 «iOS не планируется» пересмотрен (D291) |
 | 4 | Сборки Windows, macOS, Linux с установщиками; `molf-server` для скачивания (D296) | [desktop-release.md](desktop-release.md), [server-builds.md](server-builds.md) | `windows-package` (zip), `molf.app` из Nix, таблица поставки в [server-builds.md](server-builds.md) |
-| 5 | Сессии переживают выход из системы и перезагрузку | [restore.md](restore.md) (D327–D330), перед ним [problems.md](problems.md) | перезапуск демона переживают сторожа (DM13–DM20); `--resume` после перезагрузки сделан на `resilient`. Обновление на Windows без выхода — в пункте 4 ([desktop-release.md](desktop-release.md)) |
+| 5 | Сессии переживают выход из системы и перезагрузку: сначала терминалы с историей, потом агенты (D332) | [problems.md](problems.md) → [restore.md](restore.md) → [agent-resume.md](agent-resume.md) (D327–D332) | перезапуск демона переживают сторожа (DM13–DM20); `--resume` после перезагрузки сделан на `resilient`. Обновление на Windows без выхода — в пункте 4 ([desktop-release.md](desktop-release.md)) |
 | 6 | Голосовой ввод: допилить, сделать универсальным | [voice-next.md](voice-next.md) | диктовка в терминал через демон, один провайдер — Gemini |
 
 Пункт 7, уведомления, закрыт 2026-10-27 (D324): сделано то, что вводило в
@@ -33,7 +33,7 @@
 | приложение iPhone на SwiftUI над `molf-mobile` (`apple/iOS`, тесты, UI-тесты, виджет, Live Activity) | D160, D161, D178–D182 | 3 |
 | окно Mac — нативное приложение SwiftUI над ядром телефона (`apple/Mac`), вкладки NSWindow | D165–D175, D183, D187, D195, D197 | — `main` выбрал GPUI на Mac; не переносится без решения владельца |
 | демон под launchd, обновление без потерь, откат плохой сборки | D185 | 4; обновление без потерь — сторожа (DM13–DM20) и на Windows [desktop-release.md](desktop-release.md), без launchd |
-| после перезагрузки — предложение `claude --resume` | D186 | 5, [restore.md](restore.md) |
+| после перезагрузки — предложение `claude --resume` | D186 | 5, [agent-resume.md](agent-resume.md) |
 | картинки с телефона в промпт, журнал телефона на компьютере | D198, D199 | вне порядка |
 | `.app` с подписью разработчика, `cargo xtask app` | D164, D168, D189 | 4 |
 

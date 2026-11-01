@@ -36,7 +36,7 @@ molf-hold.workspace = true
 serde_json.workspace = true
 molf-platform.workspace = true
 molf-settings.workspace = true
-# Sessions on disk, to come back after a reboot (plan restore.md).
+# Sessions on disk, to come back after a reboot (spec/daemon.md DM12–DM12e).
 molf-restore.workspace = true
 # The speech request behind `Transcribe` (D101): the provider and its key are
 # the daemon's, so any client dictates through one configuration.
@@ -85,6 +85,8 @@ serde_json.workspace = true
 tempfile = "3"
 # A holder for the daemons the tests start, built where `molf-server` is.
 molf-hold = { workspace = true, features = ["test-support"] }
+# A keyring that answers what a test tells it (`keys::testing`).
+molf-restore = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

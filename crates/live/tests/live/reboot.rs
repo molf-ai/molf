@@ -1,5 +1,5 @@
-//! Terminals after a reboot, a logout and Shut down daemon (plan
-//! restore.md, D327–D336): the daemon writes its sessions down, and the
+//! Terminals after a reboot, a logout and Shut down daemon (spec/daemon.md
+//! DM12–DM12e, D327–D336): the daemon writes its sessions down, and the
 //! next `molf` brings them back — the same ids, so the same tabs, each in
 //! its folder with a fresh shell. A reboot is played the way systemd ends a
 //! user's cgroup: `SIGTERM` to every process of molf and every program in
@@ -64,6 +64,24 @@ fn on_disk(app: &App) -> BTreeSet<u64> {
         .flatten()
         .filter_map(|entry| u64::from_str_radix(entry.file_name().to_str()?, 16).ok())
         .collect()
+}
+
+/// Waits until every session's record on disk names the folder the daemon
+/// knows it in: a change is written at most five seconds later (DM12a),
+/// and a power cut keeps only what was written.
+fn written(app: &App, sessions: &[SessionInfo]) {
+    wait_until("the folders written down", Duration::from_secs(15), || {
+        sessions
+            .iter()
+            .all(|session| {
+                let record = app.dirs.state.join("sessions").join(format!("{:x}", session.id.0)).join("record.json");
+                std::fs::read(record)
+                    .ok()
+                    .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+                    .is_some_and(|record| record["cwd"].as_str() == session.cwd.0.to_str())
+            })
+            .then_some(())
+    });
 }
 
 fn ids(sessions: &[SessionInfo]) -> BTreeSet<u64> {
@@ -138,8 +156,7 @@ fn a_reboot_brings_the_tabs_back() {
 fn a_power_cut_brings_back_what_was_written() {
     let mut app = App::launch();
     let (before, _) = two_tabs(&app);
-    // The folder is a change written at most five seconds later.
-    std::thread::sleep(Duration::from_secs(6));
+    written(&app, &before);
     signal_all(&everything(&app), libc::SIGKILL);
     app.kill_window();
     all_gone(&app);
@@ -156,7 +173,7 @@ fn a_power_cut_brings_back_what_was_written() {
 fn molf_stop_with_no_daemon_starts_no_shells() {
     let mut app = App::launch();
     let (before, _) = two_tabs(&app);
-    std::thread::sleep(Duration::from_secs(6));
+    written(&app, &before);
     signal_all(&everything(&app), libc::SIGKILL);
     app.kill_window();
     all_gone(&app);

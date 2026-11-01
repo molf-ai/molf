@@ -36,7 +36,7 @@ impl UserManager {
 
     /// The session bus this manager is reached on, as D-Bus writes
     /// addresses: where the person's login session keeps its other services
-    /// too — the keyring among them (plan restore.md, step 3).
+    /// too — the keyring among them (spec/daemon.md DM12b).
     pub fn bus(&self) -> Option<String> {
         #[cfg(target_os = "linux")]
         return self.bus.as_ref().map(ToString::to_string);

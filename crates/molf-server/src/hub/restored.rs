@@ -1,11 +1,11 @@
-//! Sessions brought back from disk at the daemon's start (plan
-//! restore.md, step 5): after the holders are taken over and before the
-//! first client, so that a window finds every tab its layout names (W12).
+//! Sessions brought back from disk at the daemon's start (DM12d): after the
+//! holders are taken over and before the first client, so that a window
+//! finds every tab its layout names (W12).
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use molf_proto::{Lifecycle, SessionId};
-use molf_restore::{Key, OutputState};
+use molf_restore::{Keys, OnDisk, OutputState};
 
 use super::Hub;
 use crate::{
@@ -14,26 +14,28 @@ use crate::{
 };
 
 impl Hub {
-    /// Every session on disk that no holder kept: with the same id, name
-    /// and place in the list, its last output in the engine, and a fresh
-    /// shell in its folder. Not over what taking the holders over found
-    /// (`Adoption`): a holder left running for a newer daemon, a program
-    /// that ended by itself. Whatever is on disk counts as taken for new
-    /// sessions from now on.
-    pub fn restore_sessions(self: &Arc<Self>, key: Option<&Key>, adoption: &super::holders::Adoption) {
-        let ids = self.keeping.ids();
-        self.registry.lock().unwrap().reserve(ids.iter().map(|id| SessionId(*id)));
-        if !self.keeping.restoring() {
-            return;
-        }
-        let left: HashSet<u64> = adoption.left.iter().chain(&adoption.ended).copied().collect();
+    /// The sessions [`restorable`](Self::restorable) left: with the same
+    /// id, name and place in the list, the last output in the engine, and a
+    /// fresh shell in its folder. `go_on` is asked before each one: a stop
+    /// that came meanwhile starts no more shells only to hang them up.
+    pub fn restore_sessions(
+        self: &Arc<Self>,
+        on_disk: Vec<OnDisk>,
+        keys: Option<&Keys>,
+        go_on: &mut dyn FnMut() -> bool,
+    ) {
         let home = molf_platform::system::home().unwrap_or_else(|| PathBuf::from("/"));
+        // Asked once for all of them: with no window yet it is a round trip
+        // to the service manager, and it does not change in between.
+        let desktop = self.launcher.desktop();
         let mut restored = 0usize;
-        for saved in self.keeping.load(key) {
-            let id = SessionId(saved.record.id);
-            if left.contains(&id.0) || self.registry.lock().unwrap().contains(id) {
-                continue;
+        for on_disk in on_disk {
+            if !go_on() {
+                tracing::info!("a stop came while sessions were brought back; the rest stay on disk");
+                break;
             }
+            let saved = self.keeping.open(on_disk, keys);
+            let id = SessionId(saved.record.id);
             // Its folder, or home when it is gone: never a shell that does
             // not start for want of one.
             let cwd = saved
@@ -57,9 +59,9 @@ impl Hub {
             if matches!(saved.output, OutputState::Kept) {
                 tracing::info!(session = %id, "restored without its output: no key to open it");
             }
-            match self.start_process(&entry, cwd, None, Vec::new(), prelude) {
+            match self.start_process(&entry, cwd, None, Vec::new(), prelude, Some(&desktop)) {
                 Ok(()) => {
-                    let listed = self.registry.lock().unwrap().list(id);
+                    let listed = self.registry.lock().unwrap().list_in_order(id);
                     if listed {
                         self.keeping.add(&entry);
                         restored += 1;
@@ -74,5 +76,21 @@ impl Hub {
         if restored > 0 {
             tracing::info!(sessions = restored, "brought back from disk");
         }
+    }
+
+    /// What is on disk, without what taking the holders over already
+    /// accounts for (`Adoption`): a holder left running for a newer daemon,
+    /// a program that ended by itself, a session already taken. Whatever is
+    /// on disk counts as taken for new sessions from now on: ids stay
+    /// random (D216), and a new one never lands on a session waiting to
+    /// come back.
+    pub fn restorable(&self, on_disk: Vec<OnDisk>, adoption: &super::holders::Adoption) -> Vec<OnDisk> {
+        let mut registry = self.registry.lock().unwrap();
+        registry.reserve(on_disk.iter().map(|saved| SessionId(saved.record.id)));
+        let left: HashSet<u64> = adoption.left.iter().chain(&adoption.ended).copied().collect();
+        on_disk
+            .into_iter()
+            .filter(|saved| !left.contains(&saved.record.id) && !registry.contains(SessionId(saved.record.id)))
+            .collect()
     }
 }

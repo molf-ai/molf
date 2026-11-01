@@ -29,7 +29,7 @@ pub struct DaemonSettings {
 }
 
 /// What a session leaves on disk to come back after a reboot, a logout or
-/// Shut down daemon (D327–D336, plan restore.md).
+/// Shut down daemon (D327–D336, spec/daemon.md DM12e).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Sessions {
     /// Sessions come back with the same tabs, folders and names; off,

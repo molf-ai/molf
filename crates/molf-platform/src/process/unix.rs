@@ -399,3 +399,48 @@ pub fn raise_file_limit() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::time::{Duration, Instant};
+
+    const REPORT: &str = "MOLF_TEST_SIGTERM_REPORT";
+
+    /// Not a test of its own: the process the one below sends `SIGTERM` to.
+    /// Without the variable it does nothing.
+    #[test]
+    #[ignore]
+    fn dying_of_sigterm() {
+        let Some(report) = std::env::var_os(REPORT) else { return };
+        let last = report.clone();
+        super::before_dying_of_sigterm(move || std::fs::write(&last, "last words").unwrap()).unwrap();
+        std::fs::write(&report, "ready").unwrap();
+        std::thread::sleep(Duration::from_secs(30));
+    }
+
+    /// A worker's `SIGTERM`: what it was to do runs first, and then it
+    /// dies of the signal as it would have without the hook — its parent
+    /// reads the same end (DM12c).
+    #[test]
+    fn the_last_words_run_and_the_end_is_the_signals() {
+        let report = std::env::temp_dir().join(format!("molf-sigterm-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&report);
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "process::unix::tests::dying_of_sigterm", "--nocapture"])
+            .env(REPORT, &report)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while std::fs::read_to_string(&report).ok().as_deref() != Some("ready") {
+            assert!(Instant::now() < deadline, "the child never got ready");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        super::signal(child.id(), libc::SIGTERM).unwrap();
+        let status = child.wait().unwrap();
+        assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?}");
+        assert_eq!(std::fs::read_to_string(&report).unwrap(), "last words");
+        let _ = std::fs::remove_file(&report);
+    }
+}

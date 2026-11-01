@@ -18,14 +18,13 @@ impl Hub {
     pub fn set_config(self: &Arc<Self>, config: DaemonSettings) {
         self.tray.want(config.tray);
         self.net.configure(&config.net);
-        // The keyring is asked again on every reread (D330): the person may
-        // have just turned history on, or unlocked it and come to look.
-        self.keeping.configure(&config, || self.entries());
-        if config.sessions.restore && config.sessions.keep_output {
-            self.keeping.refresh(self);
-        } else {
-            self.publish_history();
+        // The keyring is asked again on every reread while output is kept
+        // (D330): the person may have just turned history on, or unlocked
+        // it and come to look. Its answer is published when it comes.
+        if self.keeping.configure(&config, || self.entries()) {
+            self.keeping.ask();
         }
+        self.publish_history();
         // Written and told under the registry lock, which `subscribe` reads
         // the configuration under: a subscriber gets the new values either
         // in its answer or in the change, never the old ones last.
@@ -84,9 +83,12 @@ impl Hub {
     /// The system's password window for the keyring output history keeps
     /// its key in (D329, D330). It opens on this machine's screen, so a
     /// window of another machine or a phone is refused: nobody there would
-    /// see it. Answered once the window is: `None` here, the reply later.
+    /// see it. Answered once the window is: `None` here, the reply later —
+    /// with a code, never a sentence: the window words it, and says nothing
+    /// for a prompt the person closed.
     pub fn unlock_keyring(self: &Arc<Self>, client: u64, reply_id: u32) -> Option<molf_proto::CallResult> {
-        use molf_proto::{CallError, CallResult, RefusedReason};
+        use molf_proto::{CallError, CallResult, KeyringFailure, RefusedReason};
+        use molf_restore::UnlockError;
         {
             let registry = self.registry.lock().unwrap();
             if registry.is_window_afar(client) || registry.is_peer(client) {
@@ -94,11 +96,16 @@ impl Hub {
             }
         }
         let hub = Arc::downgrade(self);
-        self.keeping.unlock(self, move |result| {
+        self.keeping.unlock(move |result| {
             let Some(hub) = hub.upgrade() else { return };
             let answer = match result {
                 Ok(()) => CallResult::Ok,
-                Err(reason) => CallResult::Error(CallError::failed(reason)),
+                Err(error) => CallResult::Error(CallError::keyring(match error {
+                    UnlockError::Dismissed => KeyringFailure::Dismissed,
+                    UnlockError::NoKeyring => KeyringFailure::NoKeyring,
+                    UnlockError::StillLocked => KeyringFailure::StillLocked,
+                    UnlockError::Failed(message) => KeyringFailure::Failed { message },
+                })),
             };
             hub.registry.lock().unwrap().reply_to(client, reply_id, answer);
         });

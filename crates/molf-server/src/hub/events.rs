@@ -104,7 +104,7 @@ impl Hub {
             Event::Exited(_) => {
                 // Before the look at a stop: during one the writer keeps
                 // the record anyway, and outside one it goes after the
-                // grace (restore.md, step 4).
+                // grace (DM12c).
                 self.keeping.exited(entry);
                 let mut registry = self.registry.lock().unwrap();
                 // A stop's SIGHUP is not a natural exit: every client has

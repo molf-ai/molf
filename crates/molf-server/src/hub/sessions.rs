@@ -68,7 +68,7 @@ impl Hub {
             entry
         };
 
-        match self.start_process(&entry, cwd, request.program, request.args, Vec::new()) {
+        match self.start_process(&entry, cwd, request.program, request.args, Vec::new(), None) {
             Ok(()) => {
                 let mut registry = self.registry.lock().unwrap();
                 let info = entry.info();
@@ -91,7 +91,10 @@ impl Hub {
 
     /// A new pty and a new engine for this session: a new incarnation.
     /// `prelude` is what its engine shows before the program's first byte
-    /// (a restored session's output, `restore.rs`).
+    /// (a restored session's output, `restore.rs`). `desktop` is where the
+    /// desktop is when the caller already asked (`Launcher::desktop`): the
+    /// sessions brought back at the start ask once for all of them, not a
+    /// round trip each.
     pub(super) fn start_process(
         self: &Arc<Self>,
         entry: &Arc<Entry>,
@@ -99,6 +102,7 @@ impl Hub {
         program: Option<String>,
         args: Vec<String>,
         prelude: Vec<molf_session::Prelude>,
+        desktop: Option<&crate::launch::Desktop>,
     ) -> Result<(), CallError> {
         // Checked again right at the start, and never replaced by home or `/`
         // (DM9): a shell in another folder than the one asked for is worse
@@ -122,7 +126,10 @@ impl Hub {
         };
 
         let start = Start { cwd, program, args, cols, rows, theme };
-        let mut launch = self.launcher.launch(&config, start);
+        let mut launch = match desktop {
+            Some(desktop) => self.launcher.launch_on(&config, start, desktop.clone()),
+            None => self.launcher.launch(&config, start),
+        };
         launch.prelude = prelude;
         let listener = self.listener(entry, incarnation);
         match Session::spawn(molf_session::PtyId(entry.id.0), launch, listener) {
@@ -180,7 +187,7 @@ impl Hub {
         if current != incarnation {
             return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
         }
-        // The person closed it: it does not come back (restore.md, step 4).
+        // The person closed it: it does not come back (DM12c).
         self.keeping.kill(&entry);
         if let Some(session) = entry.live() {
             session.kill();
@@ -289,25 +296,6 @@ impl Hub {
         // theme by value (`ghostty-vt`), so a frame may read otherwise now.
         entry.dirty.store(true, Ordering::Release);
         self.request_pump();
-    }
-
-    /// Puts a mark on absolute row `row` of a session's history (D330) —
-    /// `Restored` on the blank row under output brought back after a
-    /// reboot. The engine moves it with its row from then on, the holder
-    /// keeps it beside the screen, and every client hears of it with the
-    /// next frame. `false` when the session or the row is not there.
-    pub fn mark(&self, id: SessionId, row: u64, kind: molf_session::MarkKind) -> bool {
-        let Some(entry) = self.registry.lock().unwrap().get(id) else { return false };
-        let Some(live) = entry.live() else { return false };
-        if !live.mark(row, kind) {
-            return false;
-        }
-        entry.dirty.store(true, Ordering::Release);
-        self.request_pump();
-        // The holder's copy carries it from now on: a daemon that adopts
-        // the session puts it back.
-        live.checkpoint();
-        true
     }
 }
 

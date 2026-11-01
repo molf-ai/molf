@@ -46,7 +46,7 @@ impl ManagerDesktop {
     }
 
     /// The session bus the manager is on: the person's login session, the
-    /// keyring's too (plan restore.md, step 3).
+    /// keyring's too (spec/daemon.md DM12b).
     pub fn bus(&self) -> Option<String> {
         self.0.bus()
     }

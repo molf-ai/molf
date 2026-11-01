@@ -156,7 +156,7 @@ pub struct Registry {
     newer_sessions: u32,
     /// Whether output history can be kept (D329, D330; `restore.rs`).
     history_conditions: Vec<Condition>,
-    /// Ids of sessions on disk (plan restore.md, step 5): taken for new
+    /// Ids of sessions on disk (spec/daemon.md DM12d): taken for new
     /// sessions, so that one never lands on a session waiting to come back.
     reserved: std::collections::HashSet<SessionId>,
 }
@@ -384,6 +384,25 @@ impl Registry {
         true
     }
 
+    /// Into the list at its place by creation (`Entry::order`): a session
+    /// brought back from disk at the start goes among the ones taken over
+    /// from holders where it was made, not after them all (S3, DM12d).
+    pub fn list_in_order(&mut self, id: SessionId) -> bool {
+        let Some(order) = self.sessions.get(&id).map(|entry| entry.order) else {
+            return false;
+        };
+        if !self.listed.contains(&id) {
+            let sessions = &self.sessions;
+            let at = self
+                .listed
+                .iter()
+                .position(|other| sessions.get(other).is_some_and(|entry| entry.order > order))
+                .unwrap_or(self.listed.len());
+            self.listed.insert(at, id);
+        }
+        true
+    }
+
     pub fn remove(&mut self, id: SessionId) -> Removed {
         if self.sessions.remove(&id).is_none() {
             return Removed::Absent;
@@ -459,6 +478,26 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sessions brought back from disk go where they were made among the
+    /// ones taken over, which are listed first; a new one goes at the end.
+    #[test]
+    fn a_restored_session_is_listed_at_its_place_by_creation() {
+        let mut registry = Registry::new();
+        let entry = |id: u64, order: u64| Entry::with_order(SessionId(id), crate::entry::Meta::default(), order);
+        for (id, order) in [(1, 10), (3, 30)] {
+            registry.register(entry(id, order));
+            registry.list(SessionId(id));
+        }
+        for (id, order) in [(2, 20), (0, 5), (4, 40)] {
+            registry.register(entry(id, order));
+            registry.list_in_order(SessionId(id));
+        }
+        registry.register(entry(9, 1));
+        registry.list(SessionId(9));
+        assert_eq!(registry.listed().map(|e| e.id.0).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 9]);
+        assert!(!registry.list_in_order(SessionId(77)), "not registered");
+    }
 
     #[test]
     fn concurrent_producers_share_the_peak_and_delivery_drains_the_count() {

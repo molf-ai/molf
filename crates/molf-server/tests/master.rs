@@ -173,6 +173,25 @@ fn a_worker_that_dies_is_replaced_and_the_sessions_stay() {
     assert!(alive(master));
 }
 
+/// `SIGTERM` to the worker alone — what systemd sends every process of
+/// the session's cgroup at a logout, the holders living on under linger:
+/// the worker writes what is marked, dies of the signal as before, and
+/// the master starts another, which takes the sessions over (DM12c).
+#[test]
+fn a_worker_ended_by_sigterm_is_replaced_and_the_sessions_stay() {
+    let home = home();
+    let master = start(&home);
+    let first = worker(master).expect("a worker");
+    let window = connect(&home);
+    let session = window.spawn("exec sleep 60").id;
+    signal(first, libc::SIGTERM);
+    assert!(until(|| worker(master).is_some_and(|pid| pid != first)));
+    assert_eq!(connect(&home).sessions(), [session]);
+    let log = std::fs::read_to_string(home.dirs.daemon_log()).unwrap_or_default();
+    assert!(log.contains("SIGTERM: the sessions' last output is written first"), "{log}");
+    assert!(alive(master));
+}
+
 /// Crash after crash, the master waits longer each time: a tenth of a
 /// second, then a second (ten times the first).
 #[test]

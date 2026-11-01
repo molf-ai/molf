@@ -4,8 +4,8 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# Sessions on disk, so that they come back after a reboot (plan restore.md,
-# D327–D336): the open record of each session, its recent output sealed with
+# Sessions on disk, so that they come back after a reboot (D327–D336,
+# spec/daemon.md DM12–DM12e): the open record of each session, its recent output sealed with
 # a key from the system's keyring, the one thread that writes and deletes
 # them, and the loader for the daemon's start.
 #
@@ -32,8 +32,10 @@ ring = "0.17"
 [target.'cfg(target_os = "linux")'.dependencies]
 # `unstable` is its D-Bus API under the wrapper: the wrapper connects only
 # through this process's environment, and the bus wanted is the one the
-# daemon was started with (keys/secret_service.rs).
-oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto", "unstable"] }
+# daemon was started with (keys/secret_service.rs). Pinned exactly because
+# of it: an unstable API may change in any release, and a change must be a
+# decision, not a `cargo update`.
+oo7 = { version = "=0.6.0", default-features = false, features = ["async-std", "native_crypto", "unstable"] }
 async-io = "2"
 futures-lite = "2"
 
@@ -42,6 +44,11 @@ security-framework = "3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+
+[features]
+# `keys::testing`: a keyring in memory that answers what a test tells it.
+# For the tests of this crate and the daemon's, never in a release build.
+testing = []
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,10 +1,11 @@
 //! A keyring in memory, for tests here and in the daemon: every answer a
-//! real one can give, on demand.
+//! real one can give, on demand. Built only for tests (the `testing`
+//! feature): a release daemon has no keyring that answers what it is told.
 
 use std::sync::Mutex;
 use std::time::Duration;
 
-use super::{Key, KeyStore, Lookup};
+use super::{Failure, Key, KeyStore, Keys, Lookup, UnlockError};
 
 /// What [`MemoryKeys`] answers to a lookup.
 #[derive(Debug, Clone)]
@@ -14,19 +15,24 @@ pub enum Answer {
     Locked,
     NoStore,
     Failed,
-    /// An item under our name that is not a key.
-    Garbage,
-    /// Answers "locked", but only after this long.
-    Silent(Duration),
+    /// Answers as the inner answer, but only after this long.
+    Slow(Duration, Box<Answer>),
+}
+
+struct State {
+    answer: Answer,
+    created: usize,
+    looks: usize,
+    unlock: Result<(), UnlockError>,
 }
 
 pub struct MemoryKeys {
-    state: Mutex<(Answer, usize)>,
+    state: Mutex<State>,
 }
 
 impl MemoryKeys {
     pub fn new(answer: Answer) -> Self {
-        Self { state: Mutex::new((answer, 0)) }
+        Self { state: Mutex::new(State { answer, created: 0, looks: 0, unlock: Ok(()) }) }
     }
 
     pub fn holding(key: Key) -> Self {
@@ -35,50 +41,58 @@ impl MemoryKeys {
 
     /// Change what it answers from now on: lock it, empty it.
     pub fn answer(&self, answer: Answer) {
-        self.state.lock().unwrap().0 = answer;
+        self.state.lock().unwrap().answer = answer;
+    }
+
+    /// How the next unlocks end; a successful one opens a locked store.
+    pub fn unlock_ends(&self, result: Result<(), UnlockError>) {
+        self.state.lock().unwrap().unlock = result;
+    }
+
+    /// How many times it was asked.
+    pub fn looks(&self) -> usize {
+        self.state.lock().unwrap().looks
     }
 
     /// How many keys were created in it.
     pub fn created(&self) -> usize {
-        self.state.lock().unwrap().1
-    }
-
-    pub fn key(&self) -> Option<Key> {
-        match &self.state.lock().unwrap().0 {
-            Answer::Holds(key) => Some(key.clone()),
-            _ => None,
-        }
+        self.state.lock().unwrap().created
     }
 }
 
 impl KeyStore for MemoryKeys {
     fn lookup(&self) -> Lookup {
-        let answer = self.state.lock().unwrap().0.clone();
+        let mut answer = {
+            let mut state = self.state.lock().unwrap();
+            state.looks += 1;
+            state.answer.clone()
+        };
+        while let Answer::Slow(delay, inner) = answer {
+            std::thread::sleep(delay);
+            answer = *inner;
+        }
         match answer {
-            Answer::Holds(key) => Lookup::Found(key),
+            Answer::Holds(key) => Lookup::Found(Keys::one(key)),
             Answer::Empty => Lookup::NoItem,
             Answer::Locked => Lookup::Locked,
             Answer::NoStore => Lookup::NoStore("no keyring in this test".into()),
-            Answer::Failed => Lookup::Failed("the test keyring fails".into()),
-            Answer::Garbage => Lookup::Failed("the item is not a key".into()),
-            Answer::Silent(delay) => {
-                std::thread::sleep(delay);
-                Lookup::Locked
-            }
+            Answer::Failed => Lookup::Failed(Failure::Service("the test keyring fails".into())),
+            Answer::Slow(..) => unreachable!("unwound above"),
         }
     }
 
-    fn create(&self, key: &Key) -> Result<(), String> {
+    fn create(&self, key: &Key) -> Result<(), Failure> {
         let mut state = self.state.lock().unwrap();
-        state.0 = Answer::Holds(key.clone());
-        state.1 += 1;
+        state.answer = Answer::Holds(key.clone());
+        state.created += 1;
         Ok(())
     }
 
-    fn unlock(&self) -> Result<(), String> {
+    fn unlock(&self) -> Result<(), UnlockError> {
         let mut state = self.state.lock().unwrap();
-        if matches!(state.0, Answer::Locked) {
-            state.0 = Answer::Empty;
+        state.unlock.clone()?;
+        if matches!(state.answer, Answer::Locked) {
+            state.answer = Answer::Empty;
         }
         Ok(())
     }

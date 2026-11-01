@@ -34,6 +34,8 @@
 pub mod app;
 #[cfg(target_os = "linux")]
 pub mod env;
+#[cfg(target_os = "linux")]
+pub mod keyring;
 #[cfg(target_os = "macos")]
 pub mod mac;
 pub mod observer;

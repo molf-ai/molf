@@ -1,13 +1,15 @@
-//! The one thread that writes sessions to disk and deletes them (D335;
-//! plan restore.md, steps 2 and 4).
+//! The one thread that writes sessions to disk and deletes them (D335,
+//! D336; spec/daemon.md DM12a, DM12c).
 //!
 //! A session is *marked* when it appears and when something it would come
 //! back with changes — output, size, folder, name, place in the list — and
-//! written at most once per interval (5 s). Output is captured only when
-//! there was output: an idle session costs nothing. The capture is the
-//! only moment the session's terminal is locked, and under that lock only
-//! text is read (`Term::capture_output`); decoding, compressing, sealing
-//! and the `fsync` happen here, after it is released.
+//! written at most once per interval (5 s). Output is captured when the
+//! session is handed over and then only after there was output: an idle
+//! session costs nothing. The capture is the only moment the session's
+//! terminal is locked (`Term::capture_output`: the text of the primary
+//! screen, or — under a full-screen program — its frame and a snapshot of
+//! the engine); decoding, compressing, sealing and the `fsync` happen here,
+//! after it is released.
 //!
 //! Deleting goes through the same thread on purpose: were it done by the
 //! caller, a write already under way would rename its finished file into
@@ -18,7 +20,9 @@
 //! ends programs the same way — the holder hangs them up, or systemd sends
 //! `SIGTERM` to the whole cgroup — and the only thing that tells the two
 //! apart is time: the daemon gets the same signal within the same seconds
-//! (restore.md, step 4; D336).
+//! (D336). While it waits, the writer holds the exited session itself: if
+//! the stop comes, what is written is the session as it last was, never a
+//! record made up for a session that is gone.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,13 +33,13 @@ use std::time::{Duration, Instant};
 
 use ghostty_vt::Capture;
 
-use crate::keys::Key;
+use crate::keys::Keys;
 use crate::record::{RECORD_VERSION, Record};
 use crate::seal::{Mark, Output};
 use crate::store::Store;
 
-/// The knobs of the writer. Defaults are the plan's assumptions; tests
-/// shrink the times.
+/// The knobs of the writer. Defaults are the spec's assumptions (DM12a,
+/// DM12c); tests shrink the times.
 #[derive(Debug, Clone)]
 pub struct Config {
     /// The least time between two writes of one session (herdr and orca
@@ -59,9 +63,10 @@ impl Default for Config {
 
 /// A session as the writer sees it; the daemon implements it.
 pub trait Session: Send + Sync {
-    /// The open part, as it is now. `id`, `version` and `written` are the
-    /// writer's to fill.
-    fn record(&self) -> Record;
+    /// The open part, as it is now; `None` once the session is gone, and
+    /// then nothing is written for it — what is on disk is its last true
+    /// record. `id`, `version` and `written` are the writer's to fill.
+    fn record(&self) -> Option<Record>;
 
     /// Lock the terminal, `Term::capture_output(lines, rows of the marks)`,
     /// unlock — nothing else under the lock. `None` once the terminal is
@@ -114,9 +119,9 @@ enum Command {
     Add(u64, Arc<dyn Session>, Arc<AtomicU8>),
     Marked(u64),
     Kill(u64),
-    Exited(u64),
+    Exited(u64, Arc<dyn Session>),
     Stopping,
-    Key(Option<Key>),
+    Key(Option<Keys>),
     Output { keep: bool, lines: u64 },
     DeleteAll,
     Flush(SyncSender<()>),
@@ -129,28 +134,31 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// Start the thread. `key` is `None` while the keyring has not given
-    /// one: records are written, output is not, and the output files
+    /// Start the thread. `keys` is `None` while the keyring has not given
+    /// them: records are written, output is not, and the output files
     /// already on disk are left as they are. `report` hears every change
     /// between "writes fail" (`Some(why)`) and "writes succeed again"
     /// (`None`), for the daemon's "attention".
     pub fn start(
         store: Store,
-        key: Option<Key>,
+        keys: Option<Keys>,
         config: Config,
         report: impl Fn(Option<&str>) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("restore-writer".into())
-            .spawn(move || Worker::new(store, key, config, Box::new(report)).run(rx))?;
+            .spawn(move || Worker::new(store, keys, config, Box::new(report)).run(rx))?;
         Ok(Self { tx, thread: Some(thread) })
     }
 
-    /// A session to keep on disk: written as soon as it can be, and then on
-    /// every mark. The same id again replaces the earlier session.
+    /// A session to keep on disk: written as soon as it can be — its
+    /// output too, whatever it already shows: a session handed over when
+    /// restore was turned on, or taken over from a holder, may print
+    /// nothing for hours — and then on every mark. The same id again
+    /// replaces the earlier session.
     pub fn add(&self, id: u64, session: Arc<dyn Session>) -> Handle {
-        let flags = Arc::new(AtomicU8::new(META));
+        let flags = Arc::new(AtomicU8::new(OUTPUT | META));
         let _ = self.tx.send(Command::Add(id, session, flags.clone()));
         Handle { id, flags, tx: self.tx.clone() }
     }
@@ -162,9 +170,11 @@ impl Writer {
 
     /// Its program ended by itself (`exit`, Ctrl+D, a crash): the record
     /// goes after [`Config::exit_grace`], unless [`stopping`](Self::stopping)
-    /// comes first. Nothing more is written for it meanwhile.
-    pub fn exited(&self, id: u64) {
-        let _ = self.tx.send(Command::Exited(id));
+    /// comes first. Nothing more is written for it meanwhile. `last` is the
+    /// session held from now on, strongly — the daemon lets go of it at
+    /// once, and a stop within the grace writes what it last was.
+    pub fn exited(&self, id: u64, last: Arc<dyn Session>) {
+        let _ = self.tx.send(Command::Exited(id, last));
     }
 
     /// The daemon began to stop — a signal, Shut down daemon, `molf --stop`.
@@ -175,11 +185,11 @@ impl Writer {
         let _ = self.tx.send(Command::Stopping);
     }
 
-    /// The keyring answered — after an Unlock, or late. Output is written
-    /// from the next mark on, over what is on disk (restore.md: no
-    /// rewriting the past).
-    pub fn set_key(&self, key: Option<Key>) {
-        let _ = self.tx.send(Command::Key(key));
+    /// The keyring answered — after an Unlock, or late. The first key
+    /// writes every session's screen as it is now, over what is on disk
+    /// (DM12b: no rewriting the past); output is written from then on.
+    pub fn set_keys(&self, keys: Option<Keys>) {
+        let _ = self.tx.send(Command::Key(keys));
     }
 
     /// `sessions.keep_output` and `sessions.keep_output_lines` as they are
@@ -221,7 +231,7 @@ impl Drop for Writer {
 
 struct Worker {
     store: Store,
-    key: Option<Key>,
+    keys: Option<Keys>,
     lines: u64,
     keep_output: bool,
     schedule: Schedule,
@@ -230,10 +240,10 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(store: Store, key: Option<Key>, config: Config, report: Report) -> Self {
+    fn new(store: Store, keys: Option<Keys>, config: Config, report: Report) -> Self {
         Self {
             store,
-            key,
+            keys,
             lines: config.lines,
             keep_output: config.keep_output,
             schedule: Schedule::new(&config),
@@ -268,9 +278,18 @@ impl Worker {
                         self.schedule.remove(id);
                         self.delete(id);
                     }
-                    Command::Exited(id) => self.schedule.exited(id, now),
+                    Command::Exited(id, last) => self.schedule.exited(id, last, now),
                     Command::Stopping => self.schedule.stopping(now),
-                    Command::Key(key) => self.key = key,
+                    Command::Key(keys) => {
+                        // The first key: what every session shows now is
+                        // written under it — one handed over before there
+                        // was a key, or before restore was turned on, may
+                        // print nothing for hours.
+                        if self.keys.is_none() && keys.is_some() {
+                            self.schedule.mark_all(OUTPUT, now);
+                        }
+                        self.keys = keys;
+                    }
                     Command::Output { keep, lines } => {
                         self.lines = lines;
                         if self.keep_output
@@ -318,15 +337,18 @@ impl Worker {
         let Some((session, flags)) = self.schedule.take_flags(id) else {
             return;
         };
+        // Gone without a word — its entry dropped by the daemon before the
+        // writer heard: nothing to write, and what is on disk stays its
+        // last true state.
+        let Some(mut record) = session.record() else { return };
         let mut result = Ok(());
         if flags & OUTPUT != 0
             && self.keep_output
-            && let Some(key) = &self.key
+            && let Some(keys) = &self.keys
             && let Some(output) = output_of(session.as_ref(), id, self.lines)
         {
-            result = self.store.write_output(id, key, &output);
+            result = self.store.write_output(id, keys.sealing(), &output);
         }
-        let mut record = session.record();
         record.id = id;
         record.version = RECORD_VERSION;
         record.written = crate::unix_now();
@@ -410,13 +432,14 @@ impl Schedule {
         }
     }
 
-    fn exited(&mut self, id: u64, now: Instant) {
-        if self.stopping {
-            return;
-        }
+    fn exited(&mut self, id: u64, last: Arc<dyn Session>, now: Instant) {
+        let (stopping, grace) = (self.stopping, self.grace);
         if let Some(entry) = self.entries.get_mut(&id) {
-            entry.delete_at = Some(now + self.grace);
-            entry.due = None;
+            entry.session = last;
+            if !stopping {
+                entry.delete_at = Some(now + grace);
+                entry.due = None;
+            }
         }
     }
 
@@ -431,6 +454,15 @@ impl Schedule {
             if marked {
                 self.marked(id, now);
             }
+        }
+    }
+
+    /// Every session not waiting to be deleted, marked with `flag`.
+    fn mark_all(&mut self, flag: u8, now: Instant) {
+        let ids: Vec<u64> = self.entries.iter().filter(|(_, e)| e.delete_at.is_none()).map(|(id, _)| *id).collect();
+        for id in ids {
+            self.entries[&id].flags.fetch_or(flag, Ordering::AcqRel);
+            self.marked(id, now);
         }
     }
 
@@ -523,8 +555,15 @@ mod tests {
     }
 
     impl Session for TermSession {
-        fn record(&self) -> Record {
-            Record { cwd: Some(PathBuf::from("/home/person")), cols: 80, rows: 24, ..Record::new(self.id) }
+        fn record(&self) -> Option<Record> {
+            Some(Record {
+                name: Some("named".into()),
+                order: 42,
+                cwd: Some(PathBuf::from("/home/person")),
+                cols: 100,
+                rows: 30,
+                ..Record::new(self.id)
+            })
         }
 
         fn capture(&self, lines: u64) -> Option<Captured> {
@@ -538,8 +577,8 @@ mod tests {
         }
     }
 
-    fn key() -> Key {
-        Key::from_bytes(&[9; 32]).unwrap()
+    fn key() -> Keys {
+        Keys::one(crate::keys::Key::from_bytes(&[9; 32]).unwrap())
     }
 
     fn quick() -> Config {
@@ -553,27 +592,33 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(10);
 
+    /// A session is written whole when it is handed over — what it shows
+    /// already included: one that sits idle for hours after restore was
+    /// turned on still comes back with its screen — and after that its
+    /// terminal is read only after output.
     #[test]
-    fn a_session_is_written_when_it_appears_and_its_output_only_after_output() {
+    fn a_session_is_written_whole_when_it_appears_and_read_again_only_after_output() {
         let temp = tempfile::tempdir().unwrap();
         let (writer, store) = started(temp.path(), quick());
         let session = TermSession::new(0x1d, "hello\r\n");
         let handle = writer.add(0x1d, session.clone());
-        assert!(writer.flush(WAIT));
-        assert!(store.dir(0x1d).join("record.json").is_file());
-        assert!(!store.dir(0x1d).join("output.bin").exists(), "no output yet, none written");
-        assert_eq!(session.captures(), 0);
-
-        assert!(writer.flush(WAIT));
-        assert_eq!(session.captures(), 0, "nothing marked, nothing read");
-
-        handle.output();
         assert!(writer.flush(WAIT));
         assert_eq!(session.captures(), 1);
         let saved = store.load(Some(&key()));
         let OutputState::Read(output) = &saved[0].output else { panic!("{:?}", saved[0].output) };
         assert!(String::from_utf8_lossy(&output.history).contains("hello"));
         assert!(saved[0].record.written > 0);
+
+        assert!(writer.flush(WAIT));
+        assert_eq!(session.captures(), 1, "nothing marked, nothing read");
+
+        session.term.lock().unwrap().feed(b"again\r\n");
+        handle.output();
+        assert!(writer.flush(WAIT));
+        assert_eq!(session.captures(), 2);
+        let saved = store.load(Some(&key()));
+        let OutputState::Read(output) = &saved[0].output else { panic!("{:?}", saved[0].output) };
+        assert!(String::from_utf8_lossy(&output.history).contains("again"));
         writer.close();
     }
 
@@ -619,10 +664,11 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let config = Config { exit_grace: Duration::from_millis(200), ..quick() };
         let (writer, store) = started(temp.path(), config);
-        writer.add(1, TermSession::new(1, "a")).output();
+        let session = TermSession::new(1, "a");
+        writer.add(1, session.clone()).output();
         assert!(writer.flush(WAIT));
 
-        writer.exited(1);
+        writer.exited(1, session);
         assert!(writer.flush(WAIT));
         assert!(store.dir(1).exists(), "not before the grace is over");
         std::thread::sleep(Duration::from_millis(500));
@@ -636,13 +682,14 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let config = Config { exit_grace: Duration::from_millis(100), ..quick() };
         let (writer, store) = started(temp.path(), config);
-        writer.add(1, TermSession::new(1, "a")).output();
-        writer.add(2, TermSession::new(2, "b")).output();
+        let (one, two) = (TermSession::new(1, "a"), TermSession::new(2, "b"));
+        writer.add(1, one.clone()).output();
+        writer.add(2, two.clone()).output();
         assert!(writer.flush(WAIT));
 
-        writer.exited(1);
+        writer.exited(1, one);
         writer.stopping();
-        writer.exited(2);
+        writer.exited(2, two);
         std::thread::sleep(Duration::from_millis(400));
         assert!(writer.flush(WAIT));
         assert!(store.dir(1).exists(), "exited before the stop began");
@@ -655,7 +702,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::in_state_dir(temp.path());
         store.write_record(&Record::new(4)).unwrap();
-        store.write_output(4, &key(), &Output { history: b"before the reboot".to_vec(), ..Output::default() }).unwrap();
+        store
+            .write_output(4, key().sealing(), &Output { history: b"before the reboot".to_vec(), ..Output::default() })
+            .unwrap();
         let before = std::fs::read(store.dir(4).join("output.bin")).unwrap();
 
         let writer = Writer::start(store.clone(), None, quick(), |_| {}).unwrap();
@@ -665,7 +714,7 @@ mod tests {
         assert_eq!(std::fs::read(store.dir(4).join("output.bin")).unwrap(), before);
         assert_eq!(session.captures(), 0, "without a key the terminal is not even read");
 
-        writer.set_key(Some(key()));
+        writer.set_keys(Some(key()));
         writer.add(4, session.clone()).output();
         assert!(writer.flush(WAIT));
         assert_ne!(std::fs::read(store.dir(4).join("output.bin")).unwrap(), before, "new output over the old");
@@ -678,7 +727,6 @@ mod tests {
         let (writer, store) = started(temp.path(), quick());
         let session = TermSession::new(2, "secret\r\n");
         let handle = writer.add(2, session.clone());
-        handle.output();
         assert!(writer.flush(WAIT));
         assert!(store.dir(2).join("output.bin").is_file());
 
@@ -721,11 +769,71 @@ mod tests {
         writer.close();
     }
 
+    /// The daemon held its sessions weakly and let an exited one go at
+    /// once; a stop within the grace then wrote a record made up from
+    /// nothing — no name, no folder, 80×24, first in the list. Now the
+    /// writer holds what it was handed at the exit, and the stop writes the
+    /// session as it last was, its last output with it.
+    #[test]
+    fn an_exited_session_kept_by_a_stop_keeps_its_true_record() {
+        struct Weakly(std::sync::Weak<TermSession>);
+        impl Session for Weakly {
+            fn record(&self) -> Option<Record> {
+                self.0.upgrade()?.record()
+            }
+            fn capture(&self, lines: u64) -> Option<Captured> {
+                self.0.upgrade()?.capture(lines)
+            }
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let (writer, store) = started(temp.path(), quick());
+        let session = TermSession::new(5, "first\r\n");
+        let handle = writer.add(5, Arc::new(Weakly(Arc::downgrade(&session))));
+        assert!(writer.flush(WAIT));
+        session.term.lock().unwrap().feed(b"last words\r\n");
+        handle.output();
+        writer.exited(5, session.clone());
+        drop(session);
+        writer.stopping();
+        assert!(writer.flush(WAIT));
+
+        let saved = store.load(Some(&key()));
+        let [saved] = saved.as_slice() else { panic!("{saved:?}") };
+        assert_eq!(saved.record.name.as_deref(), Some("named"));
+        assert_eq!((saved.record.order, saved.record.cols, saved.record.rows), (42, 100, 30));
+        assert_eq!(saved.record.cwd.as_deref(), Some(std::path::Path::new("/home/person")));
+        let OutputState::Read(output) = &saved.output else { panic!("{:?}", saved.output) };
+        assert!(String::from_utf8_lossy(&output.history).contains("last words"));
+        writer.close();
+    }
+
+    /// A session that is gone with nobody saying so is not written at all:
+    /// the disk keeps its last true record.
+    #[test]
+    fn a_session_that_is_gone_is_not_written() {
+        struct Gone;
+        impl Session for Gone {
+            fn record(&self) -> Option<Record> {
+                None
+            }
+            fn capture(&self, _: u64) -> Option<Captured> {
+                None
+            }
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let (writer, store) = started(temp.path(), quick());
+        writer.add(6, Arc::new(Gone));
+        assert!(writer.flush(WAIT));
+        assert!(!store.dir(6).exists());
+        writer.close();
+    }
+
     struct Idle;
 
     impl Session for Idle {
-        fn record(&self) -> Record {
-            Record::new(0)
+        fn record(&self) -> Option<Record> {
+            Some(Record::new(0))
         }
 
         fn capture(&self, _: u64) -> Option<Captured> {
@@ -776,14 +884,14 @@ mod tests {
         for id in [1, 2] {
             schedule.add(id, Arc::new(Idle), Arc::new(AtomicU8::new(0)), t0);
         }
-        schedule.exited(1, t0);
-        schedule.exited(2, t0 + S(5));
+        schedule.exited(1, Arc::new(Idle), t0);
+        schedule.exited(2, Arc::new(Idle), t0 + S(5));
         assert_eq!(schedule.take_due(t0 + S(9), false).0, Vec::<u64>::new());
         assert_eq!(schedule.take_due(t0 + S(10), false).0, [1]);
 
         schedule.stopping(t0 + S(12));
         assert_eq!(schedule.take_due(t0 + S(60), false).0, Vec::<u64>::new(), "the stop called it off");
-        schedule.exited(2, t0 + S(61));
+        schedule.exited(2, Arc::new(Idle), t0 + S(61));
         assert_eq!(schedule.take_due(t0 + S(120), false).0, Vec::<u64>::new(), "and exits during it delete nothing");
     }
 
@@ -791,7 +899,7 @@ mod tests {
     fn an_exited_session_is_not_written_while_it_waits_to_be_deleted() {
         let (mut schedule, t0) = schedule();
         schedule.add(1, Arc::new(Idle), Arc::new(AtomicU8::new(0)), t0);
-        schedule.exited(1, t0);
+        schedule.exited(1, Arc::new(Idle), t0);
         mark(&mut schedule, 1, t0 + S(1));
         assert!(schedule.take_due(t0 + S(2), true).1.is_empty(), "not even by a flush");
 

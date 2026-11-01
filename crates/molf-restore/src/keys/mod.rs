@@ -1,5 +1,5 @@
 //! The key the output is sealed with, and the system keyring it lives in
-//! (D329, D330; plan restore.md, step 3).
+//! (D329, D330; spec/daemon.md DM12b).
 //!
 //! One rule above the rest: **a key is created only when the keyring said
 //! plainly that it has no such item.** A keyring that is locked, silent or
@@ -8,11 +8,15 @@
 //! is touched — neither the key nor the files — and history waits.
 //!
 //! The keyrings: the Secret Service on Linux, the Keychain on macOS, the
-//! Credential Manager on Windows (DPAPI underneath, never locked).
+//! Credential Manager on Windows (DPAPI underneath, never locked). Every
+//! question to one goes through [`Keyring`], one at a time, on a thread of
+//! its own: a lookup and a create can never race each other into two keys,
+//! and on macOS the process-wide "no dialogs" switch of a lookup can never
+//! be up while an unlock wants its dialog.
 
-use std::sync::Arc;
-use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
 mod secret_service;
@@ -29,12 +33,8 @@ mod credentials;
 #[cfg(windows)]
 pub use credentials::CredentialManager;
 
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
-
-/// How long the daemon waits for the keyring at its start (restore.md,
-/// step 5): a keyring that does not answer must not hold back the sessions,
-/// which come back without history instead.
-pub const START_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub const KEY_LEN: usize = 32;
 
@@ -43,12 +43,13 @@ pub const KEY_LEN: usize = 32;
 pub struct Key([u8; KEY_LEN]);
 
 impl Key {
-    /// A fresh key from the system's random source.
-    pub fn generate() -> Result<Self, String> {
+    /// A fresh key from the system's random source; `None` when it failed,
+    /// and then nothing is created rather than a key that might repeat.
+    pub fn generate() -> Option<Self> {
         use ring::rand::SecureRandom;
         let mut bytes = [0u8; KEY_LEN];
-        ring::rand::SystemRandom::new().fill(&mut bytes).map_err(|_| "the system's random source failed")?;
-        Ok(Self(bytes))
+        ring::rand::SystemRandom::new().fill(&mut bytes).ok()?;
+        Some(Self(bytes))
     }
 
     /// `None` for anything that is not exactly a key: an item somebody else
@@ -78,10 +79,38 @@ impl Drop for Key {
     }
 }
 
+/// Every key the keyring holds under molf's name, the oldest first: the
+/// first seals, and all of them are tried to open. More than one is rare —
+/// a copy the person restored, a key made by a build before keys were made
+/// one at a time — and none is ever deleted: output sealed under any of them
+/// still opens, and the same one seals every time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keys(Vec<Key>);
+
+impl Keys {
+    /// `None` for no keys at all.
+    pub fn new(keys: Vec<Key>) -> Option<Self> {
+        (!keys.is_empty()).then_some(Self(keys))
+    }
+
+    pub fn one(key: Key) -> Self {
+        Self(vec![key])
+    }
+
+    /// The key new output is sealed with.
+    pub fn sealing(&self) -> &Key {
+        &self.0[0]
+    }
+
+    pub fn all(&self) -> &[Key] {
+        &self.0
+    }
+}
+
 /// What a keyring answered when asked for the key, without creating it.
 #[derive(Debug)]
 pub enum Lookup {
-    Found(Key),
+    Found(Keys),
     /// The keyring is there, open, and has no such item: the one answer
     /// that allows a new key.
     NoItem,
@@ -89,30 +118,74 @@ pub enum Lookup {
     /// yet, which unlocking creates).
     Locked,
     /// No keyring to ask: no session bus, nothing on it that keeps secrets.
+    /// The detail is for the log.
     NoStore(String),
+    Failed(Failure),
+}
+
+/// Why a keyring that is there gave no key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// Items under molf's name, none of them a key: left as they are.
+    NotAKey,
+    /// The keyring's own error, in its own words — for "Details", never a
+    /// label.
+    Service(String),
+}
+
+/// The items a keyring holds under molf's name, oldest first, as a lookup:
+/// the keys among them, or why there are none. One reading for every
+/// keyring, so that what counts as a key is decided once.
+pub fn lookup_of<B: AsRef<[u8]>>(secrets: impl IntoIterator<Item = B>) -> Lookup {
+    let mut any = false;
+    let mut keys = Vec::new();
+    for secret in secrets {
+        any = true;
+        keys.extend(Key::from_bytes(secret.as_ref()));
+    }
+    match Keys::new(keys) {
+        Some(keys) => Lookup::Found(keys),
+        None if any => Lookup::Failed(Failure::NotAKey),
+        None => Lookup::NoItem,
+    }
+}
+
+/// How an unlock ended without opening the keyring. Codes, not sentences:
+/// the window words them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnlockError {
+    /// The person closed the keyring's own window: they said no, and
+    /// nothing more needs saying.
+    Dismissed,
+    /// There is no keyring here to unlock.
+    NoKeyring,
+    /// The keyring's window was answered and it is locked all the same.
+    StillLocked,
+    /// The keyring's own error, in its own words.
     Failed(String),
 }
 
-/// A system keyring, as molf uses it: one item, the key.
+/// A system keyring, as molf uses it: items under one name, the key. Only
+/// [`Keyring`] calls it, one call at a time.
 pub trait KeyStore: Send + Sync {
-    /// The key, or why not. Never creates anything and never shows a
+    /// The keys, or why not. Never creates anything and never shows a
     /// prompt.
     fn lookup(&self) -> Lookup;
 
     /// Store a new key. Called only after [`lookup`](Self::lookup) said
     /// [`Lookup::NoItem`].
-    fn create(&self, key: &Key) -> Result<(), String>;
+    fn create(&self, key: &Key) -> Result<(), Failure>;
 
     /// Ask the system to unlock the keyring; this may show the system's own
     /// password prompt, and waits until it is answered. Only on the
     /// person's word (`Call::UnlockKeyring`).
-    fn unlock(&self) -> Result<(), String>;
+    fn unlock(&self) -> Result<(), UnlockError>;
 
     /// Call `changed` whenever the keyring may have changed its answer —
-    /// locked, unlocked, an item gone — for the conditions to be worked out
-    /// again. `false` where the keyring gives no such signal; then the
-    /// answer is asked again at start, on a reread of `daemon.json` and
-    /// after Unlock.
+    /// locked, unlocked, an item gone, the keyring itself started — for the
+    /// question to be asked again. `false` where the keyring gives no such
+    /// signal; then the answer is asked again on a reread of `daemon.json`
+    /// and after Unlock.
     fn watch(&self, changed: Box<dyn Fn() + Send + Sync>) -> bool {
         let _ = changed;
         false
@@ -120,104 +193,170 @@ pub trait KeyStore: Send + Sync {
 }
 
 /// The key, or why there is none — what history on disk depends on.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyState {
-    /// `created` when this very call made it: there was none before.
+    /// `created` when this very question made the key: there was none
+    /// before.
     Ready {
-        key: Key,
+        keys: Keys,
         created: bool,
     },
     Locked,
-    NoStore {
-        detail: String,
-    },
-    /// The keyring did not answer in time; asked again later, its answer
-    /// is used from then on.
-    Silent,
-    Failed {
-        detail: String,
-    },
+    NoStore,
+    Failed(Failure),
 }
 
 impl KeyState {
-    pub fn key(&self) -> Option<&Key> {
+    pub fn keys(&self) -> Option<&Keys> {
         match self {
-            KeyState::Ready { key, .. } => Some(key),
+            KeyState::Ready { keys, .. } => Some(keys),
             _ => None,
         }
     }
 }
 
-/// Ask `store` for the key, creating it only on a plain "no such item",
-/// and give up after `timeout` without touching anything.
-///
-/// The question runs on a thread of its own: a keyring that never answers
-/// must not hold up the daemon's start, and a D-Bus call cannot be
-/// cancelled from outside. The thread is left to finish on its own; its
-/// late answer is dropped. If that late answer was "no such item", it
-/// creates the key, which the next call then finds — still never a second
-/// key over an existing one.
-pub fn obtain(store: Arc<dyn KeyStore>, timeout: Duration) -> KeyState {
-    let (answer, answered) = mpsc::sync_channel(1);
-    let asked = std::thread::Builder::new().name("keyring".into()).spawn(move || {
-        let _ = answer.send(resolve(store.as_ref()));
-    });
-    if let Err(error) = asked {
-        return KeyState::Failed { detail: format!("could not ask the keyring: {error}") };
-    }
-    answered.recv_timeout(timeout).unwrap_or(KeyState::Silent)
-}
-
+/// Look, and create a key only on a plain "no such item". After a create
+/// the keyring is asked again, so the keys are always what the keyring
+/// holds — whoever else stored one in the same moment, the same one seals.
 fn resolve(store: &dyn KeyStore) -> KeyState {
     match store.lookup() {
-        Lookup::Found(key) => KeyState::Ready { key, created: false },
+        Lookup::Found(keys) => KeyState::Ready { keys, created: false },
         Lookup::NoItem => {
-            let key = match Key::generate() {
-                Ok(key) => key,
-                Err(detail) => return KeyState::Failed { detail },
+            let Some(key) = Key::generate() else {
+                tracing::warn!("restore: the system's random source failed; no key is made");
+                return KeyState::Failed(Failure::Service("no random source".into()));
             };
-            match store.create(&key) {
-                Ok(()) => {
-                    tracing::info!("restore: the keyring had no key for session output; a new one is stored");
-                    KeyState::Ready { key, created: true }
-                }
-                Err(detail) => KeyState::Failed { detail },
+            if let Err(failure) = store.create(&key) {
+                return state_of(Lookup::Failed(failure));
+            }
+            tracing::info!("restore: the keyring had no key for session output; a new one is stored");
+            match store.lookup() {
+                Lookup::Found(keys) => KeyState::Ready { keys, created: true },
+                // Stored and not found: a keyring that does not keep what
+                // it is given is a failing one, and the key made here is
+                // not used — output sealed with it could never open.
+                Lookup::NoItem => KeyState::Failed(Failure::Service("the stored key is not found".into())),
+                other => state_of(other),
             }
         }
-        Lookup::Locked => KeyState::Locked,
-        Lookup::NoStore(detail) => KeyState::NoStore { detail },
-        Lookup::Failed(detail) => KeyState::Failed { detail },
+        other => state_of(other),
     }
 }
 
-/// What the key's state means for the person (D330), for the daemon to
-/// turn into its conditions: `HistoryNoKeyring`, `HistoryKeyringLocked`,
-/// `HistoryKeyringFailed`, or an `Info` beside the setting.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Availability {
-    Ready,
-    /// A host without a desktop — a server over ssh, no session bus — and
-    /// no keyring: history is quietly not kept there. `Info` at the
-    /// setting, nothing in the icon.
-    NoDesktop,
-    /// A desktop, but nothing on it keeps secrets: "attention".
-    NoKeyring,
-    /// "Attention", with Unlock… among the remedies.
-    Locked,
-    /// A keyring that failed or did not answer: "attention".
-    Failed(String),
+fn state_of(lookup: Lookup) -> KeyState {
+    match lookup {
+        Lookup::Found(keys) => KeyState::Ready { keys, created: false },
+        Lookup::NoItem => KeyState::Failed(Failure::Service("no item after all".into())),
+        Lookup::Locked => KeyState::Locked,
+        Lookup::NoStore(detail) => {
+            tracing::debug!("restore: no keyring: {detail}");
+            KeyState::NoStore
+        }
+        Lookup::Failed(failure) => {
+            tracing::warn!("restore: the keyring failed: {failure:?}");
+            KeyState::Failed(failure)
+        }
+    }
 }
 
-/// `desktop`: whether this host has a desktop by the definition of D321 and
-/// D322 (the daemon's `DesktopSource`) — known to the daemon, not here.
-pub fn availability(state: &KeyState, desktop: bool) -> Availability {
-    match state {
-        KeyState::Ready { .. } => Availability::Ready,
-        KeyState::NoStore { .. } if !desktop => Availability::NoDesktop,
-        KeyState::NoStore { .. } => Availability::NoKeyring,
-        KeyState::Locked => Availability::Locked,
-        KeyState::Silent => Availability::Failed("the keyring did not answer".into()),
-        KeyState::Failed { detail } => Availability::Failed(detail.clone()),
+type Unlocked = Box<dyn FnOnce(Result<(), UnlockError>) + Send>;
+
+enum Ask {
+    Look,
+    Unlock(Unlocked),
+}
+
+/// The last answer and how many there were: [`Keyring::wait`] waits for
+/// the first.
+#[derive(Default)]
+struct Latest {
+    state: Mutex<Option<KeyState>>,
+    answered: Condvar,
+}
+
+/// The one way to the keyring: a thread that asks it one question at a
+/// time and hands every answer on as it comes — a keyring that answers
+/// late is not answered for, its answer is taken whenever it arrives.
+/// Asks that queue up while one is under way are answered by one look.
+pub struct Keyring {
+    asks: Sender<Ask>,
+    latest: Arc<Latest>,
+    store: Arc<dyn KeyStore>,
+}
+
+impl Keyring {
+    /// Starts the thread; nothing is asked until [`ask`](Self::ask).
+    /// `answered` hears each answer, on that thread.
+    pub fn start(store: Arc<dyn KeyStore>, answered: impl Fn(&KeyState) + Send + 'static) -> std::io::Result<Self> {
+        let (asks, questions) = mpsc::channel();
+        let latest = Arc::new(Latest::default());
+        let (asking, telling) = (store.clone(), latest.clone());
+        std::thread::Builder::new()
+            .name("keyring".into())
+            .spawn(move || serve(asking.as_ref(), questions, &telling, &answered))?;
+        Ok(Self { asks, latest, store })
+    }
+
+    /// Look at the keyring (again): the daemon's start, a reread of
+    /// `daemon.json`, a change it signalled.
+    pub fn ask(&self) {
+        let _ = self.asks.send(Ask::Look);
+    }
+
+    /// The system's password window for the keyring; `done` hears how it
+    /// ended, and a look follows it.
+    pub fn unlock(&self, done: impl FnOnce(Result<(), UnlockError>) + Send + 'static) {
+        if let Err(mpsc::SendError(Ask::Unlock(done))) = self.asks.send(Ask::Unlock(Box::new(done))) {
+            done(Err(UnlockError::Failed("the keyring's thread is gone".into())));
+        }
+    }
+
+    /// The answer, waiting at most `timeout` for the first one; `None`
+    /// while the keyring has not answered at all.
+    pub fn wait(&self, timeout: Duration) -> Option<KeyState> {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.latest.state.lock().unwrap();
+        while state.is_none() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            state = self.latest.answered.wait_timeout(state, left).unwrap().0;
+        }
+        state.clone()
+    }
+
+    /// Ask again whenever the keyring says it changed. `false` where it
+    /// does not say.
+    pub fn watch(self: &Arc<Self>) -> bool {
+        let keyring = Arc::downgrade(self);
+        self.store.watch(Box::new(move || {
+            if let Some(keyring) = keyring.upgrade() {
+                keyring.ask();
+            }
+        }))
+    }
+}
+
+fn serve(store: &dyn KeyStore, questions: Receiver<Ask>, latest: &Latest, answered: &dyn Fn(&KeyState)) {
+    while let Ok(first) = questions.recv() {
+        let mut unlocks = Vec::new();
+        for ask in std::iter::once(first).chain(questions.try_iter()) {
+            if let Ask::Unlock(done) = ask {
+                unlocks.push(done);
+            }
+        }
+        for done in unlocks {
+            let result = store.unlock();
+            if let Err(error) = &result {
+                tracing::info!("restore: the keyring was not unlocked: {error:?}");
+            }
+            done(result);
+        }
+        let state = resolve(store);
+        *latest.state.lock().unwrap() = Some(state.clone());
+        latest.answered.notify_all();
+        answered(&state);
     }
 }
 
@@ -254,12 +393,12 @@ impl KeyStore for NoKeyring {
         Lookup::NoStore("no keyring on this system".into())
     }
 
-    fn create(&self, _: &Key) -> Result<(), String> {
-        Err("no keyring on this system".into())
+    fn create(&self, _: &Key) -> Result<(), Failure> {
+        Err(Failure::Service("no keyring on this system".into()))
     }
 
-    fn unlock(&self) -> Result<(), String> {
-        Err("no keyring on this system".into())
+    fn unlock(&self) -> Result<(), UnlockError> {
+        Err(UnlockError::NoKeyring)
     }
 }
 
@@ -268,48 +407,99 @@ mod tests {
     use super::testing::{Answer, MemoryKeys};
     use super::*;
 
+    fn key(byte: u8) -> Key {
+        Key::from_bytes(&[byte; KEY_LEN]).unwrap()
+    }
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    fn keyring(store: &Arc<MemoryKeys>) -> Keyring {
+        Keyring::start(store.clone(), |_| {}).unwrap()
+    }
+
     #[test]
     fn a_key_is_created_only_on_no_such_item_and_found_after() {
         let store = Arc::new(MemoryKeys::new(Answer::Empty));
-        let KeyState::Ready { key: first, created: true } = obtain(store.clone(), START_TIMEOUT) else {
+        let keyring = keyring(&store);
+        keyring.ask();
+        let Some(KeyState::Ready { keys: first, created: true }) = keyring.wait(WAIT) else {
             panic!("an empty keyring gets a key");
         };
-        let KeyState::Ready { key: again, created: false } = obtain(store.clone(), START_TIMEOUT) else {
-            panic!("the stored key is found");
-        };
-        assert_eq!(first, again);
+        let again = resolve(store.as_ref());
+        assert_eq!(again, KeyState::Ready { keys: first, created: false });
         assert_eq!(store.created(), 1);
     }
 
     #[test]
-    fn a_locked_failing_absent_or_silent_keyring_gets_no_new_key() {
-        for (answer, expect) in [
-            (Answer::Locked, "Locked"),
-            (Answer::NoStore, "NoStore"),
-            (Answer::Failed, "Failed"),
-            (Answer::Silent(Duration::from_millis(400)), "Silent"),
-        ] {
-            let store = Arc::new(MemoryKeys::new(answer));
-            let state = obtain(store.clone(), Duration::from_millis(100));
-            assert!(format!("{state:?}").starts_with(expect), "{state:?}");
-            assert!(state.key().is_none());
-            assert_eq!(store.created(), 0, "{expect}: no key is created");
+    fn a_locked_failing_or_absent_keyring_gets_no_new_key() {
+        for answer in [Answer::Locked, Answer::NoStore, Answer::Failed] {
+            let store = Arc::new(MemoryKeys::new(answer.clone()));
+            let state = resolve(store.as_ref());
+            assert!(state.keys().is_none(), "{answer:?}: {state:?}");
+            assert_eq!(store.created(), 0, "{answer:?}: no key is created");
         }
     }
 
+    /// One reading of what a keyring holds, for all three of them: keys
+    /// oldest first, an item that is not a key passed over, and nothing but
+    /// such items a failure — never "no item", which would make a new key
+    /// beside them.
     #[test]
-    fn an_item_that_is_not_a_key_is_neither_used_nor_replaced() {
-        let store = Arc::new(MemoryKeys::new(Answer::Garbage));
-        assert!(matches!(obtain(store.clone(), START_TIMEOUT), KeyState::Failed { .. }));
-        assert_eq!(store.created(), 0);
+    fn what_a_keyring_holds_reads_as_keys_or_as_not_a_key() {
+        assert!(matches!(lookup_of(Vec::<Vec<u8>>::new()), Lookup::NoItem));
+        let Lookup::Found(keys) = lookup_of([vec![1; KEY_LEN], b"not a key".to_vec(), vec![2; KEY_LEN]]) else {
+            panic!("two keys among them");
+        };
+        assert_eq!(keys.all(), [key(1), key(2)]);
+        assert_eq!(keys.sealing(), &key(1));
+        assert!(matches!(lookup_of([b"short".to_vec()]), Lookup::Failed(Failure::NotAKey)));
+        assert!(matches!(lookup_of([vec![0; KEY_LEN + 1]]), Lookup::Failed(Failure::NotAKey)));
     }
 
+    /// A keyring that answers after the daemon stopped waiting is not
+    /// forgotten: its answer comes, and is the answer from then on.
     #[test]
-    fn a_host_without_a_desktop_only_informs() {
-        let none = KeyState::NoStore { detail: "no session bus".into() };
-        assert_eq!(availability(&none, false), Availability::NoDesktop);
-        assert_eq!(availability(&none, true), Availability::NoKeyring);
-        assert_eq!(availability(&KeyState::Locked, false), Availability::Locked);
-        assert!(matches!(availability(&KeyState::Silent, true), Availability::Failed(_)));
+    fn a_late_answer_is_taken_when_it_comes() {
+        let store =
+            Arc::new(MemoryKeys::new(Answer::Slow(Duration::from_millis(300), Box::new(Answer::Holds(key(4))))));
+        let (heard, hear) = mpsc::channel();
+        let keyring = Keyring::start(store.clone(), move |state| {
+            let _ = heard.send(state.clone());
+        })
+        .unwrap();
+        keyring.ask();
+        assert_eq!(keyring.wait(Duration::from_millis(50)), None, "not yet");
+        let late = hear.recv_timeout(WAIT).expect("the late answer is heard");
+        assert_eq!(late.keys().map(Keys::sealing), Some(&key(4)));
+        assert_eq!(keyring.wait(Duration::ZERO), Some(late));
+    }
+
+    /// Asks that pile up while the keyring is slow — the start, a reread,
+    /// the keyring's own signal — are one look after the one under way, and
+    /// an empty keyring gets exactly one key however many asked.
+    #[test]
+    fn asks_made_together_make_one_key() {
+        let store = Arc::new(MemoryKeys::new(Answer::Slow(Duration::from_millis(100), Box::new(Answer::Empty))));
+        let looks = Arc::new(Mutex::new(0));
+        let counted = looks.clone();
+        let keyring = Keyring::start(store.clone(), move |_| *counted.lock().unwrap() += 1).unwrap();
+        for _ in 0..10 {
+            keyring.ask();
+        }
+        assert!(matches!(keyring.wait(WAIT), Some(KeyState::Ready { .. })));
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(store.created(), 1);
+        assert!(*looks.lock().unwrap() <= 2, "{} looks for ten asks", looks.lock().unwrap());
+    }
+
+    /// Unlock goes through the same thread, and a look follows it.
+    #[test]
+    fn an_unlock_is_followed_by_a_look() {
+        let store = Arc::new(MemoryKeys::new(Answer::Locked));
+        let keyring = keyring(&store);
+        let (done, unlocked) = mpsc::channel();
+        keyring.unlock(move |result| done.send(result).unwrap());
+        assert_eq!(unlocked.recv_timeout(WAIT).unwrap(), Ok(()));
+        assert!(matches!(keyring.wait(WAIT), Some(KeyState::Ready { created: true, .. })));
     }
 }

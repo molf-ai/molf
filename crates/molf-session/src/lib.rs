@@ -142,7 +142,7 @@ pub struct Launch {
     /// Where the session's holder lives and what it is.
     pub hold: HoldPlace,
     /// What the engine shows before the program's first byte: output
-    /// brought back after a reboot (plan restore.md, step 5). Fed to the
+    /// brought back after a reboot (spec/daemon.md DM12d). Fed to the
     /// engine only — the program never sees it and nothing in it is
     /// answered — and before the first checkpoint, so the holder keeps it
     /// from the start.
@@ -196,7 +196,9 @@ pub(crate) struct Kept {
 pub struct Adopted {
     pub session: Session,
     /// The snapshot the holder kept could not be read — another engine,
-    /// garbage — or does not reach the tail, and the screen starts clean.
+    /// garbage — or does not reach the tail, and the screen starts clean,
+    /// a `Restored` mark without a time on its first row saying so (D330).
+    /// A full-screen program is to be made to draw itself again.
     pub history_lost: bool,
 }
 
@@ -578,7 +580,15 @@ impl Session {
         // the tail moves anything; on a clean screen there is nothing to
         // hang them on.
         let kept_marks = if history_lost || snapshot.is_empty() { Vec::new() } else { saved_marks };
-        let mut placed = marks::place(&term, kept_marks);
+        let mut placed = marks::Marks::place(&term, kept_marks);
+        // What was lost is said where it was lost, as restoring from disk
+        // says it: a mark the viewer words, on a blank row above whatever
+        // the program prints next — never text in the output, which a
+        // search would find and the program never wrote (D330).
+        if history_lost {
+            placed.at_cursor(&term, MarkKind::Restored { written: None });
+            term.feed(b"\r\n");
+        }
         // Before the hooks are set and before the reader runs: no hook
         // answers a query in it, no event is told of it, and the program's
         // first output lands under it. `fed` stays where it is: these bytes
@@ -586,11 +596,7 @@ impl Session {
         for piece in &launch.prelude {
             match piece {
                 Prelude::Text(bytes) => term.feed(bytes),
-                Prelude::Mark(kind) => {
-                    if let Some(pin) = term.cursor_row().and_then(|row| term.track_row(row)) {
-                        placed.push((pin, *kind));
-                    }
-                }
+                Prelude::Mark(kind) => placed.at_cursor(&term, *kind),
             }
         }
         let shared = Arc::new_cyclic(|weak| {
@@ -740,7 +746,7 @@ impl Session {
             };
             // In the numbering of these rows, read under the same lock.
             let last = scrollbar.offset + scrollbar.len + n;
-            let mut marks = marks::on_view(&term, &mut self.shared.marks.lock().unwrap());
+            let mut marks = self.shared.marks.lock().unwrap().on_view(&term);
             marks.retain(|(row, _)| (first..last).contains(row));
             (scrollbar, term.history_revision(), above, below, marks)
         };
@@ -759,15 +765,6 @@ impl Session {
         self.terminal.resize(new);
         drop(size);
         self.checkpoint();
-    }
-
-    /// A line of the daemon's own on the screen, dimmed, which the program
-    /// never sees: what is said when the earlier screen could not be
-    /// restored. Not output: it moves no offset the holder counts.
-    pub fn say(&self, text: &str) {
-        let line = format!("\x1b[2m{text}\x1b[0m\r\n");
-        self.shared.term.lock().unwrap().feed(line.as_bytes());
-        self.shared.emit(Event::Output);
     }
 
     /// The first half of telling the program its size changed: one row

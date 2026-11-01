@@ -205,7 +205,7 @@ impl Hub {
     /// 8. the rest taken, in the order they were made (S3).
     ///
     /// Returns what the sessions on disk must not be brought back over
-    /// (restore.md, step 5).
+    /// (DM12d).
     pub fn adopt_holders(self: &Arc<Self>) -> Adoption {
         let mut found: Vec<PathBuf> = std::fs::read_dir(self.dirs.holders())
             .into_iter()
@@ -278,7 +278,7 @@ impl Hub {
                 tracing::info!(session = id, ?exit, "ended while no daemon listened");
                 pending.release();
                 // It ended by itself: not brought back, and its record goes
-                // as an exit's would (restore.md, step 4).
+                // as an exit's would (DM12c).
                 ended.push(id);
                 continue;
             }
@@ -350,8 +350,10 @@ impl Hub {
         match Session::adopt(pending, PtyId(id.0), &launch, read_until, listener) {
             Ok(adopted) => {
                 let session = Arc::new(adopted.session);
+                // The engine's screen started clean, the mark that says so
+                // on its first row (`Session::adopt`); the program is made
+                // to draw itself again over it.
                 if adopted.history_lost {
-                    session.say(&self.words.history_lost);
                     session.nudge();
                     let nudged = session.clone();
                     self.clock.after(NUDGE_FOR, move || nudged.unnudge());

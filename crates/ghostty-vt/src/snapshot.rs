@@ -76,9 +76,16 @@ impl Term {
     /// Screens, history, modes, cursor and an unfinished escape sequence, as
     /// one blob headed by the engine's commit.
     pub fn snapshot(&self) -> Result<Vec<u8>, SnapshotError> {
+        self.snapshot_after(Vec::new())
+    }
+
+    /// [`snapshot`](Self::snapshot), appended to `head`: whoever keeps
+    /// something of its own in front of the engine's blob — a session its
+    /// marks — copies the engine's bytes once, not twice.
+    pub fn snapshot_after(&self, mut blob: Vec<u8>) -> Result<Vec<u8>, SnapshotError> {
         let (mut ptr, mut len) = (std::ptr::null_mut::<u8>(), 0usize);
         check(unsafe { ghostty_snapshot_encode_alloc(self.raw, std::ptr::null(), &mut ptr, &mut len) })?;
-        let mut blob = Vec::with_capacity(1 + ENGINE.len() + len);
+        blob.reserve_exact(1 + ENGINE.len() + len);
         blob.push(ENGINE.len() as u8);
         blob.extend_from_slice(ENGINE.as_bytes());
         blob.extend_from_slice(unsafe { std::slice::from_raw_parts(ptr, len) });

@@ -497,8 +497,9 @@ mod adoption {
         adopted.session.kill();
     }
 
-    /// A snapshot this engine cannot read: a clean screen, the daemon's line
-    /// on it, and the program alive.
+    /// A snapshot this engine cannot read: a clean screen, a `Restored`
+    /// mark without a time on its first row — words the viewer chooses, not
+    /// text in the output — and the program alive.
     #[test]
     fn an_unreadable_snapshot_leaves_a_line_and_a_living_program() {
         let launch = probe(&["print", "before\\n", "print", "ready>", "read-line", "print", "after-go", "sleep", "30"]);
@@ -517,13 +518,50 @@ mod adoption {
         let (listen, _) = listener();
         let adopted = Session::adopt(pending, id, &launch, fed, listen).unwrap();
         assert!(adopted.history_lost);
-        adopted.session.say("Earlier output could not be restored.");
-        let screen = frame_text(&adopted.session.frame());
-        assert!(screen.contains("Earlier output could not be restored."), "{screen}");
+        let snapshot = adopted.session.frame_snapshot(0);
+        assert_eq!(snapshot.marks, [(0, MarkKind::Restored { written: None })]);
+        let screen = frame_text(&snapshot.frame);
         assert!(!screen.contains("before"), "{screen}");
+        assert!(!screen.contains("restored"), "no words in the output: {screen}");
         assert_eq!(adopted.session.child_id(), child);
         adopted.session.write(b"\r").unwrap();
         wait_screen(&adopted.session, "after-go");
+        adopted.session.kill();
+    }
+
+    /// D330: a mark under the alternate screen — vim open over restored
+    /// output — is kept by a capture for the disk and by a checkpoint, and
+    /// a daemon that takes the session over while vim is still open puts
+    /// it back on its row once vim is gone. Before, both dropped it: a
+    /// mark was read only while it was on view.
+    #[test]
+    fn a_mark_outlives_a_full_screen_program_and_a_takeover_under_it() {
+        let mut launch =
+            probe(&["print", "\\e[?1049hvim-frame", "read-line", "print", "\\e[?1049lback", "sleep", "30"]);
+        let kind = MarkKind::Restored { written: Some(7) };
+        launch.prelude =
+            vec![Prelude::Text(b"one\r\ntwo\r\n".to_vec()), Prelude::Mark(kind), Prelude::Text(b"\r\n".to_vec())];
+        let id = PtyId(106);
+        let (listen, _events) = listener();
+        let session = Session::spawn(id, launch.clone(), listen).unwrap();
+        wait_screen(&session, "vim-frame");
+        let (capture, kinds) = session.capture_output(100).expect("captured");
+        assert_eq!(kinds, [kind]);
+        let saved = capture.finish().unwrap();
+        assert_eq!(saved.marks, [Some(2)], "on the blank line under two");
+        assert!(saved.frame.is_some());
+
+        session.checkpoint();
+        let fed = session.fed();
+        session.abandon();
+        let pending = Session::connect(&socket_of(&launch), PATIENCE).unwrap();
+        let (listen, _) = listener();
+        let adopted = Session::adopt(pending, id, &launch, fed, listen).unwrap();
+        assert!(!adopted.history_lost);
+        assert_eq!(adopted.session.frame_snapshot(0).marks, [], "not on view under vim");
+        adopted.session.write(b"\r").unwrap();
+        wait_screen(&adopted.session, "back");
+        assert_eq!(adopted.session.frame_snapshot(0).marks, [(2, kind)]);
         adopted.session.kill();
     }
 

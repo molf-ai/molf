@@ -1,13 +1,18 @@
 //! A session's recent output as text, for bringing it back after a reboot
-//! (plan restore.md, D334, D335).
+//! (D334, D335; spec/daemon.md DM12a).
 //!
 //! Two halves, split by the terminal's lock. [`Term::capture_output`] runs
-//! under it and only reads: the last lines of the primary screen as VT, or —
-//! while a full-screen program holds the alternate screen — that program's
-//! frame and a snapshot. [`Capture::finish`] runs anywhere else: it owns
-//! nothing of the terminal, so the expensive part (decoding the snapshot,
-//! leaving the alternate screen in a copy, formatting the primary history)
-//! never makes the session's output wait.
+//! under it and only reads. On the primary screen that is the last lines as
+//! VT, already final. While a full-screen program holds the alternate
+//! screen it is more: the program's frame and a snapshot of the whole
+//! engine — the primary history is not on view, and the engine formats
+//! only the screen on view (write-cost.md: 6.4 ms for the snapshot of a
+//! busy session). No cache instead: `:!cmd` in vim writes to the primary
+//! screen and returns within one chunk of output, which no "screen
+//! changed" flag sees (D335). [`Capture::finish`] runs anywhere else: it
+//! owns nothing of the terminal, so the expensive part — decoding the
+//! snapshot, leaving the alternate screen in a copy, formatting its
+//! primary history, 17 ms — never makes the session's output wait.
 //!
 //! A child of `grid` rather than a module of its own: the selection, the grid
 //! references and the formatter call are `grid`'s, and a second copy of
@@ -15,14 +20,11 @@
 
 use std::os::raw::c_int;
 
-use super::{Selection, SelectionFormatOptions, active_screen, ghostty_terminal_selection_format_alloc};
+use super::{Selection, SelectionFormatOptions, ghostty_terminal_selection_format_alloc};
 use crate::{Pos, SUCCESS, SnapshotError, Term, ghostty_free};
 
 // GhosttyFormatterFormat
 const FORMAT_VT: c_int = 1;
-
-// GhosttyTerminalScreen
-const SCREEN_PRIMARY: c_int = 0;
 
 /// Resets every mode of the alternate screen family, so it brings back the
 /// primary screen whichever of `?47`, `?1047` or `?1049` the program used.
@@ -46,9 +48,10 @@ pub enum Capture {
     /// The primary screen was active: the text is already final.
     Primary(SavedOutput),
     /// A full-screen program was on: its frame, and the whole terminal to
-    /// find the primary history in. Snapshotted on every capture rather than
-    /// cached: `:!cmd` in vim writes to the primary screen and returns
-    /// within one chunk of output, which no "screen changed" counter sees.
+    /// find the primary history in — the one capture that takes a snapshot
+    /// under the lock. Snapshotted every time rather than cached: `:!cmd`
+    /// in vim writes to the primary screen and returns within one chunk of
+    /// output, which no "screen changed" counter sees.
     Alternate { frame: Vec<u8>, snapshot: Vec<u8>, lines: u64, marks: Vec<u64> },
 }
 
@@ -73,10 +76,10 @@ impl Term {
     /// writes to the terminal or makes it compress again.
     ///
     /// `marks` are absolute rows of the primary screen (the rows the
-    /// `Restored` captions sit on); their lines in the history come back in
-    /// the same order.
+    /// `Restored` captions sit on, `TrackedRow::row`), whichever screen is
+    /// on view; their lines in the history come back in the same order.
     pub fn capture_output(&self, lines: u64, marks: &[u64]) -> Result<Capture, SnapshotError> {
-        if active_screen(self.raw) == SCREEN_PRIMARY {
+        if self.primary_on_view() {
             return Ok(Capture::Primary(self.primary_tail(lines, marks)));
         }
         let (_, rows) = self.size();

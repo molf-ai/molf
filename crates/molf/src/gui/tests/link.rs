@@ -348,7 +348,6 @@ fn shut_down_daemon_with_a_program_running_asks_first(cx: &mut TestAppContext) {
     assert_eq!(sessions(cx).len(), 2, "nothing stopped yet");
     assert_eq!(daemon.0.stops.get(), 0);
     assert!(daemon.0.calls.borrow().iter().any(|call| matches!(call, Call::SubscribeDaemonSettings)));
-    assert_eq!(cx.update(|cx| shell::shell(cx).read(cx).returns()), shell::Returns::Output);
 
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.shut_down_daemon_now(cx)));
     cx.run_until_parked();
@@ -357,32 +356,68 @@ fn shut_down_daemon_with_a_program_running_asks_first(cx: &mut TestAppContext) {
 }
 
 /// The question before Shut down daemon, asked with `sessions` of
-/// daemon.json as given: what it says comes back.
-fn shut_down_question(cx: &mut TestAppContext, sessions_json: serde_json::Value) -> shell::Returns {
+/// daemon.json as given and with what the daemon says of its keyring: the
+/// sentence the dialog shows.
+fn shut_down_question(
+    cx: &mut TestAppContext,
+    sessions_json: serde_json::Value,
+    conditions: Vec<molf_proto::Condition>,
+) -> String {
     let daemon = Daemon::default();
     let mut json = daemon.0.daemon_settings().values;
     json["sessions"] = sessions_json;
     *daemon.0.daemon_json.borrow_mut() = Some(json);
     let window = start_with(cx, 1, daemon.clone());
+    super::problems::say(cx, crate::gui::table::LOCAL, conditions);
     daemon.0.busy.borrow_mut().insert(1);
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.shut_down_daemon(Some(window), cx)));
     cx.run_until_parked();
     assert!(dialog_open(cx, window), "the question");
-    cx.update(|cx| shell::shell(cx).read(cx).returns())
+    cx.update(|cx| shell::shell(cx).read(cx).said.last().cloned()).expect("the question was put")
 }
 
-/// With `sessions.restore: false` the question says the tabs close (D336).
+fn sessions_json(restore: bool, keep_output: bool) -> serde_json::Value {
+    serde_json::json!({ "restore": restore, "keep_output": keep_output, "keep_output_lines": 2000 })
+}
+
+/// What the question promises comes back (D336), each case its own
+/// sentence: the tabs and their output; with `sessions.keep_output:
+/// false` the tabs alone; with `sessions.restore: false` nothing.
 #[gpui_kit::test]
-fn without_restore_the_question_says_the_tabs_close(cx: &mut TestAppContext) {
-    let sessions = serde_json::json!({ "restore": false, "keep_output": true, "keep_output_lines": 2000 });
-    assert_eq!(shut_down_question(cx, sessions), shell::Returns::Nothing);
+fn the_question_says_what_comes_back_by_daemon_json(cx: &mut TestAppContext) {
+    let title = crate::t!("shut-down-confirm-title", running = 1);
+    let output = shut_down_question(cx, sessions_json(true, true), Vec::new());
+    assert_eq!(output, format!("{title} / {}", crate::t!("shut-down-confirm-body", program = "claude")));
 }
 
-/// With `sessions.keep_output: false`, that they come back without output.
 #[gpui_kit::test]
 fn without_output_the_question_says_only_the_tabs_come_back(cx: &mut TestAppContext) {
-    let sessions = serde_json::json!({ "restore": true, "keep_output": false, "keep_output_lines": 2000 });
-    assert_eq!(shut_down_question(cx, sessions), shell::Returns::Tabs);
+    let title = crate::t!("shut-down-confirm-title", running = 1);
+    let tabs = shut_down_question(cx, sessions_json(true, false), Vec::new());
+    assert_eq!(tabs, format!("{title} / {}", crate::t!("shut-down-confirm-body-tabs", program = "claude")));
+}
+
+#[gpui_kit::test]
+fn without_restore_the_question_says_the_tabs_close(cx: &mut TestAppContext) {
+    let title = crate::t!("shut-down-confirm-title", running = 1);
+    let gone = shut_down_question(cx, sessions_json(false, true), Vec::new());
+    assert_eq!(gone, format!("{title} / {}", crate::t!("shut-down-confirm-body-gone", program = "claude")));
+}
+
+/// Output wanted, and the keyring locked: no output is kept now, so the
+/// question promises the tabs alone — it said their output would come
+/// back while the daemon said none was being kept.
+#[gpui_kit::test]
+fn with_the_keyring_locked_the_question_promises_only_the_tabs(cx: &mut TestAppContext) {
+    let locked = molf_proto::Condition {
+        kind: molf_proto::ConditionKind::HistoryKeyringLocked,
+        level: molf_proto::Level::Attention,
+        about: Some(molf_proto::About { key: vec!["sessions".into(), "keep_output".into()], place: None }),
+        remedies: vec![molf_proto::Remedy::UnlockKeyring],
+    };
+    let title = crate::t!("shut-down-confirm-title", running = 1);
+    let said = shut_down_question(cx, sessions_json(true, true), vec![locked]);
+    assert_eq!(said, format!("{title} / {}", crate::t!("shut-down-confirm-body-tabs", program = "claude")));
 }
 
 /// Shut down daemon is the daemon's to carry out: without a link it is

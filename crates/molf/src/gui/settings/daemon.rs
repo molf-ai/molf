@@ -11,7 +11,9 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Styled as _, Subscription,
     Window, div, prelude::*,
 };
-use molf_proto::{AgentState, ConfigFile};
+use molf_proto::AgentState;
+
+use crate::gui::problems::ConfigFile;
 use serde_json::Value;
 
 use super::{
@@ -222,11 +224,13 @@ impl SettingsView {
         // The one Shut down daemon of the tray and the palette (D302,
         // D336): this machine's — another host's daemon is not this
         // window's to stop, so its page has none. What it says comes back
-        // follows the settings above, each case its own sentence.
-        let about = match (kept.restore, kept.keep_output) {
-            (false, _) => t!("settings-shut-down-about-gone"),
-            (true, false) => t!("settings-shut-down-about-tabs"),
-            (true, true) => t!("settings-shut-down-about"),
+        // is what the question will promise (`Shell::returns`): the
+        // settings above and whether the keyring keeps output now, each
+        // case its own sentence.
+        let about = match shell.read(cx).returns() {
+            crate::gui::shell::Returns::Nothing => t!("settings-shut-down-about-gone"),
+            crate::gui::shell::Returns::Tabs => t!("settings-shut-down-about-tabs"),
+            crate::gui::shell::Returns::Output => t!("settings-shut-down-about"),
         };
         let stop = (host == crate::gui::table::LOCAL).then(|| {
             let stop = div().debug_selector(|| "shut-down".into()).child(

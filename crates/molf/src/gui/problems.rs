@@ -7,6 +7,12 @@
 //! the settings window's sidebar. A new kind of condition is a branch here
 //! and a message in the catalogue; no place has to learn it.
 //!
+//! What a button may do is decided here too, once, when a condition is put
+//! into words ([`Fix`]): a daemon's condition can only name its own
+//! `daemon.json` and itself, so no daemon — least of all one of another
+//! machine — can make this window write its own `settings.json` or run a
+//! command of its choosing.
+//!
 //! Every kind of problem is its own whole message; the facts go into its
 //! slots, never a ready-made phrase (L5). The only untranslated text is a
 //! `detail` quoted from a parser or from the system.
@@ -19,7 +25,7 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{AnyElement, App, Hsla, SharedString, Window, div, prelude::*};
-use molf_proto::{About, Condition, ConditionKind, ConfigFile, ConfigProblem, FilePlace, Level, Remedy};
+use molf_proto::{Condition, ConditionKind, ConfigProblem, FilePlace, Level, Remedy, SetLabel};
 use molf_settings::{
     ApplyError, Problem, ProblemKind,
     problem::{ArgumentError, ContextError, KeystrokeError},
@@ -33,6 +39,78 @@ use crate::gui::{
 };
 use crate::t;
 
+/// A file of settings, as the window opens and edits them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConfigFile {
+    Settings,
+    Keymap,
+    /// `daemon.json` of the host the condition or the page is about.
+    Daemon,
+}
+
+/// The setting a condition is about, in the window's terms: a daemon's
+/// condition is about its `daemon.json`, always (`molf_proto::About`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    pub file: ConfigFile,
+    /// The path of the key, as an edit writes it.
+    pub key: Vec<String>,
+    pub place: Option<FilePlace>,
+}
+
+impl About {
+    fn of_daemon(about: &molf_proto::About) -> Self {
+        Self { file: ConfigFile::Daemon, key: about.key.clone(), place: about.place }
+    }
+}
+
+/// What a remedy's button does, resolved when its condition is put into
+/// words: every target is already fixed — which file, which host — so a
+/// click cannot reach anything the condition's own source does not own.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Fix {
+    OpenFile(FileToOpen),
+    /// The settings window on the condition's own setting.
+    ShowSetting,
+    /// A value written into `daemon.json` of `host`, by its daemon.
+    SetDaemon {
+        host: HostId,
+        key: Vec<String>,
+        value: Option<serde_json::Value>,
+        label: SetLabel,
+    },
+    /// This machine's daemon asked to open its keyring.
+    UnlockKeyring,
+}
+
+/// The command whose name and whose `Need::Here` the unlock button has.
+const UNLOCK: &str = "daemon::UnlockKeyring";
+
+impl Fix {
+    /// What a remedy a daemon sent means on this window, for that daemon.
+    /// The one place a remedy of the wire becomes an action — and where a
+    /// command for the daemon's own machine (`Need::Here`) is left out for
+    /// another host: its password window would open on a screen nobody
+    /// here sees (D330).
+    fn of_daemon(host: HostId, remedy: &Remedy) -> Option<Self> {
+        Some(match remedy {
+            Remedy::OpenFile => Fix::OpenFile(FileToOpen::Daemon(host)),
+            Remedy::ShowSetting => Fix::ShowSetting,
+            Remedy::Set { key, value, label } => {
+                Fix::SetDaemon { host, key: key.clone(), value: value.clone(), label: *label }
+            }
+            Remedy::UnlockKeyring => {
+                let here_only =
+                    molf_keymap::command(UNLOCK).is_none_or(|spec| spec.requires.contains(&molf_keymap::Need::Here));
+                if here_only && host != LOCAL {
+                    return None;
+                }
+                Fix::UnlockKeyring
+            }
+        })
+    }
+}
+
 /// A condition as the places show it: put into words once, here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
@@ -45,9 +123,8 @@ pub struct Shown {
     /// The system's or the parser's own words, for "details".
     pub detail: Option<String>,
     pub about: Option<About>,
-    /// What can be done from here: a command only for the daemon's own
-    /// machine (`Need::Here`) is not offered for another host.
-    pub remedies: Vec<Remedy>,
+    /// What can be done from here, the main one first.
+    pub remedies: Vec<Fix>,
 }
 
 impl Shown {
@@ -124,7 +201,11 @@ fn window_problem(problem: &Problem) -> Shown {
         message: message(&problem.kind),
         detail: None,
         // One button, Open file (D330).
-        remedies: if about.is_some() { vec![Remedy::OpenFile] } else { Vec::new() },
+        remedies: match file {
+            Some(ConfigFile::Settings) => vec![Fix::OpenFile(FileToOpen::Settings)],
+            Some(ConfigFile::Keymap) => vec![Fix::OpenFile(FileToOpen::Keymap)],
+            _ => Vec::new(),
+        },
         about,
     }
 }
@@ -155,34 +236,26 @@ fn daemon_condition(host: HostId, condition: &Condition) -> Shown {
         ConditionKind::HistoryKeyringFailed { detail } => {
             (t!("problem-place-history"), t!("condition-history-keyring-failed"), Some(detail.clone()))
         }
+        ConditionKind::HistoryKeyringSilent => {
+            (t!("problem-place-history"), t!("condition-history-keyring-silent"), None)
+        }
+        ConditionKind::HistoryKeyUnusable => (t!("problem-place-history"), t!("condition-history-key-unusable"), None),
         ConditionKind::HistoryNotWritten { detail } => {
             (t!("problem-place-history"), t!("condition-history-not-written"), Some(detail.clone()))
         }
     };
-    let remedies = condition.remedies.iter().filter(|remedy| offered(host, remedy)).cloned().collect();
     Shown {
         host: Some(host),
         level: condition.level,
         place,
         message,
         detail: detail.filter(|detail| !detail.is_empty()),
-        about: condition.about.clone(),
-        remedies,
+        about: condition.about.as_ref().map(About::of_daemon),
+        remedies: condition.remedies.iter().filter_map(|remedy| Fix::of_daemon(host, remedy)).collect(),
     }
 }
 
 const DAEMON_FILE: &str = "daemon.json";
-
-/// A command that only means something on the daemon's own machine — a
-/// password window opens on that machine's screen — is not offered for
-/// another host (D330): nobody in front of this window would see it.
-fn offered(host: HostId, remedy: &Remedy) -> bool {
-    match remedy {
-        Remedy::Command { id, .. } => molf_keymap::command(id)
-            .is_some_and(|spec| host == LOCAL || !spec.requires.contains(&molf_keymap::Need::Here)),
-        _ => true,
-    }
-}
 
 /// The wire's kind as the configuration's own, so that one sentence per
 /// kind serves `daemon.json` and the window's files alike.
@@ -199,17 +272,15 @@ fn config_kind(problem: &ConfigProblem) -> ProblemKind {
 }
 
 /// What a remedy's button says: by its kind, or the command's own name.
-pub fn remedy_label(remedy: &Remedy) -> String {
-    match remedy {
-        Remedy::OpenFile => t!("remedy-open-file"),
-        Remedy::ShowSetting => t!("remedy-show-setting"),
-        Remedy::Set { label: molf_proto::SetLabel::TurnOff, .. } => t!("remedy-turn-off"),
-        Remedy::Command { id, args } => molf_keymap::command(id)
-            .and_then(|spec| {
-                spec.invocations().into_iter().find(|invocation| invocation.args == *args).map(|i| i.label)
-            })
+pub fn remedy_label(fix: &Fix) -> String {
+    match fix {
+        Fix::OpenFile(_) => t!("remedy-open-file"),
+        Fix::ShowSetting => t!("remedy-show-setting"),
+        Fix::SetDaemon { label: SetLabel::TurnOff, .. } => t!("remedy-turn-off"),
+        Fix::UnlockKeyring => molf_keymap::command(UNLOCK)
+            .and_then(|spec| spec.invocations().into_iter().next().map(|invocation| invocation.label))
             .map(crate::i18n::label)
-            .unwrap_or_else(|| id.clone()),
+            .unwrap_or_else(|| UNLOCK.to_string()),
     }
 }
 
@@ -342,17 +413,17 @@ pub fn remedy_buttons(shown: &Shown, id: &str, at_setting: bool) -> Vec<AnyEleme
     shown
         .remedies
         .iter()
-        .filter(|remedy| !(at_setting && **remedy == Remedy::ShowSetting))
+        .filter(|fix| !(at_setting && **fix == Fix::ShowSetting))
         .enumerate()
-        .map(|(index, remedy)| {
+        .map(|(index, fix)| {
             let selector = format!("{id}-remedy-{index}");
-            let (host, about, remedy) = (shown.host, shown.about.clone(), remedy.clone());
+            let (host, about, fix) = (shown.host, shown.about.clone(), fix.clone());
             let button = Button::new(SharedString::from(selector.clone()))
-                .label(SharedString::from(remedy_label(&remedy)))
+                .label(SharedString::from(remedy_label(&fix)))
                 .small()
                 .when(index > 0, |button| button.ghost())
                 .on_click(move |_, window, cx| {
-                    carry_out(host, about.clone(), remedy.clone(), window, cx);
+                    carry_out(host, about.clone(), fix.clone(), cx);
                     // From the dialog the person goes where the button
                     // points; beside a setting they stay.
                     if !at_setting {
@@ -365,40 +436,23 @@ pub fn remedy_buttons(shown: &Shown, id: &str, at_setting: bool) -> Vec<AnyEleme
 }
 
 /// What a remedy's click does: the file opened, the setting shown, a value
-/// written, a command run — on the host the condition came from.
-pub fn carry_out(host: Option<HostId>, about: Option<About>, remedy: Remedy, window: &mut Window, cx: &mut App) {
-    let on = host.unwrap_or(LOCAL);
-    match remedy {
-        Remedy::OpenFile => {
-            let Some(about) = about else { return };
-            shell::later(cx, move |shell, cx| {
-                let file = match about.file {
-                    ConfigFile::Settings => FileToOpen::Settings,
-                    ConfigFile::Keymap => FileToOpen::Keymap,
-                    ConfigFile::Daemon => FileToOpen::Daemon(on),
-                };
-                let window = shell.active_window();
-                shell.open_config_file(file, window, cx);
-            });
-        }
-        Remedy::ShowSetting => {
+/// written, the keyring unlocked — each where the condition came from,
+/// fixed when it was put into words.
+pub fn carry_out(host: Option<HostId>, about: Option<About>, fix: Fix, cx: &mut App) {
+    match fix {
+        Fix::OpenFile(file) => shell::later(cx, move |shell, cx| {
+            let window = shell.active_window();
+            shell.open_config_file(file, window, cx);
+        }),
+        Fix::ShowSetting => {
             if let Some(about) = about {
                 crate::gui::settings::show(about, host, cx);
             }
         }
-        Remedy::Set { key, value, .. } => {
-            let Some(about) = about else { return };
-            shell::later(cx, move |shell, cx| match about.file {
-                ConfigFile::Daemon => shell.edit_daemon_on(on, vec![molf_proto::SettingEdit { path: key, value }], cx),
-                ConfigFile::Settings => shell.edit_settings(vec![molf_settings::Edit::new(key, value)], cx),
-                // A binding is not a value to set from a button.
-                ConfigFile::Keymap => {}
-            });
-        }
-        Remedy::Command { id, args } => match cx.build_action(&id, args) {
-            Ok(action) => window.dispatch_action(action, cx),
-            Err(error) => tracing::warn!(command = %id, "a remedy names no command: {error}"),
-        },
+        Fix::SetDaemon { host, key, value, .. } => shell::later(cx, move |shell, cx| {
+            shell.edit_daemon_on(host, vec![molf_proto::SettingEdit { path: key, value }], cx)
+        }),
+        Fix::UnlockKeyring => shell::later(cx, |shell, cx| shell.unlock_keyring(cx)),
     }
 }
 
@@ -489,23 +543,59 @@ mod tests {
         let unknown = window_problem(&problem(ProblemKind::UnknownKey { key: "terminal.x".into(), near: None }));
         assert_eq!(unknown.level, Level::Attention);
         assert_eq!(unknown.about.map(|about| about.key), Some(vec!["terminal".to_string(), "x".to_string()]));
-        assert_eq!(unknown.remedies, [Remedy::OpenFile]);
+        assert_eq!(unknown.remedies, [Fix::OpenFile(FileToOpen::Settings)]);
         let built_in = Problem { file: "default-linux.json", place: None, kind: ProblemKind::BadBinding };
         assert_eq!(window_problem(&built_in).remedies, [], "nothing of the person's to open");
     }
 
     /// D330: a command for the daemon's own machine is not offered for
-    /// another host; the rest are.
+    /// another host; the rest are, each bound to the host it came from.
     #[test]
-    fn unlocking_is_offered_only_for_this_machine() {
+    fn unlocking_is_offered_only_for_this_machine_and_the_rest_act_on_their_host() {
+        let turn_off = Remedy::Set {
+            key: vec!["sessions".into(), "keep_output".into()],
+            value: Some(false.into()),
+            label: SetLabel::TurnOff,
+        };
         let condition = Condition {
             kind: ConditionKind::HistoryKeyringLocked,
             level: Level::Attention,
             about: None,
-            remedies: vec![Remedy::Command { id: "daemon::UnlockKeyring".into(), args: None }, Remedy::ShowSetting],
+            remedies: vec![Remedy::UnlockKeyring, Remedy::ShowSetting, turn_off, Remedy::OpenFile],
         };
-        assert_eq!(daemon_condition(LOCAL, &condition).remedies.len(), 2);
-        assert_eq!(daemon_condition(1, &condition).remedies, [Remedy::ShowSetting]);
+        let set = |host| Fix::SetDaemon {
+            host,
+            key: vec!["sessions".into(), "keep_output".into()],
+            value: Some(false.into()),
+            label: SetLabel::TurnOff,
+        };
+        assert_eq!(
+            daemon_condition(LOCAL, &condition).remedies,
+            [Fix::UnlockKeyring, Fix::ShowSetting, set(LOCAL), Fix::OpenFile(FileToOpen::Daemon(LOCAL))]
+        );
+        assert_eq!(
+            daemon_condition(1, &condition).remedies,
+            [Fix::ShowSetting, set(1), Fix::OpenFile(FileToOpen::Daemon(1))]
+        );
+    }
+
+    /// Whatever a daemon says, its condition is about its own daemon.json:
+    /// the wire has no way to name the window's settings.json.
+    #[test]
+    fn a_daemons_condition_is_about_its_own_file() {
+        let condition = Condition {
+            kind: ConditionKind::HistoryNoKeyring,
+            level: Level::Attention,
+            about: Some(molf_proto::About { key: vec!["appearance".into(), "theme".into()], place: None }),
+            remedies: vec![Remedy::Set {
+                key: vec!["appearance".into(), "theme".into()],
+                value: None,
+                label: SetLabel::TurnOff,
+            }],
+        };
+        let shown = daemon_condition(1, &condition);
+        assert_eq!(shown.about.map(|about| about.file), Some(ConfigFile::Daemon));
+        assert!(matches!(shown.remedies.as_slice(), [Fix::SetDaemon { host: 1, .. }]));
     }
 
     /// The system's words go to "details", not into the sentence.

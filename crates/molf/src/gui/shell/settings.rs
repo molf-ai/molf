@@ -134,9 +134,19 @@ impl Shell {
             return self.notice(self.daemon_away(LOCAL), cx);
         }
         self.request(LOCAL, Call::UnlockKeyring, |shell, result, cx| {
-            if let CallResult::Error(error) = result {
-                shell.notice(t!("keyring-not-unlocked", reason = crate::errors::describe(&error)), cx);
-            }
+            let CallResult::Error(error) = result else { return };
+            let said = match error.keyring_failure() {
+                // The person closed the keyring's window: that was their
+                // answer, and there is nothing to tell them.
+                Some(molf_proto::KeyringFailure::Dismissed) => return,
+                Some(molf_proto::KeyringFailure::NoKeyring) => t!("keyring-unlock-no-keyring"),
+                Some(molf_proto::KeyringFailure::StillLocked) => t!("keyring-unlock-still-locked"),
+                Some(molf_proto::KeyringFailure::Failed { message }) => {
+                    t!("keyring-unlock-failed", detail = message.as_str())
+                }
+                None => t!("keyring-not-unlocked", reason = crate::errors::describe(&error)),
+            };
+            shell.notice(said, cx);
         });
     }
 

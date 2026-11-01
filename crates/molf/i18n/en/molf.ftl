@@ -65,11 +65,16 @@ problem-details-hide = Hide details
 condition-history-no-keyring = There is no keyring on this computer to keep the key of the output history in, so the output is not written down.
 condition-history-keyring-locked = The keyring is locked, so the output is not written down until it is unlocked.
 condition-history-keyring-failed = The keyring refused to keep the key of the output history, so the output is not written down.
+condition-history-keyring-silent = The keyring does not answer, so the output is not written down until it does.
+condition-history-key-unusable = The keyring holds something under molf’s name that is not a key. It is left as it is, and the output is not written down.
 condition-history-not-written = Sessions could not be written to disk, so what comes back after a restart may be older than what you see.
 remedy-open-file = Open file
 remedy-show-setting = Show setting
 remedy-turn-off = Turn off
 keyring-not-unlocked = The keyring was not unlocked: { $reason }
+keyring-unlock-no-keyring = There is no keyring on this computer to unlock.
+keyring-unlock-still-locked = The keyring is still locked.
+keyring-unlock-failed = The keyring was not unlocked: { $detail }
 
 error-failed = That did not work.
 error-failed-on = That did not work on { $host }.
@@ -126,7 +131,7 @@ terminal-mark-restored = Restored session: { $day } { $month ->
     [10] Oct
     [11] Nov
    *[12] Dec
-} { $year }, { $time }
+} { $year }, { NUMBER($hour, minimumIntegerDigits: 2) }:{ NUMBER($minute, minimumIntegerDigits: 2) }
 terminal-mark-restored-unread = Earlier output could not be restored.
 
 window-title = molf

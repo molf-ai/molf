@@ -266,10 +266,18 @@ fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: &'st
 /// Another host whose daemon says it runs on "devbox", in a window
 /// started against this machine's stand-in; its number and the window.
 fn with_devbox(cx: &mut TestAppContext) -> (super::table::HostId, AnyWindowHandle) {
-    launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"] }"#));
+    let (devbox, window, _) = with_devbox_beside(cx);
+    (devbox, window)
+}
+
+/// [`with_devbox`], with this machine's stand-in, to tell what was asked of
+/// which.
+fn with_devbox_beside(cx: &mut TestAppContext) -> (super::table::HostId, AnyWindowHandle, Daemon) {
+    let local = Daemon::default();
+    launch_with_settings(cx, local.clone(), Some(r#"{ "hosts": ["devbox"] }"#));
     let devbox = Others::get(cx, "devbox");
     *devbox.0.machine.borrow_mut() = Some(super::host::driver::unknown("devbox"));
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_host(1, false, cx)));
     cx.run_until_parked();
-    (1, cx.windows()[0])
+    (1, cx.windows()[0], local)
 }

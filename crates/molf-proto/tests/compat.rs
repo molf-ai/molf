@@ -152,25 +152,17 @@ fn the_daemon_state_and_its_changes_round_trip_and_a_condition_nobody_knows_is_a
     let listen = |listen: &str, detail: &str| Condition {
         kind: ConditionKind::NetListen { listen: listen.into(), detail: detail.into() },
         level: Level::Attention,
-        about: Some(About {
-            file: ConfigFile::Daemon,
-            key: vec!["net".into(), "listen".into(), listen.into()],
-            place: None,
-        }),
+        about: Some(About { key: vec!["net".into(), "listen".into(), listen.into()], place: None }),
         remedies: vec![Remedy::ShowSetting],
     };
     let unknown = Condition {
         kind: ConditionKind::Config { problem: ConfigProblem::UnknownKey { key: "tery".into(), near: None } },
         level: Level::Attention,
-        about: Some(About {
-            file: ConfigFile::Daemon,
-            key: vec!["tery".into()],
-            place: Some(FilePlace { line: 4, column: 3 }),
-        }),
+        about: Some(About { key: vec!["tery".into()], place: Some(FilePlace { line: 4, column: 3 }) }),
         remedies: vec![
             Remedy::OpenFile,
             Remedy::Set { key: vec!["tery".into()], value: Some(json!(false)), label: SetLabel::TurnOff },
-            Remedy::Command { id: "daemon::UnlockKeyring".into(), args: None },
+            Remedy::UnlockKeyring,
         ],
     };
     let problems = vec![listen("*:7600", "a wildcard"), listen("wlan0:7600", "port taken"), unknown];

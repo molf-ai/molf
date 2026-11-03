@@ -559,10 +559,12 @@ impl Daemon {
             let candidates = hub.restorable(on_disk, &adoption);
             let left = hub.timing.keyring_wait.saturating_sub(started.elapsed());
             let mut keys = hub.keeping().keys_for(&candidates, left);
+            // A locked keyring is unlocked at every start, as Chromium's
+            // key provider does: without it nothing is written down (D337).
             // Locked over output on disk: rather than bring the sessions
             // back without it — and seal it over on the first key — the
-            // keyring's own password window, and the start waits for the
-            // person's answer (DM12b).
+            // start waits for the person's answer (DM12b). With nothing to
+            // open, it does not wait: the key is taken whenever it comes.
             let ask = match unlock {
                 Unlock::Never => false,
                 Unlock::AtDesktop => hub.launcher().desktop().is_some(),
@@ -572,6 +574,8 @@ impl Daemon {
                 tracing::info!("the keyring is locked over sessions' output; its password window is shown");
                 let _waiting = Waiting::new(hub.dirs.keyring_wait());
                 keys = hub.keeping().unlock_at_start(&mut go_on);
+            } else if keys.is_none() && ask {
+                hub.keeping().unlock_in_background();
             }
             hub.restore_sessions(candidates, keys.as_ref(), &mut go_on);
         }

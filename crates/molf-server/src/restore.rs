@@ -242,6 +242,16 @@ impl Keeping {
         keyring.wait(Duration::ZERO)?.keys().cloned()
     }
 
+    /// The keyring's password window, not waited for: a start with
+    /// nothing on disk to open, so that what comes from now on is kept
+    /// (D337). An open keyring shows nothing; the answer is taken whenever
+    /// it comes, as any late one.
+    pub fn unlock_in_background(&self) {
+        if self.state.lock().unwrap().wanted.history() {
+            self.unlock(|_| {});
+        }
+    }
+
     /// The sessions found on disk, their output opened with `keys`.
     pub fn open(&self, on_disk: OnDisk, keys: Option<&Keys>) -> Saved {
         self.store.open(on_disk, keys)

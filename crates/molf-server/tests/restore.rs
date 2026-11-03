@@ -348,6 +348,21 @@ fn a_locked_keyring_is_unlocked_at_the_start_and_the_output_comes_back() {
     assert_eq!(keys.created(), 0, "the key that was locked inside, not a new one");
 }
 
+/// Nothing on disk, the keyring locked: the start does not wait, and
+/// still unlocks it — what comes from now on is written down (D337).
+#[test]
+fn a_locked_keyring_is_unlocked_at_every_start_without_waiting() {
+    let keys = Arc::new(MemoryKeys::new(Answer::LockedOver(key())));
+    let temp = temp_dir("molf-r");
+    write_daemon_json(&dirs_in(temp.path()), "");
+    let daemon = start_unlocking(temp, &keys);
+    assert!(until(|| daemon.hub.conditions().is_empty()), "{:?}", daemon.hub.conditions());
+    let peer = connect(&daemon);
+    let session = shell_with(&peer, "fresh", "new");
+    assert!(until(|| session_dir(&daemon, session.id).join("output.bin").is_file()));
+    assert_eq!(keys.created(), 0, "the key that was locked inside");
+}
+
 /// The person closes the password window: the sessions come back without
 /// their output, which stays on disk untouched, and Unlock… is offered.
 #[test]

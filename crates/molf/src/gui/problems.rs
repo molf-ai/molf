@@ -81,6 +81,13 @@ pub enum Fix {
     },
     /// This machine's daemon asked to open its keyring.
     UnlockKeyring,
+    /// The same, where opening makes a keyring: only the label differs.
+    CreateKeyring,
+    /// The condition of `host`'s daemon not said again (D337).
+    Dismiss {
+        host: HostId,
+        kind: ConditionKind,
+    },
 }
 
 /// The command whose name and whose `Need::Here` the unlock button has.
@@ -92,21 +99,22 @@ impl Fix {
     /// command for the daemon's own machine (`Need::Here`) is left out for
     /// another host: its password window would open on a screen nobody
     /// here sees (D330).
-    fn of_daemon(host: HostId, remedy: &Remedy) -> Option<Self> {
+    fn of_daemon(host: HostId, kind: &ConditionKind, remedy: &Remedy) -> Option<Self> {
         Some(match remedy {
             Remedy::OpenFile => Fix::OpenFile(FileToOpen::Daemon(host)),
             Remedy::ShowSetting => Fix::ShowSetting,
             Remedy::Set { key, value, label } => {
                 Fix::SetDaemon { host, key: key.clone(), value: value.clone(), label: *label }
             }
-            Remedy::UnlockKeyring => {
+            Remedy::UnlockKeyring | Remedy::CreateKeyring => {
                 let here_only =
                     molf_keymap::command(UNLOCK).is_none_or(|spec| spec.requires.contains(&molf_keymap::Need::Here));
                 if here_only && host != LOCAL {
                     return None;
                 }
-                Fix::UnlockKeyring
+                if *remedy == Remedy::CreateKeyring { Fix::CreateKeyring } else { Fix::UnlockKeyring }
             }
+            Remedy::Dismiss => Fix::Dismiss { host, kind: kind.clone() },
         })
     }
 }
@@ -230,6 +238,9 @@ fn daemon_condition(host: HostId, condition: &Condition) -> Shown {
             (place, message(&config_kind(problem)), None)
         }
         ConditionKind::HistoryNoKeyring => (t!("problem-place-history"), t!("condition-history-no-keyring"), None),
+        ConditionKind::HistoryLostNoKeyring => {
+            (t!("problem-place-history"), t!("condition-history-lost-no-keyring"), None)
+        }
         ConditionKind::HistoryKeyringLocked => {
             (t!("problem-place-history"), t!("condition-history-keyring-locked"), None)
         }
@@ -251,7 +262,11 @@ fn daemon_condition(host: HostId, condition: &Condition) -> Shown {
         message,
         detail: detail.filter(|detail| !detail.is_empty()),
         about: condition.about.as_ref().map(About::of_daemon),
-        remedies: condition.remedies.iter().filter_map(|remedy| Fix::of_daemon(host, remedy)).collect(),
+        remedies: condition
+            .remedies
+            .iter()
+            .filter_map(|remedy| Fix::of_daemon(host, &condition.kind, remedy))
+            .collect(),
     }
 }
 
@@ -281,6 +296,8 @@ pub fn remedy_label(fix: &Fix) -> String {
             .and_then(|spec| spec.invocations().into_iter().next().map(|invocation| invocation.label))
             .map(crate::i18n::label)
             .unwrap_or_else(|| UNLOCK.to_string()),
+        Fix::CreateKeyring => t!("remedy-create-keyring"),
+        Fix::Dismiss { .. } => t!("remedy-dismiss"),
     }
 }
 
@@ -452,7 +469,10 @@ pub fn carry_out(host: Option<HostId>, about: Option<About>, fix: Fix, cx: &mut 
         Fix::SetDaemon { host, key, value, .. } => shell::later(cx, move |shell, cx| {
             shell.edit_daemon_on(host, vec![molf_proto::SettingEdit { path: key, value }], cx)
         }),
-        Fix::UnlockKeyring => shell::later(cx, |shell, cx| shell.unlock_keyring(cx)),
+        Fix::UnlockKeyring | Fix::CreateKeyring => shell::later(cx, |shell, cx| shell.unlock_keyring(cx)),
+        Fix::Dismiss { host, kind } => {
+            shell::later(cx, move |shell, cx| shell.call(host, molf_proto::Call::DismissCondition { kind }, cx))
+        }
     }
 }
 

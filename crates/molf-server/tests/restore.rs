@@ -381,6 +381,115 @@ fn a_dismissed_password_window_at_the_start_leaves_the_output_on_disk() {
     assert!(until(|| daemon.hub.conditions().iter().any(|c| c.kind == ConditionKind::HistoryKeyringLocked)));
 }
 
+/// While the start waits for the person, the window's mark is there; a
+/// person who answers late still gets the output back.
+#[test]
+fn the_wait_for_the_keyring_is_marked_while_it_lasts() {
+    let keys = Arc::new(MemoryKeys::holding(key()));
+    let (temp, session, _) = written_and_stopped(&keys, "kept");
+    keys.answer(Answer::LockedOver(key()));
+    keys.unlock_takes(Duration::from_secs(2));
+    let mark = dirs_in(temp.path()).keyring_wait();
+    let starting = {
+        let keys = keys.clone();
+        std::thread::spawn(move || start_unlocking(temp, &keys))
+    };
+    assert!(until(|| mark.exists()), "the wait is not marked");
+    let daemon = starting.join().unwrap();
+    assert!(!mark.exists());
+    let peer = connect(&daemon);
+    let mut screen = peer.attach(session.id);
+    assert!(peer.wait_for_text(session.id, &mut screen, "kept-done"), "{}", text_of(&screen));
+}
+
+/// "Continue without history" in the window: the wait ends as if the
+/// password window were closed — the output stays on disk, untouched.
+#[test]
+fn going_on_without_history_ends_the_wait() {
+    let keys = Arc::new(MemoryKeys::holding(key()));
+    let (temp, session, output) = written_and_stopped(&keys, "kept");
+    let sealed = std::fs::read(&output).unwrap();
+    keys.answer(Answer::LockedOver(key()));
+    keys.unlock_takes(Duration::from_secs(60));
+    let dirs = dirs_in(temp.path());
+    let starting = {
+        let keys = keys.clone();
+        std::thread::spawn(move || start_unlocking(temp, &keys))
+    };
+    assert!(until(|| dirs.keyring_wait().exists()));
+    let asked = std::time::Instant::now();
+    std::fs::write(dirs.keyring_skip(), b"").unwrap();
+    let daemon = starting.join().unwrap();
+    assert!(asked.elapsed() < Duration::from_secs(5), "the wait went on: {:?}", asked.elapsed());
+    assert!(!dirs.keyring_wait().exists() && !dirs.keyring_skip().exists(), "both marks gone");
+    let screen = connect(&daemon).attach(session.id);
+    assert!(!text_of(&screen).contains("kept-done"));
+    assert_eq!(std::fs::read(&output).unwrap(), sealed, "left as it was");
+}
+
+/// A keyring that answers after the start's wait, with output on disk:
+/// no password window of ours — answered, it would seal the new screen
+/// over the old output (D337).
+#[test]
+fn a_slow_keyring_over_output_on_disk_gets_no_window_of_ours() {
+    let keys = Arc::new(MemoryKeys::holding(key()));
+    let (temp, _, output) = written_and_stopped(&keys, "kept");
+    let sealed = std::fs::read(&output).unwrap();
+    keys.answer(Answer::Slow(Duration::from_secs(3), Box::new(Answer::LockedOver(key()))));
+    let daemon = start_unlocking(temp, &keys);
+    assert!(until(|| daemon.hub.conditions().iter().any(|c| c.kind == ConditionKind::HistoryKeyringLocked)));
+    assert_eq!(keys.unlocks(), 0);
+    assert_eq!(std::fs::read(&output).unwrap(), sealed);
+}
+
+/// No default collection: nothing pops up at the start — no window, no
+/// "attention" — only a fact beside the setting, with Create keyring….
+#[test]
+fn without_a_keyring_the_start_is_quiet() {
+    let keys = Arc::new(MemoryKeys::new(Answer::NoCollection));
+    let temp = temp_dir("molf-r");
+    write_daemon_json(&dirs_in(temp.path()), "");
+    let daemon = start_unlocking(temp, &keys);
+    assert!(until(|| !daemon.hub.conditions().is_empty()));
+    std::thread::sleep(Duration::from_millis(300));
+    let conditions = daemon.hub.conditions();
+    assert_eq!(
+        conditions.iter().map(|c| (c.kind.clone(), c.level)).collect::<Vec<_>>(),
+        [(ConditionKind::HistoryNoKeyring, Level::Info)]
+    );
+    assert_eq!(keys.unlocks(), 0, "no window out of nowhere");
+}
+
+/// Sessions that come back without their output for want of a keyring
+/// say so — "attention", once: dismissed, never again (D337).
+#[test]
+fn history_lost_for_want_of_a_keyring_is_said_until_dismissed() {
+    let keys = Arc::new(MemoryKeys::new(Answer::NoCollection));
+    let daemon = start_keeping(temp_dir("molf-r"), &keys);
+    let peer = connect(&daemon);
+    shell_with(&peer, "bare", "lost");
+    drop(peer);
+    let temp = stop(daemon);
+
+    let lost = |daemon: &Daemon| daemon.hub.conditions().iter().any(|c| c.kind == ConditionKind::HistoryLostNoKeyring);
+    let daemon = start_unlocking(temp, &keys);
+    assert!(until(|| lost(&daemon)), "{:?}", daemon.hub.conditions());
+    let condition =
+        daemon.hub.conditions().into_iter().find(|c| c.kind == ConditionKind::HistoryLostNoKeyring).unwrap();
+    assert_eq!(condition.level, Level::Attention);
+    assert_eq!(condition.remedies.last(), Some(&Remedy::Dismiss));
+    let peer = connect(&daemon);
+    peer.ok(Call::DismissCondition { kind: ConditionKind::HistoryLostNoKeyring });
+    assert!(until(|| !lost(&daemon)));
+    assert!(!matches!(peer.call(Call::DismissCondition { kind: ConditionKind::HistoryKeyringLocked }), CallResult::Ok));
+    drop(peer);
+
+    let daemon = start_unlocking(stop(daemon), &keys);
+    assert!(until(|| !daemon.hub.conditions().is_empty()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!lost(&daemon), "dismissed for good");
+}
+
 /// `sessions.restore: false`: what was written goes, nothing more is
 /// written, and the next daemon starts empty.
 #[test]
@@ -598,12 +707,11 @@ fn turning_output_off_takes_the_condition_and_the_output_away() {
     assert!(dir.join("record.json").is_file());
 }
 
-/// A daemon with no keyring at all on a host without a desktop says so
-/// only beside the setting: `Info`, nothing in the icon (D330). A window
-/// of this machine that says where its desktop is makes it a desktop, and
-/// the same fact "attention".
+/// No keyring: a fact beside the setting only — `Info`, nothing in the
+/// icon — with or without a desktop: nothing is lost yet (D337). A
+/// window of this machine that says where its desktop is changes nothing.
 #[test]
-fn no_keyring_is_a_fact_without_a_desktop_and_attention_with_one() {
+fn no_keyring_is_a_fact_with_a_desktop_or_without() {
     let keys = Arc::new(MemoryKeys::new(Answer::NoStore));
     let daemon = start_keeping(temp_dir("molf-r"), &keys);
     assert!(until(|| !daemon.hub.conditions().is_empty()));
@@ -615,7 +723,8 @@ fn no_keyring_is_a_fact_without_a_desktop_and_attention_with_one() {
     let desktop = Some(vec![("WAYLAND_DISPLAY".to_string(), "wayland-9".to_string())]);
     let hello = ClientHello::new("test-window", Role::Window { desktop });
     let _window = peer(molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, hello).unwrap());
-    assert!(until(|| daemon.hub.conditions().first().is_some_and(|c| c.level == Level::Attention)));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(daemon.hub.conditions(), conditions);
 }
 
 /// Sessions that cannot be written — their folder made read-only — are

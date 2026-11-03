@@ -114,9 +114,13 @@ pub enum Lookup {
     /// The keyring is there, open, and has no such item: the one answer
     /// that allows a new key.
     NoItem,
-    /// There is a keyring, but it is locked (or has no default collection
-    /// yet, which unlocking creates).
+    /// There is a keyring, but it is locked.
     Locked,
+    /// A keyring service with nothing to keep the key in: no default
+    /// collection. Unlock… creates it, on the person's word only — the
+    /// keyring then asks for a new password, never worth a prompt out of
+    /// nowhere (D337).
+    NoCollection,
     /// No keyring to ask: no session bus, nothing on it that keeps secrets.
     /// The detail is for the log.
     NoStore(String),
@@ -203,6 +207,7 @@ pub enum KeyState {
         created: bool,
     },
     Locked,
+    NoCollection,
     NoStore,
     Failed(Failure),
 }
@@ -249,6 +254,7 @@ fn state_of(lookup: Lookup) -> KeyState {
         Lookup::Found(keys) => KeyState::Ready { keys, created: false },
         Lookup::NoItem => KeyState::Failed(Failure::Service("no item after all".into())),
         Lookup::Locked => KeyState::Locked,
+        Lookup::NoCollection => KeyState::NoCollection,
         Lookup::NoStore(detail) => {
             tracing::debug!("restore: no keyring: {detail}");
             KeyState::NoStore

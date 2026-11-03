@@ -60,12 +60,12 @@ fn a_locked_keyring_gets_no_key() {
 }
 
 /// No default collection at all — a fresh account before anything made
-/// one: as locked, and none is made here (Unlock… makes it, on the
-/// person's word).
+/// one: its own answer, not "locked", and none is made here (Unlock…
+/// makes it, on the person's word; D337).
 #[test]
-fn no_default_collection_is_locked_and_none_is_made() {
+fn no_default_collection_is_its_own_answer_and_none_is_made() {
     let service = SecretService::start(Start::Empty);
-    assert_eq!(ask(&service), KeyState::Locked);
+    assert_eq!(ask(&service), KeyState::NoCollection);
     assert!(service.default_collection().is_none(), "nothing made");
 }
 

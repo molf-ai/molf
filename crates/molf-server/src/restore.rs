@@ -43,6 +43,7 @@ pub enum Heard {
     Silent,
     Ready,
     Locked,
+    NoCollection,
     NoStore,
     Failed(Failure),
 }
@@ -52,6 +53,7 @@ impl Heard {
         match state {
             KeyState::Ready { .. } => Heard::Ready,
             KeyState::Locked => Heard::Locked,
+            KeyState::NoCollection => Heard::NoCollection,
             KeyState::NoStore => Heard::NoStore,
             KeyState::Failed(failure) => Heard::Failed(failure.clone()),
         }
@@ -89,7 +91,17 @@ struct State {
     heard: Heard,
     /// Why the last write failed, until one passes.
     failing: Option<String>,
+    /// This start brought sessions back without a key to their output.
+    /// With no keyring at all that is history lost, said once (D337).
+    bare: bool,
+    /// The person dismissed that for good (`DISMISSED`).
+    dismissed: bool,
 }
+
+/// Beside the sessions in the state directory: the person dismissed
+/// "sessions came back without their output, there is no keyring" — a
+/// file, as the one answer molf keeps of a person's in this directory.
+const DISMISSED: &str = "history-no-keyring-dismissed";
 
 pub struct Keeping {
     store: Store,
@@ -103,6 +115,11 @@ pub struct Keeping {
     hub: Weak<Hub>,
     /// [`start`](Self::start) has run: from then on the keyring is asked.
     started: std::sync::atomic::AtomicBool,
+    /// The keyring's first answer, if "locked", is followed by its password
+    /// window (`unlock_when_locked`); taken by whichever comes first, that
+    /// answer or the arming.
+    unlock_armed: std::sync::atomic::AtomicBool,
+    dismissed_file: std::path::PathBuf,
 }
 
 impl Keeping {
@@ -155,10 +172,18 @@ impl Keeping {
             store,
             writer: Mutex::new(writer),
             keyring,
-            state: Mutex::new(State { wanted, heard: Heard::NotAsked, failing: None }),
+            state: Mutex::new(State {
+                wanted,
+                heard: Heard::NotAsked,
+                failing: None,
+                bare: false,
+                dismissed: state.join(DISMISSED).exists(),
+            }),
             timing,
             hub,
             started: std::sync::atomic::AtomicBool::new(false),
+            unlock_armed: std::sync::atomic::AtomicBool::new(false),
+            dismissed_file: state.join(DISMISSED),
         }
     }
 
@@ -219,11 +244,13 @@ impl Keeping {
     }
 
     /// The system's password window at the start, waited for until the
-    /// person answers it or `go_on` says the daemon is to stop — a person
-    /// takes what they take, and the window says what it waits for. The
-    /// keys it opened, if it did; closed or failed, the sessions come back
-    /// without their output, which stays on disk, as before.
-    pub fn unlock_at_start(&self, go_on: &mut dyn FnMut() -> bool) -> Option<Keys> {
+    /// person answers it — a person takes what they take, and the window
+    /// says what it waits for. The wait also ends when `go_on` says the
+    /// daemon is to stop or restart, when the window asks to go on without
+    /// history (`skip` appears) and when output is no longer kept. The
+    /// keys it opened, if it did; otherwise the sessions come back without
+    /// their output, which stays on disk, as before.
+    pub fn unlock_at_start(&self, skip: &Path, go_on: &mut dyn FnMut() -> bool) -> Option<Keys> {
         use std::sync::mpsc::{RecvTimeoutError, channel};
         let keyring = self.keyring.as_ref()?;
         let (done, ended) = channel();
@@ -234,22 +261,63 @@ impl Keeping {
             match ended.recv_timeout(Duration::from_millis(100)) {
                 Ok(Ok(())) => break,
                 Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => return None,
-                Err(RecvTimeoutError::Timeout) if !go_on() => return None,
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => {
+                    if skip.exists() {
+                        tracing::info!("the window asked to go on without the sessions' output");
+                        return None;
+                    }
+                    if !go_on() || !self.state.lock().unwrap().wanted.history() {
+                        return None;
+                    }
+                }
             }
         }
         // The look that follows an unlock has answered by now.
         keyring.wait(Duration::ZERO)?.keys().cloned()
     }
 
-    /// The keyring's password window, not waited for: a start with
-    /// nothing on disk to open, so that what comes from now on is kept
-    /// (D337). An open keyring shows nothing; the answer is taken whenever
-    /// it comes, as any late one.
-    pub fn unlock_in_background(&self) {
-        if self.state.lock().unwrap().wanted.history() {
+    /// The keyring's password window if — and only if — its first answer
+    /// is "locked": a start with nothing on disk to open does not wait for
+    /// it, and what comes from now on is kept once it is opened (D337). No
+    /// default collection, no keyring at all: nothing is shown, the setting
+    /// says it.
+    pub fn unlock_when_locked(&self) {
+        use std::sync::atomic::Ordering;
+        let Some(keyring) = &self.keyring else { return };
+        self.unlock_armed.store(true, Ordering::Release);
+        // Answered already: taken here, unless `heard` took it meanwhile.
+        if let Some(answer) = keyring.wait(Duration::ZERO) {
+            self.answered_while_armed(&answer);
+        }
+    }
+
+    fn answered_while_armed(&self, answer: &KeyState) {
+        if self.unlock_armed.swap(false, std::sync::atomic::Ordering::AcqRel)
+            && *answer == KeyState::Locked
+            && self.state.lock().unwrap().wanted.history()
+        {
+            tracing::info!("the keyring is locked; its password window is shown");
             self.unlock(|_| {});
         }
+    }
+
+    /// Sessions came back without a key to open their output: with no
+    /// keyring at all, the person is told once (D337).
+    pub fn came_back_bare(&self) {
+        self.state.lock().unwrap().bare = true;
+    }
+
+    /// The person dismissed `kind` for good. Only the one condition that
+    /// offers it can be.
+    pub fn dismiss(&self, kind: &ConditionKind) -> bool {
+        if *kind != ConditionKind::HistoryLostNoKeyring {
+            return false;
+        }
+        if let Err(error) = std::fs::write(&self.dismissed_file, b"") {
+            tracing::warn!("restore: the dismissal is not kept for the next start: {error}");
+        }
+        self.state.lock().unwrap().dismissed = true;
+        true
     }
 
     /// The sessions found on disk, their output opened with `keys`.
@@ -305,6 +373,8 @@ impl Keeping {
         }
         state.heard = Heard::of(answer);
         self.with_writer(|writer| writer.set_keys(answer.keys().cloned()));
+        drop(state);
+        self.answered_while_armed(answer);
     }
 
     /// The person's word: the system's password window for the keyring,
@@ -423,14 +493,17 @@ impl Keeping {
     /// whether this host has a desktop (D321, D322).
     pub fn conditions(&self, desktop: bool) -> Vec<Condition> {
         let state = self.state.lock().unwrap();
-        conditions(state.wanted, &state.heard, state.failing.as_deref(), desktop)
+        let lost = state.bare && !state.dismissed;
+        conditions(state.wanted, &state.heard, state.failing.as_deref(), desktop, lost)
     }
 }
 
 /// The one mapping from what is so to what the person is told (D330):
 /// "attention" with what can be done on a desktop, a quiet fact beside the
 /// setting on a host without one.
-pub fn conditions(wanted: Wanted, heard: &Heard, failing: Option<&str>, desktop: bool) -> Vec<Condition> {
+/// `lost`: sessions came back without their output at this start, and the
+/// person has not dismissed being told.
+pub fn conditions(wanted: Wanted, heard: &Heard, failing: Option<&str>, desktop: bool, lost: bool) -> Vec<Condition> {
     if !wanted.restore {
         return Vec::new();
     }
@@ -457,15 +530,31 @@ pub fn conditions(wanted: Wanted, heard: &Heard, failing: Option<&str>, desktop:
         about: Some(about(KEEP_OUTPUT)),
         remedies: vec![Remedy::ShowSetting, turn_off()],
     };
-    conditions.extend(match heard {
-        Heard::NotAsked | Heard::Waiting | Heard::Ready => None,
-        Heard::NoStore if !desktop => Some(Condition {
+    if let Heard::NoStore | Heard::NoCollection = heard {
+        // No keyring is no loss yet: a fact beside the setting, never a
+        // prompt or "attention" for someone who just installed molf. Once
+        // sessions came back without their output it is said, until
+        // dismissed (D337). Making a collection asks for a new password,
+        // so only where someone sits at this screen, and only by a click.
+        let create = (*heard == Heard::NoCollection && desktop).then_some(Remedy::CreateKeyring);
+        conditions.push(Condition {
             kind: ConditionKind::HistoryNoKeyring,
             level: Level::Info,
             about: Some(about(KEEP_OUTPUT)),
-            remedies: Vec::new(),
-        }),
-        Heard::NoStore => Some(attention(ConditionKind::HistoryNoKeyring)),
+            remedies: create.iter().cloned().collect(),
+        });
+        if lost {
+            conditions.push(Condition {
+                kind: ConditionKind::HistoryLostNoKeyring,
+                level: Level::Attention,
+                about: Some(about(KEEP_OUTPUT)),
+                remedies: create.into_iter().chain([Remedy::ShowSetting, Remedy::Dismiss]).collect(),
+            });
+        }
+        return conditions;
+    }
+    conditions.extend(match heard {
+        Heard::NotAsked | Heard::Waiting | Heard::Ready | Heard::NoStore | Heard::NoCollection => None,
         Heard::Locked => Some(Condition {
             kind: ConditionKind::HistoryKeyringLocked,
             level: Level::Attention,
@@ -687,18 +776,24 @@ mod tests {
 
     /// Every state the keyring can be in, and exactly what the person is
     /// offered for it: Unlock… first where it is locked, Show setting and
-    /// Turn off wherever output waits on a keyring, nothing but a fact on a
-    /// host without a desktop, and nothing while the answer is still
-    /// within the start's wait.
+    /// Turn off wherever output waits on a keyring that is there, and
+    /// nothing while the answer is still within the start's wait. No
+    /// keyring is only a fact beside the setting — Create keyring… there
+    /// when a service has no collection and someone is at this screen —
+    /// and "attention" once sessions came back without their output,
+    /// until dismissed (D337).
     #[test]
     fn each_keyring_state_has_its_condition_and_its_remedies() {
-        let one = |heard: Heard, desktop| kinds(&conditions(ON, &heard, None, desktop));
+        let one = |heard: Heard, desktop| kinds(&conditions(ON, &heard, None, desktop, false));
         let attention = |kind| vec![(kind, Level::Attention, vec![Remedy::ShowSetting, turn_off()])];
+        let fact = |remedies| (ConditionKind::HistoryNoKeyring, Level::Info, remedies);
         assert_eq!(one(Heard::Ready, true), []);
         assert_eq!(one(Heard::NotAsked, true), []);
         assert_eq!(one(Heard::Waiting, true), [], "not yet silent");
-        assert_eq!(one(Heard::NoStore, true), attention(ConditionKind::HistoryNoKeyring));
-        assert_eq!(one(Heard::NoStore, false), [(ConditionKind::HistoryNoKeyring, Level::Info, vec![])]);
+        assert_eq!(one(Heard::NoStore, true), [fact(vec![])]);
+        assert_eq!(one(Heard::NoStore, false), [fact(vec![])]);
+        assert_eq!(one(Heard::NoCollection, true), [fact(vec![Remedy::CreateKeyring])]);
+        assert_eq!(one(Heard::NoCollection, false), [fact(vec![])]);
         assert_eq!(
             one(Heard::Locked, false),
             [(
@@ -713,8 +808,26 @@ mod tests {
             one(Heard::Failed(Failure::Service("org.freedesktop.Secret.Error.X".into())), true),
             attention(ConditionKind::HistoryKeyringFailed { detail: "org.freedesktop.Secret.Error.X".into() })
         );
-        let about = conditions(ON, &Heard::Locked, None, true)[0].about.clone().unwrap();
+        let about = conditions(ON, &Heard::Locked, None, true, false)[0].about.clone().unwrap();
         assert_eq!(about.key, ["sessions", "keep_output"]);
+
+        let lost = |heard: Heard, desktop| kinds(&conditions(ON, &heard, None, desktop, true));
+        assert_eq!(
+            lost(Heard::NoCollection, true),
+            [
+                fact(vec![Remedy::CreateKeyring]),
+                (
+                    ConditionKind::HistoryLostNoKeyring,
+                    Level::Attention,
+                    vec![Remedy::CreateKeyring, Remedy::ShowSetting, Remedy::Dismiss]
+                )
+            ]
+        );
+        assert_eq!(
+            lost(Heard::NoStore, false)[1],
+            (ConditionKind::HistoryLostNoKeyring, Level::Attention, vec![Remedy::ShowSetting, Remedy::Dismiss])
+        );
+        assert_eq!(lost(Heard::Locked, true).len(), 1, "a locked keyring loses nothing for good");
     }
 
     /// A failing write is about Restore sessions, said beside whatever the
@@ -722,7 +835,7 @@ mod tests {
     /// restore off nothing at all.
     #[test]
     fn a_failing_write_and_the_settings_that_silence_the_keyring() {
-        let both = conditions(ON, &Heard::Locked, Some("No space left on device"), true);
+        let both = conditions(ON, &Heard::Locked, Some("No space left on device"), true, false);
         assert_eq!(
             kinds(&both)[0],
             (
@@ -735,9 +848,9 @@ mod tests {
         assert_eq!(both[1].kind, ConditionKind::HistoryKeyringLocked);
 
         let output_off = Wanted { keep_output: false, ..ON };
-        assert_eq!(kinds(&conditions(output_off, &Heard::Locked, None, true)), []);
-        assert_eq!(conditions(output_off, &Heard::Locked, Some("full"), true).len(), 1);
+        assert_eq!(kinds(&conditions(output_off, &Heard::Locked, None, true, false)), []);
+        assert_eq!(conditions(output_off, &Heard::Locked, Some("full"), true, false).len(), 1);
         let restore_off = Wanted { restore: false, ..ON };
-        assert_eq!(kinds(&conditions(restore_off, &Heard::Locked, Some("full"), true)), []);
+        assert_eq!(kinds(&conditions(restore_off, &Heard::Locked, Some("full"), true, false)), []);
     }
 }

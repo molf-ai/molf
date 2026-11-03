@@ -114,6 +114,12 @@ pub fn worker(
     let manager = desktop::ManagerDesktop::from_start();
     // The keyring is on that bus too (DM12b).
     let keys = molf_restore::keys::system(words.keyring_item, words.keyring_name, manager.bus());
+    // Started over `ssh` — a window of another machine, a command typed
+    // there — nobody sits at this screen to answer a password window, and
+    // the window over there would wait for it for ever (assumption:
+    // `SSH_CONNECTION` of the start says so, D337). Read before `settle`,
+    // which drops every `SSH_*` with the rest of the start's environment.
+    let unlock = if std::env::var_os("SSH_CONNECTION").is_some() { Unlock::Never } else { Unlock::AtDesktop };
     settle();
     // Beside this program and nowhere else (DM16): the holder is part of
     // the build, and a session must not run under another build's.
@@ -124,6 +130,9 @@ pub fn worker(
             format!("no molf-hold beside this program: {}", holder.display()),
         ));
     }
+    // A daemon killed in the middle of its wait for the keyring left its
+    // marks: gone before a window can connect and read them.
+    clear_keyring_wait(&dirs);
     // The master holds the lock, which is what makes replacing a socket
     // left behind safe here.
     let listener = lifecycle::bind(&dirs)?;
@@ -148,13 +157,16 @@ pub fn worker(
     // (`molf --stop` with no daemon, DM4): it asks no keyring and brings
     // nothing back from disk, or it would start shells only to hang them
     // up. A stop that comes while sessions are being brought back ends the
-    // bringing (DM12d).
+    // bringing (DM12d), and so does a restart or a master gone: the next
+    // worker brings back the rest — and a wait for the person at the
+    // keyring's window ends rather than outlive the master's patience
+    // (D337).
     let mut early = Vec::new();
     let go_on = || {
         while let Ok(word) = master.try_recv() {
             early.push(word);
         }
-        !early.iter().any(|word| matches!(word, Word::Stop))
+        !early.iter().any(|word| matches!(word, Word::Stop | Word::Restart | Word::Gone))
     };
     let parts = Assembly {
         dirs,
@@ -164,11 +176,7 @@ pub fn worker(
         addresses: Box::new(SystemAddresses),
         timing,
         keys: Some(keys),
-        // Started over `ssh` — a window of another machine, a command
-        // typed there — nobody sits at this screen to answer a password
-        // window, and the window over there would wait for it for ever
-        // (assumption: `SSH_CONNECTION` of the start says so, DM12b).
-        unlock: if std::env::var_os("SSH_CONNECTION").is_some() { Unlock::Never } else { Unlock::AtDesktop },
+        unlock,
     };
     let (daemon, leaving) = Daemon::assemble(parts, go_on, |hub| {
         let _ = hub_slot.set(Arc::downgrade(hub));
@@ -355,6 +363,7 @@ pub fn run_in_process_unlocking(
     unlock: Unlock,
 ) -> std::io::Result<InProcess> {
     dirs.ensure_runtime()?;
+    clear_keyring_wait(&dirs);
     let _ = std::fs::remove_file(dirs.socket());
     let listener = molf_platform::socket::UnixListener::bind(dirs.socket())?;
     // No desktop but the test's window: the person's own session is not
@@ -486,31 +495,41 @@ struct Assembly {
 }
 
 /// Whether the start shows the keyring's password window itself when the
-/// keyring is locked over output on disk (DM12b).
+/// keyring is locked (D337).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unlock {
+    /// Nobody at this screen: started over `ssh`, or a test.
     Never,
     /// Where this host has a desktop: someone is there to answer.
     AtDesktop,
+    /// A test's stand-in for a desktop, which a test daemon has none of.
     Always,
 }
 
+/// The marks of a wait for the keyring: the daemon's, and the window's
+/// word to go on without history.
+fn clear_keyring_wait(dirs: &Dirs) {
+    let _ = std::fs::remove_file(dirs.keyring_wait());
+    let _ = std::fs::remove_file(dirs.keyring_skip());
+}
+
 /// While the start waits on the person, a window still connecting says so
-/// (`Dirs::keyring_wait`); gone with the wait, whichever way it ends.
-struct Waiting(PathBuf);
+/// (`Dirs::keyring_wait`); gone with the wait, whichever way it ends, and
+/// with it the window's word to skip it.
+struct Waiting(Dirs);
 
 impl Waiting {
-    fn new(path: PathBuf) -> Self {
-        if let Err(error) = std::fs::write(&path, b"") {
+    fn new(dirs: &Dirs) -> Self {
+        if let Err(error) = std::fs::write(dirs.keyring_wait(), b"") {
             tracing::debug!("the wait for the keyring is not marked: {error}");
         }
-        Self(path)
+        Self(dirs.clone())
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        clear_keyring_wait(&self.0);
     }
 }
 
@@ -525,8 +544,6 @@ impl Daemon {
         born: impl FnOnce(&Arc<Hub>),
     ) -> (Self, Receiver<()>) {
         let Assembly { dirs, holder, tray, desktop, addresses, timing, keys, unlock } = parts;
-        // One a daemon killed in the middle of its wait left behind.
-        let _ = std::fs::remove_file(dirs.keyring_wait());
         let config = settings::open(&dirs);
         let launcher = Launcher::install(&dirs, holder, desktop);
         let (leave, leaving) = channel();
@@ -559,25 +576,34 @@ impl Daemon {
             let candidates = hub.restorable(on_disk, &adoption);
             let left = hub.timing.keyring_wait.saturating_sub(started.elapsed());
             let mut keys = hub.keeping().keys_for(&candidates, left);
-            // A locked keyring is unlocked at every start, as Chromium's
-            // key provider does: without it nothing is written down (D337).
-            // Locked over output on disk: rather than bring the sessions
-            // back without it — and seal it over on the first key — the
-            // start waits for the person's answer (DM12b). With nothing to
-            // open, it does not wait: the key is taken whenever it comes.
+            // A keyring that is there and locked is unlocked at every start,
+            // as Chromium's key provider does: without it nothing is written
+            // down (D337). Locked over output on disk: rather than bring the
+            // sessions back without it — and seal it over on the first key —
+            // the start waits for the person's answer (DM12b). With nothing
+            // to open it does not wait, and the window comes only if the
+            // first answer is "locked". Output on disk and no answer within
+            // the wait: no window of ours — answered, it would seal the new
+            // screen over the old output; Unlock… stays the person's.
             let ask = match unlock {
                 Unlock::Never => false,
-                Unlock::AtDesktop => hub.launcher().desktop().is_some(),
+                // A Mac's daemon always runs in the person's session; its
+                // service manager names no desktop.
+                Unlock::AtDesktop => cfg!(target_os = "macos") || hub.launcher().desktop().is_some(),
                 Unlock::Always => true,
             };
+            let sealed = candidates.iter().any(molf_restore::OnDisk::has_output);
             if keys.is_none() && ask && hub.keeping().locked_over(&candidates) {
                 tracing::info!("the keyring is locked over sessions' output; its password window is shown");
-                let _waiting = Waiting::new(hub.dirs.keyring_wait());
-                keys = hub.keeping().unlock_at_start(&mut go_on);
-            } else if keys.is_none() && ask {
-                hub.keeping().unlock_in_background();
+                let _waiting = Waiting::new(&hub.dirs);
+                keys = hub.keeping().unlock_at_start(&hub.dirs.keyring_skip(), &mut go_on);
+            } else if ask && !sealed {
+                hub.keeping().unlock_when_locked();
             }
-            hub.restore_sessions(candidates, keys.as_ref(), &mut go_on);
+            let bare = hub.restore_sessions(candidates, keys.as_ref(), &mut go_on);
+            if bare > 0 && keys.is_none() {
+                hub.keeping().came_back_bare();
+            }
         }
         hub.publish_history();
         hub.net().start();

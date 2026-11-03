@@ -12,9 +12,9 @@
 //! Lookups go to the default collection only, and never create one:
 //! `oo7::dbus::Service::default_collection` would, and creating a collection
 //! asks the person for a new keyring password — a prompt out of nowhere at
-//! the daemon's start. A missing default collection is reported as locked,
-//! and Unlock… is what creates it, on the person's word (an assumption:
-//! gnome-keyring behaves so; spec/daemon.md DM12b records it).
+//! the daemon's start. A missing default collection is its own answer, and
+//! Unlock… is what creates it, on the person's word (D337; the start's own
+//! unlock is only for a collection that is there and locked).
 //!
 //! Only [`super::Keyring`] calls this, one question at a time.
 
@@ -213,7 +213,7 @@ impl Open {
     async fn lookup(&self) -> Lookup {
         let collection = match self.service.read_alias(DEFAULT).await {
             Ok(Some(collection)) => collection,
-            Ok(None) => return Lookup::Locked,
+            Ok(None) => return Lookup::NoCollection,
             Err(error) => return failed(error),
         };
         match collection.is_locked().await {

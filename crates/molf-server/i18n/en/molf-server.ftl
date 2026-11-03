@@ -66,5 +66,5 @@ device-dates-never-seen = paired { $paired }, not seen since pairing
 
 # The item that holds the key the sessions' recent output is encrypted with.
 restore-keyring-item = molf: key for recent terminal output
-# A keyring Unlock… creates when the system has none yet.
+# The keyring Create keyring… makes when the system has none yet.
 restore-keyring-name = Default keyring

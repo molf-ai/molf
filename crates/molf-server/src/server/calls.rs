@@ -93,6 +93,14 @@ impl Connection {
             Call::EditDaemonSettings { edits } => ok(hub.settings().edit(edits)),
             Call::NetStatus => CallResult::NetStatus(hub.net_status()),
             Call::UnlockKeyring => return hub.unlock_keyring(self.client, id),
+            Call::DismissCondition { kind } => {
+                if hub.keeping().dismiss(&kind) {
+                    hub.publish_history();
+                    CallResult::Ok
+                } else {
+                    CallResult::Error(CallError::new(molf_proto::ErrorCode::Unsupported))
+                }
+            }
 
             // The phones (MB4).
             Call::OpenPairing => match hub.net().open_pairing(self.client) {

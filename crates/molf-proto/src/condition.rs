@@ -71,9 +71,14 @@ pub enum ConditionKind {
     /// Something in `daemon.json` could not be applied (C3); `about` says
     /// where.
     Config { problem: ConfigProblem },
-    /// Output history is wanted, the machine has a desktop, and there is no
-    /// keyring to keep its key in (D329, D330).
+    /// Output history is wanted and there is no keyring to keep its key
+    /// in: no service, or one with no default collection. A fact beside the
+    /// setting, never a prompt or "attention" by itself (D329, D337).
     HistoryNoKeyring,
+    /// Sessions came back from disk without their output because there was
+    /// no keyring to keep it in: "attention", once — until the person
+    /// dismisses it, for good (D337).
+    HistoryLostNoKeyring,
     /// The keyring is there and locked: nothing is written until it is
     /// opened.
     HistoryKeyringLocked,
@@ -170,6 +175,11 @@ pub enum Remedy {
     /// for its keyring, on its own screen — so offered only by a window of
     /// the same machine, and refused by the daemon to anyone else.
     UnlockKeyring,
+    /// The same call where the keyring has no default collection: opening
+    /// it makes one, and the keyring asks for a new password.
+    CreateKeyring,
+    /// `Call::DismissCondition` with the condition's kind: not shown again.
+    Dismiss,
 }
 
 /// What a `Set` says on its button: a short closed list, so that a daemon

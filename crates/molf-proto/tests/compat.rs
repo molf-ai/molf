@@ -163,6 +163,8 @@ fn the_daemon_state_and_its_changes_round_trip_and_a_condition_nobody_knows_is_a
             Remedy::OpenFile,
             Remedy::Set { key: vec!["tery".into()], value: Some(json!(false)), label: SetLabel::TurnOff },
             Remedy::UnlockKeyring,
+            Remedy::CreateKeyring,
+            Remedy::Dismiss,
         ],
     };
     let problems = vec![listen("*:7600", "a wildcard"), listen("wlan0:7600", "port taken"), unknown];

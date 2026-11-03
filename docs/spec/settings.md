@@ -373,9 +373,12 @@ Unlock… имеет смысл только на машине демона: е�
 `Fix::of_daemon`, единственное место, где действие провода становится
 кнопкой, у чужого хоста её не создаёт (окно пароля хранилища открылось бы
 на экране машины демона; демон и сам отказывает окну издалека и телефону,
-`local_only`). Ответ на Unlock… — код (`KeyringFailure`), окно говорит
+`local_only`). Create keyring… — тот же вызов с другой подписью, там,
+где у хранилища нет default-коллекции. Dismiss (`Remedy::Dismiss`) —
+`Call::DismissCondition` с видом состояния: демон больше его не говорит;
+сейчас так закрывается только `HistoryLostNoKeyring` (D337). Ответ на Unlock… — код (`KeyringFailure`), окно говорит
 своими словами, а на закрытое человеком окно пароля — ничего. Виды
-истории вывода — `HistoryNoKeyring`, `HistoryKeyringLocked`,
+истории вывода — `HistoryNoKeyring`, `HistoryLostNoKeyring`, `HistoryKeyringLocked`,
 `HistoryKeyringFailed`, `HistoryKeyringSilent`, `HistoryKeyUnusable`,
 `HistoryNotWritten` — производит демон ([daemon.md](daemon.md) DM12a,
 DM12b). Телефон

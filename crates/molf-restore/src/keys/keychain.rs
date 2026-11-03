@@ -73,7 +73,7 @@ impl KeyStore for Keychain {
     fn unlock(&self) -> Result<(), UnlockError> {
         match read() {
             Lookup::Found(_) | Lookup::NoItem => Ok(()),
-            Lookup::Locked => Err(UnlockError::StillLocked),
+            Lookup::Locked | Lookup::NoCollection => Err(UnlockError::StillLocked),
             Lookup::NoStore(_) => Err(UnlockError::NoKeyring),
             Lookup::Failed(Failure::NotAKey) => Ok(()),
             Lookup::Failed(Failure::Service(detail)) => Err(UnlockError::Failed(detail)),

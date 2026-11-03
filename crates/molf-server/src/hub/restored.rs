@@ -17,13 +17,14 @@ impl Hub {
     /// The sessions [`restorable`](Self::restorable) left: with the same
     /// id, name and place in the list, the last output in the engine, and a
     /// fresh shell in its folder. `go_on` is asked before each one: a stop
-    /// that came meanwhile starts no more shells only to hang them up.
+    /// that came meanwhile starts no more shells only to hang them up. How
+    /// many came back.
     pub fn restore_sessions(
         self: &Arc<Self>,
         on_disk: Vec<OnDisk>,
         keys: Option<&Keys>,
         go_on: &mut dyn FnMut() -> bool,
-    ) {
+    ) -> usize {
         let home = molf_platform::system::home().unwrap_or_else(|| PathBuf::from("/"));
         // Asked once for all of them: with no window yet it is a round trip
         // to the service manager, and it does not change in between.
@@ -76,6 +77,7 @@ impl Hub {
         if restored > 0 {
             tracing::info!(sessions = restored, "brought back from disk");
         }
+        restored
     }
 
     /// What is on disk, without what taking the holders over already

@@ -16,7 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    condition::Condition,
+    condition::{Condition, ConditionKind},
     error::CallError,
     input::Input,
     net::{DeviceInfo, ExtraKey, PairingClosedReason},
@@ -287,6 +287,11 @@ pub enum Call {
     /// screen. Only when the keyring is locked, and only by a person's
     /// click; a window of another machine is refused (`local_only`).
     UnlockKeyring,
+    /// The person dismissed a condition offering `Remedy::Dismiss`: it is
+    /// not said again (D337). Any other kind is refused.
+    DismissCondition {
+        kind: ConditionKind,
+    },
     // ---- the phone (spec/mobile.md, MB4)
     /// Opens the pairing window for five minutes: the answer is the link
     /// the QR shows. A second one replaces the first, whose secret is then

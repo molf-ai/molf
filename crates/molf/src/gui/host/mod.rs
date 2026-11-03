@@ -293,6 +293,21 @@ impl Shell {
         cx.notify();
     }
 
+    /// This machine's daemon waits at its start for the person at the
+    /// keyring's password window (D337).
+    pub fn keyring_waiting(&self) -> bool {
+        self.links.get(&LOCAL).is_some_and(|link| link.keyring_wait)
+    }
+
+    /// The person goes on without history rather than answer a password
+    /// window they may not even find: the daemon's wait reads this word as
+    /// a closed window (D337).
+    pub fn skip_keyring_wait(&mut self) {
+        if let Err(error) = std::fs::write(self.dirs.keyring_skip(), b"") {
+            tracing::warn!("the daemon is not told to go on without history: {error}");
+        }
+    }
+
     /// The action a host's status offers, wherever it is offered.
     pub fn act_on(&mut self, host: HostId, action: molf_core::status::Action, cx: &mut Context<Self>) {
         match action {

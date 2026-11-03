@@ -210,6 +210,38 @@ impl Keeping {
         self.keyring.as_ref()?.wait(left)?.keys().cloned()
     }
 
+    /// The keyring said it is locked, and `on_disk` has output it would
+    /// open: worth the system's password window at the start (DM12b).
+    pub fn locked_over(&self, on_disk: &[OnDisk]) -> bool {
+        on_disk.iter().any(OnDisk::has_output)
+            && self.state.lock().unwrap().wanted.history()
+            && self.keyring.as_ref().and_then(|keyring| keyring.wait(Duration::ZERO)) == Some(KeyState::Locked)
+    }
+
+    /// The system's password window at the start, waited for until the
+    /// person answers it or `go_on` says the daemon is to stop — a person
+    /// takes what they take, and the window says what it waits for. The
+    /// keys it opened, if it did; closed or failed, the sessions come back
+    /// without their output, which stays on disk, as before.
+    pub fn unlock_at_start(&self, go_on: &mut dyn FnMut() -> bool) -> Option<Keys> {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        let keyring = self.keyring.as_ref()?;
+        let (done, ended) = channel();
+        keyring.unlock(move |result| {
+            let _ = done.send(result);
+        });
+        loop {
+            match ended.recv_timeout(Duration::from_millis(100)) {
+                Ok(Ok(())) => break,
+                Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Timeout) if !go_on() => return None,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+        // The look that follows an unlock has answered by now.
+        keyring.wait(Duration::ZERO)?.keys().cloned()
+    }
+
     /// The sessions found on disk, their output opened with `keys`.
     pub fn open(&self, on_disk: OnDisk, keys: Option<&Keys>) -> Saved {
         self.store.open(on_disk, keys)

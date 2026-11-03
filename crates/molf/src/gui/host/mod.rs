@@ -86,7 +86,13 @@ impl Shell {
         let link = self.link(host);
         let (name, log) = (self.host_name(host), self.dirs.daemon_log());
         let several = self.hosts().len() > 1;
-        let facts = status::Context { name: &name, several, sessions: self.sessions_of(host), daemon_log: &log };
+        let facts = status::Context {
+            name: &name,
+            several,
+            sessions: self.sessions_of(host),
+            daemon_log: &log,
+            keyring_wait: link.keyring_wait,
+        };
         status::of(&link.core, &facts)
     }
 

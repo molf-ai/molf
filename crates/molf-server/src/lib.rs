@@ -164,6 +164,11 @@ pub fn worker(
         addresses: Box::new(SystemAddresses),
         timing,
         keys: Some(keys),
+        // Started over `ssh` — a window of another machine, a command
+        // typed there — nobody sits at this screen to answer a password
+        // window, and the window over there would wait for it for ever
+        // (assumption: `SSH_CONNECTION` of the start says so, DM12b).
+        unlock: if std::env::var_os("SSH_CONNECTION").is_some() { Unlock::Never } else { Unlock::AtDesktop },
     };
     let (daemon, leaving) = Daemon::assemble(parts, go_on, |hub| {
         let _ = hub_slot.set(Arc::downgrade(hub));
@@ -336,12 +341,26 @@ pub fn run_in_process_keeping(
     timing: Timing,
     keys: Option<Arc<dyn molf_restore::KeyStore>>,
 ) -> std::io::Result<InProcess> {
+    run_in_process_unlocking(dirs, holder, addresses, timing, keys, Unlock::Never)
+}
+
+/// As `run_in_process_keeping`, with the start's password window as
+/// `unlock` says: a test has no desktop, so `Always` stands for one.
+pub fn run_in_process_unlocking(
+    dirs: Dirs,
+    holder: PathBuf,
+    addresses: Box<dyn AddressSource>,
+    timing: Timing,
+    keys: Option<Arc<dyn molf_restore::KeyStore>>,
+    unlock: Unlock,
+) -> std::io::Result<InProcess> {
     dirs.ensure_runtime()?;
     let _ = std::fs::remove_file(dirs.socket());
     let listener = molf_platform::socket::UnixListener::bind(dirs.socket())?;
     // No desktop but the test's window: the person's own session is not
     // the test's (D321).
-    let parts = Assembly { dirs, holder, tray: None, desktop: Box::new(desktop::NoDesktop), addresses, timing, keys };
+    let parts =
+        Assembly { dirs, holder, tray: None, desktop: Box::new(desktop::NoDesktop), addresses, timing, keys, unlock };
     let (daemon, leaving) = Daemon::assemble(parts, || true, |_| {});
     let hub = daemon.hub.clone();
     let serving = hub.clone();
@@ -463,6 +482,36 @@ struct Assembly {
     addresses: Box<dyn AddressSource>,
     timing: Timing,
     keys: Option<Arc<dyn molf_restore::KeyStore>>,
+    unlock: Unlock,
+}
+
+/// Whether the start shows the keyring's password window itself when the
+/// keyring is locked over output on disk (DM12b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unlock {
+    Never,
+    /// Where this host has a desktop: someone is there to answer.
+    AtDesktop,
+    Always,
+}
+
+/// While the start waits on the person, a window still connecting says so
+/// (`Dirs::keyring_wait`); gone with the wait, whichever way it ends.
+struct Waiting(PathBuf);
+
+impl Waiting {
+    fn new(path: PathBuf) -> Self {
+        if let Err(error) = std::fs::write(&path, b"") {
+            tracing::debug!("the wait for the keyring is not marked: {error}");
+        }
+        Self(path)
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 impl Daemon {
@@ -475,7 +524,9 @@ impl Daemon {
         mut go_on: impl FnMut() -> bool,
         born: impl FnOnce(&Arc<Hub>),
     ) -> (Self, Receiver<()>) {
-        let Assembly { dirs, holder, tray, desktop, addresses, timing, keys } = parts;
+        let Assembly { dirs, holder, tray, desktop, addresses, timing, keys, unlock } = parts;
+        // One a daemon killed in the middle of its wait left behind.
+        let _ = std::fs::remove_file(dirs.keyring_wait());
         let config = settings::open(&dirs);
         let launcher = Launcher::install(&dirs, holder, desktop);
         let (leave, leaving) = channel();
@@ -507,7 +558,21 @@ impl Daemon {
         if restoring {
             let candidates = hub.restorable(on_disk, &adoption);
             let left = hub.timing.keyring_wait.saturating_sub(started.elapsed());
-            let keys = hub.keeping().keys_for(&candidates, left);
+            let mut keys = hub.keeping().keys_for(&candidates, left);
+            // Locked over output on disk: rather than bring the sessions
+            // back without it — and seal it over on the first key — the
+            // keyring's own password window, and the start waits for the
+            // person's answer (DM12b).
+            let ask = match unlock {
+                Unlock::Never => false,
+                Unlock::AtDesktop => hub.launcher().desktop().is_some(),
+                Unlock::Always => true,
+            };
+            if keys.is_none() && ask && hub.keeping().locked_over(&candidates) {
+                tracing::info!("the keyring is locked over sessions' output; its password window is shown");
+                let _waiting = Waiting::new(hub.dirs.keyring_wait());
+                keys = hub.keeping().unlock_at_start(&mut go_on);
+            }
             hub.restore_sessions(candidates, keys.as_ref(), &mut go_on);
         }
         hub.publish_history();
@@ -595,6 +660,7 @@ mod tests {
             addresses: Box::new(SystemAddresses),
             timing: Timing::default(),
             keys: Some(keys.clone()),
+            unlock: Unlock::Always,
         };
         let (daemon, _leaving) = Daemon::assemble(parts, || false, |_| {});
         assert!(daemon.hub.snapshot().is_empty(), "nothing brought back");

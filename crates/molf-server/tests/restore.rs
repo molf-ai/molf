@@ -301,6 +301,71 @@ fn without_the_key_the_session_comes_back_and_its_output_stays_on_disk() {
     assert_eq!(keys.created(), 0, "a locked keyring never gets a new key");
 }
 
+/// A daemon whose start shows the keyring's password window itself, as at
+/// a desktop (DM12b).
+fn start_unlocking(temp: tempfile::TempDir, keys: &Arc<MemoryKeys>) -> Daemon {
+    let dirs = dirs_in(temp.path());
+    let keys: Arc<dyn KeyStore> = keys.clone();
+    let hub = molf_server::run_in_process_unlocking(
+        dirs.clone(),
+        holder(),
+        Box::new(molf_server::SystemAddresses),
+        quick(),
+        Some(keys),
+        molf_server::Unlock::Always,
+    )
+    .expect("daemon");
+    Daemon { hub, dirs, _temp: temp }
+}
+
+/// A session with output on disk, written by a daemon that then stopped.
+fn written_and_stopped(keys: &Arc<MemoryKeys>, word: &str) -> (tempfile::TempDir, SessionInfo, PathBuf) {
+    let daemon = start_keeping(temp_dir("molf-r"), keys);
+    let peer = connect(&daemon);
+    let session = shell_with(&peer, "locked", word);
+    let output = session_dir(&daemon, session.id).join("output.bin");
+    assert!(until(|| output.is_file()));
+    drop(peer);
+    (stop(daemon), session, output)
+}
+
+/// The keyring locked after a reboot, with the key inside: the start shows
+/// its password window rather than bring the sessions back bare, and they
+/// come back with their output once it is answered — the wait marked for
+/// the window meanwhile, and the mark gone after.
+#[test]
+fn a_locked_keyring_is_unlocked_at_the_start_and_the_output_comes_back() {
+    let keys = Arc::new(MemoryKeys::holding(key()));
+    let (temp, session, _) = written_and_stopped(&keys, "kept");
+
+    keys.answer(Answer::LockedOver(key()));
+    let daemon = start_unlocking(temp, &keys);
+    assert!(!daemon.dirs.keyring_wait().exists(), "the wait is over, its mark gone");
+    let peer = connect(&daemon);
+    let mut screen = peer.attach(session.id);
+    assert!(peer.wait_for_text(session.id, &mut screen, "kept-done"), "{}", text_of(&screen));
+    assert!(daemon.hub.conditions().is_empty(), "{:?}", daemon.hub.conditions());
+    assert_eq!(keys.created(), 0, "the key that was locked inside, not a new one");
+}
+
+/// The person closes the password window: the sessions come back without
+/// their output, which stays on disk untouched, and Unlock… is offered.
+#[test]
+fn a_dismissed_password_window_at_the_start_leaves_the_output_on_disk() {
+    let keys = Arc::new(MemoryKeys::holding(key()));
+    let (temp, session, output) = written_and_stopped(&keys, "kept");
+    let sealed = std::fs::read(&output).unwrap();
+
+    keys.answer(Answer::LockedOver(key()));
+    keys.unlock_ends(Err(molf_restore::UnlockError::Dismissed));
+    let daemon = start_unlocking(temp, &keys);
+    let peer = connect(&daemon);
+    let screen = peer.attach(session.id);
+    assert!(!text_of(&screen).contains("kept-done"));
+    assert_eq!(std::fs::read(&output).unwrap(), sealed, "left as it was");
+    assert!(until(|| daemon.hub.conditions().iter().any(|c| c.kind == ConditionKind::HistoryKeyringLocked)));
+}
+
 /// `sessions.restore: false`: what was written goes, nothing more is
 /// written, and the next daemon starts empty.
 #[test]

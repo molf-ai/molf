@@ -942,8 +942,13 @@ mod tests {
         link.apply(Event::Start);
         link.apply(Event::Reached(1));
         link.apply(Event::Closed { attempt: 1, intended: false, at: std::time::SystemTime::now() });
-        let facts =
-            status::Context { name: "devbox", several: true, sessions: &[], daemon_log: std::path::Path::new("/l") };
+        let facts = status::Context {
+            name: "devbox",
+            several: true,
+            sessions: &[],
+            daemon_log: std::path::Path::new("/l"),
+            keyring_wait: false,
+        };
         let state = status::of(&link, &facts);
         assert_eq!(state.action, Some(Action::Retry));
         let said = overlay(true, false, false, state).unwrap();

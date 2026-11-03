@@ -131,6 +131,9 @@ pub struct Context<'a> {
     pub several: bool,
     pub sessions: &'a [SessionInfo],
     pub daemon_log: &'a Path,
+    /// This machine's daemon, still starting, waits for the person at the
+    /// keyring's password window (DM12b).
+    pub keyring_wait: bool,
 }
 
 pub fn of(link: &Link, facts: &Context) -> Status {
@@ -165,6 +168,10 @@ pub fn of(link: &Link, facts: &Context) -> Status {
             let detail = Some(t!("host-sessions", count = facts.sessions.len(), waiting = waiting));
             Status { detail, ..blank(word.clone()) }
         }
+        LinkState::Connecting if here && facts.keyring_wait => Status {
+            detail: Some(t!("daemon-keyring-wait-detail")),
+            ..blank(if facts.several { t!("daemon-keyring-wait-on", host = name) } else { t!("daemon-keyring-wait") })
+        },
         LinkState::Connecting => blank(match (here, facts.several) {
             (true, false) => t!("daemon-connecting"),
             (true, true) => t!("daemon-connecting-on", host = name),
@@ -260,7 +267,13 @@ mod tests {
     use crate::gui::host::reach::Reach;
 
     fn facts() -> Context<'static> {
-        Context { name: "devbox", several: true, sessions: &[], daemon_log: Path::new("/s/daemon.log") }
+        Context {
+            name: "devbox",
+            several: true,
+            sessions: &[],
+            daemon_log: Path::new("/s/daemon.log"),
+            keyring_wait: false,
+        }
     }
 
     fn link(reach: Reach) -> window::Link {
@@ -293,6 +306,24 @@ mod tests {
         let status = of(&lost(Reach::Local), &facts());
         assert_eq!(status.word, t!("host-not-connected"));
         assert!(status.bar && !status.foot, "this machine's bar says it");
+    }
+
+    /// This machine's daemon waiting at its start for the keyring's
+    /// password window says what it waits for, not "Connecting…"; the
+    /// word stays a wait (DM12b).
+    #[test]
+    fn a_start_waiting_for_the_keyring_says_so() {
+        let here = link(Reach::Local);
+        let alone = Context { several: false, keyring_wait: true, ..facts() };
+        let status = of(&here, &alone);
+        assert_eq!(status.title, t!("daemon-keyring-wait"));
+        assert_eq!(status.detail, Some(t!("daemon-keyring-wait-detail")));
+        assert_eq!(status.kind, Kind::NotConnected);
+        assert_eq!(
+            of(&here, &Context { keyring_wait: true, ..facts() }).title,
+            t!("daemon-keyring-wait-on", host = "devbox")
+        );
+        assert_eq!(of(&here, &Context { several: false, ..facts() }).title, t!("daemon-connecting"));
     }
 
     /// `ssh`'s words are shown as they came; molf's own reason is a

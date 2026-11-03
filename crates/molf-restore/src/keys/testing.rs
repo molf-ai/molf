@@ -13,6 +13,9 @@ pub enum Answer {
     Holds(Key),
     Empty,
     Locked,
+    /// Locked, with this key inside: an unlock opens it, as a person's
+    /// keyring after a reboot.
+    LockedOver(Key),
     NoStore,
     Failed,
     /// Answers as the inner answer, but only after this long.
@@ -74,7 +77,7 @@ impl KeyStore for MemoryKeys {
         match answer {
             Answer::Holds(key) => Lookup::Found(Keys::one(key)),
             Answer::Empty => Lookup::NoItem,
-            Answer::Locked => Lookup::Locked,
+            Answer::Locked | Answer::LockedOver(_) => Lookup::Locked,
             Answer::NoStore => Lookup::NoStore("no keyring in this test".into()),
             Answer::Failed => Lookup::Failed(Failure::Service("the test keyring fails".into())),
             Answer::Slow(..) => unreachable!("unwound above"),
@@ -91,8 +94,10 @@ impl KeyStore for MemoryKeys {
     fn unlock(&self) -> Result<(), UnlockError> {
         let mut state = self.state.lock().unwrap();
         state.unlock.clone()?;
-        if matches!(state.answer, Answer::Locked) {
-            state.answer = Answer::Empty;
+        match &state.answer {
+            Answer::Locked => state.answer = Answer::Empty,
+            Answer::LockedOver(key) => state.answer = Answer::Holds(key.clone()),
+            _ => {}
         }
         Ok(())
     }

@@ -177,8 +177,9 @@ pub trait KeyStore: Send + Sync {
     fn create(&self, key: &Key) -> Result<(), Failure>;
 
     /// Ask the system to unlock the keyring; this may show the system's own
-    /// password prompt, and waits until it is answered. Only on the
-    /// person's word (`Call::UnlockKeyring`).
+    /// password prompt, and waits until it is answered. On the person's
+    /// word (`Call::UnlockKeyring`), or at a daemon's start with output on
+    /// disk to open and a person at this screen (DM12b).
     fn unlock(&self) -> Result<(), UnlockError>;
 
     /// Call `changed` whenever the keyring may have changed its answer —
@@ -304,7 +305,8 @@ impl Keyring {
     }
 
     /// The system's password window for the keyring; `done` hears how it
-    /// ended, and a look follows it.
+    /// ended once the look that follows it has answered, so the keys it
+    /// opened are already [`wait`](Self::wait)'s.
     pub fn unlock(&self, done: impl FnOnce(Result<(), UnlockError>) + Send + 'static) {
         if let Err(mpsc::SendError(Ask::Unlock(done))) = self.asks.send(Ask::Unlock(Box::new(done))) {
             done(Err(UnlockError::Failed("the keyring's thread is gone".into())));
@@ -346,17 +348,24 @@ fn serve(store: &dyn KeyStore, questions: Receiver<Ask>, latest: &Latest, answer
                 unlocks.push(done);
             }
         }
+        let mut ended = Vec::with_capacity(unlocks.len());
         for done in unlocks {
             let result = store.unlock();
             if let Err(error) = &result {
                 tracing::info!("restore: the keyring was not unlocked: {error:?}");
             }
-            done(result);
+            ended.push((done, result));
         }
         let state = resolve(store);
         *latest.state.lock().unwrap() = Some(state.clone());
         latest.answered.notify_all();
         answered(&state);
+        // Told after the look, not before: whoever waits for an unlock
+        // reads the keys it opened at once (the start, DM12b), and a window
+        // hears its answer with the condition already gone.
+        for (done, result) in ended {
+            done(result);
+        }
     }
 }
 
@@ -492,14 +501,20 @@ mod tests {
         assert!(*looks.lock().unwrap() <= 2, "{} looks for ten asks", looks.lock().unwrap());
     }
 
-    /// Unlock goes through the same thread, and a look follows it.
+    /// Unlock goes through the same thread, and a look follows it — before
+    /// the unlock is answered: whoever waited for it reads the key at once,
+    /// the one that was locked inside, not a new one.
     #[test]
-    fn an_unlock_is_followed_by_a_look() {
-        let store = Arc::new(MemoryKeys::new(Answer::Locked));
+    fn an_unlock_is_answered_after_the_look_it_brings() {
+        let store = Arc::new(MemoryKeys::new(Answer::LockedOver(key(3))));
         let keyring = keyring(&store);
         let (done, unlocked) = mpsc::channel();
         keyring.unlock(move |result| done.send(result).unwrap());
         assert_eq!(unlocked.recv_timeout(WAIT).unwrap(), Ok(()));
-        assert!(matches!(keyring.wait(WAIT), Some(KeyState::Ready { created: true, .. })));
+        let Some(KeyState::Ready { keys, created: false }) = keyring.wait(Duration::ZERO) else {
+            panic!("no key read by the time the unlock was answered: {:?}", keyring.wait(Duration::ZERO));
+        };
+        assert_eq!(keys.sealing().as_bytes(), key(3).as_bytes());
+        assert_eq!(store.created(), 0);
     }
 }

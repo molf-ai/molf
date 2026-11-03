@@ -31,7 +31,9 @@ use gpui_kit::{
     ScrollHandle, SharedString, Styled as _, Subscription, Window, WindowBounds, WindowOptions, div, prelude::*, px,
     size,
 };
-use molf_proto::{About, ConfigFile, Level, SettingEdit};
+use molf_proto::{Level, SettingEdit};
+
+use crate::gui::problems::{About, ConfigFile};
 use serde::Serialize;
 
 use super::{

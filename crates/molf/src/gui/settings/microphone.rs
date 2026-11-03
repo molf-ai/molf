@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::gui::problems::ConfigFile;
 use futures::channel::oneshot;
 use gpui_kit::component::{
     Disableable as _, Icon, Sizable as _,
@@ -20,7 +21,6 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
-use molf_proto::ConfigFile;
 use molf_settings::Edit;
 use molf_voice::{Recorder, record::Level};
 

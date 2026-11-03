@@ -25,7 +25,9 @@ use gpui_kit::{
     AnyElement, ClipboardItem, Context, Entity, Focusable as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, Subscription, Window, div, prelude::*,
 };
-use molf_proto::{Call, CallResult, ConfigFile, DeviceInfo, Interface, NetStatus};
+use molf_proto::{Call, CallResult, DeviceInfo, Interface, NetStatus};
+
+use crate::gui::problems::ConfigFile;
 
 use super::{
     SettingsView, daemon_set, mono,

@@ -9,7 +9,7 @@
 use security_framework::os::macos::keychain::SecKeychain;
 use security_framework::passwords::{PasswordOptions, generic_password, set_generic_password_options};
 
-use super::{Key, KeyStore, Lookup};
+use super::{Failure, Key, KeyStore, Lookup, UnlockError, lookup_of};
 
 const SERVICE: &str = "molf";
 const ACCOUNT: &str = "session-output";
@@ -36,15 +36,13 @@ fn options() -> PasswordOptions {
 
 fn read() -> Lookup {
     match generic_password(options()) {
-        Ok(bytes) => match Key::from_bytes(&bytes) {
-            Some(key) => Lookup::Found(key),
-            None => Lookup::Failed(format!("the keychain's item is not a key ({} bytes)", bytes.len())),
-        },
+        // One item per service and account: the Keychain keeps no second.
+        Ok(bytes) => lookup_of([bytes]),
         Err(error) => match error.code() {
             ITEM_NOT_FOUND => Lookup::NoItem,
             INTERACTION_NOT_ALLOWED => Lookup::Locked,
             NOT_AVAILABLE | NO_SUCH_KEYCHAIN => Lookup::NoStore(format!("no keychain: {error}")),
-            _ => Lookup::Failed(format!("the keychain failed: {error}")),
+            _ => Lookup::Failed(Failure::Service(error.to_string())),
         },
     }
 }
@@ -53,28 +51,32 @@ impl KeyStore for Keychain {
     fn lookup(&self) -> Lookup {
         // Process-wide while the guard lives: a lookup at the daemon's start
         // must not put a dialog in front of the person (D330 — the check
-        // goes without UI, Unlock… with it).
+        // goes without UI, Unlock… with it). Process-wide is why every
+        // question goes through `Keyring`'s one thread: an unlock can never
+        // run while this is up, and so never fails for want of its dialog.
         let _quiet = match SecKeychain::disable_user_interaction() {
             Ok(guard) => guard,
-            Err(error) => return Lookup::Failed(format!("the keychain cannot be asked quietly: {error}")),
+            Err(error) => return Lookup::Failed(Failure::Service(error.to_string())),
         };
         read()
     }
 
-    fn create(&self, key: &Key) -> Result<(), String> {
+    fn create(&self, key: &Key) -> Result<(), Failure> {
         let mut options = options();
         options.set_label(&self.label);
-        set_generic_password_options(key.as_bytes(), options).map_err(|error| format!("the keychain failed: {error}"))
+        set_generic_password_options(key.as_bytes(), options).map_err(|error| Failure::Service(error.to_string()))
     }
 
     /// The same read, with the dialogs allowed: unlocking the keychain, or
     /// "Always Allow" for a build signed differently from the one that
     /// stored the key.
-    fn unlock(&self) -> Result<(), String> {
+    fn unlock(&self) -> Result<(), UnlockError> {
         match read() {
             Lookup::Found(_) | Lookup::NoItem => Ok(()),
-            Lookup::Locked => Err("the keychain is still locked".into()),
-            Lookup::NoStore(detail) | Lookup::Failed(detail) => Err(detail),
+            Lookup::Locked | Lookup::NoCollection => Err(UnlockError::StillLocked),
+            Lookup::NoStore(_) => Err(UnlockError::NoKeyring),
+            Lookup::Failed(Failure::NotAKey) => Ok(()),
+            Lookup::Failed(Failure::Service(detail)) => Err(UnlockError::Failed(detail)),
         }
     }
 }

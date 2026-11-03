@@ -248,13 +248,12 @@ pub(super) fn checkpoint(shared: &Shared, hold: &Hold) {
     let sent = hold.control.checkpoint_with(|| {
         let term = shared.term.lock().unwrap();
         let fed = shared.fed.load(Ordering::Acquire);
-        match term.snapshot() {
-            // The marks beside the screen, at the rows of this snapshot
-            // (D330): the engine's blob does not keep them.
-            Ok(blob) => {
-                let marks = crate::marks::on_view(&term, &mut shared.marks.lock().unwrap());
-                Some((fed, crate::marks::wrap(blob, &marks)))
-            }
+        // The marks in front of the screen, at their rows on the primary
+        // screen of this snapshot (D330) — under a full-screen program
+        // too: the engine's blob does not keep them.
+        let marks = shared.marks.lock().unwrap().primary(&term);
+        match term.snapshot_after(crate::marks::header(&marks)) {
+            Ok(blob) => Some((fed, blob)),
             Err(error) => {
                 tracing::warn!(target: "molf_session::pty", session = shared.id.0, "no snapshot: {error}");
                 None

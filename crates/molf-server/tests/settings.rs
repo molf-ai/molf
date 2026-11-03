@@ -136,7 +136,6 @@ fn an_unknown_key_in_the_file_is_a_condition_until_it_is_fixed() {
     ));
     assert_eq!(condition.level, Level::Attention);
     let about = condition.about.as_ref().expect("about the key");
-    assert_eq!(about.file, ConfigFile::Daemon);
     assert_eq!(about.key, ["terminal", "scrolback"]);
     assert_eq!(about.place.map(|place| place.line), Some(2));
     assert_eq!(condition.remedies, [Remedy::OpenFile]);
@@ -158,6 +157,7 @@ fn unlocking_the_keyring_is_answered() {
     let peer = connect(&daemon);
     let error = peer.error(Call::UnlockKeyring);
     assert_eq!(error.code, ErrorCode::Failed, "{error:?}");
+    assert_eq!(error.keyring_failure(), Some(&KeyringFailure::NoKeyring), "a code the window words");
     let afar = connect_afar(&daemon);
     let error = afar.error(Call::UnlockKeyring);
     assert_eq!(error.code, ErrorCode::Refused, "{error:?}");

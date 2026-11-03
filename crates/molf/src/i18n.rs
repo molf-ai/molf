@@ -16,8 +16,40 @@ pub static LOADER: Lazy<FluentLanguageLoader> = Lazy::new(|| {
     let loader = fluent_language_loader!();
     loader.load_fallback_language(&Catalogues).expect("the English catalogue ships inside the binary");
     loader.set_use_isolating(false);
+    formatting(&loader);
     loader
 });
+
+/// What Fluent's own formatting leaves out and a catalogue needs: `NUMBER`
+/// with `minimumIntegerDigits` — `18:05`, not `18:5`, written by the
+/// catalogue as `{ $hour }:{ NUMBER($minute, minimumIntegerDigits: 2) }`,
+/// so that a language with another clock writes its own and no code
+/// pre-formats a fragment for a slot. On every bundle, and again after
+/// every load, which rebuilds them.
+fn formatting(loader: &FluentLanguageLoader) {
+    loader.with_bundles_mut(|bundle| {
+        // Already there when the loader added them itself: nothing to do.
+        let _ = bundle.add_builtins();
+        bundle.set_formatter(Some(number));
+    });
+}
+
+/// A number with the leading zeros its options ask for; everything else
+/// Fluent formats as it always does.
+fn number(
+    value: &fluent_bundle::types::FluentValue,
+    _: &intl_memoizer::concurrent::IntlLangMemoizer,
+) -> Option<String> {
+    let fluent_bundle::types::FluentValue::Number(number) = value else { return None };
+    let digits = number.options.minimum_integer_digits?;
+    let text = number.as_string();
+    let (sign, rest) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text.as_ref()),
+    };
+    let integer = rest.find('.').unwrap_or(rest.len());
+    Some(format!("{sign}{}{rest}", "0".repeat(digits.saturating_sub(integer))))
+}
 
 /// Pick the language the system asks for, once, before the window opens.
 pub fn follow_system_language() {
@@ -51,6 +83,7 @@ pub fn select(language: &str) {
     }
     let _ = LOADER.load_languages(&Catalogues, &chosen);
     LOADER.set_use_isolating(false);
+    formatting(&LOADER);
 }
 
 /// A message by a key that is not a literal: a command's name comes from the

@@ -12,14 +12,15 @@ use crate::t;
 pub fn caption(kind: &MarkKind) -> String {
     match kind {
         MarkKind::Restored { written: Some(secs) } => match Local.timestamp_opt(*secs, 0).single() {
-            // Every part a slot of its own, the month picked by the
-            // catalogue: a date is words too.
+            // Every part a number in a slot of its own, the month's name,
+            // the order and the clock the catalogue's: a date is words too.
             Some(at) => t!(
                 "terminal-mark-restored",
                 day = at.day(),
                 month = at.month(),
                 year = at.year(),
-                time = format!("{:02}:{:02}", at.hour(), at.minute())
+                hour = at.hour(),
+                minute = at.minute()
             ),
             None => t!("terminal-mark-restored-unread"),
         },
@@ -37,6 +38,12 @@ mod tests {
         assert_eq!(
             caption(&MarkKind::Restored { written: Some(at.timestamp()) }),
             "Restored session: 30 Oct 2026, 18:42"
+        );
+        let early = Local.with_ymd_and_hms(2026, 1, 2, 7, 5, 0).single().unwrap();
+        assert_eq!(
+            caption(&MarkKind::Restored { written: Some(early.timestamp()) }),
+            "Restored session: 2 Jan 2026, 07:05",
+            "two digits each, by the catalogue's own NUMBER"
         );
         assert_eq!(caption(&MarkKind::Restored { written: None }), "Earlier output could not be restored.");
     }

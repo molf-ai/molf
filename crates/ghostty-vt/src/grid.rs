@@ -319,6 +319,9 @@ impl HistoryWatch {
     }
 }
 
+/// GhosttyTerminalScreen: the primary one; the alternate is 1.
+const SCREEN_PRIMARY: c_int = 0;
+
 fn active_screen(raw: Terminal) -> c_int {
     let mut out: c_int = 0;
     unsafe { ghostty_terminal_get(raw, DATA_ACTIVE_SCREEN, &mut out as *mut c_int as *mut c_void) };

@@ -95,12 +95,28 @@ pub(super) struct Wiring {
     pub(super) encoding: Encoding,
 }
 
+/// Whether a condition of the daemon means no output is written now: the
+/// keyring holds no key it can use. A failing write is not one of them —
+/// what was written last still comes back.
+fn keeps_no_output(kind: &molf_proto::ConditionKind) -> bool {
+    use molf_proto::ConditionKind::*;
+    matches!(
+        kind,
+        HistoryNoKeyring
+            | HistoryKeyringLocked
+            | HistoryKeyringFailed { .. }
+            | HistoryKeyringSilent
+            | HistoryKeyUnusable
+    )
+}
+
 /// What Shut down daemon leaves for the next molf (D336).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Returns {
     /// The tabs and their recent output.
     Output,
-    /// The tabs without it (`sessions.keep_output: false`).
+    /// The tabs without it: `sessions.keep_output: false`, or no keyring
+    /// that keeps its key now.
     Tabs,
     /// Nothing (`sessions.restore: false`).
     Nothing,
@@ -145,7 +161,8 @@ pub struct Shell {
     /// When each host last heard that the person is at this window (D300).
     /// When to tell the daemons the person is here (D300).
     pub(super) presence: molf_core::presence::Presence<HostId>,
-    /// Every problem said, headline first, for the tests to read.
+    /// Every problem said and every question put, headline first, for the
+    /// tests to read.
     #[cfg(test)]
     pub(super) said: Vec<String>,
     pub(super) launch: Launch,
@@ -374,10 +391,12 @@ impl Shell {
             CallResult::RunningPrograms { count: 0, .. } => shell.shut_down_daemon_now(cx),
             CallResult::RunningPrograms { count, program } => {
                 let program = program.unwrap_or_default();
-                let returns = shell.returns();
+                let question = crate::gui::sessions::shut_down_question(count as usize, &program, shell.returns());
+                #[cfg(test)]
+                shell.said.push(format!("{} / {}", question.0, question.1));
                 let Some(window) = window.or_else(|| shell.handle(shell.active_window())) else { return };
                 let _ = cx.update_window(window, |_, window, cx| {
-                    crate::gui::sessions::ask_shut_down(count as usize, &program, returns, window, cx);
+                    crate::gui::sessions::ask_shut_down(question, window, cx);
                 });
             }
             CallResult::Error(error) => shell.fail(LOCAL, &error, cx),
@@ -385,13 +404,21 @@ impl Shell {
         });
     }
 
-    /// What Shut down daemon brings back next time, by this machine's
-    /// daemon.json; as by default until it has said.
+    /// What Shut down daemon brings back next time: by this machine's
+    /// daemon.json, and — where output is wanted — by whether the daemon
+    /// can keep it now. A keyring that is missing, locked, silent or failing
+    /// keeps none, and the daemon says so (`History*`); then only the tabs
+    /// come back, whatever the setting says. As by default until the
+    /// daemon has said.
     pub fn returns(&self) -> Returns {
-        let Some(daemon) = self.daemon_settings_of(LOCAL) else { return Returns::Output };
-        match (daemon.settings.sessions.restore, daemon.settings.sessions.keep_output) {
+        let wanted = match self.daemon_settings_of(LOCAL) {
+            Some(daemon) => (daemon.settings.sessions.restore, daemon.settings.sessions.keep_output),
+            None => (true, true),
+        };
+        match wanted {
             (false, _) => Returns::Nothing,
             (true, false) => Returns::Tabs,
+            (true, true) if self.daemon_conditions_of(LOCAL).iter().any(|c| keeps_no_output(&c.kind)) => Returns::Tabs,
             (true, true) => Returns::Output,
         }
     }

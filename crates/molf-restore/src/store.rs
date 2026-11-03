@@ -15,7 +15,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::keys::Key;
+use crate::keys::{Key, Keys};
 use crate::record::{RECORD_VERSION, Record};
 use crate::seal::{self, Output};
 
@@ -26,7 +26,23 @@ const OUTPUT: &str = "output.bin";
 /// processes.
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// A session found on disk at the daemon's start.
+/// A session as [`Store::scan`] found it: its record read, its output not
+/// yet opened — the key may still be on its way.
+#[derive(Debug)]
+pub struct OnDisk {
+    pub record: Record,
+    sealed: Option<Vec<u8>>,
+}
+
+impl OnDisk {
+    /// Whether there is output to open: only then is the key worth
+    /// waiting for.
+    pub fn has_output(&self) -> bool {
+        self.sealed.is_some()
+    }
+}
+
+/// A session found on disk at the daemon's start, its output opened.
 #[derive(Debug)]
 pub struct Saved {
     pub record: Record,
@@ -42,8 +58,9 @@ pub enum OutputState {
     /// for a start when the keyring answers.
     Kept,
     Read(Output),
-    /// It did not open with the key — another key, another session's file, a
-    /// changed byte. Deleted, alone; the session comes back without history.
+    /// It did not open with any of the keys — another key, another
+    /// session's file, a changed byte, another format. Deleted, alone; the
+    /// session comes back without history.
     Discarded,
 }
 
@@ -76,6 +93,7 @@ impl Store {
         self.replace(record.id, RECORD, &text)
     }
 
+    /// Sealed with `key` — [`Keys::sealing`].
     pub fn write_output(&self, id: u64, key: &Key, output: &Output) -> io::Result<()> {
         let sealed = seal::seal(key, id, output).map_err(io::Error::other)?;
         self.replace(id, OUTPUT, &sealed)
@@ -123,69 +141,94 @@ impl Store {
             .collect()
     }
 
-    /// Every session on disk, with its output opened by `key` — or kept
-    /// unopened when there is none. A record that does not read is left
-    /// out (and left alone: a newer build may read it); a temporary left by
-    /// a write that never got to its rename is removed, as the old file it
-    /// was to replace is still there.
-    pub fn load(&self, key: Option<&Key>) -> Vec<Saved> {
-        let mut saved = Vec::new();
+    /// Every session on disk, in the order of the list, its output read but
+    /// not opened. Called once, at the daemon's start, before anything is
+    /// written: a temporary left by a write that never got to its rename is
+    /// removed (the old file it was to replace is still there), and what
+    /// this build cannot read — a record of another version, one that does
+    /// not parse, a folder without a record — is deleted with its folder
+    /// (D209: nothing is kept for another build to read).
+    pub fn scan(&self) -> Vec<OnDisk> {
+        let mut found = Vec::new();
         for id in self.ids() {
             let dir = self.dir(id);
             remove_temporaries(&dir);
             let record = match fs::read(dir.join(RECORD)) {
-                Ok(text) => text,
+                Ok(text) => serde_json::from_slice::<Record>(&text).map_err(|error| error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            let record = match record {
+                Ok(record) if record.version == RECORD_VERSION && record.id == id => record,
+                Ok(record) => {
+                    self.drop_unreadable(id, &format!("version {} for {:x}", record.version, record.id));
+                    continue;
+                }
                 Err(error) => {
-                    tracing::warn!(session = %format!("{id:x}"), "restore: no record: {error}");
+                    self.drop_unreadable(id, &error);
                     continue;
                 }
             };
-            let record: Record = match serde_json::from_slice(&record) {
-                Ok(record) => record,
+            let sealed = match fs::read(dir.join(OUTPUT)) {
+                Ok(sealed) => Some(sealed),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
                 Err(error) => {
-                    tracing::warn!(session = %format!("{id:x}"), "restore: the record does not read: {error}");
-                    continue;
+                    // Not readable now — a file an antivirus holds — is not
+                    // unreadable for good: it stays, and the session comes
+                    // back without it this time.
+                    tracing::warn!(session = %format!("{id:x}"), "restore: the output does not read: {error}");
+                    None
                 }
             };
-            if record.version != RECORD_VERSION || record.id != id {
-                tracing::warn!(
-                    session = %format!("{id:x}"),
-                    "restore: the record is version {} for {:x}, not ours",
-                    record.version,
-                    record.id
-                );
-                continue;
-            }
-            let output = self.read_output(id, key);
-            saved.push(Saved { record, output });
+            found.push(OnDisk { record, sealed });
         }
-        saved.sort_by_key(|saved| saved.record.order);
-        saved
+        found.sort_by_key(|on_disk| on_disk.record.order);
+        found
     }
 
-    fn read_output(&self, id: u64, key: Option<&Key>) -> OutputState {
-        let path = self.dir(id).join(OUTPUT);
-        let file = match fs::read(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return OutputState::None,
-            Err(error) => {
-                tracing::warn!(session = %format!("{id:x}"), "restore: the output does not read: {error}");
-                return OutputState::Kept;
-            }
-        };
-        let Some(key) = key else {
-            return OutputState::Kept;
-        };
-        match seal::open(key, id, &file) {
-            Ok(output) => OutputState::Read(output),
-            Err(error) => {
-                tracing::warn!(session = %format!("{id:x}"), "restore: the output is dropped: it {error}");
-                if let Err(error) = fs::remove_file(&path) {
-                    tracing::warn!(session = %format!("{id:x}"), "restore: the dropped output stays: {error}");
-                }
-                OutputState::Discarded
-            }
+    fn drop_unreadable(&self, id: u64, why: &str) {
+        tracing::warn!(session = %format!("{id:x}"), "restore: the record is not this build's ({why}); deleted");
+        if let Err(error) = self.delete(id) {
+            tracing::warn!(session = %format!("{id:x}"), "restore: the unreadable record stays: {error}");
         }
+    }
+
+    /// The session's output opened with `keys` — or kept unopened when
+    /// there are none, for a start when the keyring answers. A file that
+    /// opens with none of them is deleted, alone.
+    pub fn open(&self, on_disk: OnDisk, keys: Option<&Keys>) -> Saved {
+        let OnDisk { record, sealed } = on_disk;
+        let id = record.id;
+        let output = match (sealed, keys) {
+            (None, _) => OutputState::None,
+            (Some(_), None) => OutputState::Kept,
+            (Some(sealed), Some(keys)) => {
+                let mut opened = Err(seal::OpenError::Authentication);
+                for key in keys.all() {
+                    opened = seal::open(key, id, &sealed);
+                    if opened.is_ok() {
+                        break;
+                    }
+                }
+                match opened {
+                    Ok(output) => OutputState::Read(output),
+                    Err(error) => {
+                        tracing::warn!(session = %format!("{id:x}"), "restore: the output is dropped: it {error}");
+                        if let Err(error) = fs::remove_file(self.dir(id).join(OUTPUT))
+                            && error.kind() != io::ErrorKind::NotFound
+                        {
+                            tracing::warn!(session = %format!("{id:x}"), "restore: the dropped output stays: {error}");
+                        }
+                        OutputState::Discarded
+                    }
+                }
+            }
+        };
+        Saved { record, output }
+    }
+
+    /// [`scan`](Self::scan) and [`open`](Self::open) at once.
+    pub fn load(&self, keys: Option<&Keys>) -> Vec<Saved> {
+        self.scan().into_iter().map(|on_disk| self.open(on_disk, keys)).collect()
     }
 
     fn replace(&self, id: u64, name: &str, bytes: &[u8]) -> io::Result<()> {
@@ -275,6 +318,10 @@ mod tests {
         Key::from_bytes(&[byte; 32]).unwrap()
     }
 
+    fn keys(byte: u8) -> Keys {
+        Keys::one(key(byte))
+    }
+
     fn record(id: u64, order: u64) -> Record {
         Record { order, cwd: Some(PathBuf::from("/home/person/project")), written: 1_793_000_000, ..Record::new(id) }
     }
@@ -283,8 +330,8 @@ mod tests {
         Output { history: text.as_bytes().to_vec(), frame: None, marks: vec![Mark { line: 1, time: 5 }] }
     }
 
-    fn read(store: &Store, id: u64, key: Option<&Key>) -> OutputState {
-        store.load(key).into_iter().find(|saved| saved.record.id == id).expect("the session is on disk").output
+    fn read(store: &Store, id: u64, keys: Option<&Keys>) -> OutputState {
+        store.load(keys).into_iter().find(|saved| saved.record.id == id).expect("the session is on disk").output
     }
 
     #[test]
@@ -296,7 +343,7 @@ mod tests {
         }
         store.write_output(0xb2, &key(1), &output("hello")).unwrap();
 
-        let saved = store.load(Some(&key(1)));
+        let saved = store.load(Some(&keys(1)));
         assert_eq!(saved.iter().map(|s| s.record.id).collect::<Vec<_>>(), [0xb2, 0xc3, 0xa1]);
         assert_eq!(saved[0].record, record(0xb2, 0));
         assert!(matches!(&saved[0].output, OutputState::Read(out) if *out == output("hello")));
@@ -332,7 +379,7 @@ mod tests {
         fs::write(store.dir(7).join(".output.bin.tmp-999-0"), b"MOLF\x01half a fi").unwrap();
         fs::write(store.dir(7).join(".record.json.tmp-999-1"), b"{\"vers").unwrap();
 
-        assert!(matches!(read(&store, 7, Some(&key(1))), OutputState::Read(out) if out == output("old")));
+        assert!(matches!(read(&store, 7, Some(&keys(1))), OutputState::Read(out) if out == output("old")));
         let names: Vec<_> = fs::read_dir(store.dir(7)).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names.len(), 2, "the temporaries are gone: {names:?}");
     }
@@ -354,7 +401,7 @@ mod tests {
         fs::write(store.dir(3).join(OUTPUT), bytes).unwrap();
         store.write_output(4, &key(2), &output("text")).unwrap();
 
-        let saved = store.load(Some(&key(1)));
+        let saved = store.load(Some(&keys(1)));
         assert_eq!(saved.len(), 4, "every session comes back");
         assert!(matches!(saved[0].output, OutputState::Read(_)));
         for lost in &saved[1..] {
@@ -375,11 +422,15 @@ mod tests {
 
         assert!(matches!(read(&store, 5, None), OutputState::Kept));
         assert_eq!(fs::read(store.dir(5).join(OUTPUT)).unwrap(), before);
-        assert!(matches!(read(&store, 5, Some(&key(1))), OutputState::Read(_)), "and opens once the key is there");
+        assert!(matches!(read(&store, 5, Some(&keys(1))), OutputState::Read(_)), "and opens once the key is there");
     }
 
+    /// What this build cannot read goes, whichever file it is: a record of
+    /// another version, a record that does not parse, a folder with no
+    /// record — the folder; an output of another format — the output alone,
+    /// the session coming back without it (D209).
     #[test]
-    fn a_record_that_is_not_ours_is_left_out_and_left_alone() {
+    fn what_this_build_cannot_read_is_deleted() {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::in_state_dir(temp.path());
         store.write_record(&record(1, 0)).unwrap();
@@ -387,8 +438,36 @@ mod tests {
         fs::write(store.dir(2).join(RECORD), b"{\"version\": 99}").unwrap();
         fs::create_dir_all(store.dir(3)).unwrap();
         fs::write(store.dir(3).join(RECORD), serde_json::to_vec(&record(4, 0)).unwrap()).unwrap();
+        fs::create_dir_all(store.dir(5)).unwrap();
+        fs::write(store.dir(5).join(OUTPUT), b"output without a record").unwrap();
+        let mut other_version = record(6, 1);
+        other_version.version = RECORD_VERSION + 1;
+        store.write_record(&other_version).unwrap();
+        store.write_record(&record(7, 2)).unwrap();
+        let mut sealed = seal::seal(&key(1), 7, &output("x")).unwrap();
+        sealed[4] = seal::FORMAT + 1;
+        fs::write(store.dir(7).join(OUTPUT), sealed).unwrap();
 
-        assert_eq!(store.load(None).iter().map(|s| s.record.id).collect::<Vec<_>>(), [1]);
-        assert!(store.dir(2).join(RECORD).exists());
+        let loaded = store.load(Some(&keys(1)));
+        assert_eq!(loaded.iter().map(|s| s.record.id).collect::<Vec<_>>(), [1, 7]);
+        assert!(matches!(loaded[1].output, OutputState::Discarded));
+        let mut left = store.ids();
+        left.sort();
+        assert_eq!(left, [1, 7]);
+        assert!(!store.dir(7).join(OUTPUT).exists());
+    }
+
+    /// Two keys under molf's name: output sealed under either opens, and
+    /// nothing is thrown away for having been sealed by the other.
+    #[test]
+    fn output_opens_with_any_of_the_keys() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::in_state_dir(temp.path());
+        store.write_record(&record(1, 0)).unwrap();
+        store.write_output(1, &key(2), &output("sealed by the second")).unwrap();
+        let both = Keys::new(vec![key(1), key(2)]).unwrap();
+        assert!(
+            matches!(read(&store, 1, Some(&both)), OutputState::Read(out) if out == output("sealed by the second"))
+        );
     }
 }

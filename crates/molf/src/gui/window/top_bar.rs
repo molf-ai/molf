@@ -186,6 +186,8 @@ impl WindowView {
         if !status.bar {
             return None;
         }
+        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        let waiting = shell.keyring_waiting();
         let theme = cx.theme();
         // A wait is grey; what did not happen is red, with its sign (D157).
         let error = status.level == molf_core::status::Level::Error;
@@ -201,7 +203,24 @@ impl WindowView {
                 .bg(background)
                 .text_color(text)
                 .when(error, |this| this.child(Icon::new(IconName::CircleX).size_4().text_color(text)))
-                .child(div().flex_1().child(status.title))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(status.title)
+                        .children(status.detail.filter(|_| waiting).map(|detail| div().text_xs().child(detail))),
+                )
+                // The password window may open where nobody looks — another
+                // workspace, behind this one: the way on is here too (D337).
+                .when(waiting, |this| {
+                    this.child(
+                        Button::new("keyring-wait-skip")
+                            .debug_selector(|| "keyring-wait-skip".into())
+                            .label(crate::t!("daemon-keyring-wait-skip"))
+                            .small()
+                            .ghost()
+                            .on_click(|_, _, cx| crate::gui::shell::later(cx, |shell, _| shell.skip_keyring_wait())),
+                    )
+                })
                 .into_any_element(),
         )
     }

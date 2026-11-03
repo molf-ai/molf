@@ -53,7 +53,6 @@ use molf_proto::Update;
 use molf_settings::DaemonSettings;
 
 use crate::{
-    Words,
     clock::Clock,
     entry::Entry,
     launch::Launcher,
@@ -78,8 +77,6 @@ pub struct Hub {
     pub started: Instant,
     /// The waits a test shortens (`timing`).
     pub timing: Timing,
-    /// What the daemon itself writes on a screen (`Words`).
-    words: Words,
     clock: Clock,
     /// Tells whoever owns the daemon that it is time to go.
     leaving: Sender<()>,
@@ -132,7 +129,6 @@ pub struct Parts {
     pub addresses: Box<dyn AddressSource>,
     pub settings: Arc<SettingsFile>,
     pub timing: Timing,
-    pub words: Words,
     /// The keyring the output history's key lives in; `None` keeps no
     /// output (a daemon inside a test that does not ask for one).
     pub keys: Option<Arc<dyn molf_restore::KeyStore>>,
@@ -140,18 +136,17 @@ pub struct Parts {
 
 impl Hub {
     pub fn new(parts: Parts) -> Arc<Self> {
-        let Parts { dirs, config, launcher, tray, leaving, addresses, settings, timing, words, keys } = parts;
+        let Parts { dirs, config, launcher, tray, leaving, addresses, settings, timing, keys } = parts;
         let clock = Clock::start();
         Arc::new_cyclic(|hub: &Weak<Hub>| {
             let net = Arc::new(Net::new(hub.clone(), &dirs, addresses));
-            let keeping = crate::restore::Keeping::new(&dirs.state, &config, keys, hub.clone());
+            let keeping = crate::restore::Keeping::new(&dirs.state, &config, keys, hub.clone(), timing);
             Self {
                 net,
                 keeping,
                 run: new_run_id(),
                 started: Instant::now(),
                 timing,
-                words,
                 machine: molf_client::machine::local(&dirs),
                 clock,
                 launcher,
@@ -297,7 +292,7 @@ impl Hub {
             registry.all().cloned().collect::<Vec<Arc<Entry>>>()
         };
         // Before any program is hung up: their ends are the stop's, not
-        // the person's, and their records stay (restore.md, step 4).
+        // the person's, and their records stay (DM12c).
         self.keeping.stopping();
         if let Err(error) = std::fs::write(self.dirs.stopping(), b"") {
             tracing::warn!("stopping not written: {error}");

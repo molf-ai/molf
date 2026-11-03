@@ -91,6 +91,22 @@ pub enum VoiceFailure {
     Refused { status: u16, message: String },
 }
 
+/// Why `UnlockKeyring` did not open the keyring (D330). Typed, so the window
+/// picks its own words — or none: a prompt the person closed is their
+/// answer, not an error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum KeyringFailure {
+    /// The person closed the keyring's own window.
+    Dismissed,
+    /// There is no keyring on the daemon's machine.
+    NoKeyring,
+    /// The window was answered, and the keyring is locked all the same.
+    StillLocked,
+    /// The keyring's own error, quoted.
+    Failed { message: String },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ErrorDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,6 +114,9 @@ pub struct ErrorDetails {
     /// For `failed` from `Transcribe`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<VoiceFailure>,
+    /// For `failed` from `UnlockKeyring`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyring: Option<KeyringFailure>,
     /// For `stale` and `stale_incarnation`: the incarnation or the history
     /// revision the caller believed, and the one that is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,6 +194,18 @@ impl CallError {
             details: Some(Box::new(ErrorDetails { voice: Some(failure), ..Default::default() })),
             message: None,
         }
+    }
+
+    pub fn keyring(failure: KeyringFailure) -> Self {
+        Self {
+            code: ErrorCode::Failed,
+            details: Some(Box::new(ErrorDetails { keyring: Some(failure), ..Default::default() })),
+            message: None,
+        }
+    }
+
+    pub fn keyring_failure(&self) -> Option<&KeyringFailure> {
+        self.details.as_ref().and_then(|d| d.keyring.as_ref())
     }
 
     pub fn voice_failure(&self) -> Option<&VoiceFailure> {

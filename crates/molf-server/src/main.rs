@@ -83,7 +83,6 @@ fn main() {
                 None => tracing::warn!("login: no environment from the login shell; keeping the one given"),
             };
             let words = molf_server::Words {
-                history_lost: t!("terminal-history-lost"),
                 keyring_item: t!("restore-keyring-item"),
                 keyring_name: t!("restore-keyring-name"),
             };

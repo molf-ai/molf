@@ -515,17 +515,10 @@ fn trouble_details(
         .into_any_element()
 }
 
-/// The question before Shut down daemon while programs run (D302, D336):
-/// how many, one of them by name, and what comes back afterwards — which
-/// `sessions.restore` and `sessions.keep_output` decide, each case its own
-/// sentence.
-pub(in crate::gui) fn ask_shut_down(
-    running: usize,
-    program: &str,
-    returns: shell::Returns,
-    window: &mut Window,
-    cx: &mut App,
-) {
+/// What the question before Shut down daemon says: the title by how many
+/// programs run, the sentence by what comes back (`Shell::returns`) and
+/// whether a program can be named — each case its own whole sentence.
+pub(in crate::gui) fn shut_down_question(running: usize, program: &str, returns: shell::Returns) -> (String, String) {
     use shell::Returns;
     let title = t!("shut-down-confirm-title", running = running);
     let body = match (returns, program.is_empty()) {
@@ -536,6 +529,14 @@ pub(in crate::gui) fn ask_shut_down(
         (Returns::Nothing, true) => t!("shut-down-confirm-body-gone-unnamed"),
         (Returns::Nothing, false) => t!("shut-down-confirm-body-gone", program = program),
     };
+    (title, body)
+}
+
+/// The question before Shut down daemon while programs run (D302, D336):
+/// how many, one of them by name, and what comes back afterwards — which
+/// `sessions.restore` and `sessions.keep_output` decide, each case its own
+/// sentence.
+pub(in crate::gui) fn ask_shut_down((title, body): (String, String), window: &mut Window, cx: &mut App) {
     window.open_alert_dialog(cx, move |alert, _, _| {
         alert
             .confirm()

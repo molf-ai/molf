@@ -21,7 +21,9 @@ use gpui_kit::{
     Subscription, Window, div, prelude::*,
 };
 use molf_core::provider::{Capability, Choice};
-use molf_proto::{Call, CallResult, ConfigFile};
+use molf_proto::{Call, CallResult};
+
+use crate::gui::problems::ConfigFile;
 use molf_settings::daemon::VoiceMode;
 use serde_json::Value;
 

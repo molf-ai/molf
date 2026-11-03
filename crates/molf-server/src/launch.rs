@@ -49,6 +49,10 @@ const POWERSHELL: &str = include_str!("../shell/molf.ps1");
 /// prompt's start are told; an exit code `cmd` does not give.
 const CMD_PROMPT: &str = "$e]9;9;$P$e\\$e]133;A$e\\";
 
+/// Where the desktop is, as variables for a session's environment; `None`
+/// when no desktop is known (D321).
+pub type Desktop = Option<Vec<(String, String)>>;
+
 pub struct Launcher {
     shell_dir: PathBuf,
     /// Where every session's holder goes and what it is.
@@ -128,7 +132,7 @@ impl Launcher {
     /// compositor keeps up to date and empties when it ends; else what the
     /// last window said, which may be stale but is all there is. One place
     /// for the sessions and for the window the tray opens.
-    pub fn desktop(&self) -> Option<Vec<(String, String)>> {
+    pub fn desktop(&self) -> Desktop {
         let (connected, last) = {
             let windows = self.windows.lock().unwrap();
             (windows.connected.last().map(|(_, desktop)| desktop.clone()), windows.last.clone())
@@ -140,6 +144,12 @@ impl Launcher {
     /// A session's process as it is started: [`Launcher::shape`] and the
     /// environment.
     pub fn launch(&self, config: &DaemonSettings, start: Start) -> Launch {
+        self.launch_on(config, start, self.desktop())
+    }
+
+    /// [`launch`](Self::launch) with `desktop` already asked: several
+    /// sessions started together ask once (`Hub::restore_sessions`).
+    pub fn launch_on(&self, config: &DaemonSettings, start: Start, desktop: Desktop) -> Launch {
         let is_shell = start.program.is_none();
         let mut launch = self.shape(config, start);
 
@@ -149,7 +159,6 @@ impl Launcher {
         let mut env = vec![("PATH".to_string(), session_path().to_string_lossy().into_owned())];
         // Where the desktop is (D321); one the source did not name is taken
         // out, or a session would be told of the window before it.
-        let desktop = self.desktop();
         if let Some(desktop) = &desktop {
             env.extend(desktop.iter().cloned());
         }

@@ -163,6 +163,21 @@ impl Dirs {
         self.runtime.join("daemon.lock")
     }
 
+    /// There while the daemon's start waits for the person to answer the
+    /// keyring's password window (DM12b): a window still connecting says
+    /// what it waits for. A file rather than a word of the protocol — no
+    /// client is served before the sessions are back.
+    pub fn keyring_wait(&self) -> PathBuf {
+        self.runtime.join("keyring-wait")
+    }
+
+    /// Written by the window while [`keyring_wait`](Self::keyring_wait) is
+    /// there: the person goes on without history, as if they had closed
+    /// the password window (D337).
+    pub fn keyring_skip(&self) -> PathBuf {
+        self.runtime.join("keyring-wait.skip")
+    }
+
     /// Where sessions find the ssh agent of the newest connection through
     /// `molf-server proxy`: a link moved on every connection, as tmux's
     /// `update-environment` does for `SSH_AUTH_SOCK`.

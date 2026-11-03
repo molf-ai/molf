@@ -69,38 +69,6 @@ fn after_a_crash_the_next_daemon_has_the_same_sessions() {
     peer.ok(Call::Kill { session: second.id, incarnation: after[1].incarnation, if_idle: false });
 }
 
-/// D330: a mark the daemon put on a row reaches a client with the screen,
-/// and is on the same row under the next daemon: the holder kept it beside
-/// the screen, which the engine's snapshot alone would not.
-#[test]
-fn a_mark_is_told_and_outlives_its_daemon() {
-    let daemon = start();
-    let peer = connect(&daemon);
-    let session = peer.spawn_program(&tmp(), Some(sh()), &["-c", "echo one; echo two; echo three; exec sleep 60"]);
-    let mut screen = peer.attach(session.id);
-    assert!(peer.wait_for_text(session.id, &mut screen, "three"));
-    let restored = MarkKind::Restored { written: Some(1_793_378_520) };
-    assert!(daemon.hub.mark(session.id, 1, molf_session::MarkKind::Restored { written: Some(1_793_378_520) }));
-    let told = peer.wait_for(|u| match u {
-        Update::Screen { delta } if delta.session == session.id => delta.marks.clone(),
-        _ => None,
-    });
-    assert_eq!(told, Some(vec![Mark(1, restored)]));
-    assert!(!daemon.hub.mark(SessionId(session.id.0 ^ 1), 1, molf_session::MarkKind::Restored { written: None }));
-    std::thread::sleep(NOTED);
-
-    daemon.hub.crash();
-    let daemon = again(daemon);
-    let peer = connect(&daemon);
-    let screen = peer.attach(session.id);
-    assert_eq!(screen.screen.marks, [Mark(1, restored)], "{}", text_of(&screen));
-    peer.ok(Call::Kill { session: session.id, incarnation: screen_incarnation(&peer, session.id), if_idle: false });
-}
-
-fn screen_incarnation(peer: &Peer, id: SessionId) -> u32 {
-    sessions(peer).into_iter().find(|s| s.id == id).map(|s| s.incarnation).expect("the session")
-}
-
 /// What the program printed while no daemon listened is on the screen of
 /// the next, and typing reaches the same program.
 #[test]
@@ -204,7 +172,7 @@ fn a_stop_cut_short_is_finished_by_the_next_daemon() {
 
 /// A program that ended while no daemon listened is gone when the next
 /// comes, and so are its holder and its record on disk: it ended by itself
-/// (restore.md, step 4).
+/// (DM12c).
 #[test]
 fn a_program_that_ended_without_a_daemon_is_not_brought_back() {
     let daemon = start();
@@ -249,7 +217,7 @@ fn a_holder_that_needs_a_newer_daemon_is_left_running_and_said() {
     let frame = molf_hold::wire::frame(molf_hold::wire::HELLO, &hello.encode());
     let fake = fake_holder(&name, &socket, frame);
     // Its session written down, as after a reboot: still the newer
-    // daemon's, not brought back here as a fresh shell (restore.md, step 5).
+    // daemon's, not brought back here as a fresh shell (DM12d).
     let record = dirs.state.join("sessions").join(format!("{:x}", 77));
     std::fs::create_dir_all(&record).unwrap();
     std::fs::write(

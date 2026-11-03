@@ -1,5 +1,5 @@
 //! The phone's network meets the list of clients (MB5): who is connected,
-//! what the network's problems are, which connections end with a device.
+//! what the network's conditions are, which connections end with a device.
 //! The network itself is `crate::net`; this is only what needs the registry.
 
 use std::sync::Arc;
@@ -33,8 +33,8 @@ impl Hub {
 
     /// The network side's conditions changed: every subscriber hears the
     /// whole set again (D91, D330).
-    pub fn net_problems_changed(&self) {
-        let conditions = self.net.problems();
+    pub fn net_conditions_changed(&self) {
+        let conditions = self.net.conditions();
         let mut registry = self.registry.lock().unwrap();
         if registry.set_net_conditions(conditions) {
             let conditions = Some(registry.conditions());

@@ -39,6 +39,9 @@ xa11y = { version = "0.15", features = ["testing"] }
 # The accessibility flags and the stand-in notification server, on the test's
 # own bus. The same major as xa11y's, so one copy is built.
 zbus = "5"
+# The key of the sessions' output, asked of a Secret Service of the test's
+# own as the daemon asks it (`keyring`).
+molf-restore.workspace = true
 
 # Windows (spec/windows.md, slice 3): the same xa11y over UI Automation and
 # `SendInput`; the desktop's windows through the Win32 API.

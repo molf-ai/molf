@@ -117,9 +117,11 @@ impl Asks {
     }
 }
 
-/// Nothing to hook: the worker of a Windows daemon hears of a logoff from
-/// its master (`CTRL_LOGOFF_EVENT` is not delivered to a process without a
-/// console), and a write cut short leaves the last finished one.
+/// Nothing to hook: `CTRL_LOGOFF_EVENT` is not delivered to a process
+/// without a console. At a logoff Windows ends the programs and the worker
+/// within the same seconds, before an exit's ten-second grace deletes a
+/// record, so the last finished write is what comes back — an assumption
+/// not yet checked on the stand (spec/daemon.md DM12c).
 pub fn before_dying_of_sigterm(_last: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     Ok(())
 }

@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use molf_platform::{Dirs, Platform};
 use molf_proto::{
-    About, CallError, Condition, ConditionKind, ConfigFile, ConfigProblem, DaemonSettingsState, FilePlace, Level,
-    Remedy, SettingEdit,
+    About, CallError, Condition, ConditionKind, ConfigProblem, DaemonSettingsState, FilePlace, Level, Remedy,
+    SettingEdit,
 };
 use molf_settings::{ApplyError, DaemonSettings, Edit, Problem, ProblemKind, Store, Watch};
 
@@ -186,7 +186,6 @@ fn condition(problem: &Problem) -> Option<Condition> {
         kind: ConditionKind::Config { problem: wire },
         level: if problem.kind.stops_the_file() { Level::Error } else { Level::Attention },
         about: Some(About {
-            file: ConfigFile::Daemon,
             key: key.map(|key| key.split('.').map(str::to_string).collect()).unwrap_or_default(),
             place: problem.place.map(|place| FilePlace { line: place.line, column: place.column }),
         }),

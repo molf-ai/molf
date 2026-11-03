@@ -22,7 +22,7 @@
 //! Called `net` and not `remote`: "remote" means another host reached by
 //! `ssh` (D201, D206), which has nothing to do with this. The name is one
 //! everywhere (D250): daemon.json's `net` section, `net/` in the state
-//! folder, `NetStatus` and the `Net*` problems in the protocol.
+//! folder, `NetStatus` and the `Net*` conditions in the protocol.
 
 pub mod accept;
 pub mod devices;
@@ -91,8 +91,8 @@ struct State {
     listen: Vec<String>,
     identity: Option<Arc<Identity>>,
     server_config: Option<Arc<rustls::ServerConfig>>,
-    identity_problem: Option<Condition>,
-    listen_problems: Vec<Condition>,
+    identity_unreadable: Option<Condition>,
+    listen_conditions: Vec<Condition>,
     /// By the address asked for; the listener knows the one bound (`lo:0`
     /// asks for port 0 and gets one).
     listeners: HashMap<SocketAddr, Listener>,
@@ -219,15 +219,15 @@ impl Net {
         molf_proto::NetStatus { listening, connected, interfaces }
     }
 
-    pub fn problems(&self) -> Vec<Condition> {
+    pub fn conditions(&self) -> Vec<Condition> {
         let state = self.state.lock().unwrap();
-        state.identity_problem.iter().chain(&state.listen_problems).cloned().collect()
+        state.identity_unreadable.iter().chain(&state.listen_conditions).cloned().collect()
     }
 
     // ------------------------------------------------------------ reconciling
 
     fn reconcile(self: &Arc<Self>) {
-        let before = self.problems();
+        let before = self.conditions();
         let mut to_close = Vec::new();
         let mut close_connections = false;
         {
@@ -237,8 +237,8 @@ impl Net {
             }
             if !state.enabled {
                 to_close.extend(state.listeners.drain().map(|(_, l)| l));
-                state.listen_problems.clear();
-                state.identity_problem = None;
+                state.listen_conditions.clear();
+                state.identity_unreadable = None;
                 // Every time, not only when a listener went now: a phone
                 // stays connected after its interface lost the address.
                 close_connections = true;
@@ -249,7 +249,7 @@ impl Net {
                 self.ensure_identity(&mut state);
                 if state.identity.is_none() {
                     to_close.extend(state.listeners.drain().map(|(_, l)| l));
-                    state.listen_problems.clear();
+                    state.listen_conditions.clear();
                 } else {
                     self.reconcile_listeners(&mut state, &mut to_close);
                 }
@@ -261,11 +261,11 @@ impl Net {
         if close_connections && let Some(hub) = self.hub.upgrade() {
             hub.close_peers(|_| true);
         }
-        let after = self.problems();
+        let after = self.conditions();
         if before != after
             && let Some(hub) = self.hub.upgrade()
         {
-            hub.net_problems_changed();
+            hub.net_conditions_changed();
         }
     }
 
@@ -281,7 +281,7 @@ impl Net {
                 let identity = Identity::generate("molf");
                 if let Err(error) = identity.save(&self.dir) {
                     tracing::error!("network identity not written: {error}");
-                    state.identity_problem = Some(identity_condition(self.dir.join("key.pem"), &error));
+                    state.identity_unreadable = Some(identity_condition(self.dir.join("key.pem"), &error));
                     return;
                 }
                 tracing::info!(fingerprint = %identity.fingerprint.short(), "made the daemon's network identity");
@@ -289,7 +289,7 @@ impl Net {
             }
             Err(error) => {
                 tracing::error!("network identity unreadable: {error}");
-                state.identity_problem = Some(identity_condition(self.dir.join("key.pem"), &error));
+                state.identity_unreadable = Some(identity_condition(self.dir.join("key.pem"), &error));
                 return;
             }
         };
@@ -301,11 +301,11 @@ impl Net {
             Ok(config) => {
                 state.server_config = Some(config);
                 state.identity = Some(Arc::new(identity));
-                state.identity_problem = None;
+                state.identity_unreadable = None;
             }
             Err(error) => {
                 tracing::error!("network tls configuration failed: {error}");
-                state.identity_problem = Some(identity_condition(self.dir.join("cert.pem"), &error));
+                state.identity_unreadable = Some(identity_condition(self.dir.join("cert.pem"), &error));
             }
         }
     }
@@ -315,11 +315,11 @@ impl Net {
         // said about the entry, which is what the Devices page has a row
         // for (D330), while the address stays what was tried.
         let mut wanted: Vec<(SocketAddr, &String)> = Vec::new();
-        let mut problems = Vec::new();
+        let mut conditions = Vec::new();
         for entry in &state.listen {
             match ListenSpec::parse(entry) {
                 Ok(spec) => wanted.extend(spec.resolve(self.addresses.as_ref()).into_iter().map(|addr| (addr, entry))),
-                Err(detail) => problems.push(listen_condition(entry.clone(), entry, detail)),
+                Err(detail) => conditions.push(listen_condition(entry.clone(), entry, detail)),
             }
         }
         wanted.sort();
@@ -340,16 +340,16 @@ impl Net {
                 Ok(listener) => bound.push((addr, listener)),
                 Err(error) => {
                     // Tried again at the next look: a port in use frees up.
-                    problems.push(listen_condition(addr.to_string(), entry, error.to_string()));
+                    conditions.push(listen_condition(addr.to_string(), entry, error.to_string()));
                 }
             }
         }
         state.listeners.extend(bound);
-        if state.listen_problems != problems {
-            for problem in &problems {
-                tracing::warn!("{problem:?}");
+        if state.listen_conditions != conditions {
+            for condition in &conditions {
+                tracing::warn!("{condition:?}");
             }
-            state.listen_problems = problems;
+            state.listen_conditions = conditions;
         }
     }
 
@@ -539,11 +539,7 @@ fn listen_condition(listen: String, entry: &str, detail: String) -> Condition {
     Condition {
         kind: molf_proto::ConditionKind::NetListen { listen, detail },
         level: molf_proto::Level::Attention,
-        about: Some(molf_proto::About {
-            file: molf_proto::ConfigFile::Daemon,
-            key: vec!["net".into(), "listen".into(), entry.to_string()],
-            place: None,
-        }),
+        about: Some(molf_proto::About { key: vec!["net".into(), "listen".into(), entry.to_string()], place: None }),
         remedies: vec![molf_proto::Remedy::ShowSetting],
     }
 }
@@ -554,7 +550,7 @@ fn identity_condition(path: std::path::PathBuf, error: &dyn std::fmt::Display) -
     Condition {
         kind: molf_proto::ConditionKind::NetIdentity { path: WirePath::new(path), detail: error.to_string() },
         level: molf_proto::Level::Error,
-        about: Some(molf_proto::About { file: molf_proto::ConfigFile::Daemon, key: vec!["net".into()], place: None }),
+        about: Some(molf_proto::About { key: vec!["net".into()], place: None }),
         remedies: Vec::new(),
     }
 }

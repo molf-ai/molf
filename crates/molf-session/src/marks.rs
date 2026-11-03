@@ -5,6 +5,10 @@
 //! without the daemon following; a viewer is told the row and the kind,
 //! and words it in its own language.
 //!
+//! Marks live on the primary screen, the one with history, and are kept by
+//! their row there whichever screen is on view: a capture or a checkpoint
+//! taken while vim holds the alternate screen keeps them all.
+//!
 //! The engine's snapshot does not keep tracked rows, so the holder is
 //! handed the marks beside it, in the same blob: a daemon that adopts the
 //! session puts them back on the rows they were on.
@@ -16,43 +20,99 @@ use crate::Session;
 /// What a mark says. Data only: the words are the viewer's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarkKind {
-    /// The output above this row came back after the daemon was gone —
-    /// a reboot, a shutdown (D328). `written` is when it was written, in
-    /// seconds since the Unix epoch; `None` when it could not be read
-    /// back and nothing came.
+    /// The output above this row came back after the daemon was gone — a
+    /// reboot, a shutdown (D328), a takeover — or, with `written: None`,
+    /// could not come back. `written` is when it was written, in seconds
+    /// since the Unix epoch.
     Restored { written: Option<i64> },
 }
 
 /// The marks of one session: under their own lock, always taken after the
 /// engine's, since a tracked row is only read with the terminal in hand.
-pub(crate) type Marks = Vec<(TrackedRow, MarkKind)>;
+#[derive(Default)]
+pub(crate) struct Marks {
+    placed: Vec<(TrackedRow, MarkKind)>,
+    /// Marks a takeover found while a full-screen program held the
+    /// alternate screen, by their row on the primary screen: the engine
+    /// pins rows only of the screen on view, so they are pinned the moment
+    /// the primary screen is on view again. Until then they keep the
+    /// number the snapshot gave them; a resize in between reflows the
+    /// primary history under them unseen (an assumption the spec states,
+    /// daemon.md PR6a).
+    waiting: Vec<(u64, MarkKind)>,
+}
+
+impl Marks {
+    /// Marks put back on a restored terminal, at the rows they had when
+    /// the snapshot was taken. One whose row is not there is not put back.
+    pub(crate) fn place(term: &Term, saved: Vec<(u64, MarkKind)>) -> Self {
+        let mut marks = Self { placed: Vec::new(), waiting: saved };
+        marks.settle(term);
+        marks
+    }
+
+    /// A mark on the row the cursor is on — under output brought back, or
+    /// on a screen that starts clean. Nothing while the alternate screen
+    /// is on view: no history there to mark.
+    pub(crate) fn at_cursor(&mut self, term: &Term, kind: MarkKind) {
+        if let Some(pin) = term.cursor_row().and_then(|row| term.track_primary_row(row)) {
+            self.placed.push((pin, kind));
+        }
+    }
+
+    /// Whether some marks wait for the primary screen.
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    /// The waiting marks pinned, if the primary screen is on view now.
+    pub(crate) fn settle(&mut self, term: &Term) {
+        if self.waiting.is_empty() || !term.primary_on_view() {
+            return;
+        }
+        for (row, kind) in std::mem::take(&mut self.waiting) {
+            if let Some(pin) = term.track_primary_row(row) {
+                self.placed.push((pin, kind));
+            }
+        }
+    }
+
+    /// Every mark by its row on the primary screen, in the order of the
+    /// rows, whichever screen is on view — what a capture for the disk and
+    /// a checkpoint for the holder keep. Marks whose rows left the history
+    /// are forgotten on the way.
+    pub(crate) fn primary(&mut self, term: &Term) -> Vec<(u64, MarkKind)> {
+        self.settle(term);
+        self.placed.retain(|(pin, _)| !pin.is_gone(term));
+        let mut rows: Vec<(u64, MarkKind)> =
+            self.placed.iter().filter_map(|(pin, kind)| pin.row(term).map(|row| (row, *kind))).collect();
+        rows.extend(self.waiting.iter().copied());
+        rows.sort_by_key(|(row, _)| *row);
+        rows
+    }
+
+    /// The marks a viewer sees now: none while a full-screen program holds
+    /// the alternate screen.
+    pub(crate) fn on_view(&mut self, term: &Term) -> Vec<(u64, MarkKind)> {
+        if !term.primary_on_view() {
+            return Vec::new();
+        }
+        self.primary(term)
+    }
+}
 
 impl Session {
-    /// Puts a mark on absolute row `row` of the history, numbered as
-    /// `Pos` and the scrollbar are. `false` when there is no such row.
-    /// Not output — no event is told, nothing counts as new — so asking
-    /// for a frame afterwards is the caller's part, as after `scroll`.
-    pub fn mark(&self, row: u64, kind: MarkKind) -> bool {
-        let term = self.shared.term.lock().unwrap();
-        let Some(pin) = term.track_row(row) else { return false };
-        self.shared.marks.lock().unwrap().push((pin, kind));
-        true
-    }
-
-    /// The absolute row the cursor is on: where the next line fed lands.
-    pub fn cursor_row(&self) -> Option<u64> {
-        self.shared.term.lock().unwrap().cursor_row()
-    }
-
-    /// The last `lines` of output for the disk (plan restore.md, step 2)
-    /// and the kinds of the marks on them, in the order of the lines the
-    /// capture gives them. Under the engine's lock only text is read; a
-    /// full-screen program's snapshot is decoded by `Capture::finish`, by
-    /// whoever calls this, after the lock is gone. `None` when the engine
-    /// could not take its snapshot.
+    /// The last `lines` of output for the disk (spec/daemon.md DM12a) and
+    /// the kinds of the marks on them, in the order of the lines the
+    /// capture gives them. Under the engine's lock only what must be read
+    /// there is read (`Term::capture_output`); a full-screen program's
+    /// snapshot is decoded by `Capture::finish`, by whoever calls this,
+    /// after the lock is gone. `None` when the engine could not take its
+    /// snapshot.
     pub fn capture_output(&self, lines: u64) -> Option<(ghostty_vt::Capture, Vec<MarkKind>)> {
         let term = self.shared.term.lock().unwrap();
-        let marks = on_view(&term, &mut self.shared.marks.lock().unwrap());
+        let marks = self.shared.marks.lock().unwrap().primary(&term);
         let rows: Vec<u64> = marks.iter().map(|(row, _)| *row).collect();
         let capture = term.capture_output(lines, &rows);
         drop(term);
@@ -64,28 +124,6 @@ impl Session {
             }
         }
     }
-
-    /// Every mark on view now, by absolute row; marks whose rows left the
-    /// history are forgotten on the way.
-    pub fn marks(&self) -> Vec<(u64, MarkKind)> {
-        let term = self.shared.term.lock().unwrap();
-        on_view(&term, &mut self.shared.marks.lock().unwrap())
-    }
-}
-
-/// The marks on view, by row, in the order of the rows; gone ones dropped.
-pub(crate) fn on_view(term: &Term, marks: &mut Marks) -> Vec<(u64, MarkKind)> {
-    marks.retain(|(pin, _)| !pin.is_gone(term));
-    let mut rows: Vec<(u64, MarkKind)> =
-        marks.iter().filter_map(|(pin, kind)| pin.row(term).map(|row| (row, *kind))).collect();
-    rows.sort_by_key(|(row, _)| *row);
-    rows
-}
-
-/// Marks put back on a restored terminal, at the rows they had when the
-/// snapshot was taken. One whose row is not there is not put back.
-pub(crate) fn place(term: &Term, saved: Vec<(u64, MarkKind)>) -> Marks {
-    saved.into_iter().filter_map(|(row, kind)| term.track_row(row).map(|pin| (pin, kind))).collect()
 }
 
 /// Ahead of the engine's own blob when there are marks; without it the
@@ -96,12 +134,13 @@ const MAGIC: &[u8] = b"molf-marks\0";
 const ENTRY: usize = 8 + 1 + 1 + 8;
 const RESTORED: u8 = 0;
 
-/// The engine's snapshot with the marks beside it, for the holder.
-pub(crate) fn wrap(blob: Vec<u8>, marks: &[(u64, MarkKind)]) -> Vec<u8> {
+/// What goes in front of the engine's snapshot for the holder: the marks,
+/// by their rows on the primary screen. Empty when there are none.
+pub(crate) fn header(marks: &[(u64, MarkKind)]) -> Vec<u8> {
     if marks.is_empty() {
-        return blob;
+        return Vec::new();
     }
-    let mut out = Vec::with_capacity(MAGIC.len() + 4 + marks.len() * ENTRY + blob.len());
+    let mut out = Vec::with_capacity(MAGIC.len() + 4 + marks.len() * ENTRY);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(marks.len() as u32).to_le_bytes());
     for (row, kind) in marks {
@@ -114,7 +153,6 @@ pub(crate) fn wrap(blob: Vec<u8>, marks: &[(u64, MarkKind)]) -> Vec<u8> {
             }
         }
     }
-    out.extend_from_slice(&blob);
     out
 }
 
@@ -146,26 +184,50 @@ mod tests {
     fn the_marks_ride_beside_the_snapshot_and_a_bare_one_is_the_engines() {
         let marks =
             [(7, MarkKind::Restored { written: Some(1_793_378_520) }), (9, MarkKind::Restored { written: None })];
-        let wrapped = wrap(b"engine".to_vec(), &marks);
+        let mut wrapped = header(&marks);
+        wrapped.extend_from_slice(b"engine");
         assert_eq!(unwrap(&wrapped), (&b"engine"[..], marks.to_vec()));
-        assert_eq!(wrap(b"engine".to_vec(), &[]), b"engine");
+        assert!(header(&[]).is_empty());
         assert_eq!(unwrap(b"engine"), (&b"engine"[..], Vec::new()));
     }
 
-    /// A mark put back on a restored terminal sits on the row it was on.
-    #[test]
-    fn marks_come_back_on_their_rows_after_a_snapshot() {
-        let mut term = Term::new(40, 6, 1000);
-        for n in 0..20 {
+    fn lines(term: &mut Term, count: usize) {
+        for n in 0..count {
             term.feed(format!("line {n}\r\n").as_bytes());
         }
-        let mut marks: Marks = vec![(term.track_row(4).unwrap(), MarkKind::Restored { written: Some(5) })];
-        let blob = wrap(term.snapshot().unwrap(), &on_view(&term, &mut marks));
+    }
+
+    /// A mark put back on a restored terminal sits on the row it was on —
+    /// and one taken while vim holds the alternate screen is kept by its
+    /// primary row, waits through a takeover under vim, and lands on its
+    /// row once vim is gone.
+    #[test]
+    fn marks_come_back_on_their_rows_after_a_snapshot_even_under_a_full_screen_program() {
+        let mut term = Term::new(40, 6, 1000);
+        lines(&mut term, 20);
+        let mut marks = Marks::default();
+        term.feed(b"\x1b[3A");
+        marks.at_cursor(&term, MarkKind::Restored { written: Some(5) });
+        let row = term.cursor_row().unwrap();
+        term.feed(b"\x1b[3B");
+        term.feed(b"\x1b[?1049hvim's frame");
+        assert_eq!(marks.on_view(&term), [], "not on view under vim");
+        let kept = marks.primary(&term);
+        assert_eq!(kept, [(row, MarkKind::Restored { written: Some(5) })], "but kept");
+
+        let blob = term.snapshot_after(header(&kept)).unwrap();
         drop(marks);
         let (engine, saved) = unwrap(&blob);
-        let restored = Term::restore(engine, 1000).unwrap();
-        let mut back = place(&restored, saved);
-        assert_eq!(on_view(&restored, &mut back), [(4, MarkKind::Restored { written: Some(5) })]);
+        let mut restored = Term::restore(engine, 1000).unwrap();
+        let mut back = Marks::place(&restored, saved);
+        assert!(back.waiting(), "no history on view to pin it to");
+        assert_eq!(back.primary(&restored), kept, "a second checkpoint keeps it too");
+        restored.feed(b"\x1b[?1049l");
+        back.settle(&restored);
+        assert!(!back.waiting());
+        assert_eq!(back.on_view(&restored), kept);
+        let text = restored.read_text(ghostty_vt::Pos { row, col: 0 }, ghostty_vt::Pos { row, col: 39 }).unwrap();
+        assert_eq!(text.trim(), "line 17");
         drop(back);
     }
 }

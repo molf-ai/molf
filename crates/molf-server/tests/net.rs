@@ -244,6 +244,9 @@ fn a_phone_the_daemon_remembers_pairs_again_after_forgetting_it() {
     assert_eq!(listed.len(), 1, "one record per certificate");
     assert_eq!(listed[0].name, "Pixel 8 again");
     assert!(matches!(back.call(Call::ListSessions), CallResult::Sessions { .. }));
+    // The keyring's password window would open on the desk's screen,
+    // where the phone's holder is not (D330).
+    assert_eq!(back.error(Call::UnlockKeyring).reason(), Some(RefusedReason::LocalOnly));
     // The code is spent: a stranger with it is not let in.
     assert!(connect_phone(addr, &phone(), daemon_fingerprint(&daemon)).is_err());
 

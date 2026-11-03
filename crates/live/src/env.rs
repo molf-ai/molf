@@ -70,7 +70,7 @@ pub struct Env {
 /// above all. The bus activates services from the machine's own files, and
 /// `gnome-keyring-daemon` started on it would otherwise open the person's
 /// keyrings (`~/.local/share/keyrings`) and find their running daemon by
-/// its control socket in `XDG_RUNTIME_DIR` (plan restore.md: a test never
+/// its control socket in `XDG_RUNTIME_DIR` (spec/daemon.md DM12b: a test never
 /// touches the person's keyring).
 struct Sandbox(PathBuf);
 

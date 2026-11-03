@@ -35,6 +35,11 @@ unic-langid = "0.9"
 # The negotiation `i18n_embed::select` does, done first: a selection that
 # changes nothing is not made (see `i18n::select`).
 fluent-langneg = "0.13"
+# The bundles `i18n-embed` builds, named to give them what Fluent's own
+# formatting leaves out: `NUMBER($n, minimumIntegerDigits: 2)`, the minutes
+# of a time a catalogue writes out (see `i18n::formatting`).
+fluent-bundle = "0.16"
+intl-memoizer = "0.5"
 
 # The tray icon's PNG, decoded once into the pixmap the host wants (TR1).
 png = "0.18"

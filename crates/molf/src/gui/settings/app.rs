@@ -3,11 +3,11 @@
 //! the theme — through the syntax tree, comments kept (C12) — except Option
 //! as Alt on a Mac, which the daemon's engine reads (D133).
 
+use crate::gui::problems::ConfigFile;
 use gpui_kit::component::{Sizable as _, ThemeMode, ThemeRegistry, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, div, prelude::*, px,
 };
-use molf_proto::ConfigFile;
 use molf_settings::{
     Edit,
     daemon::{OptionAsAlt, OptionSide},

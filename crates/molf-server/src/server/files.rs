@@ -23,7 +23,7 @@ impl Connection {
                 let file = self.next_upload;
                 self.next_upload += 1;
                 let path = WirePath::from(upload.path());
-                tracing::info!(file, size, path = %upload.path().display(), "file upload begun");
+                tracing::debug!(file, size, path = %upload.path().display(), "file upload begun");
                 self.uploads.insert(file, upload);
                 CallResult::FileBegun { file, path }
             }
@@ -45,7 +45,7 @@ impl Connection {
     pub(super) fn file_end(&mut self, file: u64) -> Result<(), CallError> {
         let upload = self.uploads.remove(&file).ok_or_else(no_upload)?;
         let path = upload.finish().map_err(CallError::failed)?;
-        tracing::info!(file, path = %path.display(), "file upload done");
+        tracing::debug!(file, path = %path.display(), "file upload done");
         Ok(())
     }
 }

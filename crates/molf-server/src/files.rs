@@ -21,8 +21,13 @@ use std::{
 pub const KEEP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Longest name kept, in characters, extension included: a path pasted
-/// into a prompt is read by a person too.
+/// into a prompt is read by a person too. Far under the 255 bytes a file
+/// system allows, in any script, with `-NN` and `.part` around it.
 const NAME_MAX: usize = 80;
+
+/// Longest tail after the last dot still taken for an extension; a longer
+/// one is part of the name, and is shortened with it.
+const EXTENSION_MAX: usize = 16;
 
 /// The folder, created private to this user when first needed.
 pub struct Folder {
@@ -57,6 +62,28 @@ impl Folder {
                 .is_ok_and(|modified| now.duration_since(modified).is_ok_and(|age| age > KEEP));
             if old && let Err(error) = fs::remove_file(entry.path()) {
                 tracing::warn!(path = %entry.path().display(), "old sent file not removed: {error}");
+            }
+        }
+    }
+
+    /// What uploads of an earlier run left: a daemon that crashed or was
+    /// killed never dropped them. Only at the start: the master starts one
+    /// worker after the last has ended (D312), so no other daemon writes
+    /// here, and no client of this one has begun yet. A part file goes with its name's empty placeholder; a
+    /// name that has content is a file that did arrive.
+    pub fn recover(&self) {
+        let Ok(entries) = fs::read_dir(&self.dir) else { return };
+        for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str().and_then(|n| n.strip_prefix('.')?.strip_suffix(".part")) else {
+                continue;
+            };
+            let placeholder = self.dir.join(name);
+            if fs::metadata(&placeholder).is_ok_and(|metadata| metadata.len() == 0) {
+                let _ = fs::remove_file(&placeholder);
+            }
+            if let Err(error) = fs::remove_file(entry.path()) {
+                tracing::warn!(path = %entry.path().display(), "unfinished upload not removed: {error}");
             }
         }
     }
@@ -195,10 +222,11 @@ pub fn safe_name(name: &str) -> String {
 }
 
 /// `shot.png` as `shot` and `.png`; a name without a dot after its first
-/// character has no extension.
+/// character, or with a tail longer than [`EXTENSION_MAX`], has no
+/// extension.
 fn split(name: &str) -> (&str, &str) {
     match name.rfind('.') {
-        Some(dot) if dot > 0 => name.split_at(dot),
+        Some(dot) if dot > 0 && name[dot..].chars().count() <= EXTENSION_MAX => name.split_at(dot),
         _ => (name, ""),
     }
 }
@@ -223,6 +251,8 @@ mod tests {
         assert_eq!(safe_name("     .png"), "png", "a leading dot hides a file; it goes");
         let long = format!("{}.png", "a".repeat(200));
         assert_eq!(safe_name(&long), format!("{}.png", "a".repeat(NAME_MAX - 4)));
+        let tail = format!("a.{}", "b".repeat(300));
+        assert_eq!(safe_name(&tail).chars().count(), NAME_MAX, "a tail that long is no extension");
     }
 
     #[test]
@@ -260,6 +290,20 @@ mod tests {
         assert!(short.finish().is_err());
         assert!(!temp.path().join("files/short.txt").exists());
         assert!(!temp.path().join("files/.short.txt.part").exists());
+    }
+
+    #[test]
+    fn what_a_crash_left_goes_at_the_start() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = Folder::new(temp.path().join("files"));
+        let done = folder.begin("done.png", 1).map(|mut u| (u.write(0, b"x"), u.finish())).unwrap().1.unwrap();
+        let mut cut = folder.begin("cut.png", 2).unwrap();
+        cut.write(0, b"x").unwrap();
+        // A crash: no drop, nothing deleted.
+        std::mem::forget(cut);
+        folder.recover();
+        let left: Vec<_> = fs::read_dir(temp.path().join("files")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, [done.file_name().unwrap()]);
     }
 
     #[cfg(unix)]

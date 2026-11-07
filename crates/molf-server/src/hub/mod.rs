@@ -146,6 +146,7 @@ impl Hub {
             let net = Arc::new(Net::new(hub.clone(), &dirs, addresses));
             let keeping = crate::restore::Keeping::new(&dirs.state, &config, keys, hub.clone(), timing);
             let files = crate::files::Folder::new(dirs.files_dir());
+            files.recover();
             files.sweep(std::time::SystemTime::now());
             Self {
                 files,

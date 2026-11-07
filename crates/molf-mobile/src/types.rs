@@ -434,6 +434,8 @@ pub enum CoreError {
     Unreachable,
     /// The daemon refused: the code was used, expired, or wrong.
     PairingRefused,
+    /// The person stopped it (`FileSource::cancelled`).
+    Cancelled,
     Failed,
 }
 
@@ -443,6 +445,7 @@ impl std::fmt::Display for CoreError {
             CoreError::NotAPairingLink => f.write_str("not a pairing link"),
             CoreError::Unreachable => f.write_str("no address answered"),
             CoreError::PairingRefused => f.write_str("the daemon refused the pairing"),
+            CoreError::Cancelled => f.write_str("cancelled"),
             CoreError::Failed => f.write_str("failed"),
         }
     }

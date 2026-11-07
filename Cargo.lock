@@ -4749,6 +4749,7 @@ dependencies = [
 name = "molf-mobile"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "molf-client",
  "molf-core",
  "molf-hold",
@@ -4822,6 +4823,7 @@ name = "molf-server"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "futures",
  "ghostty-vt",
  "i18n-embed",
  "i18n-embed-fl",

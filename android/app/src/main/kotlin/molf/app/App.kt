@@ -31,6 +31,7 @@ import molf.app.ui.PairScreen
 import molf.app.ui.SessionMenu
 import molf.app.ui.RenameDialog
 import molf.app.ui.StopDialog
+import molf.app.ui.SendToSheet
 import molf.app.ui.TerminalScreen
 import molf.core.Notice
 
@@ -104,6 +105,16 @@ fun App(bridge: CoreBridge) {
                     onVoiceHost = bridge::setVoiceHost,
                 )
                 is Screen.Terminal -> {
+                    // Send a file (story 8): the system's picker, with
+                    // Recent and its screenshots on top; the session is the
+                    // one in front when it was opened.
+                    val pickFiles = rememberLauncherForActivityResult(
+                        ActivityResultContracts.OpenMultipleDocuments(),
+                    ) { uris -> bridge.sendFiles(screen.host, screen.session, uris.map { context.outgoing(it) }) }
+                    val terminalMenu = remember(screen.host) {
+                        val row = menuFor(screen.host)
+                        SessionMenu(row.onRename, row.onResetName, row.onStop, onSendFile = { pickFiles.launch(arrayOf("*/*")) })
+                    }
                     val askMicrophone = rememberLauncherForActivityResult(
                         ActivityResultContracts.RequestPermission(),
                     ) { granted -> if (granted) bridge.startDictation(context) }
@@ -114,8 +125,11 @@ fun App(bridge: CoreBridge) {
                         session = state.sessions[screen.host].orEmpty().firstOrNull { it.id == screen.session },
                         extraKeys = state.extraKeys[screen.host].orEmpty(),
                         textLine = state.textLine,
-                        menu = menuFor(screen.host),
+                        menu = terminalMenu,
                         dictation = dictation,
+                        sending = state.sending?.takeIf { it.host == screen.host && it.session == screen.session },
+                        sendFailed = state.sendFailed?.takeIf { it.host == screen.host && it.session == screen.session },
+                        onFiles = { uris -> bridge.sendFiles(screen.host, screen.session, uris.map { context.outgoing(it) }) },
                         // Some host hears it, not only this one (D203).
                         voice = screen.host in state.hearing,
                         onMic = {
@@ -134,6 +148,22 @@ fun App(bridge: CoreBridge) {
                     onBack = { bridge.back() },
                     onLink = bridge::pair,
                 )
+            }
+            // Shared to molf (story 7): which session of the current host.
+            state.sharing?.let { files ->
+                val current = state.hosts.firstOrNull { it.id == state.current }
+                if (current != null) {
+                    val rows = state.sessions[current.id].orEmpty()
+                    val last = state.lastOpened?.takeIf { it.host == current.id }
+                    val ordered = rows.sortedByDescending { it.id == last?.id }
+                    SendToSheet(
+                        files = files,
+                        hostName = current.name,
+                        sessions = ordered,
+                        onPick = { row -> bridge.shareTo(current.id, row.id) },
+                        onDismiss = bridge::dismissShare,
+                    )
+                }
             }
             state.renaming?.let { ref ->
                 bridge.sessionRow(ref)?.let { row ->
@@ -162,6 +192,9 @@ private fun ShownTerminal(
     dictation: Dictation?,
     voice: Boolean,
     onMic: () -> Unit,
+    sending: Sending?,
+    sendFailed: SendFailed?,
+    onFiles: (List<android.net.Uri>) -> Unit,
 ) {
     val frame by bridge.frame.collectAsStateWithLifecycle()
     TerminalScreen(
@@ -178,6 +211,11 @@ private fun ShownTerminal(
         voice = voice,
         onMic = onMic,
         onDiscard = bridge::discardDictation,
+        sending = sending,
+        sendFailed = sendFailed,
+        onFiles = onFiles,
+        onStopSending = bridge::cancelSending,
+        onRetrySend = bridge::retrySend,
     )
 }
 

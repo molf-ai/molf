@@ -191,6 +191,7 @@ cmd-switcher-show-here = Show the session in this window
 cmd-terminal-send-keystroke = Send key to the terminal
 cmd-terminal-copy = Copy
 cmd-terminal-paste = Paste
+cmd-terminal-send-file = Send a file
 cmd-terminal-find = Find
 cmd-terminal-find-next = Find next
 cmd-terminal-find-previous = Find previous
@@ -393,6 +394,16 @@ paste-confirm-body = { $lines ->
    *[other] The text has { $lines } lines; each line runs as a command.
 }
 paste-confirm-ok = Paste
+
+file-pick = Send
+file-drop-to = Drop to send to { $host }
+file-sending = Sending { $name } to { $host } · { $taken } of { $size } MB
+file-saving = Saving { $name } · { $taken } of { $size } MB
+file-stop = Stop sending
+file-not-sent = Couldn't send { $name } to { $host }.
+file-not-saved = Couldn't save { $name }.
+file-folders-not-sent = Folders can't be sent to { $host }.
+
 # A system notification's body, under the session's name, when the agent
 # gave no words of its own.
 notify-waiting = Waiting for you

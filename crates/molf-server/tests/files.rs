@@ -98,3 +98,62 @@ fn files_older_than_a_week_go_when_the_daemon_starts() {
     assert!(new.exists());
     drop(daemon);
 }
+
+/// The window's and the phone's way (`molf_client::upload`): a few pieces on
+/// the wire at once, and the path once all of them are there.
+#[test]
+fn a_client_sends_a_file_and_hears_its_path() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let bytes: Vec<u8> = (0..PIECE * 9 + 5).map(|i| (i % 253) as u8).collect();
+    let mut heard = Vec::new();
+    let path = futures::executor::block_on(molf_client::upload::send(
+        |call| peer.client.request(call),
+        "report.pdf",
+        bytes.len() as u64,
+        &mut bytes.as_slice(),
+        |taken| heard.push(taken),
+        || false,
+    ))
+    .expect("sent");
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(heard.last(), Some(&(bytes.len() as u64)));
+    assert!(heard.windows(2).all(|w| w[0] < w[1]), "progress only grows");
+}
+
+#[test]
+fn a_cancelled_or_unreadable_file_leaves_nothing_behind() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let bytes = vec![7u8; PIECE * 6];
+    let pieces = std::cell::Cell::new(0);
+    let cancelled = futures::executor::block_on(molf_client::upload::send(
+        |call| peer.client.request(call),
+        "big.bin",
+        bytes.len() as u64,
+        &mut bytes.as_slice(),
+        |_| {},
+        || {
+            pieces.set(pieces.get() + 1);
+            pieces.get() > 3
+        },
+    ));
+    assert!(matches!(cancelled, Err(molf_client::upload::Failed::Cancelled)));
+
+    // Says it is longer than it is: the read fails half way.
+    let short = futures::executor::block_on(molf_client::upload::send(
+        |call| peer.client.request(call),
+        "short.bin",
+        PIECE as u64 * 2,
+        &mut [1u8; 10].as_slice(),
+        |_| {},
+        || false,
+    ));
+    assert!(matches!(short, Err(molf_client::upload::Failed::Read(_))));
+
+    let deadline = std::time::Instant::now() + WAIT;
+    while !listed(&daemon).is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(listed(&daemon), Vec::<String>::new());
+}

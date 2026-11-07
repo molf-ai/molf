@@ -46,6 +46,7 @@ use super::{
 };
 use molf_keymap::actions::{terminal::*, voice as voice_actions};
 
+mod files;
 mod find;
 mod ime;
 mod mouse;
@@ -158,6 +159,12 @@ pub struct TerminalView {
     /// until committed (T2).
     marked: Option<String>,
     connected: bool,
+    /// Files on their way to the session's computer (D315).
+    sending: Option<files::Sending>,
+    /// Every paste sent, for the tests: their stand-in daemon has no
+    /// connection to hear it on.
+    #[cfg(test)]
+    pub(crate) pasted: RefCell<Vec<String>>,
 }
 
 impl gpui_kit::EventEmitter<TerminalEvent> for TerminalView {}
@@ -229,6 +236,9 @@ impl TerminalView {
             focus_events: None,
             marked: None,
             connected: true,
+            sending: None,
+            #[cfg(test)]
+            pasted: RefCell::default(),
         }
     }
 
@@ -493,6 +503,10 @@ impl TerminalView {
     // ------------------------------------------------------------ typing
 
     fn send(&self, event: InputEvent, _: &App) {
+        #[cfg(test)]
+        if let InputEvent::Paste { data } = &event {
+            self.pasted.borrow_mut().push(String::from_utf8_lossy(data).into_owned());
+        }
         if self.takes_input() {
             self.client.input(self.session, self.info.incarnation, event);
         }
@@ -606,8 +620,14 @@ impl TerminalView {
         .detach();
     }
 
+    /// Text as text; files copied in a file manager and a picture go to
+    /// the session's computer, and their paths in (D315).
     fn on_paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
+        let Some(item) = cx.read_from_clipboard() else { return };
+        if self.paste_entries(item.entries(), cx) {
+            return;
+        }
+        let Some(text) = item.text() else { return };
         self.paste_text(text, window, cx);
     }
 
@@ -784,6 +804,8 @@ impl Render for TerminalView {
                     // Escape discards then, and only then (V5).
                     .key_context(if recording { "Terminal dictating" } else { "Terminal" })
                     .track_focus(&self.focus)
+                    .group(files::DROP_GROUP)
+                    .on_drop(cx.listener(Self::on_drop_paths))
                     // Text runs, not a value: AccessKit's AT-SPI adapter
                     // gives a string value only to a label, and reads the
                     // text of a terminal from its runs alone — which is what
@@ -826,11 +848,14 @@ impl Render for TerminalView {
                     .on_action(cx.listener(Self::on_scroll_to_bottom))
                     .on_action(cx.listener(Self::on_dictate))
                     .on_action(cx.listener(Self::on_cancel_dictation))
+                    .on_action(cx.listener(Self::on_send_file))
                     .child(element)
                     .children(pill)
                     .children(target.map(|url| link_target(url, popover, popover_text, border)))
-                    .children(thumb.map(|(start, length)| self.scrollbar(start, length, bar_color, cx))),
+                    .children(thumb.map(|(start, length)| self.scrollbar(start, length, bar_color, cx)))
+                    .child(self.drop_hint(cx)),
             )
+            .children(self.sending_strip(cx))
             .children(self.status_line(cx))
     }
 }

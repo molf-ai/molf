@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// An answer the stand-in holds back.
+pub(super) type Reply = Box<dyn FnOnce(CallResult) + Send>;
+
 /// The daemon as the window sees it, in memory: sessions named by their
 /// number, and every call answered the daemon's way — the update it causes,
 /// then its answer, through the one channel.
@@ -58,6 +61,10 @@ pub(super) struct StandIn {
     /// How many times it was asked to stop (`Backend::stop`): of the
     /// master, not by a call (D319).
     pub(super) stops: std::cell::Cell<u32>,
+    /// Pieces of a file are taken and not answered: an upload that goes on
+    /// until the test lets it.
+    pub(super) slow_files: std::cell::Cell<bool>,
+    pub(super) unanswered: RefCell<Vec<Reply>>,
 }
 
 impl StandIn {
@@ -186,6 +193,11 @@ impl StandIn {
                 }),
                 Vec::new(),
             ),
+            // Kept nowhere: the daemon's own tests see files arrive.
+            Call::FileBegin { name, .. } => {
+                let path = molf_proto::WirePath::new(format!("/r/files/{name}"));
+                (CallResult::FileBegun { file: self.calls.borrow().len() as u64, path }, Vec::new())
+            }
             _ => (CallResult::Ok, Vec::new()),
         }
     }
@@ -257,7 +269,12 @@ impl Backend for Daemon {
     }
 
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
+        let piece = matches!(call, Call::FileChunk { .. });
         let (result, updates) = self.0.answer(call);
+        if piece && self.0.slow_files.get() {
+            self.0.unanswered.borrow_mut().push(reply);
+            return;
+        }
         if let Some(events) = self.0.events.borrow().as_ref() {
             for update in updates {
                 events.send(DriverEvent::Update(update));

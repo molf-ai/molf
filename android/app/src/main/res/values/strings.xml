@@ -118,4 +118,18 @@
     <string name="pair_unreachable">No address of the host answered. Same network, or the VPN on?</string>
     <string name="pair_refused">The host refused: the code was used, expired, or wrong. Ask for a new one.</string>
     <string name="pair_failed">Pairing did not work.</string>
+
+    <!-- Files into a session (D315) -->
+    <string name="send_a_file">Send a file</string>
+    <string name="send_to">Send to a session on %1$s</string>
+    <string name="send_one_sized">%1$s · %2$s MB</string>
+    <plurals name="send_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="sending">Sending… %1$s of %2$s MB</string>
+    <string name="sending_stop">Stop sending</string>
+    <string name="send_failed">Couldn\'t send %1$s to %2$s.</string>
+    <string name="send_failed_here">Couldn\'t send %1$s.</string>
+    <string name="retry">Retry</string>
 </resources>

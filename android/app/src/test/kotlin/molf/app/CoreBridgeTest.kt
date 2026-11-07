@@ -53,7 +53,7 @@ class CoreBridgeTest {
     private lateinit var listener: Listener
     private val failures = mutableListOf<Throwable>()
     private val inline = inlineScope(CoroutineExceptionHandler { _, e -> failures += e })
-    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline) { _, l ->
+    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline, filesLane = inline) { _, l ->
         listener = l
         core
     }
@@ -461,6 +461,70 @@ class CoreBridgeTest {
         assertEquals(Screen.Home, state.screen)
     }
 
+    // ------------------------------------------------------------ files (D315)
+
+    private fun file(name: String, bytes: String) = Outgoing(name, bytes.length.toLong()) { bytes.byteInputStream() }
+
+    /// Story 7: shared to molf, the sheet asks; the session picked opens,
+    /// every file goes to its host, and the paths go in as one paste once
+    /// all of them are there.
+    @Test
+    fun sharedFilesGoToThePickedSessionAndTheirPathsInAsOnePaste() {
+        core.hosts = listOf(host("a"))
+        listener.hostsChanged()
+        bridge.share(listOf(file("one.png", "11"), file("two.png", "222")))
+        assertEquals(2, state.sharing?.size)
+        core.calls.clear()
+        bridge.shareTo("a", 3u)
+        assertNull(state.sharing)
+        assertEquals(Screen.Terminal("a", 3u), state.screen)
+        assertEquals(SessionId("a", 3u), state.lastOpened)
+        val files = core.calls.filter { it.startsWith("sendFile") || it.startsWith("pastePaths") }
+        assertEquals(listOf("sendFile a one.png 2", "sendFile a two.png 3", "pastePaths a 3 /c/files/one.png /c/files/two.png"), files)
+        assertEquals(listOf("11", "222"), core.received)
+        assertNull(state.sending)
+        assertNull(state.sendFailed)
+    }
+
+    /// Story 11: a file that does not arrive is said, with Retry; nothing
+    /// is pasted, and Retry sends the batch whole again.
+    @Test
+    fun aBatchThatDidNotArriveIsSaidAndRetriedWhole() {
+        core.hosts = listOf(host("a"))
+        listener.hostsChanged()
+        var fail = true
+        core.sendFile = { name, source ->
+            if (name == "two.png" && fail) throw CoreException.Failed("")
+            core.drain(source)
+            "/c/files/$name"
+        }
+        bridge.sendFiles("a", 3u, listOf(file("one.png", "1"), file("two.png", "2")))
+        assertEquals(SendFailed("a", 3u, "two.png", "a", state.sendFailed!!.files), state.sendFailed)
+        assertTrue(core.calls.none { it.startsWith("pastePaths") })
+        fail = false
+        core.calls.clear()
+        bridge.retrySend()
+        assertNull(state.sendFailed)
+        assertEquals("pastePaths a 3 /c/files/one.png /c/files/two.png", core.calls.last())
+    }
+
+    /// The strip's cross: the core hears it as cancelled, nothing is said
+    /// and nothing pasted.
+    @Test
+    fun theCrossStopsTheBatchQuietly() {
+        core.hosts = listOf(host("a"))
+        listener.hostsChanged()
+        core.sendFile = { _, source ->
+            bridge.cancelSending()
+            assertTrue(source.cancelled())
+            throw CoreException.Cancelled("")
+        }
+        bridge.sendFiles("a", 3u, listOf(file("one.png", "1"), file("two.png", "2")))
+        assertNull(state.sending)
+        assertNull(state.sendFailed)
+        assertEquals(listOf("sendFile a one.png 1"), core.calls.filter { it.startsWith("sendFile") || it.startsWith("pastePaths") })
+    }
+
     @Test
     fun pairingErrorsBecomeTheirKinds() {
         val kinds = mapOf<CoreException, PairError>(
@@ -845,6 +909,28 @@ private class ScriptedCore : CoreInterface {
         return answer(wanted)
     }
     override fun setCurrent(host: String) { kept = host }
+    /// The bytes each file arrived with, as the daemon would keep them.
+    val received = mutableListOf<String>()
+    fun drain(source: molf.core.FileSource) {
+        val out = java.io.ByteArrayOutputStream()
+        while (true) {
+            val piece = source.read(4u)
+            if (piece.isEmpty()) break
+            out.write(piece)
+        }
+        received += out.toString()
+    }
+    var sendFile: (String, molf.core.FileSource) -> String = { name, source ->
+        drain(source)
+        "/c/files/$name"
+    }
+    override fun sendFile(host: String, name: String, size: ULong, source: molf.core.FileSource): String {
+        calls += "sendFile $host $name $size"
+        return sendFile.invoke(name, source)
+    }
+    override fun pastePaths(host: String, session: ULong, paths: List<String>) {
+        calls += "pastePaths $host $session ${paths.joinToString(" ")}"
+    }
 }
 
 /// Storage the scripted core never reads.

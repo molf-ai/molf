@@ -7,11 +7,12 @@
 //! sessions is `molf_core`'s, carried out here (D251). The core runs on its own threads and calls
 //! Kotlin back on them; Kotlin may ask the core anything from inside a
 //! callback. What waits for the network — `pair`, `spawn`,
-//! `dictation_stop` — says so and is called from a background dispatcher;
+//! `dictation_stop`, `send_file` — says so and is called from a background dispatcher;
 //! everything else returns at once and is fit for the main thread.
 
 mod api;
 mod dictation;
+mod files;
 mod host;
 mod showing;
 mod store;
@@ -21,5 +22,6 @@ mod types;
 uniffi::setup_scaffolding!();
 
 pub use api::*;
+pub use files::FileSource;
 pub use store::{MemoryStorage, Storage, StorageError, Stored};
 pub use types::*;

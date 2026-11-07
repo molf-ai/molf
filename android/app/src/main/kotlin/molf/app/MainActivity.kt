@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             takeLink(intent)
             takeNotification(intent)
+            takeShare(intent)
         }
     }
 
@@ -39,6 +40,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         takeLink(intent)
         takeNotification(intent)
+        takeShare(intent)
     }
 
     /// The app is in front: connections proved alive or made anew, the
@@ -104,9 +106,58 @@ class MainActivity : ComponentActivity() {
         if (session >= 0) bridge.openFromNotification(host, session.toULong())
     }
 
+    /// Shared to molf from another app (D315, story 7): one file or
+    /// several; the Send to sheet asks which session. Taken once.
+    private fun takeShare(intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+        val uris = if (action == Intent.ACTION_SEND) {
+            listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, android.net.Uri::class.java))
+        } else {
+            androidx.core.content.IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, android.net.Uri::class.java).orEmpty()
+        }
+        Log.i(TAG, "shared ${uris.size} file(s)")
+        intent.removeExtra(Intent.EXTRA_STREAM)
+        intent.action = Intent.ACTION_MAIN
+        setIntent(intent)
+        bridge.share(uris.map { outgoing(it) })
+    }
+
     private companion object {
         const val TAG = "molf"
     }
+}
+
+/// A `content://` file as the bridge sends it: its display name and size
+/// as the provider says them, opened anew for every try.
+fun android.content.Context.outgoing(uri: android.net.Uri): Outgoing {
+    var name: String? = null
+    var size = -1L
+    try {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                name = cursor.getString(0)
+                if (!cursor.isNull(1)) size = cursor.getLong(1)
+            }
+        }
+    } catch (e: Exception) {
+        Log.w("molf", "no name for a shared file: $e")
+    }
+    val resolver = contentResolver
+    // The provider's own thumbnail; before Android 10 there is no such
+    // call, and the sheet shows the name alone.
+    val preview = if (android.os.Build.VERSION.SDK_INT >= 29) {
+        {
+            try {
+                resolver.loadThumbnail(uri, android.util.Size(192, 192), null)
+            } catch (e: Exception) {
+                null
+            }
+        }
+    } else {
+        null
+    }
+    return Outgoing(name ?: uri.lastPathSegment ?: "file", size, preview) { resolver.openInputStream(uri) }
 }
 
 /// Which default networks count as a change (MB7). The first one heard

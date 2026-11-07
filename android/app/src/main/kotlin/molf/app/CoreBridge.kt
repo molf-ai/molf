@@ -80,7 +80,32 @@ data class AppState(
     val stopping: Stopping? = null,
     /// The microphone is open, or the daemon is listening to what it heard.
     val dictation: Dictation? = null,
+    /// Files shared to molf from another app, waiting for the person to
+    /// pick their session in the Send to sheet.
+    val sharing: List<Outgoing>? = null,
+    /// The session opened last: first in the Send to sheet.
+    val lastOpened: SessionId? = null,
+    val sending: Sending? = null,
+    val sendFailed: SendFailed? = null,
 )
+
+/// A file on its way to a session (D315): what the interface read of it —
+/// its name and size, `-1` when the provider would not say — and how to
+/// open it, every time anew: a Retry reads it again. `preview` is a small
+/// picture of it for the Send to sheet, where the provider has one.
+data class Outgoing(
+    val name: String,
+    val size: Long,
+    val preview: (() -> android.graphics.Bitmap?)? = null,
+    val open: () -> java.io.InputStream?,
+)
+
+/// The file going now, for the strip above the keys.
+data class Sending(val host: String, val session: ULong, val name: String, val taken: Long, val size: Long)
+
+/// A batch that did not arrive: said with Retry, which sends it whole
+/// again — the paths are pasted only once all of them are there.
+data class SendFailed(val host: String, val session: ULong, val name: String, val hostName: String, val files: List<Outgoing>)
 
 /// The copy of the screen of the session the terminal shows, with the
 /// session it is of: `screen` is null until the first picture arrives.
@@ -121,6 +146,8 @@ class CoreBridge(
     /// apart could reach the daemon the other way round. Not the pty's:
     /// a keystroke does not wait behind them.
     private val control: CoroutineScope = ControlScope,
+    /// Files go down a lane of their own, a batch at a time (D315).
+    private val filesLane: CoroutineScope = FilesScope,
     /// The current host as an earlier build kept it, in the app's
     /// preferences: taken over once by the core, which keeps it since
     /// (D239).
@@ -379,7 +406,7 @@ class CoreBridge(
         // The frame first: from here on a picture of the session before is
         // dropped, before the screen even says it changed.
         _frame.value = Frame(host, session)
-        _state.update { it.copy(screen = Screen.Terminal(host, session), textLine = false) }
+        _state.update { it.copy(screen = Screen.Terminal(host, session), textLine = false, lastOpened = SessionId(host, session)) }
         pty.launch {
             core.markSeen(host, session)
             // The view says its size as it lays out; until then the last
@@ -389,6 +416,107 @@ class CoreBridge(
     }
 
     fun setTextLine(on: Boolean) = _state.update { it.copy(textLine = on) }
+
+    // ---------------------------------------------------------------- files (D315)
+
+    /// Shared to molf: the Send to sheet asks which session.
+    fun share(files: List<Outgoing>) = _state.update { it.copy(sharing = files.ifEmpty { null }) }
+
+    fun dismissShare() = _state.update { it.copy(sharing = null) }
+
+    /// The session picked in the Send to sheet: opened, and the files on
+    /// their way into it.
+    fun shareTo(host: String, session: ULong) {
+        val files = _state.value.sharing ?: return
+        _state.update { it.copy(sharing = null) }
+        openFromNotification(host, session)
+        sendFiles(host, session, files)
+    }
+
+    /// The batch now going, which its cross stops.
+    private class Batch {
+        @Volatile var stopped = false
+    }
+
+    @Volatile private var batch: Batch? = null
+
+    /// Each file to the session's computer, one after another, then all
+    /// their paths into the terminal as one paste. Down a lane of its own:
+    /// a second batch waits for the first, and keys do not wait for either.
+    fun sendFiles(host: String, session: ULong, files: List<Outgoing>) {
+        if (files.isEmpty()) return
+        filesLane.launch {
+            val mine = Batch().also { batch = it }
+            val paths = mutableListOf<String>()
+            for (file in files) {
+                if (mine.stopped) break
+                val path = sendOne(host, session, file, mine)
+                if (path == null) {
+                    if (!mine.stopped) {
+                        val name = _state.value.hosts.firstOrNull { it.id == host }?.name ?: ""
+                        _state.update { it.copy(sending = null, sendFailed = SendFailed(host, session, file.name, name, files)) }
+                    }
+                    break
+                }
+                paths += path
+            }
+            if (!mine.stopped && paths.size == files.size) core.pastePaths(host, session, paths)
+            if (batch === mine) batch = null
+            _state.update { it.copy(sending = null) }
+        }
+    }
+
+    /// One file; its path there, or null when it did not arrive.
+    private fun sendOne(host: String, session: ULong, file: Outgoing, mine: Batch): String? {
+        val opened = try {
+            file.open()
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        // A provider that would not say the size: read whole first.
+        val (stream, size) = if (file.size >= 0) {
+            opened to file.size
+        } else {
+            val bytes = opened.use { it.readBytes() }
+            java.io.ByteArrayInputStream(bytes) to bytes.size.toLong()
+        }
+        _state.update { it.copy(sending = Sending(host, session, file.name, 0, size), sendFailed = null) }
+        val source = object : molf.core.FileSource {
+            override fun read(max: UInt): ByteArray {
+                val buffer = ByteArray(max.toInt())
+                val n = try {
+                    stream.read(buffer)
+                } catch (e: java.io.IOException) {
+                    -1
+                }
+                return if (n <= 0) ByteArray(0) else buffer.copyOf(n)
+            }
+
+            override fun progress(taken: ULong) {
+                _state.update { s -> s.copy(sending = s.sending?.copy(taken = taken.toLong())) }
+            }
+
+            override fun cancelled(): Boolean = mine.stopped
+        }
+        return try {
+            stream.use { core.sendFile(host, file.name, size.toULong(), source) }
+        } catch (e: CoreException) {
+            null
+        }
+    }
+
+    /// The strip's cross: what is going is deleted over there, and nothing
+    /// is pasted.
+    fun cancelSending() {
+        batch?.stopped = true
+        _state.update { it.copy(sending = null) }
+    }
+
+    fun retrySend() {
+        val failed = _state.value.sendFailed ?: return
+        _state.update { it.copy(sendFailed = null) }
+        sendFiles(failed.host, failed.session, failed.files)
+    }
 
     // ---------------------------------------------------------------- managing (MB-4)
 
@@ -488,7 +616,8 @@ class CoreBridge(
                 // same row again must not detach after attaching.
                 pty.launch { core.detach(screen.host, screen.session) }
                 _frame.value = null
-                _state.update { it.copy(screen = Screen.Home) }
+                // A Couldn't send is about the terminal left behind.
+                _state.update { it.copy(screen = Screen.Home, sendFailed = null) }
             }
             Screen.Pair, Screen.Settings -> show(Screen.Home)
         }
@@ -555,5 +684,6 @@ class CoreBridge(
         // A lane of its own, one at a time: the order of the person's
         // changes is kept, and input does not wait behind them.
         val ControlScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        val FilesScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     }
 }

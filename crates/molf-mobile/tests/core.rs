@@ -1483,3 +1483,65 @@ fn the_phone_paints_a_screen_in_its_own_theme() {
     assert!(until(|| red().is_some()), "{}", screen_text(&core, &host, session.id.0));
     assert_eq!(red(), Some((Some(0xef7177), 0xd5d2c8, 0x0b0e14)));
 }
+
+/// A file as Kotlin hands it over: read in whatever pieces it likes.
+struct Bytes {
+    data: Mutex<Vec<u8>>,
+    taken: Mutex<Vec<u64>>,
+    stop_after: Option<u64>,
+}
+
+impl molf_mobile::FileSource for Bytes {
+    fn read(&self, max: u32) -> Vec<u8> {
+        // Shorter than asked, as an InputStream may be.
+        let mut data = self.data.lock().unwrap();
+        let n = data.len().min(max as usize).min(100_000);
+        data.drain(..n).collect()
+    }
+    fn progress(&self, taken: u64) {
+        self.taken.lock().unwrap().push(taken);
+    }
+    fn cancelled(&self) -> bool {
+        self.stop_after.is_some_and(|after| self.taken.lock().unwrap().last().is_some_and(|t| *t >= after))
+    }
+}
+
+/// D315 from the phone: a screenshot goes to the session's computer, and
+/// its path into the terminal once it is there. One stopped half way
+/// leaves nothing over there.
+#[test]
+fn a_file_from_the_phone_lands_on_the_host_and_its_path_in_the_terminal() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    core.attach(host.clone(), session.id.0, 80, 12);
+
+    let bytes: Vec<u8> = (0..700_000).map(|i| (i % 249) as u8).collect();
+    let source = Arc::new(Bytes { data: Mutex::new(bytes.clone()), taken: Mutex::default(), stop_after: None });
+    let path = core.send_file(host.clone(), "Screenshot_20261108.png".into(), bytes.len() as u64, source.clone());
+    let path = path.expect("sent");
+    assert_eq!(path, daemon.dirs.files_dir().join("Screenshot_20261108.png").to_string_lossy());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(source.taken.lock().unwrap().last(), Some(&(bytes.len() as u64)));
+
+    core.paste(host.clone(), session.id.0, "echo got ".into());
+    core.paste_paths(host.clone(), session.id.0, vec![path.clone()]);
+    core.key(host.clone(), session.id.0, "enter".into(), 0, None);
+    assert!(
+        until(|| screen_text(&core, &host, session.id.0).contains("\ngot /")),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
+
+    let big = vec![1u8; 3_000_000];
+    let stopped = Arc::new(Bytes { data: Mutex::new(big.clone()), taken: Mutex::default(), stop_after: Some(1) });
+    let outcome = core.send_file(host.clone(), "big.bin".into(), big.len() as u64, stopped);
+    assert!(matches!(outcome, Err(molf_mobile::CoreError::Cancelled)), "{outcome:?}");
+    assert!(until(|| !daemon.dirs.files_dir().join("big.bin").exists()));
+    assert!(until(|| !daemon.dirs.files_dir().join(".big.bin.part").exists()));
+}

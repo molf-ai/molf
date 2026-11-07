@@ -688,4 +688,49 @@ class ScreensTest {
         compose.onNodeWithTag("pair-error").assertIsDisplayed()
         compose.onRoot().captureRoboImage("screenshots/pair-refused.png")
     }
+
+    // ------------------------------------------------------------ files (D315)
+
+    /// Story 7: the sheet lists the sessions it was handed, and a tap picks
+    /// one; what was shared is named with its size.
+    @Test
+    fun theSendToSheetPicksASession() {
+        val picked = mutableListOf<ULong>()
+        val file = Outgoing("Screenshot_20261108.png", 1_234_567) { null }
+        compose.setContent {
+            MolfTheme {
+                molf.app.ui.SendToSheet(listOf(file), "rednite", homeRows.take(2), onPick = { picked += it.id }, onDismiss = {})
+            }
+        }
+        compose.onNodeWithText("Screenshot_20261108.png · 1.2 MB").assertExists()
+        compose.onNodeWithText("nixos").performClick()
+        assertEquals(listOf(2uL), picked)
+    }
+
+    /// The strip waits half a second, then counts in megabytes; its cross
+    /// stops the file. A batch that did not arrive offers Retry.
+    @Test
+    fun theStripCountsAndStopsAndAFailureOffersRetry() {
+        var stopped = 0
+        var retried = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MolfTheme {
+                androidx.compose.foundation.layout.Column {
+                    molf.app.ui.SendingStrip(Sending("h", 1u, "video.mp4", 1_200_000, 3_400_000)) { stopped += 1 }
+                    molf.app.ui.SendFailedBar(SendFailed("h", 1u, "shot.png", "rednite", emptyList()), onRetry = { retried += 1 })
+                }
+            }
+        }
+        compose.onNodeWithTag("sending").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("Sending… 1.2 of 3.4 MB").assertExists()
+        compose.onNodeWithText("video.mp4").assertExists()
+        compose.onNodeWithTag("sending-stop").performClick()
+        assertEquals(1, stopped)
+        compose.onNodeWithText("Couldn't send shot.png to rednite.").assertExists()
+        compose.onNodeWithTag("send-retry").performClick()
+        assertEquals(1, retried)
+    }
+
 }

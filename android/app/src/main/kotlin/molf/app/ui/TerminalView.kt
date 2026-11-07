@@ -70,6 +70,9 @@ class TerminalView(context: Context) : View(context) {
         /// `done` on any thread; `null` when there is nothing to copy.
         fun onCopy(done: (String?) -> Unit)
         fun onPaste(text: String)
+        /// Files from the clipboard or the keyboard — a picture copied, a
+        /// screenshot Gboard offers (D315): to the session's computer.
+        fun onFiles(uris: List<android.net.Uri>)
     }
 
     var host: Host? = null
@@ -545,9 +548,17 @@ class TerminalView(context: Context) : View(context) {
             when (item.itemId) {
                 android.R.id.copy -> copy()
                 android.R.id.paste -> {
-                    val text = clipboard().primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                    val clip = clipboard().primaryClip?.takeIf { it.itemCount > 0 }
                     endSelection()
-                    if (!text.isNullOrEmpty()) host?.onPaste(text)
+                    // A copied picture is an address, not text: it goes as
+                    // a file, as ctrl-shift-v on the desk (story 9).
+                    val uris = clip?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } }.orEmpty()
+                    val text = clip?.getItemAt(0)?.takeIf { it.uri == null }?.coerceToText(context)?.toString()
+                    if (uris.isNotEmpty()) {
+                        host?.onFiles(uris)
+                    } else if (!text.isNullOrEmpty()) {
+                        host?.onPaste(text)
+                    }
                 }
                 else -> return false
             }
@@ -650,6 +661,28 @@ class TerminalView(context: Context) : View(context) {
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
         outAttrs.inputType = InputType.TYPE_NULL
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NONE
+        // Pictures from the keyboard (story 10): Gboard offers a fresh
+        // screenshot only to a field that says it takes them.
+        androidx.core.view.inputmethod.EditorInfoCompat.setContentMimeTypes(outAttrs, arrayOf("image/*"))
+        return androidx.core.view.inputmethod.InputConnectionCompat.createWrapper(
+            terminalConnection(),
+            outAttrs,
+        ) { content, flags, _ ->
+            val grant = androidx.core.view.inputmethod.InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION
+            if (flags and grant != 0) {
+                try {
+                    content.requestPermission()
+                } catch (e: Exception) {
+                    return@createWrapper false
+                }
+            }
+            endSelection()
+            host?.onFiles(listOf(content.contentUri))
+            true
+        }
+    }
+
+    private fun terminalConnection(): InputConnection {
         return object : BaseInputConnection(this, false) {
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 val committed = text?.toString()?.takeIf { it.isNotEmpty() } ?: return true

@@ -97,6 +97,13 @@ fun TerminalScreen(
     voice: Boolean = true,
     onMic: () -> Unit = {},
     onDiscard: () -> Unit = {},
+    /// A file of this session's on its way, or one that did not arrive
+    /// (D315); and files the clipboard or the keyboard handed over.
+    sending: molf.app.Sending? = null,
+    sendFailed: molf.app.SendFailed? = null,
+    onFiles: (List<android.net.Uri>) -> Unit = {},
+    onStopSending: () -> Unit = {},
+    onRetrySend: () -> Unit = {},
 ) {
     // CTRL and ALT from the rows hold for one next key, typed or tapped.
     val sticky = remember { mutableStateOf(0) }
@@ -141,6 +148,7 @@ fun TerminalScreen(
                             override fun selection() = actions.selection()
                             override fun onCopy(done: (String?) -> Unit) = actions.copy(done)
                             override fun onPaste(text: String) = actions.paste(text)
+                            override fun onFiles(uris: List<android.net.Uri>) = onFiles(uris)
                             override fun takeStickyMods(): Int {
                                 val taken = sticky.value
                                 sticky.value = 0
@@ -159,6 +167,8 @@ fun TerminalScreen(
         if (dictation != null) {
             RecordingBar(dictation, onDiscard)
         }
+        if (sending != null) SendingStrip(sending, onStopSending)
+        if (sendFailed != null) SendFailedBar(sendFailed, onRetrySend)
         if (textLine) {
             TextLine(
                 value = line,

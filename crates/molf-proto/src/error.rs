@@ -59,6 +59,8 @@ pub enum RefusedReason {
     LocalOnly,
     /// `OpenPairing` while `net.enabled` is `false` in daemon.json.
     NetDisabled,
+    /// `FileBegin` while `files` is `false` in daemon.json (D315).
+    FilesDisabled,
     /// `Pair` with no window open, or with the wrong secret. A phone the
     /// daemon already knows may pair again (D130).
     PairingClosed,

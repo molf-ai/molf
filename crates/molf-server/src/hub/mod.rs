@@ -113,6 +113,10 @@ pub struct Hub {
     /// The phone's network (MB5): listeners, devices, pairing.
     net: Arc<Net>,
 
+    // files
+    /// Where files sent into sessions land (D315).
+    files: crate::files::Folder,
+
     // restore
     /// Sessions on disk, to come back after a reboot (`restore.rs`).
     keeping: crate::restore::Keeping,
@@ -141,7 +145,10 @@ impl Hub {
         Arc::new_cyclic(|hub: &Weak<Hub>| {
             let net = Arc::new(Net::new(hub.clone(), &dirs, addresses));
             let keeping = crate::restore::Keeping::new(&dirs.state, &config, keys, hub.clone(), timing);
+            let files = crate::files::Folder::new(dirs.files_dir());
+            files.sweep(std::time::SystemTime::now());
             Self {
+                files,
                 net,
                 keeping,
                 run: new_run_id(),
@@ -162,6 +169,10 @@ impl Hub {
                 settings,
             }
         })
+    }
+
+    pub fn files(&self) -> &crate::files::Folder {
+        &self.files
     }
 
     pub fn keeping(&self) -> &crate::restore::Keeping {

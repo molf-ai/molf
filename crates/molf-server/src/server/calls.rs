@@ -1,7 +1,7 @@
 //! A request and its answer. `call` only says which kind a call is; the
-//! calls about one showing are in `screen`, speech in `voice`, and the rest —
-//! the list, the daemon, its settings, the phones — are short enough to stay
-//! here.
+//! calls about one showing are in `screen`, speech in `voice`, files sent
+//! into sessions in `files`, and the rest — the list, the daemon, its
+//! settings, the phones — are short enough to stay here.
 
 use std::sync::atomic::Ordering;
 
@@ -120,6 +120,15 @@ impl Connection {
 
             // Speech: `voice`.
             Call::Transcribe { audio } => return self.transcribe(id, audio),
+
+            // Files sent into sessions: `files`.
+            Call::FileBegin { name, size } => self.file_begin(&name, size),
+            Call::FileChunk { file, offset, data } => ok(self.file_chunk(file, offset, &data)),
+            Call::FileEnd { file } => ok(self.file_end(file)),
+            Call::FileCancel { file } => {
+                self.uploads.remove(&file);
+                CallResult::Ok
+            }
         })
     }
 

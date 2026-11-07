@@ -172,6 +172,7 @@ fn the_daemon_state_and_its_changes_round_trip_and_a_condition_nobody_knows_is_a
         sessions: vec![session()],
         conditions: problems.clone(),
         voice: true,
+        files: false,
         name: "studio".into(),
         extra_keys: Some(vec![vec![ExtraKey { key: "ESC".into(), popup: None }]]),
     };
@@ -188,7 +189,7 @@ fn the_daemon_state_and_its_changes_round_trip_and_a_condition_nobody_knows_is_a
     for back in round_trip(&update) {
         let ServerMessage::Update(Update::StateChanged(back)) = back else { panic!("shape changed") };
         assert_eq!(back, change);
-        assert_eq!((back.voice, back.extra_keys), (None, None));
+        assert_eq!((back.voice, back.files, back.extra_keys), (None, None, None));
     }
     let future = json!({"t": "update", "body": {"update": "state_changed", "body": {"conditions": [{"kind": {"kind": "disk_on_fire", "how": "badly"}, "level": "error"}]}}});
     for encoding in BOTH {

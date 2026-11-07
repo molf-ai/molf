@@ -16,8 +16,8 @@
 //!                   daemon when none answers, as the window does
 //!   molf --devices  the paired phones; with --revoke FINGERPRINT, forget one
 //!
-//! Every role takes `--config-dir`, `--state-dir`, `--runtime-dir` and
-//! `--support-dir`, so a test never touches the person's own files. The window also takes `--json`:
+//! Every role takes `--config-dir`, `--state-dir`, `--runtime-dir`,
+//! `--support-dir` and `--cache-dir`, so a test never touches the person's own files. The window also takes `--json`:
 //! it speaks JSON to the daemon instead of MessagePack (PR1), so a captured
 //! conversation can be read by eye.
 
@@ -43,7 +43,7 @@ mod tray;
 use molf_platform::{Dirs, logging};
 
 /// The flags that take a directory; `Dirs` reads them.
-const DIR_FLAGS: &[&str] = &["--config-dir", "--state-dir", "--runtime-dir", "--support-dir"];
+const DIR_FLAGS: &[&str] = &["--config-dir", "--state-dir", "--runtime-dir", "--support-dir", "--cache-dir"];
 
 /// The command line, read once: a flag is a flag only where a flag can stand,
 /// never as the value of another one.

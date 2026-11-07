@@ -40,6 +40,7 @@ impl Hub {
             let change = StateChange {
                 conditions: None,
                 voice: (current.voice.enabled != config.voice.enabled).then_some(config.voice.enabled),
+                files: (current.files != config.files).then_some(config.files),
                 name: (was != now).then_some(now),
                 extra_keys: (current.mobile.extra_keys != config.mobile.extra_keys).then(|| extra_keys(&config)),
             };

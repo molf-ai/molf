@@ -25,6 +25,7 @@ use molf_proto::{
 use crate::{entry::Entry, hub::Hub, net::Peer, registry::Outbox, tracker::ScreenTracker};
 
 mod calls;
+mod files;
 mod gate;
 mod input;
 mod screen;
@@ -88,6 +89,10 @@ struct Connection {
     /// This client's theme (T11), once it has said: what a program in a
     /// session it types into is told its colours are.
     theme: Option<Theme>,
+    /// Files this client is sending (D315), by number. An upload is the
+    /// connection's: when it ends, what came of an unfinished one goes.
+    uploads: HashMap<u64, crate::files::Upload>,
+    next_upload: u64,
 }
 
 /// How a connection ended, and as whom: a guest that paired ends as a
@@ -144,6 +149,8 @@ fn serve_opened<S: Transport>(
         peer,
         guest_deadline: matches!(peer, Some(Peer::Guest(_))).then(|| Instant::now() + hub.timing.guest_wait),
         theme: None,
+        uploads: HashMap::new(),
+        next_upload: 1,
     };
     let ended = handshake(stream).and_then(|framed| {
         shaken();

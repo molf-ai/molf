@@ -58,6 +58,7 @@ impl Hub {
             sessions: registry.snapshot(),
             conditions: registry.conditions(),
             voice: config.voice.enabled,
+            files: config.files,
             name: self.name(),
             extra_keys: Some(extra_keys(&config)),
         };

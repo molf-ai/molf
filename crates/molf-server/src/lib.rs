@@ -18,6 +18,7 @@ mod convert;
 mod cwd;
 mod desktop;
 mod entry;
+mod files;
 mod hub;
 mod launch;
 mod lifecycle;

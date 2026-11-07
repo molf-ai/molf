@@ -10,6 +10,10 @@
   // daemon, see which agents wait. Takes effect without a restart. On Linux the
   // icon needs a tray host (KDE, waybar, quickshell; GNOME with AppIndicator).
   "tray": true,
+  // Files sent into this host's sessions — dropped or pasted in a window of
+  // another computer, shared from a phone — are taken: each lands in molf's
+  // cache folder for 7 days, and its path is pasted into the session.
+  "files": true,
   "terminal": {
     // null: the login shell from the password database. New sessions only.
     "shell": null,

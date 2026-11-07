@@ -321,6 +321,37 @@ pub enum Call {
         #[serde(with = "serde_bytes")]
         audio: Vec<u8>,
     },
+    // ---- files sent into a session (D315)
+    /// A file for an agent on this machine: the daemon keeps it in its
+    /// files folder, and the answer is `FileBegun` — the upload's number and
+    /// the path the file will have. The caller pastes the path itself, once
+    /// `FileEnd` is answered: the daemon ties the file to no session, and an
+    /// agent in another one may read it too. `name` is the file's own; the
+    /// daemon makes it safe and unique. Refused with `files_disabled` while
+    /// `"files": false` is in daemon.json.
+    FileBegin {
+        name: String,
+        size: u64,
+    },
+    /// The next piece, at `offset`, which must be where the last one ended.
+    /// Each is answered: a sender keeps a few unanswered, so the screens of
+    /// other sessions on the same connection do not wait behind megabytes.
+    FileChunk {
+        file: u64,
+        offset: u64,
+        #[serde(with = "serde_bytes")]
+        data: Vec<u8>,
+    },
+    /// All of it is there: the file takes its name. Refused when fewer bytes
+    /// came than `FileBegin` said.
+    FileEnd {
+        file: u64,
+    },
+    /// The person stopped it: what came is deleted. So is whatever an
+    /// upload left when its connection ended.
+    FileCancel {
+        file: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -491,6 +522,12 @@ pub enum CallResult {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         program: Option<String>,
     },
+    /// The answer to `FileBegin`: the upload's number for the calls after
+    /// it, and where the file will lie once `FileEnd` is answered.
+    FileBegun {
+        file: u64,
+        path: WirePath,
+    },
     /// The answer to `Desktop`: the values of [`DESKTOP_VARS`] it names,
     /// and `None` when the daemon knows of no desktop.
     Desktop {
@@ -604,7 +641,7 @@ pub enum Update {
 /// `daemon.json`'s values are not here: only the settings window asks for
 /// them (`SubscribeDaemonSettings`, local clients only), and every window
 /// and phone would otherwise carry the whole file.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DaemonState {
     /// In the order of the list (S3).
     pub sessions: Vec<SessionInfo>,
@@ -614,6 +651,10 @@ pub struct DaemonState {
     /// `voice.enabled` in daemon.json (V8): with it off the window's key
     /// and the phone's microphone are not there.
     pub voice: bool,
+    /// `files` in daemon.json (D315): with it off this host takes no files —
+    /// the phone's Send a file is not there, and its sessions are not in
+    /// Send to.
+    pub files: bool,
     /// What this host is called (D218): `name` in daemon.json, else the
     /// hostname. The hello says it too, for a client that never subscribes.
     pub name: String,
@@ -621,6 +662,21 @@ pub struct DaemonState {
     /// anybody else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
+}
+
+/// Not derived: a host takes files unless its daemon.json says otherwise,
+/// and a state made up by a test is such a host.
+impl Default for DaemonState {
+    fn default() -> Self {
+        Self {
+            sessions: Vec::new(),
+            conditions: Vec::new(),
+            voice: false,
+            files: true,
+            name: String::new(),
+            extra_keys: None,
+        }
+    }
 }
 
 /// The parts of `DaemonState` that are different now, each whole; `None` is
@@ -632,6 +688,8 @@ pub struct StateChange {
     pub conditions: Option<Vec<Condition>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// To a paired phone only, as in `DaemonState`.

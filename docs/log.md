@@ -1903,3 +1903,20 @@ xtask live` (см. «Проверено» в [daemon.md](spec/daemon.md),
 gnome-keyring в песочнице (`keyring`). Не проверено: Unlock с настоящим
 окном пароля, Keychain и Credential Manager, выход из системы на Windows,
 живая перезагрузка — у владельца.
+
+## 2026-11-07 — файлы в сессию: демон
+
+Владелец закрыл три вопроса [plan/files.md](plan/files.md) (D338): любые
+файлы, 7 дней, на телефоне — ⋮. Сделан шаг 1: демон принимает файл
+кусками (`FileBegin`/`FileChunk`/`FileEnd`/`FileCancel`, сырые байты в
+MessagePack, ответ на каждый кусок), кладёт в каталог кеша
+(`~/.cache/molf/files/`, новый `Dirs::cache` и флаг `--cache-dir`) под
+безопасным уникальным именем, недокачанное стирает, старше недели —
+при старте и перед загрузкой. `"files": false` в `daemon.json` — отказ, и
+`DaemonState.files` говорит клиентам заранее. Телефону вызовы разрешены.
+Окно и телефон файлов пока не шлют.
+
+Проверено: `molf-server` (`tests/files.rs`, модульные `files.rs`, весь
+`--lib`), `molf-platform`, `molf-proto` (`compat`), `molf-settings`;
+`cargo check --workspace --tests`, clippy затронутых крейтов.
+

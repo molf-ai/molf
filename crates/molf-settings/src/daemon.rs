@@ -19,6 +19,9 @@ pub struct DaemonSettings {
     pub idle_exit_seconds: u64,
     /// An icon in the system tray for as long as the daemon runs (TR1).
     pub tray: bool,
+    /// Files sent into this host's sessions from a window of another
+    /// machine or a phone are taken (D315); off, they are refused.
+    pub files: bool,
     pub terminal: TerminalService,
     pub sessions: Sessions,
     pub agents: Agents,

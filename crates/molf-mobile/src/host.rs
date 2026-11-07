@@ -622,6 +622,7 @@ impl Worker {
                 self.take_state(StateChange {
                     conditions: None,
                     voice: Some(state.voice),
+                    files: Some(state.files),
                     name: Some(state.name.clone()),
                     extra_keys: state.extra_keys.clone(),
                 });

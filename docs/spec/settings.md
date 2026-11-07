@@ -37,7 +37,7 @@ Open file (D330). Проблемы `daemon.json` демон шлёт окну с
 и перечитка; без событий поток спит, ничего не тикает (D112). Открытие
 и чтение файла поводом не считаются — иначе на Linux перечитка будила
 бы сама себя (D287). Тема, шрифт,
-клавиши, `tray`, `files` — сразу; `shell`, `shell_integration` и `option_as_alt` —
+клавиши, `tray` — сразу; `shell`, `shell_integration` и `option_as_alt` —
 для новых сессий; `scrollback` — без сброса живых терминалов.
 
 **C5. Открыть файл** (D285). `settings::OpenFile`, `keymap::OpenFile`,
@@ -77,7 +77,6 @@ Open file (D330). Проблемы `daemon.json` демон шлёт окну с
   "name": null,
   "idle_exit_seconds": 1,
   "tray": true,
-  "files": true,   // файлы в сессии с другого компьютера и телефона (D315, D338)
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true,
                 "notifications": true,      // OSC 9 / 777 программ (T10a, D300)
                 "notification_filters": [], // текст, по которому их выбросить (D301)

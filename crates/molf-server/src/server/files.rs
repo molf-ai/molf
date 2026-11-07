@@ -5,17 +5,12 @@
 
 use std::time::SystemTime;
 
-use molf_proto::{CallError, CallResult, RefusedReason, WirePath};
+use molf_proto::{CallError, CallResult, WirePath};
 
 use super::Connection;
 
 impl Connection {
     pub(super) fn file_begin(&mut self, name: &str, size: u64) -> CallResult {
-        // Read now: a host switched off in daemon.json takes nothing more,
-        // from a client that heard it or not.
-        if !self.hub.config().files {
-            return CallResult::Error(CallError::refused(RefusedReason::FilesDisabled));
-        }
         let folder = self.hub.files();
         folder.sweep(SystemTime::now());
         match folder.begin(name, size) {

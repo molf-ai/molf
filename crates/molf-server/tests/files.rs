@@ -8,7 +8,6 @@ use std::{path::PathBuf, time::Duration};
 
 use common::*;
 use molf_proto::*;
-use serde_json::json;
 
 const PIECE: usize = 256 * 1024;
 
@@ -81,26 +80,6 @@ fn a_file_that_does_not_arrive_whole_leaves_nothing() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(listed(&daemon), Vec::<String>::new(), "the connection ended");
-}
-
-#[test]
-fn a_host_that_takes_no_files_says_so() {
-    let daemon = start();
-    let peer = connect(&daemon);
-    let CallResult::State(state) = peer.call(Call::Subscribe) else { panic!("no state") };
-    assert!(state.files, "files are taken unless daemon.json says otherwise");
-
-    peer.ok(Call::EditDaemonSettings {
-        edits: vec![SettingEdit { path: vec!["files".into()], value: Some(json!(false)) }],
-    });
-    let told = peer.wait_for(|u| match u {
-        Update::StateChanged(StateChange { files: Some(files), .. }) => Some(*files),
-        _ => None,
-    });
-    assert_eq!(told, Some(false), "every subscriber hears of it");
-    let error = peer.error(Call::FileBegin { name: "shot.png".into(), size: 1 });
-    assert_eq!(error.reason(), Some(RefusedReason::FilesDisabled));
-    assert_eq!(listed(&daemon), Vec::<String>::new());
 }
 
 #[test]

@@ -327,8 +327,8 @@ pub enum Call {
     /// the path the file will have. The caller pastes the path itself, once
     /// `FileEnd` is answered: the daemon ties the file to no session, and an
     /// agent in another one may read it too. `name` is the file's own; the
-    /// daemon makes it safe and unique. Refused with `files_disabled` while
-    /// `"files": false` is in daemon.json.
+    /// daemon makes it safe and unique. Every host takes files: whoever may
+    /// send one may type into a terminal there already (D339).
     FileBegin {
         name: String,
         size: u64,
@@ -641,7 +641,7 @@ pub enum Update {
 /// `daemon.json`'s values are not here: only the settings window asks for
 /// them (`SubscribeDaemonSettings`, local clients only), and every window
 /// and phone would otherwise carry the whole file.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DaemonState {
     /// In the order of the list (S3).
     pub sessions: Vec<SessionInfo>,
@@ -651,10 +651,6 @@ pub struct DaemonState {
     /// `voice.enabled` in daemon.json (V8): with it off the window's key
     /// and the phone's microphone are not there.
     pub voice: bool,
-    /// `files` in daemon.json (D315): with it off this host takes no files —
-    /// the phone's Send a file is not there, and its sessions are not in
-    /// Send to.
-    pub files: bool,
     /// What this host is called (D218): `name` in daemon.json, else the
     /// hostname. The hello says it too, for a client that never subscribes.
     pub name: String,
@@ -662,21 +658,6 @@ pub struct DaemonState {
     /// anybody else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_keys: Option<Vec<Vec<ExtraKey>>>,
-}
-
-/// Not derived: a host takes files unless its daemon.json says otherwise,
-/// and a state made up by a test is such a host.
-impl Default for DaemonState {
-    fn default() -> Self {
-        Self {
-            sessions: Vec::new(),
-            conditions: Vec::new(),
-            voice: false,
-            files: true,
-            name: String::new(),
-            extra_keys: None,
-        }
-    }
 }
 
 /// The parts of `DaemonState` that are different now, each whole; `None` is
@@ -688,8 +669,6 @@ pub struct StateChange {
     pub conditions: Option<Vec<Condition>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub files: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// To a paired phone only, as in `DaemonState`.

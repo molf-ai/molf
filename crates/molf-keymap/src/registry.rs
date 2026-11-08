@@ -365,6 +365,13 @@ commands! {
         ResetZoom () => "cmd-appearance-reset-zoom";
     }
 
+    activity {
+        /// The list of everything molf has to say beside the terminals —
+        /// tasks, what needs the person, what did not work (D342); the
+        /// same as a click on its button in the top bar.
+        Toggle () => "cmd-activity-toggle";
+    }
+
     settings {
         /// The settings window (C13), or the open one brought forward.
         Open () => "cmd-settings-open";

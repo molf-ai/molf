@@ -37,8 +37,34 @@ pub struct Summary {
     pub sessions: usize,
     pub waiting: usize,
     /// Something wants a look (TR5): the same marks that draw a strong dot
-    /// in the list — waiting, a program asking, a turn nobody has seen end.
-    pub attention: bool,
+    /// in the list — waiting, a program asking, a turn nobody has seen end —
+    /// in the colour the list gives the most pressing of them (D342).
+    pub dot: Option<Dot>,
+}
+
+/// The dot on the icon, by what is there: one colour for one meaning, as
+/// in the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Dot {
+    /// A turn ended and nobody has seen it: green.
+    Done,
+    /// A turn ended in an error nobody has seen: red.
+    Failed,
+    /// Someone waits for the person, or a program asks: amber.
+    Waiting,
+}
+
+impl Dot {
+    /// The colour, RGBA.
+    pub fn rgba(self) -> [u8; 4] {
+        match self {
+            Dot::Waiting => [0xf5, 0x9e, 0x0b, 0xff],
+            Dot::Failed => [0xef, 0x44, 0x44, 0xff],
+            Dot::Done => [0x22, 0xc5, 0x5e, 0xff],
+        }
+    }
+
+    pub const ALL: [Dot; 3] = [Dot::Done, Dot::Failed, Dot::Waiting];
 }
 
 impl Summary {
@@ -48,7 +74,13 @@ impl Summary {
             summary.sessions += 1;
             let Some(mark) = molf_core::attention::mark(session) else { continue };
             summary.waiting += usize::from(mark == molf_core::attention::Mark::Waiting);
-            summary.attention |= mark.wants_a_look();
+            let dot = match mark {
+                molf_core::attention::Mark::Waiting => Some(Dot::Waiting),
+                molf_core::attention::Mark::Failed => Some(Dot::Failed),
+                molf_core::attention::Mark::Done => Some(Dot::Done),
+                _ => None,
+            };
+            summary.dot = summary.dot.max(dot);
         }
         summary
     }
@@ -325,15 +357,15 @@ fn run_platform(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
 }
 
 /// The attention dot (TR5) at pixel centre `x`, `y` of a square icon of
-/// `size`: amber, ringed in white so it reads on a dark bar and a light one
-/// alike; `None` outside it.
+/// `size`: in its colour, ringed in white so it reads on a dark bar and a
+/// light one alike; `None` outside it.
 #[cfg(any(target_os = "linux", windows))]
-fn dot(size: f32, x: f32, y: f32) -> Option<[u8; 4]> {
+fn dot(color: Dot, size: f32, x: f32, y: f32) -> Option<[u8; 4]> {
     let radius = size * 0.2;
     let (cx, cy) = (size - radius - 1.0, size - radius - 1.0);
     let distance = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
     if distance <= radius - size * 0.06 {
-        Some([0xf5, 0x9e, 0x0b, 0xff])
+        Some(color.rgba())
     } else if distance <= radius {
         Some([0xff, 0xff, 0xff, 0xff])
     } else {
@@ -382,14 +414,20 @@ mod tests {
             session(2, Some((AgentState::Working, false))),
             session(3, Some((AgentState::Done, true))),
         ];
-        assert_eq!(Summary::of(&quiet), Summary { sessions: 3, waiting: 0, attention: false });
+        assert_eq!(Summary::of(&quiet), Summary { sessions: 3, waiting: 0, dot: None });
 
+        // A turn nobody has seen end is green — only that (D342).
         let unseen = [session(1, Some((AgentState::Done, false)))];
-        assert_eq!(Summary::of(&unseen), Summary { sessions: 1, waiting: 0, attention: true });
+        assert_eq!(Summary::of(&unseen), Summary { sessions: 1, waiting: 0, dot: Some(Dot::Done) });
 
-        // Waiting wants a look even after it was seen: it waits for the person.
-        let waiting = [session(1, Some((AgentState::Waiting, true))), session(2, Some((AgentState::Waiting, false)))];
-        assert_eq!(Summary::of(&waiting), Summary { sessions: 2, waiting: 2, attention: true });
+        // Waiting wants a look even after it was seen: it waits for the
+        // person, and it outranks a turn unseen.
+        let waiting = [
+            session(1, Some((AgentState::Waiting, true))),
+            session(2, Some((AgentState::Waiting, false))),
+            session(3, Some((AgentState::Done, false))),
+        ];
+        assert_eq!(Summary::of(&waiting), Summary { sessions: 3, waiting: 2, dot: Some(Dot::Waiting) });
     }
 
     /// D323: the window is started only where it would have a display —

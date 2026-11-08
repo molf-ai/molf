@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-use molf_proto::{About, Condition, ConditionKind, Level, Remedy, SetLabel};
+use molf_proto::{About, Condition, ConditionKind, Remedy, SetLabel, activity::Kind};
 use molf_restore::{
     Captured, Config, Failure, KeyState, KeyStore, Keyring, Keys, OnDisk, Record, Saved, Store, UnlockError, Writer,
 };
@@ -511,7 +511,7 @@ pub fn conditions(wanted: Wanted, heard: &Heard, failing: Option<&str>, desktop:
     if let Some(why) = failing {
         conditions.push(Condition {
             kind: ConditionKind::HistoryNotWritten { detail: why.to_string() },
-            level: Level::Attention,
+            need: Kind::Action,
             about: Some(about(RESTORE)),
             remedies: vec![Remedy::ShowSetting],
         });
@@ -526,7 +526,7 @@ pub fn conditions(wanted: Wanted, heard: &Heard, failing: Option<&str>, desktop:
     };
     let attention = |kind| Condition {
         kind,
-        level: Level::Attention,
+        need: Kind::Action,
         about: Some(about(KEEP_OUTPUT)),
         remedies: vec![Remedy::ShowSetting, turn_off()],
     };
@@ -539,14 +539,14 @@ pub fn conditions(wanted: Wanted, heard: &Heard, failing: Option<&str>, desktop:
         let create = (*heard == Heard::NoCollection && desktop).then_some(Remedy::CreateKeyring);
         conditions.push(Condition {
             kind: ConditionKind::HistoryNoKeyring,
-            level: Level::Info,
+            need: Kind::Note,
             about: Some(about(KEEP_OUTPUT)),
             remedies: create.iter().cloned().collect(),
         });
         if lost {
             conditions.push(Condition {
                 kind: ConditionKind::HistoryLostNoKeyring,
-                level: Level::Attention,
+                need: Kind::Action,
                 about: Some(about(KEEP_OUTPUT)),
                 remedies: create.into_iter().chain([Remedy::ShowSetting, Remedy::Dismiss]).collect(),
             });
@@ -557,7 +557,7 @@ pub fn conditions(wanted: Wanted, heard: &Heard, failing: Option<&str>, desktop:
         Heard::NotAsked | Heard::Waiting | Heard::Ready | Heard::NoStore | Heard::NoCollection => None,
         Heard::Locked => Some(Condition {
             kind: ConditionKind::HistoryKeyringLocked,
-            level: Level::Attention,
+            need: Kind::Action,
             about: Some(about(KEEP_OUTPUT)),
             remedies: vec![Remedy::UnlockKeyring, Remedy::ShowSetting, turn_off()],
         }),
@@ -770,8 +770,8 @@ mod tests {
         }
     }
 
-    fn kinds(conditions: &[Condition]) -> Vec<(ConditionKind, Level, Vec<Remedy>)> {
-        conditions.iter().map(|c| (c.kind.clone(), c.level, c.remedies.clone())).collect()
+    fn kinds(conditions: &[Condition]) -> Vec<(ConditionKind, Kind, Vec<Remedy>)> {
+        conditions.iter().map(|c| (c.kind.clone(), c.need, c.remedies.clone())).collect()
     }
 
     /// Every state the keyring can be in, and exactly what the person is
@@ -785,8 +785,8 @@ mod tests {
     #[test]
     fn each_keyring_state_has_its_condition_and_its_remedies() {
         let one = |heard: Heard, desktop| kinds(&conditions(ON, &heard, None, desktop, false));
-        let attention = |kind| vec![(kind, Level::Attention, vec![Remedy::ShowSetting, turn_off()])];
-        let fact = |remedies| (ConditionKind::HistoryNoKeyring, Level::Info, remedies);
+        let attention = |kind| vec![(kind, Kind::Action, vec![Remedy::ShowSetting, turn_off()])];
+        let fact = |remedies| (ConditionKind::HistoryNoKeyring, Kind::Note, remedies);
         assert_eq!(one(Heard::Ready, true), []);
         assert_eq!(one(Heard::NotAsked, true), []);
         assert_eq!(one(Heard::Waiting, true), [], "not yet silent");
@@ -798,7 +798,7 @@ mod tests {
             one(Heard::Locked, false),
             [(
                 ConditionKind::HistoryKeyringLocked,
-                Level::Attention,
+                Kind::Action,
                 vec![Remedy::UnlockKeyring, Remedy::ShowSetting, turn_off()]
             )]
         );
@@ -818,14 +818,14 @@ mod tests {
                 fact(vec![Remedy::CreateKeyring]),
                 (
                     ConditionKind::HistoryLostNoKeyring,
-                    Level::Attention,
+                    Kind::Action,
                     vec![Remedy::CreateKeyring, Remedy::ShowSetting, Remedy::Dismiss]
                 )
             ]
         );
         assert_eq!(
             lost(Heard::NoStore, false)[1],
-            (ConditionKind::HistoryLostNoKeyring, Level::Attention, vec![Remedy::ShowSetting, Remedy::Dismiss])
+            (ConditionKind::HistoryLostNoKeyring, Kind::Action, vec![Remedy::ShowSetting, Remedy::Dismiss])
         );
         assert_eq!(lost(Heard::Locked, true).len(), 1, "a locked keyring loses nothing for good");
     }
@@ -840,7 +840,7 @@ mod tests {
             kinds(&both)[0],
             (
                 ConditionKind::HistoryNotWritten { detail: "No space left on device".into() },
-                Level::Attention,
+                Kind::Action,
                 vec![Remedy::ShowSetting]
             )
         );

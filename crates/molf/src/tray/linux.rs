@@ -11,14 +11,19 @@ use ksni::{
     menu::StandardItem,
 };
 
-use super::{Actions, Icon, Summary, dot};
+use super::{Actions, Dot, Icon, Summary, dot};
 use crate::t;
 
 /// The application icon made small once (`crates/molf/assets/tray.png`, 64 px,
 /// cut from `assets/icon/molf.png`; recut it when that changes): the host
 /// scales it to the bar.
-static PLAIN: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| vec![pixmap(false)]);
-static MARKED: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| vec![pixmap(true)]);
+static PLAIN: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| vec![pixmap(None)]);
+/// One per colour of the dot, in `Dot::ALL`'s order.
+static MARKED: LazyLock<[Vec<ksni::Icon>; 3]> = LazyLock::new(|| Dot::ALL.map(|dot| vec![pixmap(Some(dot))]));
+
+fn marked(dot: Dot) -> Vec<ksni::Icon> {
+    MARKED[Dot::ALL.iter().position(|d| *d == dot).unwrap_or(0)].clone()
+}
 
 struct Item {
     summary: Summary,
@@ -37,15 +42,15 @@ impl Tray for Item {
     /// `NeedsAttention` is what a host watches to swap in the attention icon;
     /// the plain icon carries the dot as well, for hosts that ignore it.
     fn status(&self) -> Status {
-        if self.summary.attention { Status::NeedsAttention } else { Status::Active }
+        if self.summary.dot.is_some() { Status::NeedsAttention } else { Status::Active }
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        if self.summary.attention { MARKED.clone() } else { PLAIN.clone() }
+        self.summary.dot.map(marked).unwrap_or_else(|| PLAIN.clone())
     }
 
     fn attention_icon_pixmap(&self) -> Vec<ksni::Icon> {
-        MARKED.clone()
+        marked(self.summary.dot.unwrap_or(Dot::Waiting))
     }
 
     fn tool_tip(&self) -> ToolTip {
@@ -124,10 +129,10 @@ pub fn show(actions: Arc<Actions>) -> Option<Box<dyn Icon>> {
     }
 }
 
-/// ARGB32 in network order, as StatusNotifierItem wants it; with `marked`,
-/// a dot in the lower right corner (TR5) — ringed in white so it reads on a
+/// ARGB32 in network order, as StatusNotifierItem wants it; with a dot, the
+/// dot in the lower right corner (TR5) — ringed in white so it reads on a
 /// dark bar and a light one alike.
-fn pixmap(marked: bool) -> ksni::Icon {
+fn pixmap(marked: Option<Dot>) -> ksni::Icon {
     let decoder = png::Decoder::new(std::io::Cursor::new(include_bytes!("../../assets/tray.png")));
     let mut reader = decoder.read_info().expect("the tray icon ships inside the binary");
     let mut rgba = vec![0; reader.output_buffer_size().expect("a small image")];
@@ -138,16 +143,23 @@ fn pixmap(marked: bool) -> ksni::Icon {
     for (index, pixel) in rgba[..frame.buffer_size()].chunks_exact(4).enumerate() {
         let (x, y) = ((index as i32 % width) as f32 + 0.5, (index as i32 / width) as f32 + 0.5);
         let [r, g, b, a] = [pixel[0], pixel[1], pixel[2], pixel[3]];
-        let [r, g, b, a] = if marked { dot(width as f32, x, y).unwrap_or([r, g, b, a]) } else { [r, g, b, a] };
+        let [r, g, b, a] = match marked {
+            Some(color) => dot(color, width as f32, x, y).unwrap_or([r, g, b, a]),
+            None => [r, g, b, a],
+        };
         data.extend_from_slice(&[a, r, g, b]);
     }
     ksni::Icon { width, height, data }
 }
 
-/// One notification, through the desktop's notification server; nothing
-/// replaces or takes it back, unlike the window's per session
-/// (`gui/notify.rs`). A server that is not there is logged, not retried.
+/// One notification, through the desktop's notification server; a second
+/// replaces the first rather than piling up beside it (D342) — the tray
+/// says one thing at a time: there is no window to open. A server that is
+/// not there is logged, not retried.
 pub fn tell(summary: &str, body: &str) {
+    /// The id the server gave the last one: `Notify` replaces it.
+    static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let replaces = LAST.load(std::sync::atomic::Ordering::Relaxed);
     let told = zbus::blocking::Connection::session().and_then(|bus| {
         let hints: std::collections::HashMap<&str, zbus::zvariant::Value<'_>> =
             std::collections::HashMap::from([("desktop-entry", "molf".into())]);
@@ -156,11 +168,12 @@ pub fn tell(summary: &str, body: &str) {
             "/org/freedesktop/Notifications",
             Some("org.freedesktop.Notifications"),
             "Notify",
-            &("molf", 0u32, "molf", summary, body, Vec::<&str>::new(), hints, -1i32),
+            &("molf", replaces, "molf", summary, body, Vec::<&str>::new(), hints, -1i32),
         )
     });
-    if let Err(error) = told {
-        tracing::warn!("tray: notification not shown: {error}");
+    match told.and_then(|reply| reply.body().deserialize::<u32>()) {
+        Ok(id) => LAST.store(id, std::sync::atomic::Ordering::Relaxed),
+        Err(error) => tracing::warn!("tray: notification not shown: {error}"),
     }
 }
 
@@ -170,7 +183,7 @@ mod tests {
 
     #[test]
     fn the_icon_decodes_and_the_mark_changes_only_a_corner() {
-        let (plain, marked) = (pixmap(false), pixmap(true));
+        let (plain, marked) = (pixmap(None), pixmap(Some(Dot::Waiting)));
         assert_eq!((plain.width, plain.height), (64, 64));
         assert_eq!(plain.data.len(), 64 * 64 * 4);
         let pixel = |icon: &ksni::Icon, x: usize, y: usize| icon.data[(y * 64 + x) * 4..][..4].to_vec();

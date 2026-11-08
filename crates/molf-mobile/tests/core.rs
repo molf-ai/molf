@@ -13,7 +13,10 @@ use std::{
 };
 
 use molf_client::{Client, Event};
-use molf_mobile::{Core, HostKind, HostReason, Listener, MemoryStorage, Notice, RunsOn};
+use molf_mobile::{
+    ActivityAct, ActivityEntry, ActivityKind, ActivityWhat, Core, HostKind, HostReason, Listener, MemoryStorage,
+    OutgoingFile, RefusedCall, RunsOn, VoiceTrouble,
+};
 use molf_platform::Dirs;
 use molf_proto::*;
 
@@ -157,9 +160,8 @@ fn devices(desk: &Client) -> usize {
     }
 }
 
-/// A dictation's end as told: the session, the text, whether it went in,
-/// and what the person is told.
-type Dictated = (u64, String, bool, Option<Notice>, Option<String>);
+/// A dictation's end as told: the session, the text, whether it went in.
+type Dictated = (u64, String, bool);
 
 /// A note as told: the session, its name, its computer's name and its
 /// agent's state.
@@ -171,7 +173,10 @@ struct Noted {
     sessions: Mutex<Vec<String>>,
     screens: Mutex<Vec<u64>>,
     settings: Mutex<Vec<String>>,
-    notices: Mutex<Vec<Notice>>,
+    /// The toasts, in the order told.
+    toasts: Mutex<Vec<ActivityEntry>>,
+    /// The newest Activity list told, by its number.
+    activity: Mutex<(u64, Vec<ActivityEntry>)>,
     attention: Mutex<Vec<Note>>,
     dictations: Mutex<Vec<Dictated>>,
     stops: Mutex<Vec<(u64, u32, String)>>,
@@ -190,8 +195,14 @@ impl Listener for Noted {
     fn settings_changed(&self, host: String) {
         self.settings.lock().unwrap().push(host);
     }
-    fn notice(&self, _host: String, notice: Notice) {
-        self.notices.lock().unwrap().push(notice);
+    fn activity_changed(&self, revision: u64, entries: Vec<ActivityEntry>) {
+        let mut activity = self.activity.lock().unwrap();
+        if revision > activity.0 {
+            *activity = (revision, entries);
+        }
+    }
+    fn toast(&self, entry: ActivityEntry) {
+        self.toasts.lock().unwrap().push(entry);
     }
     fn attention(
         &self,
@@ -208,16 +219,8 @@ impl Listener for Noted {
     fn attention_gone(&self, _host: String, session: u64) {
         self.attention.lock().unwrap().push((session, String::new(), None, None));
     }
-    fn dictation_done(
-        &self,
-        _host: String,
-        session: u64,
-        text: String,
-        delivered: bool,
-        failure: Option<Notice>,
-        daemon_on: Option<String>,
-    ) {
-        self.dictations.lock().unwrap().push((session, text, delivered, failure, daemon_on));
+    fn dictation_done(&self, _host: String, session: u64, text: String, delivered: bool) {
+        self.dictations.lock().unwrap().push((session, text, delivered));
     }
     fn stop_asked(&self, _host: String, session: u64, incarnation: u32, program: String) {
         self.stops.lock().unwrap().push((session, incarnation, program));
@@ -229,6 +232,18 @@ fn phone(storage: Arc<MemoryStorage>) -> (Arc<Core>, Arc<Noted>) {
     let core = Core::new(storage, noted.clone(), "Pixel 8".into());
     core.foreground();
     (core, noted)
+}
+
+impl Noted {
+    /// Whether a toast said `what`.
+    fn said(&self, what: &ActivityWhat) -> bool {
+        self.toasts.lock().unwrap().iter().any(|toast| &toast.what == what)
+    }
+
+    /// The Activity list as last told.
+    fn listed(&self) -> Vec<ActivityEntry> {
+        self.activity.lock().unwrap().1.clone()
+    }
 }
 
 fn names(core: &Core, host: &str) -> Vec<String> {
@@ -583,11 +598,11 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     );
     core.mark_seen(host.clone(), session.id.0);
 
-    // Detached: no more screens; a wrong session is a notice, not a crash.
+    // Detached: no more screens; a wrong session is a toast, not a crash.
     core.detach(host.clone(), session.id.0);
     assert!(core.screen(host.clone(), session.id.0).is_none());
     core.attach(host.clone(), 12345, 40, 12);
-    assert!(until(|| noted.notices.lock().unwrap().contains(&Notice::NoSuchSession)));
+    assert!(until(|| noted.said(&ActivityWhat::Refused { call: RefusedCall::NoSuchSession })));
 }
 
 /// DM13: after a stop the next daemon has none of the old sessions. The phone connects to
@@ -732,7 +747,7 @@ fn the_phone_starts_names_moves_and_stops_sessions() {
     // A rename of a session that is gone says that, not that the
     // terminal did not take some input.
     core.rename(host.clone(), id, Some("gone".into()));
-    assert!(until(|| noted.notices.lock().unwrap().contains(&Notice::NoSuchSession)));
+    assert!(until(|| noted.said(&ActivityWhat::Refused { call: RefusedCall::NoSuchSession })));
 }
 
 /// D210: the order is the phone's, so rows of a host away still move.
@@ -960,8 +975,12 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     core.dictation_stop();
     let done = noted.dictations.lock().unwrap().clone();
     assert_eq!(done.len(), 1);
-    assert_eq!((done[0].0, done[0].2, done[0].3), (session.id.0, false, Some(Notice::VoiceNoApiKey)));
-    assert_eq!(done[0].4, None, "one host: its daemon goes unnamed (D258)");
+    assert_eq!((done[0].0, done[0].2), (session.id.0, false));
+    let toasts = noted.toasts.lock().unwrap().clone();
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(toasts[0].what, ActivityWhat::Voice { trouble: VoiceTrouble::NoApiKey });
+    assert_eq!((toasts[0].kind, toasts[0].host.as_deref()), (ActivityKind::Action, Some(host.as_str())));
+    assert!(noted.listed().is_empty(), "a toast, not an entry of the list");
 
     // Discarded: nothing is sent, nothing is said.
     core.dictation_start(host.clone(), session.id.0);
@@ -978,7 +997,8 @@ fn a_dictation_goes_to_the_daemons_service_and_says_why_it_cannot() {
     core.dictation_stop();
     let done = noted.dictations.lock().unwrap().clone();
     assert_eq!(done.len(), 2);
-    assert_ne!(done[1].3, Some(Notice::VoiceTooLong), "the ceiling was not kept");
+    let too_long = ActivityWhat::Voice { trouble: VoiceTrouble::TooLong };
+    assert!(!noted.said(&too_long), "the ceiling was not kept");
 }
 
 /// Asks the core back from inside its callback, as the app does: Kotlin's
@@ -997,7 +1017,12 @@ impl Listener for Echo {
     fn sessions_changed(&self, _host: String) {}
     fn screen_changed(&self, _host: String, _session: u64) {}
     fn settings_changed(&self, _host: String) {}
-    fn notice(&self, _host: String, _notice: Notice) {}
+    fn activity_changed(&self, _revision: u64, _entries: Vec<ActivityEntry>) {
+        if let Some(core) = self.core.get().and_then(std::sync::Weak::upgrade) {
+            let _ = core.activity();
+        }
+    }
+    fn toast(&self, _entry: ActivityEntry) {}
     fn attention(
         &self,
         _host: String,
@@ -1009,16 +1034,7 @@ impl Listener for Echo {
     ) {
     }
     fn attention_gone(&self, _host: String, _session: u64) {}
-    fn dictation_done(
-        &self,
-        _host: String,
-        _session: u64,
-        _text: String,
-        _delivered: bool,
-        _failure: Option<Notice>,
-        _daemon_on: Option<String>,
-    ) {
-    }
+    fn dictation_done(&self, _host: String, _session: u64, _text: String, _delivered: bool) {}
     fn stop_asked(&self, _host: String, _session: u64, _incarnation: u32, _program: String) {}
 }
 
@@ -1202,7 +1218,7 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     core.paste(host.clone(), id, "clear".into());
     core.key(host.clone(), id, "enter".into(), 0, None);
     assert!(until(|| core.selection(host.clone(), id).is_none()), "a cleared history drops it");
-    assert!(noted.notices.lock().unwrap().is_empty(), "{:?}", noted.notices.lock().unwrap());
+    assert!(noted.toasts.lock().unwrap().is_empty(), "{:?}", noted.toasts.lock().unwrap());
 }
 
 fn until_some<T>(mut check: impl FnMut() -> Option<T>) -> T {
@@ -1285,8 +1301,10 @@ fn a_dictation_is_heard_by_the_host_chosen_for_it() {
         core.dictation_start(one.clone(), session.id.0);
         core.dictation_feed(vec![0; 3200]);
         core.dictation_stop();
-        let done = noted.dictations.lock().unwrap().clone();
-        assert_eq!((done[0].3, done[0].4.clone()), (Some(Notice::VoiceNoApiKey), Some(name)));
+        let toasts = noted.toasts.lock().unwrap().clone();
+        let toast = toasts.iter().find(|t| t.what == ActivityWhat::Voice { trouble: VoiceTrouble::NoApiKey });
+        let toast = toast.expect("said");
+        assert_eq!((toast.host.clone(), toast.host_name.clone()), (Some(two.clone()), Some(name)));
     }
     assert!(core.hosts().iter().any(|h| h.id == two && h.voice_host));
     drop(core);
@@ -1325,15 +1343,22 @@ fn a_renamed_host_is_renamed_on_the_phone() {
 fn a_revoked_phone_knows_it_is_no_longer_paired() {
     let daemon = start(free_port());
     let (desk, _) = desk(&daemon);
-    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
     let host = core.pair(link_of(&desk)).expect("paired");
     assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    assert!(until(|| noted.listed().is_empty()), "a host that serves is no entry: {:?}", noted.listed());
     let fingerprint = core.fingerprint().unwrap();
     assert!(matches!(desk.call_blocking(Call::RevokeDevice { fingerprint }, WAIT), CallResult::Ok));
     assert!(until(|| core.hosts()[0].status.reason == HostReason::NotPaired), "{:?}", core.hosts());
     // D260: only the person can settle it, and by pairing anew.
     let status = core.hosts()[0].status;
     assert_eq!((status.kind, status.action), (HostKind::ActionNeeded, Some(molf_mobile::HostAction::PairAgain)));
+    // The same standing is the host's Activity entry (D342).
+    let listed = noted.listed();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0].what, ActivityWhat::Host { reason: HostReason::NotPaired });
+    assert_eq!((listed[0].kind, listed[0].acts.clone()), (ActivityKind::Action, vec![ActivityAct::PairAgain]));
+    assert_eq!(core.activity(), listed, "asked, the same list");
     core.retry_host(host);
     std::thread::sleep(Duration::from_millis(300));
     assert!(until(|| core.hosts()[0].status.reason == HostReason::NotPaired), "{:?}", core.hosts());
@@ -1484,36 +1509,58 @@ fn the_phone_paints_a_screen_in_its_own_theme() {
     assert_eq!(red(), Some((Some(0xef7177), 0xd5d2c8, 0x0b0e14)));
 }
 
-/// A file as Kotlin hands it over: read in whatever pieces it likes.
-struct Bytes {
-    data: Mutex<Vec<u8>>,
-    taken: Mutex<Vec<u64>>,
-    stop_after: Option<u64>,
+/// A file as Kotlin hands it over: read in whatever pieces it likes, at
+/// whatever pace; unreadable until `readable`, as a `content://` address
+/// whose provider went away.
+struct Piecewise {
+    name: String,
+    readable: std::sync::atomic::AtomicBool,
+    data: Vec<u8>,
+    at: Mutex<usize>,
+    pause: Duration,
 }
 
-impl molf_mobile::FileSource for Bytes {
+impl Piecewise {
+    fn new(name: &str, data: Vec<u8>) -> Self {
+        Piecewise {
+            name: name.into(),
+            readable: std::sync::atomic::AtomicBool::new(true),
+            data,
+            at: Mutex::new(0),
+            pause: Duration::ZERO,
+        }
+    }
+}
+
+impl OutgoingFile for Piecewise {
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+    fn open(&self) -> Option<u64> {
+        *self.at.lock().unwrap() = 0;
+        self.readable.load(std::sync::atomic::Ordering::Acquire).then_some(self.data.len() as u64)
+    }
     fn read(&self, max: u32) -> Vec<u8> {
+        std::thread::sleep(self.pause);
         // Shorter than asked, as an InputStream may be.
-        let mut data = self.data.lock().unwrap();
-        let n = data.len().min(max as usize).min(100_000);
-        data.drain(..n).collect()
+        let mut at = self.at.lock().unwrap();
+        let end = (*at + (max as usize).min(100_000)).min(self.data.len());
+        let piece = self.data[*at..end].to_vec();
+        *at = end;
+        piece
     }
-    fn progress(&self, taken: u64) {
-        self.taken.lock().unwrap().push(taken);
-    }
-    fn cancelled(&self) -> bool {
-        self.stop_after.is_some_and(|after| self.taken.lock().unwrap().last().is_some_and(|t| *t >= after))
-    }
+    fn finished(&self) {}
 }
 
 /// D315 from the phone: a screenshot goes to the session's computer, and
-/// its path into the terminal once it is there. One stopped half way
-/// leaves nothing over there.
+/// its path into the terminal once it is there; arriving says nothing.
+/// One that goes on is a task with its progress (D343), and Stop leaves
+/// nothing over there and pastes nothing.
 #[test]
 fn a_file_from_the_phone_lands_on_the_host_and_its_path_in_the_terminal() {
     let daemon = start(free_port());
     let (desk, _) = desk(&daemon);
-    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
     let host = core.pair(link_of(&desk)).expect("paired");
     assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
@@ -1522,26 +1569,74 @@ fn a_file_from_the_phone_lands_on_the_host_and_its_path_in_the_terminal() {
     core.attach(host.clone(), session.id.0, 80, 12);
 
     let bytes: Vec<u8> = (0..700_000).map(|i| (i % 249) as u8).collect();
-    let source = Arc::new(Bytes { data: Mutex::new(bytes.clone()), taken: Mutex::default(), stop_after: None });
-    let path = core.send_file(host.clone(), "Screenshot_20261108.png".into(), bytes.len() as u64, source.clone());
-    let path = path.expect("sent");
-    assert_eq!(path, daemon.dirs.files_dir().join("Screenshot_20261108.png").to_string_lossy());
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    assert_eq!(source.taken.lock().unwrap().last(), Some(&(bytes.len() as u64)));
-
+    let path = daemon.dirs.files_dir().join("Screenshot_20261108.png");
     core.paste(host.clone(), session.id.0, "echo got ".into());
-    core.paste_paths(host.clone(), session.id.0, vec![path.clone()]);
+    core.send_files(
+        host.clone(),
+        session.id.0,
+        vec![Arc::new(Piecewise::new("Screenshot_20261108.png", bytes.clone()))],
+    );
+    assert!(
+        // Rows joined: a long path wraps.
+        until(|| screen_text(&core, &host, session.id.0).replace('\n', "").contains("Screenshot_20261108.png")),
+        "{}",
+        screen_text(&core, &host, session.id.0)
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
     core.key(host.clone(), session.id.0, "enter".into(), 0, None);
     assert!(
         until(|| screen_text(&core, &host, session.id.0).contains("\ngot /")),
         "{}",
         screen_text(&core, &host, session.id.0)
     );
+    assert!(noted.toasts.lock().unwrap().is_empty(), "{:?}", noted.toasts.lock().unwrap());
 
-    let big = vec![1u8; 3_000_000];
-    let stopped = Arc::new(Bytes { data: Mutex::new(big.clone()), taken: Mutex::default(), stop_after: Some(1) });
-    let outcome = core.send_file(host.clone(), "big.bin".into(), big.len() as u64, stopped);
-    assert!(matches!(outcome, Err(molf_mobile::CoreError::Cancelled)), "{outcome:?}");
+    let mut big = Piecewise::new("big.bin", vec![1u8; 3_000_000]);
+    big.pause = Duration::from_millis(40);
+    core.send_files(host.clone(), session.id.0, vec![Arc::new(big)]);
+    let task = until_some(|| noted.listed().into_iter().find(|e| e.kind == ActivityKind::Progress));
+    assert_eq!(task.what, ActivityWhat::Sending { name: "big.bin".into(), files: 1 });
+    assert_eq!((task.total, task.acts.clone()), (Some(3_000_000), vec![ActivityAct::Stop]));
+    core.act(task.seq, ActivityAct::Stop);
+    assert!(noted.listed().is_empty(), "the entry goes at once");
     assert!(until(|| !daemon.dirs.files_dir().join("big.bin").exists()));
     assert!(until(|| !daemon.dirs.files_dir().join(".big.bin.part").exists()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!screen_text(&core, &host, session.id.0).contains("big.bin"), "nothing pasted");
+}
+
+/// D343: a batch that did not arrive is a failure with Retry — a toast and
+/// an entry that stays; Retry sends the same batch again, the path goes
+/// into the terminal, and the entry is gone.
+#[test]
+fn a_file_that_did_not_arrive_is_sent_again_by_retry() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, noted) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "files");
+    assert!(until(|| !names(&core, &host).is_empty()));
+
+    let shot = Arc::new(Piecewise::new("shot.png", vec![7; 300 * 1024]));
+    shot.readable.store(false, std::sync::atomic::Ordering::Release);
+    core.send_files(host.clone(), session.id.0, vec![shot.clone()]);
+    let not_sent = ActivityWhat::NotSent { name: "shot.png".into(), unreadable: true };
+    assert!(until(|| noted.said(&not_sent)), "{:?}", noted.toasts.lock().unwrap());
+    let listed = noted.listed();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!((listed[0].kind, listed[0].what.clone()), (ActivityKind::Failure, not_sent));
+    assert_eq!(listed[0].acts, [ActivityAct::Retry, ActivityAct::Dismiss]);
+    assert_eq!(listed[0].session, Some(session.id.0));
+
+    shot.readable.store(true, std::sync::atomic::Ordering::Release);
+    core.act(listed[0].seq, ActivityAct::Retry);
+    assert!(
+        until(|| daemon_text(&desk, session.id).replace('\n', "").contains("shot.png")),
+        "{}",
+        daemon_text(&desk, session.id)
+    );
+    assert!(until(|| noted.listed().is_empty()), "{:?}", noted.listed());
+    assert_eq!(noted.toasts.lock().unwrap().len(), 1, "arriving says nothing");
 }

@@ -1,30 +1,12 @@
-//! How a host stands, as every client shows it (D236, D246, D254,
-//! D260): which of three kinds it is, why, the one thing to do about it,
-//! and where it is said — a function of the link. The words are each
-//! client's own (the window's catalogue, the phone's resources); what they
-//! say is decided here once.
-//!
-//! The kind is what the person reads in a row: wait, or act (D254). The
-//! level is D157's: what notifications will be coloured and placed by.
+//! How a host stands, as every client shows it (D236, D246, D254, D260,
+//! D342): what the person has to do about it — the kind of its Activity
+//! entry — why, and the one thing to do. A function of the link. The words
+//! are each client's own (the window's catalogue, the phone's resources);
+//! what they say is decided here once. Where it is said is not: a host's
+//! standing is one entry, drawn wherever a client draws entries.
 
 use crate::link::{Failure, Link, LinkState, Refusal};
-
-/// What the person reads beside a host: whether to wait or to act
-/// (D254). Everything finer is the reason, said where they look closer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Connected,
-    /// Nothing for the person to do but wait — or start, on purpose,
-    /// what was stopped on purpose.
-    NotConnected,
-    /// Only the person can settle it: sign in, put molf there, replace a
-    /// daemon of another build, pair the phone again.
-    ActionNeeded,
-}
-
-/// D157's four levels: the protocol's, so that a condition a daemon
-/// sends (D330) and a host's state are coloured by one scale.
-pub use molf_proto::Level;
+pub use molf_proto::activity::Kind;
 
 /// Why it stands so: the link's state without its data, and a try under
 /// way told from the wait between tries. Each client words it; the data a
@@ -86,98 +68,75 @@ impl Action {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Standing {
-    pub kind: Kind,
+    /// What the person has to do: `None` while it is simply connected.
+    /// A wait is a note; what only the person can settle asks for them; a
+    /// daemon here that did not come up, or a copy that did not get there,
+    /// is a try that failed.
+    pub need: Option<Kind>,
     pub reason: Reason,
-    pub level: Level,
     pub action: Option<Action>,
-    /// The daemon beside the client leaves it nothing to show: the
-    /// client's own bar says why.
-    pub bar: bool,
-    /// Said apart from the rows (D211): at the foot of the window's list. A
-    /// host merely away whose rows are listed has none — its rows say
-    /// so.
-    pub foot: bool,
 }
 
-/// How the host of `link` stands; `listed` — whether any of its
-/// sessions are in the client's list.
-pub fn of(link: &Link, listed: bool) -> Standing {
+impl Standing {
+    pub fn connected(&self) -> bool {
+        self.need.is_none()
+    }
+
+    /// Whether only the person can settle it — or a try of theirs failed:
+    /// the words of the row say "Action needed" rather than "Not connected"
+    /// (D254).
+    pub fn wants_person(&self) -> bool {
+        matches!(self.need, Some(Kind::Action | Kind::Failure))
+    }
+}
+
+/// How the host of `link` stands.
+pub fn of(link: &Link) -> Standing {
     // A restart's first seconds look like what they are about to be again.
     if link.in_grace() {
-        return standing(&LinkState::Connected, link.policy().local, listed, false);
+        return standing(&LinkState::Connected, link.policy().local, false);
     }
-    standing(link.state(), link.policy().local, listed, link.trying())
+    standing(link.state(), link.policy().local, link.trying())
 }
 
 /// `of`, from the parts of the link it reads: the state, whether the link
 /// is the client's own daemon's, and whether a try is under way.
-fn standing(state: &LinkState, local: bool, listed: bool, trying: bool) -> Standing {
-    use Kind::{ActionNeeded, NotConnected};
-    let away = !local && !listed;
-    let standing = |kind, reason, level, action| Standing { kind, reason, level, action, bar: false, foot: false };
+fn standing(state: &LinkState, local: bool, trying: bool) -> Standing {
+    use Kind::{Action as Act, Failure as Failed, Note, Progress};
+    let standing = |need, reason, action| Standing { need: Some(need), reason, action };
     match state {
-        LinkState::Connected => standing(Kind::Connected, Reason::Connected, Level::Done, None),
-        LinkState::Connecting => {
-            Standing { bar: local, foot: away, ..standing(NotConnected, Reason::Connecting, Level::Info, None) }
-        }
-        // The daemon beside the client is back within a second, started
-        // anew if it crashed (D157: the bar's reconnecting is a fact);
-        // another host away is something wrong while work goes on —
-        // but still a wait: the link tries again by itself (D254).
+        LinkState::Connected => Standing { need: None, reason: Reason::Connected, action: None },
+        LinkState::Connecting => standing(Note, Reason::Connecting, None),
+        // A wait: the link tries again by itself (D254).
         LinkState::Reconnecting => {
             let reason = if trying { Reason::Retrying } else { Reason::Away };
-            let level = if local { Level::Info } else { Level::Attention };
-            Standing { bar: local, foot: away, ..standing(NotConnected, reason, level, Some(Action::Retry)) }
+            standing(Note, reason, Some(Action::Retry))
         }
         // This machine's daemon that did not come up, another window in
-        // its seat, a daemon that did not list: nothing the person can
-        // settle from here but restarting molf, which is no fix — said as
-        // a wait, as D260 has it.
-        LinkState::Failed(_) => Standing { bar: local, ..standing(NotConnected, Reason::Failed, Level::Error, None) },
-        LinkState::SeatTaken => {
-            Standing { bar: local, ..standing(NotConnected, Reason::SeatTaken, Level::Error, None) }
-        }
-        LinkState::NoSessionList(_) => {
-            Standing { bar: local, ..standing(NotConnected, Reason::NoSessionList, Level::Error, None) }
-        }
+        // its seat, a daemon that did not list: a try that failed, which
+        // restarting molf is the way past.
+        LinkState::Failed(_) => standing(Failed, Reason::Failed, None),
+        LinkState::SeatTaken => standing(Failed, Reason::SeatTaken, None),
+        LinkState::NoSessionList(_) => standing(Failed, Reason::NoSessionList, None),
         // Stopped on purpose is not trouble: Start is there, nothing asks
         // for it (D260).
-        LinkState::Stopped => {
-            Standing { foot: true, ..standing(NotConnected, Reason::Stopped, Level::Info, Some(Action::Start)) }
-        }
+        LinkState::Stopped => standing(Note, Reason::Stopped, Some(Action::Start)),
         // A daemon of another build is replaced by no window but at the
         // window's start: a window here that did not replace it is
         // reopened as the daemon's build, and another host is given this
         // build without a loss.
-        LinkState::Refused(Refusal::OtherBuild { .. }) if local => Standing {
-            foot: true,
-            ..standing(ActionNeeded, Reason::OtherBuildHere, Level::Attention, Some(Action::Reopen))
-        },
-        LinkState::Refused(Refusal::OtherBuild { .. }) => Standing {
-            foot: true,
-            ..standing(ActionNeeded, Reason::OtherBuildKept, Level::Attention, Some(Action::Bring))
-        },
-        LinkState::Refused(Refusal::ServerMissing { .. }) => Standing {
-            foot: true,
-            ..standing(ActionNeeded, Reason::ServerMissing, Level::Attention, Some(Action::Retry))
-        },
+        LinkState::Refused(Refusal::OtherBuild { .. }) if local => {
+            standing(Act, Reason::OtherBuildHere, Some(Action::Reopen))
+        }
+        LinkState::Refused(Refusal::OtherBuild { .. }) => standing(Act, Reason::OtherBuildKept, Some(Action::Bring)),
+        LinkState::Refused(Refusal::ServerMissing { .. }) => standing(Act, Reason::ServerMissing, Some(Action::Retry)),
         // A phone no longer paired gets in only by pairing anew (D250).
-        LinkState::SignInFailed(Failure::NotLetIn(_)) => {
-            Standing { foot: true, ..standing(ActionNeeded, Reason::NotLetIn, Level::Attention, Some(Action::Pair)) }
-        }
-        LinkState::SignInFailed(_) => Standing {
-            foot: true,
-            ..standing(ActionNeeded, Reason::SignInFailed, Level::Attention, Some(Action::Retry))
-        },
-        LinkState::InstallFailed { .. } => Standing {
-            foot: true,
-            ..standing(ActionNeeded, Reason::InstallFailed, Level::Attention, Some(Action::Retry))
-        },
-        LinkState::Installing { .. } => {
-            Standing { foot: true, ..standing(NotConnected, Reason::Installing, Level::Info, None) }
-        }
+        LinkState::SignInFailed(Failure::NotLetIn(_)) => standing(Act, Reason::NotLetIn, Some(Action::Pair)),
+        LinkState::SignInFailed(_) => standing(Act, Reason::SignInFailed, Some(Action::Retry)),
+        LinkState::InstallFailed { .. } => standing(Failed, Reason::InstallFailed, Some(Action::Retry)),
+        LinkState::Installing { .. } => standing(Progress, Reason::Installing, None),
         // Out of sight: nobody looks, and the return tries at once.
-        LinkState::Paused => standing(NotConnected, Reason::Paused, Level::Info, Some(Action::Retry)),
+        LinkState::Paused => standing(Note, Reason::Paused, Some(Action::Retry)),
     }
 }
 
@@ -207,42 +166,48 @@ mod tests {
         Refusal::ServerMissing { build: "b".into(), platform: "Darwin arm64".into(), path: "~/.molf/b".into() }
     }
 
-    /// Every state of the link is one of three kinds, by D260's rule: wait,
-    /// or act — and only acting asks for anything but Try again or Start.
+    /// Every state of the link is one of the four kinds or connected, by
+    /// D260's rule: wait, or act — and only acting asks for anything but
+    /// Try again or Start.
     #[test]
-    fn every_state_is_one_of_three_kinds() {
-        use Kind::*;
+    fn every_state_is_a_kind() {
+        use Kind::{Action as Act, Failure as Failed, Note, Progress};
         let other = || Refusal::OtherBuild { daemon: "a".into(), this: "b".into() };
-        let said = Failure::Said("Permission denied (publickey).".into());
+        let said = crate::link::Failure::Said("Permission denied (publickey).".into());
         let cases = [
-            (LinkState::Connected, Connected, Reason::Connected, None),
-            (LinkState::Connecting, NotConnected, Reason::Connecting, None),
-            (LinkState::Reconnecting, NotConnected, Reason::Away, Some(Action::Retry)),
-            (LinkState::Paused, NotConnected, Reason::Paused, Some(Action::Retry)),
-            (LinkState::Stopped, NotConnected, Reason::Stopped, Some(Action::Start)),
-            (LinkState::Installing { done: 40, missing: missing() }, NotConnected, Reason::Installing, None),
-            (LinkState::SeatTaken, NotConnected, Reason::SeatTaken, None),
-            (LinkState::NoSessionList(None), NotConnected, Reason::NoSessionList, None),
-            (LinkState::Failed(Failure::Here("refused".into())), NotConnected, Reason::Failed, None),
-            (LinkState::Refused(other()), ActionNeeded, Reason::OtherBuildKept, Some(Action::Bring)),
-            (LinkState::Refused(missing()), ActionNeeded, Reason::ServerMissing, Some(Action::Retry)),
-            (LinkState::SignInFailed(said.clone()), ActionNeeded, Reason::SignInFailed, Some(Action::Retry)),
+            (LinkState::Connected, None, Reason::Connected, None),
+            (LinkState::Connecting, Some(Note), Reason::Connecting, None),
+            (LinkState::Reconnecting, Some(Note), Reason::Away, Some(Action::Retry)),
+            (LinkState::Paused, Some(Note), Reason::Paused, Some(Action::Retry)),
+            (LinkState::Stopped, Some(Note), Reason::Stopped, Some(Action::Start)),
             (
-                LinkState::SignInFailed(Failure::NotLetIn("bad certificate".into())),
-                ActionNeeded,
+                LinkState::Installing { sent: 40, size: 100, missing: missing() },
+                Some(Progress),
+                Reason::Installing,
+                None,
+            ),
+            (LinkState::SeatTaken, Some(Failed), Reason::SeatTaken, None),
+            (LinkState::NoSessionList(None), Some(Failed), Reason::NoSessionList, None),
+            (LinkState::Failed(crate::link::Failure::Here("refused".into())), Some(Failed), Reason::Failed, None),
+            (LinkState::Refused(other()), Some(Act), Reason::OtherBuildKept, Some(Action::Bring)),
+            (LinkState::Refused(missing()), Some(Act), Reason::ServerMissing, Some(Action::Retry)),
+            (LinkState::SignInFailed(said.clone()), Some(Act), Reason::SignInFailed, Some(Action::Retry)),
+            (
+                LinkState::SignInFailed(crate::link::Failure::NotLetIn("bad certificate".into())),
+                Some(Act),
                 Reason::NotLetIn,
                 Some(Action::Pair),
             ),
             (
                 LinkState::InstallFailed { failure: said, missing: missing() },
-                ActionNeeded,
+                Some(Failed),
                 Reason::InstallFailed,
                 Some(Action::Retry),
             ),
         ];
-        for (state, kind, reason, action) in cases {
-            let standing = standing(&state, false, true, false);
-            assert_eq!((standing.kind, standing.reason, standing.action), (kind, reason, action), "{state:?}");
+        for (state, need, reason, action) in cases {
+            let standing = standing(&state, false, false);
+            assert_eq!((standing.need, standing.reason, standing.action), (need, reason, action), "{state:?}");
         }
     }
 
@@ -250,34 +215,20 @@ mod tests {
     /// both are a wait.
     #[test]
     fn a_retry_under_way_is_still_a_wait() {
-        let standing = standing(&LinkState::Reconnecting, false, true, true);
-        assert_eq!((standing.kind, standing.reason), (Kind::NotConnected, Reason::Retrying));
+        let standing = standing(&LinkState::Reconnecting, false, true);
+        assert_eq!((standing.need, standing.reason), (Some(Kind::Note), Reason::Retrying));
     }
 
-    /// A host away: Try again; only another host with no rows has
-    /// a line at the foot, and this machine's bar says it. Away is still a
-    /// wait, though another host's is a matter of attention (D157).
+    /// A host away is a wait, here or there, with Try again.
     #[test]
     fn a_host_away() {
         let mut far = link(false);
-        far.apply(Event::Failed(1, Failure::NoAnswer, SystemTime::UNIX_EPOCH));
-        assert_eq!(
-            of(&far, false),
-            Standing {
-                kind: Kind::NotConnected,
-                reason: Reason::Away,
-                level: Level::Attention,
-                action: Some(Action::Retry),
-                bar: false,
-                foot: true
-            }
-        );
-        assert!(!of(&far, true).foot, "its rows say it");
+        far.apply(Event::Failed(1, crate::link::Failure::NoAnswer, SystemTime::UNIX_EPOCH));
+        assert_eq!(of(&far), Standing { need: Some(Kind::Note), reason: Reason::Away, action: Some(Action::Retry) });
         let mut here = link(true);
         here.apply(Event::Reached(1));
         here.apply(Event::Closed { attempt: 1, intended: false, at: SystemTime::UNIX_EPOCH });
-        let standing = of(&here, false);
-        assert_eq!((standing.level, standing.bar, standing.foot), (Level::Info, true, false));
+        assert_eq!(of(&here).need, Some(Kind::Note));
     }
 
     /// Another build asks for the one action that replaces there, and for
@@ -286,12 +237,11 @@ mod tests {
     fn another_build_asks_to_bring_this_one() {
         let mut far = link(false);
         far.apply(window::Event::Refused(1, Refusal::OtherBuild { daemon: "a".into(), this: "b".into() }));
-        let standing = of(&far, true);
-        assert_eq!(standing.kind, Kind::ActionNeeded);
+        let standing = of(&far);
+        assert_eq!(standing.need, Some(Kind::Action));
         assert!(standing.action.is_some_and(Action::replaces));
-        assert!(standing.foot);
         let mut here = link(true);
         here.apply(window::Event::Refused(1, Refusal::OtherBuild { daemon: "a".into(), this: "b".into() }));
-        assert_eq!(of(&here, true).action, Some(Action::Reopen));
+        assert_eq!(of(&here).action, Some(Action::Reopen));
     }
 }

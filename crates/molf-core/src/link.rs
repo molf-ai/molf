@@ -200,7 +200,9 @@ pub enum LinkState {
     SignInFailed(Failure),
     /// This build's server is being put over there (D212).
     Installing {
-        done: u8,
+        /// Bytes over there so far, of `size`.
+        sent: u64,
+        size: u64,
         missing: Refusal,
     },
     /// The copy of the server did not get there (D245).

@@ -12,7 +12,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use common::*;
 use molf_client::ScreenReplica;
-use molf_proto::*;
+use molf_proto::{activity::Kind, *};
 use molf_restore::{
     Key, KeyStore,
     keys::testing::{Answer, MemoryKeys},
@@ -454,8 +454,8 @@ fn without_a_keyring_the_start_is_quiet() {
     std::thread::sleep(Duration::from_millis(300));
     let conditions = daemon.hub.conditions();
     assert_eq!(
-        conditions.iter().map(|c| (c.kind.clone(), c.level)).collect::<Vec<_>>(),
-        [(ConditionKind::HistoryNoKeyring, Level::Info)]
+        conditions.iter().map(|c| (c.kind.clone(), c.need)).collect::<Vec<_>>(),
+        [(ConditionKind::HistoryNoKeyring, Kind::Note)]
     );
     assert_eq!(keys.unlocks(), 0, "no window out of nowhere");
 }
@@ -476,7 +476,7 @@ fn history_lost_for_want_of_a_keyring_is_said_until_dismissed() {
     assert!(until(|| lost(&daemon)), "{:?}", daemon.hub.conditions());
     let condition =
         daemon.hub.conditions().into_iter().find(|c| c.kind == ConditionKind::HistoryLostNoKeyring).unwrap();
-    assert_eq!(condition.level, Level::Attention);
+    assert_eq!(condition.need, Kind::Action);
     assert_eq!(condition.remedies.last(), Some(&Remedy::Dismiss));
     let peer = connect(&daemon);
     peer.ok(Call::DismissCondition { kind: ConditionKind::HistoryLostNoKeyring });
@@ -643,7 +643,7 @@ fn a_locked_keyring_is_attention_until_it_is_unlocked() {
     let CallResult::State(state) = peer.call(Call::Subscribe) else { panic!("no state") };
     let [condition] = state.conditions.as_slice() else { panic!("{:?}", state.conditions) };
     assert_eq!(condition.kind, ConditionKind::HistoryKeyringLocked);
-    assert_eq!(condition.level, Level::Attention);
+    assert_eq!(condition.need, Kind::Action);
     assert_eq!(
         condition.about.as_ref().map(|about| about.key.clone()),
         Some(vec!["sessions".into(), "keep_output".into()])
@@ -717,7 +717,7 @@ fn no_keyring_is_a_fact_with_a_desktop_or_without() {
     assert!(until(|| !daemon.hub.conditions().is_empty()));
     let conditions = daemon.hub.conditions();
     let [condition] = conditions.as_slice() else { panic!("{conditions:?}") };
-    assert_eq!((condition.kind.clone(), condition.level), (ConditionKind::HistoryNoKeyring, Level::Info));
+    assert_eq!((condition.kind.clone(), condition.need), (ConditionKind::HistoryNoKeyring, Kind::Note));
     assert!(condition.remedies.is_empty());
 
     let desktop = Some(vec![("WAYLAND_DISPLAY".to_string(), "wayland-9".to_string())]);

@@ -18,27 +18,13 @@ use serde_json::Value;
 
 use crate::WirePath;
 
-/// D157's four levels, by what the state means to the person. Ordered:
-/// the worst of several is their maximum.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Level {
-    /// A fact; nothing to do. Said only beside its own setting: never in a
-    /// badge or a list of problems (D330).
-    Info,
-    /// All is well.
-    Done,
-    /// Something is wrong, and work goes on.
-    Attention,
-    /// What should be is not.
-    Error,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Condition {
     pub kind: ConditionKind,
-    /// Decided by whoever makes the condition: it knows what it means.
-    pub level: Level,
+    /// What the person has to do about it, decided by whoever makes the
+    /// condition: it knows what it means. Only `Note` or `Action` — a
+    /// condition is neither a task under way nor a try that failed.
+    pub need: crate::activity::Kind,
     /// Which setting of the daemon's own `daemon.json` it is about; `None`
     /// for a capability as a whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -147,7 +133,7 @@ pub struct About {
 }
 
 /// 1-based, columns counted in characters — what an editor shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FilePlace {
     pub line: u32,
     pub column: u32,

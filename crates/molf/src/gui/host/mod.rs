@@ -237,6 +237,7 @@ impl Shell {
             self.settings_host = LOCAL;
         }
         self.drop_tabs_of(host, cx);
+        self.sync_activity(cx);
     }
 
     /// "Add a host" (D221): a link to `destination` that is not in `hosts`
@@ -328,12 +329,12 @@ impl Shell {
             molf_platform::running::daemon(self.dirs())
         else {
             tracing::warn!("not reopened: no daemon's record names its program");
-            return self.notice(crate::t!("window-reopen-missing"), cx);
+            return self.tell(molf_core::activity::Kind::Failure, crate::t!("window-reopen-missing"), cx);
         };
         let window = exe.with_file_name(format!("molf{}", std::env::consts::EXE_SUFFIX));
         if !window.is_file() {
             tracing::warn!(path = %window.display(), "not reopened: no window beside the daemon");
-            return self.notice(crate::t!("window-reopen-missing"), cx);
+            return self.tell(molf_core::activity::Kind::Failure, crate::t!("window-reopen-missing"), cx);
         }
         // Written down before the next window reads it.
         self.save(cx);
@@ -344,7 +345,11 @@ impl Shell {
             Ok(_) => self.quit(cx),
             Err(error) => {
                 tracing::warn!(path = %window.display(), "not reopened: {error}");
-                self.notice(crate::t!("window-reopen-failed", reason = error.to_string()), cx);
+                self.tell(
+                    molf_core::activity::Kind::Failure,
+                    crate::t!("window-reopen-failed", reason = error.to_string()),
+                    cx,
+                );
             }
         }
     }

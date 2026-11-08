@@ -161,14 +161,14 @@ impl Core {
     /// terminal wrapped comes back whole, and rows the phone does not hold
     /// are there. Blocks for the answer. `None` when there is nothing to
     /// copy; the reason, if the person should hear it, comes as a
-    /// `notice`.
+    /// `toast`.
     pub fn selection_text(&self, host: String, session: u64, read: Arc<SelectionRead>) -> Option<String> {
         let client = self.with_link_value(&host, crate::host::HostLink::client)?;
         let result = crate::host::HostLink::read_selection(client, SessionId(session), read.0.clone());
         match result {
             Ok(text) => Some(text),
-            Err(code) => {
-                self.notify(host, code);
+            Err(refused) => {
+                self.refused(refused);
                 None
             }
         }

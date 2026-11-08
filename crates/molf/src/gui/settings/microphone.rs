@@ -355,11 +355,11 @@ impl SettingsView {
             }
             Check::Silent | Check::Failed(_) => {
                 // Not a condition: the page's own answer to the person's
-                // check, drawn as every Status line is (D330).
+                // check, drawn as an entry inline is (D342).
                 let (level, title, about) = match &self.microphone.check {
-                    Check::Failed(reason) => (molf_proto::Level::Error, reason.clone(), None),
+                    Check::Failed(reason) => (molf_core::activity::Kind::Failure, reason.clone(), None),
                     _ => (
-                        molf_proto::Level::Attention,
+                        molf_core::activity::Kind::Action,
                         t!("settings-only-silence"),
                         Some(t!("settings-only-silence-about")),
                     ),

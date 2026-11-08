@@ -84,8 +84,9 @@ fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppConte
     assert!(!recording(cx));
 }
 
-/// V5: the pill sits in the terminal the text will go to, and a window that
-/// does not show that terminal says so in its top bar instead. Escape
+/// V5, D342: the pill sits in the terminal the text will go to, and a
+/// window that does not show that terminal says so on its Activity button
+/// instead. Escape
 /// discards while the microphone is open, and so does the pill's cross.
 #[gpui_kit::test]
 fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppContext) {
@@ -109,11 +110,11 @@ fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppCo
 
     vcx.simulate_keystrokes("alt-1 ctrl-q");
     assert!(shown(&mut vcx, "Stop and paste here"), "the pill is in the target");
-    assert!(!shown(&mut vcx, "Stop recording and put the text into the terminal"), "and nowhere else");
+    assert!(!shown(&mut vcx, "activity"), "and nowhere else");
 
     vcx.simulate_keystrokes("alt-2");
     assert!(!shown(&mut vcx, "Stop and paste here"));
-    assert!(shown(&mut vcx, "Stop recording and put the text into the terminal"), "the top bar says it instead");
+    assert!(shown(&mut vcx, "activity"), "the Activity button says it instead");
 
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();

@@ -100,12 +100,6 @@ impl SessionList {
         let tooltip: Option<SharedString> =
             (!info.title.is_empty() && info.title != cwd).then(|| info.title.clone().into());
         let dot = agent_dot(info, theme);
-        // Where dictated text will go (V5), as on its tab: in the agent's
-        // place for the few seconds it lasts.
-        let dictating = shell
-            .dictation()
-            .filter(|dictation| dictation.target.session == id)
-            .map(|dictation| crate::gui::voice::target_dot(dictation, cx));
 
         let hover = theme.list_hover;
         let selector = format!("session-{tag}");
@@ -137,10 +131,7 @@ impl SessionList {
             .when_some(tooltip, |row, tooltip| {
                 row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             })
-            .child(div().w(rems_from_px(10.)).flex_none().flex().justify_center().map(|slot| match dictating {
-                Some(dictating) => slot.child(dictating),
-                None => slot.children(dot),
-            }))
+            .child(div().w(rems_from_px(10.)).flex_none().flex().justify_center().children(dot))
             .child(self.row_text(id, info, &cwd, away, shell, cx))
             .children(self.row_ends(id, &tag, away_from_here, cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {

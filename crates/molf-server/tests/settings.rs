@@ -6,7 +6,7 @@
 mod common;
 
 use common::*;
-use molf_proto::*;
+use molf_proto::{activity::Kind, *};
 use serde_json::json;
 
 fn state(result: CallResult) -> DaemonSettingsState {
@@ -134,7 +134,7 @@ fn an_unknown_key_in_the_file_is_a_condition_until_it_is_fixed() {
         &condition.kind,
         ConditionKind::Config { problem: ConfigProblem::UnknownKey { key, .. } } if key == "terminal.scrolback"
     ));
-    assert_eq!(condition.level, Level::Attention);
+    assert_eq!(condition.need, Kind::Action);
     let about = condition.about.as_ref().expect("about the key");
     assert_eq!(about.key, ["terminal", "scrolback"]);
     assert_eq!(about.place.map(|place| place.line), Some(2));

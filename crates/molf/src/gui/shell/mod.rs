@@ -2,8 +2,9 @@
 //! of its parts: the configuration (`config`), a link to each host's
 //! daemon (`crate::gui::host`), the layout of every window (`layout`),
 //! the table of sessions as the daemons last said it and one terminal view
-//! per session (`sessions`), what is said in a window (`notices`), and what
-//! the settings window asks of it (`settings`).
+//! per session (`sessions`), everything said beside the terminals
+//! (`crate::gui::activity`), and what the settings window asks of it
+//! (`settings`).
 //!
 //! Every change of the layout goes through [`Shell::apply`], which runs one
 //! model operation and then brings the GPUI windows in line with the model —
@@ -16,7 +17,6 @@
 
 pub(crate) mod config;
 pub(crate) mod layout;
-mod notices;
 mod sessions;
 pub(crate) mod settings;
 
@@ -53,7 +53,6 @@ use crate::{
 use self::{
     config::{Config, Zoom},
     layout::Layout,
-    notices::Notice,
 };
 
 /// What is being dragged into the layout: a tab, or a row of the session list
@@ -154,8 +153,9 @@ pub struct Shell {
     pub(super) layout: Layout,
     pub(super) table: SessionTable,
     pub(super) views: HashMap<Key, (Entity<TerminalView>, Subscription)>,
-    /// What to say, waiting for a window to say it in.
-    pub(super) notices: Vec<Notice>,
+    /// Everything said beside the terminals (D342), toasts waiting for a
+    /// window among it.
+    pub(in crate::gui) activity: crate::gui::activity::Activity,
     /// Sessions whose end was already said, by run (D217).
     pub(super) told_ended: HashSet<(Key, u32)>,
     /// When each host last heard that the person is at this window (D300).
@@ -292,7 +292,7 @@ impl Shell {
                 },
                 table: SessionTable::default(),
                 views: HashMap::new(),
-                notices: Vec::new(),
+                activity: Default::default(),
                 told_ended: HashSet::new(),
                 presence: Default::default(),
                 #[cfg(test)]
@@ -504,7 +504,16 @@ impl Shell {
                             None => t!("input-ended", name = name.as_str()),
                             Some(far) => t!("input-ended-on", name = name.as_str(), host = far.as_str()),
                         };
-                        self.notice_titled(title, t!("input-ended-body"), cx);
+                        let what = molf_core::activity::What::Words {
+                            title: Some(title),
+                            text: t!("input-ended-body"),
+                            detail: None,
+                        };
+                        let scope = molf_core::activity::Scope::Session(session);
+                        self.say(
+                            crate::gui::activity::Entry::brief(scope, molf_core::activity::Kind::Failure, what),
+                            cx,
+                        );
                     }
                     Some(_) => {}
                     None => self.fail(host, &error, cx),
@@ -546,6 +555,7 @@ impl Shell {
                 if let Some(name) = change.name {
                     link.machine.name = name;
                 }
+                self.sync_activity(cx);
                 cx.notify();
             }
             // A phone came in: the pairing dialog — `molf --pair` opens one

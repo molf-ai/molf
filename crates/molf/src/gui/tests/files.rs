@@ -87,24 +87,24 @@ fn a_file_dropped_on_another_host_goes_there(cx: &mut TestAppContext) {
     assert_eq!(said, ["Folders can't be sent to devbox."]);
 }
 
-/// Story 2: files held over a session of devbox frame the terminal and say
-/// where they will go; let go elsewhere, the frame is gone.
+/// Story 2 (D343): files held over a session of devbox tint the panel — no
+/// frame, no words, the same as here; let go elsewhere, the tint is gone.
 #[gpui_kit::test]
-fn files_held_over_a_far_session_say_where_they_go(cx: &mut TestAppContext) {
+fn files_held_over_a_session_tint_its_panel(cx: &mut TestAppContext) {
     let (_devbox, window) = devbox_session(cx);
     let mut vcx = VisualTestContext::from_window(window, cx);
     let body = body_selector(&model(&mut vcx), 0);
     let at = center(&mut vcx, body);
     vcx.run_until_parked();
-    assert!(vcx.debug_bounds("drop-to").is_none(), "nothing held yet");
+    assert!(vcx.debug_bounds("drop-hint").is_none(), "nothing held yet");
     let paths = ExternalPaths([PathBuf::from("/tmp/shot.png")].into_iter().collect());
     vcx.simulate_event(FileDropEvent::Entered { position: at, paths });
     vcx.simulate_event(FileDropEvent::Pending { position: at });
     vcx.run_until_parked();
-    assert!(vcx.debug_bounds("drop-to").is_some(), "the hint over the terminal");
+    assert!(vcx.debug_bounds("drop-hint").is_some(), "the tint over the terminal");
     vcx.simulate_event(FileDropEvent::Exited);
     vcx.run_until_parked();
-    assert!(vcx.debug_bounds("drop-to").is_none(), "gone with the files");
+    assert!(vcx.debug_bounds("drop-hint").is_none(), "gone with the files");
 }
 
 /// Story 3: a picture in the clipboard goes to the session's computer as a
@@ -147,10 +147,11 @@ fn copied_files_go_as_files_not_as_their_names(cx: &mut TestAppContext) {
     assert_eq!(pasted(cx, SessionId::new(1, 1)), ["/r/files/shot.png "]);
 }
 
-/// A file that takes its time shows how far it got after half a second,
-/// and the cross stops it: deleted over there, nothing pasted.
+/// A file that takes its time is an Activity entry after half a second,
+/// with how far it got, and its Stop stops it: deleted over there, nothing
+/// pasted (D343).
 #[gpui_kit::test]
-fn a_slow_file_shows_its_strip_and_stops_on_the_cross(cx: &mut TestAppContext) {
+fn a_slow_file_is_an_entry_and_stops_on_stop(cx: &mut TestAppContext) {
     let (devbox, window) = devbox_session(cx);
     devbox.0.slow_files.set(true);
     let dir = tempfile::tempdir().unwrap();
@@ -160,14 +161,46 @@ fn a_slow_file_shows_its_strip_and_stops_on_the_cross(cx: &mut TestAppContext) {
     let session = SessionId::new(1, 1);
     let sending =
         |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).view(session).unwrap().read(cx).sending());
-    assert_eq!(sending(cx), Some(("video.mp4".into(), 0, 2_000_000, false)), "no strip yet");
+    assert_eq!(sending(cx), Some(("video.mp4".into(), 0, 2_000_000, false)), "no entry yet");
+    assert!(!has(cx, window, "activity"));
     cx.executor().advance_clock(std::time::Duration::from_millis(600));
     cx.run_until_parked();
     assert_eq!(sending(cx).map(|s| s.3), Some(true));
-    assert!(has(cx, window, "file-sending"));
-    press(cx, window, "file-stop");
+    press(cx, window, "activity");
+    press(cx, window, "activity-0-act-0");
     cx.run_until_parked();
     assert_eq!(sending(cx), None);
+    assert!(!has(cx, window, "activity"), "the entry went with it");
     assert!(devbox.0.calls.borrow().iter().any(|call| matches!(call, Call::FileCancel { .. })), "deleted there");
     assert_eq!(pasted(cx, session), Vec::<String>::new());
+}
+
+/// A file that does not arrive is a failure the person caused (D343): a
+/// toast that says so, kept in Activity with Retry; Retry sends the whole
+/// batch again, and its paths go in once it arrives.
+#[gpui_kit::test]
+fn a_file_that_did_not_arrive_is_sent_again_on_retry(cx: &mut TestAppContext) {
+    let (devbox, window) = devbox_session(cx);
+    devbox.0.refuse_files.set(true);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("shot.png");
+    std::fs::write(&file, b"png").unwrap();
+    drop_on_terminal(cx, window, &[&file]);
+    let session = SessionId::new(1, 1);
+    let said = cx.update(|cx| shell::shell(cx).read(cx).said.clone());
+    let expected = format!(
+        "{} / {}",
+        crate::t!("file-not-sent", name = "shot.png", host = "devbox"),
+        crate::t!("file-not-sent-lost")
+    );
+    assert_eq!(said, [expected], "said once, as a toast");
+    assert_eq!(pasted(cx, session), Vec::<String>::new(), "nothing pasted");
+
+    devbox.0.refuse_files.set(false);
+    press(cx, window, "activity");
+    press(cx, window, "activity-0-act-0");
+    cx.run_until_parked();
+    assert_eq!(files_begun(&devbox), ["shot.png", "shot.png"], "the batch again");
+    assert_eq!(pasted(cx, session), ["/r/files/shot.png "]);
+    assert!(!has(cx, window, "activity"), "the entry went with the retry");
 }

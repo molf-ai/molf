@@ -169,6 +169,7 @@ impl Shell {
                 }
                 DriverEvent::KeyringWait(waiting) => {
                     self.link_mut(host).keyring_wait = waiting;
+                    self.sync_activity(cx);
                     cx.notify();
                 }
                 DriverEvent::Failed(reason) => {
@@ -211,6 +212,12 @@ impl Shell {
 
     /// What the link's core said, in its order.
     pub(in crate::gui) fn carry_out(&mut self, host: HostId, effects: Vec<Effect>, cx: &mut Context<Self>) {
+        // Whatever the link did, its entry follows it (D342).
+        self.carry_out_effects(host, effects, cx);
+        self.sync_activity(cx);
+    }
+
+    fn carry_out_effects(&mut self, host: HostId, effects: Vec<Effect>, cx: &mut Context<Self>) {
         for effect in effects {
             let Some(link) = self.links.get(&host) else { return };
             match effect {

@@ -50,13 +50,15 @@ impl State {
     }
 }
 
-/// The colour of a host's dot on its page, by its kind: the attention
-/// colour only for what the person has to settle (D260).
-fn color(kind: Kind, colors: Colors) -> Hsla {
-    match kind {
-        Kind::Connected => colors.success,
-        Kind::NotConnected => colors.faint,
-        Kind::ActionNeeded => colors.warning,
+/// The colour of a host's dot on its page, by what the person has to do
+/// — one colour for one meaning, as everywhere (D260, D342).
+fn color(need: Option<Kind>, colors: Colors) -> Hsla {
+    match need {
+        None => colors.success,
+        Some(Kind::Note) => colors.faint,
+        Some(Kind::Progress) => colors.accent,
+        Some(Kind::Action) => colors.warning,
+        Some(Kind::Failure) => colors.danger,
     }
 }
 
@@ -83,6 +85,11 @@ impl SettingsView {
         let key = shell.host_key(host);
         let connected = shell.connected_to(host);
         let status = shell.status(host);
+        let connected_now = status.connected();
+        let share = shell
+            .activity()
+            .get(&crate::gui::activity::Source::Link(host))
+            .and_then(|entry| entry.progress?.fraction());
         let sessions = shell.sessions_of(host).len();
         let os = shell.machine_of(host).os;
         let font = mono(cx);
@@ -108,7 +115,7 @@ impl SettingsView {
                 .py(rems_from_px(10.))
                 .gap_3()
                 .items_center()
-                .child(div().flex_none().size(rems_from_px(8.)).rounded_full().bg(color(status.kind, colors)))
+                .child(div().flex_none().size(rems_from_px(8.)).rounded_full().bg(color(status.need, colors)))
                 .child(
                     v_flex()
                         .flex_1()
@@ -122,7 +129,7 @@ impl SettingsView {
                                 .child(status.head),
                         )
                         // The reason, under the kind; connected has none.
-                        .children((status.kind != Kind::Connected).then(|| {
+                        .children((!connected_now).then(|| {
                             div()
                                 .text_xs()
                                 .line_height(rems_from_px(17.))
@@ -132,6 +139,8 @@ impl SettingsView {
                         .children(status.detail.into_iter().map(|body| {
                             div().text_xs().line_height(rems_from_px(17.)).text_color(colors.description).child(body)
                         }))
+                        // How far the copy of the server has come.
+                        .children(share.map(|share| crate::gui::activity::row::bar(share, cx)))
                         // What `ssh` said, or where the server goes: as it
                         // came, the way a terminal would show it.
                         .children(status.said.map(|said| {

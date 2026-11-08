@@ -56,10 +56,7 @@ use find::{Matches, Search};
 use crate::{
     gui::{
         control::control,
-        host::{
-            driver::ClientSlot,
-            status::{Action, Status},
-        },
+        host::driver::ClientSlot,
         look::TerminalLook,
         scale::rems_from_px,
         shell,
@@ -80,12 +77,6 @@ const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 pub enum TerminalEvent {
     /// The person typed into this terminal, which is looking at it (S10).
     Typed,
-    /// Do what the session's host's status offers now — try again,
-    /// start — not wait for the next retry (D211). Never a restart: that
-    /// closes every session there, and is asked on the host's page.
-    Reconnect,
-    /// Something the daemon refused, as words for the status bar.
-    Problem(String),
 }
 
 /// How long a panel's size must hold before the daemon hears of it.
@@ -161,6 +152,8 @@ pub struct TerminalView {
     connected: bool,
     /// Files on their way to the session's computer (D315).
     sending: Option<files::Sending>,
+    /// Batches that did not arrive, by number, kept for Retry.
+    failed: files::FailedBatches,
     /// Every paste sent, for the tests: their stand-in daemon has no
     /// connection to hear it on.
     #[cfg(test)]
@@ -237,6 +230,7 @@ impl TerminalView {
             marked: None,
             connected: true,
             sending: None,
+            failed: Default::default(),
             #[cfg(test)]
             pasted: RefCell::default(),
         }
@@ -613,7 +607,10 @@ impl TerminalView {
                 Ok(CallResult::Text { text }) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 // The history moved under the selection. Nothing is copied
                 // rather than something else, and the person is told why.
-                Ok(CallResult::Error(error)) => cx.emit(TerminalEvent::Problem(crate::errors::describe(&error))),
+                Ok(CallResult::Error(error)) => {
+                    let said = crate::errors::describe(&error);
+                    shell::later(cx, move |shell, cx| shell.tell(molf_core::activity::Kind::Failure, said, cx));
+                }
                 _ => {}
             });
         })
@@ -848,65 +845,39 @@ impl Render for TerminalView {
                     .on_action(cx.listener(Self::on_dictate))
                     .on_action(cx.listener(Self::on_cancel_dictation))
                     .on_action(cx.listener(Self::on_send_file))
-                    .child(element)
+                    // Out of touch: the text dims, the way the session's row
+                    // and tab do; the host's entry in Activity says why and
+                    // offers Try now (D342).
+                    .child(div().size_full().when(!self.connected, |this| this.opacity(0.45)).child(element))
                     .children(pill)
                     .children(target.map(|url| link_target(url, popover, popover_text, border)))
                     .children(thumb.map(|(start, length)| self.scrollbar(start, length, bar_color, cx)))
-                    .child(self.drop_hint(cx)),
+                    .children(self.drop_hint(cx)),
             )
-            .children(self.sending_strip(cx))
-            .children(self.status_line(cx))
+            .children(self.failed_line(cx))
     }
 }
 
 impl TerminalView {
-    /// The line under a terminal with nothing to show from its daemon:
-    /// codes to sentences here, where the words are chosen (L5 in the
-    /// archive); the daemon sends states, not text. Another host
-    /// without a line says what its state says everywhere (D236) — "molf
-    /// can't reach …", "molf was stopped on …" — with its action: the person
-    /// may not want to wait for the next try (D211).
-    fn status_line(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (far, status) = {
-            let shell = shell::shell(cx);
-            let shell = shell.read(cx);
-            (shell.far_name(self.host), shell.status(self.host))
-        };
-        // What the host's page would offer: start, try again, bring this
-        // build — none of which ends a session.
-        let action = status.action.filter(|_| far.is_some() && !self.connected);
-        let failed = matches!(self.info.lifecycle, Lifecycle::Failed { .. });
-        let sentences = overlay(far.is_some(), self.connected, failed, status)?;
+    /// The line under a terminal whose program could not be started: a
+    /// state of the session itself, not news. A terminal out of touch has
+    /// no line — it dims, its tab says "offline", and the host's entry in
+    /// Activity says why (D342).
+    fn failed_line(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if !self.connected || !matches!(self.info.lifecycle, Lifecycle::Failed { .. }) {
+            return None;
+        }
         let theme = cx.theme();
-        let host = self.host;
-        let button = action.map(|action| {
-            let button = if matches!(action, molf_core::status::Action::Bring | molf_core::status::Action::Reopen) {
-                // Nothing ends: offered here as anywhere.
-                Button::new("host-act")
-                    .debug_selector(|| "terminal-host-act".into())
-                    .label(crate::gui::host::status::label(action))
-                    .on_click(move |_, _, cx| shell::later(cx, move |shell, cx| shell.act_on(host, action, cx)))
-            } else {
-                Button::new("reconnect")
-                    .debug_selector(|| "terminal-reconnect".into())
-                    .label(crate::gui::host::status::label(action))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Reconnect)))
-            };
-            button.small()
-        });
         Some(
             h_flex()
                 .w_full()
-                .gap(rems_from_px(8.))
                 .px(rems_from_px(8.))
                 .py(rems_from_px(4.))
                 .border_t_1()
                 .border_color(theme.border)
-                .items_center()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .children(sentences.into_iter().map(SharedString::from))
-                .when_some(button, |el, button| el.child(div().flex_1()).child(button)),
+                .child(SharedString::from(t!("session-failed"))),
         )
     }
 }
@@ -931,54 +902,10 @@ fn link_target(url: SharedString, bg: gpui_kit::Hsla, fg: gpui_kit::Hsla, border
         .child(url)
 }
 
-/// What the line under a terminal says, as sentences shown side by side,
-/// each whole — never glued into one. Another host without a link
-/// says its state's title (D236), and a restart there what it costs.
-fn overlay(far: bool, connected: bool, failed: bool, status: Status) -> Option<Vec<String>> {
-    match (connected, far) {
-        (false, true) => {
-            let destructive = status.action.is_some_and(Action::replaces);
-            Some(
-                std::iter::once(status.title)
-                    .chain(destructive.then_some(status.detail).into_iter().flatten())
-                    .collect(),
-            )
-        }
-        (false, false) => Some(vec![t!("session-not-connected")]),
-        _ if failed => Some(vec![t!("session-failed")]),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::mouse::{take_whole, wire_button};
     use super::*;
-
-    /// D236: a terminal of another host out of reach says what the
-    /// host's state says — "molf can't reach …" — not words of its own.
-    #[test]
-    fn a_far_terminal_without_its_link_says_the_hosts_state() {
-        use molf_core::link::{Event, window::Link};
-
-        use crate::gui::host::{reach::Reach, status};
-        let mut link = Link::new(Reach::Ssh { destination: "devbox".into() }.policy(None), false);
-        link.apply(Event::Start);
-        link.apply(Event::Reached(1));
-        link.apply(Event::Closed { attempt: 1, intended: false, at: std::time::SystemTime::now() });
-        let facts = status::Context {
-            name: "devbox",
-            several: true,
-            sessions: &[],
-            daemon_log: std::path::Path::new("/l"),
-            keyring_wait: false,
-        };
-        let state = status::of(&link, &facts);
-        assert_eq!(state.action, Some(Action::Retry));
-        let said = overlay(true, false, false, state).unwrap();
-        assert_eq!(said, vec![t!("host-cant-reach-title", host = "devbox")]);
-        assert_eq!(overlay(false, true, false, status::of(&link, &facts)), None);
-    }
 
     #[test]
     fn a_row_becomes_a_text_run_measured_in_characters() {

@@ -34,11 +34,14 @@ impl AssetSource for Assets {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph {
     Alert,
+    ArrowUp,
     Bell,
     Braces,
     Check,
     ChevronDown,
     ChevronRight,
+    CircleX,
+    Info,
     Keyboard,
     Mic,
     Monitor,
@@ -59,11 +62,14 @@ impl IconNamed for Glyph {
     fn path(self) -> SharedString {
         let name = match self {
             Glyph::Alert => "alert",
+            Glyph::ArrowUp => "arrow-up",
             Glyph::Bell => "bell",
             Glyph::Braces => "braces",
             Glyph::Check => "check",
             Glyph::ChevronDown => "chevron-down",
             Glyph::ChevronRight => "chevron-right",
+            Glyph::CircleX => "circle-x",
+            Glyph::Info => "info",
             Glyph::Keyboard => "keyboard",
             Glyph::Mic => "mic",
             Glyph::Monitor => "monitor",
@@ -92,11 +98,14 @@ mod tests {
         use Glyph::*;
         for glyph in [
             Alert,
+            ArrowUp,
             Bell,
             Braces,
             Check,
             ChevronDown,
             ChevronRight,
+            CircleX,
+            Info,
             Keyboard,
             Mic,
             Monitor,

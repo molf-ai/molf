@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import molf.app.ui.TerminalActions
+import molf.core.ActivityAct
+import molf.core.ActivityEntry
 import molf.core.AgentRow
 import molf.core.NoticeRow
 import molf.core.Core
@@ -18,7 +20,6 @@ import molf.core.CoreInterface
 import molf.core.ExtraKeyRow
 import molf.core.HostInfo
 import molf.core.Listener
-import molf.core.Notice
 import molf.core.RunsOn
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
@@ -68,12 +69,15 @@ data class AppState(
     /// none while there is nothing to choose from, and then no row.
     val runsOn: RunsOn? = null,
     val textLine: Boolean = false,
-    /// What the core told, for the interface to put in words (D91);
-    /// cleared once shown.
-    val notice: Notice? = null,
-    /// The host whose daemon the notice is about, by name — only while
-    /// there are several (D258), as the core says.
-    val noticeOn: String? = null,
+    /// Everything molf tells the person beside a terminal, most urgent
+    /// first (D342): the icon in the bar and its sheet draw it.
+    val activity: List<ActivityEntry> = emptyList(),
+    /// The number of that list: one told later with a lower number is
+    /// older, and is dropped.
+    val activityRevision: ULong = 0u,
+    /// Entries to pop up once as Snackbars, oldest first; each leaves the
+    /// queue as its Snackbar is asked for.
+    val toasts: List<ActivityEntry> = emptyList(),
     /// The session whose name is being edited, or whose stop is being
     /// asked about. The menu before them is the row's own.
     val renaming: SessionId? = null,
@@ -85,14 +89,12 @@ data class AppState(
     val sharing: List<Outgoing>? = null,
     /// The session opened last: first in the Send to sheet.
     val lastOpened: SessionId? = null,
-    val sending: Sending? = null,
-    val sendFailed: SendFailed? = null,
 )
 
 /// A file on its way to a session (D315): what the interface read of it —
 /// its name and size, `-1` when the provider would not say — and how to
-/// open it, every time anew: a Retry reads it again. `preview` is a small
-/// picture of it for the Send to sheet, where the provider has one.
+/// open it, every time anew: the core's Retry reads it again. `preview` is
+/// a small picture of it for the Send to sheet, where the provider has one.
 data class Outgoing(
     val name: String,
     val size: Long,
@@ -100,12 +102,54 @@ data class Outgoing(
     val open: () -> java.io.InputStream?,
 )
 
-/// The file going now, for the strip above the keys.
-data class Sending(val host: String, val session: ULong, val name: String, val taken: Long, val size: Long)
+/// An [Outgoing] as the core reads it (D343): opened anew on each of the
+/// core's tries, read in pieces on its thread. A provider that would not
+/// say the size is read whole first.
+internal class OutgoingSource(private val file: Outgoing) : molf.core.OutgoingFile {
+    @Volatile private var stream: java.io.InputStream? = null
 
-/// A batch that did not arrive: said with Retry, which sends it whole
-/// again — the paths are pasted only once all of them are there.
-data class SendFailed(val host: String, val session: ULong, val name: String, val hostName: String, val files: List<Outgoing>)
+    override fun name(): String = file.name
+
+    override fun open(): ULong? {
+        finished()
+        val opened = try {
+            file.open()
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        if (file.size >= 0) {
+            stream = opened
+            return file.size.toULong()
+        }
+        val bytes = try {
+            opened.use { it.readBytes() }
+        } catch (e: java.io.IOException) {
+            return null
+        }
+        stream = java.io.ByteArrayInputStream(bytes)
+        return bytes.size.toULong()
+    }
+
+    override fun read(max: UInt): ByteArray {
+        val from = stream ?: return ByteArray(0)
+        val buffer = ByteArray(max.toInt())
+        val n = try {
+            from.read(buffer)
+        } catch (e: java.io.IOException) {
+            -1
+        }
+        return if (n <= 0) ByteArray(0) else buffer.copyOf(n)
+    }
+
+    override fun finished() {
+        try {
+            stream?.close()
+        } catch (e: java.io.IOException) {
+            // Nothing more is read from it either way.
+        }
+        stream = null
+    }
+}
 
 /// The copy of the screen of the session the terminal shows, with the
 /// session it is of: `screen` is null until the first picture arrives.
@@ -146,7 +190,7 @@ class CoreBridge(
     /// apart could reach the daemon the other way round. Not the pty's:
     /// a keystroke does not wait behind them.
     private val control: CoroutineScope = ControlScope,
-    /// Files go down a lane of their own, a batch at a time (D315).
+    /// Files are handed to the core down a lane of their own (D315).
     private val filesLane: CoroutineScope = FilesScope,
     /// The current host as an earlier build kept it, in the app's
     /// preferences: taken over once by the core, which keeps it since
@@ -239,8 +283,12 @@ class CoreBridge(
             }
         }
 
-        override fun notice(host: String, notice: Notice) {
-            _state.update { it.copy(notice = notice, noticeOn = null) }
+        override fun activityChanged(revision: ULong, entries: List<ActivityEntry>) {
+            _state.update { if (revision > it.activityRevision) it.copy(activity = entries, activityRevision = revision) else it }
+        }
+
+        override fun toast(entry: ActivityEntry) {
+            _state.update { it.copy(toasts = it.toasts + entry) }
         }
 
         override fun attention(host: String, session: ULong, name: String, hostName: String?, agent: AgentRow?, notice: NoticeRow?) {
@@ -255,9 +303,9 @@ class CoreBridge(
             _state.update { it.copy(renaming = null, stopping = Stopping(SessionId(host, session), incarnation, program)) }
         }
 
-        override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, notice: Notice?, daemonOn: String?) {
+        override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean) {
             if (!delivered && text.isNotEmpty()) keep?.invoke(text)
-            _state.update { it.copy(dictation = null, notice = notice, noticeOn = daemonOn) }
+            _state.update { it.copy(dictation = null) }
         }
     }
 
@@ -433,90 +481,28 @@ class CoreBridge(
         sendFiles(host, session, files)
     }
 
-    /// The batch now going, which its cross stops.
-    private class Batch {
-        @Volatile var stopped = false
-    }
-
-    @Volatile private var batch: Batch? = null
-
-    /// Each file to the session's computer, one after another, then all
-    /// their paths into the terminal as one paste. Down a lane of its own:
-    /// a second batch waits for the first, and keys do not wait for either.
+    /// Files into the session (D315, D343): the core sends them one after
+    /// another and pastes their paths once all are there; how it goes is
+    /// an Activity entry, with Stop while it goes and Retry if it fails.
     fun sendFiles(host: String, session: ULong, files: List<Outgoing>) {
         if (files.isEmpty()) return
-        filesLane.launch {
-            val mine = Batch().also { batch = it }
-            val paths = mutableListOf<String>()
-            for (file in files) {
-                if (mine.stopped) break
-                val path = sendOne(host, session, file, mine)
-                if (path == null) {
-                    if (!mine.stopped) {
-                        val name = _state.value.hosts.firstOrNull { it.id == host }?.name ?: ""
-                        _state.update { it.copy(sending = null, sendFailed = SendFailed(host, session, file.name, name, files)) }
-                    }
-                    break
-                }
-                paths += path
-            }
-            if (!mine.stopped && paths.size == files.size) core.pastePaths(host, session, paths)
-            if (batch === mine) batch = null
-            _state.update { it.copy(sending = null) }
-        }
+        filesLane.launch { core.sendFiles(host, session, files.map { OutgoingSource(it) }) }
     }
 
-    /// One file; its path there, or null when it did not arrive.
-    private fun sendOne(host: String, session: ULong, file: Outgoing, mine: Batch): String? {
-        val opened = try {
-            file.open()
-        } catch (e: Exception) {
-            null
-        } ?: return null
-        // A provider that would not say the size: read whole first.
-        val (stream, size) = if (file.size >= 0) {
-            opened to file.size
-        } else {
-            val bytes = opened.use { it.readBytes() }
-            java.io.ByteArrayInputStream(bytes) to bytes.size.toLong()
-        }
-        _state.update { it.copy(sending = Sending(host, session, file.name, 0, size), sendFailed = null) }
-        val source = object : molf.core.FileSource {
-            override fun read(max: UInt): ByteArray {
-                val buffer = ByteArray(max.toInt())
-                val n = try {
-                    stream.read(buffer)
-                } catch (e: java.io.IOException) {
-                    -1
-                }
-                return if (n <= 0) ByteArray(0) else buffer.copyOf(n)
-            }
+    // ---------------------------------------------------------------- activity (D342)
 
-            override fun progress(taken: ULong) {
-                _state.update { s -> s.copy(sending = s.sending?.copy(taken = taken.toLong())) }
-            }
-
-            override fun cancelled(): Boolean = mine.stopped
+    /// A button of an Activity entry, in the sheet or on a Snackbar. Pair
+    /// again is the pairing screen, here; the rest is the core's.
+    fun act(entry: ActivityEntry, act: ActivityAct) {
+        if (act == ActivityAct.PAIR_AGAIN) {
+            show(Screen.Pair)
+            return
         }
-        return try {
-            stream.use { core.sendFile(host, file.name, size.toULong(), source) }
-        } catch (e: CoreException) {
-            null
-        }
+        control.launch { core.act(entry.seq, act) }
     }
 
-    /// The strip's cross: what is going is deleted over there, and nothing
-    /// is pasted.
-    fun cancelSending() {
-        batch?.stopped = true
-        _state.update { it.copy(sending = null) }
-    }
-
-    fun retrySend() {
-        val failed = _state.value.sendFailed ?: return
-        _state.update { it.copy(sendFailed = null) }
-        sendFiles(failed.host, failed.session, failed.files)
-    }
+    /// The Snackbar of `entry` is on its way: it leaves the queue.
+    fun toastShown(entry: ActivityEntry) = _state.update { it.copy(toasts = it.toasts.filter { t -> t.seq != entry.seq }) }
 
     // ---------------------------------------------------------------- managing (MB-4)
 
@@ -574,8 +560,6 @@ class CoreBridge(
         control.launch { core.stopSession(host, id, incarnation) }
     }
 
-    fun noticeShown() = _state.update { it.copy(notice = null, noticeOn = null) }
-
     val core: CoreInterface = makeCore(storage, listener).also { it.initLogging() }
 
     // The paired hosts are known before any connection: without them
@@ -584,7 +568,7 @@ class CoreBridge(
         val hosts = core.hosts()
         // An earlier build's choice, if there is one, is asked for once;
         // otherwise the core opens on the one it kept.
-        _state.update { withHosts(it, hosts, formerCurrent) }
+        _state.update { withHosts(it, hosts, formerCurrent).copy(activity = core.activity()) }
         // Kept by the core between launches: the app opens on it (D149).
         // Written from the state, by one collector: not from inside
         // `update`, whose function runs again when another update wins the
@@ -616,8 +600,7 @@ class CoreBridge(
                 // same row again must not detach after attaching.
                 pty.launch { core.detach(screen.host, screen.session) }
                 _frame.value = null
-                // A Couldn't send is about the terminal left behind.
-                _state.update { it.copy(screen = Screen.Home, sendFailed = null) }
+                _state.update { it.copy(screen = Screen.Home) }
             }
             Screen.Pair, Screen.Settings -> show(Screen.Home)
         }

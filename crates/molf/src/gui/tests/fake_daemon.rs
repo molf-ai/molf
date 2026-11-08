@@ -64,6 +64,8 @@ pub(super) struct StandIn {
     /// Pieces of a file are taken and not answered: an upload that goes on
     /// until the test lets it.
     pub(super) slow_files: std::cell::Cell<bool>,
+    /// Pieces of a file are refused: the connection lost under an upload.
+    pub(super) refuse_files: std::cell::Cell<bool>,
     pub(super) unanswered: RefCell<Vec<Reply>>,
 }
 
@@ -194,6 +196,9 @@ impl StandIn {
                 Vec::new(),
             ),
             // Kept nowhere: the daemon's own tests see files arrive.
+            Call::FileChunk { .. } if self.refuse_files.get() => {
+                (CallResult::Error(molf_proto::CallError::failed("connection closed")), Vec::new())
+            }
             Call::FileBegin { name, .. } => {
                 let path = molf_proto::WirePath::new(format!("/r/files/{name}"));
                 (CallResult::FileBegun { file: self.calls.borrow().len() as u64, path }, Vec::new())

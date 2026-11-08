@@ -289,9 +289,9 @@ fn a_restart_is_quiet_for_its_first_seconds() {
     assert!(restarted.contains(&Effect::Link(E::Schedule(Timer::Grace, crate::link::RESTART_GRACE))), "{restarted:?}");
     let a = link.attempt();
     link.apply(L::Closed { attempt: a, intended: false, at: T0 });
-    assert_eq!(crate::status::of(&link.link, true).kind, crate::status::Kind::Connected);
+    assert_eq!(crate::status::of(&link.link).need, None);
     assert!(link.apply(L::Fired(Timer::Grace, T0)).contains(&changed()), "the window is drawn again");
-    assert_eq!(crate::status::of(&link.link, true).kind, crate::status::Kind::NotConnected);
+    assert_eq!(crate::status::of(&link.link).need, Some(crate::status::Kind::Note));
 }
 
 /// PR16, D105: stopped on purpose, this machine's daemon takes molf with
@@ -410,7 +410,7 @@ fn a_missing_server_is_put_there_once() {
     link.apply(L::Start);
     assert_eq!(link.apply(Event::Refused(1, missing.clone()))[0], Effect::Install("/p".into()));
     link.apply(Event::Installing { sent: 50, size: 100 });
-    assert_eq!(link.state(), &LinkState::Installing { done: 50, missing: missing.clone() });
+    assert_eq!(link.state(), &LinkState::Installing { sent: 50, size: 100, missing: missing.clone() });
     link.apply(Event::Installed(Err(Failure::NoAnswer)));
     assert_eq!(link.state(), &LinkState::InstallFailed { failure: Failure::NoAnswer, missing: missing.clone() });
     link.apply(L::TryNow { replace: false });

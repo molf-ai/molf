@@ -13,7 +13,7 @@ use std::{
 };
 
 use common::*;
-use molf_proto::*;
+use molf_proto::{activity::Kind, *};
 use molf_server::{AddressSource, LOOPBACK};
 use molf_tls::{Fingerprint, Identity, PairingLink};
 
@@ -535,7 +535,7 @@ fn a_wildcard_is_a_problem_and_not_a_port() {
     let found = problems_reach(&desk, &state, |problems| {
         problems.iter().any(|p| {
             matches!(&p.kind, ConditionKind::NetListen { listen, .. } if listen == "0.0.0.0:0")
-                && p.level == Level::Attention
+                && p.need == Kind::Action
                 && p.about.as_ref().is_some_and(|about| about.key == ["net", "listen", "0.0.0.0:0"])
         })
     });
@@ -565,7 +565,7 @@ fn an_unreadable_key_is_a_problem_and_never_a_new_key() {
     let desk = connect(&daemon);
     let state = subscribe(&desk);
     let found = problems_reach(&desk, &state, |problems| {
-        problems.iter().any(|p| matches!(p.kind, ConditionKind::NetIdentity { .. }) && p.level == Level::Error)
+        problems.iter().any(|p| matches!(p.kind, ConditionKind::NetIdentity { .. }) && p.need == Kind::Action)
     });
     assert!(found, "no problem about the key");
     std::thread::sleep(Duration::from_millis(300));

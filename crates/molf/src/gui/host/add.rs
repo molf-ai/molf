@@ -219,10 +219,21 @@ impl AddHost {
         let shell = shell::shell(cx).read(cx);
         let destination = shell.host_key(host);
         Some(match shell.trial_state(host)? {
-            LinkState::Installing { done, .. } => t!("add-host-installing", percent = u32::from(*done)),
+            LinkState::Installing { sent, size, .. } => {
+                t!("add-host-installing", percent = ((sent * 100 / (*size).max(1)).min(100) as u32))
+            }
             LinkState::Refused(Refusal::ServerMissing { .. }) => t!("add-host-installing", percent = 0),
             _ => t!("add-host-signing-in", destination = destination.as_str()),
         })
+    }
+
+    /// How far the copy of the server has come, while it goes.
+    fn installing(&self, cx: &App) -> Option<f32> {
+        let Phase::Trying(host) = self.phase else { return None };
+        match shell::shell(cx).read(cx).trial_state(host)? {
+            LinkState::Installing { sent, size, .. } if *size > 0 => Some(*sent as f32 / *size as f32),
+            _ => None,
+        }
     }
 
     fn suggestions(&self, cx: &App) -> Vec<String> {
@@ -317,13 +328,20 @@ impl Render for AddHost {
                     .into_any_element(),
             ),
             Phase::Trying(_) => self.step(cx).map(|step| {
-                h_flex()
-                    .debug_selector(|| "add-host-step".into())
+                // The copy of the server as the bar every task has (D342).
+                let share = self.installing(cx);
+                v_flex()
                     .gap_2()
-                    .items_center()
-                    .text_sm()
-                    .child(div().size(rems_from_px(6.)).rounded_full().bg(cx.theme().primary))
-                    .child(step)
+                    .child(
+                        h_flex()
+                            .debug_selector(|| "add-host-step".into())
+                            .gap_2()
+                            .items_center()
+                            .text_sm()
+                            .child(div().size(rems_from_px(6.)).rounded_full().bg(cx.theme().primary))
+                            .child(step),
+                    )
+                    .children(share.map(|share| crate::gui::activity::row::bar(share, cx)))
                     .into_any_element()
             }),
             Phase::Asking => None,

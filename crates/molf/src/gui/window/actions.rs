@@ -223,6 +223,10 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &appearance::SelectModeDark, _, cx| {
             this.act(cx, |shell, _, cx| shell.select_mode(Mode::Dark, cx))
         }))
+        .on_action(cx.listener(|this, _: &molf_keymap::actions::activity::Toggle, _, cx| {
+            let open = !this.activity_open;
+            this.set_activity_open(open, cx);
+        }))
         // On the host of the tab in front (spec/remote.md RM12).
         .on_action(cx.listener(|this, _: &settings_actions::Open, _, cx| {
             let host = shell::shell(cx).read(cx).host_for(this.id);

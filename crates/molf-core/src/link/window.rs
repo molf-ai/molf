@@ -258,8 +258,8 @@ impl Link {
                 }
             }
             Event::Installing { sent, size } => {
-                if let LinkState::Installing { done, .. } = &mut self.link.state {
-                    *done = (sent * 100 / size.max(1)).min(100) as u8;
+                if let LinkState::Installing { sent: now, size: of, .. } = &mut self.link.state {
+                    (*now, *of) = (sent, size);
                 }
             }
             Event::Installed(outcome) => self.installed(outcome, out),
@@ -374,7 +374,7 @@ impl Link {
             // once a run, rather than asked for (D212).
             self.copy.installed = true;
             out.push(Effect::Install(path.clone()));
-            self.link.state = LinkState::Installing { done: 0, missing: refusal };
+            self.link.state = LinkState::Installing { sent: 0, size: 0, missing: refusal };
             return;
         }
         self.link.state = LinkState::Refused(refusal);

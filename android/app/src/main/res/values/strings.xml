@@ -26,13 +26,19 @@
     <!-- The kind a host is in, beside it: wait or act (D254, D260), the window's words -->
     <string name="host_not_connected">Not connected</string>
     <string name="host_action_needed">Action needed</string>
-    <!-- Why, where the phone says more: one sentence, and one action -->
+    <!-- A lost link's first seconds, under the host's name (D342) -->
+    <string name="host_connecting">Connecting…</string>
+    <!-- Why, where the phone says more: in Activity, and as the screen itself
+         when the host stays out of reach or does not let the phone in (D342) -->
     <string name="host_connecting_to">Connecting to %1$s…</string>
-    <string name="host_cant_reach_title">molf can\'t reach %1$s.</string>
-    <string name="host_try_again">Try again</string>
+    <string name="host_cant_reach">Can\'t reach %1$s</string>
+    <string name="host_cant_reach_body">molf keeps trying by itself. Check that %1$s is on and on the same network or VPN as this phone.</string>
+    <string name="host_try_now">Try now</string>
     <!-- The daemon would not let this phone in: revoked there (D250) -->
-    <string name="host_not_paired_body">%1$s no longer lets this phone in.</string>
+    <string name="host_not_let_in">%1$s doesn\'t let this phone in</string>
+    <string name="host_not_let_in_body">This phone was removed there. Pair it again to see the sessions of %1$s.</string>
     <string name="host_pair_again">Pair again</string>
+    <string name="choose_another_host">Choose another computer</string>
     <string name="waiting_elsewhere">%1$s is waiting for you</string>
     <plurals name="waiting_elsewhere_count">
         <item quantity="one">%1$d host is waiting for you</item>
@@ -88,6 +94,7 @@
     <string name="dictate_stop">Stop recording and put the text into the terminal</string>
     <string name="dictate_discard">Discard the recording</string>
     <string name="voice_transcribing">Transcribing…</string>
+    <string name="terminal_reconnecting">Reconnecting…</string>
     <string name="voice_elapsed">%1$d:%2$02d</string>
     <string name="voice_nothing_heard">Nothing was recognised.</string>
     <string name="voice_terminal_gone">The terminal the dictation was for is gone. The text is in the clipboard.</string>
@@ -127,9 +134,17 @@
         <item quantity="one">%1$d file</item>
         <item quantity="other">%1$d files</item>
     </plurals>
-    <string name="sending">Sending… %1$s of %2$s MB</string>
-    <string name="sending_stop">Stop sending</string>
     <string name="send_failed">Couldn\'t send %1$s to %2$s.</string>
     <string name="send_failed_here">Couldn\'t send %1$s.</string>
+    <string name="send_unreadable">Couldn\'t read %1$s on this phone. Nothing was sent.</string>
     <string name="retry">Retry</string>
+
+    <!-- Activity: tasks, failures and news beside a terminal (D342) -->
+    <string name="activity">Activity</string>
+    <string name="activity_empty">Nothing is going on.</string>
+    <string name="activity_sending">Sending %1$s</string>
+    <string name="activity_bytes">%1$s of %2$s MB</string>
+    <!-- Where an entry is: the host, then the session -->
+    <string name="activity_where">%1$s · %2$s</string>
+    <string name="dismiss">Dismiss</string>
 </resources>

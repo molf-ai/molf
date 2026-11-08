@@ -8,7 +8,7 @@ mod common;
 use std::time::Duration;
 
 use common::*;
-use molf_proto::*;
+use molf_proto::{activity::Kind, *};
 
 /// What a note needs to reach the holder: it goes within the second.
 const NOTED: Duration = Duration::from_millis(1500);
@@ -232,8 +232,8 @@ fn a_holder_that_needs_a_newer_daemon_is_left_running_and_said() {
     let peer = connect(&daemon);
     assert!(sessions(&peer).is_empty());
     let CallResult::State(state) = peer.call(Call::Subscribe) else { panic!("no state") };
-    let kinds: Vec<_> = state.conditions.iter().map(|condition| (&condition.kind, condition.level)).collect();
-    assert_eq!(kinds, [(&ConditionKind::NewerSessions { count: 1 }, Level::Attention)]);
+    let kinds: Vec<_> = state.conditions.iter().map(|condition| (&condition.kind, condition.need)).collect();
+    assert_eq!(kinds, [(&ConditionKind::NewerSessions { count: 1 }, Kind::Action)]);
     assert!(record.join("record.json").is_file(), "its record is left for the daemon that can show it");
 }
 

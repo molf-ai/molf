@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     gui::{
-        shell::{Dragged, Shell, ShellEvent, notices::show_notices, shell},
+        shell::{Dragged, Shell, ShellEvent, shell},
         table::{HostId, Key},
         terminal::TerminalView,
         window::WindowView,
@@ -264,13 +264,19 @@ impl Shell {
             .collect();
         let saved = self.layout.core.saved(hosts, self.table.order().clone());
         writer.save_owned(WindowsState::new(saved));
+        // True until a write passes again: what the person needs to know
+        // while it lasts, not a toast at every change of a tab (T14).
         match failure {
             Some(reason) if !self.layout.write_failed => {
                 self.layout.write_failed = true;
-                self.notice(t!("state-not-saved", reason = reason), cx);
+                self.put(crate::gui::activity::layout_entry(t!("state-not-saved", reason = reason), false), cx);
             }
             Some(_) => {}
-            None => self.layout.write_failed = false,
+            None if self.layout.write_failed => {
+                self.layout.write_failed = false;
+                self.dismiss(&crate::gui::activity::Source::Config(molf_core::activity::ConfigFile::Layout), cx);
+            }
+            None => {}
         }
     }
 
@@ -373,13 +379,15 @@ impl Shell {
             // never a silent overwrite.
             Loaded::SetAside { kept_as, reason, clearance } => {
                 self.layout.writer = Some(layout_writer(clearance));
-                self.notice(t!("state-unusable", path = kept_as.display().to_string(), reason = reason), cx);
+                let said = t!("state-unusable", path = kept_as.display().to_string(), reason = reason);
+                self.put(crate::gui::activity::layout_entry(said, true), cx);
                 None
             }
             // Neither read nor moved: it stays, and this run saves nothing
             // over it.
             Loaded::Kept { reason } => {
-                self.notice(t!("state-untouchable", path = path.display().to_string(), reason = reason), cx);
+                let said = t!("state-untouchable", path = path.display().to_string(), reason = reason);
+                self.put(crate::gui::activity::layout_entry(said, false), cx);
                 None
             }
         };
@@ -507,8 +515,8 @@ pub fn reconcile(cx: &mut App) {
             }
         });
     }
-    // A notice said before the first window opened is said now.
-    show_notices(cx);
+    // A toast said before the first window opened is said now.
+    crate::gui::activity::toast::show(cx);
 }
 
 #[cfg(test)]

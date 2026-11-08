@@ -118,11 +118,15 @@ impl Shell {
     /// condition's remedy acts on the host the condition came from.
     pub fn edit_daemon_on(&mut self, host: HostId, edits: Vec<SettingEdit>, cx: &mut Context<Self>) {
         if !self.connected_to(host) {
-            return self.notice(self.daemon_away(host), cx);
+            return self.tell(molf_core::activity::Kind::Failure, self.daemon_away(host), cx);
         }
         self.request(host, Call::EditDaemonSettings { edits }, |shell, result, cx| {
             if let CallResult::Error(error) = result {
-                shell.notice(t!("settings-not-saved", reason = crate::errors::describe(&error)), cx);
+                shell.tell(
+                    molf_core::activity::Kind::Failure,
+                    t!("settings-not-saved", reason = crate::errors::describe(&error)),
+                    cx,
+                );
             }
         });
     }
@@ -131,7 +135,7 @@ impl Shell {
     /// (D330). The keyring's own window answers; a refusal is said here.
     pub fn unlock_keyring(&mut self, cx: &mut Context<Self>) {
         if !self.connected_to(LOCAL) {
-            return self.notice(self.daemon_away(LOCAL), cx);
+            return self.tell(molf_core::activity::Kind::Failure, self.daemon_away(LOCAL), cx);
         }
         self.request(LOCAL, Call::UnlockKeyring, |shell, result, cx| {
             let CallResult::Error(error) = result else { return };
@@ -146,14 +150,14 @@ impl Shell {
                 }
                 None => t!("keyring-not-unlocked", reason = crate::errors::describe(&error)),
             };
-            shell.notice(said, cx);
+            shell.tell(molf_core::activity::Kind::Failure, said, cx);
         });
     }
 
     /// "Send test notification": one note now, the way a waiting agent's
     /// would come, with the sound the settings give it. Without a desktop
     /// to show it the settings window says so (D157: a toast where the
-    /// person acted, which `inform` finds).
+    /// person acted, which a toast finds).
     pub fn test_notification(&mut self, cx: &mut Context<Self>) {
         let note = notify::Note {
             title: t!("notify-test-title"),
@@ -161,7 +165,7 @@ impl Shell {
             quiet: self.settings().agent.sound == Sound::Never,
         };
         let Some(desktop) = &self.desktop else {
-            return self.inform(t!("notify-unavailable"), cx);
+            return self.tell(molf_core::activity::Kind::Note, t!("notify-unavailable"), cx);
         };
         desktop.show(TEST_NOTE, note, cx);
         #[cfg(target_os = "macos")]
@@ -172,7 +176,9 @@ impl Shell {
             });
             cx.spawn(async move |this, cx| {
                 if answered.await == Ok(false) {
-                    let _ = this.update(cx, |shell: &mut Shell, cx| shell.inform(t!("notify-denied"), cx));
+                    let _ = this.update(cx, |shell: &mut Shell, cx| {
+                        shell.tell(molf_core::activity::Kind::Action, t!("notify-denied"), cx)
+                    });
                 }
             })
             .detach();

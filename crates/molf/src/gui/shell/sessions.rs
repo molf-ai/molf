@@ -128,10 +128,6 @@ impl Shell {
                 self.person_here(cx);
                 self.mark_seen(session, cx)
             }
-            // Start or try again; another build is never replaced from a
-            // terminal — its page asks, with the count of what closes.
-            TerminalEvent::Reconnect => self.retry_host(session.host, false, cx),
-            TerminalEvent::Problem(text) => self.notice(text.clone(), cx),
         }
     }
 

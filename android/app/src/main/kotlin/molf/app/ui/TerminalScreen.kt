@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -97,6 +98,13 @@ fun TerminalScreen(
     voice: Boolean = true,
     onMic: () -> Unit = {},
     onDiscard: () -> Unit = {},
+    /// Files the clipboard or the keyboard handed over (D315).
+    onFiles: (List<android.net.Uri>) -> Unit = {},
+    /// The session's host does not serve now: "Reconnecting…" in place of
+    /// the agent's line, and the terminal and its keys dimmed (D342).
+    linkLost: Boolean = false,
+    /// The Activity icon, in the bar before ⋮ (D342).
+    activity: @Composable () -> Unit = {},
 ) {
     // CTRL and ALT from the rows hold for one next key, typed or tapped.
     val sticky = remember { mutableStateOf(0) }
@@ -119,11 +127,28 @@ fun TerminalScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = Ayu.text)
             }
             // Only the name: what the agent does or asks is on the screen
-            // right below, larger and whole; its words are for a note.
-            Text(session?.name ?: "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            // right below, larger and whole; its words are for a note. A
+            // lost link says so under it, as a messenger says Connecting
+            // under a chat's name.
+            Column(Modifier.weight(1f)) {
+                Text(session?.name ?: "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (linkLost) {
+                    Text(
+                        stringResource(R.string.terminal_reconnecting),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Ayu.muted,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("reconnecting"),
+                    )
+                }
+            }
+            activity()
             if (session != null && menu != null) SessionMenuButton(session, menu, tint = Ayu.text, tag = "session-actions")
         }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
+        // What is typed while the link is down waits in no queue the person
+        // can see: the terminal and its keys look it, dimmed.
+        val dim = if (linkLost) 0.45f else 1f
+        Box(Modifier.weight(1f).fillMaxWidth().alpha(dim).padding(horizontal = 6.dp, vertical = 4.dp)) {
             AndroidView(
                 factory = { context ->
                     TerminalView(context).also { view ->
@@ -141,6 +166,7 @@ fun TerminalScreen(
                             override fun selection() = actions.selection()
                             override fun onCopy(done: (String?) -> Unit) = actions.copy(done)
                             override fun onPaste(text: String) = actions.paste(text)
+                            override fun onFiles(uris: List<android.net.Uri>) = onFiles(uris)
                             override fun takeStickyMods(): Int {
                                 val taken = sticky.value
                                 sticky.value = 0
@@ -174,6 +200,7 @@ fun TerminalScreen(
             )
         }
         ExtraKeys(
+            modifier = Modifier.alpha(dim),
             rows = extraKeys,
             ctrl = ctrl,
             alt = alt,
@@ -274,6 +301,7 @@ private fun Level(level: Float, modifier: Modifier) {
 /// the text line.
 @Composable
 private fun ExtraKeys(
+    modifier: Modifier,
     rows: List<ExtraKeyRow>,
     ctrl: Boolean,
     alt: Boolean,
@@ -286,7 +314,7 @@ private fun ExtraKeys(
     onSwipeRows: () -> Unit,
 ) {
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .background(Ayu.bar)
             .pointerInput(Unit) {

@@ -433,7 +433,7 @@ impl Registry {
         if self.newer_sessions > 0 {
             conditions.push(Condition {
                 kind: molf_proto::ConditionKind::NewerSessions { count: self.newer_sessions },
-                level: molf_proto::Level::Attention,
+                need: molf_proto::activity::Kind::Action,
                 about: None,
                 remedies: Vec::new(),
             });

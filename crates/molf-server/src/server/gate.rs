@@ -30,7 +30,7 @@ pub(super) fn gate(peer: Option<Peer>, message: &ClientMessage) -> Gate {
 }
 
 /// The phone's list (spec/mobile.md MB5, the remote client's allow-list):
-/// sessions and what is done in them, its theme, and dictation. Not the GUI
+/// sessions and what is done in them, its theme, dictation, and files. Not the GUI
 /// seat, not the daemon's end, not pairing and devices — those are the
 /// desk's.
 fn allowed_to_phones(call: &Call) -> bool {
@@ -51,6 +51,11 @@ fn allowed_to_phones(call: &Call) -> bool {
             | Call::Scroll { .. }
             | Call::ReadSelection { .. }
             | Call::Transcribe { .. }
+            // Share, Send a file, a pasted picture (D315).
+            | Call::FileBegin { .. }
+            | Call::FileChunk { .. }
+            | Call::FileEnd { .. }
+            | Call::FileCancel { .. }
             // A known phone that forgot this host pairs again (D130);
             // with no window open the daemon refuses it like any code.
             | Call::Pair { .. }

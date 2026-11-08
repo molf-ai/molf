@@ -234,7 +234,9 @@ impl PairingView {
                                 .child(Button::new("pair-copy").label(t!("pair-copy-link")).small().on_click(
                                     move |_, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                                        shell::later(cx, |shell, cx| shell.inform(t!("pair-link-copied"), cx));
+                                        shell::later(cx, |shell, cx| {
+                                            shell.tell(molf_core::activity::Kind::Note, t!("pair-link-copied"), cx)
+                                        });
                                     },
                                 ))
                                 .child(t!("pair-copy-why")),

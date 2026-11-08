@@ -54,7 +54,7 @@ fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
             path: molf_proto::WirePath::new("/state/remote/key.pem"),
             detail: "EOF".into(),
         },
-        level: molf_proto::Level::Error,
+        need: molf_proto::activity::Kind::Action,
         about: None,
         remedies: Vec::new(),
     };
@@ -285,9 +285,8 @@ fn with_two_hosts_the_daemon_is_named(cx: &mut TestAppContext) {
 }
 
 /// DM13–DM20: a window at a daemon of another build, when it did not
-/// replace it, offers to reopen as that build, in
-/// the terminal's place and at the foot of the list — and calls neither
-/// build newer.
+/// replace it, offers to reopen as that build, in the terminal's place and
+/// on the Activity button — and calls neither build newer.
 #[gpui_kit::test]
 fn a_window_at_another_build_offers_to_reopen(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
@@ -299,8 +298,8 @@ fn a_window_at_another_build_offers_to_reopen(cx: &mut TestAppContext) {
     assert_eq!(status.title, crate::t!("window-other-build"));
     assert_eq!(status.detail, None, "no count: nothing closes");
     let window = cx.windows()[0];
-    assert!(has(cx, window, "other-build"), "said where the terminal would be");
-    assert!(has(cx, window, "list-foot"));
+    assert!(has(cx, window, "activity-large"), "said where the terminal would be");
+    assert!(has(cx, window, "activity"));
 }
 
 /// Reopen with nothing to reopen as — no daemon's record here, no window
@@ -411,7 +410,7 @@ fn without_restore_the_question_says_the_tabs_close(cx: &mut TestAppContext) {
 fn with_the_keyring_locked_the_question_promises_only_the_tabs(cx: &mut TestAppContext) {
     let locked = molf_proto::Condition {
         kind: molf_proto::ConditionKind::HistoryKeyringLocked,
-        level: molf_proto::Level::Attention,
+        need: molf_proto::activity::Kind::Action,
         about: Some(molf_proto::About { key: vec!["sessions".into(), "keep_output".into()], place: None }),
         remedies: vec![molf_proto::Remedy::UnlockKeyring],
     };
@@ -453,9 +452,9 @@ fn a_restarting_daemon_is_not_news_for_its_first_seconds(cx: &mut TestAppContext
     let events = daemon.0.events.borrow().clone().expect("connected");
     events.send(DriverEvent::Closed { intended: false });
     cx.run_until_parked();
-    let kind =
-        |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).status(crate::gui::table::LOCAL).kind);
-    assert_eq!(kind(cx), molf_core::status::Kind::Connected, "still shown as it was");
+    let need =
+        |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).status(crate::gui::table::LOCAL).need);
+    assert_eq!(need(cx), None, "still shown as it was");
     assert!(!cx.update(|cx| shell::shell(cx).read(cx).quitting()));
     cx.executor().advance_clock(crate::gui::host::reach::RECONNECT_AFTER);
     cx.run_until_parked();

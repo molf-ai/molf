@@ -41,7 +41,6 @@ use super::{
     shell::{self, Shell},
     terminal::TerminalView,
 };
-use crate::errors::describe_recording;
 use crate::gui::scale::rems_from_px;
 use crate::t;
 
@@ -213,7 +212,54 @@ impl Shell {
             generation,
             watch: Some(watch),
         });
-        cx.notify();
+        self.show_dictation(cx);
+    }
+
+    /// The dictation as an Activity entry: a window that does not show its
+    /// terminal shows it on its button, with Stop (D342) — the pill in the
+    /// terminal says it where the terminal is on screen.
+    fn show_dictation(&mut self, cx: &mut Context<Self>) {
+        use molf_core::activity::{Act, Kind, Scope, What};
+        let Some(dictation) = &self.voice.active else {
+            return self.dismiss(&crate::gui::activity::Source::Voice, cx);
+        };
+        let scope = Scope::Session(dictation.target.session);
+        let entry = match dictation.phase {
+            Phase::Recording => crate::gui::activity::Entry::new(
+                crate::gui::activity::Source::Voice,
+                scope,
+                Kind::Progress,
+                What::Recording,
+            )
+            .with_acts(vec![Act::Cancel]),
+            Phase::Transcribing => crate::gui::activity::Entry::new(
+                crate::gui::activity::Source::Voice,
+                scope,
+                Kind::Progress,
+                What::Transcribing,
+            ),
+        };
+        self.put(entry, cx);
+    }
+
+    /// How a dictation ended, when that is news: said once (D157).
+    fn voice_note(&mut self, voice: molf_core::activity::Voice, cx: &mut Context<Self>) {
+        use molf_core::activity::{Kind, Scope, What};
+        self.say(crate::gui::activity::Entry::brief(Scope::App, Kind::Note, What::Voice(voice)), cx);
+    }
+
+    /// Why a dictation did not end in text: what only the person can
+    /// settle — no microphone, no key, dictation off — with the way to its
+    /// setting; the rest a failure said once (D342).
+    fn dictation_failed(&mut self, said: Said, cx: &mut Context<Self>) {
+        use molf_core::activity::{Act, Kind, Scope, What};
+        let (kind, acts) =
+            if said.needs_person { (Kind::Action, vec![Act::OpenSettings]) } else { (Kind::Failure, vec![]) };
+        let what = match said.voice {
+            Some(voice) => What::Voice(voice),
+            None => What::Words { title: None, text: said.text, place: None },
+        };
+        self.say(crate::gui::activity::Entry::brief(Scope::App, kind, what).with_acts(acts), cx);
     }
 
     /// The microphone is open, or could not be. A dictation cancelled
@@ -225,7 +271,8 @@ impl Shell {
             (None, Err(_)) => {}
             (Some(_), Err(error)) => {
                 self.voice.active = None;
-                self.notice(describe_recording(&error), cx);
+                self.show_dictation(cx);
+                self.dictation_failed(Said::recording(&error), cx);
             }
             (Some(dictation), Ok(recorder)) => {
                 dictation.level = recorder.level();
@@ -253,7 +300,7 @@ impl Shell {
         dictation.watch = None;
         dictation.phase = Phase::Transcribing;
         let (generation, host) = (dictation.generation, dictation.host);
-        cx.notify();
+        self.show_dictation(cx);
 
         let stopping = recorder::stop(recorder, |pcm| {
             tracing::debug!(seconds = wav::seconds(&pcm), "recording stopped");
@@ -262,18 +309,16 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let recorded = stopping.await;
             let _ = this.update(cx, |shell, cx| match recorded {
-                Err(error) => shell.dictated(generation, Err(describe_recording(&error)), cx),
+                Err(error) => shell.dictated(generation, Err(Said::recording(&error)), cx),
                 Ok(_) if !shell.connected_to(host) => {
-                    let said = shell.disconnected(host);
+                    let said = Said::text(shell.disconnected(host));
                     shell.dictated(generation, Err(said), cx)
                 }
                 Ok(audio) => shell.request(host, Call::Transcribe { audio }, move |shell, result, cx| {
                     let outcome = match result {
                         CallResult::Text { text } => Ok(text),
-                        CallResult::Error(error) => {
-                            Err(crate::errors::describe_on(&error, shell.daemon_named(host).as_deref()))
-                        }
-                        _ => Err(t!("error-unknown")),
+                        CallResult::Error(error) => Err(Said::refused(&error, shell.daemon_named(host).as_deref())),
+                        _ => Err(Said::text(t!("error-unknown"))),
                     };
                     shell.dictated(generation, outcome, cx);
                 }),
@@ -305,20 +350,20 @@ impl Shell {
         if let Some(recorder) = dictation.recorder.take() {
             recorder::drop_off_thread(recorder);
         }
-        cx.notify();
+        self.show_dictation(cx);
     }
 
     /// The text, or the words for why there is none.
-    fn dictated(&mut self, generation: u64, outcome: Result<String, String>, cx: &mut Context<Self>) {
+    fn dictated(&mut self, generation: u64, outcome: Result<String, Said>, cx: &mut Context<Self>) {
         // Cancelled, or cancelled and started again: this text is nobody's.
         if self.voice.active.as_ref().map(|dictation| dictation.generation) != Some(generation) {
             return;
         }
         let Some(dictation) = self.voice.active.take() else { return };
-        cx.notify();
+        self.show_dictation(cx);
         match outcome {
-            Err(words) => self.notice(words, cx),
-            Ok(text) if text.is_empty() => self.inform(t!("voice-nothing-heard"), cx),
+            Err(said) => self.dictation_failed(said, cx),
+            Ok(text) if text.is_empty() => self.voice_note(molf_core::activity::Voice::NothingHeard, cx),
             Ok(text) => self.insert_dictated(dictation.target, text, cx),
         }
     }
@@ -335,7 +380,7 @@ impl Shell {
         let (Some(view), Some(handle)) = (view, self.handle(window)) else {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             // Nothing is lost: the text waits in the clipboard (D157: news).
-            return self.inform(t!("voice-terminal-gone"), cx);
+            return self.voice_note(molf_core::activity::Voice::TerminalGone, cx);
         };
         // Outside the shell's update: the paste may open a dialog, which
         // updates the window.
@@ -357,6 +402,11 @@ impl Shell {
 // the microphone is open, and every window has to say so.
 
 impl Dictation {
+    /// When the key was pressed: every clock of it counts from here.
+    pub fn started(&self) -> Instant {
+        self.started
+    }
+
     pub fn is_recording(&self) -> bool {
         self.phase == Phase::Recording
     }
@@ -546,58 +596,39 @@ pub fn pill(dictation: &Dictation, cx: &App) -> AnyElement {
     }
 }
 
-/// The same in a window's top bar, for a window that does not show the
-/// target: the microphone is open here too.
-pub fn badge(dictation: &Dictation, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    match dictation.phase {
-        Phase::Recording => {
-            let (rec, text) = recording_colors(cx);
-            let started = dictation.started;
-            control(Role::Button, t!("voice-stop"))
-                .flex_none()
-                .h(rems_from_px(20.))
-                .px(rems_from_px(8.))
-                .flex()
-                .items_center()
-                .gap(rems_from_px(6.))
-                .rounded_full()
-                .text_xs()
-                .text_color(text)
-                .bg(rec.opacity(0.14))
-                .hover(move |s| s.bg(rec.opacity(0.24)))
-                .child(beacon("dictation-badge-beacon", rec))
-                .child(div().with_animation(
-                    "dictation-badge-elapsed",
-                    Animation::new(Duration::from_secs(1)).repeat().with_max_fps(4.0),
-                    move |time, _| time.child(elapsed(started)),
-                ))
-                .tooltip(|window, cx| {
-                    Tooltip::new(t!("voice-stop")).action(&actions::Dictate, Some("Terminal")).build(window, cx)
-                })
-                .on_click(|_, _, cx| shell::later(cx, |shell, cx| shell.stop_dictation(cx)))
-                .into_any_element()
+/// Why a dictation did not end in text, in words, and whether only the
+/// person can settle it.
+pub struct Said {
+    text: String,
+    voice: Option<molf_core::activity::Voice>,
+    needs_person: bool,
+}
+
+impl Said {
+    fn text(text: String) -> Self {
+        Said { text, voice: None, needs_person: false }
+    }
+
+    fn recording(failure: &recorder::Failure) -> Self {
+        let none = matches!(failure, recorder::Failure::Audio(molf_voice::Error::NoMicrophone));
+        Said {
+            text: crate::errors::describe_recording(failure),
+            voice: none.then_some(molf_core::activity::Voice::NoMicrophone),
+            needs_person: none,
         }
-        Phase::Transcribing => div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(rems_from_px(6.))
-            .px(rems_from_px(6.))
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .child(Spinner::new().xsmall().color(theme.muted_foreground))
-            .child(SharedString::from(t!("voice-transcribing")))
-            .into_any_element(),
+    }
+
+    fn refused(error: &molf_proto::CallError, host: Option<&str>) -> Self {
+        let needs_person = matches!(
+            error.voice_failure(),
+            Some(molf_proto::VoiceFailure::NoApiKey | molf_proto::VoiceFailure::Disabled)
+        );
+        Said { text: crate::errors::describe_on(error, host), voice: None, needs_person }
     }
 }
 
-/// On the target's tab and row: where the text will go.
-pub fn target_dot(dictation: &Dictation, cx: &App) -> AnyElement {
-    match dictation.phase {
-        Phase::Recording => beacon("dictation-target", recording_colors(cx).0).into_any_element(),
-        Phase::Transcribing => {
-            div().flex_none().size(rems_from_px(7.)).rounded_full().bg(cx.theme().muted_foreground).into_any_element()
-        }
-    }
+/// "Recording · 0:07": the Activity button's words for a dictation the
+/// window does not show, read again as the clock moves.
+pub fn recording_short(started: Instant) -> String {
+    t!("activity-recording", elapsed = elapsed(started).to_string())
 }

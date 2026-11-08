@@ -252,7 +252,7 @@ internal fun RowScope.HostLines(host: HostInfo, big: Boolean) {
 }
 
 /// A monitor on its stand, drawn here: the core icon set has none.
-private val HostIcon: ImageVector = ImageVector.Builder("Host", 24.dp, 24.dp, 24f, 24f).apply {
+internal val HostIcon: ImageVector = ImageVector.Builder("Host", 24.dp, 24.dp, 24f, 24f).apply {
     path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
         moveTo(5f, 4f)
         lineTo(19f, 4f)

@@ -31,14 +31,13 @@ use gpui_kit::{
     ScrollHandle, SharedString, Styled as _, Subscription, Window, WindowBounds, WindowOptions, div, prelude::*, px,
     size,
 };
-use molf_proto::{Level, SettingEdit};
+use molf_core::activity::{Act, Kind};
+use molf_proto::SettingEdit;
 
 use crate::gui::problems::{About, ConfigFile};
 use serde::Serialize;
 
 use super::{
-    host::status::Kind,
-    problems::Shown,
     shell::{self, Shell, config::FileToOpen},
     table::{HostId, LOCAL},
 };
@@ -218,7 +217,7 @@ type Word = (String, bool);
 fn state_word(shell: &Shell, host: u16) -> Option<Word> {
     let status = shell.status(host);
     let warns = status.warns();
-    (status.kind != Kind::Connected).then_some((status.word, warns))
+    (!status.connected()).then_some((status.word, warns))
 }
 
 /// The last item of the group: a host comes in through its dialog.
@@ -263,7 +262,8 @@ pub struct SettingsView {
     microphone: microphone::State,
     /// Every condition, in words, as of this frame (D330): read once a
     /// frame, and every row looks for its own in it.
-    conditions: Vec<Shown>,
+    /// Every entry about a setting, as the list was when this drew.
+    conditions: Vec<super::activity::Entry>,
     /// The setting Show setting brought the person to: its row is marked
     /// until they go to another page.
     pointed: Option<(ConfigFile, Vec<String>)>,
@@ -360,7 +360,11 @@ impl SettingsView {
                 .on_click(move |_, _, cx| view.update(cx, |view, cx| view.go(section, cx)))
                 .children(icon.map(|icon| Icon::new(icon).size(rems_from_px(15.))))
                 .child(div().flex_1().child(label))
-                .children(dot(self.section_level(section, cx), format!("dot-{}", section.id()), cx))
+                .children(super::activity::view::dot(
+                    self.section_kind(section, cx),
+                    format!("dot-{}", section.id()),
+                    cx,
+                ))
         };
         let group = |label: SharedString| {
             div()
@@ -442,7 +446,7 @@ impl SettingsView {
                             .text_color(if warn { colors.warning } else { colors.faint })
                             .child(word)
                     }))
-                    .children(dot(self.host_level(host), format!("dot-host-{host}"), cx))
+                    .children(super::activity::view::dot(self.host_kind(host), format!("dot-host-{host}"), cx))
                     .into_any_element(),
             );
             if host != current {
@@ -477,7 +481,7 @@ impl SettingsView {
             .when(!on, |this| this.text_color(colors.text).hover(|this| this.bg(colors.selected.opacity(0.5))))
             .on_click(move |_, _, cx| view.update(cx, |view, cx| view.go(section, cx)))
             .child(div().flex_1().child(label))
-            .children(dot(self.section_level(section, cx), format!("dot-{}", section.id()), cx))
+            .children(super::activity::view::dot(self.section_kind(section, cx), format!("dot-{}", section.id()), cx))
             .into_any_element()
     }
 
@@ -580,30 +584,28 @@ impl SettingsView {
     }
 
     /// A setting's row with what is so about it under it (D157's Status,
-    /// D330) — the same words and buttons as in Problems, less Show setting
-    /// — and marked when Show setting brought the person here.
+    /// D330) — the same entry and buttons as in Activity, less Show
+    /// setting — and marked when Show setting brought the person here.
     fn keyed(&self, file: ConfigFile, key: &[&str], row: AnyElement, colors: Colors, cx: &App) -> AnyElement {
         let source = self.source(file, cx);
         let id = format!("status-{}", key.join("-"));
+        let shell = shell::shell(cx);
+        let shell = shell.read(cx);
         let lines: Vec<AnyElement> = self
             .conditions
             .iter()
-            .filter(|shown| shown.is_about(source, file, key))
+            .filter(|entry| is_about(entry, source, file, key))
             .enumerate()
-            .map(|(index, shown)| {
+            .map(|(index, entry)| {
                 let id = format!("{id}-{index}");
-                let buttons = super::problems::remedy_buttons(shown, &id, true);
+                // Beside its own setting: the person is there already.
+                let mut entry = entry.clone();
+                entry.acts.retain(|act| *act != Act::Remedy(molf_proto::Remedy::ShowSetting));
+                let words = super::activity::words::of(shell, &entry);
                 div()
                     .px_4()
                     .pb_3()
-                    .debug_selector(move || id.clone())
-                    .child(widgets::status_line(
-                        colors,
-                        shown.level,
-                        shown.message.clone(),
-                        shown.detail.clone().map(SharedString::from),
-                        buttons,
-                    ))
+                    .child(super::activity::row::row(&entry, &words, super::activity::row::Size::Inline, &id, None, cx))
                     .into_any_element()
             })
             .collect();
@@ -618,42 +620,33 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// The worst of what the badge counts (D330), among the conditions of
-    /// `section`'s page — of the host the pages are about, for a host's.
-    fn section_level(&self, section: Section, cx: &App) -> Option<Level> {
+    /// The most urgent of what the list counts (D330, D342), among the
+    /// entries of `section`'s page — of the host the pages are about, for
+    /// a host's.
+    fn section_kind(&self, section: Section, cx: &App) -> Option<Kind> {
         let source = if section.is_hosts() { Some(self.about(cx)) } else { None };
         self.conditions
             .iter()
-            .filter(|shown| shown.is_listed() && shown.host == source)
-            .filter(|shown| {
-                shown.about.as_ref().is_some_and(|about| Section::of(about.file, &about.key) == Some(section))
+            .filter(|entry| entry.listed() && entry.scope.host() == source)
+            .filter(|entry| {
+                entry.about.as_ref().is_some_and(|about| Section::of(about.file, &about.key) == Some(section))
             })
-            .map(|shown| shown.level)
+            .map(|entry| entry.kind)
             .max()
     }
 
-    /// The worst of a host's own, for its item in the sidebar.
-    fn host_level(&self, host: HostId) -> Option<Level> {
-        self.conditions
-            .iter()
-            .filter(|shown| shown.is_listed() && shown.host == Some(host))
-            .map(|shown| shown.level)
-            .max()
+    /// The most urgent of a host's own, for its item in the sidebar: its
+    /// daemon's conditions and how it stands.
+    fn host_kind(&self, host: HostId) -> Option<Kind> {
+        self.conditions.iter().filter(|entry| entry.listed() && entry.scope.host() == Some(host)).map(|e| e.kind).max()
     }
 }
 
-/// A dot the colour of a level, beside a page or a host in the sidebar.
-fn dot(level: Option<Level>, id: String, cx: &App) -> Option<AnyElement> {
-    let level = level?;
-    Some(
-        div()
-            .flex_none()
-            .size(rems_from_px(7.))
-            .rounded_full()
-            .bg(super::problems::level_color(level, cx))
-            .debug_selector(move || id.clone())
-            .into_any_element(),
-    )
+/// Whether an entry is about the setting at `key` of `file` on `host`'s
+/// pages (`None`: the window's own).
+pub fn is_about(entry: &super::activity::Entry, host: Option<HostId>, file: ConfigFile, key: &[&str]) -> bool {
+    let whose = if file == ConfigFile::Daemon { entry.scope.host() } else { None };
+    whose == host && entry.about.as_ref().is_some_and(|about| about.file == file && about.key == key)
 }
 
 impl Focusable for SettingsView {
@@ -665,7 +658,7 @@ impl Focusable for SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = widgets::colors(cx);
-        self.conditions = super::problems::shown(shell::shell(cx).read(cx));
+        self.conditions = shell::shell(cx).read(cx).activity().all().into_iter().cloned().collect();
         let theme = cx.theme();
         let (title_bar, title_bar_border) = (theme.title_bar, theme.title_bar_border);
         let page = self.page(colors, window, cx);

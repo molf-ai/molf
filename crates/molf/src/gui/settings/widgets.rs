@@ -22,7 +22,7 @@ use gpui_kit::{
     div, prelude::*,
 };
 
-use molf_proto::Level;
+use molf_core::activity::Kind;
 
 use crate::gui::assets::Glyph;
 use crate::gui::scale::{rems_from_px, scaled_px};
@@ -107,27 +107,26 @@ pub fn note(colors: Colors, text: impl Into<SharedString>) -> gpui_kit::Div {
     div().px_1().text_xs().line_height(rems_from_px(17.)).text_color(colors.description).child(text.into())
 }
 
-/// D157's Status line (D330): the level's mark, what is so, the system's
-/// own words under it, and what can be done, the main button first. One
-/// look for every such line — under a setting, the microphone's check, a
-/// dictation that failed — so a new one is data, not layout.
+/// A page's own answer to the person's check — the microphone's test, a
+/// dictation tried — drawn as an Activity entry inline is (D342): the
+/// kind's mark and colour, what is so, more under it, and what can be done.
 pub fn status_line(
     colors: Colors,
-    level: Level,
+    kind: Kind,
     text: impl Into<SharedString>,
     detail: Option<SharedString>,
     buttons: Vec<AnyElement>,
 ) -> gpui_kit::Div {
-    let color = match level {
-        Level::Error => colors.danger,
-        Level::Attention => colors.warning,
-        Level::Done => colors.success,
-        Level::Info => colors.description,
+    let color = match kind {
+        Kind::Note => colors.description,
+        Kind::Progress => colors.accent,
+        Kind::Action => colors.warning,
+        Kind::Failure => colors.danger,
     };
     h_flex()
         .gap_3()
         .items_start()
-        .child(Icon::new(Glyph::Alert).size_4().text_color(color))
+        .child(Icon::new(crate::gui::activity::row::glyph(kind)).size_4().text_color(color))
         .child(
             v_flex()
                 .flex_1()

@@ -1,6 +1,6 @@
 //! The wire contract, in both encodings (PR2, PR6, PR8, PR12; TS6).
 
-use molf_proto::*;
+use molf_proto::{activity::Kind, *};
 use serde_json::json;
 
 const BOTH: [Encoding; 2] = [Encoding::Json, Encoding::MessagePack];
@@ -151,13 +151,13 @@ fn every_error_code_round_trips_and_a_code_nobody_knows_is_an_error() {
 fn the_daemon_state_and_its_changes_round_trip_and_a_condition_nobody_knows_is_an_error() {
     let listen = |listen: &str, detail: &str| Condition {
         kind: ConditionKind::NetListen { listen: listen.into(), detail: detail.into() },
-        level: Level::Attention,
+        need: Kind::Action,
         about: Some(About { key: vec!["net".into(), "listen".into(), listen.into()], place: None }),
         remedies: vec![Remedy::ShowSetting],
     };
     let unknown = Condition {
         kind: ConditionKind::Config { problem: ConfigProblem::UnknownKey { key: "tery".into(), near: None } },
-        level: Level::Attention,
+        need: Kind::Action,
         about: Some(About { key: vec!["tery".into()], place: Some(FilePlace { line: 4, column: 3 }) }),
         remedies: vec![
             Remedy::OpenFile,
@@ -190,7 +190,7 @@ fn the_daemon_state_and_its_changes_round_trip_and_a_condition_nobody_knows_is_a
         assert_eq!(back, change);
         assert_eq!((back.voice, back.extra_keys), (None, None));
     }
-    let future = json!({"t": "update", "body": {"update": "state_changed", "body": {"conditions": [{"kind": {"kind": "disk_on_fire", "how": "badly"}, "level": "error"}]}}});
+    let future = json!({"t": "update", "body": {"update": "state_changed", "body": {"conditions": [{"kind": {"kind": "disk_on_fire", "how": "badly"}, "need": "action"}]}}});
     for encoding in BOTH {
         let bytes = encoding.encode(&future).unwrap();
         assert!(encoding.decode::<ServerMessage>(&bytes).is_err());

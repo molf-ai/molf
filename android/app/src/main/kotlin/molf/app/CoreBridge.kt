@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import molf.app.ui.TerminalActions
+import molf.core.ActivityAct
+import molf.core.ActivityEntry
 import molf.core.AgentRow
 import molf.core.NoticeRow
 import molf.core.Core
@@ -18,7 +20,6 @@ import molf.core.CoreInterface
 import molf.core.ExtraKeyRow
 import molf.core.HostInfo
 import molf.core.Listener
-import molf.core.Notice
 import molf.core.RunsOn
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
@@ -68,19 +69,87 @@ data class AppState(
     /// none while there is nothing to choose from, and then no row.
     val runsOn: RunsOn? = null,
     val textLine: Boolean = false,
-    /// What the core told, for the interface to put in words (D91);
-    /// cleared once shown.
-    val notice: Notice? = null,
-    /// The host whose daemon the notice is about, by name — only while
-    /// there are several (D258), as the core says.
-    val noticeOn: String? = null,
+    /// Everything molf tells the person beside a terminal, most urgent
+    /// first (D342): the icon in the bar and its sheet draw it.
+    val activity: List<ActivityEntry> = emptyList(),
+    /// The number of that list: one told later with a lower number is
+    /// older, and is dropped.
+    val activityRevision: ULong = 0u,
+    /// Entries to pop up once as Snackbars, oldest first; each leaves the
+    /// queue as its Snackbar is asked for.
+    val toasts: List<ActivityEntry> = emptyList(),
     /// The session whose name is being edited, or whose stop is being
     /// asked about. The menu before them is the row's own.
     val renaming: SessionId? = null,
     val stopping: Stopping? = null,
     /// The microphone is open, or the daemon is listening to what it heard.
     val dictation: Dictation? = null,
+    /// Files shared to molf from another app, waiting for the person to
+    /// pick their session in the Send to sheet.
+    val sharing: List<Outgoing>? = null,
+    /// The session opened last: first in the Send to sheet.
+    val lastOpened: SessionId? = null,
 )
+
+/// A file on its way to a session (D315): what the interface read of it —
+/// its name and size, `-1` when the provider would not say — and how to
+/// open it, every time anew: the core's Retry reads it again. `preview` is
+/// a small picture of it for the Send to sheet, where the provider has one.
+data class Outgoing(
+    val name: String,
+    val size: Long,
+    val preview: (() -> android.graphics.Bitmap?)? = null,
+    val open: () -> java.io.InputStream?,
+)
+
+/// An [Outgoing] as the core reads it (D343): opened anew on each of the
+/// core's tries, read in pieces on its thread. A provider that would not
+/// say the size is read whole first.
+internal class OutgoingSource(private val file: Outgoing) : molf.core.OutgoingFile {
+    @Volatile private var stream: java.io.InputStream? = null
+
+    override fun name(): String = file.name
+
+    override fun open(): ULong? {
+        finished()
+        val opened = try {
+            file.open()
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        if (file.size >= 0) {
+            stream = opened
+            return file.size.toULong()
+        }
+        val bytes = try {
+            opened.use { it.readBytes() }
+        } catch (e: java.io.IOException) {
+            return null
+        }
+        stream = java.io.ByteArrayInputStream(bytes)
+        return bytes.size.toULong()
+    }
+
+    override fun read(max: UInt): ByteArray {
+        val from = stream ?: return ByteArray(0)
+        val buffer = ByteArray(max.toInt())
+        val n = try {
+            from.read(buffer)
+        } catch (e: java.io.IOException) {
+            -1
+        }
+        return if (n <= 0) ByteArray(0) else buffer.copyOf(n)
+    }
+
+    override fun finished() {
+        try {
+            stream?.close()
+        } catch (e: java.io.IOException) {
+            // Nothing more is read from it either way.
+        }
+        stream = null
+    }
+}
 
 /// The copy of the screen of the session the terminal shows, with the
 /// session it is of: `screen` is null until the first picture arrives.
@@ -121,6 +190,8 @@ class CoreBridge(
     /// apart could reach the daemon the other way round. Not the pty's:
     /// a keystroke does not wait behind them.
     private val control: CoroutineScope = ControlScope,
+    /// Files are handed to the core down a lane of their own (D315).
+    private val filesLane: CoroutineScope = FilesScope,
     /// The current host as an earlier build kept it, in the app's
     /// preferences: taken over once by the core, which keeps it since
     /// (D239).
@@ -212,8 +283,12 @@ class CoreBridge(
             }
         }
 
-        override fun notice(host: String, notice: Notice) {
-            _state.update { it.copy(notice = notice, noticeOn = null) }
+        override fun activityChanged(revision: ULong, entries: List<ActivityEntry>) {
+            _state.update { if (revision > it.activityRevision) it.copy(activity = entries, activityRevision = revision) else it }
+        }
+
+        override fun toast(entry: ActivityEntry) {
+            _state.update { it.copy(toasts = it.toasts + entry) }
         }
 
         override fun attention(host: String, session: ULong, name: String, hostName: String?, agent: AgentRow?, notice: NoticeRow?) {
@@ -228,9 +303,9 @@ class CoreBridge(
             _state.update { it.copy(renaming = null, stopping = Stopping(SessionId(host, session), incarnation, program)) }
         }
 
-        override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean, notice: Notice?, daemonOn: String?) {
+        override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean) {
             if (!delivered && text.isNotEmpty()) keep?.invoke(text)
-            _state.update { it.copy(dictation = null, notice = notice, noticeOn = daemonOn) }
+            _state.update { it.copy(dictation = null) }
         }
     }
 
@@ -379,7 +454,7 @@ class CoreBridge(
         // The frame first: from here on a picture of the session before is
         // dropped, before the screen even says it changed.
         _frame.value = Frame(host, session)
-        _state.update { it.copy(screen = Screen.Terminal(host, session), textLine = false) }
+        _state.update { it.copy(screen = Screen.Terminal(host, session), textLine = false, lastOpened = SessionId(host, session)) }
         pty.launch {
             core.markSeen(host, session)
             // The view says its size as it lays out; until then the last
@@ -389,6 +464,45 @@ class CoreBridge(
     }
 
     fun setTextLine(on: Boolean) = _state.update { it.copy(textLine = on) }
+
+    // ---------------------------------------------------------------- files (D315)
+
+    /// Shared to molf: the Send to sheet asks which session.
+    fun share(files: List<Outgoing>) = _state.update { it.copy(sharing = files.ifEmpty { null }) }
+
+    fun dismissShare() = _state.update { it.copy(sharing = null) }
+
+    /// The session picked in the Send to sheet: opened, and the files on
+    /// their way into it.
+    fun shareTo(host: String, session: ULong) {
+        val files = _state.value.sharing ?: return
+        _state.update { it.copy(sharing = null) }
+        openFromNotification(host, session)
+        sendFiles(host, session, files)
+    }
+
+    /// Files into the session (D315, D343): the core sends them one after
+    /// another and pastes their paths once all are there; how it goes is
+    /// an Activity entry, with Stop while it goes and Retry if it fails.
+    fun sendFiles(host: String, session: ULong, files: List<Outgoing>) {
+        if (files.isEmpty()) return
+        filesLane.launch { core.sendFiles(host, session, files.map { OutgoingSource(it) }) }
+    }
+
+    // ---------------------------------------------------------------- activity (D342)
+
+    /// A button of an Activity entry, in the sheet or on a Snackbar. Pair
+    /// again is the pairing screen, here; the rest is the core's.
+    fun act(entry: ActivityEntry, act: ActivityAct) {
+        if (act == ActivityAct.PAIR_AGAIN) {
+            show(Screen.Pair)
+            return
+        }
+        control.launch { core.act(entry.seq, act) }
+    }
+
+    /// The Snackbar of `entry` is on its way: it leaves the queue.
+    fun toastShown(entry: ActivityEntry) = _state.update { it.copy(toasts = it.toasts.filter { t -> t.seq != entry.seq }) }
 
     // ---------------------------------------------------------------- managing (MB-4)
 
@@ -446,8 +560,6 @@ class CoreBridge(
         control.launch { core.stopSession(host, id, incarnation) }
     }
 
-    fun noticeShown() = _state.update { it.copy(notice = null, noticeOn = null) }
-
     val core: CoreInterface = makeCore(storage, listener).also { it.initLogging() }
 
     // The paired hosts are known before any connection: without them
@@ -456,7 +568,7 @@ class CoreBridge(
         val hosts = core.hosts()
         // An earlier build's choice, if there is one, is asked for once;
         // otherwise the core opens on the one it kept.
-        _state.update { withHosts(it, hosts, formerCurrent) }
+        _state.update { withHosts(it, hosts, formerCurrent).copy(activity = core.activity()) }
         // Kept by the core between launches: the app opens on it (D149).
         // Written from the state, by one collector: not from inside
         // `update`, whose function runs again when another update wins the
@@ -555,5 +667,6 @@ class CoreBridge(
         // A lane of its own, one at a time: the order of the person's
         // changes is kept, and input does not wait behind them.
         val ControlScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        val FilesScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     }
 }

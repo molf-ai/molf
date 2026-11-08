@@ -10,8 +10,10 @@
 //! `dictation_stop` — says so and is called from a background dispatcher;
 //! everything else returns at once and is fit for the main thread.
 
+mod activity;
 mod api;
 mod dictation;
+mod files;
 mod host;
 mod showing;
 mod store;
@@ -20,6 +22,8 @@ mod types;
 
 uniffi::setup_scaffolding!();
 
+pub use activity::{ActivityAct, ActivityEntry, ActivityKind, ActivityWhat, RefusedCall, VoiceTrouble};
 pub use api::*;
+pub use files::OutgoingFile;
 pub use store::{MemoryStorage, Storage, StorageError, Stored};
 pub use types::*;

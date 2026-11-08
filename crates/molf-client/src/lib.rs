@@ -20,6 +20,7 @@ pub mod daemon;
 pub mod machine;
 pub mod reach;
 pub mod screen;
+pub mod upload;
 
 use std::{
     collections::HashMap,

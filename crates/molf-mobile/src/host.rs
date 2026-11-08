@@ -22,6 +22,7 @@ use std::{
 };
 
 use molf_client::{Client, Event as ClientEvent, ScreenReplica, View, overscan, selection::Side};
+use molf_core::activity::Refused;
 use molf_core::link::{
     self as common, Attempt, Failure, Policy, Timer,
     phone::{Effect, Event},
@@ -36,7 +37,7 @@ use parking_lot::Mutex;
 use crate::{
     api::Inner,
     showing::{SelectionRead, Showing, Swipe},
-    types::{HostStatus, Notice},
+    types::HostStatus,
 };
 
 /// How long one address gets to answer: connect and both handshakes.
@@ -169,8 +170,7 @@ impl HostLink {
     /// How the host stands, as the core decides it for every client
     /// (D254, D260).
     pub fn status(&self) -> HostStatus {
-        // Listed or not is the window's foot; the phone has none.
-        molf_core::status::of(&self.model.lock().link, true).into()
+        HostStatus::of(&self.model.lock().link)
     }
 
     /// Asks for the screen of `session` at this size: a new showing, or a
@@ -343,17 +343,17 @@ impl HostLink {
     /// come back as the one line they are, and rows the phone never held
     /// are there (T6). Blocks for the answer. Without a connection, the rows
     /// the phone held are the text; a history renumbered since is `Err`
-    /// with the notice — nothing is copied rather than other text.
+    /// with the refusal — nothing is copied rather than other text.
     /// The connection is handed in, taken out of the link beforehand: the
     /// answer is waited for with no lock of the core held.
     pub fn read_selection(
         client: Option<Arc<Client>>,
         session: SessionId,
         read: SelectionRead,
-    ) -> Result<String, Notice> {
+    ) -> Result<String, Refused> {
         let SelectionRead { start, end, revision, incarnation, here } = read;
         let (Some(client), Some(incarnation)) = (client, incarnation) else {
-            return here.ok_or(Notice::CopyFailed);
+            return here.ok_or(Refused::Copy);
         };
         let call = Call::ReadSelection {
             session,
@@ -364,12 +364,12 @@ impl HostLink {
         };
         match client.call_blocking(call, ANSWER) {
             CallResult::Text { text } => Ok(text),
-            CallResult::Error(error) if error.code == molf_proto::ErrorCode::Stale => Err(Notice::SelectionMoved),
+            CallResult::Error(error) if error.code == molf_proto::ErrorCode::Stale => Err(Refused::SelectionMoved),
             CallResult::Error(error) => {
                 tracing::warn!(session = session.0, "selection not read: {error}");
-                here.ok_or(Notice::refused(&error, Notice::CopyFailed))
+                here.ok_or(crate::activity::refused(&error, Refused::Copy))
             }
-            _ => here.ok_or(Notice::CopyFailed),
+            _ => here.ok_or(Refused::Copy),
         }
     }
 
@@ -483,9 +483,9 @@ impl Worker {
 
     /// An event of the link, and what its core says to do.
     fn link(&mut self, event: Event) {
-        let (before, effects, after) = {
+        let (before, effects, after, entry) = {
             let mut model = self.model.lock();
-            let shown = |link: &molf_core::link::Link| HostStatus::from(molf_core::status::of(link, true));
+            let shown = |link: &molf_core::link::Link| HostStatus::of(link);
             let (before, serving) = (shown(&model.link), model.link.connected());
             let effects = model.link.apply(event);
             // Serving again: what was typed in the gap goes first, under the
@@ -495,7 +495,7 @@ impl Worker {
                     client.input(session, incarnation, event);
                 }
             }
-            (before, effects, shown(&model.link))
+            (before, effects, shown(&model.link), crate::activity::of_link(&self.host, &model.link))
         };
         for effect in effects {
             self.carry_out(effect);
@@ -505,6 +505,9 @@ impl Worker {
         if before != after {
             self.inner.listener.hosts_changed();
         }
+        // The same standing as an Activity entry: put in place of the last,
+        // so one that stayed the same says nothing.
+        self.inner.link_entry(&self.host, entry);
     }
 
     fn carry_out(&mut self, effect: Effect) {
@@ -732,7 +735,7 @@ impl Worker {
             Update::StateChanged(change) => self.take_state(change),
             Update::InputRejected { session, error, .. } => {
                 tracing::warn!(session = session.0, "input rejected: {error}");
-                self.inner.listener.notice(self.host.clone(), Notice::refused(&error, Notice::InputRejected));
+                self.inner.say(crate::activity::refusal(crate::activity::refused(&error, Refused::Input)));
             }
             update @ (Update::SessionAdded { .. }
             | Update::SessionChanged { .. }
@@ -793,7 +796,7 @@ impl Worker {
                     tracing::warn!(session = session.0, ?other, "attach refused");
                     model.showings.remove(&session);
                     drop(model);
-                    self.inner.listener.notice(self.host.clone(), Notice::NoSuchSession);
+                    self.inner.say(crate::activity::refusal(Refused::NoSuchSession));
                     return;
                 }
             }

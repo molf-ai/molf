@@ -2,11 +2,11 @@ package molf.app.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -40,7 +40,6 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import molf.app.R
-import molf.core.HostAction
 import molf.core.HostInfo
 import molf.core.HostKind
 import molf.core.HostReason
@@ -52,7 +51,10 @@ import molf.core.SessionRow
 /// agent waiting, else its address. The name is always the switch: it
 /// raises the list of hosts, which also holds Pair and Forget, so the
 /// bar keeps "+" and ⋮, which leads to the phone's settings (D150, D214).
-/// With none paired, the first-launch screen.
+/// A host that stays out of reach, or no longer lets this phone in, is
+/// the screen itself, an empty state in place of its rows (D342): its
+/// sessions are of no use then. With none paired, the first-launch
+/// screen.
 @Composable
 fun HomeScreen(
     hosts: List<HostInfo>,
@@ -71,6 +73,8 @@ fun HomeScreen(
     sheetUp: Boolean = false,
     /// Try again on a host out of reach (D250).
     onRetry: (String) -> Unit = {},
+    /// The Activity icon, in the bar before "+" (D342).
+    activity: @Composable () -> Unit = {},
 ) {
     if (current == null) {
         ConnectScreen(onScan = onPair, onLink = onLink)
@@ -84,33 +88,20 @@ fun HomeScreen(
         TopBar {
             Spacer(Modifier.width(4.dp))
             HostTitle(current, hosts, onClick = { sheet = true }, modifier = Modifier.weight(1f))
+            activity()
             // A shell in the host's home, right away (MB-4).
             IconButton(onClick = onNew, modifier = Modifier.testTag("new-session")) {
                 Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session), tint = Ayu.text)
             }
             Overflow(onSettings)
         }
-        LineBanner(current, onRetry = { onRetry(current.id) }, onPair = onPair)
-        Spacer(Modifier.height(10.dp))
-        // No link: the list stays, as last seen, but dimmed. It takes the
-        // rest of the screen, not its rows' height: a held row carried
-        // below the last one is drawn outside the rows and would be cut
-        // off, and the bottom edge that scrolls the list is the screen's.
-        Column(Modifier.weight(1f).alpha(if (connected) 1f else 0.45f)) {
-            if (sessions.isEmpty()) {
-                Text(
-                    stringResource(if (connected) R.string.no_sessions else R.string.no_sessions_yet),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                )
+        if (current.status.reason == HostReason.AWAY || current.status.reason == HostReason.NOT_PAIRED) {
+            Box(Modifier.weight(1f)) {
+                HostEmptyState(current, onRetry = { onRetry(current.id) }, onPair = onPair, onChoose = { sheet = true })
             }
-            SessionList(
-                sessions,
-                onOpen = { onOpen(current.id, it) },
-                menu = menu,
-                onReorder = { row, index -> onReorder(current.id, row, index) },
-                modifier = Modifier.fillMaxSize(),
-            )
+        } else {
+            Spacer(Modifier.height(10.dp))
+            HostSessions(current, connected, sessions, onOpen, menu, onReorder, Modifier.weight(1f))
         }
     }
     if (sheet) {
@@ -140,33 +131,36 @@ fun HomeScreen(
     }
 }
 
-/// The link to the current host when it does not serve, as Android's
-/// own "no connection" rows are: why, in one sentence, and the one thing to
-/// do the core names — Try again for a host out of reach (D250), Pair
-/// again for one that no longer lets this phone in (D254, D260).
+/// The host's rows. While its link is down — its first seconds, before
+/// the screen says it is out of reach — the list stays as last seen, but
+/// dimmed. It takes the rest of the screen, not its rows' height: a held
+/// row carried below the last one is drawn outside the rows and would be
+/// cut off, and the bottom edge that scrolls the list is the screen's.
 @Composable
-private fun LineBanner(host: HostInfo, onRetry: () -> Unit, onPair: () -> Unit) {
-    val text = when (host.status.reason) {
-        HostReason.CONNECTED -> return
-        HostReason.CONNECTING -> stringResource(R.string.host_connecting_to, host.name)
-        HostReason.AWAY -> stringResource(R.string.host_cant_reach_title, host.name)
-        HostReason.NOT_PAIRED -> stringResource(R.string.host_not_paired_body, host.name)
-    }
-    val action = when (host.status.action) {
-        HostAction.TRY_AGAIN -> stringResource(R.string.host_try_again) to onRetry
-        HostAction.PAIR_AGAIN -> stringResource(R.string.host_pair_again) to onPair
-        null -> null
-    }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 4.dp).testTag("line-banner"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = Ayu.muted, modifier = Modifier.weight(1f))
-        action?.let { (label, onClick) ->
-            TextButton(onClick = onClick, modifier = Modifier.testTag("line-action")) {
-                Text(label, color = Ayu.accent)
-            }
+private fun HostSessions(
+    current: HostInfo,
+    connected: Boolean,
+    sessions: List<SessionRow>,
+    onOpen: (String, SessionRow) -> Unit,
+    menu: SessionMenu,
+    onReorder: (String, SessionRow, Int) -> Unit,
+    modifier: Modifier,
+) {
+    Column(modifier.alpha(if (connected) 1f else 0.45f)) {
+        if (sessions.isEmpty()) {
+            Text(
+                stringResource(if (connected) R.string.no_sessions else R.string.no_sessions_yet),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            )
         }
+        SessionList(
+            sessions,
+            onOpen = { onOpen(current.id, it) },
+            menu = menu,
+            onReorder = { row, index -> onReorder(current.id, row, index) },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -177,6 +171,9 @@ private fun HostTitle(current: HostInfo, hosts: List<HostInfo>, onClick: () -> U
     val others = hosts.filter { it.id != current.id && it.waiting > 0u }
     val kind = kindWord(current.status)
     val (line, color) = when {
+        // The first seconds of a lost link, as a messenger says it under
+        // the chat's name: a short drop is not worth more (D342).
+        current.status.reason == HostReason.CONNECTING -> stringResource(R.string.host_connecting) to Ayu.muted
         kind != null -> kind
         others.size == 1 -> stringResource(R.string.waiting_elsewhere, others[0].name) to Ayu.orange
         others.size > 1 -> pluralStringResource(R.plurals.waiting_elsewhere_count, others.size, others.size) to Ayu.orange

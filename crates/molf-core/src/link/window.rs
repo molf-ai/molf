@@ -62,6 +62,8 @@ pub enum Event {
         size: u64,
     },
     Installed(Result<(), Failure>),
+    /// The person stopped the copy of the server.
+    StopInstall,
     /// The host tried from "Add a host" answered and is one of the
     /// client's now, to be called `name` in its `daemon.json` (D218, D221).
     Adopted {
@@ -89,11 +91,9 @@ pub enum Effect {
     OpenWindow(OpenRequest),
     /// molf is switched off: the window ends.
     Quit,
-    /// Without a window yet, the first opens to say why; `list` shows its
-    /// session list, where what is asked is said (D211).
-    ShowWindow {
-        list: bool,
-    },
+    /// Without a window yet, the first opens to say why — its Activity
+    /// entry, large where there is no terminal (D342).
+    ShowWindow,
     /// Show the question just asked (D213).
     Ask,
     /// Answer the question just asked no at once: nobody tries the link it
@@ -106,6 +106,8 @@ pub enum Effect {
     CloseQuestions,
     /// Put this build's server at the path over there (D212).
     Install(String),
+    /// End the copy under way (D345).
+    StopInstall,
     /// Tell the daemon there its name (D218).
     GiveName(String),
 }
@@ -258,11 +260,12 @@ impl Link {
                 }
             }
             Event::Installing { sent, size } => {
-                if let LinkState::Installing { done, .. } = &mut self.link.state {
-                    *done = (sent * 100 / size.max(1)).min(100) as u8;
+                if let LinkState::Installing { sent: now, size: of, .. } = &mut self.link.state {
+                    (*now, *of) = (sent, size);
                 }
             }
             Event::Installed(outcome) => self.installed(outcome, out),
+            Event::StopInstall => self.stop_install(out),
             Event::Adopted { name } => {
                 self.link.trial = false;
                 if let Some(name) = name {
@@ -286,7 +289,7 @@ impl Link {
                 let said_no = self.questions.close(out);
                 self.common(out, |link, out| link.failed(attempt, failure, at, said_no, out));
                 if self.seat.is_some() && matches!(self.link.state, LinkState::Failed(_)) {
-                    out.push(Effect::ShowWindow { list: false });
+                    out.push(Effect::ShowWindow);
                 }
             }
             E::Closed { attempt, intended, at } if link.current(attempt) => {
@@ -305,9 +308,13 @@ impl Link {
             E::Reached(_) | E::Failed(..) | E::Closed { .. } | E::Synced(..) => {}
             E::Fired(timer, at) => self.common(out, |link, out| link.fired(timer, at, out)),
             E::TryNow { replace } => {
-                // A copy that failed is made again: the try that follows
-                // finds the server missing and puts it there anew (D245).
-                if matches!(self.link.state, LinkState::InstallFailed { .. }) {
+                // A copy that failed or was stopped is made again: the try
+                // that follows finds the server missing and puts it there
+                // anew (D245, D345).
+                if matches!(
+                    self.link.state,
+                    LinkState::InstallFailed { .. } | LinkState::Refused(Refusal::ServerMissing { .. })
+                ) {
                     self.copy.installed = false;
                 }
                 self.common(out, |link, out| link.try_now(replace, out));
@@ -355,7 +362,7 @@ impl Link {
     fn synced(&mut self, synced: Result<(), Option<CallError>>, at: SystemTime, out: &mut Vec<Effect>) {
         self.common(out, |link, out| link.synced(synced, at, out));
         if self.seat.is_some() && matches!(self.link.state, LinkState::NoSessionList(_)) {
-            out.push(Effect::ShowWindow { list: false });
+            out.push(Effect::ShowWindow);
         }
         // Honoured now the list is in, or will never be.
         if let Some(held) = &mut self.seat {
@@ -374,12 +381,12 @@ impl Link {
             // once a run, rather than asked for (D212).
             self.copy.installed = true;
             out.push(Effect::Install(path.clone()));
-            self.link.state = LinkState::Installing { done: 0, missing: refusal };
+            self.link.state = LinkState::Installing { sent: 0, size: 0, missing: refusal };
             return;
         }
         self.link.state = LinkState::Refused(refusal);
         if self.seat.is_some() {
-            out.push(Effect::ShowWindow { list: true });
+            out.push(Effect::ShowWindow);
         }
     }
 
@@ -394,6 +401,17 @@ impl Link {
             }
             Err(failure) => self.link.state = LinkState::InstallFailed { failure, missing },
         }
+    }
+
+    /// Stopped on purpose: nothing went wrong, the server is simply still
+    /// not there — what the host said before the copy began (D345). The
+    /// outcome of the ended copy finds the link no longer installing.
+    fn stop_install(&mut self, out: &mut Vec<Effect>) {
+        let LinkState::Installing { missing, .. } = &self.link.state else { return };
+        let missing = missing.clone();
+        self.questions.close(out);
+        out.push(Effect::StopInstall);
+        self.link.state = LinkState::Refused(missing);
     }
 }
 

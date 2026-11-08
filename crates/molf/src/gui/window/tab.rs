@@ -10,7 +10,6 @@ use crate::gui::{
     control::control_with_id,
     shell::{self, Dragged, Shell},
     table::LOCAL,
-    voice,
 };
 use crate::t;
 
@@ -60,12 +59,6 @@ impl WindowView {
         };
         // The agent's dot on the tab as in the list (W4, S8).
         let dot = session.and_then(|s| crate::gui::sessions::agent_dot(s, theme));
-        // Where dictated text will go (V5): in the agent's place for the
-        // few seconds it lasts.
-        let dictating = shell
-            .dictation()
-            .filter(|dictation| key.is_some_and(|k| k == dictation.target.session))
-            .map(|dictation| voice::target_dot(dictation, cx));
         let bell = key.is_some_and(|k| shell.bell(k));
         // A tab whose close only hides it whatever runs there — the
         // list's, one on a host out of reach (D289) — says so: a dash, not
@@ -94,10 +87,7 @@ impl WindowView {
             // group carries the accent.
             .border_t_2()
             .border_color(if selected && active { theme.primary } else { gpui_kit::transparent_black() })
-            .map(|tab| match dictating {
-                Some(dictating) => tab.child(dictating),
-                None => tab.children(dot),
-            })
+            .children(dot)
             .when(bell, |d| d.child(div().size(rems_from_px(7.)).rounded_full().bg(theme.warning)))
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             // Another host's session says whose it is, after its name:
@@ -108,7 +98,13 @@ impl WindowView {
                     .flex_none()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(SharedString::from(shell.host_name(k.host)))
+                    // Out of touch, the tab says so after the name of its
+                    // host; the host's entry in Activity says why (D342).
+                    .child(SharedString::from(if shell.connected_to(k.host) {
+                        shell.host_name(k.host)
+                    } else {
+                        t!("tab-host-offline", host = shell.host_name(k.host))
+                    }))
             }))
             .child(
                 control_with_id(("close", tab_id.0), Role::Button, close_label.clone())

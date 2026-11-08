@@ -169,6 +169,7 @@ impl Shell {
                 }
                 DriverEvent::KeyringWait(waiting) => {
                     self.link_mut(host).keyring_wait = waiting;
+                    self.sync_activity(cx);
                     cx.notify();
                 }
                 DriverEvent::Failed(reason) => {
@@ -211,6 +212,12 @@ impl Shell {
 
     /// What the link's core said, in its order.
     pub(in crate::gui) fn carry_out(&mut self, host: HostId, effects: Vec<Effect>, cx: &mut Context<Self>) {
+        // Whatever the link did, its entry follows it (D342).
+        self.carry_out_effects(host, effects, cx);
+        self.sync_activity(cx);
+    }
+
+    fn carry_out_effects(&mut self, host: HostId, effects: Vec<Effect>, cx: &mut Context<Self>) {
         for effect in effects {
             let Some(link) = self.links.get(&host) else { return };
             match effect {
@@ -241,21 +248,14 @@ impl Shell {
                     tracing::info!(host, "putting this build's molf-server at {path}");
                     link.driver.install(path);
                 }
+                Effect::StopInstall => link.driver.stop_install(),
                 Effect::GiveName(name) => self.give_name(host, name),
                 Effect::HandOver => self.hand_over(),
                 Effect::OpenWindow(request) => {
                     self.on_open_window(request.request_id, request.cwd, request.stop_all, cx)
                 }
                 Effect::Quit => self.quit(cx),
-                Effect::ShowWindow { list } => {
-                    // What is asked is said at the foot of the list (D211),
-                    // so the window opens with its list showing.
-                    if list && let Some(window) = self.layout.model().windows().first().map(|w| w.id) {
-                        let edge = self.list_edge();
-                        let _ = self.apply(cx, |ws| ws.show_list(window, edge));
-                    }
-                    self.show_first_window(cx);
-                }
+                Effect::ShowWindow => self.show_first_window(cx),
                 Effect::CloseQuestions => self.close_questions(host),
                 Effect::Ask => self.show_question(host),
                 Effect::Decline => self.decline_question(),

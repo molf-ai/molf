@@ -3,30 +3,28 @@
 //! gestures as calls; the order and the names change only by a person or a
 //! reliable event of an agent.
 //!
-//! One list for every host (D211), as with one. A session of another host carries its name under its own; this
-//! machine's carry none. What keeps a host from being served is one line
-//! at the foot of the list, only while it does: a word, and a click for what
-//! to do about it — infrastructure stays out of sight while all is well.
+//! One list for every host (D211), as with one. A session of another host
+//! carries its name under its own; this machine's carry none. What keeps a
+//! host from being served is an entry of Activity (D342), not a line here:
+//! infrastructure stays out of sight while all is well.
 
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, Theme, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    WindowExt as _,
     dialog::DialogButtonProps,
     input::{InputEvent, InputState},
     v_flex,
 };
 use gpui_kit::{
     AnyElement, App, Context, DragMoveEvent, Entity, FocusHandle, Focusable, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    prelude::*,
 };
 use molf_core::attention::Mark;
 use molf_keymap::actions::sessions::*;
 use molf_proto::SessionInfo;
 
 use super::{
-    host::status::{Action, Status},
     shell::{self, Dragged, Shell},
-    table::{HostId, Key},
+    table::Key,
 };
 use crate::gui::scale::rems_from_px;
 use crate::t;
@@ -76,8 +74,6 @@ pub struct SessionList {
     view: gpui_kit::WeakEntity<super::window::WindowView>,
     /// Where a row being moved would land: before this index of the list.
     drop_index: Option<usize>,
-    /// The host whose foot line has its popover open.
-    open_line: Option<HostId>,
     _subscription: Subscription,
 }
 
@@ -95,7 +91,6 @@ impl SessionList {
             cursor: None,
             editing: None,
             drop_index: None,
-            open_line: None,
             _subscription: cx.observe(&shell, |_, _, cx| cx.notify()),
         }
     }
@@ -238,107 +233,6 @@ impl SessionList {
             })
             .collect()
     }
-
-    /// The foot of the list: a line per host that cannot be served as
-    /// it is (D211) — a word, and on a click what it is and what to do.
-    /// A host that is merely away with its rows in the list has none:
-    /// its rows say "offline".
-    fn foot(&self, shell: &Shell, cx: &Context<Self>) -> Option<AnyElement> {
-        let lines: Vec<AnyElement> = shell
-            .hosts()
-            .into_iter()
-            .filter_map(|host| {
-                let status = shell.status(host);
-                status.foot.then(|| self.foot_line(host, status, shell, cx))
-            })
-            .collect();
-        if lines.is_empty() {
-            return None;
-        }
-        let theme: &Theme = cx.theme();
-        Some(
-            v_flex()
-                .debug_selector(|| "list-foot".into())
-                .flex_none()
-                .p_1()
-                .gap(rems_from_px(2.))
-                .border_t_1()
-                .border_color(theme.border)
-                .children(lines)
-                .into_any_element(),
-        )
-    }
-
-    fn foot_line(&self, host: HostId, status: Status, shell: &Shell, cx: &Context<Self>) -> AnyElement {
-        let theme: &Theme = cx.theme();
-        let name = shell.host_name(host);
-        let word: SharedString = status.word.clone().into();
-        let warn = status.warns();
-        let selector = format!("host-line-{host}");
-        let spoken = t!("host-line", host = name.as_str(), state = word.as_ref());
-        let line = Button::new(SharedString::from(selector.clone()))
-            .accessibility_label(spoken)
-            .debug_selector({
-                let selector = selector.clone();
-                move || selector.clone()
-            })
-            .ghost()
-            .w_full()
-            .h(rems_from_px(30.))
-            .child(
-                gpui_kit::component::h_flex()
-                    .w_full()
-                    .gap_2()
-                    .text_sm()
-                    .child(
-                        gpui_kit::component::Icon::new(IconName::HardDrive).xsmall().text_color(theme.muted_foreground),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .text_left()
-                            .child(SharedString::from(name)),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(if warn { theme.warning } else { theme.muted_foreground })
-                            .child(word),
-                    ),
-            );
-        // The copy's progress, a thin bar under the line.
-        let bar =
-            status.progress.map(|done| {
-                div().mx_2().h(px(2.)).rounded_full().bg(theme.border).child(
-                    div().h_full().rounded_full().bg(theme.primary).w(gpui_kit::relative(f32::from(done) / 100.)),
-                )
-            });
-        let open = self.open_line == Some(host);
-        let list = cx.entity().downgrade();
-        let details = status;
-        let popover = gpui_kit::component::popover::Popover::new(SharedString::from(format!("{selector}-popover")))
-            .anchor(gpui_kit::Anchor::BottomLeft)
-            .trigger(line)
-            .trigger_style(gpui_kit::StyleRefinement::default().w_full())
-            .open(open)
-            .on_open_change({
-                let list = list.clone();
-                move |open, _, cx| {
-                    let open = *open;
-                    let _ = list.update(cx, |this, cx| {
-                        this.open_line = open.then_some(host);
-                        cx.notify();
-                    });
-                }
-            })
-            .content(move |_, _, cx| trouble_details(host, &details, list.clone(), cx));
-        v_flex().child(popover).children(bar).into_any_element()
-    }
 }
 
 impl Focusable for SessionList {
@@ -350,10 +244,10 @@ impl Focusable for SessionList {
 impl Render for SessionList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.contains_focused(window, cx);
-        let (rows, foot) = {
+        let rows = {
             let shell = shell::shell(cx);
             let shell = shell.read(cx);
-            (self.rows(focused, shell, cx), self.foot(shell, cx))
+            self.rows(focused, shell, cx)
         };
         // While a name is being typed the list's keys are not the list's:
         // Enter commits the name and must not also show the session, Delete
@@ -399,7 +293,6 @@ impl Render for SessionList {
                 this.keyboard_to_terminal(cx);
             }))
             .child(v_flex().id("session-rows").flex_1().overflow_y_scroll().p_1().gap(rems_from_px(2.)).children(rows))
-            .children(foot)
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {
                 if !event.bounds.contains(&event.event.position) && this.drop_index.take().is_some() {
                     cx.notify();
@@ -428,91 +321,6 @@ impl Render for SessionList {
                 }
             }))
     }
-}
-
-/// What a foot line's popover says and offers: the host's status
-/// whole, and a way to its page in the settings.
-fn trouble_details(
-    host: HostId,
-    status: &Status,
-    list: gpui_kit::WeakEntity<SessionList>,
-    cx: &mut Context<gpui_kit::component::popover::PopoverState>,
-) -> AnyElement {
-    let theme: &Theme = cx.theme();
-    let close = {
-        let list = list.clone();
-        move |cx: &mut App| {
-            let _ = list.update(cx, |this, cx| {
-                this.open_line = None;
-                cx.notify();
-            });
-        }
-    };
-    let button = |id: String, label: String| {
-        let id = format!("{id}-{host}");
-        Button::new(SharedString::from(id.clone())).debug_selector(move || id.clone()).label(label).small()
-    };
-    let mut actions = Vec::new();
-    match status.action {
-        // A try again can need a look at how the host is reached first.
-        // Pairing anew is the phone's; the window, never refused a
-        // handshake, would only try again.
-        Some(Action::Retry | Action::Pair) => {
-            actions.push(button("host-settings".into(), t!("host-settings")).ghost().on_click({
-                let close = close.clone();
-                move |_, _, cx| {
-                    close(cx);
-                    crate::gui::settings::open_on(Some(crate::gui::settings::Section::Host), Some(host), cx);
-                }
-            }))
-        }
-        Some(Action::Start | Action::Bring | Action::Reopen) | None => {}
-    }
-    if let Some(action) = status.action {
-        let id = match action {
-            Action::Retry | Action::Pair => "host-retry",
-            Action::Start => "host-start",
-            Action::Bring => "host-bring",
-            Action::Reopen => "host-reopen",
-        };
-        let close = close.clone();
-        let button = button(id.into(), crate::gui::host::status::label(action)).on_click(move |_, _, cx| {
-            close(cx);
-            shell::later(cx, move |shell, cx| shell.act_on(host, action, cx));
-        });
-        actions.push(button.primary());
-    }
-    let copy = status.said.clone().map(|said| {
-        Button::new(SharedString::from(format!("host-copy-{host}")))
-            .label(t!("host-copy"))
-            .small()
-            .ghost()
-            .on_click(move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(said.clone())))
-    });
-    v_flex()
-        .w(rems_from_px(280.))
-        .gap_3()
-        .child(
-            v_flex()
-                .gap_1()
-                .child(div().text_sm().text_color(theme.foreground).child(SharedString::from(status.title.clone())))
-                .children(status.detail.iter().map(|body| {
-                    div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(body.clone()))
-                })),
-        )
-        .children(status.said.clone().map(|said| {
-            div()
-                .p_2()
-                .rounded(theme.radius)
-                .bg(theme.secondary)
-                .font_family(theme.mono_font_family.clone())
-                .text_xs()
-                .child(SharedString::from(said))
-        }))
-        .when(!actions.is_empty() || copy.is_some(), |d| {
-            d.child(gpui_kit::component::h_flex().gap_2().justify_end().children(copy).children(actions))
-        })
-        .into_any_element()
 }
 
 /// What the question before Shut down daemon says: the title by how many

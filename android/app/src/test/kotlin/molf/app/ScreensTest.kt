@@ -3,6 +3,7 @@ package molf.app
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.down
@@ -169,45 +170,45 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/home.png")
     }
 
-    /// Out of reach: the bar says the kind, Not connected, not in the
-    /// attention colour; under it why, with Try again — the window's
-    /// action, a try now (D250, D260).
+    /// Out of reach past the first seconds (D342): the bar says the kind,
+    /// Not connected, not in the attention colour; the screen is the
+    /// matter — why, Try now, and a way to another computer.
     @Test
     fun homeOffline() {
         val offline = workstation.copy(status = away)
         val retried = mutableListOf<String>()
         compose.setContent { Home(hosts = listOf(offline), onRetry = { retried += it }) }
         compose.onNodeWithTag("host-line", useUnmergedTree = true).assertTextEquals("Not connected")
-        compose.onNodeWithText("molf can't reach workstation.").assertIsDisplayed()
-        compose.onNodeWithTag("line-action").assertTextEquals("Try again")
+        compose.onNodeWithTag("host-empty-title").assertTextEquals("Can't reach workstation")
+        compose.onNodeWithTag("host-empty-action").assertTextEquals("Try now")
+        compose.onNodeWithTag("host-empty-choose").assertIsDisplayed()
         compose.onRoot().captureRoboImage("screenshots/home-offline.png")
-        compose.onNodeWithTag("line-action").performClick()
+        compose.onNodeWithTag("host-empty-action").performClick()
         assertEquals(listOf(offline.id), retried)
     }
 
-    /// A try under way: the same kind, Not connected, and under it what
-    /// is going on — nothing to do but wait (D260).
+    /// A lost link's first seconds: only "Connecting…" under the name, as
+    /// a messenger says it; the list stays, dimmed (D342).
     @Test
     fun homeConnecting() {
         compose.setContent { Home(hosts = listOf(workstation.copy(status = connecting))) }
-        compose.onNodeWithTag("host-line", useUnmergedTree = true).assertTextEquals("Not connected")
-        compose.onNodeWithText("Connecting to workstation…").assertIsDisplayed()
-        compose.onAllNodesWithTag("line-action").assertCountEquals(0)
+        compose.onNodeWithTag("host-line", useUnmergedTree = true).assertTextEquals("Connecting…")
+        compose.onAllNodesWithTag("host-empty").assertCountEquals(0)
         compose.onRoot().captureRoboImage("screenshots/home-connecting.png")
     }
 
     /// The host no longer lets this phone in (D250): Action needed, in
-    /// the attention colour; why, and Pair again (D260).
+    /// the attention colour; the screen says so, with Pair again (D342).
     @Test
     fun homeNotPaired() {
         val refused = workstation.copy(status = notPaired)
         var paired = 0
         compose.setContent { Home(hosts = listOf(refused), onPair = { paired++ }) }
         compose.onNodeWithTag("host-line", useUnmergedTree = true).assertTextEquals("Action needed")
-        compose.onNodeWithText("workstation no longer lets this phone in.").assertIsDisplayed()
-        compose.onNodeWithTag("line-action").assertTextEquals("Pair again")
+        compose.onNodeWithTag("host-empty-title").assertTextEquals("workstation doesn't let this phone in")
+        compose.onNodeWithTag("host-empty-action").assertTextEquals("Pair again")
         compose.onRoot().captureRoboImage("screenshots/home-not-paired.png")
-        compose.onNodeWithTag("line-action").performClick()
+        compose.onNodeWithTag("host-empty-action").performClick()
         assertEquals(1, paired)
     }
 
@@ -304,8 +305,8 @@ class ScreensTest {
             androidx.compose.ui.Modifier.background(molf.app.ui.Ayu.bg).padding(16.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
         ) {
-            for (notice in listOf(molf.core.Notice.VOICE_NO_API_KEY, molf.core.Notice.VOICE_DISABLED)) {
-                androidx.compose.material3.Text(noticeWords(notice, daemonOn), color = molf.app.ui.Ayu.text)
+            for (trouble in listOf(molf.core.VoiceTrouble.NO_API_KEY, molf.core.VoiceTrouble.DISABLED)) {
+                androidx.compose.material3.Text(molf.app.ui.voiceWords(trouble, daemonOn), color = molf.app.ui.Ayu.text)
             }
         }
     }
@@ -688,4 +689,84 @@ class ScreensTest {
         compose.onNodeWithTag("pair-error").assertIsDisplayed()
         compose.onRoot().captureRoboImage("screenshots/pair-refused.png")
     }
+
+    // ------------------------------------------------------------ files (D315)
+
+    /// Story 7: the sheet lists the sessions it was handed, and a tap picks
+    /// one; what was shared is named with its size.
+    @Test
+    fun theSendToSheetPicksASession() {
+        val picked = mutableListOf<ULong>()
+        val file = Outgoing("Screenshot_20261108.png", 1_234_567) { null }
+        compose.setContent {
+            MolfTheme {
+                molf.app.ui.SendToSheet(listOf(file), "rednite", homeRows.take(2), onPick = { picked += it.id }, onDismiss = {})
+            }
+        }
+        compose.onNodeWithText("Screenshot_20261108.png · 1.2 MB").assertExists()
+        compose.onNodeWithText("nixos").performClick()
+        assertEquals(listOf(2uL), picked)
+    }
+
+    // ------------------------------------------------------------ activity (D342)
+
+    private fun entry(
+        seq: ULong,
+        kind: molf.core.ActivityKind,
+        what: molf.core.ActivityWhat,
+        acts: List<molf.core.ActivityAct>,
+        done: ULong = 0u,
+        total: ULong? = null,
+    ) = molf.core.ActivityEntry(seq, kind, what, "h", "rednite", 1u, "api refactor", done, total, acts)
+
+    private val sendingEntry = entry(
+        2u,
+        molf.core.ActivityKind.PROGRESS,
+        molf.core.ActivityWhat.Sending("video.mp4", 1u),
+        listOf(molf.core.ActivityAct.STOP),
+        done = 1_200_000u,
+        total = 3_400_000u,
+    )
+    private val failedEntry = entry(
+        3u,
+        molf.core.ActivityKind.FAILURE,
+        molf.core.ActivityWhat.NotSent("shot.png", false),
+        listOf(molf.core.ActivityAct.RETRY, molf.core.ActivityAct.DISMISS),
+    )
+
+    /// The icon is there only with a task or a failure; a host's own
+    /// standing does not light it — the host says it itself.
+    @Test
+    fun theActivityIconShowsOnlyForTasksAndFailures() {
+        val hostEntry = entry(1u, molf.core.ActivityKind.NOTE, molf.core.ActivityWhat.Host(HostReason.AWAY), listOf(molf.core.ActivityAct.TRY_AGAIN))
+        var entries by androidx.compose.runtime.mutableStateOf(listOf(hostEntry))
+        compose.setContent { MolfTheme { molf.app.ui.ActivityButton(entries) {} } }
+        compose.onAllNodesWithTag("activity").assertCountEquals(0)
+        entries = listOf(sendingEntry, hostEntry)
+        compose.onNodeWithTag("activity").assertIsDisplayed()
+    }
+
+    /// The sheet: a task with its bar, megabytes and Stop; a failure with
+    /// Retry and a cross; each button acts on its own entry.
+    @Test
+    fun theActivitySheetListsTasksAndFailuresWithTheirActions() {
+        val acted = mutableListOf<Pair<ULong, molf.core.ActivityAct>>()
+        compose.setContent {
+            MolfTheme {
+                molf.app.ui.ActivitySheet(listOf(failedEntry, sendingEntry), several = false, onAct = { e, a -> acted += e.seq to a }, onDismiss = {})
+            }
+        }
+        compose.onNodeWithText("Couldn't send shot.png to rednite.").assertExists()
+        compose.onNodeWithText("Sending video.mp4").assertExists()
+        compose.onNodeWithText("1.2 of 3.4 MB").assertExists()
+        compose.onAllNodesWithText("rednite · api refactor").assertCountEquals(2)
+        compose.onNodeWithText("Retry").performClick()
+        compose.onNodeWithText("Stop").performClick()
+        compose.onNodeWithTag("activity-dismiss").performClick()
+        assertEquals(
+            listOf(3uL to molf.core.ActivityAct.RETRY, 2uL to molf.core.ActivityAct.STOP, 3uL to molf.core.ActivityAct.DISMISS),
+            acted,
+        )
+    }
+
 }

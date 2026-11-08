@@ -6,10 +6,9 @@ use molf_proto::{Call, CallResult, InputEvent, SessionId};
 
 use molf_core::provider::{self, Candidate, Capability, Choice};
 
-use crate::{
-    api::Core,
-    types::{Notice, RunsOn},
-};
+use molf_core::activity::Voice;
+
+use crate::{api::Core, types::RunsOn};
 
 /// A recording under way.
 pub(crate) struct Dictation {
@@ -92,24 +91,27 @@ impl Core {
     /// shows its spinner meanwhile.
     pub fn dictation_stop(&self) {
         let Some(Dictation { host, session, pcm }) = self.inner.dictation.lock().take() else { return };
-        let listener = self.inner.listener.clone();
         let audio = molf_voice::wav::wrap(&pcm);
         // Heard by the host chosen for it (D203); the text goes into the
         // session, on its own host.
         let hearer = self.dictation_host(host.clone());
-        // What the hearer's daemon refuses is said with its name when
-        // there are several (D258) — it need not be the session's.
-        let daemon_on = hearer.as_ref().and_then(|hearer| self.inner.named_among_several(hearer));
-        let done = |text: String, delivered: bool, notice: Option<Notice>| {
-            listener.dictation_done(host.clone(), session, text, delivered, notice, daemon_on.clone());
+        // What the hearer's daemon refuses is said about the hearer, which
+        // the interface names while there are several (D258) — it need
+        // not be the session's host.
+        let about = hearer.clone().unwrap_or_else(|| host.clone());
+        let done = |text: String, delivered: bool, voice: Option<Voice>| {
+            self.inner.listener.dictation_done(host.clone(), session, text, delivered);
+            if let Some(voice) = voice {
+                self.inner.said_of_voice(&about, voice);
+            }
         };
         let Some(listening) = hearer.and_then(|h| self.with_link_value(&h, crate::host::HostLink::client).flatten())
         else {
-            return done(String::new(), false, Some(Notice::VoiceFailed));
+            return done(String::new(), false, Some(Voice::Failed));
         };
         match listening.call_blocking(Call::Transcribe { audio }, TRANSCRIBE_WAIT) {
             CallResult::Text { text } if text.trim().is_empty() => {
-                done(String::new(), false, Some(Notice::VoiceNothingHeard))
+                done(String::new(), false, Some(Voice::NothingHeard))
             }
             CallResult::Text { text } => {
                 // Into the session the recording began in (V2); gone
@@ -125,21 +127,21 @@ impl Core {
                         );
                         done(text, true, None);
                     }
-                    None => done(text, false, Some(Notice::VoiceTerminalGone)),
+                    None => done(text, false, Some(Voice::TerminalGone)),
                 }
             }
             CallResult::Error(error) => {
-                let notice = match error.voice_failure() {
-                    Some(molf_proto::VoiceFailure::NoApiKey) => Notice::VoiceNoApiKey,
-                    Some(molf_proto::VoiceFailure::Disabled) => Notice::VoiceDisabled,
-                    Some(molf_proto::VoiceFailure::TooLong) => Notice::VoiceTooLong,
-                    Some(molf_proto::VoiceFailure::Refused { .. }) => Notice::VoiceRefused,
-                    Some(molf_proto::VoiceFailure::Transport { .. }) | None => Notice::VoiceFailed,
+                let voice = match error.voice_failure() {
+                    Some(molf_proto::VoiceFailure::NoApiKey) => Voice::NoApiKey,
+                    Some(molf_proto::VoiceFailure::Disabled) => Voice::Disabled,
+                    Some(molf_proto::VoiceFailure::TooLong) => Voice::TooLong,
+                    Some(molf_proto::VoiceFailure::Refused { .. }) => Voice::Refused,
+                    Some(molf_proto::VoiceFailure::Transport { .. }) | None => Voice::Failed,
                 };
                 tracing::warn!("dictation refused: {error}");
-                done(String::new(), false, Some(notice));
+                done(String::new(), false, Some(voice));
             }
-            _ => done(String::new(), false, Some(Notice::VoiceFailed)),
+            _ => done(String::new(), false, Some(Voice::Failed)),
         }
     }
 }

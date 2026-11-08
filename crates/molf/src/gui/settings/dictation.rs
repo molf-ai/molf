@@ -520,7 +520,7 @@ impl SettingsView {
             Trial::Failed(reason) => {
                 body = body.child(super::widgets::status_line(
                     colors,
-                    molf_proto::Level::Error,
+                    molf_core::activity::Kind::Failure,
                     SharedString::from(reason.clone()),
                     None,
                     Vec::new(),

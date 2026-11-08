@@ -35,6 +35,9 @@ molf-settings = { path = "../molf-settings", default-features = false }
 molf-tls.workspace = true
 # The WAV around the phone's PCM and the ceiling of one request (V3, V6).
 molf-voice.workspace = true
+# A file sent to a daemon is waited for on the caller's thread: Kotlin
+# calls `send_file` from a background dispatcher, as it calls `pair`.
+futures.workspace = true
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
 serde_json.workspace = true

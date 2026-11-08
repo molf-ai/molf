@@ -159,7 +159,11 @@ impl Shown {
         ))));
 
         let shown = self.dot.superlayer().is_some();
-        match (summary.attention, shown, self.button.layer()) {
+        if let Some(dot) = summary.dot {
+            let [r, g, b, _] = dot.rgba().map(|channel| f64::from(channel) / 255.0);
+            self.dot.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0).CGColor()));
+        }
+        match (summary.dot.is_some(), shown, self.button.layer()) {
             (true, false, Some(layer)) => layer.addSublayer(&self.dot),
             (false, true, _) => self.dot.removeFromSuperlayer(),
             _ => {}

@@ -38,6 +38,7 @@
 //! absent. Screen updates are the hot path, so they are positional tuples: no
 //! field names on the wire.
 
+pub mod activity;
 pub mod condition;
 pub mod error;
 pub mod input;

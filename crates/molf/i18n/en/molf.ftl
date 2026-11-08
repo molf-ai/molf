@@ -64,8 +64,6 @@ daemon-no-session-list-on = The list of sessions on { $host } did not come: { $r
 # A problem of another host's daemon: where, on which host.
 problem-place-on = { $host }: { $place }
 problem-place-history = Output history
-problem-details = Details
-problem-details-hide = Hide details
 condition-history-no-keyring = There is no keyring on this computer to keep the key of the output history in, so the output is not written down.
 condition-history-lost-no-keyring = Sessions came back without their earlier output: there is no keyring on this computer to keep it in.
 condition-history-keyring-locked = The keyring is locked, so the output is not written down until it is unlocked.
@@ -116,7 +114,6 @@ search-no-match = No matches
 search-placeholder = Find in terminal
 
 session-failed = The process could not be started.
-session-not-connected = Not connected
 
 state-unusable = The saved layout could not be read ({ $reason }); it was kept as { $path }.
 state-not-saved = The layout could not be saved ({ $reason }). It is tried again with the next change.
@@ -191,6 +188,7 @@ cmd-switcher-show-here = Show the session in this window
 cmd-terminal-send-keystroke = Send key to the terminal
 cmd-terminal-copy = Copy
 cmd-terminal-paste = Paste
+cmd-terminal-send-file = Send a file
 cmd-terminal-find = Find
 cmd-terminal-find-next = Find next
 cmd-terminal-find-previous = Find previous
@@ -211,6 +209,7 @@ cmd-appearance-zoom-in = Zoom in
 cmd-appearance-zoom-out = Zoom out
 cmd-appearance-reset-zoom = Reset zoom
 
+cmd-activity-toggle = Activity
 cmd-settings-open = Settings
 cmd-settings-open-file = Open settings.json
 cmd-keymap-open-file = Open keymap.json
@@ -309,15 +308,12 @@ session-stop = Stop
 
 ## Other hosts in the list (spec/remote.md RM11)
 
-host-line = { $host }: { $state }
 host-connecting-to = Connecting to { $host }…
 host-cant-reach-title = molf can't reach { $host }
-host-settings = Settings…
 host-stopped-title = molf was stopped on { $host }
 host-start = Start
 host-needs-molf-title = { $host } needs molf for { $os }
 host-needs-molf-body = molf can't install itself there. Put molf-server for { $os } of this version at this path by hand, then try again.
-host-copy = Copy
 host-retry = Try again
 # Why a host could not be reached, in molf's own words; what ssh
 # itself said is shown as it came, never through these.
@@ -393,6 +389,17 @@ paste-confirm-body = { $lines ->
    *[other] The text has { $lines } lines; each line runs as a command.
 }
 paste-confirm-ok = Paste
+
+file-pick = Send
+file-sending = Sending { $name }
+file-sending-to = Sending { $name } to { $host }
+file-saving-here = Saving { $name }
+file-not-sent = Couldn't send { $name } to { $host }.
+file-not-saved = Couldn't save { $name }.
+file-not-sent-lost = The connection was lost; nothing was pasted.
+file-not-sent-unreadable = The file could not be read here; nothing was pasted.
+file-folders-not-sent = Folders can't be sent to { $host }.
+
 # A system notification's body, under the session's name, when the agent
 # gave no words of its own.
 notify-waiting = Waiting for you
@@ -409,7 +416,6 @@ settings-not-saved-broken = settings.json was not changed: it has an error of it
 settings-not-saved-not-an-object = settings.json was not changed: “{ $key }” holds something other than a section.
 settings-not-saved-io = settings.json was not changed: { $detail }
 voice-transcribing = Transcribing…
-voice-stop = Stop recording and put the text into the terminal
 voice-stop-here = Stop and paste here
 voice-discard = Discard the recording
 # How long the microphone has been open, as a clock: 0:07, 1:42.
@@ -446,11 +452,6 @@ switcher-hidden = not open
 switcher-help = Enter shows the session where it is; { $key } opens it in this window.
 switcher-help-unbound = Enter shows the session where it is.
 switcher-detail = { $folder } — { $title }
-config-problems = { $count ->
-    [one] { $count } problem
-   *[other] { $count } problems
-}
-config-problems-title = Problems
 config-problem-place = { $file }:{ $line }:{ $column }
 config-problem-file = { $file }
 config-read = The file cannot be read: { $detail }
@@ -548,6 +549,7 @@ add-host-name-placeholder = Its own name, until you name it
 add-host-about = molf signs in with your ssh. If molf is not there yet, it installs itself — nothing to do on the other side.
 add-host-signing-in = Signing in to { $destination }…
 add-host-installing = Installing molf there… { $percent } %
+add-host-installing-goes-on = You can close this: the copy goes on, and Activity has it. Cancel stops it.
 add-host-failed = molf could not reach “{ $destination }”.
 add-host-nothing-added = Nothing was added. Correct the destination and try again.
 add-host-known = “{ $destination }” is already in this app.
@@ -794,3 +796,29 @@ settings-tray-about = Open a window, shut down the daemon, see which agents wait
 settings-idle = Stop when idle
 settings-idle-about = Seconds after the last window closes with no terminal left.
 settings-idle-net = Not used while devices are let in: molf stays up for them.
+
+## Activity (D342): the button in the top bar, its list, its toasts.
+activity-title = Activity
+activity-button = Activity: { $entries }
+activity-percent = { $what } · { $percent }%
+activity-megabytes-of = { $done } of { $total } MB
+activity-megabytes = { $done } MB
+activity-stop = Stop
+activity-open-settings = Open settings
+activity-open-log = Open log
+activity-place-session-on = { $session } on { $host }
+activity-recording = Recording · { $elapsed }
+activity-connecting = Connecting…
+activity-reconnecting = Reconnecting…
+activity-host-connecting = Connecting to { $host }…
+activity-host-offline = { $host } offline
+activity-host-stopped = molf stopped on { $host }
+activity-host-installing = Installing molf on { $host }
+activity-host-install-failed = Couldn't install molf on { $host }
+activity-here-failed = molf could not start its sessions
+activity-here-other-build = Another build of molf is running here
+activity-host-other-build = { $host } runs another build
+activity-host-needs-molf = { $host } needs molf
+activity-host-sign-in = Can't sign in to { $host }
+voice-recording = Recording
+tab-host-offline = { $host } · offline

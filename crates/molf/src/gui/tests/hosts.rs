@@ -129,7 +129,7 @@ fn the_list_is_one_for_every_host(cx: &mut TestAppContext) {
     for selector in ["session-1", "session-1-1", "session-1-2"] {
         center(&mut vcx, selector);
     }
-    assert!(vcx.debug_bounds("list-foot").is_none(), "all is well: no foot");
+    assert!(vcx.debug_bounds("activity").is_none(), "all is well: nothing to say");
     let order = |cx: &mut TestAppContext| {
         cx.update(|cx| shell::shell(cx).read(cx).sessions().iter().map(|(k, _)| (k.host, k.id)).collect::<Vec<_>>())
     };
@@ -146,74 +146,64 @@ fn the_list_is_one_for_every_host(cx: &mut TestAppContext) {
     assert!(text.contains("\"order\""), "{text}");
 }
 
-/// D211: what keeps a host from being served is a line at the foot of
-/// the list, and only while it does; a click says what and offers what to do.
+/// D211, D342: what keeps a host from being served is an entry of
+/// Activity, and only while it does; the list says what and offers what to
+/// do.
 #[gpui_kit::test]
-fn a_host_in_trouble_is_a_line_at_the_foot(cx: &mut TestAppContext) {
+fn a_host_in_trouble_is_an_activity_entry(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"] }"#));
     let window = cx.windows()[0];
     let devbox = Others::get(cx, "devbox");
     let events = devbox.0.events.borrow().clone().expect("connected");
     events.send(DriverEvent::Closed { intended: true });
     cx.run_until_parked();
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    let link = center(&mut vcx, "host-line-1");
-    vcx.simulate_click(link, Modifiers::default());
-    vcx.run_until_parked();
-    let start = center(&mut vcx, "host-start-1");
-    vcx.simulate_click(start, Modifiers::default());
-    vcx.run_until_parked();
+    press(cx, window, "activity");
+    press(cx, window, "activity-0-act-0");
     assert_eq!(
         cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone()),
         crate::gui::host::link::LinkState::Connected
     );
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    assert!(vcx.debug_bounds("list-foot").is_none(), "back: the line is gone");
+    assert!(!has(cx, window, "activity"), "back: the entry is gone");
 }
 
-/// D254, D260: beside a host — the foot of the list, the sidebar,
-/// "Disconnect a host…" — one of three words; the attention colour only
-/// for what the person has to settle. The reason is a sentence of its own,
-/// with one action, where the person looks closer.
+/// D254, D260, D342: beside a host — the sidebar, "Disconnect a host…" —
+/// one of three words; the attention colour only for what the person has
+/// to settle. The reason is a sentence of its own, with one action, in its
+/// Activity entry.
 #[gpui_kit::test]
-fn a_host_says_one_of_three_kinds(cx: &mut TestAppContext) {
+fn a_host_says_one_of_three_words(cx: &mut TestAppContext) {
     use crate::gui::host::status::{Action, Kind};
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox", "old-box"] }"#));
     let window = cx.windows()[0];
     let status = |cx: &mut TestAppContext, host| cx.update(|cx| shell::shell(cx).read(cx).status(host));
 
     let connected = status(cx, 1);
-    assert_eq!((connected.kind, connected.word.as_str()), (Kind::Connected, crate::t!("host-connected").as_str()));
-    assert!(!connected.warns() && !connected.foot);
+    assert_eq!((connected.need, connected.word.as_str()), (None, crate::t!("host-connected").as_str()));
+    assert!(!connected.warns());
 
     let other = status(cx, 2);
-    assert_eq!(other.kind, Kind::ActionNeeded);
+    assert_eq!(other.need, Some(Kind::Action));
     assert_eq!(other.word, crate::t!("host-action-needed"));
     assert_eq!(other.title, crate::t!("host-other-build", host = "old-box"));
     assert_eq!(other.action, Some(Action::Bring));
-    assert!(other.warns() && other.foot);
+    assert!(other.warns());
 
     let events = Others::get(cx, "devbox").0.events.borrow().clone().expect("connected");
     events.send(DriverEvent::Closed { intended: true });
     cx.run_until_parked();
     let stopped = status(cx, 1);
-    assert_eq!(stopped.kind, Kind::NotConnected);
+    assert_eq!(stopped.need, Some(Kind::Note));
     assert_eq!(stopped.word, crate::t!("host-not-connected"));
     let name = cx.update(|cx| shell::shell(cx).read(cx).host_name(1));
     assert_eq!(stopped.title, crate::t!("host-stopped-title", host = name.as_str()));
     assert_eq!(stopped.action, Some(Action::Start));
-    assert!(!stopped.warns() && stopped.foot);
+    assert!(!stopped.warns());
 
-    // Both at the foot, each with its one action in the popover.
-    let mut vcx = VisualTestContext::from_window(window, cx);
-    for (line, action) in [("host-line-1", "host-start-1"), ("host-line-2", "host-bring-2")] {
-        let at = center(&mut vcx, line);
-        vcx.simulate_click(at, Modifiers::default());
-        vcx.run_until_parked();
-        center(&mut vcx, action);
-        vcx.simulate_keystrokes("escape");
-        vcx.run_until_parked();
-    }
+    // Both in the list, the one for the person first, each with its one
+    // action.
+    press(cx, window, "activity");
+    assert!(has(cx, window, "activity-0-act-0") && has(cx, window, "activity-1-act-0"));
+    assert!(!has(cx, window, "activity-0-act-1"), "one action each");
 }
 
 /// What a question's askpass end reads back: the answer, `None` for no.
@@ -437,6 +427,44 @@ fn a_host_is_added_only_once_it_answers(cx: &mut TestAppContext) {
     assert_eq!(json["name"], serde_json::json!("studio"));
 }
 
+/// D345: a dialog closed while molf is being copied leaves the copy going:
+/// the host is the window's, its Activity entry has the bar and Stop; Stop
+/// leaves a host that needs molf, not a failure.
+#[gpui_kit::test]
+fn a_copy_of_the_server_outlives_its_dialog_and_can_be_stopped(cx: &mut TestAppContext) {
+    use crate::gui::host::link::LinkState;
+    use molf_core::activity::{Act, Kind};
+    let window = start(cx, 1);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.platform = Some("Plan9 mips".into())));
+    VisualTestContext::from_window(window, cx).update(|window, cx| crate::gui::host::add::open_add(None, window, cx));
+    cx.run_until_parked();
+    cx.simulate_input(window, "bare-slow-devbox");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    let bare = Others::get(cx, "bare-slow-devbox");
+    assert_eq!(bare.0.installs.get(), 1);
+    let hosts = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).settings().hosts.clone());
+    assert!(hosts(cx).is_empty(), "not the window's while the dialog asks");
+
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    assert!(!dialog_open(cx, window));
+    assert_eq!(hosts(cx), vec!["bare-slow-devbox".to_string()]);
+    assert_eq!(bare.0.installs_stopped.get(), 0, "closing is not stopping");
+
+    let entry = cx
+        .update(|cx| shell::shell(cx).read(cx).activity.list().into_iter().find(|e| e.kind == Kind::Progress).cloned());
+    let entry = entry.expect("the copy is in Activity");
+    assert_eq!(entry.acts, [Act::Cancel]);
+    assert_eq!(entry.progress.map(|p| (p.done, p.total)), Some((50, Some(100))));
+
+    cx.update(|cx| crate::gui::activity::carry_out(&entry, Act::Cancel, cx));
+    cx.run_until_parked();
+    assert_eq!(bare.0.installs_stopped.get(), 1);
+    let state = cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone());
+    assert!(matches!(state, LinkState::Refused(_)), "{state:?}");
+}
+
 /// D221: a host that only needs molf is added with the name given; the
 /// name waits for its daemon instead of failing in a notice, since the foot
 /// of the session list already says what is missing.
@@ -517,7 +545,7 @@ fn an_unreachable_host_is_tried_less_often(cx: &mut TestAppContext) {
 
 /// DM20: another host's daemon of another build that this link did not
 /// replace is offered to be replaced — nothing there closes — and is, on
-/// the person's word; under a terminal of that host too, in one click.
+/// the person's word, from its Activity entry, in one click.
 #[gpui_kit::test]
 fn another_hosts_daemon_of_another_build_is_replaced_on_the_persons_word(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"] }"#));
@@ -533,7 +561,7 @@ fn another_hosts_daemon_of_another_build_is_replaced_on_the_persons_word(cx: &mu
     let events = devbox.0.events.borrow().clone().expect("connected");
     events.send(DriverEvent::Closed { intended: true });
     cx.run_until_parked();
-    assert!(has(cx, window, "terminal-reconnect"), "stopped there: Start, one click");
+    assert!(has(cx, window, "activity"), "stopped there: said, with Start");
 
     devbox.0.other_build.set(true);
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.retry_host(1, false, cx)));
@@ -541,27 +569,28 @@ fn another_hosts_daemon_of_another_build_is_replaced_on_the_persons_word(cx: &mu
     let state = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone());
     assert!(matches!(state(cx), crate::gui::host::link::LinkState::Refused(_)));
     assert_eq!(devbox.0.replaced.get(), 0, "nothing replaced behind the person's back");
-    press(cx, window, "terminal-host-act");
+    press(cx, window, "activity");
+    press(cx, window, "activity-0-act-0");
     cx.run_until_parked();
     assert_eq!(devbox.0.replaced.get(), 1);
     assert_eq!(state(cx), crate::gui::host::link::LinkState::Connected);
 }
 
-/// The top bar's problems are every host's daemon's, not only the one
-/// the settings window is about; another host's are named by it.
+/// The Activity button says every host's daemon's conditions, not only
+/// the one the settings window is about.
 #[gpui_kit::test]
 fn the_top_bar_says_every_hosts_problems(cx: &mut TestAppContext) {
     let (devbox, window) = with_devbox(cx);
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_host(devbox, cx)));
-    assert!(!has(cx, window, "config-problems"));
+    assert!(!has(cx, window, "activity"));
     let problem = super::problems::port_taken("wlan0:7600");
     let say = super::problems::say;
     say(cx, crate::gui::table::LOCAL, vec![problem.clone()]);
-    assert!(has(cx, window, "config-problems"), "this machine's, with the settings on devbox");
+    assert!(has(cx, window, "activity"), "this machine's, with the settings on devbox");
     say(cx, crate::gui::table::LOCAL, Vec::new());
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.set_settings_host(0, cx)));
     say(cx, devbox, vec![problem]);
-    assert!(has(cx, window, "config-problems"), "devbox's, with the settings here");
+    assert!(has(cx, window, "activity"), "devbox's, with the settings here");
 }
 
 /// What `ssh` said is shown as it came; molf's own reason is a sentence of

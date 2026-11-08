@@ -3,18 +3,28 @@ package molf.app
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -23,6 +33,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.launch
+import molf.app.ui.ActivityButton
+import molf.app.ui.ActivitySheet
+import molf.app.ui.Ayu
+import molf.app.ui.actLabel
+import molf.app.ui.activityTitle
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import molf.app.ui.HomeScreen
@@ -31,8 +49,10 @@ import molf.app.ui.PairScreen
 import molf.app.ui.SessionMenu
 import molf.app.ui.RenameDialog
 import molf.app.ui.StopDialog
+import molf.app.ui.SendToSheet
 import molf.app.ui.TerminalScreen
-import molf.core.Notice
+import molf.core.ActivityAct
+import molf.core.ActivityKind
 
 /// The whole interface: one screen at a time from the bridge's state.
 @OptIn(ExperimentalComposeUiApi::class)
@@ -57,7 +77,11 @@ fun App(bridge: CoreBridge) {
     }
     MolfTheme {
         BackHandler(enabled = state.screen != Screen.Home) { bridge.back() }
-        state.notice?.let { notice -> NoticeToast(notice, state.noticeOn, onShown = bridge::noticeShown) }
+        var activityOpen by remember { mutableStateOf(false) }
+        val several = state.hosts.size > 1
+        val activityButton: @Composable () -> Unit = { ActivityButton(state.activity) { activityOpen = true } }
+        val snackbars = remember { SnackbarHostState() }
+        Toasts(state.toasts, several, snackbars, onShown = bridge::toastShown, onAct = bridge::act)
         // Test tags reach uiautomator as resource ids: what the live layer
         // taps by (spec/mobile.md, layer 3).
         Box(
@@ -95,6 +119,7 @@ fun App(bridge: CoreBridge) {
                         onReorder = { host, session, index -> bridge.reorder(host, session.id, index) },
                         onSettings = { bridge.show(Screen.Settings) },
                         onRetry = bridge::retry,
+                        activity = activityButton,
                     )
                 }
                 Screen.Settings -> molf.app.ui.SettingsScreen(
@@ -104,6 +129,16 @@ fun App(bridge: CoreBridge) {
                     onVoiceHost = bridge::setVoiceHost,
                 )
                 is Screen.Terminal -> {
+                    // Send a file (story 8): the system's picker, with
+                    // Recent and its screenshots on top; the session is the
+                    // one in front when it was opened.
+                    val pickFiles = rememberLauncherForActivityResult(
+                        ActivityResultContracts.OpenMultipleDocuments(),
+                    ) { uris -> bridge.sendFiles(screen.host, screen.session, uris.map { context.outgoing(it) }) }
+                    val terminalMenu = remember(screen.host) {
+                        val row = menuFor(screen.host)
+                        SessionMenu(row.onRename, row.onResetName, row.onStop, onSendFile = { pickFiles.launch(arrayOf("*/*")) })
+                    }
                     val askMicrophone = rememberLauncherForActivityResult(
                         ActivityResultContracts.RequestPermission(),
                     ) { granted -> if (granted) bridge.startDictation(context) }
@@ -114,8 +149,11 @@ fun App(bridge: CoreBridge) {
                         session = state.sessions[screen.host].orEmpty().firstOrNull { it.id == screen.session },
                         extraKeys = state.extraKeys[screen.host].orEmpty(),
                         textLine = state.textLine,
-                        menu = menuFor(screen.host),
+                        menu = terminalMenu,
                         dictation = dictation,
+                        onFiles = { uris -> bridge.sendFiles(screen.host, screen.session, uris.map { context.outgoing(it) }) },
+                        linkLost = state.hosts.firstOrNull { it.id == screen.host }?.status?.kind.let { it != null && it != molf.core.HostKind.CONNECTED },
+                        activity = activityButton,
                         // Some host hears it, not only this one (D203).
                         voice = screen.host in state.hearing,
                         onMic = {
@@ -135,6 +173,22 @@ fun App(bridge: CoreBridge) {
                     onLink = bridge::pair,
                 )
             }
+            // Shared to molf (story 7): which session of the current host.
+            state.sharing?.let { files ->
+                val current = state.hosts.firstOrNull { it.id == state.current }
+                if (current != null) {
+                    val rows = state.sessions[current.id].orEmpty()
+                    val last = state.lastOpened?.takeIf { it.host == current.id }
+                    val ordered = rows.sortedByDescending { it.id == last?.id }
+                    SendToSheet(
+                        files = files,
+                        hostName = current.name,
+                        sessions = ordered,
+                        onPick = { row -> bridge.shareTo(current.id, row.id) },
+                        onDismiss = bridge::dismissShare,
+                    )
+                }
+            }
             state.renaming?.let { ref ->
                 bridge.sessionRow(ref)?.let { row ->
                     RenameDialog(session = row, onDismiss = bridge::dismissDialog, onRename = { bridge.rename(ref.host, row.id, it) })
@@ -144,6 +198,21 @@ fun App(bridge: CoreBridge) {
                 bridge.sessionRow(stopping.session)?.let { row ->
                     StopDialog(session = row, program = stopping.program, onDismiss = bridge::dismissDialog, onStop = { bridge.stopSession(stopping.session.host, row.id, stopping.incarnation) })
                 }
+            }
+            if (activityOpen) {
+                ActivitySheet(state.activity, several, onAct = { entry, act ->
+                    if (act == ActivityAct.PAIR_AGAIN) activityOpen = false
+                    bridge.act(entry, act)
+                }, onDismiss = { activityOpen = false })
+            }
+            // Over the keys in a terminal — Android puts a Snackbar above
+            // what is at the bottom — and above the keyboard when it is up.
+            SnackbarHost(
+                snackbars,
+                modifier = Modifier.align(Alignment.BottomCenter).imePadding()
+                    .padding(bottom = if (state.screen is Screen.Terminal) 96.dp else 16.dp).testTag("snackbars"),
+            ) { data ->
+                Snackbar(data, containerColor = Ayu.text, contentColor = Ayu.bg, actionColor = androidx.compose.ui.graphics.Color(0xFF1A6FB0))
             }
         }
     }
@@ -162,6 +231,9 @@ private fun ShownTerminal(
     dictation: Dictation?,
     voice: Boolean,
     onMic: () -> Unit,
+    onFiles: (List<android.net.Uri>) -> Unit,
+    linkLost: Boolean,
+    activity: @Composable () -> Unit,
 ) {
     val frame by bridge.frame.collectAsStateWithLifecycle()
     TerminalScreen(
@@ -178,49 +250,40 @@ private fun ShownTerminal(
         voice = voice,
         onMic = onMic,
         onDiscard = bridge::discardDictation,
+        onFiles = onFiles,
+        linkLost = linkLost,
+        activity = activity,
     )
 }
 
-/// A short toast for what the core told (D91): the words are the
-/// interface's, one for each thing that can go wrong.
+/// The entries to pop up once (D342), as Snackbars: each taken off the
+/// queue as it is asked for — the host keeps its own queue and shows one at
+/// a time. A failure with Retry carries it and stays long; a note goes
+/// soon. Whatever a Snackbar's button does is the entry's act, as in the
+/// sheet; one that stays listed is still there after it goes.
 @Composable
-private fun NoticeToast(notice: Notice, daemonOn: String?, onShown: () -> Unit) {
-    val context = LocalContext.current
-    val text = noticeWords(notice, daemonOn)
-    LaunchedEffect(notice) {
-        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-        onShown()
-    }
-}
-
-/// The words of a notice. One about a daemon names its host when the
-/// core gives a name — while there are several (D258); each variant is a
-/// whole string.
-@Composable
-internal fun noticeWords(notice: Notice, daemonOn: String?): String {
-    if (daemonOn != null) {
-        when (notice) {
-            Notice.VOICE_NO_API_KEY -> return stringResource(R.string.voice_no_api_key_on, daemonOn)
-            Notice.VOICE_DISABLED -> return stringResource(R.string.voice_disabled_on, daemonOn)
-            else -> {}
+private fun Toasts(
+    toasts: List<molf.core.ActivityEntry>,
+    several: Boolean,
+    host: SnackbarHostState,
+    onShown: (molf.core.ActivityEntry) -> Unit,
+    onAct: (molf.core.ActivityEntry, ActivityAct) -> Unit,
+) {
+    val next = toasts.firstOrNull() ?: return
+    val scope = rememberCoroutineScope()
+    val message = activityTitle(next, several)
+    val act = next.acts.firstOrNull { it == ActivityAct.RETRY }
+    val label = act?.let { actLabel(it) }
+    LaunchedEffect(next.seq) {
+        onShown(next)
+        scope.launch {
+            val duration = when {
+                act != null -> SnackbarDuration.Long
+                next.kind == ActivityKind.NOTE -> SnackbarDuration.Short
+                else -> SnackbarDuration.Long
+            }
+            val result = host.showSnackbar(message, actionLabel = label, withDismissAction = act != null, duration = duration)
+            if (result == SnackbarResult.ActionPerformed && act != null) onAct(next, act)
         }
     }
-    return stringResource(
-        when (notice) {
-            Notice.INPUT_REJECTED -> R.string.notice_input_rejected
-            Notice.NO_SUCH_SESSION -> R.string.notice_no_such_session
-            Notice.SELECTION_MOVED -> R.string.notice_stale
-            Notice.COPY_FAILED -> R.string.notice_copy_failed
-            Notice.RENAME_REFUSED -> R.string.notice_rename_refused
-            Notice.STOP_REFUSED -> R.string.notice_stop_refused
-            Notice.SPAWN_FAILED -> R.string.notice_spawn_failed
-            Notice.VOICE_NOTHING_HEARD -> R.string.voice_nothing_heard
-            Notice.VOICE_TERMINAL_GONE -> R.string.voice_terminal_gone
-            Notice.VOICE_NO_API_KEY -> R.string.voice_no_api_key
-            Notice.VOICE_DISABLED -> R.string.voice_disabled
-            Notice.VOICE_TOO_LONG -> R.string.voice_too_long
-            Notice.VOICE_REFUSED -> R.string.voice_refused
-            Notice.VOICE_FAILED -> R.string.voice_failed
-        },
-    )
 }

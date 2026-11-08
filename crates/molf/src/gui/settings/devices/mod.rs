@@ -174,12 +174,11 @@ impl SettingsView {
             .into_iter()
             .enumerate()
             .map(|(index, network)| {
-                // Said by the daemon, the same condition the Problems
-                // dialog lists (D330), with its reason under the row.
+                // Said by the daemon, the same condition Activity lists                // dialog lists (D330), with its reason under the row.
                 let key = network.entry.clone().map(|entry| ["net".to_string(), "listen".into(), entry]);
                 let refused = key.as_ref().is_some_and(|key| {
                     let key: Vec<&str> = key.iter().map(String::as_str).collect();
-                    self.conditions.iter().any(|shown| shown.is_about(source, ConfigFile::Daemon, &key))
+                    self.conditions.iter().any(|entry| super::is_about(entry, source, ConfigFile::Daemon, &key))
                 });
                 let line = network_row(index, network, &net, port, status.as_ref(), refused, colors, font.clone());
                 match &key {
@@ -364,7 +363,11 @@ fn confirm_revoke(
                                     Call::RevokeDevice { fingerprint },
                                     move |shell, result, cx| {
                                         if let CallResult::Error(error) = result {
-                                            shell.notice(crate::errors::describe(&error), cx);
+                                            shell.tell(
+                                                molf_core::activity::Kind::Failure,
+                                                crate::errors::describe(&error),
+                                                cx,
+                                            );
                                         }
                                         view.update(cx, |view, cx| view.devices.ask(cx));
                                     },

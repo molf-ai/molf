@@ -12,6 +12,8 @@
 //!   parts (the seat, `ssh`'s questions, a server put there, the name given)
 //!   in [`line::window`] and the phone's background in [`line::phone`];
 //! - [`status`] — how a host stands, as a function of its link;
+//! - [`activity`] — not an automaton: everything a client tells a person
+//!   beside a terminal, one list of entries every client draws alike;
 //! - [`sessions`] — every host's sessions as one list and the person's
 //!   order;
 //! - [`attention`] — what agents and programs ask of the person: notes
@@ -33,6 +35,7 @@
 //! No GPUI, UniFFI, threads, sockets or clock here: time comes in as
 //! events or arguments, and a try's number makes news of an older one stale by type.
 
+pub mod activity;
 pub mod attention;
 pub mod hosts;
 pub mod layout;

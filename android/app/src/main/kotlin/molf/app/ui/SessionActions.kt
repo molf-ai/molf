@@ -45,6 +45,9 @@ class SessionMenu(
     val onRename: (SessionRow) -> Unit,
     val onResetName: (SessionRow) -> Unit,
     val onStop: (SessionRow) -> Unit,
+    /// Send a file (D315, D338): only in the terminal's bar, where the
+    /// session is the one in front — rare enough for ⋮, not a button.
+    val onSendFile: ((SessionRow) -> Unit)? = null,
 )
 
 /// The ⋮ and the menu it drops, anchored under it — the row's own
@@ -70,6 +73,9 @@ fun SessionMenuButton(session: SessionRow, menu: SessionMenu, modifier: Modifier
             fun pick(action: () -> Unit) {
                 open = false
                 action()
+            }
+            menu.onSendFile?.let { send ->
+                Action(stringResource(R.string.send_a_file), "action-send-file") { pick { send(session) } }
             }
             Action(stringResource(R.string.rename), "action-rename") { pick { menu.onRename(session) } }
             Action(stringResource(R.string.reset_name), "action-reset-name") { pick { menu.onResetName(session) } }

@@ -1,24 +1,19 @@
-//! How a host stands, in the window's words — once, for every place
-//! that says it:
-//! the settings sidebar and the host's page, the foot of the session
-//! list and its popover, the window's own bar, a disconnected terminal, the
-//! "Disconnect a host…" picker. A row says only the kind — Connected,
-//! Not connected, Action needed (D254, D260); where the person looks closer
-//! — the popover, the page, the terminal — the reason is one sentence, with
-//! `ssh`'s words as they came, and one action. A place chooses which parts
-//! to show, never its own wording.
+//! How a host stands, in the window's words — once, for every place that
+//! says it: its Activity entry (the button, the list, the window's empty
+//! area), the settings sidebar and the host's page, the "Disconnect a
+//! host…" picker. A row says only the word — Connected, Not connected,
+//! Action needed (D254, D260); where the person looks closer the reason is
+//! one sentence, with `ssh`'s words as they came, and one action. A place
+//! chooses which parts to show, never its own wording.
 //!
-//! The kind, what to do and where it is said are the core's
+//! What the person has to do and what they can do are the core's
 //! (`molf_core::status`), the same as the phone's; the words are here.
 
 use std::{path::Path, time::SystemTime};
 
 use chrono::{Local, TimeZone as _};
+use molf_core::link::{Link, LinkState, Refusal};
 pub use molf_core::status::{Action, Kind};
-use molf_core::{
-    link::{Link, LinkState, Refusal},
-    status::Standing,
-};
 use molf_proto::SessionInfo;
 
 use super::driver::Failure;
@@ -71,31 +66,32 @@ pub fn label(action: Action) -> String {
     }
 }
 
-/// The kind in a word.
-fn word(kind: Kind) -> String {
-    match kind {
-        Kind::Connected => t!("host-connected"),
-        Kind::NotConnected => t!("host-not-connected"),
-        Kind::ActionNeeded => t!("host-action-needed"),
+/// The standing in a word: wait, or act (D254).
+fn word(need: Option<Kind>) -> String {
+    match need {
+        None => t!("host-connected"),
+        Some(Kind::Note | Kind::Progress) => t!("host-not-connected"),
+        Some(Kind::Action | Kind::Failure) => t!("host-action-needed"),
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
-    pub kind: Kind,
-    /// D157's level, for the window's bar: a daemon that did not come up
-    /// is an error, not the grey of "Connecting…".
-    pub level: molf_core::status::Level,
-    /// The kind in a word: beside the host in the sidebar, at the foot
-    /// of the list, in "Disconnect a host…".
+    /// What the person has to do — the kind of its Activity entry; `None`
+    /// while connected.
+    pub need: Option<Kind>,
+    /// The standing in a word: beside the host in the sidebar, in
+    /// "Disconnect a host…".
     pub word: String,
+    /// The few words the Activity button says for it when it is alone
+    /// there: "rednite offline".
+    pub short: String,
     /// The word as the heading of the host's page, with since when,
     /// where that is known (D219).
     pub head: String,
-    /// The reason, as a sentence that names the host: the popover's
-    /// title, the window's bar for this machine, a disconnected terminal,
-    /// the line under the page's heading. Connected has no reason: the
-    /// word itself.
+    /// The reason, as a sentence that names the host: the title of its
+    /// Activity entry, the line under the page's heading. Connected has no
+    /// reason: the word itself.
     pub title: String,
     /// One sentence of molf's own more, where there is one: why the try
     /// failed, what to do by hand, what a restart closes.
@@ -104,21 +100,16 @@ pub struct Status {
     /// or the path a server goes to: data, not a sentence of ours.
     pub said: Option<String>,
     pub action: Option<Action>,
-    /// How far the copy of the server has come, in percent (D212).
-    pub progress: Option<u8>,
-    /// This machine's link leaves the window nothing to show: its bar
-    /// says why.
-    pub bar: bool,
-    /// The list's foot has a line for it (D211). A host merely away
-    /// whose rows are in the list has none: its rows say "offline".
-    pub foot: bool,
 }
 
 impl Status {
-    /// Whether it asks for the attention colour: only what the person has
-    /// to settle (D260).
+    /// Whether only the person can settle it (D260).
     pub fn warns(&self) -> bool {
-        self.kind == Kind::ActionNeeded
+        matches!(self.need, Some(Kind::Action | Kind::Failure))
+    }
+
+    pub fn connected(&self) -> bool {
+        self.need.is_none()
     }
 }
 
@@ -138,20 +129,19 @@ pub struct Context<'a> {
 
 pub fn of(link: &Link, facts: &Context) -> Status {
     let (here, name) = (link.policy().local, facts.name);
-    let Standing { kind, level, action, bar, foot, .. } = molf_core::status::of(link, !facts.sessions.is_empty());
-    let word = word(kind);
+    let standing = molf_core::status::of(link);
+    let (need, action) = (standing.need, standing.action);
+    let word = word(need);
+    let short = short(standing.reason, here, name);
     let blank = |title: String| Status {
-        kind,
-        level,
+        need,
         head: word.clone(),
         word: word.clone(),
+        short: short.clone(),
         title,
         detail: None,
         said: None,
         action,
-        progress: None,
-        bar,
-        foot,
     };
     // `ssh`'s words in their block; molf's own reason is a sentence.
     let split =
@@ -241,13 +231,35 @@ pub fn of(link: &Link, facts: &Context) -> Status {
             let (detail, said) = split(failure);
             Status { detail, said, ..blank(t!("host-install-failed-title", host = name)) }
         }
-        LinkState::Installing { done, missing } => {
+        LinkState::Installing { missing, .. } => {
             let path = match missing {
                 Refusal::ServerMissing { path, .. } => Some(path.clone()),
                 Refusal::OtherBuild { .. } => None,
             };
-            Status { said: path, progress: Some(*done), ..blank(t!("host-installing-title", host = name)) }
+            Status { said: path, ..blank(t!("host-installing-title", host = name)) }
         }
+    }
+}
+
+/// What the Activity button says for a host standing alone there: a few
+/// words, the reason's sentence being for the list.
+fn short(reason: molf_core::status::Reason, here: bool, name: &str) -> String {
+    use molf_core::status::Reason::*;
+    match reason {
+        Connected => t!("host-connected"),
+        Connecting if here => t!("activity-connecting"),
+        Connecting => t!("activity-host-connecting", host = name),
+        Retrying | Away | Paused if here => t!("activity-reconnecting"),
+        Retrying | Away | Paused => t!("activity-host-offline", host = name),
+        Stopped => t!("activity-host-stopped", host = name),
+        Installing => t!("activity-host-installing", host = name),
+        InstallFailed => t!("activity-host-install-failed", host = name),
+        Failed | SeatTaken | NoSessionList if here => t!("activity-here-failed"),
+        Failed | SeatTaken | NoSessionList => t!("activity-host-offline", host = name),
+        OtherBuildHere => t!("activity-here-other-build"),
+        OtherBuildKept => t!("activity-host-other-build", host = name),
+        ServerMissing => t!("activity-host-needs-molf", host = name),
+        SignInFailed | NotLetIn => t!("activity-host-sign-in", host = name),
     }
 }
 
@@ -289,23 +301,21 @@ mod tests {
         link
     }
 
-    /// A host away says its kind wherever it is shown — a wait, not in
-    /// the attention colour — and only another host with no rows has a
-    /// line at the foot.
+    /// A host away says its word wherever it is shown — a wait, not in
+    /// the attention colour.
     #[test]
     fn a_state_has_one_word() {
         let status = of(&lost(Reach::Ssh { destination: "devbox".into() }), &facts());
         assert_eq!(status.word, t!("host-not-connected"));
-        assert_eq!(status.kind, Kind::NotConnected);
+        assert_eq!(status.need, Some(Kind::Note));
         assert!(!status.warns());
         assert_eq!(status.title, t!("host-cant-reach-title", host = "devbox"));
+        assert_eq!(status.short, t!("activity-host-offline", host = "devbox"));
         assert_eq!(status.action, Some(Action::Retry));
-        assert!(status.foot && !status.bar);
         assert_ne!(status.head, status.word, "the page says since when");
 
         let status = of(&lost(Reach::Local), &facts());
         assert_eq!(status.word, t!("host-not-connected"));
-        assert!(status.bar && !status.foot, "this machine's bar says it");
     }
 
     /// This machine's daemon waiting at its start for the keyring's
@@ -318,7 +328,7 @@ mod tests {
         let status = of(&here, &alone);
         assert_eq!(status.title, t!("daemon-keyring-wait"));
         assert_eq!(status.detail, Some(t!("daemon-keyring-wait-detail")));
-        assert_eq!(status.kind, Kind::NotConnected);
+        assert_eq!(status.need, Some(Kind::Note));
         assert_eq!(
             of(&here, &Context { keyring_wait: true, ..facts() }).title,
             t!("daemon-keyring-wait-on", host = "devbox")
@@ -356,7 +366,6 @@ mod tests {
         assert!(status.warns());
         assert_eq!((status.title, status.detail), (t!("window-other-build"), None));
         assert_eq!(status.action, Some(Action::Reopen));
-        assert!(status.foot && !status.bar);
         let mut far = link(Reach::Ssh { destination: "x".into() });
         far.apply(window::Event::Refused(1, other()));
         assert!(of(&far, &facts()).action.is_some_and(Action::replaces));

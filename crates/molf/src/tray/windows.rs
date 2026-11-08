@@ -42,13 +42,14 @@ use windows_sys::Win32::{
     },
 };
 
-use super::{Actions, Icon, Message, Summary, dot, follow};
+use super::{Actions, Dot, Icon, Message, Summary, dot, follow};
 use crate::t;
 
 /// The shell's callback: a click, a key or the menu key on the icon.
 const CALLBACK: u32 = WM_APP + 1;
 /// A new summary from the list's thread: sessions in `wparam`, waiting in
-/// the low half of `lparam`, attention in its bit 31.
+/// the low half of `lparam`, the dot in its bits 29–30 (none, or its place
+/// in `Dot::ALL` plus one).
 const SHOW: u32 = WM_APP + 2;
 /// The socket closed, or the daemon asked the tray to leave.
 const CLOSE: u32 = WM_APP + 3;
@@ -64,7 +65,8 @@ struct State {
     actions: Arc<Actions>,
     summary: Summary,
     plain: HICON,
-    marked: HICON,
+    /// One per colour of the dot, in `Dot::ALL`'s order.
+    marked: [HICON; 3],
     taskbar_created: u32,
 }
 
@@ -109,7 +111,7 @@ pub fn run(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
         tracing::warn!("tray: no window for the icon: {}", std::io::Error::last_os_error());
         return 0;
     }
-    let (plain, marked) = (icon(false), icon(true));
+    let (plain, marked) = (icon(None), Dot::ALL.map(|dot| icon(Some(dot))));
     // SAFETY: a NUL-terminated name.
     let taskbar_created = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
     STATE.with(|state| {
@@ -132,7 +134,9 @@ pub fn run(actions: Arc<Actions>, messages: Receiver<Message>) -> i32 {
             DispatchMessageW(&message);
         }
         DestroyIcon(plain);
-        DestroyIcon(marked);
+        for icon in marked {
+            DestroyIcon(icon);
+        }
     }
     0
 }
@@ -143,7 +147,8 @@ struct Handle(usize);
 impl Icon for Handle {
     fn show(&self, summary: Summary) {
         let wparam = summary.sessions;
-        let lparam = (summary.waiting.min(0x7fff_ffff) as isize) | if summary.attention { 1 << 31 } else { 0 };
+        let dot = summary.dot.map_or(0, |dot| dot.index() + 1);
+        let lparam = (summary.waiting.min(0x1fff_ffff) as isize) | ((dot as isize) << 29);
         // SAFETY: a message to a window of this process.
         unsafe { PostMessageW(self.0 as HWND, SHOW, wparam, lparam) };
     }
@@ -189,7 +194,7 @@ fn filled(hwnd: HWND) -> NOTIFYICONDATAW {
     data.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     STATE.with(|state| {
         if let Some(state) = state.borrow().as_ref() {
-            data.hIcon = if state.summary.attention { state.marked } else { state.plain };
+            data.hIcon = state.summary.dot.map_or(state.plain, |dot| state.marked[dot.index()]);
             let tip = format!("{}\n{}", t!("tray-title"), t!("tray-sessions", count = state.summary.sessions));
             for (slot, unit) in data.szTip.iter_mut().zip(tip.encode_utf16().take(127)) {
                 *slot = unit;
@@ -207,8 +212,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wparam: WPARAM, lp
                 if let Some(state) = state.borrow_mut().as_mut() {
                     state.summary = Summary {
                         sessions: wparam,
-                        waiting: (lparam & 0x7fff_ffff) as usize,
-                        attention: lparam & (1 << 31) != 0,
+                        waiting: (lparam & 0x1fff_ffff) as usize,
+                        dot: match (lparam >> 29) & 0b11 {
+                            0 => None,
+                            at => Dot::ALL.get(at as usize - 1).copied(),
+                        },
                     };
                 }
             });
@@ -301,7 +309,7 @@ fn menu(hwnd: HWND) {
 /// The tray picture at the size of a small icon (`SM_CXSMICON`: 16 px at
 /// 100 %, 24 at 150 %), with the attention dot when `marked`. Scaled from
 /// the 64 px `assets/tray.png` the Linux tray shows, by averaging.
-fn icon(marked: bool) -> HICON {
+fn icon(marked: Option<Dot>) -> HICON {
     // SAFETY: a plain query.
     let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64) as usize;
     let rgba = scaled(size, marked);
@@ -338,7 +346,7 @@ fn icon(marked: bool) -> HICON {
 /// `assets/tray.png` at `size`² RGBA, each pixel the average of the source
 /// pixels under it, weighted by their alpha; the dot drawn at the end, at
 /// the target size, so it stays round.
-fn scaled(size: usize, marked: bool) -> Vec<u8> {
+fn scaled(size: usize, marked: Option<Dot>) -> Vec<u8> {
     let decoder = png::Decoder::new(std::io::Cursor::new(include_bytes!("../../assets/tray.png")));
     let mut reader = decoder.read_info().expect("the tray icon ships inside the binary");
     let mut source = vec![0; reader.output_buffer_size().expect("a small image")];
@@ -366,7 +374,10 @@ fn scaled(size: usize, marked: bool) -> Vec<u8> {
             } else {
                 [0, 0, 0, 0]
             };
-            let pixel = if marked { dot(size as f32, x as f32 + 0.5, y as f32 + 0.5).unwrap_or(pixel) } else { pixel };
+            let pixel = match marked {
+                Some(color) => dot(color, size as f32, x as f32 + 0.5, y as f32 + 0.5).unwrap_or(pixel),
+                None => pixel,
+            };
             out[(y * size + x) * 4..][..4].copy_from_slice(&pixel);
         }
     }
@@ -379,7 +390,7 @@ mod tests {
 
     #[test]
     fn the_icon_scales_and_the_mark_changes_only_a_corner() {
-        let (plain, marked) = (scaled(16, false), scaled(16, true));
+        let (plain, marked) = (scaled(16, None), scaled(16, Some(Dot::Waiting)));
         assert_eq!(plain.len(), 16 * 16 * 4);
         let pixel = |rgba: &[u8], x: usize, y: usize| rgba[(y * 16 + x) * 4..][..4].to_vec();
         assert_eq!(pixel(&plain, 2, 2), pixel(&marked, 2, 2), "the top left is untouched");

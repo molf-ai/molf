@@ -8,6 +8,7 @@ use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 
 use molf_client::Client;
 use molf_core::{
+    activity::{Refused, Voice},
     attention::{self, Ask},
     link, lists,
     order::Order,
@@ -19,6 +20,7 @@ use molf_tls::{Fingerprint, Identity, PairingLink};
 use parking_lot::Mutex;
 
 use crate::{
+    activity::{ActivityAct, ActivityEntry, Feed, Then, Told},
     host::{HostLink, connect_first},
     store::{Storage, Stored, StoredHost},
     types::*,
@@ -43,14 +45,20 @@ pub trait Listener: Send + Sync {
     fn screen_changed(&self, host: String, session: u64);
     /// The host's extra key rows arrived or changed (MB6).
     fn settings_changed(&self, host: String);
-    /// Something did not happen (D91); the interface finds the words.
-    fn notice(&self, host: String, notice: Notice);
+    /// The Activity list changed (D342): every entry, most urgent first.
+    /// Told from several threads: one with a `revision` lower than the
+    /// last taken is older, and is dropped.
+    fn activity_changed(&self, revision: u64, entries: Vec<ActivityEntry>);
+    /// An entry to pop up once, as a Snackbar: news, a refusal, a failure
+    /// the person caused just now. One that is also listed stays there
+    /// after the Snackbar goes.
+    fn toast(&self, entry: ActivityEntry);
     /// An agent waits for an answer or has finished, unseen, or a program
     /// asked for a notification (MB9): the interface posts one per session,
     /// replaced. One of `agent` — what it needs and in its own words (D299)
     /// — and `notice` — the program's words (D300) — says what about.
     /// `host_name` names the session's computer only while the phone knows
-    /// several (D157, the rule of `daemon_on`): with one, it says nothing
+    /// several (D157, D258): with one, it says nothing
     /// the person does not know.
     fn attention(
         &self,
@@ -65,20 +73,9 @@ pub trait Listener: Send + Sync {
     fn attention_gone(&self, host: String, session: u64);
     /// A dictation ended (MB12): `text` recognised, or empty when nothing
     /// was; `delivered` is whether it went into its session — otherwise
-    /// the text is the interface's to keep in the clipboard. `notice` is
-    /// what to tell the person, one of the `Voice…` ones, or `None` when
-    /// there is nothing to. `daemon_on` names the host whose daemon the
-    /// notice is about, by its name, only while there are several (D258):
-    /// with one, "the daemon" says it all.
-    fn dictation_done(
-        &self,
-        host: String,
-        session: u64,
-        text: String,
-        delivered: bool,
-        notice: Option<Notice>,
-        daemon_on: Option<String>,
-    );
+    /// the text is the interface's to keep in the clipboard. What to tell
+    /// the person comes as a `toast`, naming the host that heard it.
+    fn dictation_done(&self, host: String, session: u64, text: String, delivered: bool);
     /// A Stop found `program` running in the session (S2, D302) — empty
     /// when the daemon could not read its name: the interface asks the
     /// person, and a yes is `stop_session` of this `incarnation`.
@@ -123,6 +120,12 @@ pub(crate) struct Inner {
     pub(crate) showing: Mutex<Option<Key>>,
     /// The recording under way: its target, and the PCM so far (MB12).
     pub(crate) dictation: Mutex<Option<crate::dictation::Dictation>>,
+    /// What the phone tells the person beside a terminal, and the batches
+    /// of files behind it (D342). Taken alone, like the three above, and
+    /// let go before the interface is told.
+    pub(crate) feed: Mutex<Feed>,
+    /// Held by the batch of files being sent: the next waits for it.
+    pub(crate) files_lane: Mutex<()>,
 }
 
 /// The core. One per process, made by the interface with its storage and
@@ -156,6 +159,8 @@ impl Core {
                 presence: Mutex::new(Default::default()),
                 showing: Mutex::new(None),
                 dictation: Mutex::new(None),
+                feed: Mutex::new(Feed::default()),
+                files_lane: Mutex::new(()),
             }),
         })
     }
@@ -335,6 +340,7 @@ impl Core {
         };
         self.inner.write(write);
         self.disconnect_host(fingerprint);
+        self.inner.activity(|feed| feed.forget_host(&host));
         let effects = self.inner.lists.lock().apply(lists::Event::Dropped(host.clone()));
         // Its notes go with it.
         self.inner.lists_did(effects);
@@ -454,13 +460,13 @@ impl Core {
                 CoreError::Failed
             }
         };
-        self.inner.listener.notice(host, Notice::SpawnFailed);
+        self.inner.say(crate::activity::refusal(Refused::Spawn));
         Err(failed)
     }
 
     /// A name of the person's; `None` puts the automatic one back (P10).
     pub fn rename(&self, host: String, session: u64, name: Option<String>) {
-        self.inner.call(&host, Call::Rename { session: SessionId(session), name }, Notice::RenameRefused);
+        self.inner.call(&host, Call::Rename { session: SessionId(session), name }, Refused::Rename);
     }
 
     /// The row dragged to `index` of its host's list, counted once it is
@@ -484,15 +490,15 @@ impl Core {
         };
         let Some(fingerprint) = Fingerprint::parse(&host) else { return };
         let Some(client) = self.inner.links.lock().get(&fingerprint).and_then(HostLink::client) else { return };
-        let listener = self.inner.listener.clone();
+        let inner = self.inner.clone();
         let call = Call::Kill { session: SessionId(session), incarnation, if_idle: true };
         client.request_with(call, move |result| {
             let CallResult::Error(error) = result else { return };
             match sessions::stop_refused(&error) {
-                Some(program) => listener.stop_asked(host, session, incarnation, program),
+                Some(program) => inner.listener.stop_asked(host, session, incarnation, program),
                 None => {
                     tracing::warn!("stop refused: {error}");
-                    listener.notice(host, Notice::refused(&error, Notice::StopRefused));
+                    inner.say(crate::activity::refusal(crate::activity::refused(&error, Refused::Stop)));
                 }
             }
         });
@@ -505,6 +511,23 @@ impl Core {
         self.with_link(&host, |link| {
             link.send(Call::Kill { session: SessionId(session), incarnation, if_idle: false })
         });
+    }
+
+    /// Every Activity entry, most urgent first (D342): what the interface
+    /// draws before the first `activity_changed`.
+    pub fn activity(&self) -> Vec<ActivityEntry> {
+        let list = self.inner.feed.lock().list();
+        self.inner.shown(&list)
+    }
+
+    /// A button of Activity entry `seq`: Try now, Retry, Stop, a cross.
+    /// Pair again is the interface's own — the pairing screen.
+    pub fn act(&self, seq: u64, act: ActivityAct) {
+        match self.inner.activity(|feed| feed.act(seq, act)) {
+            Some(Then::Send(batch)) => self.inner.send_batch(batch),
+            Some(Then::TryHost(host)) => self.retry_host(host),
+            None => {}
+        }
     }
 
     /// The person looked at this session (P36): told once until its daemon
@@ -534,42 +557,27 @@ impl Core {
 
     /// Runs `f` on the host's link under `links`: `f` does not wait.
     pub(crate) fn with_link_value<T>(&self, host: &str, f: impl FnOnce(&HostLink) -> T) -> Option<T> {
-        let fingerprint = Fingerprint::parse(host)?;
-        let links = self.inner.links.lock();
-        links.get(&fingerprint).map(f)
+        self.inner.with_link_value(host, f)
     }
 
     pub(crate) fn with_link(&self, host: &str, f: impl FnOnce(&HostLink)) {
-        let Some(fingerprint) = Fingerprint::parse(host) else { return };
-        let links = self.inner.links.lock();
-        if let Some(link) = links.get(&fingerprint) {
-            f(link);
-        }
+        self.inner.with_link_value(host, f);
     }
 
-    /// Something to tell the person (D91).
-    pub(crate) fn notify(&self, host: String, notice: Notice) {
-        self.inner.listener.notice(host, notice);
+    /// A call the daemon refused, said to the person (D91).
+    pub(crate) fn refused(&self, refused: Refused) {
+        self.inner.say(crate::activity::refusal(refused));
     }
 
     /// What the person typed or pasted: it goes to the pty and ends a
     /// selection, as on the desk (T5).
     pub(crate) fn input(&self, host: &str, session: u64, event: InputEvent) {
-        self.inner.person_here();
-        // Typing into it is looking at it (S10), as on the desk.
-        let looked = attention::Event::Looked(Key::new(host, session));
-        let effects = self.inner.lists.lock().apply(lists::Event::Attention(looked));
-        self.inner.lists_did(effects);
-        let incarnation = self.incarnation(host, session);
-        self.with_link(host, |link| {
-            link.select(SessionId(session), |showing| showing.selection = None);
-            link.input(SessionId(session), incarnation, event);
-        });
+        self.inner.input(host, session, event);
     }
 
     /// The incarnation input to this session is stamped with (PR12).
     pub(crate) fn incarnation(&self, host: &str, session: u64) -> Option<u32> {
-        self.inner.lists.lock().sessions().incarnation(&Key::new(host, session))
+        self.inner.incarnation(host, session)
     }
 
     /// The phone's identity, made at the first pairing (D126).
@@ -643,6 +651,78 @@ pub(crate) struct Snapshot {
 }
 
 impl Inner {
+    /// Runs `f` on the host's link under `links`: `f` does not wait.
+    pub(crate) fn with_link_value<T>(&self, host: &str, f: impl FnOnce(&HostLink) -> T) -> Option<T> {
+        let fingerprint = Fingerprint::parse(host)?;
+        let links = self.links.lock();
+        links.get(&fingerprint).map(f)
+    }
+
+    /// The connection to `host`, while its link serves.
+    pub(crate) fn client(&self, host: &str) -> Option<Arc<Client>> {
+        self.with_link_value(host, HostLink::client).flatten()
+    }
+
+    /// What the person typed or pasted, or what the phone pastes for them:
+    /// it goes to the pty and ends a selection, as on the desk (T5).
+    pub(crate) fn input(self: &Arc<Self>, host: &str, session: u64, event: InputEvent) {
+        self.person_here();
+        // Typing into it is looking at it (S10), as on the desk.
+        let looked = attention::Event::Looked(Key::new(host, session));
+        let effects = self.lists.lock().apply(lists::Event::Attention(looked));
+        self.lists_did(effects);
+        let incarnation = self.incarnation(host, session);
+        self.with_link_value(host, |link| {
+            link.select(SessionId(session), |showing| showing.selection = None);
+            link.input(SessionId(session), incarnation, event);
+        });
+    }
+
+    /// The incarnation input to this session is stamped with (PR12).
+    pub(crate) fn incarnation(&self, host: &str, session: u64) -> Option<u32> {
+        self.lists.lock().sessions().incarnation(&Key::new(host, session))
+    }
+
+    /// `f` on the Activity feed, and the interface told what changed once
+    /// the feed is let go.
+    pub(crate) fn activity<T>(&self, f: impl FnOnce(&mut Feed) -> T) -> T {
+        let (out, told) = self.feed.lock().change(f);
+        self.tell(told);
+        out
+    }
+
+    /// Something said once: a toast (D342).
+    pub(crate) fn say(&self, entry: crate::activity::Entry) {
+        self.activity(|feed| feed.say(entry));
+    }
+
+    /// How a dictation heard by `host` ended, said once.
+    pub(crate) fn said_of_voice(&self, host: &str, voice: Voice) {
+        self.say(crate::activity::voice(host, voice));
+    }
+
+    /// The feed's news, told: the list under its number, then the toasts.
+    fn tell(&self, told: Told) {
+        if let Some((revision, list)) = told.list {
+            self.listener.activity_changed(revision, self.shown(&list));
+        }
+        for toast in self.shown(&told.toasts) {
+            self.listener.toast(toast);
+        }
+    }
+
+    /// Entries as the interface draws them, with the names of their hosts
+    /// and sessions. `links`, `stored` and `lists` are taken one at a time.
+    pub(crate) fn shown(&self, entries: &[crate::activity::Entry]) -> Vec<ActivityEntry> {
+        let host_name = |host: &str| {
+            let live = Fingerprint::parse(host).and_then(|fp| self.links.lock().get(&fp).and_then(HostLink::name));
+            live.or_else(|| self.stored.lock().hosts.iter().find(|h| h.fingerprint == host).map(|h| h.name.clone()))
+        };
+        let session_name =
+            |key: &Key| self.lists.lock().sessions().get(key).map(|s| s.name.clone()).filter(|n| !n.is_empty());
+        entries.iter().filter_map(|entry| crate::activity::shown(entry, host_name, session_name)).collect()
+    }
+
     /// The state as it stands, to be written once `stored` is let go. The
     /// guard is asked for so the number is taken under the lock: numbers
     /// then follow the order of the changes.
@@ -856,18 +936,23 @@ impl Inner {
 
     /// A call whose refusal is `refused`, told; its success needs no
     /// answer.
-    fn call(&self, host: &str, call: Call, refused: Notice) {
+    fn call(self: &Arc<Self>, host: &str, call: Call, refused: Refused) {
         let Some(fingerprint) = Fingerprint::parse(host) else { return };
         let client = self.links.lock().get(&fingerprint).and_then(HostLink::client);
-        let (listener, host) = (self.listener.clone(), host.to_string());
+        let inner = self.clone();
         if let Some(client) = client {
             client.request_with(call, move |result| {
                 if let CallResult::Error(error) = result {
                     tracing::warn!("refused: {error}");
-                    listener.notice(host, Notice::refused(&error, refused));
+                    inner.say(crate::activity::refusal(crate::activity::refused(&error, refused)));
                 }
             });
         }
+    }
+
+    /// How `host` stands now, in the Activity list.
+    pub(crate) fn link_entry(&self, host: &str, entry: Option<crate::activity::Entry>) {
+        self.activity(|feed| feed.link(host, entry));
     }
 }
 
@@ -923,7 +1008,8 @@ mod tests {
         fn sessions_changed(&self, _: String) {}
         fn screen_changed(&self, _: String, _: u64) {}
         fn settings_changed(&self, _: String) {}
-        fn notice(&self, _: String, _: Notice) {}
+        fn activity_changed(&self, _: u64, _: Vec<ActivityEntry>) {}
+        fn toast(&self, _: ActivityEntry) {}
         fn attention(
             &self,
             _: String,
@@ -935,7 +1021,7 @@ mod tests {
         ) {
         }
         fn attention_gone(&self, _: String, _: u64) {}
-        fn dictation_done(&self, _: String, _: u64, _: String, _: bool, _: Option<Notice>, _: Option<String>) {}
+        fn dictation_done(&self, _: String, _: u64, _: String, _: bool) {}
         fn stop_asked(&self, _: String, _: u64, _: u32, _: String) {}
     }
 

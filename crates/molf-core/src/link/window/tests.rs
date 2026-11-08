@@ -208,7 +208,7 @@ fn this_machines_failure_opens_the_window() {
     let mut link = here();
     link.apply(L::Start);
     let failure = Failure::Here("no socket".into());
-    assert_eq!(link.apply(L::Failed(1, failure.clone(), T0)), [Effect::ShowWindow { list: false }, changed()]);
+    assert_eq!(link.apply(L::Failed(1, failure.clone(), T0)), [Effect::ShowWindow, changed()]);
     assert_eq!(link.state(), &LinkState::Failed(failure));
 }
 
@@ -231,7 +231,7 @@ fn a_restart_tries_for_the_next_daemon() {
     let a = link.attempt();
     link.apply(L::Fired(Timer::Retry(a), T0));
     let a = link.attempt();
-    assert!(link.apply(L::Failed(a, Failure::Here("busy".into()), T0)).contains(&Effect::ShowWindow { list: false }));
+    assert!(link.apply(L::Failed(a, Failure::Here("busy".into()), T0)).contains(&Effect::ShowWindow));
 }
 
 /// D313: for `RESTART_HOLD` after a restart the window starts no daemon —
@@ -259,7 +259,7 @@ fn a_restart_holds_the_start_for_whoever_restarted() {
         assert_eq!(starts(&link.apply(L::Fired(Timer::Retry(a), T0))), [false], "only connects");
         let a = link.attempt();
         let failed = link.apply(L::Failed(a, Failure::Here("no daemon".into()), T0));
-        assert!(!failed.contains(&Effect::ShowWindow { list: false }), "held tries spend nothing");
+        assert!(!failed.contains(&Effect::ShowWindow), "held tries spend nothing");
     }
     link.apply(L::Fired(Timer::Hold, T0));
     let a = link.attempt();
@@ -289,9 +289,9 @@ fn a_restart_is_quiet_for_its_first_seconds() {
     assert!(restarted.contains(&Effect::Link(E::Schedule(Timer::Grace, crate::link::RESTART_GRACE))), "{restarted:?}");
     let a = link.attempt();
     link.apply(L::Closed { attempt: a, intended: false, at: T0 });
-    assert_eq!(crate::status::of(&link.link, true).kind, crate::status::Kind::Connected);
+    assert_eq!(crate::status::of(&link.link).need, None);
     assert!(link.apply(L::Fired(Timer::Grace, T0)).contains(&changed()), "the window is drawn again");
-    assert_eq!(crate::status::of(&link.link, true).kind, crate::status::Kind::NotConnected);
+    assert_eq!(crate::status::of(&link.link).need, Some(crate::status::Kind::Note));
 }
 
 /// PR16, D105: stopped on purpose, this machine's daemon takes molf with
@@ -385,7 +385,7 @@ fn no_list_is_said() {
     link.apply(L::Reached(1));
     link.apply(Event::Seat(1, Seat::Taken));
     let effects = link.apply(L::Synced(1, Err(None), T0));
-    assert!(effects.contains(&Effect::ShowWindow { list: false }));
+    assert!(effects.contains(&Effect::ShowWindow));
     assert_eq!(link.state(), &LinkState::NoSessionList(None));
     // An answer of a connection that is over is no news.
     link.apply(L::Closed { attempt: 1, intended: false, at: T0 });
@@ -402,6 +402,27 @@ fn no_list_is_said() {
 }
 
 /// D212, D245: a missing server that this machine's runs as is put there
+/// D345: Stop ends the copy and says what is true — the server is still
+/// not there — not that something failed; the copy's last word changes
+/// nothing, and Try again copies anew.
+#[test]
+fn a_stopped_copy_is_a_missing_server_and_try_again_copies() {
+    let missing = Refusal::ServerMissing { build: "b".into(), platform: "Linux x86_64".into(), path: "/p".into() };
+    let mut link = far_on(Some("Linux x86_64"), false);
+    link.apply(L::Start);
+    link.apply(Event::Refused(1, missing.clone()));
+    link.apply(Event::Installing { sent: 50, size: 100 });
+    assert!(link.apply(Event::StopInstall).contains(&Effect::StopInstall));
+    assert_eq!(link.state(), &LinkState::Refused(missing.clone()));
+    link.apply(Event::Installed(Err(Failure::Closed)));
+    assert_eq!(link.state(), &LinkState::Refused(missing.clone()), "the killed copy's outcome is nobody's");
+    assert!(!link.apply(Event::StopInstall).contains(&Effect::StopInstall), "nothing to stop");
+
+    link.apply(L::TryNow { replace: false });
+    let a = link.attempt();
+    assert_eq!(link.apply(Event::Refused(a, missing))[0], Effect::Install("/p".into()));
+}
+
 /// once a run; a copy that fails says why, and Try again copies again.
 #[test]
 fn a_missing_server_is_put_there_once() {
@@ -410,7 +431,7 @@ fn a_missing_server_is_put_there_once() {
     link.apply(L::Start);
     assert_eq!(link.apply(Event::Refused(1, missing.clone()))[0], Effect::Install("/p".into()));
     link.apply(Event::Installing { sent: 50, size: 100 });
-    assert_eq!(link.state(), &LinkState::Installing { done: 50, missing: missing.clone() });
+    assert_eq!(link.state(), &LinkState::Installing { sent: 50, size: 100, missing: missing.clone() });
     link.apply(Event::Installed(Err(Failure::NoAnswer)));
     assert_eq!(link.state(), &LinkState::InstallFailed { failure: Failure::NoAnswer, missing: missing.clone() });
     link.apply(L::TryNow { replace: false });

@@ -327,6 +327,10 @@ commands! {
         SendKeystroke (keystroke: String) in "Terminal" needs [Terminal], hidden => "cmd-terminal-send-keystroke";
         Copy () in "Terminal" needs [Terminal] => "cmd-terminal-copy";
         Paste () in "Terminal" needs [Terminal] => "cmd-terminal-paste";
+        /// A file of this machine into the session: to its computer when
+        /// that is another one, and its path into the terminal (D315). No
+        /// key by default; the palette has it.
+        SendFile () in "Terminal" needs [Terminal] => "cmd-terminal-send-file";
         Find () in "Terminal" needs [Terminal] => "cmd-terminal-find";
         FindNext () in "SearchBar" needs [Terminal], hidden => "cmd-terminal-find-next";
         FindPrevious () in "SearchBar" needs [Terminal], hidden => "cmd-terminal-find-previous";
@@ -359,6 +363,13 @@ commands! {
         ZoomOut () => "cmd-appearance-zoom-out";
         /// Back to 100%: the key leaves `settings.json`.
         ResetZoom () => "cmd-appearance-reset-zoom";
+    }
+
+    activity {
+        /// The list of everything molf has to say beside the terminals —
+        /// tasks, what needs the person, what did not work (D342); the
+        /// same as a click on its button in the top bar.
+        Toggle () => "cmd-activity-toggle";
     }
 
     settings {

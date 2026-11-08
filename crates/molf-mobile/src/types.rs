@@ -124,7 +124,8 @@ pub struct ExtraKeyRow {
     pub keys: Vec<ExtraKeyInfo>,
 }
 
-/// Whether to wait or to act (D254, D260): `molf_core::status::Kind`.
+/// Whether to wait or to act (D254, D260): what the core's standing asks
+/// of the person (`molf_core::status::Standing::need`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum HostKind {
     Connected,
@@ -138,9 +139,12 @@ pub enum HostKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum HostReason {
     Connected,
-    /// A try is under way.
+    /// The first seconds of a link lost or not yet made: the quick tries
+    /// (D238), or a return from the background. Said only under the host's
+    /// name — a short drop is not worth a screen (D342).
     Connecting,
-    /// Out of reach between tries, or let go in the background.
+    /// Still out of reach after the quick tries: the screen says so, with
+    /// Try now, whether or not a slow try is under way.
     Away,
     /// The daemon answered and would not let this phone in: it is no
     /// longer paired there (D250). Not tried again until Pair again.
@@ -167,23 +171,19 @@ impl HostStatus {
     /// A host with no link yet: out of reach, and a tap tries now.
     pub const NO_LINK: Self =
         Self { kind: HostKind::NotConnected, reason: HostReason::Away, action: Some(HostAction::TryAgain) };
-}
 
-impl From<molf_core::status::Standing> for HostStatus {
-    fn from(standing: molf_core::status::Standing) -> Self {
-        use molf_core::status::{Action, Kind, Reason};
-        let kind = match standing.kind {
-            Kind::Connected => HostKind::Connected,
-            Kind::NotConnected => HostKind::NotConnected,
-            Kind::ActionNeeded => HostKind::ActionNeeded,
-        };
-        let reason = match standing.reason {
-            Reason::Connected => HostReason::Connected,
-            // The phone says every try as it makes it, the retries of a
-            // host out of reach too (its words since MB7).
-            Reason::Connecting | Reason::Retrying => HostReason::Connecting,
-            Reason::NotLetIn => HostReason::NotPaired,
-            _ => HostReason::Away,
+    /// How the host of `link` stands on the phone.
+    pub fn of(link: &molf_core::link::Link) -> Self {
+        Self::from_standing(molf_core::status::of(link), quick(link))
+    }
+
+    /// `quick`: the link is within its quick tries (`quick`).
+    pub(crate) fn from_standing(standing: molf_core::status::Standing, quick: bool) -> Self {
+        use molf_core::status::{Action, Kind};
+        let kind = match standing.need {
+            None => HostKind::Connected,
+            Some(Kind::Note | Kind::Progress) => HostKind::NotConnected,
+            Some(Kind::Action | Kind::Failure) => HostKind::ActionNeeded,
         };
         // Starting a daemon and replacing one are the window's: done over
         // `ssh`, which the phone has not.
@@ -192,7 +192,31 @@ impl From<molf_core::status::Standing> for HostStatus {
             Action::Pair => Some(HostAction::PairAgain),
             Action::Start | Action::Bring | Action::Reopen => None,
         });
-        Self { kind, reason, action }
+        Self { kind, reason: host_reason(standing.reason, quick), action }
+    }
+}
+
+/// Whether a link not serving is still in its first seconds: the quick
+/// tries a lost link makes before it settles to once a minute (D222,
+/// D238). The phone says only "Connecting…" meanwhile; after, the screen
+/// is the matter (D342).
+pub(crate) fn quick(link: &molf_core::link::Link) -> bool {
+    link.tries() < molf_core::retry::QUICK_TRIES
+}
+
+/// The core's reason as the phone words it.
+pub(crate) fn host_reason(reason: molf_core::status::Reason, quick: bool) -> HostReason {
+    use molf_core::status::Reason;
+    match reason {
+        Reason::Connected => HostReason::Connected,
+        // A return from the background tries at once: not worth a screen
+        // that would flash by.
+        Reason::Connecting | Reason::Paused => HostReason::Connecting,
+        // Every try of the first few, and the waits between them, read
+        // alike: one line that does not flicker with each try.
+        Reason::Retrying | Reason::Away if quick => HostReason::Connecting,
+        Reason::NotLetIn => HostReason::NotPaired,
+        _ => HostReason::Away,
     }
 }
 
@@ -379,51 +403,6 @@ impl molf_core::sessions::Key for SessionId {
 pub fn current(wanted: Option<String>, kept: Option<String>, hosts: &[String]) -> Option<String> {
     let stands = |id: &String| hosts.contains(id);
     wanted.filter(stands).or_else(|| kept.filter(stands)).or_else(|| hosts.first().cloned())
-}
-
-/// Something that did not happen, for the person to hear (D91): what was
-/// refused, not the wire's code — the same refusal reads differently for a
-/// rename and for a keystroke. The interface finds the words.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum Notice {
-    /// The terminal did not take what was typed or pasted.
-    InputRejected,
-    /// The session is gone: whatever was asked of it.
-    NoSuchSession,
-    /// The rows moved before the selection was read: nothing was copied
-    /// rather than other text (T5).
-    SelectionMoved,
-    /// The selection could not be read.
-    CopyFailed,
-    /// The daemon did not rename the session.
-    RenameRefused,
-    /// The daemon did not stop the session.
-    StopRefused,
-    /// A new session did not start.
-    SpawnFailed,
-    /// A dictation: nothing was recognised.
-    VoiceNothingHeard,
-    /// A dictation: its terminal is gone; the text is the interface's to
-    /// keep.
-    VoiceTerminalGone,
-    /// A dictation: the host has no key for the speech service.
-    VoiceNoApiKey,
-    /// A dictation: voice input is off on the host.
-    VoiceDisabled,
-    /// A dictation: longer than one request carries.
-    VoiceTooLong,
-    /// A dictation: the speech service refused it.
-    VoiceRefused,
-    /// A dictation: it could not be sent, or no answer came.
-    VoiceFailed,
-}
-
-impl Notice {
-    /// A refusal of `error` to something the person did: a session that
-    /// is gone says so whatever was asked of it; anything else is `what`.
-    pub fn refused(error: &molf_proto::CallError, what: Notice) -> Notice {
-        if error.code == molf_proto::ErrorCode::NoSuchSession { Notice::NoSuchSession } else { what }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
@@ -667,15 +646,15 @@ mod tests {
         assert_eq!(current(id("a"), None, &[]), None, "nothing paired");
     }
 
-    /// The phone takes the core's kind and action as they are; of the
+    /// The phone takes the core's need and action as they are; of the
     /// reasons it words only its own, and of the actions only what it can
-    /// do.
+    /// do. A link out of reach is "Connecting" through its quick tries and
+    /// "Away" after.
     #[test]
     fn the_phone_draws_the_cores_status() {
-        use molf_core::status::{Action, Kind, Level, Reason, Standing};
-        let standing =
-            |kind, reason, action| Standing { kind, reason, level: Level::Info, action, bar: false, foot: false };
-        let status = HostStatus::from(standing(Kind::NotConnected, Reason::Retrying, Some(Action::Retry)));
+        use molf_core::status::{Action, Kind, Reason, Standing};
+        let standing = |need, reason, action| Standing { need, reason, action };
+        let status = HostStatus::from_standing(standing(Some(Kind::Note), Reason::Away, Some(Action::Retry)), true);
         assert_eq!(
             status,
             HostStatus {
@@ -684,9 +663,19 @@ mod tests {
                 action: Some(HostAction::TryAgain)
             }
         );
-        let status = HostStatus::from(standing(Kind::ActionNeeded, Reason::NotLetIn, Some(Action::Pair)));
-        assert_eq!((status.reason, status.action), (HostReason::NotPaired, Some(HostAction::PairAgain)));
-        let status = HostStatus::from(standing(Kind::ActionNeeded, Reason::OtherBuildKept, Some(Action::Bring)));
+        let status =
+            HostStatus::from_standing(standing(Some(Kind::Note), Reason::Retrying, Some(Action::Retry)), false);
+        assert_eq!(status.reason, HostReason::Away, "past the quick tries");
+        let status =
+            HostStatus::from_standing(standing(Some(Kind::Action), Reason::NotLetIn, Some(Action::Pair)), false);
+        assert_eq!(
+            (status.kind, status.reason, status.action),
+            (HostKind::ActionNeeded, HostReason::NotPaired, Some(HostAction::PairAgain))
+        );
+        let status =
+            HostStatus::from_standing(standing(Some(Kind::Action), Reason::OtherBuildKept, Some(Action::Bring)), true);
         assert_eq!((status.kind, status.action), (HostKind::ActionNeeded, None), "a replacement is the window's");
+        let status = HostStatus::from_standing(standing(None, Reason::Connected, None), true);
+        assert_eq!(status.kind, HostKind::Connected);
     }
 }

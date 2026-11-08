@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// An answer the stand-in holds back.
+pub(super) type Reply = Box<dyn FnOnce(CallResult) + Send>;
+
 /// The daemon as the window sees it, in memory: sessions named by their
 /// number, and every call answered the daemon's way — the update it causes,
 /// then its answer, through the one channel.
@@ -50,14 +53,24 @@ pub(super) struct StandIn {
     /// A try says nothing until the test does, through `events`: `ssh`
     /// waiting on a question.
     pub(super) hang: std::cell::Cell<bool>,
+    /// A copy goes on until stopped, rather than failing.
+    pub(super) slow_install: std::cell::Cell<bool>,
     /// Copies of the server asked for (D212); each one fails, the disk
     /// over there full.
     pub(super) installs: std::cell::Cell<u32>,
+    /// How many copies were stopped (D345).
+    pub(super) installs_stopped: std::cell::Cell<u32>,
     /// What the window last said of its questions (`Backend::asking`).
     pub(super) asking: std::cell::Cell<bool>,
     /// How many times it was asked to stop (`Backend::stop`): of the
     /// master, not by a call (D319).
     pub(super) stops: std::cell::Cell<u32>,
+    /// Pieces of a file are taken and not answered: an upload that goes on
+    /// until the test lets it.
+    pub(super) slow_files: std::cell::Cell<bool>,
+    /// Pieces of a file are refused: the connection lost under an upload.
+    pub(super) refuse_files: std::cell::Cell<bool>,
+    pub(super) unanswered: RefCell<Vec<Reply>>,
 }
 
 impl StandIn {
@@ -186,6 +199,14 @@ impl StandIn {
                 }),
                 Vec::new(),
             ),
+            // Kept nowhere: the daemon's own tests see files arrive.
+            Call::FileChunk { .. } if self.refuse_files.get() => {
+                (CallResult::Error(molf_proto::CallError::failed("connection closed")), Vec::new())
+            }
+            Call::FileBegin { name, .. } => {
+                let path = molf_proto::WirePath::new(format!("/r/files/{name}"));
+                (CallResult::FileBegun { file: self.calls.borrow().len() as u64, path }, Vec::new())
+            }
             _ => (CallResult::Ok, Vec::new()),
         }
     }
@@ -252,12 +273,25 @@ impl Backend for Daemon {
 
     fn install(&self, _: String, events: Events) {
         self.0.installs.set(self.0.installs.get() + 1);
+        if self.0.slow_install.get() {
+            events.send(DriverEvent::Installing { sent: 50, size: 100 });
+            return;
+        }
         let failure = crate::gui::host::driver::Failure::Copy("No space left on device".into());
         events.send(DriverEvent::Installed(Err(failure)));
     }
 
+    fn stop_install(&self) {
+        self.0.installs_stopped.set(self.0.installs_stopped.get() + 1);
+    }
+
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
+        let piece = matches!(call, Call::FileChunk { .. });
         let (result, updates) = self.0.answer(call);
+        if piece && self.0.slow_files.get() {
+            self.0.unanswered.borrow_mut().push(reply);
+            return;
+        }
         if let Some(events) = self.0.events.borrow().as_ref() {
             for update in updates {
                 events.send(DriverEvent::Update(update));

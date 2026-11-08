@@ -137,6 +137,7 @@ impl Shell {
             self.apply_appearance(cx);
         }
         self.follow_hosts(cx);
+        self.sync_activity(cx);
         cx.notify();
     }
 
@@ -234,7 +235,7 @@ impl Shell {
                     // Not saved is never shown as saved: what the window
                     // wrote of its hosts is not expected any more.
                     Err(error) => {
-                        shell.notice(crate::gui::problems::not_saved(&error), cx);
+                        shell.tell(molf_core::activity::Kind::Failure, crate::gui::problems::not_saved(&error), cx);
                         shell.drive_hosts(molf_core::hosts::Event::WriteFailed, cx);
                     }
                     Ok(()) => {}
@@ -289,11 +290,13 @@ impl Shell {
                         molf_keymap::edit::EditError::Syntax(detail) => t!("settings-keymap-broken", detail = detail),
                         molf_keymap::edit::EditError::NotAKeymap => t!("settings-keymap-not-a-keymap"),
                     };
-                    shell.notice(t!("settings-not-saved", reason = reason), cx);
+                    shell.tell(molf_core::activity::Kind::Failure, t!("settings-not-saved", reason = reason), cx);
                 }
-                Err(molf_settings::ReplaceError::Io(error)) => {
-                    shell.notice(t!("settings-not-saved", reason = error.to_string()), cx)
-                }
+                Err(molf_settings::ReplaceError::Io(error)) => shell.tell(
+                    molf_core::activity::Kind::Failure,
+                    t!("settings-not-saved", reason = error.to_string()),
+                    cx,
+                ),
             });
         })
         .detach();

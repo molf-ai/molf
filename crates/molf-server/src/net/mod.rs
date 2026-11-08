@@ -538,7 +538,7 @@ impl Net {
 fn listen_condition(listen: String, entry: &str, detail: String) -> Condition {
     Condition {
         kind: molf_proto::ConditionKind::NetListen { listen, detail },
-        level: molf_proto::Level::Attention,
+        need: molf_proto::activity::Kind::Action,
         about: Some(molf_proto::About { key: vec!["net".into(), "listen".into(), entry.to_string()], place: None }),
         remedies: vec![molf_proto::Remedy::ShowSetting],
     }
@@ -549,7 +549,7 @@ fn listen_condition(listen: String, entry: &str, detail: String) -> Condition {
 fn identity_condition(path: std::path::PathBuf, error: &dyn std::fmt::Display) -> Condition {
     Condition {
         kind: molf_proto::ConditionKind::NetIdentity { path: WirePath::new(path), detail: error.to_string() },
-        level: molf_proto::Level::Error,
+        need: molf_proto::activity::Kind::Action,
         about: Some(molf_proto::About { key: vec!["net".into()], place: None }),
         remedies: Vec::new(),
     }

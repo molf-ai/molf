@@ -321,6 +321,37 @@ pub enum Call {
         #[serde(with = "serde_bytes")]
         audio: Vec<u8>,
     },
+    // ---- files sent into a session (D315)
+    /// A file for an agent on this machine: the daemon keeps it in its
+    /// files folder, and the answer is `FileBegun` — the upload's number and
+    /// the path the file will have. The caller pastes the path itself, once
+    /// `FileEnd` is answered: the daemon ties the file to no session, and an
+    /// agent in another one may read it too. `name` is the file's own; the
+    /// daemon makes it safe and unique. Every host takes files: whoever may
+    /// send one may type into a terminal there already (D339).
+    FileBegin {
+        name: String,
+        size: u64,
+    },
+    /// The next piece, at `offset`, which must be where the last one ended.
+    /// Each is answered: a sender keeps a few unanswered, so the screens of
+    /// other sessions on the same connection do not wait behind megabytes.
+    FileChunk {
+        file: u64,
+        offset: u64,
+        #[serde(with = "serde_bytes")]
+        data: Vec<u8>,
+    },
+    /// All of it is there: the file takes its name. Refused when fewer bytes
+    /// came than `FileBegin` said.
+    FileEnd {
+        file: u64,
+    },
+    /// The person stopped it: what came is deleted. So is whatever an
+    /// upload left when its connection ended.
+    FileCancel {
+        file: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -490,6 +521,12 @@ pub enum CallResult {
         count: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         program: Option<String>,
+    },
+    /// The answer to `FileBegin`: the upload's number for the calls after
+    /// it, and where the file will lie once `FileEnd` is answered.
+    FileBegun {
+        file: u64,
+        path: WirePath,
     },
     /// The answer to `Desktop`: the values of [`DESKTOP_VARS`] it names,
     /// and `None` when the daemon knows of no desktop.

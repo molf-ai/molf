@@ -21,7 +21,12 @@ import molf.core.HostKind
 import molf.core.HostReason
 import molf.core.HostStatus
 import molf.core.Listener
-import molf.core.Notice
+import molf.core.ActivityAct
+import molf.core.ActivityEntry
+import molf.core.ActivityKind
+import molf.core.ActivityWhat
+import molf.core.RefusedCall
+import molf.core.VoiceTrouble
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
 import molf.core.SelectionRead
@@ -53,7 +58,7 @@ class CoreBridgeTest {
     private lateinit var listener: Listener
     private val failures = mutableListOf<Throwable>()
     private val inline = inlineScope(CoroutineExceptionHandler { _, e -> failures += e })
-    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline) { _, l ->
+    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline, filesLane = inline) { _, l ->
         listener = l
         core
     }
@@ -284,40 +289,55 @@ class CoreBridgeTest {
         assertEquals("Build finished", posted().getCharSequence(android.app.Notification.EXTRA_BIG_TEXT).toString())
     }
 
+    private fun entry(seq: ULong, kind: ActivityKind, what: ActivityWhat, acts: List<ActivityAct> = emptyList()) =
+        ActivityEntry(seq, kind, what, "a", "laptop", null, null, 0u, null, acts)
+
+    /// A toast waits in the queue until its Snackbar is asked for (D342).
     @Test
-    fun noticeStaysUntilShown() {
-        listener.notice("a", Notice.RENAME_REFUSED)
-        assertEquals(Notice.RENAME_REFUSED, state.notice)
-        bridge.noticeShown()
-        assertNull(state.notice)
+    fun toastsQueueUntilShown() {
+        val renamed = entry(1u, ActivityKind.FAILURE, ActivityWhat.Refused(RefusedCall.RENAME))
+        val heard = entry(2u, ActivityKind.NOTE, ActivityWhat.Voice(VoiceTrouble.NOTHING_HEARD))
+        listener.toast(renamed)
+        listener.toast(heard)
+        assertEquals(listOf(renamed, heard), state.toasts)
+        bridge.toastShown(renamed)
+        assertEquals(listOf(heard), state.toasts)
+    }
+
+    /// The list is told from several threads: one older than the list
+    /// taken is dropped.
+    @Test
+    fun anOlderActivityListIsDropped() {
+        val failed = entry(3u, ActivityKind.FAILURE, ActivityWhat.NotSent("shot.png", false), listOf(ActivityAct.RETRY, ActivityAct.DISMISS))
+        listener.activityChanged(2u, listOf(failed))
+        listener.activityChanged(1u, emptyList())
+        assertEquals(listOf(failed), state.activity)
+        listener.activityChanged(3u, emptyList())
+        assertEquals(emptyList<ActivityEntry>(), state.activity)
+    }
+
+    /// A button of an entry is the core's act on it; Pair again is the
+    /// pairing screen.
+    @Test
+    fun anEntrysButtonIsTheCoresAct() {
+        val failed = entry(3u, ActivityKind.FAILURE, ActivityWhat.NotSent("shot.png", false), listOf(ActivityAct.RETRY))
+        bridge.act(failed, ActivityAct.RETRY)
+        assertEquals("act 3 RETRY", core.calls.last())
+        val notPaired = entry(4u, ActivityKind.ACTION, ActivityWhat.Host(HostReason.NOT_PAIRED), listOf(ActivityAct.PAIR_AGAIN))
+        bridge.act(notPaired, ActivityAct.PAIR_AGAIN)
+        assertEquals(Screen.Pair, state.screen)
+        assertFalse(core.calls.any { it.startsWith("act 4") })
     }
 
     @Test
-    fun dictationDoneShowsTheCoresNoticeAndKeepsWhatHadNowhereToGo() {
+    fun dictationDoneKeepsWhatHadNowhereToGo() {
         val kept = mutableListOf<String>()
         bridge.keep = { kept += it }
-
-        listener.dictationDone("a", 1u, "hello", delivered = true, notice = null, daemonOn = null)
-        assertNull(state.notice)
-
-        listener.dictationDone("a", 1u, "", delivered = false, notice = Notice.VOICE_NOTHING_HEARD, daemonOn = null)
-        assertEquals(Notice.VOICE_NOTHING_HEARD, state.notice)
-
-        listener.dictationDone("a", 1u, "hello", delivered = false, notice = Notice.VOICE_TERMINAL_GONE, daemonOn = null)
-        assertEquals(Notice.VOICE_TERMINAL_GONE, state.notice)
-
-        listener.dictationDone("a", 1u, "hello", delivered = false, notice = Notice.VOICE_TOO_LONG, daemonOn = null)
-        assertEquals(Notice.VOICE_TOO_LONG, state.notice)
-
-        // Whose daemon refused, when the core names it (D258): kept with
-        // the notice, gone with it.
-        listener.dictationDone("a", 1u, "", delivered = false, notice = Notice.VOICE_DISABLED, daemonOn = "laptop")
-        assertEquals(Notice.VOICE_DISABLED to "laptop", state.notice to state.noticeOn)
-        bridge.noticeShown()
-        assertNull(state.noticeOn)
-
+        listener.dictationDone("a", 1u, "hello", delivered = true)
+        listener.dictationDone("a", 1u, "", delivered = false)
+        listener.dictationDone("a", 1u, "hello", delivered = false)
         // Only the text that had nowhere to go went to the clipboard.
-        assertEquals(listOf("hello", "hello"), kept)
+        assertEquals(listOf("hello"), kept)
         assertNull(state.dictation)
     }
 
@@ -461,6 +481,39 @@ class CoreBridgeTest {
         assertEquals(Screen.Home, state.screen)
     }
 
+    // ------------------------------------------------------------ files (D315)
+
+    private fun file(name: String, bytes: String) = Outgoing(name, bytes.length.toLong()) { bytes.byteInputStream() }
+
+    /// Story 7: shared to molf, the sheet asks; the session picked opens,
+    /// and the batch goes to the core whole — it sends, pastes and retries
+    /// (D343). Each file is read from the start every time it is opened.
+    @Test
+    fun sharedFilesGoToThePickedSessionAsOneBatch() {
+        core.hosts = listOf(host("a"))
+        listener.hostsChanged()
+        bridge.share(listOf(file("one.png", "11"), file("two.png", "222")))
+        assertEquals(2, state.sharing?.size)
+        core.calls.clear()
+        bridge.shareTo("a", 3u)
+        assertNull(state.sharing)
+        assertEquals(Screen.Terminal("a", 3u), state.screen)
+        assertEquals(SessionId("a", 3u), state.lastOpened)
+        assertEquals("sendFiles a 3 one.png two.png", core.calls.single { it.startsWith("sendFiles") })
+        assertEquals(listOf("11", "222"), core.batch.map { core.drain(it) })
+        assertEquals("a retry reads it again", "11", core.drain(core.batch[0]))
+    }
+
+    /// A provider that would not say the size is read whole first; one
+    /// that cannot be opened says so to the core.
+    @Test
+    fun aFileOfUnknownSizeIsReadWholeAndAnUnreadableOneSaysSo() {
+        val unknown = OutgoingSource(Outgoing("x.bin", -1) { "abc".byteInputStream() })
+        assertEquals(3uL, unknown.open())
+        val gone = OutgoingSource(Outgoing("y.bin", 5) { null })
+        assertNull(gone.open())
+    }
+
     @Test
     fun pairingErrorsBecomeTheirKinds() {
         val kinds = mapOf<CoreException, PairError>(
@@ -547,14 +600,14 @@ class CoreBridgeTest {
         assertEquals(Screen.Terminal("a", 7u), state.screen)
     }
 
-    /// The core told the person already (`Notice.SPAWN_FAILED`): the
+    /// The core told the person already (a toast of the refusal): the
     /// bridge adds nothing and stays.
     @Test
     fun newSessionThatFailsStays() {
         core.spawn = { throw CoreException.Failed("") }
         onHost("a")
         bridge.newSession()
-        assertNull(state.notice)
+        assertEquals(emptyList<ActivityEntry>(), state.toasts)
         assertEquals(Screen.Home, state.screen)
     }
 
@@ -678,7 +731,7 @@ class CoreBridgeTest {
         assertEquals("dictationStop", core.calls.last())
         assertTrue(core.calls.count { it == "dictationFeed" } >= 2)
 
-        listener.dictationDone("a", 1u, "hello", delivered = true, notice = null, daemonOn = null)
+        listener.dictationDone("a", 1u, "hello", delivered = true)
         assertNull(state.dictation)
     }
 
@@ -845,6 +898,27 @@ private class ScriptedCore : CoreInterface {
         return answer(wanted)
     }
     override fun setCurrent(host: String) { kept = host }
+    /// The last batch handed over.
+    var batch: List<molf.core.OutgoingFile> = emptyList()
+    /// A file as the core reads it: opened, read in pieces, closed.
+    fun drain(file: molf.core.OutgoingFile): String {
+        file.open() ?: return ""
+        val out = java.io.ByteArrayOutputStream()
+        while (true) {
+            val piece = file.read(4u)
+            if (piece.isEmpty()) break
+            out.write(piece)
+        }
+        file.finished()
+        return out.toString()
+    }
+    override fun sendFiles(host: String, session: ULong, files: List<molf.core.OutgoingFile>) {
+        calls += "sendFiles $host $session ${files.joinToString(" ") { it.name() }}"
+        batch = files
+    }
+    var activity: List<ActivityEntry> = emptyList()
+    override fun activity(): List<ActivityEntry> = activity
+    override fun act(seq: ULong, act: ActivityAct) { calls += "act $seq $act" }
 }
 
 /// Storage the scripted core never reads.

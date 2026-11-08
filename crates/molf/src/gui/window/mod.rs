@@ -6,7 +6,7 @@
 //!
 //! Here the view, its focus and its frame; `actions` the commands, `drag`
 //! a tab or row being dragged, `group` the splits and groups, `tab` one tab
-//! of a strip, `top_bar` the bars above the layout, `ask` `ssh`'s question.
+//! of a strip, `top_bar` the strip above the layout and the empty area, `ask` `ssh`'s question.
 
 use std::rc::Rc;
 
@@ -28,7 +28,7 @@ mod ask;
 mod drag;
 mod group;
 mod tab;
-mod top_bar;
+pub(super) mod top_bar;
 
 /// The other windows a tab here can be sent to (P16 in the archive), by
 /// number: worked out once a frame, shared by every tab's menu.
@@ -54,6 +54,8 @@ pub struct WindowView {
     /// The field of `ssh`'s question being asked here, by the question's
     /// id (D213).
     ask: Option<(u64, gpui_kit::Entity<gpui_kit::component::input::InputState>, Subscription)>,
+    /// The Activity list is open from this window's button (D342).
+    activity_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -124,6 +126,7 @@ impl WindowView {
             to_terminal: false,
             title: String::new(),
             ask: None,
+            activity_open: false,
             _subscriptions: vec![observe, events, activation, bounds, visibility],
         }
     }
@@ -227,7 +230,8 @@ impl Focusable for WindowView {
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shell_entity = shell::shell(cx);
-        let (title, dragging, layout, status, top_bar, other_build) = {
+        let me = cx.entity().downgrade();
+        let (title, dragging, layout, top_bar, other_build) = {
             let shell = shell_entity.read(cx);
             let Some(model) = shell.model().window(self.id) else { return div().into_any_element() };
             // "molf", and with two or more windows "molf — N" (W8).
@@ -239,8 +243,8 @@ impl Render for WindowView {
             let targets: Targets =
                 shell.model().windows().iter().filter(|w| w.id != self.id).map(|w| (w.number, w.id)).collect();
             let layout = self.node(model.root(), model.active_group(), shell, &targets, cx);
-            let other_build = self.other_build(shell, cx);
-            (title, shell.drag().is_some(), layout, self.status(shell, cx), self.top_bar(shell, cx), other_build)
+            let other_build = self.empty_area(shell, cx);
+            (title, shell.drag().is_some(), layout, self.top_bar(shell, me, cx), other_build)
         };
         if title != self.title {
             window.set_window_title(&title);
@@ -275,14 +279,25 @@ impl Render for WindowView {
         let layout = div().min_w_0().h_full().flex().child(layout);
         let body = div().id("body").flex_1().min_h_0().flex();
         let body = match other_build {
-            // The list keeps a column of its own at its edge, and the
-            // Reopen takes the place of the terminal (DM20).
+            // The list keeps a column of its own at its edge, and what this
+            // machine's daemon has to say takes the terminal's place (DM20).
             Some((panel, list_right)) => {
                 let list = layout.flex_none().w(rems_from_px(300.));
                 if list_right { body.child(panel).child(list) } else { body.child(list).child(panel) }
             }
             None => body.child(layout.flex_1()),
         };
-        root.child(top_bar).children(status).child(body).children(sheet).into_any_element()
+        root.child(top_bar).child(body).children(sheet).into_any_element()
+    }
+}
+
+impl WindowView {
+    /// The Activity list opened or closed: by its button, a click past it,
+    /// a button of its rows, or `activity::Toggle`.
+    pub fn set_activity_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.activity_open != open {
+            self.activity_open = open;
+            cx.notify();
+        }
     }
 }

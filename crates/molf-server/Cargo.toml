@@ -74,6 +74,9 @@ windows-sys = { workspace = true, features = [
 # the path of a built binary (`CARGO_BIN_EXE_molf-server`) only to the tests
 # of the package that owns it.
 [dev-dependencies]
+# `tests/files.rs` sends files the way the window and the phone do, and
+# waits for `molf_client::upload::send` on the test's thread.
+futures.workspace = true
 # Restored output fed to an engine in `restore.rs`'s tests.
 ghostty-vt.workspace = true
 # Signals the tests send a daemon of their own.

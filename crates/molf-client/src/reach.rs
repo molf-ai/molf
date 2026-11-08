@@ -139,6 +139,9 @@ struct Children {
     /// The host was let go of: a process started after that is ended
     /// at once.
     gone: bool,
+    /// The person stopped the copy: of its several files, none starts
+    /// after this one.
+    copy_stopped: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -159,6 +162,17 @@ impl Children {
 fn end(mut child: Child) {
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// What takes a copy in over there. Killing the local `ssh` reaches `cat`
+/// as a plain end of input, so `cat` succeeds on half a file: only the
+/// count of bytes tells a whole copy from one cut short (D345).
+fn copy_script(path: &str, size: u64) -> String {
+    let file = format!("'{}'", path.replace('\'', r"'\''"));
+    let part = format!("'{}.part'", path.replace('\'', r"'\''"));
+    format!(
+        "mkdir -p \"$(dirname {file})\" && cat > {part} && test $(wc -c < {part}) -eq {size} && chmod 755 {part} && mv {part} {file} || {{ rm -f {part}; exit 1; }}"
+    )
 }
 
 /// The socket of the master connection to `destination`, under `runtime`.
@@ -211,6 +225,22 @@ impl Ssh {
         connect.into_iter().chain(install).for_each(end);
     }
 
+    /// A new copy begins: an earlier stop was for the one before.
+    pub fn copy_begins(&self) {
+        self.children.lock().copy_stopped = false;
+    }
+
+    /// The copy under way ends here and now, and the rest of its files do
+    /// not start; the link stays.
+    pub fn stop_copy(&self) {
+        let install = {
+            let mut children = self.children.lock();
+            children.copy_stopped = true;
+            children.install.take()
+        };
+        install.into_iter().for_each(end);
+    }
+
     /// `ssh` to this host with its options: one master connection per
     /// host, questions asked through `askpass` (D201, D213).
     ///
@@ -243,7 +273,7 @@ impl Ssh {
     /// already let go of ends it at once instead. Its pid, while kept.
     fn keep(&self, slot: Slot, child: Child) -> Option<u32> {
         let mut children = self.children.lock();
-        if children.gone {
+        if children.gone || (matches!(slot, Slot::Install) && children.copy_stopped) {
             drop(children);
             end(child);
             return None;
@@ -306,8 +336,8 @@ impl Ssh {
     }
 
     /// Copies `local` to `path` over there (D212): into a file beside it,
-    /// made executable, then moved in place, so a copy cut short never
-    /// passes for the server. `progress` hears the bytes sent of all, from
+    /// made executable, then moved in place only if all of it arrived, so
+    /// a copy cut short never passes for the server ([`copy_script`]). `progress` hears the bytes sent of all, from
     /// a thread of the copy's. A copy that stalls (not counting a question
     /// being answered) is given up, and one whose host is let go of
     /// ends with it.
@@ -320,10 +350,7 @@ impl Ssh {
         use std::io::{Read as _, Write as _};
         let mut file = std::fs::File::open(local).map_err(|e| Fault::Copy(format!("{}: {e}", local.display())))?;
         let size = file.metadata().map(|m| m.len()).unwrap_or(0);
-        let quoted = format!("'{}'", path.replace('\'', r"'\''"));
-        let script = format!(
-            "mkdir -p \"$(dirname {quoted})\" && cat > {quoted}.part && chmod 755 {quoted}.part && mv {quoted}.part {quoted}"
-        );
+        let script = copy_script(path, size);
         let mut ssh = self.ssh();
         ssh.arg("--")
             .arg(&self.name)
@@ -558,6 +585,36 @@ mod tests {
     #[cfg(unix)]
     /// The command survives `sh -c` as one word and prints a status line
     /// that `ProxyStatus` reads when the server is not there.
+    /// A copy cut short leaves neither the file nor its half; a whole one
+    /// is the file, ready to run. `sh` here is what `sh` is there.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_whole_copy_takes_the_place_of_the_server() {
+        use std::{
+            io::Write as _,
+            os::unix::fs::PermissionsExt as _,
+            process::{Command, Stdio},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("deep/it's/molf-server");
+        let copy = |bytes: &[u8], size: u64| {
+            let mut sh = Command::new("sh")
+                .arg("-c")
+                .arg(copy_script(target.to_str().unwrap(), size))
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            sh.stdin.take().unwrap().write_all(bytes).unwrap();
+            sh.wait().unwrap().success()
+        };
+        assert!(!copy(b"half", 8), "a short copy is a failure");
+        assert!(!target.exists(), "and never the server");
+        assert_eq!(std::fs::read_dir(target.parent().unwrap()).unwrap().count(), 0, "nor its half left behind");
+        assert!(copy(b"the file", 8));
+        assert_eq!(std::fs::read(&target).unwrap(), b"the file");
+        assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755);
+    }
+
     #[test]
     fn the_remote_command_says_where_the_server_was_looked_for() {
         let home = tempfile::tempdir().unwrap();

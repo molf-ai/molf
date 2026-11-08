@@ -238,7 +238,7 @@ fn a_restart_is_tried_for_and_quiet_for_its_first_seconds() {
     // Its close is no stop on purpose, whatever the daemon said.
     let closed = link.apply(L::Closed { attempt: a, intended: true, at: T0 });
     assert_eq!(connects(&closed), [a + 1], "the next daemon, at once");
-    assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::Connected);
+    assert_eq!(crate::status::of(&link).need, None);
     // The phone starts no daemon either way; past the hold its tries count.
     link.apply(L::Fired(Timer::Hold, T0));
     for _ in 0..RESTART_TRIES {
@@ -246,9 +246,9 @@ fn a_restart_is_tried_for_and_quiet_for_its_first_seconds() {
         assert_eq!(waits(&link.apply(L::Failed(a, unreachable(), T0))), [RESTART_PAUSE]);
         assert_eq!(connects(&link.apply(L::Fired(Timer::Retry(a), T0))), [a + 1]);
     }
-    assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::Connected, "still quiet");
+    assert_eq!(crate::status::of(&link).need, None, "still quiet");
     assert!(link.apply(L::Fired(Timer::Grace, T0)).contains(&changed()), "the end of the quiet is drawn");
-    assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::NotConnected);
+    assert_eq!(crate::status::of(&link).need, Some(crate::status::Kind::Note));
     // The tries spent, a host out of reach.
     let a = link.attempt();
     assert_eq!(waits(&link.apply(L::Failed(a, unreachable(), T0))), [QUICK]);
@@ -268,13 +268,13 @@ fn a_restart_reached_at_the_end_of_its_grace_waits_for_the_list() {
     let next = link.attempt();
     link.apply(L::Reached(next));
     assert!(!link.apply(L::Fired(Timer::Grace, T0)).contains(&changed()), "nothing to draw yet");
-    assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::Connected);
+    assert_eq!(crate::status::of(&link).need, None);
     link.apply(L::Synced(next, Ok(()), T0));
     assert!(link.connected());
     assert!(!link.in_grace());
     // The connection drops later: an ordinary loss, no grace left over.
     link.apply(L::Closed { attempt: next, intended: false, at: T0 });
-    assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::NotConnected);
+    assert_eq!(crate::status::of(&link).need, Some(crate::status::Kind::Note));
 
     // The list does not come: its wait ends the connection, and the grace.
     let mut link = serving();
@@ -288,5 +288,5 @@ fn a_restart_reached_at_the_end_of_its_grace_waits_for_the_list() {
     let effects = link.apply(L::Fired(Timer::List(next), T0));
     assert_eq!(effects[0], Effect::Link(E::Disconnect));
     assert!(!link.in_grace(), "a grace past its time ends with the connection");
-    assert_eq!(crate::status::of(&link, true).kind, crate::status::Kind::NotConnected);
+    assert_eq!(crate::status::of(&link).need, Some(crate::status::Kind::Note));
 }

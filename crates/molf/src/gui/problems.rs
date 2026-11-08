@@ -1,187 +1,54 @@
 //! What is so with the configuration and with every daemon, in the
-//! person's language (C3, D157, D330).
+//! person's language (C3, D157, D330, D342).
 //!
-//! One function puts every condition into words — the window's own files'
-//! and each host's — and every place that shows them reads its output: the
-//! badge, the Problems dialog, the Status line under a setting, the dot in
-//! the settings window's sidebar. A new kind of condition is a branch here
-//! and a message in the catalogue; no place has to learn it.
+//! The window's own files' problems become Activity entries here — the
+//! window is their source, so their kind is said here — and every daemon
+//! condition is worded here, for every place that draws its entry: the
+//! Activity list, the line under its setting, a toast. A new kind of
+//! condition is a branch here and a message in the catalogue; no place has
+//! to learn it.
 //!
-//! What a button may do is decided here too, once, when a condition is put
-//! into words ([`Fix`]): a daemon's condition can only name its own
-//! `daemon.json` and itself, so no daemon — least of all one of another
-//! machine — can make this window write its own `settings.json` or run a
-//! command of its choosing.
+//! What a button may do is the core's to bound (`molf_core::activity`): a
+//! daemon's condition carries only its own remedies, carried out on its own
+//! host, so no daemon — least of all one of another machine — can make
+//! this window write its own `settings.json` or run a command of its
+//! choosing.
 //!
 //! Every kind of problem is its own whole message; the facts go into its
 //! slots, never a ready-made phrase (L5). The only untranslated text is a
 //! `detail` quoted from a parser or from the system.
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
-
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
-use gpui_kit::{AnyElement, App, Hsla, SharedString, Window, div, prelude::*};
-use molf_proto::{Condition, ConditionKind, ConfigProblem, FilePlace, Level, Remedy, SetLabel};
+pub use molf_core::activity::{About, ConfigFile};
+use molf_core::activity::{Act, Kind, Scope, What};
+use molf_proto::{ConditionKind, ConfigProblem, FilePlace};
 use molf_settings::{
     ApplyError, Problem, ProblemKind,
     problem::{ArgumentError, ContextError, KeystrokeError},
 };
 
-use crate::gui::{
-    assets::Glyph,
-    scale::scaled_px,
-    shell::{self, Shell, config::FileToOpen},
-    table::{HostId, LOCAL},
-};
+use crate::gui::activity::{Entry, Source};
 use crate::t;
-
-/// A file of settings, as the window opens and edits them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ConfigFile {
-    Settings,
-    Keymap,
-    /// `daemon.json` of the host the condition or the page is about.
-    Daemon,
-}
-
-/// The setting a condition is about, in the window's terms: a daemon's
-/// condition is about its `daemon.json`, always (`molf_proto::About`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct About {
-    pub file: ConfigFile,
-    /// The path of the key, as an edit writes it.
-    pub key: Vec<String>,
-    pub place: Option<FilePlace>,
-}
-
-impl About {
-    fn of_daemon(about: &molf_proto::About) -> Self {
-        Self { file: ConfigFile::Daemon, key: about.key.clone(), place: about.place }
-    }
-}
-
-/// What a remedy's button does, resolved when its condition is put into
-/// words: every target is already fixed — which file, which host — so a
-/// click cannot reach anything the condition's own source does not own.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Fix {
-    OpenFile(FileToOpen),
-    /// The settings window on the condition's own setting.
-    ShowSetting,
-    /// A value written into `daemon.json` of `host`, by its daemon.
-    SetDaemon {
-        host: HostId,
-        key: Vec<String>,
-        value: Option<serde_json::Value>,
-        label: SetLabel,
-    },
-    /// This machine's daemon asked to open its keyring.
-    UnlockKeyring,
-    /// The same, where opening makes a keyring: only the label differs.
-    CreateKeyring,
-    /// The condition of `host`'s daemon not said again (D337).
-    Dismiss {
-        host: HostId,
-        kind: ConditionKind,
-    },
-}
 
 /// The command whose name and whose `Need::Here` the unlock button has.
 const UNLOCK: &str = "daemon::UnlockKeyring";
 
-impl Fix {
-    /// What a remedy a daemon sent means on this window, for that daemon.
-    /// The one place a remedy of the wire becomes an action — and where a
-    /// command for the daemon's own machine (`Need::Here`) is left out for
-    /// another host: its password window would open on a screen nobody
-    /// here sees (D330).
-    fn of_daemon(host: HostId, kind: &ConditionKind, remedy: &Remedy) -> Option<Self> {
-        Some(match remedy {
-            Remedy::OpenFile => Fix::OpenFile(FileToOpen::Daemon(host)),
-            Remedy::ShowSetting => Fix::ShowSetting,
-            Remedy::Set { key, value, label } => {
-                Fix::SetDaemon { host, key: key.clone(), value: value.clone(), label: *label }
-            }
-            Remedy::UnlockKeyring | Remedy::CreateKeyring => {
-                let here_only =
-                    molf_keymap::command(UNLOCK).is_none_or(|spec| spec.requires.contains(&molf_keymap::Need::Here));
-                if here_only && host != LOCAL {
-                    return None;
-                }
-                if *remedy == Remedy::CreateKeyring { Fix::CreateKeyring } else { Fix::UnlockKeyring }
-            }
-            Remedy::Dismiss => Fix::Dismiss { host, kind: kind.clone() },
-        })
-    }
+/// The label of the unlock button: the command's own name.
+pub fn unlock_label() -> String {
+    molf_keymap::command(UNLOCK)
+        .and_then(|spec| spec.invocations().into_iter().next().map(|invocation| invocation.label))
+        .map(crate::i18n::label)
+        .unwrap_or_else(|| UNLOCK.to_string())
 }
 
-/// A condition as the places show it: put into words once, here.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Shown {
-    /// Whose: a host's daemon, or `None` for the window's own files.
-    pub host: Option<HostId>,
-    pub level: Level,
-    /// Where: `settings.json:3:5`, `rednite: daemon.json:4:3`, `Sessions`.
-    pub place: String,
-    pub message: String,
-    /// The system's or the parser's own words, for "details".
-    pub detail: Option<String>,
-    pub about: Option<About>,
-    /// What can be done from here, the main one first.
-    pub remedies: Vec<Fix>,
+/// The problems of the window's own `settings.json` and `keymap.json` as
+/// entries: what only the person can settle — red is for a try that
+/// failed, and a file that does not apply is no try (D342) — with Open file,
+/// the one button (D330).
+pub fn config_entries(problems: &[Problem]) -> Vec<Entry> {
+    problems.iter().map(window_problem).collect()
 }
 
-impl Shown {
-    /// Whether this is about the setting at `key` of `file` on `host`'s
-    /// pages (`None`: the window's own).
-    pub fn is_about(&self, host: Option<HostId>, file: ConfigFile, key: &[&str]) -> bool {
-        self.host == host && self.about.as_ref().is_some_and(|about| about.file == file && about.key == key)
-    }
-
-    /// Whether the badge and the Problems dialog show it: a fact (`Info`)
-    /// is said only beside its own setting (D330).
-    pub fn is_listed(&self) -> bool {
-        self.level >= Level::Attention
-    }
-}
-
-/// Every condition there is now — the window's own files first, then each
-/// host's in the order of the hosts — errors before warnings.
-pub fn shown(shell: &Shell) -> Vec<Shown> {
-    let mut all: Vec<Shown> = shell.config_problems().iter().map(window_problem).collect();
-    // Every host's, not only the one the settings window is about: the
-    // list beside shows all their sessions (D211), and a broken file of
-    // any of them is this window's business. With several hosts the place
-    // names whose (D258).
-    for host in shell.hosts() {
-        let name = shell.daemon_named(host);
-        all.extend(shell.daemon_conditions_of(host).iter().map(|condition| {
-            let mut shown = daemon_condition(host, condition);
-            if let Some(name) = &name {
-                shown.place = t!("problem-place-on", host = name.as_str(), place = shown.place);
-            }
-            shown
-        }));
-    }
-    // Stable: within a level, the order of the sources stays.
-    all.sort_by_key(|shown| std::cmp::Reverse(shown.level));
-    all
-}
-
-/// The worst level among what the badge counts; `None` when it shows
-/// nothing.
-pub fn worst(all: &[Shown]) -> Option<Level> {
-    all.iter().filter(|shown| shown.is_listed()).map(|shown| shown.level).max()
-}
-
-/// A problem of the window's own `settings.json` or `keymap.json`. The
-/// window is their source, so their level is said here — by the kind, as
-/// the daemon says it for `daemon.json`.
-fn window_problem(problem: &Problem) -> Shown {
+fn window_problem(problem: &Problem) -> Entry {
     use molf_settings::Document as _;
     // A built-in layer is nothing of the person's to open.
     let file = if problem.file == molf_settings::GuiSettings::FILE_NAME {
@@ -202,25 +69,18 @@ fn window_problem(problem: &Problem) -> Shown {
         key,
         place: problem.place.map(|place| FilePlace { line: place.line, column: place.column }),
     });
-    Shown {
-        host: None,
-        level: if problem.kind.stops_the_file() { Level::Error } else { Level::Attention },
-        place: place(problem),
-        message: message(&problem.kind),
-        detail: None,
-        // One button, Open file (D330).
-        remedies: match file {
-            Some(ConfigFile::Settings) => vec![Fix::OpenFile(FileToOpen::Settings)],
-            Some(ConfigFile::Keymap) => vec![Fix::OpenFile(FileToOpen::Keymap)],
-            _ => Vec::new(),
-        },
-        about,
-    }
+    let what = What::Words { title: None, text: message(&problem.kind), place: Some(place(problem)) };
+    // A built-in layer's is the keymap's: the only built-in files there are.
+    let source = Source::Config(file.unwrap_or(ConfigFile::Keymap));
+    Entry::new(source, Scope::App, Kind::Action, what)
+        .with_about(about)
+        .with_acts(file.map(Act::OpenFile).into_iter().collect())
 }
 
-/// A condition a daemon said, with its words.
-fn daemon_condition(host: HostId, condition: &Condition) -> Shown {
-    let (place, message, detail) = match &condition.kind {
+/// A daemon's condition in words: where, what, and the system's own words
+/// for "details".
+pub fn condition_words(kind: &ConditionKind, about: Option<&About>) -> (String, String, Option<String>) {
+    let (place, message, detail) = match kind {
         ConditionKind::NetListen { listen, detail } => (listen.clone(), t!("daemon-net-listen"), Some(detail.clone())),
         ConditionKind::NetIdentity { path, detail } => {
             (path.display(), t!("daemon-net-identity"), Some(detail.clone()))
@@ -229,7 +89,7 @@ fn daemon_condition(host: HostId, condition: &Condition) -> Shown {
             (t!("daemon-newer-sessions-place"), t!("daemon-newer-sessions", count = count), None)
         }
         ConditionKind::Config { problem } => {
-            let place = match condition.about.as_ref().and_then(|about| about.place) {
+            let place = match about.and_then(|about| about.place) {
                 Some(place) => {
                     t!("config-problem-place", file = DAEMON_FILE, line = place.line, column = place.column)
                 }
@@ -255,19 +115,7 @@ fn daemon_condition(host: HostId, condition: &Condition) -> Shown {
             (t!("problem-place-history"), t!("condition-history-not-written"), Some(detail.clone()))
         }
     };
-    Shown {
-        host: Some(host),
-        level: condition.level,
-        place,
-        message,
-        detail: detail.filter(|detail| !detail.is_empty()),
-        about: condition.about.as_ref().map(About::of_daemon),
-        remedies: condition
-            .remedies
-            .iter()
-            .filter_map(|remedy| Fix::of_daemon(host, &condition.kind, remedy))
-            .collect(),
-    }
+    (place, message, detail.filter(|detail| !detail.is_empty()))
 }
 
 const DAEMON_FILE: &str = "daemon.json";
@@ -283,21 +131,6 @@ fn config_kind(problem: &ConfigProblem) -> ProblemKind {
         ConfigProblem::Renamed { key, now } => ProblemKind::Renamed { key, now },
         ConfigProblem::BadValue { key, detail } => ProblemKind::BadValue { key, detail },
         ConfigProblem::Unrepairable => ProblemKind::Unrepairable,
-    }
-}
-
-/// What a remedy's button says: by its kind, or the command's own name.
-pub fn remedy_label(fix: &Fix) -> String {
-    match fix {
-        Fix::OpenFile(_) => t!("remedy-open-file"),
-        Fix::ShowSetting => t!("remedy-show-setting"),
-        Fix::SetDaemon { label: SetLabel::TurnOff, .. } => t!("remedy-turn-off"),
-        Fix::UnlockKeyring => molf_keymap::command(UNLOCK)
-            .and_then(|spec| spec.invocations().into_iter().next().map(|invocation| invocation.label))
-            .map(crate::i18n::label)
-            .unwrap_or_else(|| UNLOCK.to_string()),
-        Fix::CreateKeyring => t!("remedy-create-keyring"),
-        Fix::Dismiss { .. } => t!("remedy-dismiss"),
     }
 }
 
@@ -410,227 +243,31 @@ pub fn not_saved(error: &ApplyError) -> String {
     }
 }
 
-// ---------------------------------------------------------------- showing
-
-/// The colour of a level, from the theme on screen (D157).
-pub fn level_color(level: Level, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match level {
-        Level::Error => theme.danger,
-        Level::Attention => theme.warning,
-        Level::Done => theme.success,
-        Level::Info => theme.muted_foreground,
-    }
-}
-
-/// The buttons of a condition's remedies, the main one first (D330).
-/// `id` keeps them apart among other conditions' buttons; beside its own
-/// setting a condition shows no "show the setting": the person is there.
-pub fn remedy_buttons(shown: &Shown, id: &str, at_setting: bool) -> Vec<AnyElement> {
-    shown
-        .remedies
-        .iter()
-        .filter(|fix| !(at_setting && **fix == Fix::ShowSetting))
-        .enumerate()
-        .map(|(index, fix)| {
-            let selector = format!("{id}-remedy-{index}");
-            let (host, about, fix) = (shown.host, shown.about.clone(), fix.clone());
-            let button = Button::new(SharedString::from(selector.clone()))
-                .label(SharedString::from(remedy_label(&fix)))
-                .small()
-                .when(index > 0, |button| button.ghost())
-                .on_click(move |_, window, cx| {
-                    carry_out(host, about.clone(), fix.clone(), cx);
-                    // From the dialog the person goes where the button
-                    // points; beside a setting they stay.
-                    if !at_setting {
-                        window.close_dialog(cx);
-                    }
-                });
-            div().flex_none().debug_selector(move || selector.clone()).child(button).into_any_element()
-        })
-        .collect()
-}
-
-/// What a remedy's click does: the file opened, the setting shown, a value
-/// written, the keyring unlocked — each where the condition came from,
-/// fixed when it was put into words.
-pub fn carry_out(host: Option<HostId>, about: Option<About>, fix: Fix, cx: &mut App) {
-    match fix {
-        Fix::OpenFile(file) => shell::later(cx, move |shell, cx| {
-            let window = shell.active_window();
-            shell.open_config_file(file, window, cx);
-        }),
-        Fix::ShowSetting => {
-            if let Some(about) = about {
-                crate::gui::settings::show(about, host, cx);
-            }
-        }
-        Fix::SetDaemon { host, key, value, .. } => shell::later(cx, move |shell, cx| {
-            shell.edit_daemon_on(host, vec![molf_proto::SettingEdit { path: key, value }], cx)
-        }),
-        Fix::UnlockKeyring | Fix::CreateKeyring => shell::later(cx, |shell, cx| shell.unlock_keyring(cx)),
-        Fix::Dismiss { host, kind } => {
-            shell::later(cx, move |shell, cx| shell.call(host, molf_proto::Call::DismissCondition { kind }, cx))
-        }
-    }
-}
-
-/// The Problems dialog (C3, D330): a block per condition — its level, its
-/// place, what is so, the system's words under "Details", and what can be
-/// done. Read from the shell every time it draws: a condition that goes
-/// while the dialog is open leaves it at once.
-pub fn open_dialog(window: &mut Window, cx: &mut App) {
-    let open: Rc<RefCell<HashSet<usize>>> = Rc::default();
-    window.open_dialog(cx, move |dialog, window, cx| {
-        let all: Vec<Shown> = shown(shell::shell(cx).read(cx)).into_iter().filter(Shown::is_listed).collect();
-        let mono: SharedString = shell::shell(cx).read(cx).settings().terminal.font_family.clone().into();
-        let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
-        let rows = all.iter().enumerate().map(|(index, shown)| {
-            let id = format!("problem-{index}");
-            let expanded = open.borrow().contains(&index);
-            let toggle = shown.detail.as_ref().map(|_| {
-                let open = open.clone();
-                let selector = format!("{id}-details");
-                let button = Button::new(SharedString::from(selector.clone()))
-                    .label(SharedString::from(if expanded {
-                        t!("problem-details-hide")
-                    } else {
-                        t!("problem-details")
-                    }))
-                    .ghost()
-                    .xsmall()
-                    .on_click(move |_, window, _| {
-                        let mut open = open.borrow_mut();
-                        if !open.remove(&index) {
-                            open.insert(index);
-                        }
-                        window.refresh();
-                    });
-                div().debug_selector(move || selector.clone()).child(button)
-            });
-            let buttons = remedy_buttons(shown, &id, false);
-            let selector = id.clone();
-            v_flex()
-                .debug_selector(move || selector.clone())
-                .gap_1()
-                .py_2()
-                .when(index > 0, |this| this.border_t_1().border_color(border))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(Icon::new(Glyph::Alert).size_4().text_color(level_color(shown.level, cx)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .font_family(mono.clone())
-                                .text_xs()
-                                .text_color(muted)
-                                .child(SharedString::from(shown.place.clone())),
-                        ),
-                )
-                .child(div().text_sm().child(SharedString::from(shown.message.clone())))
-                .children(shown.detail.as_ref().filter(|_| expanded).map(|detail| {
-                    div()
-                        .font_family(mono.clone())
-                        .text_xs()
-                        .text_color(muted)
-                        .child(SharedString::from(detail.clone()))
-                }))
-                .when(toggle.is_some() || !buttons.is_empty(), |this| {
-                    this.child(h_flex().gap_2().items_center().children(toggle).child(div().flex_1()).children(buttons))
-                })
-        });
-        dialog
-            .title(SharedString::from(t!("config-problems-title")))
-            .w(scaled_px(460., window))
-            .child(v_flex().children(rows))
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// D157: a file not applied is red; a key passed over is a warning.
+    /// D342: a file not applied and a key passed over are both for the
+    /// person to settle — red is only a try that failed.
     #[test]
-    fn a_file_not_applied_is_an_error_and_a_key_passed_over_a_warning() {
+    fn a_files_problem_is_for_the_person_with_open_file() {
         let problem = |kind| Problem { file: "settings.json", place: None, kind };
-        assert_eq!(window_problem(&problem(ProblemKind::Syntax { detail: String::new() })).level, Level::Error);
+        assert_eq!(window_problem(&problem(ProblemKind::Syntax { detail: String::new() })).kind, Kind::Action);
         let unknown = window_problem(&problem(ProblemKind::UnknownKey { key: "terminal.x".into(), near: None }));
-        assert_eq!(unknown.level, Level::Attention);
         assert_eq!(unknown.about.map(|about| about.key), Some(vec!["terminal".to_string(), "x".to_string()]));
-        assert_eq!(unknown.remedies, [Fix::OpenFile(FileToOpen::Settings)]);
+        assert_eq!(unknown.acts, [Act::OpenFile(ConfigFile::Settings)]);
         let built_in = Problem { file: "default-linux.json", place: None, kind: ProblemKind::BadBinding };
-        assert_eq!(window_problem(&built_in).remedies, [], "nothing of the person's to open");
-    }
-
-    /// D330: a command for the daemon's own machine is not offered for
-    /// another host; the rest are, each bound to the host it came from.
-    #[test]
-    fn unlocking_is_offered_only_for_this_machine_and_the_rest_act_on_their_host() {
-        let turn_off = Remedy::Set {
-            key: vec!["sessions".into(), "keep_output".into()],
-            value: Some(false.into()),
-            label: SetLabel::TurnOff,
-        };
-        let condition = Condition {
-            kind: ConditionKind::HistoryKeyringLocked,
-            level: Level::Attention,
-            about: None,
-            remedies: vec![Remedy::UnlockKeyring, Remedy::ShowSetting, turn_off, Remedy::OpenFile],
-        };
-        let set = |host| Fix::SetDaemon {
-            host,
-            key: vec!["sessions".into(), "keep_output".into()],
-            value: Some(false.into()),
-            label: SetLabel::TurnOff,
-        };
-        assert_eq!(
-            daemon_condition(LOCAL, &condition).remedies,
-            [Fix::UnlockKeyring, Fix::ShowSetting, set(LOCAL), Fix::OpenFile(FileToOpen::Daemon(LOCAL))]
-        );
-        assert_eq!(
-            daemon_condition(1, &condition).remedies,
-            [Fix::ShowSetting, set(1), Fix::OpenFile(FileToOpen::Daemon(1))]
-        );
-    }
-
-    /// Whatever a daemon says, its condition is about its own daemon.json:
-    /// the wire has no way to name the window's settings.json.
-    #[test]
-    fn a_daemons_condition_is_about_its_own_file() {
-        let condition = Condition {
-            kind: ConditionKind::HistoryNoKeyring,
-            level: Level::Attention,
-            about: Some(molf_proto::About { key: vec!["appearance".into(), "theme".into()], place: None }),
-            remedies: vec![Remedy::Set {
-                key: vec!["appearance".into(), "theme".into()],
-                value: None,
-                label: SetLabel::TurnOff,
-            }],
-        };
-        let shown = daemon_condition(1, &condition);
-        assert_eq!(shown.about.map(|about| about.file), Some(ConfigFile::Daemon));
-        assert!(matches!(shown.remedies.as_slice(), [Fix::SetDaemon { host: 1, .. }]));
+        assert_eq!(window_problem(&built_in).acts, [], "nothing of the person's to open");
     }
 
     /// The system's words go to "details", not into the sentence.
     #[test]
     fn a_ports_reason_is_its_detail() {
-        let condition = Condition {
-            kind: ConditionKind::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() },
-            level: Level::Attention,
-            about: None,
-            remedies: Vec::new(),
-        };
-        let shown = daemon_condition(LOCAL, &condition);
-        assert_eq!(shown.place, "wlan0:7600");
-        assert_eq!(shown.detail.as_deref(), Some("port taken"));
-        assert!(!shown.message.contains("port taken"), "{}", shown.message);
+        let kind = ConditionKind::NetListen { listen: "wlan0:7600".into(), detail: "port taken".into() };
+        let (place, message, detail) = condition_words(&kind, None);
+        assert_eq!(place, "wlan0:7600");
+        assert_eq!(detail.as_deref(), Some("port taken"));
+        assert!(!message.contains("port taken"), "{message}");
     }
 
     /// D250: an old section names its new name, whole, in the window's

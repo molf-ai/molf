@@ -1938,3 +1938,12 @@ to», ⋮ → Send a file, Paste с картинкой, картинки от к
 текст — Finder кладёт рядом имя, и на macOS вставлялось оно; на Linux
 патч GPUI читает `text/uri-list` раньше текста.
 
+Сообщения и прогресс (D342, D343). Подсветка броска не появлялась вовсе —
+`group_drag_over` не даёт слою зоны мыши; починено `drag_over` (тест
+`files_held_over_a_far_session_say_where_they_go`). Владелец вживую
+отверг пунктир с надписью, полоску отправки под терминалом и кольцо на
+точке сессии. Опись всего, что molf говорит человеку
+([research/activity/inventory.md](../research/activity/inventory.md)), и
+из неё — одна система Activity ([plan/activity.md](plan/activity.md)) и
+новый вид файлов ([plan/files-look.md](plan/files-look.md)); макет —
+страницы «Сообщения и прогресс · предложение» и «Файлы · бросок, вариант Б».

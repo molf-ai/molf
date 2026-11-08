@@ -332,11 +332,10 @@ pub(crate) fn refused(error: &molf_proto::CallError, asked: Refused) -> Refused 
     if error.code == molf_proto::ErrorCode::NoSuchSession { Refused::NoSuchSession } else { asked }
 }
 
-/// What the person has to do about a refusal: a selection that moved is
-/// only to be made again; the rest did not happen.
+/// A refusal is a try that did not work, whichever: a selection that moved
+/// copied nothing, and the person thinks otherwise until told (D345).
 pub(crate) fn refusal(what: Refused) -> Entry {
-    let kind = if what == Refused::SelectionMoved { Kind::Note } else { Kind::Failure };
-    Entry::brief(Scope::App, kind, What::Refused(what))
+    Entry::brief(Scope::App, Kind::Failure, What::Refused(what))
 }
 
 /// What the person has to do about how a dictation ended: nothing for

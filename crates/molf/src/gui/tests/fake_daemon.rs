@@ -53,9 +53,13 @@ pub(super) struct StandIn {
     /// A try says nothing until the test does, through `events`: `ssh`
     /// waiting on a question.
     pub(super) hang: std::cell::Cell<bool>,
+    /// A copy goes on until stopped, rather than failing.
+    pub(super) slow_install: std::cell::Cell<bool>,
     /// Copies of the server asked for (D212); each one fails, the disk
     /// over there full.
     pub(super) installs: std::cell::Cell<u32>,
+    /// How many copies were stopped (D345).
+    pub(super) installs_stopped: std::cell::Cell<u32>,
     /// What the window last said of its questions (`Backend::asking`).
     pub(super) asking: std::cell::Cell<bool>,
     /// How many times it was asked to stop (`Backend::stop`): of the
@@ -269,8 +273,16 @@ impl Backend for Daemon {
 
     fn install(&self, _: String, events: Events) {
         self.0.installs.set(self.0.installs.get() + 1);
+        if self.0.slow_install.get() {
+            events.send(DriverEvent::Installing { sent: 50, size: 100 });
+            return;
+        }
         let failure = crate::gui::host::driver::Failure::Copy("No space left on device".into());
         events.send(DriverEvent::Installed(Err(failure)));
+    }
+
+    fn stop_install(&self) {
+        self.0.installs_stopped.set(self.0.installs_stopped.get() + 1);
     }
 
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {

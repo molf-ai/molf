@@ -123,11 +123,11 @@ pub fn of(shell: &Shell, entry: &Entry) -> Words {
             Refused::SelectionMoved => t!("error-stale"),
             _ => t!("error-failed"),
         }),
-        What::Words { title, text, detail } => match title {
+        What::Words { title, text, place } => match title {
             Some(title) => {
                 Words { title: title.clone(), short: title.clone(), detail: Some(text.clone()), ..plain(String::new()) }
             }
-            None => Words { said: detail.clone(), ..plain(text.clone()) },
+            None => Words { place: place.clone(), ..plain(text.clone()) },
         },
     }
 }

@@ -202,7 +202,8 @@ pub enum What {
     Words {
         title: Option<String>,
         text: String,
-        detail: Option<String>,
+        /// Where: `settings.json:3:5`.
+        place: Option<String>,
     },
 }
 
@@ -441,6 +442,7 @@ pub fn of_link<K: Key>(host: K::HostId, link: &Link) -> Option<Entry<K>> {
     entry.acts = acts;
     if let LinkState::Installing { sent, size, .. } = link.state() {
         entry.progress = Some(Progress { done: *sent, total: (*size > 0).then_some(*size) });
+        entry.acts.push(Act::Cancel);
     }
     Some(entry)
 }

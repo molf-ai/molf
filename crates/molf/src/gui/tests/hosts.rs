@@ -427,6 +427,44 @@ fn a_host_is_added_only_once_it_answers(cx: &mut TestAppContext) {
     assert_eq!(json["name"], serde_json::json!("studio"));
 }
 
+/// D345: a dialog closed while molf is being copied leaves the copy going:
+/// the host is the window's, its Activity entry has the bar and Stop; Stop
+/// leaves a host that needs molf, not a failure.
+#[gpui_kit::test]
+fn a_copy_of_the_server_outlives_its_dialog_and_can_be_stopped(cx: &mut TestAppContext) {
+    use crate::gui::host::link::LinkState;
+    use molf_core::activity::{Act, Kind};
+    let window = start(cx, 1);
+    cx.update(|cx| shell::shell(cx).update(cx, |shell, _| shell.platform = Some("Plan9 mips".into())));
+    VisualTestContext::from_window(window, cx).update(|window, cx| crate::gui::host::add::open_add(None, window, cx));
+    cx.run_until_parked();
+    cx.simulate_input(window, "bare-slow-devbox");
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    let bare = Others::get(cx, "bare-slow-devbox");
+    assert_eq!(bare.0.installs.get(), 1);
+    let hosts = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).settings().hosts.clone());
+    assert!(hosts(cx).is_empty(), "not the window's while the dialog asks");
+
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    assert!(!dialog_open(cx, window));
+    assert_eq!(hosts(cx), vec!["bare-slow-devbox".to_string()]);
+    assert_eq!(bare.0.installs_stopped.get(), 0, "closing is not stopping");
+
+    let entry = cx
+        .update(|cx| shell::shell(cx).read(cx).activity.list().into_iter().find(|e| e.kind == Kind::Progress).cloned());
+    let entry = entry.expect("the copy is in Activity");
+    assert_eq!(entry.acts, [Act::Cancel]);
+    assert_eq!(entry.progress.map(|p| (p.done, p.total)), Some((50, Some(100))));
+
+    cx.update(|cx| crate::gui::activity::carry_out(&entry, Act::Cancel, cx));
+    cx.run_until_parked();
+    assert_eq!(bare.0.installs_stopped.get(), 1);
+    let state = cx.update(|cx| shell::shell(cx).read(cx).link_state_of(1).clone());
+    assert!(matches!(state, LinkState::Refused(_)), "{state:?}");
+}
+
 /// D221: a host that only needs molf is added with the name given; the
 /// name waits for its daemon instead of failing in a notice, since the foot
 /// of the session list already says what is missing.

@@ -133,6 +133,7 @@ fn launch_full(
             }
             // A host named "bare-…" lets molf in and has no molf.
             daemon.0.bare.set(name.starts_with("bare-"));
+            daemon.0.slow_install.set(name.starts_with("bare-slow-"));
             // A host named "slow-…" keeps its tries open until the test
             // ends them.
             daemon.0.hang.set(name.starts_with("slow-"));

@@ -134,7 +134,7 @@ pub fn open_add(change: Option<HostId>, window: &mut Window, cx: &mut App) {
             .on_ok(|_, _, _| false)
             .on_close({
                 let view = view.clone();
-                move |_, _, cx| view.update(cx, |view, cx| view.give_up(cx))
+                move |_, _, cx| view.update(cx, |view, cx| view.leave(cx))
             })
             .content(move |content, _, _| content.child(view.clone()))
     });
@@ -193,6 +193,31 @@ impl AddHost {
         self.phase = Phase::Idle;
     }
 
+    /// The dialog closed other than by its Cancel. The copy of the server
+    /// goes on: `ssh` let molf in, so the destination has answered (D221),
+    /// and minutes of copying should not hold a dialog open (D345). The
+    /// host's Activity entry has it from here, with Stop.
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        match self.phase {
+            Phase::Trying(host) if self.installing_now(cx) => self.adopt(host, cx),
+            _ => self.give_up(cx),
+        }
+    }
+
+    /// The host tried is one of the window's.
+    fn adopt(&mut self, host: HostId, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().trim().to_string();
+        let name = (self.change.is_none() && !name.is_empty()).then_some(name);
+        let change = self.change;
+        self.phase = Phase::Idle;
+        shell::later(cx, move |shell, cx| shell.adopt_trial(host, name, change, cx));
+    }
+
+    fn installing_now(&self, cx: &App) -> bool {
+        let Phase::Trying(host) = self.phase else { return false };
+        matches!(shell::shell(cx).read(cx).trial_state(host), Some(LinkState::Installing { .. }))
+    }
+
     /// The link being tried moved: in, out, or on to the next step.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Phase::Trying(host) = self.phase else { return };
@@ -200,11 +225,7 @@ impl AddHost {
         let Some(outcome) = shell.read(cx).trial_outcome(host) else { return };
         let destination = shell.read(cx).host_key(host);
         if outcome.is_ok() {
-            let name = self.name.read(cx).value().trim().to_string();
-            let name = (self.change.is_none() && !name.is_empty()).then_some(name);
-            let change = self.change;
-            self.phase = Phase::Idle;
-            shell::later(cx, move |shell, cx| shell.adopt_trial(host, name, change, cx));
+            self.adopt(host, cx);
             window.close_dialog(cx);
         } else if let Err(failure) = outcome {
             self.phase = Phase::Failed { destination, failure };
@@ -342,6 +363,7 @@ impl Render for AddHost {
                             .child(step),
                     )
                     .children(share.map(|share| crate::gui::activity::row::bar(share, cx)))
+                    .when(self.installing_now(cx), |this| this.child(hint(t!("add-host-installing-goes-on"))))
                     .into_any_element()
             }),
             Phase::Asking => None,

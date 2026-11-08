@@ -57,7 +57,7 @@ impl Shell {
 
     /// Words of the window's own catalogue, said once as `kind`.
     pub fn tell(&mut self, kind: Kind, text: String, cx: &mut Context<Self>) {
-        let what = What::Words { title: None, text, detail: None };
+        let what = What::Words { title: None, text, place: None };
         self.say(Entry::brief(Scope::App, kind, what), cx);
     }
 
@@ -74,7 +74,7 @@ impl Shell {
         }
         let named = self.daemon_named(host);
         let text = crate::errors::describe_on(error, named.as_deref());
-        self.say(Entry::brief(Scope::Host(host), Kind::Failure, What::Words { title: None, text, detail: None }), cx);
+        self.say(Entry::brief(Scope::Host(host), Kind::Failure, What::Words { title: None, text, place: None }), cx);
     }
 
     fn toast_soon(&mut self, cx: &mut Context<Self>) {
@@ -236,6 +236,7 @@ impl Shell {
                 }
             }
             (Source::Voice, _) => self.stop_dictation(cx),
+            (Source::Link(host), _) => self.drive(*host, molf_core::link::window::Event::StopInstall, cx),
             _ => {}
         }
         cx.notify();
@@ -251,7 +252,7 @@ pub fn closable(entry: &Entry) -> bool {
 /// settle, said while it is so — or, for a file set aside at the start,
 /// until they have read it.
 pub fn layout_entry(text: String, once: bool) -> Entry {
-    let what = What::Words { title: None, text, detail: None };
+    let what = What::Words { title: None, text, place: None };
     let mut entry = Entry::new(Source::Config(ConfigFile::Layout), Scope::App, Kind::Action, what);
     if once {
         entry.life = Life::UntilDismissed;

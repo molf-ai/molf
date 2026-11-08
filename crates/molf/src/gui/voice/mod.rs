@@ -257,7 +257,7 @@ impl Shell {
             if said.needs_person { (Kind::Action, vec![Act::OpenSettings]) } else { (Kind::Failure, vec![]) };
         let what = match said.voice {
             Some(voice) => What::Voice(voice),
-            None => What::Words { title: None, text: said.text, detail: None },
+            None => What::Words { title: None, text: said.text, place: None },
         };
         self.say(crate::gui::activity::Entry::brief(Scope::App, kind, what).with_acts(acts), cx);
     }

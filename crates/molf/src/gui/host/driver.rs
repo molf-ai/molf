@@ -133,6 +133,8 @@ pub trait Backend: 'static {
         let _ = path;
         events.send(DriverEvent::Installed(Err(Failure::Unexpected)));
     }
+    /// Ends the copy `install` began (D345).
+    fn stop_install(&self) {}
 }
 
 /// The client of a link's present connection, where everyone who needs
@@ -254,6 +256,11 @@ impl Driver {
     /// This build's server over there, at `path` (D212).
     pub fn install(&self, path: String) {
         self.backend.install(path, self.untied());
+    }
+
+    /// The copy under way ends.
+    pub fn stop_install(&self) {
+        self.backend.stop_install();
     }
 
     /// A call whose answer arrives through the same channel as the updates.
@@ -534,7 +541,12 @@ impl Backend for Remote {
     /// This executable's `molf-server` to `path` over there (D212), and
     /// the holder its sessions run under beside it (DM13–DM20). The
     /// holder first: a server in its place is what says the copy is done.
+    fn stop_install(&self) {
+        self.ssh.stop_copy();
+    }
+
     fn install(&self, path: String, events: Events) {
+        self.ssh.copy_begins();
         let ssh = self.ssh.clone();
         std::thread::Builder::new()
             .name("remote-install".into())

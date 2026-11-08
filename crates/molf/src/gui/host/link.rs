@@ -248,22 +248,14 @@ impl Shell {
                     tracing::info!(host, "putting this build's molf-server at {path}");
                     link.driver.install(path);
                 }
+                Effect::StopInstall => link.driver.stop_install(),
                 Effect::GiveName(name) => self.give_name(host, name),
                 Effect::HandOver => self.hand_over(),
                 Effect::OpenWindow(request) => {
                     self.on_open_window(request.request_id, request.cwd, request.stop_all, cx)
                 }
                 Effect::Quit => self.quit(cx),
-                Effect::ShowWindow { list } => {
-                    // Another build: the window opens with its list
-                    // showing (D211); the entry with Reopen or Restart
-                    // with this build is on the Activity button.
-                    if list && let Some(window) = self.layout.model().windows().first().map(|w| w.id) {
-                        let edge = self.list_edge();
-                        let _ = self.apply(cx, |ws| ws.show_list(window, edge));
-                    }
-                    self.show_first_window(cx);
-                }
+                Effect::ShowWindow => self.show_first_window(cx),
                 Effect::CloseQuestions => self.close_questions(host),
                 Effect::Ask => self.show_question(host),
                 Effect::Decline => self.decline_question(),

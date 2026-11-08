@@ -549,6 +549,7 @@ add-host-name-placeholder = Its own name, until you name it
 add-host-about = molf signs in with your ssh. If molf is not there yet, it installs itself — nothing to do on the other side.
 add-host-signing-in = Signing in to { $destination }…
 add-host-installing = Installing molf there… { $percent } %
+add-host-installing-goes-on = You can close this: the copy goes on, and Activity has it. Cancel stops it.
 add-host-failed = molf could not reach “{ $destination }”.
 add-host-nothing-added = Nothing was added. Correct the destination and try again.
 add-host-known = “{ $destination }” is already in this app.

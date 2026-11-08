@@ -507,7 +507,7 @@ impl Shell {
                         let what = molf_core::activity::What::Words {
                             title: Some(title),
                             text: t!("input-ended-body"),
-                            detail: None,
+                            place: None,
                         };
                         let scope = molf_core::activity::Scope::Session(session);
                         self.say(

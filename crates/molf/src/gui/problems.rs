@@ -69,7 +69,7 @@ fn window_problem(problem: &Problem) -> Entry {
         key,
         place: problem.place.map(|place| FilePlace { line: place.line, column: place.column }),
     });
-    let what = What::Words { title: None, text: message(&problem.kind), detail: Some(place(problem)) };
+    let what = What::Words { title: None, text: message(&problem.kind), place: Some(place(problem)) };
     // A built-in layer's is the keymap's: the only built-in files there are.
     let source = Source::Config(file.unwrap_or(ConfigFile::Keymap));
     Entry::new(source, Scope::App, Kind::Action, what)

@@ -263,26 +263,38 @@ impl TerminalView {
     pub(super) fn drop_hint(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let far = shell::shell(cx).read(cx).far_name(self.host);
         let theme = cx.theme();
+        // `drag_over`, not `group_drag_over`: GPUI gives an element no
+        // hitbox for a group drag style alone, and without one the style is
+        // never applied — the frame did not show at all. The hint covers the
+        // panel, so its own hitbox is hovered exactly when the panel is; it
+        // does not block, so the drop still lands on the panel.
         div()
+            .id("drop-hint")
             .absolute()
-            .inset_0()
+            .inset(rems_from_px(6.))
             .invisible()
-            .group_drag_over::<ExternalPaths>(DROP_GROUP, |style| style.visible())
+            .drag_over::<ExternalPaths>(|style, _, _, _| style.visible())
             .border_2()
-            .border_color(theme.ring)
-            .bg(theme.drop_target)
+            .border_dashed()
+            .border_color(theme.primary)
+            .rounded(rems_from_px(8.))
+            .bg(theme.primary.opacity(0.06))
             .flex()
-            .items_end()
+            .items_center()
             .justify_center()
-            .pb(rems_from_px(16.))
             .children(far.map(|host| {
-                div()
-                    .px(rems_from_px(8.))
-                    .py(rems_from_px(4.))
-                    .rounded(rems_from_px(4.))
+                h_flex()
+                    .gap(rems_from_px(10.))
+                    .px(rems_from_px(16.))
+                    .py(rems_from_px(10.))
+                    .rounded(rems_from_px(8.))
                     .bg(theme.popover)
+                    .border_1()
+                    .border_color(theme.border)
                     .text_color(theme.popover_foreground)
                     .text_sm()
+                    .debug_selector(|| "drop-to".into())
+                    .child(gpui_kit::component::Icon::new(IconName::ArrowUp).text_color(theme.primary))
                     .child(SharedString::from(t!("file-drop-to", host = host)))
             }))
     }
@@ -393,9 +405,6 @@ pub(super) fn pasted_name(now: chrono::NaiveDateTime, format: ImageFormat) -> St
 pub(super) fn megabytes(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / 1_000_000.0)
 }
-
-/// Where a drop on a terminal is caught, and what its hint is grouped by.
-pub(super) const DROP_GROUP: &str = "terminal-drop";
 
 #[cfg(test)]
 mod tests {

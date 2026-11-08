@@ -804,7 +804,6 @@ impl Render for TerminalView {
                     // Escape discards then, and only then (V5).
                     .key_context(if recording { "Terminal dictating" } else { "Terminal" })
                     .track_focus(&self.focus)
-                    .group(files::DROP_GROUP)
                     .on_drop(cx.listener(Self::on_drop_paths))
                     // Text runs, not a value: AccessKit's AT-SPI adapter
                     // gives a string value only to a label, and reads the

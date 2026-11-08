@@ -87,6 +87,26 @@ fn a_file_dropped_on_another_host_goes_there(cx: &mut TestAppContext) {
     assert_eq!(said, ["Folders can't be sent to devbox."]);
 }
 
+/// Story 2: files held over a session of devbox frame the terminal and say
+/// where they will go; let go elsewhere, the frame is gone.
+#[gpui_kit::test]
+fn files_held_over_a_far_session_say_where_they_go(cx: &mut TestAppContext) {
+    let (_devbox, window) = devbox_session(cx);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let body = body_selector(&model(&mut vcx), 0);
+    let at = center(&mut vcx, body);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("drop-to").is_none(), "nothing held yet");
+    let paths = ExternalPaths([PathBuf::from("/tmp/shot.png")].into_iter().collect());
+    vcx.simulate_event(FileDropEvent::Entered { position: at, paths });
+    vcx.simulate_event(FileDropEvent::Pending { position: at });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("drop-to").is_some(), "the hint over the terminal");
+    vcx.simulate_event(FileDropEvent::Exited);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("drop-to").is_none(), "gone with the files");
+}
+
 /// Story 3: a picture in the clipboard goes to the session's computer as a
 /// file — this one's too, where it has no file yet — and its path goes in.
 /// Text in the clipboard is pasted as text, as ever.

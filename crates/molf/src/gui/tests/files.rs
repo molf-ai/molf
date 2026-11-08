@@ -110,6 +110,23 @@ fn a_pasted_picture_goes_in_as_a_file(cx: &mut TestAppContext) {
     assert_eq!(files_begun(&daemon).len(), 1, "text is no file");
 }
 
+/// Story 4: files copied in a file manager come with their names as text
+/// beside them (Finder, Nautilus); the files win, and go to devbox.
+#[gpui_kit::test]
+fn copied_files_go_as_files_not_as_their_names(cx: &mut TestAppContext) {
+    let (devbox, window) = devbox_session(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("shot.png");
+    std::fs::write(&file, b"png").unwrap();
+    let mut entries = vec![ClipboardEntry::ExternalPaths(ExternalPaths([file].into_iter().collect()))];
+    entries.extend(ClipboardItem::new_string("shot.png".into()).entries);
+    cx.write_to_clipboard(ClipboardItem { entries });
+    cx.simulate_keystrokes(window, "ctrl-shift-v");
+    cx.run_until_parked();
+    assert_eq!(files_begun(&devbox), ["shot.png"]);
+    assert_eq!(pasted(cx, SessionId::new(1, 1)), ["/r/files/shot.png "]);
+}
+
 /// A file that takes its time shows how far it got after half a second,
 /// and the cross stops it: deleted over there, nothing pasted.
 #[gpui_kit::test]

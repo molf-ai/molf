@@ -87,19 +87,22 @@ impl TerminalView {
         cx.emit(TerminalEvent::Typed);
     }
 
-    /// The clipboard holds no text: the files copied in a file manager, or
-    /// a picture. `false` when it holds neither and the paste is the text
-    /// one after all.
+    /// The files copied in a file manager, or a picture. Files go ahead of
+    /// text: a file manager puts their names beside them as text too —
+    /// Finder the bare name, Nautilus the paths — and that text is a
+    /// stand-in, not what was copied. A picture goes behind it: what was
+    /// copied from a page with both is the words. `false` when the paste is
+    /// the text one after all.
     pub(super) fn paste_entries(&mut self, entries: &[ClipboardEntry], cx: &mut Context<Self>) -> bool {
-        if entries.iter().any(|entry| matches!(entry, ClipboardEntry::String(_))) {
-            return false;
-        }
         if let Some(paths) = entries.iter().find_map(|entry| match entry {
             ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
             _ => None,
         }) {
             self.take_paths(&paths, cx);
             return true;
+        }
+        if entries.iter().any(|entry| matches!(entry, ClipboardEntry::String(_))) {
+            return false;
         }
         let Some(image) = entries.iter().find_map(|entry| match entry {
             ClipboardEntry::Image(image) => Some(image),

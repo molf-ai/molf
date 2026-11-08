@@ -1934,3 +1934,7 @@ to», ⋮ → Send a file, Paste с картинкой, картинки от к
 `--lib`), `molf-platform`, `molf-proto` (`compat`), `molf-settings`;
 `cargo check --workspace --tests`, clippy затронутых крейтов.
 
+Скопированные файлы (D341): окно смотрит в буфере сначала файлы, потом
+текст — Finder кладёт рядом имя, и на macOS вставлялось оно; на Linux
+патч GPUI читает `text/uri-list` раньше текста.
+

@@ -1,0 +1,153 @@
+Files copied in a file manager are files (D341): Nautilus, Dolphin and
+Thunar offer them as `text/uri-list` beside the same paths as text, and the
+Wayland and X11 clipboards read the text first, so a paste of copied files
+was a line of words. Both now read the list first and give it as
+`ExternalPaths`, with the text beside it as macOS does. A list that names
+anything but local files — a copied link — stays text. Not upstream as of
+zed 8ee36b6 (2026-08-28).
+
+diff --color -ruN a/src/linux/uri_list.rs b/src/linux/uri_list.rs
+--- a/src/linux/uri_list.rs	1970-01-01 03:00:00.000000000 +0300
++++ b/src/linux/uri_list.rs	2026-11-08 03:21:27.885520852 +0200
+@@ -0,0 +1,46 @@
++//! Files a file manager copied. Nautilus, Dolphin and Thunar offer them as
++//! `text/uri-list` beside the same paths as plain text; reading the text
++//! first, as the clipboard did, turned copied files into a line of words.
++//! macOS reads its file list ahead of the text already; this is the same
++//! order here.
++
++use std::path::PathBuf;
++
++use gpui::ExternalPaths;
++use smallvec::SmallVec;
++
++/// The paths of a `text/uri-list` (RFC 2483), or `None` when it names
++/// anything but local files: a copied web link stays text.
++pub(crate) fn file_paths(list: &[u8]) -> Option<ExternalPaths> {
++    let list = std::str::from_utf8(list).ok()?;
++    let paths: SmallVec<[PathBuf; 2]> = list
++        .lines()
++        .map(str::trim)
++        .filter(|line| !line.is_empty() && !line.starts_with('#'))
++        .map(|line| url::Url::parse(line).ok()?.to_file_path().ok())
++        .collect::<Option<_>>()?;
++    (!paths.is_empty()).then_some(ExternalPaths(paths))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn copied_files_are_paths() {
++        let list = b"# copied by Nautilus\r\nfile:///home/me/a.png\r\nfile:///tmp/with%20space\r\n";
++        let paths = file_paths(list).unwrap();
++        assert_eq!(
++            paths.0.as_slice(),
++            [PathBuf::from("/home/me/a.png"), PathBuf::from("/tmp/with space")]
++        );
++    }
++
++    #[test]
++    fn a_link_or_nothing_is_no_paths() {
++        assert!(file_paths(b"https://example.com/a.png\r\n").is_none());
++        assert!(file_paths(b"file:///tmp/a\r\nhttps://example.com\r\n").is_none());
++        assert!(file_paths(b"").is_none());
++        assert!(file_paths(b"\xff").is_none());
++    }
++}
+diff --color -ruN a/src/linux/wayland/clipboard.rs b/src/linux/wayland/clipboard.rs
+--- a/src/linux/wayland/clipboard.rs	2006-07-24 04:21:28.000000000 +0300
++++ b/src/linux/wayland/clipboard.rs	2026-11-08 03:21:27.907909537 +0200
+@@ -117,6 +117,18 @@
+         Some(ClipboardItem::new_string(result))
+     }
+ 
++    /// Files a file manager copied, and the text beside them for whoever
++    /// wants only text (see `uri_list`).
++    fn read_files(&self, connection: &Connection) -> Option<ClipboardItem> {
++        if !self.has_mime_type(FILE_LIST_MIME_TYPE) {
++            return None;
++        }
++        let paths = crate::linux::uri_list::file_paths(&self.read_bytes(connection, FILE_LIST_MIME_TYPE)?)?;
++        let mut entries = vec![ClipboardEntry::ExternalPaths(paths)];
++        entries.extend(self.read_text(connection).into_iter().flat_map(|text| text.entries));
++        Some(ClipboardItem { entries })
++    }
++
+     fn read_image(&self, connection: &Connection) -> Option<ClipboardItem> {
+         for format in ImageFormat::iter() {
+             let mime_type = format.mime_type();
+@@ -201,7 +213,8 @@
+         }
+ 
+         let item = offer
+-            .read_text(&self.connection)
++            .read_files(&self.connection)
++            .or_else(|| offer.read_text(&self.connection))
+             .or_else(|| offer.read_image(&self.connection))?;
+ 
+         self.cached_read = Some(item.clone());
+@@ -219,7 +232,8 @@
+         }
+ 
+         let item = offer
+-            .read_text(&self.connection)
++            .read_files(&self.connection)
++            .or_else(|| offer.read_text(&self.connection))
+             .or_else(|| offer.read_image(&self.connection))?;
+ 
+         self.cached_primary_read = Some(item.clone());
+diff --color -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
+--- a/src/linux/x11/clipboard.rs	2006-07-24 04:21:28.000000000 +0300
++++ b/src/linux/x11/clipboard.rs	2026-11-08 03:21:27.908063173 +0200
+@@ -47,7 +47,7 @@
+     wrapper::ConnectionExt as _,
+ };
+ 
+-use gpui::{ClipboardItem, Image, ImageFormat, hash};
++use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
+ use strum::IntoEnumIterator;
+ 
+ type Result<T, E = Error> = std::result::Result<T, E>;
+@@ -78,7 +78,7 @@
+         TEXT_MIME_UNKNOWN: b"text/plain",
+ 
+         // HTML: b"text/html",
+-        // URI_LIST: b"text/uri-list",
++        URI_LIST: b"text/uri-list",
+ 
+         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
+         JPEG_MIME: ImageFormat::mime_type(ImageFormat::Jpeg).as_bytes(),
+@@ -1024,6 +1024,19 @@
+     }
+ 
+     pub(crate) fn get_any(&self, selection: ClipboardKind) -> Result<ClipboardItem> {
++        // Files a file manager copied, and the text beside them for whoever
++        // wants only text (see `uri_list`).
++        if let Ok(list) = self.inner.read(&[self.inner.atoms.URI_LIST], selection)
++            && let Some(paths) = crate::linux::uri_list::file_paths(&list.bytes)
++        {
++            let mut entries = vec![ClipboardEntry::ExternalPaths(paths)];
++            entries.extend(self.get_contents(selection).into_iter().flat_map(|item| item.entries));
++            return Ok(ClipboardItem { entries });
++        }
++        self.get_contents(selection)
++    }
++
++    fn get_contents(&self, selection: ClipboardKind) -> Result<ClipboardItem> {
+         let image_entries = ImageFormat::iter()
+             .map(|format| (self.image_format_atom(format), format))
+             .collect::<Vec<_>>();
+diff --color -ruN a/src/linux.rs b/src/linux.rs
+--- a/src/linux.rs	2006-07-24 04:21:28.000000000 +0300
++++ b/src/linux.rs	2026-11-08 03:21:27.897797253 +0200
+@@ -6,6 +6,8 @@
+ mod system_notifications;
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ mod text_system;
++#[cfg(any(feature = "wayland", feature = "x11"))]
++mod uri_list;
+ #[cfg(feature = "wayland")]
+ mod wayland;
+ #[cfg(feature = "x11")]

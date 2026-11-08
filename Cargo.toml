@@ -78,8 +78,10 @@ parking_lot = "0.12"
 # gpui-pre-macos: closing a window aborts on Touch Bar Macs (zed#65186).
 # gpui-pre, gpui-pre-macos, gpui-pre-windows, gpui-component: a system
 # notification says whether it sounds (D301).
+# gpui-pre-linux: files copied in a file manager are files, not text (D341).
 [patch.crates-io]
 gpui-pre = { path = "vendor/crates/gpui-pre" }
+gpui-pre-linux = { path = "vendor/crates/gpui-pre-linux" }
 gpui-pre-macos = { path = "vendor/crates/gpui-pre-macos" }
 gpui-pre-windows = { path = "vendor/crates/gpui-pre-windows" }
 gpui-component = { path = "vendor/crates/gpui-component" }

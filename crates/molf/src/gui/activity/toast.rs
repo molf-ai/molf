@@ -2,17 +2,15 @@
 //! message of its own (D342). It carries the entry's buttons; a note goes
 //! after 5 s, the rest after 10 s, the count paused while the pointer is
 //! over it. A failure with something to do stays in the list after its
-//! toast has gone. Each source has one toast at a time: a new one replaces
-//! it rather than piling up.
+//! toast has gone: the toast's own cross hides the toast, not the entry.
+//! Each source has one toast at a time: a new one replaces it rather than
+//! piling up.
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use gpui_kit::{
     App, Role, SharedString, Window,
-    component::{
-        WindowExt as _,
-        notification::{Notification, NotificationType},
-    },
+    component::{WindowExt as _, notification::Notification},
     div,
     prelude::*,
 };
@@ -33,15 +31,22 @@ fn stays(kind: Kind) -> Duration {
     }
 }
 
-/// The id a toast goes by: its source's, so a second one replaces it.
+/// How often a toast's clock looks whether the pointer is over it.
+const TICK: Duration = Duration::from_millis(250);
+
+/// The kind of id every toast goes by.
 struct Toast;
 
+thread_local! {
+    /// The toast each source shows now, by its id: the next of the source
+    /// takes it down. Every toast has an id of its own, so the clock of one
+    /// taken down early can never take down the one that replaced it.
+    static SHOWING: RefCell<HashMap<String, SharedString>> = RefCell::default();
+}
+
+/// The id of one toast: its source and the put it says.
 fn id(entry: &Entry) -> SharedString {
-    match &entry.source {
-        Source::Said(_) => format!("said-{}", entry.seq),
-        source => format!("{source:?}"),
-    }
-    .into()
+    format!("{:?}-{}", entry.source, entry.seq).into()
 }
 
 /// The toasts waiting, into the window the person is in (D157): the
@@ -75,6 +80,13 @@ pub fn show(cx: &mut App) {
 
 fn pop(entry: &Entry, window: &mut Window, cx: &mut App) {
     let key = id(entry);
+    // Something said once is its own source: nothing to replace.
+    if !matches!(entry.source, Source::Said(_)) {
+        let source = format!("{:?}", entry.source);
+        if let Some(shown) = SHOWING.with_borrow_mut(|showing| showing.insert(source, key.clone())) {
+            window.remove_notification1::<Toast>(shown, cx);
+        }
+    }
     let words = {
         let shell = shell(cx);
         words::of(shell.read(cx), entry)
@@ -83,11 +95,6 @@ fn pop(entry: &Entry, window: &mut Window, cx: &mut App) {
     let close: row::After = {
         let key = key.clone();
         Rc::new(move |window, cx| window.remove_notification1::<Toast>(key.clone(), cx))
-    };
-    let kind = match entry.kind {
-        Kind::Failure => NotificationType::Error,
-        Kind::Action => NotificationType::Warning,
-        _ => NotificationType::Info,
     };
     let content = {
         let (entry, words, hovered, close) = (entry.clone(), words.clone(), hovered.clone(), close.clone());
@@ -98,23 +105,26 @@ fn pop(entry: &Entry, window: &mut Window, cx: &mut App) {
                 .role(Role::Status)
                 .aria_label(SharedString::from(words.spoken()))
                 .on_hover(move |over, _, _| hovered.set(*over))
-                .child(row::row(&entry, &words, Size::Compact, "toast", Some(close.clone()), cx))
+                .child(row::row(&entry, &words, Size::Toast, "toast", Some(close.clone()), cx))
                 .into_any_element()
         }
     };
     // Our own clock rather than the library's: it knows one length only,
-    // and none at all for a toast with buttons.
-    let note = Notification::new().id1::<Toast>(key.clone()).with_type(kind).content(content).autohide(false);
+    // and none at all for a toast with buttons. No type either: the row
+    // draws the kind's own mark, and a type would draw a second icon.
+    let note = Notification::new().id1::<Toast>(key.clone()).content(content).autohide(false);
     window.push_notification(note, cx);
-    let wait = stays(entry.kind);
+    let mut left = stays(entry.kind);
     let handle = window.window_handle();
     cx.spawn(async move |cx| {
-        loop {
-            cx.background_executor().timer(wait).await;
+        // Only the time the pointer is away counts.
+        while !left.is_zero() {
+            cx.background_executor().timer(TICK).await;
             if !hovered.get() {
-                break;
+                left = left.saturating_sub(TICK);
             }
         }
+        SHOWING.with_borrow_mut(|showing| showing.retain(|_, shown| *shown != key));
         let _ = handle.update(cx, |_, window, cx| window.remove_notification1::<Toast>(key, cx));
     })
     .detach();

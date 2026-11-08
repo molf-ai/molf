@@ -1,6 +1,6 @@
 //! The one row an entry is drawn as, in three sizes: `Compact` in the list
-//! and in a toast, `Inline` beside a setting, on a host's page, in a
-//! dialog, `Large` in the window's empty area. Its kind decides its colour
+//! (and as `Toast`, the same less its cross), `Inline` beside a setting, on
+//! a host's page, in a dialog, `Large` in the window's empty area. Its kind decides its colour
 //! and its mark, in one function for the whole window ([`look`]).
 
 use std::rc::Rc;
@@ -21,6 +21,9 @@ use crate::gui::{assets::Glyph, scale::rems_from_px};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
     Compact,
+    /// `Compact` in a toast: no cross of its own. The toast's cross hides
+    /// the toast; the entry it says stays in the list until its own.
+    Toast,
     Inline,
     Large,
 }
@@ -92,7 +95,7 @@ pub fn row(entry: &Entry, words: &Words, size: Size, id: &str, after: Option<Aft
             let button = Button::new(SharedString::from(selector.clone()))
                 .label(SharedString::from(super::words::label(&act)))
                 .small()
-                .when(index > 0 || size == Size::Compact, |button| button.ghost())
+                .when(index > 0 || matches!(size, Size::Compact | Size::Toast), |button| button.ghost())
                 .on_click(move |_, window, cx| {
                     super::carry_out(&entry, act.clone(), cx);
                     if let Some(after) = &after {

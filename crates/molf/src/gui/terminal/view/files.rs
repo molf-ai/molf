@@ -22,7 +22,7 @@ use futures::channel::oneshot;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{ClipboardEntry, Context, ExternalPaths, ImageFormat, PathPromptOptions, Window, div, prelude::*};
 use molf_client::upload::{self, Failed};
-use molf_core::activity::{Act, Kind, NotSent, Progress, Scope, Unit, What};
+use molf_core::activity::{Act, Kind, NotSent, Progress, Scope, What};
 use molf_proto::{Call, InputEvent};
 
 use super::{TerminalEvent, TerminalView};
@@ -276,11 +276,16 @@ impl TerminalView {
         }
     }
 
+    /// A batch that did not arrive, closed without a Retry.
+    pub fn forget_batch(&mut self, batch: u64) {
+        self.failed.remove(&batch);
+    }
+
     /// The batch going now as an entry: "Sending shot.png", how far, Stop.
     fn show_sending(&self, cx: &mut Context<Self>) {
         let Some(sending) = self.sending.as_ref().filter(|sending| sending.shown) else { return };
         let what = What::Sending { name: sending.name.clone(), files: sending.files };
-        let progress = Progress { done: sending.taken, total: Some(sending.size), unit: Unit::Bytes };
+        let progress = Progress { done: sending.taken, total: Some(sending.size) };
         let entry = Entry::new(Origin::Upload(sending.batch), Scope::Session(self.address().0), Kind::Progress, what)
             .with_progress(progress)
             .with_acts(vec![Act::Cancel]);

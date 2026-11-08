@@ -58,7 +58,7 @@ pub trait Listener: Send + Sync {
     /// replaced. One of `agent` — what it needs and in its own words (D299)
     /// — and `notice` — the program's words (D300) — says what about.
     /// `host_name` names the session's computer only while the phone knows
-    /// several (D157, the rule of `daemon_on`): with one, it says nothing
+    /// several (D157, D258): with one, it says nothing
     /// the person does not know.
     fn attention(
         &self,

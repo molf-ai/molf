@@ -77,19 +77,6 @@ pub struct Standing {
     pub action: Option<Action>,
 }
 
-impl Standing {
-    pub fn connected(&self) -> bool {
-        self.need.is_none()
-    }
-
-    /// Whether only the person can settle it — or a try of theirs failed:
-    /// the words of the row say "Action needed" rather than "Not connected"
-    /// (D254).
-    pub fn wants_person(&self) -> bool {
-        matches!(self.need, Some(Kind::Action | Kind::Failure))
-    }
-}
-
 /// How the host of `link` stands.
 pub fn of(link: &Link) -> Standing {
     // A restart's first seconds look like what they are about to be again.

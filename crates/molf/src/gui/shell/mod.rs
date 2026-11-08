@@ -541,7 +541,7 @@ impl Shell {
                 self.drive(host, molf_core::link::Event::Restart, cx);
             }
             // What `Subscribe` answered, a part at a time (D259). The
-            // problems sit beside the configuration's, with the same badge;
+            // conditions are Activity entries beside the configuration's;
             // each daemon says whether it recognises, and which one does is
             // chosen per dictation (D203). The extra keys are a phone's.
             Update::StateChanged(change) => {

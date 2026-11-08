@@ -147,7 +147,7 @@ struct Handle(usize);
 impl Icon for Handle {
     fn show(&self, summary: Summary) {
         let wparam = summary.sessions;
-        let dot = summary.dot.and_then(|dot| Dot::ALL.iter().position(|d| *d == dot)).map_or(0, |at| at + 1);
+        let dot = summary.dot.map_or(0, |dot| dot.index() + 1);
         let lparam = (summary.waiting.min(0x1fff_ffff) as isize) | ((dot as isize) << 29);
         // SAFETY: a message to a window of this process.
         unsafe { PostMessageW(self.0 as HWND, SHOW, wparam, lparam) };
@@ -194,10 +194,7 @@ fn filled(hwnd: HWND) -> NOTIFYICONDATAW {
     data.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     STATE.with(|state| {
         if let Some(state) = state.borrow().as_ref() {
-            data.hIcon = match state.summary.dot.and_then(|dot| Dot::ALL.iter().position(|d| *d == dot)) {
-                Some(at) => state.marked[at],
-                None => state.plain,
-            };
+            data.hIcon = state.summary.dot.map_or(state.plain, |dot| state.marked[dot.index()]);
             let tip = format!("{}\n{}", t!("tray-title"), t!("tray-sessions", count = state.summary.sessions));
             for (slot, unit) in data.szTip.iter_mut().zip(tip.encode_utf16().take(127)) {
                 *slot = unit;

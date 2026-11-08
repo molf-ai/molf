@@ -613,7 +613,6 @@ impl SettingsView {
         if lines.is_empty() && !pointed {
             return row;
         }
-        let _ = colors;
         v_flex()
             .when(pointed, |this| this.debug_selector(|| "setting-pointed".into()).bg(colors.selected.opacity(0.35)))
             .child(row)

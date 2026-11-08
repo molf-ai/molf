@@ -17,7 +17,7 @@ use std::{
 };
 
 use molf_core::{
-    activity::{self, Act, Activity, Kind, NotSent, Progress, Refused, Scope, Source, Unit, Voice, What},
+    activity::{self, Act, Activity, Kind, NotSent, Progress, Refused, Scope, Source, Voice, What},
     status::{Action, Reason},
 };
 
@@ -251,7 +251,7 @@ impl Feed {
         let key = Key::new(batch.host.clone(), batch.session);
         let entry =
             Entry::new(source, Scope::Session(key), Kind::Progress, What::Sending { name: name.to_string(), files })
-                .with_progress(Progress { done, total: Some(total), unit: Unit::Bytes })
+                .with_progress(Progress { done, total: Some(total) })
                 .with_acts(vec![Act::Cancel])
                 .by_person();
         self.activity.put(entry);

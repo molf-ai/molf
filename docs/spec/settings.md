@@ -222,7 +222,7 @@ Sessions, Agents (под ним, пока он открыт, Claude Code и Code
 Dictation, Devices, Background. Последний пункт группы — «Add a
 host…». Страница самого хоста — вид одной строкой с точкой
 («Connected», «Not connected since 14:02», «Action needed»), под ним
-причина той же фразой, что в поповере внизу списка («molf can't reach
+причина той же фразой, что в записи Activity этого хоста («molf can't reach
 …», «… did not let molf in» с ответом `ssh` дословно), одно пояснение и
 одно действие (Try again, Start, Restart; D236, D260), Name — `name` в его `daemon.json`
 (D218), фиксируется по Enter и уходу из поля, пустое возвращает имя

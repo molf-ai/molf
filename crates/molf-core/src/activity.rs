@@ -87,8 +87,6 @@ pub enum Source<K: Key> {
     Upload(u64),
     /// The one dictation there can be (V1).
     Voice,
-    /// An update of molf itself.
-    Update,
     /// Said once: a refused call, news.
     Said(u64),
 }
@@ -116,13 +114,13 @@ pub enum Cause {
     Background,
 }
 
-/// How far a task has come.
+/// How far a task has come, in bytes: every task there is — a batch of
+/// files, a copy of the server — moves bytes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Progress {
     pub done: u64,
     /// `None` while nobody knows yet.
     pub total: Option<u64>,
-    pub unit: Unit,
 }
 
 impl Progress {
@@ -131,12 +129,6 @@ impl Progress {
         let total = self.total.filter(|total| *total > 0)?;
         Some((self.done as f64 / total as f64).clamp(0.0, 1.0) as f32)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unit {
-    Bytes,
-    Seconds,
 }
 
 /// Why a file did not arrive.
@@ -319,32 +311,6 @@ impl<K: Key> Entry<K> {
     }
 }
 
-/// What the button shows.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Summary<'a, K: Key> {
-    /// How many entries of each kind, by `Kind as usize`.
-    pub counts: [usize; 4],
-    /// The entry it speaks for, when there is only one.
-    pub only: Option<&'a Entry<K>>,
-    /// The share done of the first task with a known total: the ring.
-    pub ring: Option<f32>,
-}
-
-impl<K: Key> Summary<'_, K> {
-    pub fn count(&self, kind: Kind) -> usize {
-        self.counts[kind as usize]
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.counts.iter().all(|count| *count == 0)
-    }
-
-    /// The most urgent kind there is.
-    pub fn worst(&self) -> Option<Kind> {
-        [Kind::Failure, Kind::Action, Kind::Progress, Kind::Note].into_iter().find(|kind| self.count(*kind) > 0)
-    }
-}
-
 /// Every entry there is, and the toasts not yet popped up.
 #[derive(Debug, Clone)]
 pub struct Activity<K: Key> {
@@ -443,28 +409,11 @@ impl<K: Key> Activity<K> {
         list
     }
 
-    /// Entries about `scope`, most urgent first: what a place that shows
-    /// its own reads — a host's page, a setting's line.
-    pub fn about<'a>(&'a self, scope: &'a Scope<K>) -> impl Iterator<Item = &'a Entry<K>> + 'a {
-        self.all().into_iter().filter(move |e| &e.scope == scope)
-    }
-
     /// Every entry kept, those said only in place too, most urgent first.
     pub fn all(&self) -> Vec<&Entry<K>> {
         let mut all: Vec<&Entry<K>> = self.entries.iter().collect();
         all.sort_by(|a, b| b.kind.cmp(&a.kind).then(b.seq.cmp(&a.seq)));
         all
-    }
-
-    pub fn summary(&self) -> Summary<'_, K> {
-        let mut counts = [0; 4];
-        for entry in self.entries.iter().filter(|e| e.listed()) {
-            counts[entry.kind as usize] += 1;
-        }
-        let list = self.list();
-        let only = (list.len() == 1).then(|| list[0]);
-        let ring = list.iter().filter(|e| e.kind == Kind::Progress).find_map(|e| e.progress?.fraction());
-        Summary { counts, only, ring }
     }
 
     /// The toasts to pop up, each once.
@@ -491,7 +440,7 @@ pub fn of_link<K: Key>(host: K::HostId, link: &Link) -> Option<Entry<K>> {
     entry.life = Life::WhileTrue;
     entry.acts = acts;
     if let LinkState::Installing { sent, size, .. } = link.state() {
-        entry.progress = Some(Progress { done: *sent, total: (*size > 0).then_some(*size), unit: Unit::Bytes });
+        entry.progress = Some(Progress { done: *sent, total: (*size > 0).then_some(*size) });
     }
     Some(entry)
 }
@@ -527,7 +476,7 @@ pub fn of_conditions<K: Key>(host: K::HostId, local: bool, conditions: &[molf_pr
 }
 
 /// A remedy that acts on the daemon's own machine's screen.
-pub fn here_only(remedy: &Remedy) -> bool {
+fn here_only(remedy: &Remedy) -> bool {
     matches!(remedy, Remedy::UnlockKeyring | Remedy::CreateKeyring)
 }
 
@@ -543,21 +492,15 @@ mod tests {
         Entry::new(source, Scope::App, Kind::Note, What::Recording)
     }
 
-    /// The list goes most urgent first, then newest; the button counts by
-    /// kind and speaks for an entry only when it is alone.
+    /// The list goes most urgent first, then newest.
     #[test]
     fn the_list_is_most_urgent_first() {
         let mut activity = Activity::<K>::default();
         activity.put(note(Source::Voice));
-        assert_eq!(activity.summary().only.map(|e| &e.source), Some(&Source::Voice));
         activity.put(Entry { kind: Kind::Failure, ..note(Source::Upload(1)) });
         activity.put(Entry { kind: Kind::Progress, ..note(Source::Upload(2)) });
         let order: Vec<_> = activity.list().iter().map(|e| e.source.clone()).collect();
         assert_eq!(order, [Source::Upload(1), Source::Upload(2), Source::Voice]);
-        let summary = activity.summary();
-        assert_eq!((summary.count(Kind::Failure), summary.count(Kind::Note)), (1, 1));
-        assert_eq!(summary.only, None);
-        assert_eq!(summary.worst(), Some(Kind::Failure));
     }
 
     /// A failure the person caused pops up once; one from the background
@@ -582,17 +525,13 @@ mod tests {
     fn progress_moves_in_place() {
         let mut activity = Activity::<K>::default();
         let task = |done| {
-            Entry { kind: Kind::Progress, ..note(Source::Upload(1)) }.with_progress(Progress {
-                done,
-                total: Some(10),
-                unit: Unit::Bytes,
-            })
+            Entry { kind: Kind::Progress, ..note(Source::Upload(1)) }.with_progress(Progress { done, total: Some(10) })
         };
         activity.put(task(1));
         let seq = activity.list()[0].seq;
         activity.put(task(5));
         assert_eq!(activity.list()[0].seq, seq);
-        assert_eq!(activity.summary().ring, Some(0.5));
+        assert_eq!(activity.list()[0].progress.and_then(|p| p.fraction()), Some(0.5));
     }
 
     /// A source's set replaces its last; what stayed keeps its place, and

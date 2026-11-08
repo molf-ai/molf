@@ -64,7 +64,17 @@ impl Dot {
         }
     }
 
+    /// Every dot, least pressing first: `index` is the place in it. The
+    /// icons are drawn once per dot where the tray is a picture (macOS
+    /// colours a layer instead).
+    #[cfg(any(target_os = "linux", windows))]
     pub const ALL: [Dot; 3] = [Dot::Done, Dot::Failed, Dot::Waiting];
+
+    /// Its place in `ALL`: which of the icons made once it takes.
+    #[cfg(any(target_os = "linux", windows))]
+    pub fn index(self) -> usize {
+        self as usize
+    }
 }
 
 impl Summary {
@@ -428,6 +438,15 @@ mod tests {
             session(3, Some((AgentState::Done, false))),
         ];
         assert_eq!(Summary::of(&waiting), Summary { sessions: 3, waiting: 2, dot: Some(Dot::Waiting) });
+    }
+
+    /// The icons drawn once per dot are found again by the dot's place.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn every_dot_finds_its_icon() {
+        for (at, dot) in Dot::ALL.into_iter().enumerate() {
+            assert_eq!(dot.index(), at);
+        }
     }
 
     /// D323: the window is started only where it would have a display —

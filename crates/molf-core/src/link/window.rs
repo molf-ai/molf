@@ -89,8 +89,9 @@ pub enum Effect {
     OpenWindow(OpenRequest),
     /// molf is switched off: the window ends.
     Quit,
-    /// Without a window yet, the first opens to say why; `list` shows its
-    /// session list, where what is asked is said (D211).
+    /// Without a window yet, the first opens to say why — its Activity
+    /// entry, large where there is no terminal (D342); `list` shows its
+    /// session list too (D211).
     ShowWindow {
         list: bool,
     },

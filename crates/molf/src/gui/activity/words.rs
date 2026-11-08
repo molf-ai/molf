@@ -3,7 +3,7 @@
 //! `problems`, the rest from here; every sentence is a whole message of
 //! the catalogue with its facts in slots.
 
-use molf_core::activity::{Act, NotSent, Progress, Refused, Unit, Voice, What};
+use molf_core::activity::{Act, NotSent, Progress, Refused, Voice, What};
 use molf_proto::{Remedy, SetLabel};
 
 use super::Entry;
@@ -44,7 +44,7 @@ impl Words {
 pub fn of(shell: &Shell, entry: &Entry) -> Words {
     let host = entry.scope.host().unwrap_or(LOCAL);
     let far = shell.far_name(host);
-    let progress = entry.progress.as_ref().and_then(amount);
+    let progress = entry.progress.as_ref().map(amount);
     let plain = |title: String| Words { short: title.clone(), title, progress: progress.clone(), ..Words::default() };
     match &entry.what {
         What::Host(_) => {
@@ -105,12 +105,9 @@ pub fn of(shell: &Shell, entry: &Entry) -> Words {
         }
         What::FoldersNotSent => plain(t!("file-folders-not-sent", host = far.unwrap_or_default())),
         What::Recording => {
-            let elapsed = shell.dictation().map(crate::gui::voice::elapsed_words).unwrap_or_default();
-            Words {
-                title: t!("voice-recording"),
-                short: t!("activity-recording", elapsed = elapsed),
-                ..plain(String::new())
-            }
+            let title = t!("voice-recording");
+            let short = shell.dictation().map(|dictation| crate::gui::voice::recording_short(dictation.started()));
+            Words { short: short.unwrap_or_else(|| title.clone()), title, ..plain(String::new()) }
         }
         What::Transcribing => plain(t!("voice-transcribing")),
         What::Voice(voice) => plain(match voice {
@@ -135,17 +132,12 @@ pub fn of(shell: &Shell, entry: &Entry) -> Words {
     }
 }
 
-/// "1.2 of 3.4 MB", "0:07".
-fn amount(progress: &Progress) -> Option<String> {
-    match progress.unit {
-        Unit::Bytes => {
-            let done = megabytes(progress.done);
-            Some(match progress.total {
-                Some(total) => t!("activity-megabytes-of", done = done, total = megabytes(total)),
-                None => t!("activity-megabytes", done = done),
-            })
-        }
-        Unit::Seconds => None,
+/// "1.2 of 3.4 MB".
+fn amount(progress: &Progress) -> String {
+    let done = megabytes(progress.done);
+    match progress.total {
+        Some(total) => t!("activity-megabytes-of", done = done, total = megabytes(total)),
+        None => t!("activity-megabytes", done = done),
     }
 }
 

@@ -242,6 +242,12 @@ impl Shell {
         self.put(entry, cx);
     }
 
+    /// How a dictation ended, when that is news: said once (D157).
+    fn voice_note(&mut self, voice: molf_core::activity::Voice, cx: &mut Context<Self>) {
+        use molf_core::activity::{Kind, Scope, What};
+        self.say(crate::gui::activity::Entry::brief(Scope::App, Kind::Note, What::Voice(voice)), cx);
+    }
+
     /// Why a dictation did not end in text: what only the person can
     /// settle — no microphone, no key, dictation off — with the way to its
     /// setting; the rest a failure said once (D342).
@@ -357,7 +363,7 @@ impl Shell {
         self.show_dictation(cx);
         match outcome {
             Err(said) => self.dictation_failed(said, cx),
-            Ok(text) if text.is_empty() => self.tell(molf_core::activity::Kind::Note, t!("voice-nothing-heard"), cx),
+            Ok(text) if text.is_empty() => self.voice_note(molf_core::activity::Voice::NothingHeard, cx),
             Ok(text) => self.insert_dictated(dictation.target, text, cx),
         }
     }
@@ -374,7 +380,7 @@ impl Shell {
         let (Some(view), Some(handle)) = (view, self.handle(window)) else {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             // Nothing is lost: the text waits in the clipboard (D157: news).
-            return self.tell(molf_core::activity::Kind::Note, t!("voice-terminal-gone"), cx);
+            return self.voice_note(molf_core::activity::Voice::TerminalGone, cx);
         };
         // Outside the shell's update: the paste may open a dialog, which
         // updates the window.
@@ -396,6 +402,11 @@ impl Shell {
 // the microphone is open, and every window has to say so.
 
 impl Dictation {
+    /// When the key was pressed: every clock of it counts from here.
+    pub fn started(&self) -> Instant {
+        self.started
+    }
+
     pub fn is_recording(&self) -> bool {
         self.phase == Phase::Recording
     }
@@ -616,7 +627,8 @@ impl Said {
     }
 }
 
-/// "0:07": how long a recording has gone, for the Activity button.
-pub fn elapsed_words(dictation: &Dictation) -> String {
-    elapsed(dictation.started).to_string()
+/// "Recording · 0:07": the Activity button's words for a dictation the
+/// window does not show, read again as the clock moves.
+pub fn recording_short(started: Instant) -> String {
+    t!("activity-recording", elapsed = elapsed(started).to_string())
 }

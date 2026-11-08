@@ -92,15 +92,13 @@ impl Shell {
         let hosts: Vec<HostId> = self.links.keys().copied().collect();
         for &host in &hosts {
             let link = self.link(host);
-            let entry = if link.core.trial() { None } else { core::of_link::<Key>(host, &link.core) };
-            let entry = entry.map(|mut entry| {
-                if host == LOCAL {
-                    entry.acts.extend(self.extra_acts_here(&entry));
-                }
-                entry
-            });
+            // A host tried from "Add a host" says how it went in its dialog.
+            let mut entry = if link.core.trial() { None } else { core::of_link::<Key>(host, &link.core) };
+            let conditions = core::of_conditions::<Key>(host, host == LOCAL, &link.conditions);
+            if let Some(entry) = entry.as_mut().filter(|_| host == LOCAL) {
+                entry.acts.extend(self.extra_acts_here(entry));
+            }
             self.activity.set(&Source::Link(host), entry.into_iter().collect());
-            let conditions = core::of_conditions::<Key>(host, host == LOCAL, &self.link(host).conditions);
             self.activity.set(&Source::Conditions(host), conditions);
         }
         let config = crate::gui::problems::config_entries(self.config_problems());
@@ -152,7 +150,7 @@ pub fn carry_out(entry: &Entry, act: Act, cx: &mut App) {
         Act::Link(action) => shell::later(cx, move |shell, cx| shell.act_on(host, action, cx)),
         Act::Retry => shell::later(cx, move |shell, cx| shell.retry_entry(&source, &scope, cx)),
         Act::Cancel => shell::later(cx, move |shell, cx| shell.cancel_entry(&source, &scope, cx)),
-        Act::Dismiss => shell::later(cx, move |shell, cx| shell.dismiss(&source, cx)),
+        Act::Dismiss => shell::later(cx, move |shell, cx| shell.dismiss_entry(&source, &scope, cx)),
         Act::OpenFile(file) => {
             let file = match file {
                 ConfigFile::Settings => FileToOpen::Settings,
@@ -214,6 +212,19 @@ impl Shell {
         }
         self.activity.clear(source);
         cx.notify();
+    }
+
+    /// The cross on an entry: a batch that did not arrive is let go with
+    /// it — kept for a Retry nobody can press now, a pasted picture would
+    /// stay in memory for as long as the terminal.
+    fn dismiss_entry(&mut self, source: &Source, scope: &Scope<Key>, cx: &mut Context<Self>) {
+        if let (Source::Upload(batch), Scope::Session(key)) = (source, scope)
+            && let Some((view, _)) = self.views.get(key)
+        {
+            let batch = *batch;
+            view.update(cx, |view, _| view.forget_batch(batch));
+        }
+        self.dismiss(source, cx);
     }
 
     /// Cancel on an entry: a task stopped where it is.

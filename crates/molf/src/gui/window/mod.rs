@@ -6,7 +6,7 @@
 //!
 //! Here the view, its focus and its frame; `actions` the commands, `drag`
 //! a tab or row being dragged, `group` the splits and groups, `tab` one tab
-//! of a strip, `top_bar` the bars above the layout, `ask` `ssh`'s question.
+//! of a strip, `top_bar` the strip above the layout and the empty area, `ask` `ssh`'s question.
 
 use std::rc::Rc;
 

@@ -58,13 +58,6 @@ pub enum Mark {
     Failed,
 }
 
-impl Mark {
-    /// Something there wants the person: the tray's dot (TR5).
-    pub fn wants_a_look(self) -> bool {
-        matches!(self, Mark::Waiting | Mark::Done | Mark::Failed)
-    }
-}
-
 /// The session's mark; `None` with neither an agent nor a program's notice.
 pub fn mark(session: &SessionInfo) -> Option<Mark> {
     let agent = session.agent.as_ref();

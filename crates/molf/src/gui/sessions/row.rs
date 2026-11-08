@@ -91,7 +91,7 @@ impl SessionList {
         let at_cursor = focused && self.cursor == Some(id);
         let label: SharedString = info.name.clone().into();
         // Away: the rows stay where they were, faded, and say so; the
-        // terminal says it once more with what to do (D211).
+        // host's Activity entry says why, with what to do (D211, D342).
         let away = !shell.connected_to(id.host);
         let cwd = info.cwd.display_from(shell.home_of(id.host));
         // The folder is on the row itself; the tooltip adds the terminal's

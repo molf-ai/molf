@@ -22,7 +22,7 @@ static PLAIN: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| vec![pixmap(None)]);
 static MARKED: LazyLock<[Vec<ksni::Icon>; 3]> = LazyLock::new(|| Dot::ALL.map(|dot| vec![pixmap(Some(dot))]));
 
 fn marked(dot: Dot) -> Vec<ksni::Icon> {
-    MARKED[Dot::ALL.iter().position(|d| *d == dot).unwrap_or(0)].clone()
+    MARKED[dot.index()].clone()
 }
 
 struct Item {

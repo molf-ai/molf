@@ -5,7 +5,7 @@
 //! problems. The list goes most urgent first, each row with where it is and
 //! its buttons.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _,
@@ -14,7 +14,7 @@ use gpui_kit::component::{
     popover::Popover,
     v_flex,
 };
-use gpui_kit::{AnyElement, App, SharedString, WeakEntity, div, prelude::*};
+use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, SharedString, WeakEntity, div, prelude::*};
 use molf_core::activity::{Kind, Scope, Source, What};
 use molf_layout::WindowId;
 
@@ -64,20 +64,31 @@ pub fn button(
     let face = match entries.as_slice() {
         // One: in its own words.
         [only] => {
-            let words = words::of(shell, only);
+            let text = div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .text_color(if only.kind == Kind::Note { theme.muted_foreground } else { theme.foreground });
+            let text = match (&only.what, shell.dictation()) {
+                // A recording's clock moves while nothing else does: the
+                // words are read again as it ticks, as the pill's are.
+                (What::Recording, Some(dictation)) => {
+                    let started = dictation.started();
+                    text.with_animation(
+                        "activity-recording",
+                        Animation::new(Duration::from_secs(1)).repeat().with_max_fps(4.0),
+                        move |text, _| text.child(SharedString::from(crate::gui::voice::recording_short(started))),
+                    )
+                    .into_any_element()
+                }
+                _ => text.child(SharedString::from(words::of(shell, only).short)).into_any_element(),
+            };
             h_flex()
                 .gap(rems_from_px(6.))
                 .max_w(rems_from_px(320.))
                 .child(row::mark("activity-button-mark", only.kind, ring, cx))
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .text_color(if only.kind == Kind::Note { theme.muted_foreground } else { theme.foreground })
-                        .child(SharedString::from(words.short)),
-                )
+                .child(text)
         }
         // Several: a count per kind, the most urgent first.
         _ => h_flex().gap(rems_from_px(10.)).children(

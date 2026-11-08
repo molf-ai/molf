@@ -255,8 +255,9 @@ impl Shell {
                 }
                 Effect::Quit => self.quit(cx),
                 Effect::ShowWindow { list } => {
-                    // What is asked is said at the foot of the list (D211),
-                    // so the window opens with its list showing.
+                    // Another build: the window opens with its list
+                    // showing (D211); the entry with Reopen or Restart
+                    // with this build is on the Activity button.
                     if list && let Some(window) = self.layout.model().windows().first().map(|w| w.id) {
                         let edge = self.list_edge();
                         let _ = self.apply(cx, |ws| ws.show_list(window, edge));

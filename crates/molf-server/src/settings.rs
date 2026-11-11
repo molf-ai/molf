@@ -174,7 +174,6 @@ fn condition(problem: &Problem) -> Option<Condition> {
         ProblemKind::UnknownKey { key, near } => {
             (ConfigProblem::UnknownKey { key: key.clone(), near: near.clone() }, Some(key))
         }
-        ProblemKind::Renamed { key, now } => (ConfigProblem::Renamed { key: key.clone(), now: now.clone() }, Some(key)),
         ProblemKind::BadValue { key, detail } => {
             (ConfigProblem::BadValue { key: key.clone(), detail: detail.clone() }, Some(key))
         }

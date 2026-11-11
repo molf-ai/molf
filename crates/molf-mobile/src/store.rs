@@ -1,5 +1,5 @@
 //! What the phone keeps: its identity, its hosts, and what the person chose
-//! among them (MB4, D126, D214, D239).
+//! among them (MB4, D126, D214).
 //!
 //! One blob, handed to the foreign side as bytes: on Android it goes into a
 //! file wrapped by a key from the Keystore, in tests into memory. The core
@@ -79,21 +79,9 @@ pub struct Stored {
     pub order: molf_core::order::Order<crate::types::SessionId>,
     /// The host home shows, by fingerprint (D149): the app opens on it.
     /// Which one it is is no secret, but one keeper of the phone's choices
-    /// beats two (D239). Kept as an earlier build wrote it — a host in a
-    /// variant, or the word for all of them — it names no host: home opens
-    /// on the first one once, and the blob with the identity in it still
-    /// loads.
-    #[serde(default, deserialize_with = "lenient")]
+    /// beats two (D239).
+    #[serde(default)]
     pub current: Option<String>,
-}
-
-/// A value that does not read is no value, rather than a blob that does
-/// not load.
-fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
-    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 impl Stored {
@@ -174,23 +162,6 @@ mod tests {
         let stored = Stored::load(MemoryStorage::with(kept.to_vec()).as_ref());
         assert_eq!(stored.hosts.len(), 1);
         assert_eq!((stored.voice_host, stored.current), (None, None));
-    }
-
-    /// The current host as an earlier build kept it — a host in a variant,
-    /// or "all" — is no choice, and the hosts with it are still read; one
-    /// kept now comes back as it was.
-    #[test]
-    fn a_current_of_an_earlier_build_is_no_choice() {
-        let hosts = ["ab".to_string()];
-        let kept = br#"{"version":1,"hosts":[{"fingerprint":"ab","name":"desk","addrs":[]}],"current":"All"}"#;
-        let stored = Stored::load(MemoryStorage::with(kept.to_vec()).as_ref());
-        assert_eq!(stored.hosts.len(), 1);
-        assert_eq!(crate::types::current(None, stored.current.clone(), &hosts).as_deref(), Some("ab"), "the first");
-        let kept = br#"{"version":1,"hosts":[],"current":{"Host":{"id":"ab"}}}"#;
-        assert_eq!(Stored::load(MemoryStorage::with(kept.to_vec()).as_ref()).current, None);
-        let now = Stored { current: Some("ab".into()), ..stored };
-        let again = Stored::load(MemoryStorage::with(now.bytes().unwrap()).as_ref());
-        assert_eq!(again.current.as_deref(), Some("ab"));
     }
 
     struct Unopenable;

@@ -59,7 +59,7 @@ fn window_problem(problem: &Problem) -> Entry {
         None
     };
     let key = match &problem.kind {
-        ProblemKind::UnknownKey { key, .. } | ProblemKind::Renamed { key, .. } | ProblemKind::BadValue { key, .. } => {
+        ProblemKind::UnknownKey { key, .. } | ProblemKind::BadValue { key, .. } => {
             key.split('.').map(str::to_string).collect()
         }
         _ => Vec::new(),
@@ -128,7 +128,6 @@ fn config_kind(problem: &ConfigProblem) -> ProblemKind {
         ConfigProblem::Syntax { detail } => ProblemKind::Syntax { detail },
         ConfigProblem::NotAnObject => ProblemKind::NotAnObject,
         ConfigProblem::UnknownKey { key, near } => ProblemKind::UnknownKey { key, near },
-        ConfigProblem::Renamed { key, now } => ProblemKind::Renamed { key, now },
         ConfigProblem::BadValue { key, detail } => ProblemKind::BadValue { key, detail },
         ConfigProblem::Unrepairable => ProblemKind::Unrepairable,
     }
@@ -153,7 +152,6 @@ pub fn message(kind: &ProblemKind) -> String {
         ProblemKind::UnknownKey { key, near: Some(near) } => {
             t!("config-unknown-key-near", key = key.as_str(), near = near.as_str())
         }
-        ProblemKind::Renamed { key, now } => t!("config-renamed", key = key.as_str(), now = now.as_str()),
         ProblemKind::BadValue { key, detail } => t!("config-bad-value", key = key.as_str(), detail = detail.as_str()),
         ProblemKind::Unrepairable => t!("config-unrepairable"),
         ProblemKind::UnknownKeymapField { field } => t!("keymap-unknown-field", field = field.as_str()),
@@ -268,13 +266,5 @@ mod tests {
         assert_eq!(place, "wlan0:7600");
         assert_eq!(detail.as_deref(), Some("port taken"));
         assert!(!message.contains("port taken"), "{message}");
-    }
-
-    /// D250: an old section names its new name, whole, in the window's
-    /// words.
-    #[test]
-    fn a_renamed_section_says_its_new_name() {
-        let said = message(&ProblemKind::Renamed { key: "remote".into(), now: "net".into() });
-        assert!(said.contains("remote") && said.contains("net"), "{said}");
     }
 }

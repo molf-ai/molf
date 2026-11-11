@@ -28,11 +28,6 @@ pub trait Document: DeserializeOwned + JsonSchema + Clone + 'static {
     fn absent_on(_platform: Platform) -> &'static [&'static str] {
         &[]
     }
-
-    /// Top-level keys that were renamed, with their new names. Before the
-    /// first release nothing is kept for compatibility (D209); an old key
-    /// is said, with its new name, instead of being ignored in silence.
-    const RENAMED: &'static [(&'static str, &'static str)] = &[];
 }
 
 /// The defaults of `T` as a value tree, for one platform.

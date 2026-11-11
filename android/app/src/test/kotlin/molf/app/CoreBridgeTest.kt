@@ -383,18 +383,6 @@ class CoreBridgeTest {
         assertEquals("a", core.kept)
     }
 
-    /// D239: what an earlier build kept in its preferences is asked for
-    /// once — the app reads it once and removes it.
-    @Test
-    fun theFormerlyKeptHostIsAskedForOnce() {
-        core.hosts = listOf(host("a"), host("b"))
-        core.wanted.clear()
-        val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline, formerCurrent = "b") { _, _ -> core }
-        assertEquals(listOf<String?>("b"), core.wanted)
-        assertEquals("b", bridge.state.value.current)
-        assertEquals("b", core.kept)
-    }
-
     @Test
     fun nothingPairedMeansNoCurrent() {
         assertNull(state.current)

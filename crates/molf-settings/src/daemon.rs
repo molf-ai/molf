@@ -220,8 +220,6 @@ impl Document for DaemonSettings {
     const FILE_NAME: &'static str = "daemon.json";
     const DEFAULTS: &'static str = include_str!("defaults/daemon.jsonc");
     const TITLE: &'static str = "molf daemon settings";
-    // The phone's network (D250): "remote" means another host by `ssh`.
-    const RENAMED: &'static [(&'static str, &'static str)] = &[("remote", "net")];
 
     fn absent_on(platform: Platform) -> &'static [&'static str] {
         match platform {

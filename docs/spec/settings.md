@@ -117,7 +117,7 @@ RM14, D203, D214); `hosts` — другие хосты окна, по имени
 действует ([terminal.md](terminal.md#настройки-терминала),
 [sessions.md](sessions.md), [windowing.md](windowing.md#окна),
 [voice.md](voice.md#настройки), [tray.md](tray.md#настройки),
-[mobile.md](mobile.md) — `net` и `mobile`, решено D126; раздел назывался `remote` до D250).
+[mobile.md](mobile.md) — `net` и `mobile`, решено D126).
 
 ## Клавиши
 

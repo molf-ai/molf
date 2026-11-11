@@ -103,11 +103,6 @@ pub enum ConfigProblem {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         near: Option<String>,
     },
-    /// A section of an earlier molf, under its new name now (D209).
-    Renamed {
-        key: String,
-        now: String,
-    },
     /// A value of the wrong type or out of range; the key keeps its last
     /// valid value.
     BadValue {

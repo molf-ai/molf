@@ -459,7 +459,6 @@ config-syntax = This is not valid JSON: { $detail }
 config-not-an-object = The whole file must be one JSON object.
 config-unknown-key = Nothing reads “{ $key }”; it is kept and ignored.
 config-unknown-key-near = Nothing reads “{ $key }”. Did you mean “{ $near }”?
-config-renamed = “{ $key }” is now called “{ $now }”: rename it in the file. Until then nothing reads it.
 config-bad-value = “{ $key }” keeps its last valid value: { $detail }
 config-unrepairable = The file could not be applied key by key; the built-in defaults are in use.
 keymap-unknown-field = A keymap has only “$schema” and “bindings”, not “{ $field }”.

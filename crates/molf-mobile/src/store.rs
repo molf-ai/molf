@@ -62,25 +62,19 @@ impl StoredHost {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stored {
-    #[serde(default)]
     pub version: u32,
     /// `key_pem` and `cert_pem`; `None` before the first pairing.
-    #[serde(default)]
     pub identity: Option<(String, String)>,
-    #[serde(default)]
     pub hosts: Vec<StoredHost>,
     /// The host that turns dictation into text, by fingerprint (D203):
     /// Runs on in the phone's settings (D214). `None` lets the core choose.
-    #[serde(default)]
     pub voice_host: Option<String>,
     /// The person's order of the sessions, by host fingerprint and the
     /// host's id (D210): the phone's own, not the window's.
-    #[serde(default)]
     pub order: molf_core::order::Order<crate::types::SessionId>,
     /// The host home shows, by fingerprint (D149): the app opens on it.
     /// Which one it is is no secret, but one keeper of the phone's choices
     /// beats two (D239).
-    #[serde(default)]
     pub current: Option<String>,
 }
 
@@ -152,17 +146,6 @@ impl MemoryStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// What a phone kept before a field was added is read, not lost: the
-    /// blob holds the identity, and an unreadable one would cost every
-    /// pairing.
-    #[test]
-    fn a_blob_without_the_newer_fields_is_read() {
-        let kept = br#"{"version":1,"identity":null,"hosts":[{"fingerprint":"ab","name":"desk","addrs":[]}]}"#;
-        let stored = Stored::load(MemoryStorage::with(kept.to_vec()).as_ref());
-        assert_eq!(stored.hosts.len(), 1);
-        assert_eq!((stored.voice_host, stored.current), (None, None));
-    }
 
     struct Unopenable;
 

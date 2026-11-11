@@ -1433,7 +1433,7 @@ fn the_last_state_is_what_stays_written() {
         .flat_map(names)
         .map(|name| serde_json::json!({ "fingerprint": name, "name": name, "addrs": [] }))
         .collect();
-    let kept = serde_json::json!({ "version": 1, "hosts": hosts });
+    let kept = serde_json::json!({ "version": 1, "identity": null, "hosts": hosts, "voice_host": null, "order": [], "current": null });
     let storage = MemoryStorage::with(serde_json::to_vec(&kept).unwrap());
     let core = Core::new(storage.clone(), Arc::new(Noted::default()), "Pixel 8".into());
     let threads: Vec<_> = (0..8)

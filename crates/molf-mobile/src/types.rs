@@ -602,8 +602,7 @@ impl ScreenSnapshot {
 mod tests {
     use super::*;
 
-    /// A session's name is kept as the pair it was kept as before it had
-    /// one: the order of an earlier blob reads back.
+    /// A session's name is kept as a pair.
     #[test]
     fn a_session_id_is_kept_as_a_pair() {
         let key = SessionId::new("ab", 3);

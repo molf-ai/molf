@@ -281,7 +281,7 @@ fn private_dir(path: &Path) -> io::Result<()> {
         match fs::DirBuilder::new().mode(0o700).create(path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                // Made by an older build or by hand: tightened, not trusted.
+                // Made by hand: tightened, not trusted.
                 let metadata = fs::metadata(path)?;
                 if metadata.permissions().mode() & 0o077 != 0 {
                     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;

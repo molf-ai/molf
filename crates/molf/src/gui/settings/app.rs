@@ -1,6 +1,7 @@
 //! The window's own pages: Appearance, Terminal, Notifications (C13). Every
-//! control here is one key of `settings.json`, written as the menu writes
-//! the theme — through the syntax tree, comments kept (C12) — except Option
+//! control here is one key of `settings.json`, written as the palette's
+//! theme commands write it — through the syntax tree, comments kept (C12) —
+//! except Option
 //! as Alt on a Mac, which the daemon's engine reads (D133).
 
 use crate::gui::problems::ConfigFile;

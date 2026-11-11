@@ -3,8 +3,9 @@
 //!
 //! Everything here blocks, so a window calls it from threads of its own.
 //! What ties it to one client is handed in, never reached for: its build,
-//! the protocol the daemon must speak, the file a daemon is started from, the program `ssh`
-//! asks its questions through, and where the progress of a copy goes. The
+//! the protocol the daemon must speak, the file a daemon is started from,
+//! the program `ssh` asks its questions through, and where the progress of
+//! a copy goes. The
 //! words for what went wrong are the client's too: this module returns
 //! [`Fault`] and [`ProxyStatus`], the window words them.
 
@@ -337,8 +338,8 @@ impl Ssh {
 
     /// Copies `local` to `path` over there (D212): into a file beside it,
     /// made executable, then moved in place only if all of it arrived, so
-    /// a copy cut short never passes for the server ([`copy_script`]). `progress` hears the bytes sent of all, from
-    /// a thread of the copy's. A copy that stalls (not counting a question
+    /// a copy cut short never passes for the server ([`copy_script`]).
+    /// `progress` hears the bytes sent of all, from a thread of the copy's. A copy that stalls (not counting a question
     /// being answered) is given up, and one whose host is let go of
     /// ends with it.
     pub fn put_file(
@@ -494,9 +495,9 @@ impl Ssh {
 /// protocol is passed over: the window would not understand it (D99).
 /// `--bring` and `--replace` go only to a server of `build` itself: the
 /// one of the same protocol and another build runs a plain `proxy`, or it
-/// would put its own build in the place of the window's (D313).
-/// None — a `missing` status line saying
-/// where the copy goes, and on what. Plain `sh` (`dash` will do) whatever
+/// would put its own build in the place of the window's (D313). With
+/// none at all, a `missing` status line saying where the copy goes, and on
+/// what. Plain `sh` (`dash` will do) whatever
 /// the login shell is, and no single quote inside, so fish and csh pass it
 /// through untouched.
 ///

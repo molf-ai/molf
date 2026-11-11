@@ -1,4 +1,4 @@
-//! A blocked writer must not hold the daemon's shared map lock.
+//! A blocked writer must not hold the daemon's registry lock.
 mod common;
 use common::*;
 use molf_client::ScreenReplica;

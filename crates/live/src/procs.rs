@@ -212,7 +212,6 @@ pub fn sweep(root: &Path) -> usize {
     found.len()
 }
 
-/// The pids whose command line satisfies `wanted`: to count daemons.
 /// `molf-server daemon …`, by the program's name and its command.
 pub fn is_daemon(args: &[String]) -> bool {
     args.first().is_some_and(|program| program.ends_with("molf-server")) && args.get(1).is_some_and(|a| a == "daemon")
@@ -228,6 +227,7 @@ pub fn is_holder(args: &[String]) -> bool {
     args.first().is_some_and(|program| program.ends_with("molf-hold"))
 }
 
+/// The pids whose command line satisfies `wanted`, this process aside.
 pub fn with_cmdline(wanted: impl Fn(&[String]) -> bool) -> Vec<u32> {
     let own = std::process::id();
     let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };

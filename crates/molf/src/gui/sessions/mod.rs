@@ -5,8 +5,8 @@
 //!
 //! One list for every host (D211), as with one. A session of another host
 //! carries its name under its own; this machine's carry none. What keeps a
-//! host from being served is an entry of Activity (D342), not a line here:
-//! infrastructure stays out of sight while all is well.
+//! host from being served is an entry of Activity (D342): the list keeps
+//! infrastructure out of sight while all is well.
 
 use gpui_kit::component::{
     WindowExt as _,
@@ -300,8 +300,8 @@ impl Render for SessionList {
             }))
             // A row let go anywhere over the list — a gap between rows, the
             // space below them — stays the list's: where the line last stood,
-            // or nowhere. Otherwise the layout under the list took it and
-            // split beside the list instead of moving the row. GPUI gives a
+            // or nowhere. Otherwise the layout under the list would take it
+            // and split beside the list instead of moving the row. GPUI gives a
             // drop to the innermost taker only, so a row under the pointer
             // comes first. A tab is handed to the list's group as it
             // would have reached it: `can_drop` cannot let it through, since

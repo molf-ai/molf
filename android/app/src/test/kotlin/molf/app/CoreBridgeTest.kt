@@ -262,7 +262,7 @@ class CoreBridgeTest {
 
     /// D157: with several computers the subtext is the session's computer;
     /// a program's title it pushes out opens the expanded text. With one,
-    /// the subtext is the program's title, as before.
+    /// the subtext is the program's title.
     @Test
     fun aNoteNamesItsComputerWhileThereAreSeveral() {
         val context = RuntimeEnvironment.getApplication()

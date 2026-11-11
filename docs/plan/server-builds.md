@@ -1,16 +1,16 @@
 # Сборки `molf-server` для скачивания
 
-**Состояние:** к релизу, вместе с шагом 4 — установщиками ([release.md](release.md), D296).
-Заготовка, решено владельцем 2026-10-11 (D202); можно
-начинать — то, на чём он стоит (поиск сервера и копия окна по ssh,
-[spec/remote.md](../spec/remote.md) RM4, D212, D228), сделано.
+**Состояние:** к релизу, вместе с шагом 4 — установщиками
+([release.md](release.md), D296). Решено владельцем (D202). Не начат;
+то, на чём он стоит (поиск сервера и копия окна по ssh,
+[spec/remote.md](../spec/remote.md) RM4, D212, D228), есть.
 
 ## Зачем
 
 Удалённый хост скачивает `molf-server` сам (D202), а скачивать пока
 нечего: сборок для чужих платформ нет. Своей платформы файл окно кладёт
-само (D212), а другой — до этого шага кладётся вручную, по пути из
-поповера «Needs molf for …». Владелец ставит molf из веток через Nix, а не из релизов, поэтому
+само (D212), а другой — кладётся вручную, по пути из записи Activity
+«… needs molf for …». Владелец ставит molf из веток через Nix, а не из релизов, поэтому
 сборки нужны на каждый коммит, а не только на версию.
 
 ## Шаги
@@ -34,7 +34,7 @@
 
 | платформа | что получает человек | внутри | найдёт ли вход по ssh (D228) |
 |---|---|---|---|
-| NixOS, nix-darwin (сейчас, только владелец) | пакет | `bin/molf`, `bin/molf-server` | да: `PATH` без профиля (`/etc/zshenv`, `set-environment`); в nix-darwin ещё и `molf.app` в `/Applications` |
+| NixOS, nix-darwin (сейчас так ставит владелец) | пакет | `bin/molf`, `bin/molf-server` | да: `PATH` без профиля (`/etc/zshenv`, `set-environment`); в nix-darwin ещё и `molf.app` в `/Applications` |
 | macOS | `molf.app` в `.dmg` или `.zip` | оба в `Contents/MacOS` (A10b) | да, если app в `/Applications` или `~/Applications`; Homebrew — нет, его `PATH` только в `.zprofile` |
 | Windows | `molf-windows-x86_64.zip` (`cargo xtask windows-package`, A10c) | `molf.exe`, `molf.com`, `molf-server.exe` и др. | нет: Windows как удалённый хост — потом ([spec/windows.md](../spec/windows.md#чего-нет)) |
 | Linux для остальных, когда понадобится | `molf-linux-<arch>.tar.gz` и скрипт установки в `~/.local`, как у Zed; позже `.deb` | `bin/`, иконка, `.desktop` | да: `~/.local/bin/molf-server` назван явно; `.deb` — через `PATH` (`/usr/bin`) |

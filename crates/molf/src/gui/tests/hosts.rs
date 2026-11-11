@@ -92,7 +92,7 @@ fn two_hosts_share_one_window(cx: &mut TestAppContext) {
 }
 
 /// A daemon over there stopping on purpose closes nothing here, unlike this
-/// machine's (D105): its section says so.
+/// machine's (D105): its link says so, stopped.
 #[gpui_kit::test]
 fn another_hosts_daemon_stopping_closes_no_window(cx: &mut TestAppContext) {
     launch_with_settings(cx, Daemon::default(), Some(r#"{ "hosts": ["devbox"] }"#));
@@ -466,8 +466,8 @@ fn a_copy_of_the_server_outlives_its_dialog_and_can_be_stopped(cx: &mut TestAppC
 }
 
 /// D221: a host that only needs molf is added with the name given; the
-/// name waits for its daemon instead of failing in a notice, since the foot
-/// of the session list already says what is missing.
+/// name waits for its daemon instead of failing in a notice, since the
+/// host's Activity entry already says what is missing.
 #[gpui_kit::test]
 fn a_host_without_molf_gets_its_name_once_molf_is_there(cx: &mut TestAppContext) {
     let window = start(cx, 1);
@@ -518,7 +518,7 @@ fn a_host_is_reached_another_way(cx: &mut TestAppContext) {
 }
 
 /// D222: an unreachable host is tried three times five seconds apart,
-/// then once a minute; ssh's words are kept for the popover, and Try again
+/// then once a minute; ssh's words are kept for its entry, and Try again
 /// starts the quick tries over.
 #[gpui_kit::test]
 fn an_unreachable_host_is_tried_less_often(cx: &mut TestAppContext) {
@@ -659,7 +659,8 @@ fn a_far_list_that_came_first_still_reconciles_the_saved_tabs(cx: &mut TestAppCo
     let window = layout.windows()[0].id;
     layout.open(SessionId::new(0, 41), Place::Window(window)).unwrap();
     layout.open(SessionId::new(7, 5), Place::Window(window)).unwrap();
-    let windows = serde_json::json!({ "version": 1, "hosts": { "7": "devbox" }, "layout": layout }).to_string();
+    let windows =
+        serde_json::json!({ "version": 1, "hosts": { "7": "devbox" }, "order": [], "layout": layout }).to_string();
     // This machine's daemon answers only when the test says so: devbox's
     // list, with none of the saved sessions, is in first.
     let here = Daemon::default();

@@ -242,7 +242,7 @@ impl Shell {
         self.put(entry, cx);
     }
 
-    /// How a dictation ended, when that is news: said once (D157).
+    /// How a dictation ended, when that is news: said once (D342).
     fn voice_note(&mut self, voice: molf_core::activity::Voice, cx: &mut Context<Self>) {
         use molf_core::activity::{Kind, Scope, What};
         self.say(crate::gui::activity::Entry::brief(Scope::App, Kind::Note, What::Voice(voice)), cx);
@@ -379,7 +379,8 @@ impl Shell {
         let window = self.window_of_session(target.session).unwrap_or_else(|| self.active_window());
         let (Some(view), Some(handle)) = (view, self.handle(window)) else {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
-            // Nothing is lost: the text waits in the clipboard (D157: news).
+            // Nothing is lost: the text waits in the clipboard — a note, not
+            // a failure (AC12).
             return self.voice_note(molf_core::activity::Voice::TerminalGone, cx);
         };
         // Outside the shell's update: the paste may open a dialog, which
@@ -393,13 +394,12 @@ impl Shell {
 // ---------------------------------------------------------------- on screen
 //
 // Where the text will go is shown where it will go (V5): a pill in the
-// bottom right corner of the target terminal, a dot on its tab and its row
-// in the list, and the cursor in the recording colour. Bottom right because
-// the input line of a shell and of every agent we run is at the bottom, and
-// the pill must not sit on the text being dictated to; not at the cursor,
-// because Claude Code hides the real one and draws its own. A window that
-// does not show the target has a small copy of the pill in its top bar —
-// the microphone is open, and every window has to say so.
+// bottom right corner of the target terminal, and the cursor in the
+// recording colour. Bottom right because the input line of a shell and of
+// every agent we run is at the bottom, and the pill must not sit on the
+// text being dictated to; not at the cursor, because Claude Code hides the
+// real one and draws its own. A window that does not show the target says
+// the microphone is open with an Activity entry (`show_dictation`).
 
 impl Dictation {
     /// When the key was pressed: every clock of it counts from here.

@@ -20,9 +20,8 @@ impl WindowView {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
         let activity = crate::gui::activity::view::button(shell, self.id, self.activity_open, me, cx);
         let theme = cx.theme();
-        // The theme menu that used to sit here went once the settings window
-        // had an Appearance page: two places for one choice, and the palette
-        // icon hid the way to everything else.
+        // No theme menu beside it: the settings window's Appearance page is
+        // the one place for that choice.
         let settings = Button::new("open-settings")
             .icon(IconName::Settings)
             .ghost()
@@ -63,7 +62,7 @@ impl WindowView {
                 .text_color(theme.muted_foreground)
                 .child(SharedString::from(t!("window-badge", n = n)))
         });
-        // A window with one terminal puts it back where it came from (W22).
+        // A window with one terminal puts it back where it came from (W8).
         // Not `DetachTab`: that acts on the selected tab, and with the list
         // selected it would take the list out rather than the terminal back.
         let id = self.id;

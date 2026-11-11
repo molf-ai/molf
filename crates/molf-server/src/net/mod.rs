@@ -115,9 +115,7 @@ pub struct Net {
 
 impl Net {
     pub fn new(hub: Weak<Hub>, dirs: &Dirs, addresses: Box<dyn AddressSource>) -> Self {
-        // The key and the devices. A folder an earlier build kept as
-        // `remote/` is moved here by hand, once, or the phones pair anew
-        // (D250; no compatibility before the first release, D209).
+        // The key and the devices (D250).
         let dir = dirs.state.join("net");
         Self {
             handshakes: Arc::default(),

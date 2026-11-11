@@ -81,8 +81,8 @@ impl Drop for Key {
 
 /// Every key the keyring holds under molf's name, the oldest first: the
 /// first seals, and all of them are tried to open. More than one is rare —
-/// a copy the person restored, a key made by a build before keys were made
-/// one at a time — and none is ever deleted: output sealed under any of them
+/// a copy the person restored, a key another program stored under our name
+/// — and none is ever deleted: output sealed under any of them
 /// still opens, and the same one seals every time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keys(Vec<Key>);

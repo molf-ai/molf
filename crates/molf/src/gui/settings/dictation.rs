@@ -209,8 +209,7 @@ impl SettingsView {
     }
 
     pub(super) fn dictation_page(&mut self, colors: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // The choice of host is the app's: here only a line that says
-        // where it is made — and none while there is nothing to choose.
+        // None while there is nothing to choose (D255).
         let choosing = shell::shell(cx).read(cx).voice_choice().is_some();
         let runs_on = choosing.then(|| runs_on_elsewhere(colors, cx));
         let shell = shell::shell(cx);

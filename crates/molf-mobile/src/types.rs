@@ -185,8 +185,9 @@ impl HostStatus {
             Some(Kind::Note | Kind::Progress) => HostKind::NotConnected,
             Some(Kind::Action | Kind::Failure) => HostKind::ActionNeeded,
         };
-        // Starting a daemon and replacing one are the window's: done over
-        // `ssh`, which the phone has not.
+        // Start, Bring and Reopen are the window's: the phone cannot start
+        // a daemon on its host, has no build to bring there and no window
+        // to reopen.
         let action = standing.action.and_then(|action| match action {
             Action::Retry => Some(HostAction::TryAgain),
             Action::Pair => Some(HostAction::PairAgain),

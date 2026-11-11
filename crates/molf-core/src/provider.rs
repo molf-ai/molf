@@ -6,8 +6,8 @@
 //! The rule (D203, D255): the host chosen for the service, if one is;
 //! else the host of the session, if the service is on there; else the
 //! first one on the line where it is on. "On the line" is part of the rule,
-//! not of the caller's question: both clients used to fold it into their
-//! own `hears`, and the phone's Kotlin said it a third time.
+//! not of the caller's question, so that no client says it again in its own
+//! `hears`.
 //!
 //! The choice ("Runs on", D214) is offered only when there is something to
 //! choose from: the service on in two or more hosts — or a choice

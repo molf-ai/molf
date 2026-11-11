@@ -239,7 +239,7 @@ impl Hub {
         (!idle).then(|| program_name(&foreground.comm))
     }
 
-    /// The person looked (P36): the agent's state is seen, and a program's
+    /// The person looked (S10): the agent's state is seen, and a program's
     /// notice, having been seen, is gone.
     pub fn mark_seen(self: &Arc<Self>, id: SessionId) -> Result<(), CallError> {
         let entry = self.find(id)?;
@@ -328,7 +328,7 @@ pub(super) fn canonical(path: &Path) -> Option<PathBuf> {
 }
 
 /// `~` is the daemon's home: a phone cannot know it and asks for it by
-/// name (spec/mobile.md, MB-4). Anything else is taken as written (DM11).
+/// name (spec/mobile.md, MB-4). Anything else is taken as written (DM9).
 fn existing_dir(path: &Path) -> Result<PathBuf, CallError> {
     let not_a_folder =
         |path: &Path| CallError::new(ErrorCode::Missing).with_message(format!("{} is not a folder", path.display()));

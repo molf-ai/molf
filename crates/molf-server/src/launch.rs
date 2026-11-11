@@ -1,5 +1,5 @@
 //! How a session's process is started: which shell, in what environment, with
-//! which integration (DM11, T16, T17).
+//! which integration (DM9, T13).
 //!
 //! Shell integration is injected through the pty's environment and never by
 //! editing a file of the person's. The scripts are ordinary files in this
@@ -79,7 +79,7 @@ struct Windows {
 
 impl Launcher {
     /// Writes the integration scripts. A failure is not fatal: sessions then
-    /// start without integration and their folder comes from polling (T18).
+    /// start without integration and their folder comes from polling (T14).
     /// `holder` is the `molf-hold` sessions start under: the one beside the
     /// daemon's program (`molf_hold::beside`), or a test's. `manager` says
     /// where the desktop is when no window is there to.
@@ -153,7 +153,7 @@ impl Launcher {
         let is_shell = start.program.is_none();
         let mut launch = self.shape(config, start);
 
-        // The environment is the daemon's own (DM11); a client's PATH or env
+        // The environment is the daemon's own (DM9); a client's PATH or env
         // is never mixed in. The PATH is the session's own: on Windows the
         // registry's of this moment (D266), elsewhere the daemon's.
         let mut env = vec![("PATH".to_string(), session_path().to_string_lossy().into_owned())];

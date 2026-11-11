@@ -138,7 +138,8 @@ impl Entry {
         Self::with_order(id, meta, order)
     }
 
-    /// A session the daemon before made, in the place it had.
+    /// A session made before this daemon — taken from its holder or brought
+    /// back from disk — in the place it had.
     pub fn with_order(id: SessionId, meta: Meta, order: u64) -> Arc<Self> {
         Arc::new(Self {
             id,

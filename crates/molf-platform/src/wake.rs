@@ -75,7 +75,8 @@ fn pipe() -> io::Result<[OwnedFd; 2]> {
 /// macOS has no `pipe2`: the window between the two calls stays open there.
 /// Closing it would take a lock every fork in the process honours, and the
 /// standard library's `Command` takes none. A shell is covered all the same:
-/// its start marks everything above stderr `CLOEXEC` (`fds`).
+/// the holder that starts it closes everything it inherited above stderr
+/// (D153).
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
 fn pipe() -> io::Result<[OwnedFd; 2]> {
     let mut fds = [0 as RawFd; 2];

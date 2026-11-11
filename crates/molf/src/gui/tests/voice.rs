@@ -86,8 +86,8 @@ fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppConte
 
 /// V5, D342: the pill sits in the terminal the text will go to, and a
 /// window that does not show that terminal says so on its Activity button
-/// instead. Escape
-/// discards while the microphone is open, and so does the pill's cross.
+/// instead. Escape discards while the microphone is open, and so does the
+/// pill's cross.
 #[gpui_kit::test]
 fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppContext) {
     launch(cx, Daemon::default());

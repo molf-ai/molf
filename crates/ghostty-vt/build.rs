@@ -104,8 +104,8 @@ fn main() {
 
 /// Zig's name for the target cargo builds for, when that is not the machine
 /// that builds. A native build passes none: Zig then finds the system's own
-/// libc and SDK the way it always did, and a `-Dtarget` naming the host would
-/// trade them for Zig's bundled headers for nothing. A cross build must pass
+/// libc and SDK, and a `-Dtarget` naming the host would trade them for Zig's
+/// bundled headers for nothing. A cross build must pass
 /// it — a library for the host links against musl with `undefined reference
 /// to mmap64` (research/remote-ssh §3). Windows always passes it: Zig's own
 /// default there is the GNU ABI, and the library must link with MSVC's.

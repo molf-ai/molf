@@ -77,7 +77,7 @@ impl About {
 /// Who keeps the entry; a source's entries are replaced as a whole.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Source<K: Key> {
-    /// How a host stands (was `status::of` and its seven places).
+    /// How a host stands ([`status::of`](crate::status::of)).
     Link(K::HostId),
     /// A daemon's conditions (D330).
     Conditions(K::HostId),

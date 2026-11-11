@@ -260,9 +260,8 @@ pub struct SettingsView {
     devices: devices::State,
     keyboard: keyboard::State,
     microphone: microphone::State,
-    /// Every condition, in words, as of this frame (D330): read once a
+    /// Every Activity entry as of this frame (D330, D342): read once a
     /// frame, and every row looks for its own in it.
-    /// Every entry about a setting, as the list was when this drew.
     conditions: Vec<super::activity::Entry>,
     /// The setting Show setting brought the person to: its row is marked
     /// until they go to another page.
@@ -583,8 +582,8 @@ impl SettingsView {
         (file == ConfigFile::Daemon).then(|| self.about(cx))
     }
 
-    /// A setting's row with what is so about it under it (D157's Status,
-    /// D330) — the same entry and buttons as in Activity, less Show
+    /// A setting's row with what is so about it under it (D330, D342) —
+    /// the same entry and buttons as in Activity, less Show
     /// setting — and marked when Show setting brought the person here.
     fn keyed(&self, file: ConfigFile, key: &[&str], row: AnyElement, colors: Colors, cx: &App) -> AnyElement {
         let source = self.source(file, cx);

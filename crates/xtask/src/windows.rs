@@ -148,8 +148,9 @@ fn evaluation_left(ssh: &Ssh) {
 
 /// This tree into C:\molf: what git tracks, plus the three things it does not
 /// that the build needs — the Ghostty tree (D82), the patched crates (D271),
-/// which the dev shell has just prepared, and molf's ConPTY, fetched here. Modification times travel
-/// with the files, so cargo rebuilds only what changed since the last run.
+/// which the dev shell has just prepared, and molf's ConPTY, fetched here.
+/// Modification times travel with the files, so cargo rebuilds only what
+/// changed since the last run.
 fn sync(ssh: &Ssh) -> Result<(), String> {
     let workspace = workspace();
     vm::run(&mut Command::new(workspace.join("vendor/fetch-conpty.sh")))?;
@@ -198,8 +199,8 @@ fn sync(ssh: &Ssh) -> Result<(), String> {
         ssh.check("if exist C:\\molf rmdir /s /q C:\\molf")?;
         ssh.check("mkdir C:\\molf && tar -xf C:\\stand\\tree.tar -C C:\\molf && del C:\\stand\\tree.tar")?;
         // The stand's own scripts as this tree has them: the image keeps
-        // the ones of the day it was made, and `env.cmd` has changed since
-        // (`MOLF_CONPTY`: without it every run took the system's ConPTY).
+        // the ones of the day it was made, which go stale — an `env.cmd`
+        // without `MOLF_CONPTY` makes every run take the system's ConPTY.
         for script in ["env.cmd", "bridge.ps1"] {
             ssh.put(&image::scripts().join(script), &format!("C:/stand/{script}"))?;
         }
@@ -332,8 +333,8 @@ fn layer3(ssh: &Ssh, _out: &Path) -> Result<(), String> {
 }
 
 /// `cargo xtask windows-package`: the release build of this tree in a fresh
-/// VM, packed by `package.ps1`, tried by `package-smoke.ps1` and brought back to
-/// `target/windows-package/molf-windows-x86_64.zip`. A release build of the
+/// VM, packed by `package.ps1`, tried by `package-smoke.ps1` and brought
+/// back to `target/windows-package/molf-windows-x86_64.zip`. A release build of the
 /// window compiles its shaders with `fxc.exe`, so it is made on Windows.
 fn package(home: &Home) -> Result<(), String> {
     let out = workspace().join("target/windows-package");

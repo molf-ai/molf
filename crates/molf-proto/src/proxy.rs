@@ -91,8 +91,8 @@ mod tests {
         }
     }
 
-    /// The forms written before this type, and by builds that know fewer
-    /// fields, read the same.
+    /// Lines of a proxy of another build — with a field this one does not
+    /// know, or with fewer fields — read the same.
     #[test]
     fn older_and_shorter_lines_are_read() {
         let mismatch = br#"{"status":"build_mismatch","daemon":"a1b2c3d","proxy":"e4f5g6h","sessions":null}"#;

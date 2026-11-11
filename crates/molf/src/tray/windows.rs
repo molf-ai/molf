@@ -1,4 +1,4 @@
-//! The icon in the notification area (TR1, spec/windows.md slice 5), on the
+//! The icon in the notification area (TR1, WIN18), on the
 //! Win32 shell API itself. `tray-icon` was the other candidate and fell: it
 //! brings `muda` and channels of its own for one icon and two menu items.
 //! What it does was read for the traps, which are these:
@@ -48,8 +48,8 @@ use crate::t;
 /// The shell's callback: a click, a key or the menu key on the icon.
 const CALLBACK: u32 = WM_APP + 1;
 /// A new summary from the list's thread: sessions in `wparam`, waiting in
-/// the low half of `lparam`, the dot in its bits 29–30 (none, or its place
-/// in `Dot::ALL` plus one).
+/// the low 29 bits of `lparam`, the dot in its bits 29–30 (none, or its
+/// place in `Dot::ALL` plus one).
 const SHOW: u32 = WM_APP + 2;
 /// The socket closed, or the daemon asked the tray to leave.
 const CLOSE: u32 = WM_APP + 3;

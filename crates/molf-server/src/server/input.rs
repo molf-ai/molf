@@ -1,5 +1,5 @@
 //! Input: keys, text, pastes, the mouse and focus, with no reply but a
-//! refusal (PR12), and the size that follows whoever typed last (MB3).
+//! refusal (PR5), and the size that follows whoever typed last (MB3).
 
 use std::sync::{Arc, atomic::Ordering};
 
@@ -20,7 +20,7 @@ impl Connection {
         }
     }
 
-    /// Input has no reply; its failures still have a voice (PR12).
+    /// Input has no reply; its failures still have a voice (PR5).
     fn reject(&mut self, update: Option<Update>) {
         if let Some(update) = update {
             self.outbox.update(update);
@@ -107,7 +107,7 @@ impl Connection {
         match outcome {
             Ok(()) => {
                 // A key press takes a scrolled view back to the bottom
-                // (DM12): the picture changed although the program printed
+                // (T6): the picture changed although the program printed
                 // nothing, and only then is it worth a frame of its own. At
                 // the bottom the echo marks the session itself. Marked here
                 // regardless, a pass another session's output starts now

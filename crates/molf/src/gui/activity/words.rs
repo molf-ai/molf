@@ -22,7 +22,7 @@ pub struct Words {
     /// One sentence of molf's own more.
     pub detail: Option<String>,
     /// What the other side said, shown as it came — `ssh`'s words, a
-    /// parser's, the system's: data, under "Details" or in a mono block.
+    /// parser's, the system's: data, in a mono block of its own.
     pub said: Option<String>,
     /// The few words the button says for it when it is alone there.
     pub short: String,

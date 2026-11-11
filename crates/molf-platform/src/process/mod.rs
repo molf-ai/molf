@@ -110,7 +110,7 @@ pub fn raise_file_limit() {
 /// hangs up — the word that whoever started it over a pipe is gone, for a
 /// process with no terminal to send it `SIGHUP`. Watched for the hang-up
 /// alone, never read: what comes in stays for its reader. On Windows only a
-/// pipe can say so, peeked twice a second. The proxy's — it reads its input
+/// pipe can say so, peeked five times a second. The proxy's — it reads its input
 /// itself, for the daemon, and a second reader would take its bytes — and
 /// the tray's, which the daemon tells to leave by closing it (D320).
 pub fn on_input_closed(closed: impl FnOnce() + Send + 'static) {

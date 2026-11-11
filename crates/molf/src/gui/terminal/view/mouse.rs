@@ -1,4 +1,4 @@
-//! The mouse and the wheel on a terminal (T5, T7): selecting, links,
+//! The mouse and the wheel on a terminal (T5, T6, T8, T9): selecting, links,
 //! reports to a program that asked for the mouse, scrolling and the thumb.
 
 use super::*;
@@ -76,7 +76,7 @@ impl TerminalView {
     }
 
     /// Whether this click belongs to the program: it asked for the mouse, and
-    /// the person is not holding shift to keep it (T5).
+    /// the person is not holding shift to keep it (T9).
     pub(super) fn for_program(&self, shift: bool) -> bool {
         self.replica.screen.mouse && !shift && self.running()
     }
@@ -206,7 +206,7 @@ impl TerminalView {
         }
     }
 
-    /// The wheel moves the picture (T7), or, while a program has the mouse,
+    /// The wheel moves the picture (T6), or, while a program has the mouse,
     /// goes to it as wheel buttons. The picture moves by what the trackpad
     /// reports, fractions of a row included, over the rows held around the
     /// viewport, and the daemon's viewport follows it a whole row at a
@@ -302,11 +302,9 @@ impl TerminalView {
         self.scroll_to(ScrollTo::Row { row }, cx);
     }
 
-    // ------------------------------------------------------------ search (T7)
-
     /// The scroll bar, its thumb at `start` for `length`, both fractions of
     /// the height. Its position and length come from the delta; dragging it
-    /// is a call, like every other scroll (T7).
+    /// is a call, like every other scroll (T6).
     pub(super) fn scrollbar(
         &self,
         start: f32,

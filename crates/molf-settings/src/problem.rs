@@ -131,23 +131,6 @@ pub enum ProblemKind {
     },
 }
 
-impl ProblemKind {
-    /// Whether the file is not applied as a whole, or what should be kept
-    /// may be lost — D157's error — rather than one entry passed over while
-    /// the rest works. Decided here, where the kinds are made, so that the
-    /// window for its own files and the daemon for `daemon.json` colour them
-    /// alike (D330).
-    pub fn stops_the_file(&self) -> bool {
-        matches!(
-            self,
-            ProblemKind::Read { .. }
-                | ProblemKind::Syntax { .. }
-                | ProblemKind::NotAnObject
-                | ProblemKind::Unrepairable
-        )
-    }
-}
-
 /// Why a context predicate cannot be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContextError {

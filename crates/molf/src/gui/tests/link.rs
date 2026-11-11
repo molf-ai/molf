@@ -39,8 +39,8 @@ fn a_session_stopped_before_its_spawn_is_answered_leaves_no_tab(cx: &mut TestApp
     assert_eq!(sessions(cx), vec![1]);
 }
 
-/// The daemon's problems are a whole set each time: a later set replaces the
-/// earlier one, an empty one clears it (ST8).
+/// The daemon's conditions are a whole set each time: a later set replaces
+/// the earlier one, an empty one clears it (D330).
 #[gpui_kit::test]
 fn the_daemons_problems_are_replaced_whole(cx: &mut TestAppContext) {
     let _window = start(cx, 1);
@@ -166,7 +166,7 @@ fn a_saved_layout_whose_sessions_are_all_gone_gets_a_fresh_shell(cx: &mut TestAp
     layout.open(SessionId::new(0, 41), Place::Window(window)).unwrap();
     let bounds = molf_layout::Bounds { x: 10.0, y: 20.0, width: 900.0, height: 600.0 };
     layout.set_bounds(window, bounds).unwrap();
-    let windows = serde_json::json!({ "version": 1, "layout": layout }).to_string();
+    let windows = serde_json::json!({ "version": 1, "hosts": {}, "order": [], "layout": layout }).to_string();
     let daemon = Daemon::default();
     launch_with_files(cx, daemon.clone(), None, Some(&windows));
 

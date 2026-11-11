@@ -234,9 +234,7 @@ impl Terminal {
 /// closes the child's end as `spawn` returns, so the wait for the line is
 /// outside the lock. A child started in that moment keeps the pipe open for
 /// as long as it lives, and the daemon waits for the end of that line as
-/// long. (Before holders it was ConPTY's own
-/// handles, inheritable for a moment while its console server starts:
-/// `setx` beside a test's session kept its `ping` alive.)
+/// long.
 fn spawn_guard() -> std::sync::MutexGuard<'static, ()> {
     static SPAWN: Mutex<()> = Mutex::new(());
     SPAWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())

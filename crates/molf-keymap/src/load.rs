@@ -173,9 +173,8 @@ fn read_file(text: &str, source: Source, loaded: &mut Loaded) {
                 None => return,
             }
         }
-        // The research spike's format was a root array. It was never
-        // released, so there is nothing to migrate — only the problem that
-        // says the root is an object now.
+        // Any other root, an array included, is one problem: the format
+        // has a single shape, and there is nothing to convert (D209).
         Some(other) => {
             reader.problem(range_of(&other), ProblemKind::NotAnObject);
             return;

@@ -32,11 +32,11 @@ pub struct Dirs {
     /// deep home would not fit.
     pub runtime: PathBuf,
     /// What the daemon writes for the processes it starts — shell
-    /// integration — and rewrites at will. Not
-    /// the runtime directory: a temporary directory keeps sockets and locked
-    /// files, but a cleaner takes plain files nobody wrote for days (macOS
-    /// `dirhelper`, `tmpreaper`), and a zsh pointed at a vanished `.zshenv`
-    /// starts without the person's own config (D292).
+    /// integration — and rewrites at will. Not the runtime directory: a
+    /// temporary directory keeps sockets and locked files, but a cleaner
+    /// takes plain files nobody wrote for days (macOS `dirhelper`,
+    /// `tmpreaper`), and a zsh pointed at a vanished `.zshenv` starts without
+    /// the person's own config (D292).
     pub support: PathBuf,
     /// What may go at any time and is kept a while for convenience: files
     /// sent into a session (D315). Each system's cache, where nothing of
@@ -109,8 +109,8 @@ impl Env {
 
 impl Dirs {
     /// Platform defaults, overridden by `--config-dir DIR`, `--state-dir DIR`,
-    /// `--runtime-dir DIR` and `--support-dir DIR` (also spelled
-    /// `--flag=DIR`) found anywhere in `args`. Unrelated arguments are
+    /// `--runtime-dir DIR`, `--support-dir DIR` and `--cache-dir DIR` (also
+    /// spelled `--flag=DIR`) found anywhere in `args`. Unrelated arguments are
     /// ignored: every role has its own.
     pub fn resolve(args: &[String]) -> Dirs {
         resolve_with(Platform::current(), &Env::from_process(), args)
@@ -548,7 +548,7 @@ mod tests {
         assert_eq!(dirs.support, PathBuf::from("/r"), "a runtime given by hand takes the support files along");
         assert_eq!(dirs.cache, PathBuf::from("/r"), "and the cache");
 
-        // What the window hands the daemon it starts: the defaults, all four.
+        // What the window hands the daemon it starts: the defaults, all five.
         let defaults = resolve_with(Platform::Linux, &env(), &[]);
         let daemon = resolve_with(Platform::Linux, &Env::default(), &defaults.as_args());
         assert_eq!(daemon.support, PathBuf::from("/home/ada/.local/share/molf"));

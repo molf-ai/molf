@@ -1,6 +1,6 @@
 //! `molf` with no display to draw on (D317, D323): never a window of its
 //! own. The run of 2026-10-23 it stands for: `molf` in tmux on a TTY, before
-//! the compositor, became a window nobody could see and took the seat. Now
+//! the compositor, became a window nobody could see and took the seat. Instead
 //! it hands its request to the window that holds the seat and says where it
 //! went; with no such window, or no daemon, it says so and starts nothing.
 #![cfg(any(target_os = "linux", target_os = "freebsd"))]

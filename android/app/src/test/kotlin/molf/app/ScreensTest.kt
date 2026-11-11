@@ -60,8 +60,9 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/// Layer 2 (spec/mobile.md, "Окружение и слои проверок"): every screen of the mockup, drawn
-/// on the JVM and compared with the reference image in `screenshots/`.
+/// Layer 2 (spec/mobile.md, "Окружение и слои проверок"): every screen of
+/// the mockup, drawn on the JVM and compared with the reference image in
+/// `screenshots/`.
 /// The screens take their state as values, so no daemon is needed here.
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -159,14 +160,13 @@ class ScreensTest {
     }
 
     /// One host: its name and address in the bar, its sessions; the
-    /// bar holds the switch and "+", no ⋮ (D150).
+    /// name is the switch (D150).
     @Test
     fun home() {
         compose.setContent { Home() }
         compose.onNodeWithText("workstation").assertIsDisplayed()
         compose.onNodeWithText("192.168.1.20").assertIsDisplayed()
         compose.onNodeWithTag("switch-host").assertIsDisplayed()
-        compose.onAllNodesWithTag("more").assertCountEquals(0)
         compose.onRoot().captureRoboImage("screenshots/home.png")
     }
 

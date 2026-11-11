@@ -13,10 +13,10 @@
 //! and lets a bad key be repaired *in the merged tree* — replaced by its last
 //! valid value — before the type ever sees it.
 //!
-//! **A broken file changes nothing (S7).** The research spike dropped a layer
-//! that failed to parse and carried on with the defaults, which on a live
-//! config means one missing comma resets the font, the theme and the keys at
-//! once. Here the last valid configuration stays until the file parses again.
+//! **A broken file changes nothing (S7).** Dropping a layer that fails to
+//! parse and carrying on with the defaults would mean, on a live config, that
+//! one missing comma resets the font, the theme and the keys at once. Here the
+//! last valid configuration stays until the file parses again.
 
 pub mod daemon;
 pub mod document;

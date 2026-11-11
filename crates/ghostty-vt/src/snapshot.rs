@@ -1,9 +1,8 @@
 //! The whole terminal as bytes and back: what a session's holder keeps for
 //! the next daemon (DM13–DM20).
 //!
-//! Carried over from the `resilient` branch. The engine's format is
-//! "a work in progress without a binary-compatibility guarantee"
-//! (`snapshot.h`), so every blob starts with the Ghostty commit that wrote it
+//! The engine's format is "a work in progress without a binary-compatibility
+//! guarantee" (`snapshot.h`), so every blob starts with the Ghostty commit that wrote it
 //! and is read only by the same commit: a daemon built on another one starts
 //! from a clean screen instead of trusting a decoder with bytes it was never
 //! promised to understand.

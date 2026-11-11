@@ -61,8 +61,8 @@ pub enum NotifyDevices {
     All,
 }
 
-/// The network listener for the phone (MB5, D126). Off by default: there
-/// is no TCP port at all, and the daemon behaves as before.
+/// The network listener for the phone (MB5, D126). Off by default: then
+/// there is no TCP port at all.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Net {
     pub enabled: bool,

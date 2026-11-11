@@ -144,8 +144,8 @@ pub fn build(dirs: &Dirs) -> Option<String> {
 }
 
 /// A whole record: a line with the pid and, after spaces, the build, the
-/// fingerprint and the program. Builds before any of these are not read
-/// (D209): nothing before release is kept compatible.
+/// fingerprint and the program. A line without the build or the
+/// fingerprint is refused, whichever build wrote it (D209).
 fn parse(text: &str) -> Option<(u32, String, String, Option<PathBuf>)> {
     let line = text.strip_suffix('\n')?;
     let mut fields = line.splitn(4, ' ');

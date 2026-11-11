@@ -402,7 +402,6 @@ impl Core {
                 link.tell(link::phone::Event::Foreground);
             }
         }
-        // Hosts without a link yet.
         self.connect_all();
         self.inner.person_here();
         let showing = self.inner.showing.lock().clone();
@@ -555,7 +554,6 @@ impl Core {
         self.inner.listener.hosts_changed();
     }
 
-    /// Runs `f` on the host's link under `links`: `f` does not wait.
     pub(crate) fn with_link_value<T>(&self, host: &str, f: impl FnOnce(&HostLink) -> T) -> Option<T> {
         self.inner.with_link_value(host, f)
     }
@@ -597,7 +595,7 @@ impl Core {
     }
 
     /// `stored` and `links` are taken one after the other, never one under
-    /// the other (see `Inner::links`); a link made meanwhile by another
+    /// the other (see `Inner::lists`); a link made meanwhile by another
     /// caller is checked for again under `links`.
     fn connect_host(&self, fingerprint: Fingerprint) {
         if !self.inner.active.load(std::sync::atomic::Ordering::Acquire) {

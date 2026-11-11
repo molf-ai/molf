@@ -1,9 +1,9 @@
-//! The window's link to the daemon (DM1, PR16, A7).
+//! The window's link to the daemon (DM1, PR7, A5).
 //!
 //! Everything that may wait — finding the daemon, starting one, the socket —
 //! happens off the GPUI thread. What comes back travels through one
 //! `futures` channel, which is what wakes GPUI: a foreign thread never touches
-//! an entity, it only sends (A7). Answers to calls travel through the same
+//! an entity, it only sends (A5). Answers to calls travel through the same
 //! channel as the daemon's news, so the window takes them in the order the
 //! daemon sent them.
 
@@ -157,7 +157,7 @@ struct Slot {
 
 impl ClientSlot {
     /// `None` while the link is not connected: callers do nothing then,
-    /// and the interface shows that they cannot (W28).
+    /// and the interface shows that they cannot.
     pub fn get(&self) -> Option<Arc<Client>> {
         self.0.borrow().client.clone().filter(|client| client.is_connected())
     }
@@ -228,7 +228,7 @@ impl Driver {
     }
 
     /// Try `attempt`, in the background, starting a daemon that is not
-    /// running: only when the link's core says so (PR16).
+    /// running: only when the link's core says so (PR7).
     pub fn connect(&self, attempt: Attempt) {
         self.backend.connect(Events { attempt: Some(attempt), sender: self.sender.clone() });
     }
@@ -538,13 +538,13 @@ impl Backend for Remote {
         self.ssh.asking(open);
     }
 
-    /// This executable's `molf-server` to `path` over there (D212), and
-    /// the holder its sessions run under beside it (DM13–DM20). The
-    /// holder first: a server in its place is what says the copy is done.
     fn stop_install(&self) {
         self.ssh.stop_copy();
     }
 
+    /// This executable's `molf-server` to `path` over there (D212), and
+    /// the holder its sessions run under beside it (DM13–DM20). The
+    /// holder first: a server in its place is what says the copy is done.
     fn install(&self, path: String, events: Events) {
         self.ssh.copy_begins();
         let ssh = self.ssh.clone();
@@ -575,7 +575,7 @@ impl Backend for Remote {
 
 impl Drop for Remote {
     /// The window let go of the host: its link and its copy end here
-    /// and now. The connection itself said goodbye already (`Link`'s drop).
+    /// and now. The connection itself said goodbye already (`Driver`'s drop).
     fn drop(&mut self) {
         self.ssh.let_go();
     }

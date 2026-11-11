@@ -3,7 +3,7 @@
 //! Written whole by a background thread behind a debounce with a ceiling, the
 //! first write immediate, each write the full ritual of [`atomic::write`].
 //! One writer per file, and only after [`load`] has looked at it: the window
-//! has one for `windows.json`, the daemon one for `remote/devices.json`.
+//! has one for `windows.json`, the daemon one for `net/devices.json`.
 //! Sessions never go through here (DM12): a terminal's screen and scrollback
 //! are never written, not even into the temp file (D62).
 

@@ -100,8 +100,9 @@ impl Term {
         }
     }
 
-    /// Rows `first..end` as VT. Blank lines at the bottom are always left
-    /// out by the formatter; `trim` drops the blanks that end a line.
+    /// Rows `first..end` as VT. The formatter always leaves out blank lines
+    /// at the bottom and the blanks that end a line; `unwrap` joins rows
+    /// over soft wraps into the lines they are.
     fn format_vt(&self, first: u64, end: u64, unwrap: bool) -> Vec<u8> {
         if first >= end {
             return Vec::new();

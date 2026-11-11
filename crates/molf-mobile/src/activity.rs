@@ -401,8 +401,9 @@ pub(crate) fn shown(
             Act::Dismiss => Some(ActivityAct::Dismiss),
             Act::Link(Action::Retry) => Some(ActivityAct::TryAgain),
             Act::Link(Action::Pair) => Some(ActivityAct::PairAgain),
-            // Starting, replacing and reopening a daemon are the window's,
-            // over `ssh`; settings and files are the hosts'.
+            // Start, Bring and Reopen are the window's (`HostStatus`), and
+            // so are a daemon's remedies, its files, settings and log: the
+            // phone shows none of the entries that carry them.
             _ => None,
         })
         .collect();

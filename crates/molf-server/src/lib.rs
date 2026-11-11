@@ -3,7 +3,7 @@
 //!
 //! The window comes to it and goes; the work goes on. Nothing here knows GPUI
 //! or a layout, and nothing here produces a sentence a person reads: what
-//! crosses the wire is codes and data (L3).
+//! crosses the wire is codes and data.
 //!
 //! This library is the daemon; `main.rs` is the program that runs it and the
 //! commands beside it (`cli.rs`, `proxy.rs`, `login.rs`), whose
@@ -59,7 +59,7 @@ pub use crate::{
 
 /// What the daemon itself shows a person: only what the system's keyring
 /// shows in its own windows, where molf has no say over the rest of the
-/// sentence. Everything a client shows is a code the client words (L3);
+/// sentence. Everything a client shows is a code the client words;
 /// the library has no catalogue, and the program that runs it hands these
 /// in from its own.
 #[derive(Debug, Clone)]
@@ -320,9 +320,9 @@ fn start_next_daemon(dirs: &Dirs) {
 }
 
 /// The same daemon inside the calling process, without detaching and without
-/// the lock, on the socket of `dirs` — for tests, which each get their own
-/// (DM7). Leaving closes everything the daemon owns but does not end the
-/// process: the test runner is not the daemon's to end.
+/// the lock, on the socket of `dirs` — for tests, which each get their own.
+/// Leaving closes everything the daemon owns but does not end the process:
+/// the test runner is not the daemon's to end.
 /// `holder` is the `molf-hold` its sessions start under: a test process
 /// has none beside it (`molf_hold::built_for_tests` builds one).
 pub fn run_in_process(dirs: Dirs, holder: PathBuf) -> std::io::Result<InProcess> {

@@ -472,9 +472,9 @@ mod round_trip {
         }
     }
 
-    /// The selection used to be dropped on every line printed at the bottom:
-    /// rows were compared at the same viewport index, and after a scroll every
-    /// index holds another row.
+    /// A selection must outlive a line printed at the bottom. Rows compared
+    /// at the same viewport index would all differ, since after a scroll
+    /// every index holds another row; they are compared by absolute row.
     #[test]
     fn rows_that_only_moved_are_not_changes() {
         let mut tracker = ScreenTracker::default();

@@ -769,11 +769,11 @@ mod tests {
         writer.close();
     }
 
-    /// The daemon held its sessions weakly and let an exited one go at
-    /// once; a stop within the grace then wrote a record made up from
-    /// nothing — no name, no folder, 80×24, first in the list. Now the
-    /// writer holds what it was handed at the exit, and the stop writes the
-    /// session as it last was, its last output with it.
+    /// The daemon holds its sessions weakly and lets an exited one go at
+    /// once. The writer holds what it was handed at the exit, so a stop
+    /// within the grace writes the session as it last was, its last output
+    /// with it — not a record made up from nothing (no name, no folder,
+    /// 80×24, first in the list).
     #[test]
     fn an_exited_session_kept_by_a_stop_keeps_its_true_record() {
         struct Weakly(std::sync::Weak<TermSession>);

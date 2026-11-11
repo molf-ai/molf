@@ -99,8 +99,8 @@ impl Shown {
         button.setToolTip(Some(&NSString::from_str(&t!("tray-title"))));
 
         let menu = NSMenu::new(mtm);
-        // Lines that say rather than do have no action and would be greyed
-        // by the menu itself; said explicitly so a translation cannot change it.
+        // Each item says itself whether it is enabled (`apply`), rather than
+        // AppKit guessing from its action and target.
         menu.setAutoenablesItems(false);
         item.setMenu(Some(&menu));
         let target = Target::new(mtm, actions);

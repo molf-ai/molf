@@ -56,7 +56,7 @@ pub(super) struct StandIn {
     /// A copy goes on until stopped, rather than failing.
     pub(super) slow_install: std::cell::Cell<bool>,
     /// Copies of the server asked for (D212); each one fails, the disk
-    /// over there full.
+    /// over there full — unless `slow_install` keeps it going.
     pub(super) installs: std::cell::Cell<u32>,
     /// How many copies were stopped (D345).
     pub(super) installs_stopped: std::cell::Cell<u32>,
@@ -199,7 +199,8 @@ impl StandIn {
                 }),
                 Vec::new(),
             ),
-            // Kept nowhere: the daemon's own tests see files arrive.
+            // Pieces are kept nowhere — the daemon's own tests see files
+            // arrive — and refused while `refuse_files` says so.
             Call::FileChunk { .. } if self.refuse_files.get() => {
                 (CallResult::Error(molf_proto::CallError::failed("connection closed")), Vec::new())
             }

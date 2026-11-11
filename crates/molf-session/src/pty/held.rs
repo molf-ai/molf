@@ -37,8 +37,8 @@ const CHECKPOINT_IDLE: Duration = Duration::from_secs(2);
 /// Where holders live and how they are started: given by the daemon, which
 /// knows its runtime directory and its own files. There is no default: a
 /// holder's directory is where the next daemon finds its sessions, and one
-/// shared by guess — every test once used `/tmp/molf-hold-<uid>` — is where
-/// one daemon adopts another's.
+/// shared by guess — a fixed `/tmp/molf-hold-<uid>` for every test — is
+/// where one daemon adopts another's.
 #[derive(Debug, Clone)]
 pub struct HoldPlace {
     /// The `molf-hold` program.

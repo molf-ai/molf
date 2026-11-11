@@ -19,8 +19,8 @@ pub enum Granularity {
 /// Which half of its cell the pointer is over. A drag by cells runs between
 /// the edges of cells, not over whole cells: the edge nearest the pointer is
 /// where the selection ends, so it neither runs ahead of the pointer nor lags
-/// behind where the drag began. Taking the cell under the pointer whole, as
-/// the first version did, put either end up to a cell off the pointer.
+/// behind where the drag began. Taking the cell under the pointer whole
+/// would put either end up to a cell off the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Left,
@@ -160,9 +160,9 @@ impl Selection {
     }
 }
 
-/// The selected text taken from the visible rows alone. The fallback for a
-/// daemon without `session.selection`: soft-wrapped lines come out with a line
-/// break at the wrap, which the daemon's own reading avoids (T6).
+/// The selected text taken from the rows a client holds alone. The fallback
+/// for when the daemon cannot be asked: soft-wrapped lines come out with a
+/// line break at the wrap, which the daemon's own reading avoids (T6).
 pub fn text_from_screen(selection: &Selection, rows: &[Line], offset: u64, cols: u16) -> String {
     let mut lines = Vec::new();
     for (index, row) in rows.iter().enumerate() {
@@ -249,8 +249,8 @@ mod tests {
         assert_eq!(text_from_screen(&selection, &[row], 0, 80), "word");
     }
 
-    /// Measured on the running window: a drag from the right edge of one
-    /// cell to the left edge of another took both cells whole.
+    /// A drag from the right edge of one cell to the left edge of another
+    /// takes the cells between the two edges, not both cells whole.
     #[test]
     fn a_drag_ends_at_the_edge_nearest_the_pointer() {
         let row = line("0123456789");

@@ -10,7 +10,7 @@
 //! - [`link`] — the link to one host: tries and their numbers, the pace
 //!   of retries — and, held only by the client that has them, the window's
 //!   parts (the seat, `ssh`'s questions, a server put there, the name given)
-//!   in [`line::window`] and the phone's background in [`line::phone`];
+//!   in [`link::window`] and the phone's background in [`link::phone`];
 //! - [`status`] — how a host stands, as a function of its link;
 //! - [`activity`] — not an automaton: everything a client tells a person
 //!   beside a terminal, one list of entries every client draws alike;
@@ -33,7 +33,8 @@
 //!   that may run anywhere (voice), and whether there is a choice to show.
 //!
 //! No GPUI, UniFFI, threads, sockets or clock here: time comes in as
-//! events or arguments, and a try's number makes news of an older one stale by type.
+//! events or arguments, and a try's number makes news of an older one stale
+//! by type.
 
 pub mod activity;
 pub mod attention;

@@ -91,7 +91,7 @@ const HIDDEN_LETS_GO: std::time::Duration = std::time::Duration::from_secs(5);
 pub struct TerminalView {
     /// Whose daemon the session is on: the link its calls go down.
     host: HostId,
-    /// That line's client, read at every send (`ClientSlot`).
+    /// That link's client, read at every send (`ClientSlot`).
     client: ClientSlot,
     session: SessionId,
     info: SessionInfo,
@@ -118,12 +118,12 @@ pub struct TerminalView {
     look: TerminalLook,
     selection: Option<Selection>,
     selecting: bool,
-    /// Changes when absolute rows stop meaning what they meant (T6).
+    /// Changes when absolute rows stop meaning what they meant (T5).
     history_revision: u64,
     /// By absolute row.
     hovered_link: Option<(u64, Link)>,
     /// The picture under the trackpad, ahead of the daemon's viewport by
-    /// any fraction of a row (T7), and where it was last drawn from.
+    /// any fraction of a row (T6), and where it was last drawn from.
     scroller: Scroller,
     at: ScrollView,
     /// Brings the picture to rest on a whole row once the wheel is quiet.
@@ -136,7 +136,7 @@ pub struct TerminalView {
     thumb_grab: Option<f32>,
     search: Option<Search>,
     matches: Option<Matches>,
-    /// The rows as text runs of the accessibility tree (TS5): built per
+    /// The rows as text runs of the accessibility tree (TS7): built per
     /// screen, and only copied into the tree that GPUI rebuilds each frame.
     spoken: Rc<[gpui_kit::accesskit::Node]>,
     /// The pane's frame flashes for a moment on a bell (T10).
@@ -147,7 +147,7 @@ pub struct TerminalView {
     /// a tab carried to another window subscribes there anew.
     focus_events: Option<(gpui_kit::AnyWindowHandle, [Subscription; 2])>,
     /// IME composition in progress: shown nowhere in history, sent nowhere
-    /// until committed (T2).
+    /// until committed (T4).
     marked: Option<String>,
     connected: bool,
     /// Files on their way to the session's computer (D315).
@@ -294,7 +294,7 @@ impl TerminalView {
         if revision != self.history_revision {
             self.history_revision = revision;
             // Rows shifted under the selection: copying now would copy other
-            // text, so the selection goes rather than lie (T6).
+            // text, so the selection goes rather than lie (T5).
             self.selection = None;
         }
     }
@@ -312,7 +312,7 @@ impl TerminalView {
             return;
         };
         self.history_changed(self.replica.screen.history_revision);
-        // The selection survives deltas until a row it covers changes (T6):
+        // The selection survives deltas until a row it covers changes (T5):
         // rows that only moved keep their absolute number and their text.
         if let Some(selection) = &self.selection {
             let (first, last) = selection.rows();
@@ -386,12 +386,11 @@ impl TerminalView {
             self.screen_changed();
             self.attached = true;
             // The panel may have been resized while the call was out. Measured
-            // against what the call asked, not against `info`: after a lost
-            // connection the line under the terminal shrinks the panel, the
-            // attach goes out with the smaller size, the line goes away and
-            // the panel grows back to the size `info` remembers — compared
-            // with `info` nothing differed, and the pty stayed four rows
-            // short until the next resize (headless sway, 2026-10-22).
+            // against what the call asked, not against `info`: a panel that
+            // shrank while the attach went out and grew back to the size
+            // `info` remembers differs from nothing in `info`, and the pty
+            // stayed rows short until the next resize (headless sway,
+            // 2026-10-22).
             if asked != self.grid {
                 self.resize(cx);
             }
@@ -410,8 +409,8 @@ impl TerminalView {
         }
         // Once the size has settled, not on every step of a drag: each
         // change of width makes an agent's TUI redraw, and the frame it
-        // drew at the old width stays behind in the history — a dragged
-        // split edge used to leave a stack of them (research/remote-ssh §4).
+        // drew at the old width stays behind in the history, and a dragged
+        // split edge would leave a stack of them (research/remote-ssh §4).
         // Meanwhile the frame of the old size is drawn as it is (T3).
         self.resize_later = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESIZE_SETTLES).await;
@@ -512,7 +511,7 @@ impl TerminalView {
         self.info.lifecycle.is_running() && (self.connected || self.client.holding())
     }
 
-    /// Whatever no binding claimed goes to the pty — molf-first (K5) in one
+    /// Whatever no binding claimed goes to the pty — molf-first (C8) in one
     /// line: GPUI matches bindings before this handler is reached.
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         // While the IME is composing, keys are the IME's.
@@ -530,7 +529,7 @@ impl TerminalView {
         }
         let action = if event.is_held { KeyAction::Repeat } else { KeyAction::Press };
         self.send(InputEvent::Key(keys::key_input(&event.keystroke, action)), cx);
-        // A key into the terminal ends a selection (T6) and is "seen" (P36).
+        // A key into the terminal ends a selection (T5) and is "seen" (S10).
         self.selection = None;
         cx.emit(TerminalEvent::Typed);
         cx.stop_propagation();
@@ -545,7 +544,7 @@ impl TerminalView {
         }
     }
 
-    /// `terminal::SendKeystroke`: a key the keymap took, handed back (K5).
+    /// `terminal::SendKeystroke`: a key the keymap took, handed back (C8).
     fn on_send_keystroke(&mut self, action: &SendKeystroke, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(key) = keys::parse(&action.0) {
             self.send(InputEvent::Key(key), cx);
@@ -592,7 +591,7 @@ impl TerminalView {
             return;
         };
         // The daemon reads the rows themselves, so a soft-wrapped line comes
-        // back as one line and rows above the viewport are included (T6).
+        // back as one line and rows above the viewport are included (T5).
         let (start, end) = selection.range();
         let reply = client.request(Call::ReadSelection {
             session: self.session,
@@ -706,7 +705,7 @@ impl TerminalView {
             Cursor::Shown { at: cell, shape, .. } if self.running() && screen.scrollback.at_bottom() => {
                 // In rows of the picture, which starts at `at.top`.
                 let row = (screen.scrollback.offset + cell.row as u64).checked_sub(at.top);
-                // The program's DECSCUSR wins; without one, the setting (T13).
+                // The program's DECSCUSR wins; without one, the setting (T11).
                 row.map(|row| (Cell { col: cell.col, row: row as u16 }, shape.unwrap_or(self.look.cursor)))
             }
             _ => None,
@@ -919,8 +918,8 @@ mod tests {
     }
 
     /// A trackpad reports a row in slivers, and a sideways swipe reports no
-    /// rows at all: the slivers add up, and nothing is nothing — it used to
-    /// reach a program as a wheel-down per event.
+    /// rows at all: the slivers add up, and nothing is nothing — not a
+    /// wheel-down per event to a program.
     #[test]
     fn travel_in_fractions_becomes_whole_steps_and_none_is_none() {
         let mut debt = 0.0;

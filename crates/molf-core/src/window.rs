@@ -2,8 +2,8 @@
 //! (D259): what closing a tab does, where a new terminal opens, and what a
 //! row dropped in a strip does to both. Neither automaton holds them alone
 //! — a tab is the layout's, the session is the list's, the link to the
-//! host is the host's — so they are here, read over
-//! both, and the window carries out what they answer from its own thread.
+//! host is the host's — so they are here, read over both, and the window
+//! carries out what they answer from its own thread.
 //!
 //! Not an automaton: nothing is kept here. Each rule reads `&Layout` and
 //! `&Sessions` and says what to do; the changes are the automata's own

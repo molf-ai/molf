@@ -4,8 +4,8 @@
 //! [`Order`](crate::order::Order)'s alone (D210, D233).
 //!
 //! Like the replica of a screen, this is what every client does with the
-//! updates and none of it draws anything: the window and the phone once
-//! kept a copy each, and the copies drifted apart.
+//! updates and none of it draws anything: a copy kept by each client would
+//! drift apart from the other.
 
 use std::collections::HashMap;
 

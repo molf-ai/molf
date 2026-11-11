@@ -55,9 +55,10 @@ mod events {
         }
     }
 
-    /// Nor does one that left the pty's session and kept the terminal open
-    /// (`setsid`, a daemonising server): the hangup reaches every open file
-    /// of the terminal, not only the processes of its session.
+    /// A child that left the pty's session and kept the terminal open
+    /// (`setsid`, a daemonising server) does not hold the exit back either
+    /// (DM10): the hangup reaches every open file of the terminal, not only
+    /// the processes of its session.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_child_that_left_the_session_does_not_hold_the_exit_back() {
@@ -107,9 +108,9 @@ mod events {
         assert_eq!(here("kitty-shell-cwd://surely-not-this-machine.example/tmp"), None);
     }
 
-    /// A `%` followed by a multi-byte character used to be sliced through the
-    /// middle of it — a panic inside the engine's callback, which aborts the
-    /// daemon. A `%` that is not an escape stays a `%`.
+    /// A `%` followed by a multi-byte character is not sliced through the
+    /// middle of it — that would be a panic inside the engine's callback,
+    /// which aborts the daemon. A `%` that is not an escape stays a `%`.
     #[test]
     fn a_broken_percent_escape_is_kept_as_it_is() {
         let decode = |raw: &str| decode_pwd(raw.as_bytes()).map(|location| location.path);

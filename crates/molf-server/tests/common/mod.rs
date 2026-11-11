@@ -86,7 +86,7 @@ fn git_tool(relative: &str) -> String {
 }
 
 /// `sessions.restore: false` in the daemon.json of `dirs`: a stop ends the
-/// sessions for good, as before D336 — for tests about that end.
+/// sessions for good — for tests about that end.
 pub fn forget_sessions(dirs: &Dirs) {
     std::fs::create_dir_all(&dirs.config).unwrap();
     std::fs::write(dirs.daemon_file(), r#"{ "sessions": { "restore": false } }"#).unwrap();

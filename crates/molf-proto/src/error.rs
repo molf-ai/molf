@@ -52,10 +52,10 @@ pub enum RefusedReason {
     ProgramRunning,
     ShuttingDown,
     /// A call only a window of the daemon's own machine may make: one not
-    /// on the phone's list (spec/mobile.md MB5, the remote client's
-    /// allow-list), or the seat asked for by a window afar (D234). Not
-    /// "remote": that word is another host by `ssh`; the phone's
-    /// network is `net` (`net.*` in daemon.json, `NetDisabled`, D250).
+    /// on the phone's allow-list (spec/mobile.md MB5), or the seat asked for
+    /// by a window afar (D234). Not "remote": that word is another host by
+    /// `ssh`; the phone's network is `net` (`net.*` in daemon.json,
+    /// `NetDisabled`, D250).
     LocalOnly,
     /// `OpenPairing` while `net.enabled` is `false` in daemon.json.
     NetDisabled,

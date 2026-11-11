@@ -157,7 +157,7 @@ pub fn carry_out(entry: &Entry, act: Act, cx: &mut App) {
                 ConfigFile::Keymap => FileToOpen::Keymap,
                 ConfigFile::Daemon => FileToOpen::Daemon(host),
                 // The layout is the window's to write; a person has no
-                // business in it but to delete it, which Finder does.
+                // business in it but to delete it, which a file manager does.
                 ConfigFile::Layout => return,
             };
             shell::later(cx, move |shell, cx| {
@@ -248,7 +248,7 @@ pub fn closable(entry: &Entry) -> bool {
     entry.life == Life::UntilDismissed
 }
 
-/// The window's layout file in trouble (T14): what only the person can
+/// The window's layout file in trouble (W12): what only the person can
 /// settle, said while it is so — or, for a file set aside at the start,
 /// until they have read it.
 pub fn layout_entry(text: String, once: bool) -> Entry {

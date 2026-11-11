@@ -59,7 +59,7 @@ pub fn snapshot() -> Vec<Entry> {
     found
 }
 
-/// The console hosts a pseudoconsole runs: under a session's daemon, and
+/// The console hosts a pseudoconsole runs: under a session's holder, and
 /// never what a person ran.
 pub fn is_console_host(name: &str) -> bool {
     name.eq_ignore_ascii_case("conhost.exe") || name.eq_ignore_ascii_case("openconsole.exe")

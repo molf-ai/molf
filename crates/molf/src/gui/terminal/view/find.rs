@@ -1,4 +1,4 @@
-//! Search in a terminal (T6): the field, the daemon's answers, the
+//! Search in a terminal (T7): the field, the daemon's answers, the
 //! matches on view.
 
 use super::*;

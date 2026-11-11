@@ -2,10 +2,10 @@
 //! never sets these; a test does, so that proving "a silent guest is gone
 //! after its wait" costs a second rather than ten.
 //!
-//! Not `clock.rs`: that one fakes time for the list's timers. These are
-//! waits on other processes and on the network — a socket's deadline, a
-//! child's exit — which a fake clock cannot move, so the test shortens the
-//! wait itself.
+//! Not `clock.rs`: that one runs the daemon's own jobs later, on real time.
+//! Most of these are waits on other processes and on the network — a
+//! socket's deadline, a child's exit — which no clock of ours could move,
+//! so the test shortens the wait itself.
 
 use std::time::Duration;
 

@@ -144,9 +144,9 @@ impl App {
     /// The environment every `molf` of this test runs with. What the test
     /// adds goes where a person's own goes, into the login shell's
     /// environment, which is the one the daemon gives its sessions (D208) —
-    /// as on Linux (`app.rs`). Given to the window alone, it never reached
-    /// a session, and a Mac with the real Claude Code on its `PATH` ran
-    /// that one.
+    /// as on Linux (`app.rs`). Given to the window alone it would never
+    /// reach a session, and a Mac with the real Claude Code on its `PATH`
+    /// would run that one instead of the stand-in.
     fn apply(&self, command: &mut Command) {
         command.env("MOLF_LOG", "info");
         let mut exports: Vec<(String, String)> = self.options.env.clone();

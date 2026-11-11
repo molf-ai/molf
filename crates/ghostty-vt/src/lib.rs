@@ -300,8 +300,8 @@ impl Term {
     /// A terminal the engine made — new or restored — under our limits.
     fn from_raw(raw: Terminal, scrollback_lines: usize) -> Self {
         // Both limits are live by default; the byte limit would cut history
-        // long before the line limit we are comparing against, so it is lifted
-        // and only the line limit stays.
+        // long before the line limit asked for, so it is lifted and only the
+        // line limit stays.
         let lines = scrollback_lines;
         let rc =
             unsafe { ghostty_terminal_set(raw, OPT_SCROLLBACK_MAX_LINES, &lines as *const usize as *const c_void) };
@@ -679,7 +679,7 @@ struct StyleColor {
     value: u64,
 }
 
-/// `GhosttyStyle`, read for its flags.
+/// `GhosttyStyle`, read for its colours and flags.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Style {

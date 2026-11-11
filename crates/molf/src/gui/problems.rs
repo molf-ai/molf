@@ -1,5 +1,5 @@
 //! What is so with the configuration and with every daemon, in the
-//! person's language (C3, D157, D330, D342).
+//! person's language (C3, D330, D342).
 //!
 //! The window's own files' problems become Activity entries here — the
 //! window is their source, so their kind is said here — and every daemon
@@ -15,7 +15,7 @@
 //! choosing.
 //!
 //! Every kind of problem is its own whole message; the facts go into its
-//! slots, never a ready-made phrase (L5). The only untranslated text is a
+//! slots, never a ready-made phrase (`AGENTS.md`). The only untranslated text is a
 //! `detail` quoted from a parser or from the system.
 
 pub use molf_core::activity::{About, ConfigFile};
@@ -230,8 +230,8 @@ fn argument(command: &str, error: &ArgumentError) -> String {
     }
 }
 
-/// Why the menu's change did not reach `settings.json` (S10: never shown as
-/// saved).
+/// Why the window's change did not reach `settings.json` (C14: what is on
+/// screen stays what the file says).
 pub fn not_saved(error: &ApplyError) -> String {
     match error {
         ApplyError::Conflict(_) => t!("settings-not-saved-conflict"),

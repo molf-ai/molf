@@ -117,7 +117,8 @@ impl Link {
 impl Shell {
     /// A call to `host`'s daemon whose answer is handled in its place
     /// among that daemon's updates (A5). Without a connection the answer is
-    /// "not connected", at once.
+    /// "not connected", at once. A host the window no longer has is not
+    /// asked at all, and `on_reply` never runs.
     pub fn request(
         &mut self,
         host: HostId,
@@ -133,7 +134,7 @@ impl Shell {
 
     /// A call whose only answer of interest is a refusal, which is said.
     /// Without a connection nothing is sent: the window already shows that
-    /// nothing can be (W28).
+    /// nothing can be.
     pub(in crate::gui) fn call(&mut self, host: HostId, call: Call, _: &mut Context<Self>) {
         if !self.connected_to(host) {
             return;

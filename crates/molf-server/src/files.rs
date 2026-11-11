@@ -69,8 +69,9 @@ impl Folder {
     /// What uploads of an earlier run left: a daemon that crashed or was
     /// killed never dropped them. Only at the start: the master starts one
     /// worker after the last has ended (D312), so no other daemon writes
-    /// here, and no client of this one has begun yet. A part file goes with its name's empty placeholder; a
-    /// name that has content is a file that did arrive.
+    /// here, and no client of this one has begun yet. A part file goes with
+    /// its name's empty placeholder; a name that has content is a file that
+    /// did arrive.
     pub fn recover(&self) {
         let Ok(entries) = fs::read_dir(&self.dir) else { return };
         for entry in entries.flatten() {

@@ -1,5 +1,5 @@
-//! `cargo xtask live [filter] [-- test args]`: build `molf` and `molf-server`,
-//! then run the `live` tests against that build (TS5).
+//! `cargo xtask live [filter] [-- test args]`: build `molf`, `molf-server` and
+//! `molf-hold`, then run the `live` tests against that build (TS5).
 //! `cargo xtask mobile-live [scenario…]`: the phone's layer 3, in `mobile.rs`.
 //! `cargo xtask windows-image`, `windows-live [filter]`, `windows-package`,
 //! `windows <verb>`:
@@ -45,7 +45,8 @@ fn live(passed_on: &[String]) -> ExitCode {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
 
-    // `molf-server` too: the window starts the daemon from beside itself.
+    // `molf-server` and `molf-hold` too: the window starts the daemon from
+    // beside itself, and the daemon its holders from beside its own.
     let built = Command::new(&cargo)
         .current_dir(&workspace)
         .args(["build", "-p", "molf", "-p", "molf-server", "-p", "molf-hold"])

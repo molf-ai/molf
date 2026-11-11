@@ -1,5 +1,5 @@
 //! How a terminal looks, as one value handed to every terminal view: the font
-//! and behaviour from `settings.json`, the colours from the active theme (T12).
+//! and behaviour from `settings.json`, the colours from the active theme (T11).
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla, Rgba, SharedString};
@@ -32,7 +32,7 @@ pub struct TerminalLook {
     pub copy_on_select: bool,
     pub primary_selection: bool,
     pub visual_bell: bool,
-    /// The shape when the program asks for none (T13).
+    /// The shape when the program asks for none (T11).
     pub cursor: CursorShape,
     pub colors: TerminalColors,
 }
@@ -45,7 +45,7 @@ fn rgb(color: Hsla) -> u32 {
 
 /// The palette comes out of the theme's own fields: background and foreground
 /// are black and white, the six base hues are the six colours, and the bright
-/// variants are the theme's `*_light` (T12). `terminal.palette` overrides it
+/// variants are the theme's `*_light` (T11). `terminal.palette` overrides it
 /// whole; a program's own OSC 4 stays the engine's business.
 pub fn colors(settings: &Settings, cx: &App) -> TerminalColors {
     let theme = cx.theme();

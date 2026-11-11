@@ -156,8 +156,7 @@ impl Shell {
 
     /// "Send test notification": one note now, the way a waiting agent's
     /// would come, with the sound the settings give it. Without a desktop
-    /// to show it the settings window says so (D157: a toast where the
-    /// person acted, which a toast finds).
+    /// to show it, Activity says so where the person pressed the button.
     pub fn test_notification(&mut self, cx: &mut Context<Self>) {
         let note = notify::Note {
             title: t!("notify-test-title"),

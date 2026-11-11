@@ -6,17 +6,18 @@
 //! protocol), which ConPTY's parser drops without a key — measured on the
 //! stand — or `\r`, the same as Enter, so an agent cannot start a new line
 //! in its prompt; a lone `ESC` starts a sequence for ConPTY's parser, which
-//! waits for the rest and hands the key on late or glued to the next one. ConPTY asks its terminal for
-//! the record form when it starts (`CSI ?9001h`, win32-input-mode); the
-//! engine does not speak it, so the two keys that need it are written here
-//! as records: `CSI Vk;Sc;Uc;Kd;Cs;Rc _` — virtual key, scan code, the
-//! character, down, the modifier state, the repeat.
+//! waits for the rest and hands the key on late or glued to the next one.
+//! ConPTY asks its terminal for the record form when it starts
+//! (`CSI ?9001h`, win32-input-mode); the engine does not speak it, so the
+//! two keys that need it are written here as records:
+//! `CSI Vk;Sc;Uc;Kd;Cs;Rc _` — virtual key, scan code, the character, down,
+//! the modifier state, the repeat.
 //!
 //! Only those forms are replaced: a program that asked for the kitty
 //! keyboard gets the engine's `CSI 13;2u`, which ConPTY passes through. One
 //! that asked for modifyOtherKeys gets the record too — the same bytes as
-//! the engine's default, and ConPTY would drop them either way. herdr does the same
-//! (`encode_windows_conpty_fallback`), and the bytes are theirs; that ConPTY
+//! the engine's default, and ConPTY would drop them either way. herdr does
+//! the same (`encode_windows_conpty_fallback`), and the bytes are theirs; that ConPTY
 //! reads them as these keys is the stand's to show (spec/windows.md, slice
 //! 4).
 

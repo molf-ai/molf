@@ -12,8 +12,12 @@
 //!   colours (`launcher`);
 //! - `events` — what a pty says on its own: output, title, folder, exit, and
 //!   the look at the foreground processes (`proc_poll_armed`);
-//! - `agents` — what agents report about themselves (`agents`);
+//! - `agents` — what agents report about themselves;
+//! - `holders` — the notes the holders keep, a restart, and taking the
+//!   holders over at the start;
+//! - `restored` — sessions brought back from disk (`keeping`);
 //! - `clients` — connections, subscriptions and the GUI seat;
+//! - `presence` — which client notifies (`presence`);
 //! - `settings` — `daemon.json` as the daemon reads and serves it (`config`,
 //!   `settings`, `tray`, `machine`);
 //! - `net` — the glue between the phone's network and the list of clients
@@ -72,7 +76,7 @@ const DRAIN_WAIT: Duration = Duration::from_secs(1);
 
 pub struct Hub {
     pub dirs: Dirs,
-    /// Names this start of the daemon (PR3).
+    /// Names this start of the daemon (PR2).
     pub run: String,
     pub started: Instant,
     /// The waits a test shortens (`timing`).

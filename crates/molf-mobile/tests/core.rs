@@ -605,9 +605,10 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     assert!(until(|| noted.said(&ActivityWhat::Refused { call: RefusedCall::NoSuchSession })));
 }
 
-/// DM13: after a stop the next daemon has none of the old sessions. The phone connects to
-/// it by itself, and the session it showed is gone from its list and its
-/// screen (a showing that survives a reconnect: the network change below).
+/// DM13: after a stop the next daemon has none of the old sessions. The
+/// phone connects to it by itself, and the session it showed is gone from
+/// its list and its screen (a showing that survives a reconnect: the
+/// network change below).
 #[test]
 fn a_new_daemon_takes_the_shown_session_away() {
     let port = free_port();

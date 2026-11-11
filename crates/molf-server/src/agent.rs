@@ -179,7 +179,7 @@ impl AgentTrack {
         self.derive()
     }
 
-    /// The person looked (P36).
+    /// The person looked (S10).
     pub fn mark_seen(&mut self) -> bool {
         if let Some(idle) = self.after_seen.take()
             && self.root.is_some()

@@ -56,7 +56,7 @@ pub fn follow_system_language() {
     select("system");
 }
 
-/// `appearance.language`: `"system"` or a BCP-47 tag (L2). What is not
+/// `appearance.language`: `"system"` or a BCP-47 tag. What is not
 /// translated falls back to English phrase by phrase, never to a key.
 ///
 /// Only a choice that changes the languages shown is made. Loading

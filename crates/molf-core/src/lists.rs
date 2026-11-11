@@ -163,7 +163,7 @@ mod tests {
         assert!(last_rows < first_note, "{effects:?}");
     }
 
-    /// The review of 2026-10-12: a list after the link was down takes back
+    /// A list after the link was down takes back
     /// what was answered meanwhile; a host taken out takes its rows and
     /// notes with it.
     #[test]

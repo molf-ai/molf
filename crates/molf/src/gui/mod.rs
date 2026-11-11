@@ -65,7 +65,7 @@ pub fn run(dirs: Dirs, cwd: Option<PathBuf>, stop_all: bool, json: bool) -> i32 
         // Who posts the notifications (S11): on Windows an unpackaged program
         // without a Start menu shortcut shows no toast at all without an
         // AppUserModelID, which GPUI registers from this (spec/windows.md).
-        // The phone's identifier, one name for the product everywhere (MC1).
+        // The phone's identifier, one name for the product everywhere (A10b).
         // Elsewhere the desktop knows the program by its bundle or its
         // `.desktop` file, and Linux's notes do not go through GPUI.
         #[cfg(windows)]

@@ -9,9 +9,10 @@
 //!
 //! The envelopes of what the daemon sends — `ServerMessage`, `CallResult`,
 //! `Update` — are adjacently tagged, the kind under its tag and the body
-//! under `body`. Internally tagged, every screen was decoded twice: serde
-//! cannot know the tag comes first and buffers the whole message before it
-//! reads it, which made decoding a 120×40 screen three times slower (D113).
+//! under `body`. Internally tagged, every screen would be decoded twice:
+//! serde cannot know the tag comes first and buffers the whole message
+//! before it reads it, which makes decoding a 120×40 screen three times
+//! slower (D113).
 
 use serde::{Deserialize, Serialize};
 
@@ -620,8 +621,8 @@ pub enum Update {
     },
     /// To whoever opened the pairing window: which one is closed, and why.
     /// A second `OpenPairing` closes the first with `Expired` moments before
-    /// it answers with the new code; without the `id` the opener cannot tell
-    /// the two apart, and the window took its fresh code for the expired one.
+    /// it answers with the new code; without the `id` the opener could not
+    /// tell the two apart, and would take its fresh code for the expired one.
     PairingClosed {
         id: u64,
         reason: PairingClosedReason,

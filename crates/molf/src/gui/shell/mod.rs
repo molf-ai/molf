@@ -158,8 +158,8 @@ pub struct Shell {
     pub(in crate::gui) activity: crate::gui::activity::Activity,
     /// Sessions whose end was already said, by run (D217).
     pub(super) told_ended: HashSet<(Key, u32)>,
-    /// When each host last heard that the person is at this window (D300).
-    /// When to tell the daemons the person is here (D300).
+    /// When each host last heard that the person is at this window, and
+    /// so when to tell the daemons the person is here (D300).
     pub(super) presence: molf_core::presence::Presence<HostId>,
     /// Every problem said and every question put, headline first, for the
     /// tests to read.
@@ -310,9 +310,9 @@ impl Shell {
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));
         cx.set_global(GlobalShell(shell.clone()));
-        // From wherever the button is — the Problems dialog or a setting's
-        // Status line in the settings window — and always this machine's
-        // daemon (`Need::Here`).
+        // Global: a key bound in `keymap.json` may name it from any window,
+        // the settings window included; always this machine's daemon
+        // (`Need::Here`). A condition's button calls `unlock_keyring` itself.
         cx.on_action(|_: &molf_keymap::actions::daemon::UnlockKeyring, cx| {
             later(cx, |shell, cx| shell.unlock_keyring(cx));
         });
@@ -530,8 +530,8 @@ impl Shell {
             // is molf switched off: every window closes with the daemon, the
             // layout written down for the next start (D105). Left open, a
             // window would only show terminals that are gone. Another
-            // host's daemon stopping closes nothing here: its section
-            // says so (spec/remote.md RM11).
+            // host's daemon stopping closes nothing here: its Activity
+            // entry says so (spec/remote.md RM11).
             Update::ShuttingDown => self.drive(host, molf_core::link::window::Event::ShuttingDown, cx),
             // The daemon leaves for another and its sessions stay: typing
             // is held for the next one, and the host looks connected for a
@@ -560,7 +560,7 @@ impl Shell {
             }
             // A phone came in: the pairing dialog — `molf --pair` opens one
             // too — already shows it with its check mark, and a toast here
-            // would say it a second time, behind that dialog (D157).
+            // would say it a second time, behind that dialog.
             Update::DevicePaired { .. } => {}
             Update::PairingClosed { id, reason } => self.pairing_closed(id, reason, cx),
             Update::DaemonSettings(state) => self.take_daemon_settings(host, state, cx),

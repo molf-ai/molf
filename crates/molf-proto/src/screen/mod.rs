@@ -169,7 +169,7 @@ pub struct Screen {
     pub history_revision: u64,
     /// The program has a mouse mode on, and the wheel and clicks are its
     /// (T5). Part of the picture, not an event beside it: a window that
-    /// attached after the switch once never heard of it and scrolled a
+    /// attaches after the switch would never hear of it, and would scroll a
     /// history the alternate screen does not have.
     pub mouse: bool,
     /// Rows of history right above the viewport, oldest first, and right

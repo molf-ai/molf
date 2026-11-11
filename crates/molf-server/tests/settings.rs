@@ -110,7 +110,7 @@ fn the_name_is_in_the_hello_and_told_when_it_changes() {
 
 /// D330: what `daemon.json` cannot apply reaches every window as a
 /// condition about its key, with Open file, and goes once the file is
-/// fixed — no longer only the daemon's log.
+/// fixed.
 #[test]
 fn an_unknown_key_in_the_file_is_a_condition_until_it_is_fixed() {
     let daemon = start();

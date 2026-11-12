@@ -83,6 +83,21 @@ fn the_list_shows_the_conditions_with_their_buttons(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "activity-1"));
 }
 
+/// Three buttons beside the words left the sentence a column one word
+/// wide: in the list they go under it.
+#[gpui_kit::test]
+fn a_rows_buttons_stand_under_its_words(cx: &mut TestAppContext) {
+    let window = start(cx, 1);
+    say(cx, crate::gui::table::LOCAL, vec![keyring_locked()]);
+    press(cx, window, "activity");
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let words = vcx.debug_bounds("activity-0").expect("the row");
+    for selector in ["activity-0-act-0", "activity-0-act-1", "activity-0-act-2"] {
+        let button = vcx.debug_bounds(selector).expect("its button");
+        assert!(button.top() >= words.bottom(), "{selector} is under the words");
+    }
+}
+
 /// Show setting of a port that is taken opens the settings window on
 /// Devices, at that network's row, which says why under it.
 #[gpui_kit::test]

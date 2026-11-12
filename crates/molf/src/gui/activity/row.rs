@@ -166,6 +166,19 @@ pub fn row(entry: &Entry, words: &Words, size: Size, id: &str, after: Option<Aft
             .child(body)
             .when(!buttons.is_empty(), |this| this.child(h_flex().gap_2().pl(rems_from_px(24.)).children(buttons)))
             .into_any_element(),
-        _ => body.children(buttons).children(close).into_any_element(),
+        // Beside a setting the line is as wide as the page.
+        Size::Inline => body.children(buttons).into_any_element(),
+        // A narrow list or toast: buttons beside the words would squeeze the
+        // sentence into a column one word wide. The left inset is the mark's
+        // less a small button's own padding, so the labels line up with the
+        // words.
+        Size::Compact | Size::Toast => v_flex()
+            .w_full()
+            .gap_1()
+            .child(body.children(close))
+            .when(!buttons.is_empty(), |this| {
+                this.child(h_flex().flex_wrap().gap_1().pl(rems_from_px(16.)).children(buttons))
+            })
+            .into_any_element(),
     }
 }

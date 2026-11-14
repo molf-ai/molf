@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An adaptive icon: a square PNG is put on a white plate by the system
+     splash and by launchers that mask icons, Samsung's among them. The
+     wolf is cut from assets/icon/molf.png; recut it when that changes.
+     The same wolf is the monochrome layer of themed icons. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>

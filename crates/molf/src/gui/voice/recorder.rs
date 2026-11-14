@@ -5,9 +5,8 @@
 //! Each of the three may wait on the audio stack: CoreAudio takes 0.3–1.7 s
 //! to open a stream (measured on the owner's Mac, 2026-09-26), a stop closes
 //! the stream and resamples, a close may wait on the audio thread. None of
-//! it belongs on the thread that draws. Before these helpers each place
-//! spawned its own thread and worded a thread that died in its own way —
-//! one with an English fragment in a translated sentence.
+//! it belongs on the thread that draws. One set of helpers, so a thread that
+//! dies is worded once, in the catalogue, not in its own way per place.
 
 use std::{future::Future, thread};
 

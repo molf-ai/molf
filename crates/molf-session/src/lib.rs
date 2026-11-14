@@ -361,7 +361,7 @@ impl Shared {
         // After `fed` has moved past the query: a note written on this
         // event covers it. The answer may still be in the queue, not yet
         // in the pty — a crash in those microseconds loses it rather than
-        // doubles it, where the timer's note left a second for doubling.
+        // doubles it; a note on a timer would leave a second for doubling.
         if self.answered.swap(false, Ordering::AcqRel) {
             self.emit(Event::Answered);
         }

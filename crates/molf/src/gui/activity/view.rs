@@ -186,7 +186,7 @@ fn place(shell: &Shell, entry: &Entry) -> Option<String> {
 
 /// The entry of this machine's link, large, in place of a window's
 /// terminals when it has none to show: a daemon that did not come up, one
-/// of another build, the keyring's password window waited at (D342).
+/// of another build (D342).
 pub fn large(shell: &Shell, cx: &App) -> Option<AnyElement> {
     let entry = shell.activity().get(&Source::Link(crate::gui::table::LOCAL))?;
     let words = words::of(shell, entry);

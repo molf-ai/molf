@@ -320,8 +320,8 @@ impl Emulator {
 
     /// Back, once or twice — the keyboard takes the first one when it is
     /// open — until the tagged view is on screen. A tag, not a word: the
-    /// list's title became the host's name (D149) and the word waited for
-    /// never came.
+    /// list's title is the host's name (D149), which a scenario does not
+    /// know in advance.
     pub fn back_until(&self, tag: &str) -> Result<(), String> {
         for _ in 0..3 {
             self.key(4)?;
@@ -379,7 +379,6 @@ impl Emulator {
         self.adb(&["shell", "input", "motionevent", action, &x.to_string(), &y.to_string()])
     }
 
-    /// A finger held past the long-press timeout (400 ms by default).
     /// Paste from the menu a long press at (`x`, `y`) raises. Copy reads
     /// the text from the daemon off the main thread and only then fills
     /// the clipboard; until it has, the menu has no Paste — pressed again
@@ -397,6 +396,7 @@ impl Emulator {
         Err(last)
     }
 
+    /// A finger held past the long-press timeout (400 ms by default).
     pub fn long_press(&self, x: i32, y: i32) -> Result<(), String> {
         self.motion("DOWN", x, y)?;
         std::thread::sleep(Duration::from_millis(1000));

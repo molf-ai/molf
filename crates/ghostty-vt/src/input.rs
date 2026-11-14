@@ -474,7 +474,7 @@ impl Term {
     }
 }
 
-// GhosttyMode: the number, with the top bit set for ANSI modes. Both are DEC.
+// GhosttyMode: the number, with the top bit set for ANSI modes. All three are DEC.
 const MODE_FOCUS_EVENT: u16 = 1004;
 const MODE_SGR_PIXELS_MOUSE: u16 = 1016;
 const MODE_BRACKETED_PASTE: u16 = 2004;

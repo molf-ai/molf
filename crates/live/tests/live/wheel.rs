@@ -1,7 +1,8 @@
 //! The wheel (T7, T9): over a shell it scrolls the history; over a program
 //! that turned the mouse on it goes to the program — also in a window that
-//! attached after the switch (D107), which once kept the wheel for itself and
-//! scrolled nothing on an alternate screen: Claude Code's fullscreen.
+//! attached after the switch (D107). That window is the case to watch: if it
+//! missed the switch it would keep the wheel for itself and scroll nothing on
+//! an alternate screen, Claude Code's fullscreen.
 
 use live::{app::App, named, nonce, role};
 

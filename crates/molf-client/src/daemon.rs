@@ -9,9 +9,8 @@
 //! another build with the same fingerprint is ours to speak to (D286): a
 //! window of last week keeps working with today's daemon, and today's
 //! window with the daemon left running from last week. Only then is the
-//! socket connected,
-//! and the connection is kept and handed back: never one opened just to look,
-//! which is a broken handshake in the daemon's log.
+//! socket connected, and the connection is kept and handed back: never one
+//! opened just to look, which is a broken handshake in the daemon's log.
 //!
 //! A daemon inside a test holds no lock and writes no build; it is found by
 //! its socket answering, which is why the socket is still tried when the
@@ -110,9 +109,9 @@ pub struct Wait {
 /// replaced by ours then, whatever protocol it speaks (DM20); a reconnect
 /// brings nothing, or two clients of two builds would replace each other
 /// in turn. Every replacement is a restart, never a stop: every build
-/// keeps its sessions in holders (D313). With `start` `None` nothing is started: a window must not bring
-/// back a daemon the person stopped (PR16), and a command that only looks
-/// must not leave one behind. `start` must return once the daemon is on its
+/// keeps its sessions in holders (D313). With `start` `None` nothing is
+/// started: a window must not bring back a daemon the person stopped
+/// (PR16), and a command that only looks must not leave one behind. `start` must return once the daemon is on its
 /// way, not once it serves; it is called again when the lock stays free,
 /// and not at all while a daemon of this protocol holds the lock and has not
 /// bound its socket yet.

@@ -1,8 +1,8 @@
 //! What this machine is, as a client is told of it in the daemon's hello
 //! (spec/remote.md RM7, D231): read in one place, by the daemon for its hello
 //! and by the window for the moment before any daemon has answered (D231).
-//! A window used to read these from its own machine, which was right only
-//! while the daemon was always beside it.
+//! Not read by a window from its own machine: that is right only while the
+//! daemon is beside it.
 
 use molf_platform::{Dirs, Platform, system};
 use molf_proto::{Machine, Os, WirePath};

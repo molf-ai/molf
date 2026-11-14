@@ -56,7 +56,7 @@ impl Shell {
         self.views.get(&session).map(|(view, _)| view)
     }
 
-    /// The hosts a new session can open on, this one first (S5).
+    /// The hosts a new session can open on, this one first (RM12).
     pub fn spawn_targets(&self) -> Vec<HostId> {
         self.table.sessions().spawn_targets(self.hosts())
     }

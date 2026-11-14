@@ -91,8 +91,8 @@ fn agent() {
     assert_eq!(app.notifications().len(), 2, "looking notifies nobody");
     wait_until("the note taken back once seen", SOON, || app.notifications()[1].closed.then_some(()));
 
-    // Claude Code names the conversation in the terminal title; before, its
-    // placeholder there named nothing (D106).
+    // Claude Code names the conversation in the terminal title; until it
+    // does, its placeholder there names nothing (D106).
     assert_ne!(working.name, "Claude Code", "the placeholder is no name");
     open(&gates, 3);
     let named = live::named(role::LIST_ITEM, "Flaky tests in session.rs");

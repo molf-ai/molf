@@ -31,9 +31,9 @@ impl Input {
     }
 }
 
-/// Tagged by name rather than positional: a new kind of event must be
-/// ignorable by an older daemon (PR6), and a person types slowly enough that
-/// the tag's bytes are not a cost.
+/// Tagged by name rather than positional: a kind the other side does not
+/// know fails to decode instead of being read as another one (PR6), and a
+/// person types slowly enough that the tag's bytes are not a cost.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "k", rename_all = "snake_case")]
 pub enum InputEvent {

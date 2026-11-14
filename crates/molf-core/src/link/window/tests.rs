@@ -1,6 +1,5 @@
 //! The window's link by sequences of events: the window's own machine and
-//! another host over `ssh` — and every scenario the review of
-//! 2026-10-12 found in the copies (D240, D244).
+//! another host over `ssh`, stale news and "seen" included (D240, D244).
 
 use std::time::Duration;
 
@@ -401,7 +400,6 @@ fn no_list_is_said() {
     assert_eq!(link.state(), &LinkState::NoSessionList(None));
 }
 
-/// D212, D245: a missing server that this machine's runs as is put there
 /// D345: Stop ends the copy and says what is true — the server is still
 /// not there — not that something failed; the copy's last word changes
 /// nothing, and Try again copies anew.
@@ -423,6 +421,7 @@ fn a_stopped_copy_is_a_missing_server_and_try_again_copies() {
     assert_eq!(link.apply(Event::Refused(a, missing))[0], Effect::Install("/p".into()));
 }
 
+/// D212, D245: a missing server that this machine's runs as is put there
 /// once a run; a copy that fails says why, and Try again copies again.
 #[test]
 fn a_missing_server_is_put_there_once() {

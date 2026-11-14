@@ -83,9 +83,8 @@ impl Hello {
     }
 
     /// Reads the fields this version knows; anything after them is a later
-    /// version's and is left alone. `lost` and `min_daemon` came later than
-    /// the rest: a hello without them lost nothing and is read by any
-    /// daemon.
+    /// version's and is left alone. A hello that ends before `lost` or
+    /// `min_daemon` lost nothing and is read by any daemon.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut at = Cursor(bytes);
         let version = u16::from_le_bytes(at.take()?);
@@ -165,7 +164,6 @@ pub fn exit_status(payload: &[u8]) -> Result<i32, Protocol> {
     payload.first_chunk::<4>().map(|bytes| i32::from_le_bytes(*bytes)).ok_or(Protocol::Short { tag: EXIT })
 }
 
-/// One whole frame at the start of `buffer`: its tag, payload and length.
 /// What the other end said that is not the protocol. Either side drops the
 /// connection on it: nothing after a broken frame can be trusted to start
 /// where a frame starts.
@@ -196,8 +194,7 @@ impl From<Protocol> for io::Error {
 
 /// Frames out of a byte stream that arrives in pieces. Read from a cursor,
 /// not drained from the front per frame — a 64 MiB tail in 1 MiB frames
-/// moved down 63 times is the quadratic copy the holder's queue once had —
-/// and compacted only when the consumed part is the larger half.
+/// moved down 63 times is a quadratic copy — and compacted only when the consumed part is the larger half.
 #[derive(Debug)]
 pub struct FrameReader {
     buffer: Vec<u8>,
@@ -364,7 +361,7 @@ mod tests {
         assert_eq!(Hello::decode(&bytes[..10]), None);
     }
 
-    /// A hello from before `lost` was added lost nothing, and one from
+    /// A hello that ends before `lost` lost nothing, and one that ends
     /// before `min_daemon` is read by any daemon.
     #[test]
     fn a_hello_without_its_later_fields_lost_nothing_and_needs_no_daemon_in_particular() {

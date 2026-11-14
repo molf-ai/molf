@@ -69,7 +69,7 @@ impl Away {
     }
 }
 
-/// A selector a test can name: this machine's sessions by their id as ever,
+/// A selector a test can name: this machine's sessions by their id alone,
 /// another host's with its number before it.
 fn tag(id: Key) -> String {
     if id.host == LOCAL { format!("{}", id.id) } else { format!("{}-{}", id.host, id.id) }
@@ -80,8 +80,6 @@ impl SessionList {
         let Row { key: id, index, last, info, place } = row;
         let theme: &Theme = cx.theme();
         let tag = tag(id);
-        // Open in no window: dimmed; in another: its number; the active tab
-        // of this window: marked.
         let (away_from_here, active) = match place {
             Whereabouts::Hidden => (Away { hidden: true, other: None }, false),
             Whereabouts::Here { selected } => (Away { hidden: false, other: None }, selected),
@@ -219,7 +217,6 @@ impl SessionList {
     /// brings it here, and the cross that stops it.
     fn row_ends(&self, id: Key, tag: &str, away: Away, cx: &Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
-        // Where the session is when it is not here: another window, or none.
         let where_label: Option<SharedString> = match (away.other, away.hidden) {
             (Some(number), _) => Some(t!("session-in-window", n = number).into()),
             (None, true) => Some(t!("session-not-open").into()),

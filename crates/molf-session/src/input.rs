@@ -195,7 +195,8 @@ pub(crate) fn write_queued(queue: &InputQueue, mut master: impl Write) {
         let result = master.write_all(&item);
         queue.written(item.len());
         if result.is_err() {
-            // EIO: nothing is on the other side any more.
+            // EIO from a pty, or a holder gone: nothing is on the other side
+            // any more.
             queue.close();
             break;
         }

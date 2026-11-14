@@ -1,9 +1,9 @@
-//! The window's link to the daemon (DM1, PR16, A7).
+//! The window's link to the daemon (DM1, PR7, A5).
 //!
 //! Everything that may wait — finding the daemon, starting one, the socket —
 //! happens off the GPUI thread. What comes back travels through one
 //! `futures` channel, which is what wakes GPUI: a foreign thread never touches
-//! an entity, it only sends (A7). Answers to calls travel through the same
+//! an entity, it only sends (A5). Answers to calls travel through the same
 //! channel as the daemon's news, so the window takes them in the order the
 //! daemon sent them.
 
@@ -59,9 +59,6 @@ pub enum DriverEvent {
     },
     /// It is there, or why not.
     Installed(Result<(), Failure>),
-    /// This machine's daemon, still starting, waits for the person to
-    /// answer the keyring's password window (DM12b) — or no longer does.
-    KeyringWait(bool),
 }
 
 /// What a link's channel carries: an event, and the try it belongs to.
@@ -157,7 +154,7 @@ struct Slot {
 
 impl ClientSlot {
     /// `None` while the link is not connected: callers do nothing then,
-    /// and the interface shows that they cannot (W28).
+    /// and the interface shows that they cannot.
     pub fn get(&self) -> Option<Arc<Client>> {
         self.0.borrow().client.clone().filter(|client| client.is_connected())
     }
@@ -228,7 +225,7 @@ impl Driver {
     }
 
     /// Try `attempt`, in the background, starting a daemon that is not
-    /// running: only when the link's core says so (PR16).
+    /// running: only when the link's core says so (PR7).
     pub fn connect(&self, attempt: Attempt) {
         self.backend.connect(Events { attempt: Some(attempt), sender: self.sender.clone() });
     }
@@ -373,40 +370,10 @@ impl Backend for Daemon {
                 // Where this window's desktop is: the daemon starts its
                 // sessions there (D208).
                 let hello = ClientHello::new(&name, Role::Window { desktop: Some(desktop()) });
-                // The daemon answers once its sessions are back; while its
-                // start waits for the person at the keyring's password
-                // window, the window says so instead of "Connecting…".
-                let answered = Arc::new(AtomicBool::new(false));
-                watch_keyring_wait(dirs.keyring_wait(), answered.clone(), sender.clone());
                 let connection = molf_client::over(stream, encoding, hello);
-                answered.store(true, Ordering::Release);
                 start_client(connection, &sender, Failure::Here);
             })
             .expect("connect thread");
-    }
-}
-
-/// Looks at the daemon's mark of its wait for the keyring
-/// (`Dirs::keyring_wait`) until `answered`, and says each change. A look
-/// five times a second at one file, and only while connecting: the wait is
-/// a person's, not a machine's.
-fn watch_keyring_wait(mark: std::path::PathBuf, answered: Arc<AtomicBool>, sender: Events) {
-    let spawned = std::thread::Builder::new().name("keyring-wait".into()).spawn(move || {
-        let mut said = false;
-        while !answered.load(Ordering::Acquire) {
-            let waiting = mark.exists();
-            if waiting != said {
-                said = waiting;
-                sender.send(DriverEvent::KeyringWait(waiting));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-        if said {
-            sender.send(DriverEvent::KeyringWait(false));
-        }
-    });
-    if let Err(error) = spawned {
-        tracing::debug!("the daemon's wait for the keyring is not watched: {error}");
     }
 }
 
@@ -538,13 +505,13 @@ impl Backend for Remote {
         self.ssh.asking(open);
     }
 
-    /// This executable's `molf-server` to `path` over there (D212), and
-    /// the holder its sessions run under beside it (DM13–DM20). The
-    /// holder first: a server in its place is what says the copy is done.
     fn stop_install(&self) {
         self.ssh.stop_copy();
     }
 
+    /// This executable's `molf-server` to `path` over there (D212), and
+    /// the holder its sessions run under beside it (DM13–DM20). The
+    /// holder first: a server in its place is what says the copy is done.
     fn install(&self, path: String, events: Events) {
         self.ssh.copy_begins();
         let ssh = self.ssh.clone();
@@ -575,7 +542,7 @@ impl Backend for Remote {
 
 impl Drop for Remote {
     /// The window let go of the host: its link and its copy end here
-    /// and now. The connection itself said goodbye already (`Link`'s drop).
+    /// and now. The connection itself said goodbye already (`Driver`'s drop).
     fn drop(&mut self) {
         self.ssh.let_go();
     }

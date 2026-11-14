@@ -17,10 +17,10 @@
 //! looked for again on every event: the link may be made after the start.
 //!
 //! The quiet period is kept by a thread of our own that blocks until an event
-//! comes. `notify-debouncer-full` was here before and ticked every quarter of
-//! its timeout whether anything happened or not: forty wake-ups a second in
-//! an idle daemon and an idle window (research/perf). Its merging of events
-//! per path bought nothing, since an event here means only "look".
+//! comes. Not `notify-debouncer-full`: it ticks every quarter of its timeout
+//! whether anything happened or not — forty wake-ups a second in an idle
+//! daemon and an idle window (research/perf) — and its merging of events per
+//! path buys nothing, since an event here means only "look".
 
 use std::{
     fs,
@@ -182,9 +182,9 @@ impl<K: Copy, F: FnMut(K, Content)> Files<K, F> {
 
 /// inotify reports a file being opened, and `notify` asks for that; FSEvents
 /// and `ReadDirectoryChangesW` report no reads at all. Taken as a reason to
-/// look, a read makes the look itself the next event: every watcher re-read
-/// its files ten times a second for ever, and anyone reading the directory
-/// woke it. Closing after a write stays a reason — it is how a save ends.
+/// look, a read makes the look itself the next event: every watcher would
+/// re-read its files ten times a second for ever, and anyone reading the
+/// directory would wake it. Closing after a write stays a reason — it is how a save ends.
 fn is_a_read(kind: &EventKind) -> bool {
     matches!(kind, EventKind::Access(access) if *access != AccessKind::Close(AccessMode::Write))
 }

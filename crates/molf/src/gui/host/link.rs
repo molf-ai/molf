@@ -57,9 +57,6 @@ pub(in crate::gui) struct Link {
     /// daemon more after a change can tell one happened.
     pub(in crate::gui) daemon_settings_revision: u64,
     pub(in crate::gui) settings_asked: bool,
-    /// Its daemon, still starting, waits for the person at the keyring's
-    /// password window (DM12b): said instead of "Connecting…".
-    pub(in crate::gui) keyring_wait: bool,
 }
 
 /// What a link is made of: which host, how it is reached, and over
@@ -109,7 +106,6 @@ impl Link {
             daemon_settings: None,
             daemon_settings_revision: 0,
             settings_asked: false,
-            keyring_wait: false,
         }
     }
 }
@@ -117,7 +113,8 @@ impl Link {
 impl Shell {
     /// A call to `host`'s daemon whose answer is handled in its place
     /// among that daemon's updates (A5). Without a connection the answer is
-    /// "not connected", at once.
+    /// "not connected", at once. A host the window no longer has is not
+    /// asked at all, and `on_reply` never runs.
     pub fn request(
         &mut self,
         host: HostId,
@@ -133,7 +130,7 @@ impl Shell {
 
     /// A call whose only answer of interest is a refusal, which is said.
     /// Without a connection nothing is sent: the window already shows that
-    /// nothing can be (W28).
+    /// nothing can be.
     pub(in crate::gui) fn call(&mut self, host: HostId, call: Call, _: &mut Context<Self>) {
         if !self.connected_to(host) {
             return;
@@ -162,15 +159,9 @@ impl Shell {
             match event {
                 DriverEvent::Connected(client, machine) => {
                     let link = self.link_mut(host);
-                    link.keyring_wait = false;
                     link.machine = *machine;
                     link.driver.set_client(client);
                     self.drive(host, common::Event::Reached(attempt), cx);
-                }
-                DriverEvent::KeyringWait(waiting) => {
-                    self.link_mut(host).keyring_wait = waiting;
-                    self.sync_activity(cx);
-                    cx.notify();
                 }
                 DriverEvent::Failed(reason) => {
                     // A restart's next daemon still stepping aside for the
@@ -178,7 +169,6 @@ impl Shell {
                     if !link.core.restart_pending() {
                         tracing::warn!(host, "daemon: {reason}");
                     }
-                    self.link_mut(host).keyring_wait = false;
                     self.drive(host, common::Event::Failed(attempt, reason, now), cx);
                 }
                 DriverEvent::Refused(refusal) => {

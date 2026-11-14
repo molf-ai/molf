@@ -303,8 +303,8 @@ fn a_border_follows_the_pointer(cx: &mut TestAppContext) {
     assert!(split.children[0].ratio < 0.45, "{:?}", split.children.iter().map(|c| c.ratio).collect::<Vec<_>>());
 }
 
-/// Tabs with one name are still different tabs: the label was the element's
-/// id once, and a drag started on one tab carried another (found live on
+/// Tabs with one name are still different tabs: with the label as the
+/// element's id, a drag started on one tab carried another (found live on
 /// step 4, where every shell was named after the same folder).
 #[gpui_kit::test]
 fn tabs_with_one_name_are_told_apart(cx: &mut TestAppContext) {

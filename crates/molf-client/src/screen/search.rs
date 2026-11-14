@@ -74,9 +74,9 @@ mod tests {
         );
     }
 
-    /// The window used to fold each character to the first character of its
-    /// lowercase, and compare cell by cell: `İ` lowers to two characters, and
-    /// a query typed with it never matched what the daemon found.
+    /// Folding each character to the first character of its lowercase and
+    /// comparing cell by cell would miss: `İ` lowers to two characters, and
+    /// a query typed with it would never match what the daemon found.
     #[test]
     fn a_character_that_lowers_to_two_is_folded_whole() {
         assert_eq!(fold("İx"), "i\u{307}x");

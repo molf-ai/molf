@@ -1,6 +1,6 @@
 //! Wire types to the session crate's own and back, all of them here. The
 //! session crate does not know the protocol, and the protocol does not know
-//! the engine (T12); this file is the only place that knows both.
+//! the engine; this file is the only place that knows both.
 
 use std::sync::Arc;
 
@@ -81,7 +81,7 @@ pub fn to_screen(snapshot: molf_session::Snapshot) -> Screen {
             at: Cell { col, row },
             // The engine cannot tell its own default from a block the program
             // asked for, so a block is sent as "no preference" and the
-            // window's setting applies to it (T13).
+            // window's setting applies to it (T11).
             shape: match frame.cursor_shape {
                 molf_session::CursorShape::Block => None,
                 molf_session::CursorShape::Bar => Some(CursorShape::Bar),

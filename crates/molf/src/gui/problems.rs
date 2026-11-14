@@ -1,5 +1,5 @@
 //! What is so with the configuration and with every daemon, in the
-//! person's language (C3, D157, D330, D342).
+//! person's language (C3, D330, D342).
 //!
 //! The window's own files' problems become Activity entries here — the
 //! window is their source, so their kind is said here — and every daemon
@@ -15,7 +15,7 @@
 //! choosing.
 //!
 //! Every kind of problem is its own whole message; the facts go into its
-//! slots, never a ready-made phrase (L5). The only untranslated text is a
+//! slots, never a ready-made phrase (`AGENTS.md`). The only untranslated text is a
 //! `detail` quoted from a parser or from the system.
 
 pub use molf_core::activity::{About, ConfigFile};
@@ -28,17 +28,6 @@ use molf_settings::{
 
 use crate::gui::activity::{Entry, Source};
 use crate::t;
-
-/// The command whose name and whose `Need::Here` the unlock button has.
-const UNLOCK: &str = "daemon::UnlockKeyring";
-
-/// The label of the unlock button: the command's own name.
-pub fn unlock_label() -> String {
-    molf_keymap::command(UNLOCK)
-        .and_then(|spec| spec.invocations().into_iter().next().map(|invocation| invocation.label))
-        .map(crate::i18n::label)
-        .unwrap_or_else(|| UNLOCK.to_string())
-}
 
 /// The problems of the window's own `settings.json` and `keymap.json` as
 /// entries: what only the person can settle — red is for a try that
@@ -59,7 +48,7 @@ fn window_problem(problem: &Problem) -> Entry {
         None
     };
     let key = match &problem.kind {
-        ProblemKind::UnknownKey { key, .. } | ProblemKind::Renamed { key, .. } | ProblemKind::BadValue { key, .. } => {
+        ProblemKind::UnknownKey { key, .. } | ProblemKind::BadValue { key, .. } => {
             key.split('.').map(str::to_string).collect()
         }
         _ => Vec::new(),
@@ -97,20 +86,6 @@ pub fn condition_words(kind: &ConditionKind, about: Option<&About>) -> (String, 
             };
             (place, message(&config_kind(problem)), None)
         }
-        ConditionKind::HistoryNoKeyring => (t!("problem-place-history"), t!("condition-history-no-keyring"), None),
-        ConditionKind::HistoryLostNoKeyring => {
-            (t!("problem-place-history"), t!("condition-history-lost-no-keyring"), None)
-        }
-        ConditionKind::HistoryKeyringLocked => {
-            (t!("problem-place-history"), t!("condition-history-keyring-locked"), None)
-        }
-        ConditionKind::HistoryKeyringFailed { detail } => {
-            (t!("problem-place-history"), t!("condition-history-keyring-failed"), Some(detail.clone()))
-        }
-        ConditionKind::HistoryKeyringSilent => {
-            (t!("problem-place-history"), t!("condition-history-keyring-silent"), None)
-        }
-        ConditionKind::HistoryKeyUnusable => (t!("problem-place-history"), t!("condition-history-key-unusable"), None),
         ConditionKind::HistoryNotWritten { detail } => {
             (t!("problem-place-history"), t!("condition-history-not-written"), Some(detail.clone()))
         }
@@ -128,7 +103,6 @@ fn config_kind(problem: &ConfigProblem) -> ProblemKind {
         ConfigProblem::Syntax { detail } => ProblemKind::Syntax { detail },
         ConfigProblem::NotAnObject => ProblemKind::NotAnObject,
         ConfigProblem::UnknownKey { key, near } => ProblemKind::UnknownKey { key, near },
-        ConfigProblem::Renamed { key, now } => ProblemKind::Renamed { key, now },
         ConfigProblem::BadValue { key, detail } => ProblemKind::BadValue { key, detail },
         ConfigProblem::Unrepairable => ProblemKind::Unrepairable,
     }
@@ -153,7 +127,6 @@ pub fn message(kind: &ProblemKind) -> String {
         ProblemKind::UnknownKey { key, near: Some(near) } => {
             t!("config-unknown-key-near", key = key.as_str(), near = near.as_str())
         }
-        ProblemKind::Renamed { key, now } => t!("config-renamed", key = key.as_str(), now = now.as_str()),
         ProblemKind::BadValue { key, detail } => t!("config-bad-value", key = key.as_str(), detail = detail.as_str()),
         ProblemKind::Unrepairable => t!("config-unrepairable"),
         ProblemKind::UnknownKeymapField { field } => t!("keymap-unknown-field", field = field.as_str()),
@@ -232,8 +205,8 @@ fn argument(command: &str, error: &ArgumentError) -> String {
     }
 }
 
-/// Why the menu's change did not reach `settings.json` (S10: never shown as
-/// saved).
+/// Why the window's change did not reach `settings.json` (C14: what is on
+/// screen stays what the file says).
 pub fn not_saved(error: &ApplyError) -> String {
     match error {
         ApplyError::Conflict(_) => t!("settings-not-saved-conflict"),
@@ -268,13 +241,5 @@ mod tests {
         assert_eq!(place, "wlan0:7600");
         assert_eq!(detail.as_deref(), Some("port taken"));
         assert!(!message.contains("port taken"), "{message}");
-    }
-
-    /// D250: an old section names its new name, whole, in the window's
-    /// words.
-    #[test]
-    fn a_renamed_section_says_its_new_name() {
-        let said = message(&ProblemKind::Renamed { key: "remote".into(), now: "net".into() });
-        assert!(said.contains("remote") && said.contains("net"), "{said}");
     }
 }

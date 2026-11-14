@@ -199,7 +199,7 @@ impl Hub {
     }
 
     fn apply_cwd(&self, entry: &Entry, reported: PathBuf) {
-        // Canonical once, on the way in (A11). A folder that cannot be
+        // Canonical once, on the way in. A folder that cannot be
         // resolved is not a folder we were told about: the last good one stays.
         let Some(cwd) = canonical(&reported) else { return };
         // The folder is the name unless a prompt or a person gave another
@@ -214,7 +214,7 @@ impl Hub {
     ///
     /// Driven by output, not by a timer of its own: a program that starts or
     /// a shell that changes folder prints something, and a daemon whose
-    /// sessions are silent has nothing to look for and does not wake (A8).
+    /// sessions are silent has nothing to look for and does not wake.
     pub(super) fn arm_proc_poll(self: &Arc<Self>) {
         if self.proc_poll_armed.swap(true, Ordering::AcqRel) {
             return;

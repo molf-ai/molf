@@ -1,8 +1,8 @@
-//! A GPUI keystroke as the wire wants it (T4, PR12).
+//! A GPUI keystroke as the wire wants it (T4, PR5).
 //!
 //! No encoding happens here. The window says which key, which modifiers and
 //! what the key would type; the engine on the daemon turns that into bytes
-//! with the modes of the program that will read them (T20).
+//! with the modes of the program that will read them.
 
 use gpui_kit::{Keystroke, Modifiers};
 use molf_proto::{KeyAction, KeyInput, mods};
@@ -34,7 +34,7 @@ pub fn key_input(keystroke: &Keystroke, action: KeyAction) -> KeyInput {
 }
 
 /// `terminal::SendKeystroke` carries a keystroke as text (`ctrl-shift-c`), the
-/// way a keymap file spells it (K5).
+/// way a keymap file spells it (C8).
 pub fn parse(source: &str) -> Option<KeyInput> {
     let keystroke = Keystroke::parse(source).ok()?;
     Some(key_input(&keystroke, KeyAction::Press))

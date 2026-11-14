@@ -424,7 +424,7 @@ fn reach(dirs: &Dirs, start: bool, watcher: bool, bring: Option<&str>, sink: Sin
 }
 
 /// The first eight hex digits: what a person compares by eye. The window
-/// shows the same (`molf/src/devices.rs`).
+/// shows the same (`molf/src/gui/settings/devices/words.rs`).
 fn short(fingerprint: &str) -> String {
     fingerprint.chars().take(8).collect()
 }

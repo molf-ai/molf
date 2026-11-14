@@ -298,23 +298,6 @@ fn unknown_keys_are_kept_and_only_likely_typos_are_reported() {
     assert_eq!(store.snapshot().values["some-plugin"]["anything"], json!([1, 2, 3]));
 }
 
-/// D250: the phone's network was `remote` before it was `net`. The old
-/// section is not read — no compatibility before the first release (D209)
-/// — and not ignored in silence either: it is said, with its new name and
-/// its place, and the network stays off.
-#[test]
-fn the_old_remote_section_is_said_with_its_new_name() {
-    let temp = tempfile::tempdir().unwrap();
-    let file = temp.path().join("daemon.json");
-    fs::write(&file, "{\n  \"remote\": { \"enabled\": true, \"listen\": [\"lo:7337\"] }\n}").unwrap();
-    let store = Store::<DaemonSettings>::open(&file, Platform::Linux);
-    let problems = &store.snapshot().problems;
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert_eq!(problems[0].kind, ProblemKind::Renamed { key: "remote".to_string(), now: "net".to_string() });
-    assert_eq!(problems[0].place, Some(Place { line: 2, column: 3 }));
-    assert!(!store.settings().net.enabled, "the old section is applied to nothing");
-}
-
 #[test]
 fn a_key_of_the_other_platform_is_not_a_typo() {
     let temp = tempfile::tempdir().unwrap();

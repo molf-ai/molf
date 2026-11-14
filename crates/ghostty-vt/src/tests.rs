@@ -516,8 +516,9 @@ mod frames {
         assert_eq!(find("bare").fg, Some(Colour::Background), "the default one too");
     }
 
-    /// A cell's text has no fixed limit: forty-odd bytes of combining marks
-    /// on one letter used to come out as a blank.
+    /// A cell's text has no fixed limit: a letter under forty-odd bytes of
+    /// combining marks overflows the first buffer and must not come out as
+    /// a blank.
     #[test]
     fn a_grapheme_longer_than_the_first_buffer_is_drawn_whole() {
         let mut term = term();
@@ -553,9 +554,9 @@ mod frames {
         assert!(text_of(&frame)[3].starts_with('日'));
     }
 
-    /// Every column past an emoji sequence was drawn, selected and clicked
-    /// off by the difference between the window's measure and the engine's.
-    /// The engine's is the one that travels now.
+    /// The engine's measure of each run travels with it: measured again by
+    /// the window, every column past an emoji sequence would be drawn,
+    /// selected and clicked off by the difference between the two.
     #[test]
     fn each_run_says_how_its_text_lies_on_the_grid() {
         let mut term = Term::new(40, 4, 100);

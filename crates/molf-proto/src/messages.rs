@@ -9,14 +9,15 @@
 //!
 //! The envelopes of what the daemon sends — `ServerMessage`, `CallResult`,
 //! `Update` — are adjacently tagged, the kind under its tag and the body
-//! under `body`. Internally tagged, every screen was decoded twice: serde
-//! cannot know the tag comes first and buffers the whole message before it
-//! reads it, which made decoding a 120×40 screen three times slower (D113).
+//! under `body`. Internally tagged, every screen would be decoded twice:
+//! serde cannot know the tag comes first and buffers the whole message
+//! before it reads it, which makes decoding a 120×40 screen three times
+//! slower (D113).
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    condition::{Condition, ConditionKind},
+    condition::Condition,
     error::CallError,
     input::Input,
     net::{DeviceInfo, ExtraKey, PairingClosedReason},
@@ -282,16 +283,6 @@ pub enum Call {
     },
     /// What the network side listens on now, and who is connected.
     NetStatus,
-    /// Ask the system to open the keyring output history keeps its key in
-    /// (D329, D330): the system's own password window, on this machine's
-    /// screen. Only when the keyring is locked, and only by a person's
-    /// click; a window of another machine is refused (`local_only`).
-    UnlockKeyring,
-    /// The person dismissed a condition offering `Remedy::Dismiss`: it is
-    /// not said again (D337). Any other kind is refused.
-    DismissCondition {
-        kind: ConditionKind,
-    },
     // ---- the phone (spec/mobile.md, MB4)
     /// Opens the pairing window for five minutes: the answer is the link
     /// the QR shows. A second one replaces the first, whose secret is then
@@ -620,8 +611,8 @@ pub enum Update {
     },
     /// To whoever opened the pairing window: which one is closed, and why.
     /// A second `OpenPairing` closes the first with `Expired` moments before
-    /// it answers with the new code; without the `id` the opener cannot tell
-    /// the two apart, and the window took its fresh code for the expired one.
+    /// it answers with the new code; without the `id` the opener could not
+    /// tell the two apart, and would take its fresh code for the expired one.
     PairingClosed {
         id: u64,
         reason: PairingClosedReason,

@@ -1,11 +1,11 @@
 //! The list of sessions and who is listening (DM6, S3): the sessions in
-//! creation order, the connected clients with their outboxes, and what is
-//! written down of it all.
+//! creation order, the connected clients with their outboxes, and the
+//! conditions every subscriber is told.
 //!
 //! Everything here lives under the hub's one `registry` lock. Whatever is
 //! sent to subscribers is built while it is held, so a client that
 //! subscribes gets a snapshot and then strictly what happened after it
-//! (PR11) — never an older picture arriving on top of a newer one.
+//! (PR3) — never an older picture arriving on top of a newer one.
 
 use std::{
     collections::HashMap,
@@ -425,7 +425,7 @@ impl Registry {
     // ------------------------------------------------------------ conditions
 
     /// Every part's set together (D330): the file first, then the network,
-    /// then the sessions left for a newer daemon.
+    /// then output history, then the sessions left for a newer daemon.
     pub fn conditions(&self) -> Vec<Condition> {
         let mut conditions = self.settings_conditions.clone();
         conditions.extend(self.net_conditions.iter().cloned());

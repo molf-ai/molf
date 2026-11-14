@@ -1,5 +1,5 @@
 //! What is true while its cause is (D157, D330): a file that does not read,
-//! an address that is taken, a keyring that is locked. A condition is not an
+//! an address that is taken, a disk that is full. A condition is not an
 //! event and is not closed by a cross: it goes when whoever makes it stops
 //! seeing the cause. Every source sends its whole set each time, and the set
 //! replaces the one before.
@@ -14,7 +14,6 @@
 //! never travel.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::WirePath;
 
@@ -57,29 +56,9 @@ pub enum ConditionKind {
     /// Something in `daemon.json` could not be applied (C3); `about` says
     /// where.
     Config { problem: ConfigProblem },
-    /// Output history is wanted and there is no keyring to keep its key
-    /// in: no service, or one with no default collection. A fact beside the
-    /// setting, never a prompt or "attention" by itself (D329, D337).
-    HistoryNoKeyring,
-    /// Sessions came back from disk without their output because there was
-    /// no keyring to keep it in: "attention", once — until the person
-    /// dismisses it, for good (D337).
-    HistoryLostNoKeyring,
-    /// The keyring is there and locked: nothing is written until it is
-    /// opened.
-    HistoryKeyringLocked,
-    /// The keyring answered with an error of its own, quoted in `detail`.
-    HistoryKeyringFailed { detail: String },
-    /// The keyring has not answered at all, for longer than the daemon's
-    /// start waits for it: nothing is written until it does, and its answer
-    /// is taken whenever it comes.
-    HistoryKeyringSilent,
-    /// The keyring holds items under molf's name and none of them is a key:
-    /// they are left as they are, and no key is made beside them.
-    HistoryKeyUnusable,
     /// Sessions could not be written to disk — a full disk, no permission,
-    /// a file another program holds: what is on disk is older than what is
-    /// on screen. Gone once a write passes again (spec/daemon.md DM12a).
+    /// a file another program holds, a key file that does not read (D348):
+    /// what is on disk is older than what is on screen. Gone once a write passes again (spec/daemon.md DM12a).
     HistoryNotWritten { detail: String },
 }
 
@@ -102,11 +81,6 @@ pub enum ConfigProblem {
         key: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         near: Option<String>,
-    },
-    /// A section of an earlier molf, under its new name now (D209).
-    Renamed {
-        key: String,
-        now: String,
     },
     /// A value of the wrong type or out of range; the key keeps its last
     /// valid value.
@@ -148,30 +122,4 @@ pub enum Remedy {
     OpenFile,
     /// The settings window, on the page and the row of `about`.
     ShowSetting,
-    /// Write `value` at `key` of the daemon's `daemon.json`; `None` takes
-    /// the key out, back to its default. The condition is not taken away by
-    /// the client: it goes once the daemon has read the file again.
-    Set {
-        key: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        value: Option<Value>,
-        label: SetLabel,
-    },
-    /// `Call::UnlockKeyring` to the daemon: the system's password window
-    /// for its keyring, on its own screen — so offered only by a window of
-    /// the same machine, and refused by the daemon to anyone else.
-    UnlockKeyring,
-    /// The same call where the keyring has no default collection: opening
-    /// it makes one, and the keyring asks for a new password.
-    CreateKeyring,
-    /// `Call::DismissCondition` with the condition's kind: not shown again.
-    Dismiss,
-}
-
-/// What a `Set` says on its button: a short closed list, so that a daemon
-/// cannot put words of its own on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SetLabel {
-    TurnOff,
 }

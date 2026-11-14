@@ -22,8 +22,8 @@ fn smoke() {
     let daemons = app.daemons();
     assert_eq!(daemons.len(), 1, "daemons: {daemons:?}");
     assert!(app.dirs.socket().exists(), "the socket is in the test's runtime directory");
-    // Given one, molf's own ConPTY, chosen before the daemon's environment
-    // became the registry's (WIN8, WIN10).
+    // Given one, molf's own ConPTY: chosen before the daemon's environment
+    // becomes the registry's, which does not name it (WIN8, WIN10).
     if std::env::var_os("MOLF_CONPTY").is_some() {
         let log = app.daemon_log();
         assert!(log.contains("ConPTY: molf's own"), "not molf's ConPTY:\n{log}");

@@ -57,7 +57,7 @@ struct Cli {
     /// `--revoke FINGERPRINT`, with `--devices`.
     revoke: Option<String>,
     /// `--stop-all`: the window asks whether to shut down the daemon (the
-    /// tray's way to a question, DM13–DM20).
+    /// tray's way to a question, DM4).
     stop_all: bool,
 }
 

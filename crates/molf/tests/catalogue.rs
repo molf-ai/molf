@@ -234,7 +234,7 @@ fn every_command_label_the_registry_names_has_a_message() {
 
 /// A translation may lag behind English (what is missing falls back, phrase by
 /// phrase), but it may not keep a message English no longer has, and it may
-/// not substitute other variables than English does (L6).
+/// not substitute other variables than English does (TS8).
 #[test]
 fn translations_follow_the_english_catalogue() {
     for catalogue in Catalogue::ALL {

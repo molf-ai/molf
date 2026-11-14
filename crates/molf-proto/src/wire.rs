@@ -106,8 +106,8 @@ impl Encoding {
             Encoding::Json => serde_json::to_vec(value).map_err(|e| ProtocolError::Encode(e.to_string())),
             // `with_struct_map` is the whole versioning story in this encoding:
             // the compact form writes struct fields positionally, which makes
-            // adding a field a breaking change and turns an old daemon into a
-            // liar rather than an error. Field names cost bytes; the hot path
+            // adding a field a breaking change and turns a peer of another build
+            // into a liar rather than an error. Field names cost bytes; the hot path
             // avoids them by being tuples, not by dropping the names here.
             Encoding::MessagePack => {
                 let mut out = Vec::new();
@@ -272,7 +272,7 @@ impl<S: Transport> Framed<S> {
     /// a timeout of 1 ms — or of 1 µs — blocks for one to three, and a
     /// screen or a keystroke that is ready meanwhile waits for it (measured
     /// in research/perf: a third of every echo went there). The socket is
-    /// non-blocking only for the read; writes block as before.
+    /// non-blocking only for the read; writes stay blocking.
     pub fn try_recv<T: DeserializeOwned>(&mut self) -> Result<Recv<T>, ProtocolError> {
         self.socket.get_ref().set_nonblocking(true)?;
         let received = self.recv();

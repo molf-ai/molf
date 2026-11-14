@@ -583,7 +583,7 @@ impl Link {
                 }
             }
             // A daemon reached and not yet listed is a moment from serving:
-            // ending the grace now drew "Not connected" for the few
+            // ending the grace now would draw "Not connected" for the few
             // milliseconds before its list (measured on the emulator,
             // 2026-10-23: 8 of 12 `molf --restart`, the connection up at
             // 2.000 s). The list ends the grace, or the connection's end.

@@ -1,5 +1,5 @@
 //! What the phone keeps: its identity, its hosts, and what the person chose
-//! among them (MB4, D126, D214, D239).
+//! among them (MB4, D126, D214).
 //!
 //! One blob, handed to the foreign side as bytes: on Android it goes into a
 //! file wrapped by a key from the Keystore, in tests into memory. The core
@@ -62,38 +62,20 @@ impl StoredHost {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stored {
-    #[serde(default)]
     pub version: u32,
     /// `key_pem` and `cert_pem`; `None` before the first pairing.
-    #[serde(default)]
     pub identity: Option<(String, String)>,
-    #[serde(default)]
     pub hosts: Vec<StoredHost>,
     /// The host that turns dictation into text, by fingerprint (D203):
-    /// Runs on in the phone's settings (D214). `None` lets the core choose.
-    #[serde(default)]
+    /// "Runs on" in the phone's settings (D214). `None` lets the core choose.
     pub voice_host: Option<String>,
     /// The person's order of the sessions, by host fingerprint and the
     /// host's id (D210): the phone's own, not the window's.
-    #[serde(default)]
     pub order: molf_core::order::Order<crate::types::SessionId>,
     /// The host home shows, by fingerprint (D149): the app opens on it.
     /// Which one it is is no secret, but one keeper of the phone's choices
-    /// beats two (D239). Kept as an earlier build wrote it — a host in a
-    /// variant, or the word for all of them — it names no host: home opens
-    /// on the first one once, and the blob with the identity in it still
-    /// loads.
-    #[serde(default, deserialize_with = "lenient")]
+    /// beats two (D239).
     pub current: Option<String>,
-}
-
-/// A value that does not read is no value, rather than a blob that does
-/// not load.
-fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
-    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 impl Stored {
@@ -164,34 +146,6 @@ impl MemoryStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// What a phone kept before a field was added is read, not lost: the
-    /// blob holds the identity, and an unreadable one would cost every
-    /// pairing.
-    #[test]
-    fn a_blob_without_the_newer_fields_is_read() {
-        let kept = br#"{"version":1,"identity":null,"hosts":[{"fingerprint":"ab","name":"desk","addrs":[]}]}"#;
-        let stored = Stored::load(MemoryStorage::with(kept.to_vec()).as_ref());
-        assert_eq!(stored.hosts.len(), 1);
-        assert_eq!((stored.voice_host, stored.current), (None, None));
-    }
-
-    /// The current host as an earlier build kept it — a host in a variant,
-    /// or "all" — is no choice, and the hosts with it are still read; one
-    /// kept now comes back as it was.
-    #[test]
-    fn a_current_of_an_earlier_build_is_no_choice() {
-        let hosts = ["ab".to_string()];
-        let kept = br#"{"version":1,"hosts":[{"fingerprint":"ab","name":"desk","addrs":[]}],"current":"All"}"#;
-        let stored = Stored::load(MemoryStorage::with(kept.to_vec()).as_ref());
-        assert_eq!(stored.hosts.len(), 1);
-        assert_eq!(crate::types::current(None, stored.current.clone(), &hosts).as_deref(), Some("ab"), "the first");
-        let kept = br#"{"version":1,"hosts":[],"current":{"Host":{"id":"ab"}}}"#;
-        assert_eq!(Stored::load(MemoryStorage::with(kept.to_vec()).as_ref()).current, None);
-        let now = Stored { current: Some("ab".into()), ..stored };
-        let again = Stored::load(MemoryStorage::with(now.bytes().unwrap()).as_ref());
-        assert_eq!(again.current.as_deref(), Some("ab"));
-    }
 
     struct Unopenable;
 

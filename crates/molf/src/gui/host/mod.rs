@@ -86,13 +86,7 @@ impl Shell {
         let link = self.link(host);
         let (name, log) = (self.host_name(host), self.dirs.daemon_log());
         let several = self.hosts().len() > 1;
-        let facts = status::Context {
-            name: &name,
-            several,
-            sessions: self.sessions_of(host),
-            daemon_log: &log,
-            keyring_wait: link.keyring_wait,
-        };
+        let facts = status::Context { name: &name, several, sessions: self.sessions_of(host), daemon_log: &log };
         status::of(&link.core, &facts)
     }
 
@@ -292,21 +286,6 @@ impl Shell {
     pub fn retry_host(&mut self, host: HostId, replace: bool, cx: &mut Context<Self>) {
         self.drive(host, Event::TryNow { replace }, cx);
         cx.notify();
-    }
-
-    /// This machine's daemon waits at its start for the person at the
-    /// keyring's password window (D337).
-    pub fn keyring_waiting(&self) -> bool {
-        self.links.get(&LOCAL).is_some_and(|link| link.keyring_wait)
-    }
-
-    /// The person goes on without history rather than answer a password
-    /// window they may not even find: the daemon's wait reads this word as
-    /// a closed window (D337).
-    pub fn skip_keyring_wait(&mut self) {
-        if let Err(error) = std::fs::write(self.dirs.keyring_skip(), b"") {
-            tracing::warn!("the daemon is not told to go on without history: {error}");
-        }
     }
 
     /// The action a host's status offers, wherever it is offered.

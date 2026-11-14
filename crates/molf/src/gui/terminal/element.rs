@@ -82,19 +82,19 @@ impl Geometry {
         if x - cell.col as f32 >= 0.5 { Side::Right } else { Side::Left }
     }
 
-    /// Pixels inside the grid, for mouse reporting (T5).
+    /// Pixels inside the grid, for mouse reporting (T9).
     pub fn local(&self, position: Point<Pixels>) -> (f32, f32) {
         (f32::from(position.x - self.origin.x).max(0.0), f32::from(position.y - self.origin.y).max(0.0))
     }
 }
 
 /// Everything a frame needs, taken out of the view before painting so that
-/// paint touches no entity (A7). Cheap to build: rows are shared, matches are
+/// paint touches no entity (A5). Cheap to build: rows are shared, matches are
 /// the view's cached list.
 pub struct Snapshot {
     /// From the row at the top edge on, one more than fits.
     pub rows: Vec<Line>,
-    /// The part of the top row scrolled past, `0.0..1.0` (T7): everything
+    /// The part of the top row scrolled past, `0.0..1.0` (T6): everything
     /// is drawn that much higher.
     pub shift: f32,
     /// Where to draw the cursor and how; `None` when there is none to draw.
@@ -611,7 +611,7 @@ impl Element for TerminalElement {
             let Some(cursor) = &layout.cursor else { return };
             let paint = self.snapshot.cursor_color.unwrap_or(fg);
             if !self.snapshot.focused {
-                // Without the keyboard the cursor is hollow (T13).
+                // Without the keyboard the cursor is hollow (T11).
                 window.paint_quad(outline(cursor.bounds, paint, gpui_kit::BorderStyle::Solid));
                 return;
             }

@@ -192,10 +192,6 @@ class CoreBridge(
     private val control: CoroutineScope = ControlScope,
     /// Files are handed to the core down a lane of their own (D315).
     private val filesLane: CoroutineScope = FilesScope,
-    /// The current host as an earlier build kept it, in the app's
-    /// preferences: taken over once by the core, which keeps it since
-    /// (D239).
-    private val formerCurrent: String? = null,
     makeCore: (Storage, Listener) -> CoreInterface = { s, l -> Core(s, l, deviceName) },
 ) {
     private val _state = MutableStateFlow(AppState())
@@ -566,9 +562,8 @@ class CoreBridge(
     // the first frame would be the first-launch screen, flashing by.
     init {
         val hosts = core.hosts()
-        // An earlier build's choice, if there is one, is asked for once;
-        // otherwise the core opens on the one it kept.
-        _state.update { withHosts(it, hosts, formerCurrent).copy(activity = core.activity()) }
+        // Nothing is wanted yet: the core opens on the host it kept.
+        _state.update { withHosts(it, hosts).copy(activity = core.activity()) }
         // Kept by the core between launches: the app opens on it (D149).
         // Written from the state, by one collector: not from inside
         // `update`, whose function runs again when another update wins the

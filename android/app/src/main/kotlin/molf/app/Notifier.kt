@@ -77,7 +77,7 @@ class Notifier(private val context: Context) {
             .build()
         // One slot beside the title, the subtext: the computer's name when
         // there are several — which machine is the first thing to know —
-        // else the program's title, as before. A program's title pushed
+        // else the program's title. A program's title pushed
         // out of it opens the expanded text, the program's own words in the
         // program's own order; the line folded shows its body, which says
         // what it wants. Neither is a catalogue string, so joining them

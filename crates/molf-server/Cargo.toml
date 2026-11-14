@@ -88,8 +88,6 @@ serde_json.workspace = true
 tempfile = "3"
 # A holder for the daemons the tests start, built where `molf-server` is.
 molf-hold = { workspace = true, features = ["test-support"] }
-# A keyring that answers what a test tells it (`keys::testing`).
-molf-restore = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

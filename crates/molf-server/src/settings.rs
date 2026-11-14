@@ -160,8 +160,8 @@ pub fn extra_keys(settings: &DaemonSettings) -> Vec<Vec<molf_proto::ExtraKey>> {
 }
 
 /// What the file could not apply, as conditions every window shows (C3,
-/// D330) — once only the daemon's log heard of them. Replaced whole on every
-/// read: a fixed key is gone from the next set.
+/// D330). Replaced whole on every read: a fixed key is gone from the next
+/// set.
 fn conditions(store: &Store<DaemonSettings>) -> Vec<Condition> {
     store.snapshot().problems.iter().filter_map(condition).collect()
 }
@@ -174,7 +174,6 @@ fn condition(problem: &Problem) -> Option<Condition> {
         ProblemKind::UnknownKey { key, near } => {
             (ConfigProblem::UnknownKey { key: key.clone(), near: near.clone() }, Some(key))
         }
-        ProblemKind::Renamed { key, now } => (ConfigProblem::Renamed { key: key.clone(), now: now.clone() }, Some(key)),
         ProblemKind::BadValue { key, detail } => {
             (ConfigProblem::BadValue { key: key.clone(), detail: detail.clone() }, Some(key))
         }

@@ -77,7 +77,7 @@ impl About {
 /// Who keeps the entry; a source's entries are replaced as a whole.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Source<K: Key> {
-    /// How a host stands (was `status::of` and its seven places).
+    /// How a host stands ([`status::of`](crate::status::of)).
     Link(K::HostId),
     /// A daemon's conditions (D330).
     Conditions(K::HostId),
@@ -100,10 +100,6 @@ pub enum Life {
     UntilDismissed,
     /// A toast and nothing more: never in the list.
     Brief,
-    /// A fact said only where it is settled — beside its own setting —
-    /// never in the list or on the button (D330): no keyring on a machine
-    /// that has none is no news every day.
-    InPlace,
 }
 
 /// Whether the person caused it just now: only then does a failure pop up
@@ -228,9 +224,6 @@ pub enum Act {
     OpenSettings,
     /// The daemon's log of this machine.
     OpenLog,
-    /// This machine's daemon, waiting at its start for the keyring's
-    /// password window, goes on without history (D337).
-    ContinueWithoutHistory,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -447,20 +440,12 @@ pub fn of_link<K: Key>(host: K::HostId, link: &Link) -> Option<Entry<K>> {
     Some(entry)
 }
 
-/// A daemon's conditions as entries. A remedy for the daemon's own machine —
-/// the keyring's password window — is offered only for this machine's: on
-/// another, it would open on a screen nobody here sees (D330).
-pub fn of_conditions<K: Key>(host: K::HostId, local: bool, conditions: &[molf_proto::Condition]) -> Vec<Entry<K>> {
+/// A daemon's conditions as entries, its remedies as their buttons.
+pub fn of_conditions<K: Key>(host: K::HostId, conditions: &[molf_proto::Condition]) -> Vec<Entry<K>> {
     conditions
         .iter()
         .map(|condition| {
-            let acts = condition
-                .remedies
-                .iter()
-                .filter(|remedy| local || !here_only(remedy))
-                .cloned()
-                .map(Act::Remedy)
-                .collect();
+            let acts = condition.remedies.iter().cloned().map(Act::Remedy).collect();
             let mut entry = Entry::new(
                 Source::Conditions(host.clone()),
                 Scope::Host(host.clone()),
@@ -469,22 +454,14 @@ pub fn of_conditions<K: Key>(host: K::HostId, local: bool, conditions: &[molf_pr
             );
             entry.about = condition.about.as_ref().map(About::of_daemon);
             entry.acts = acts;
-            if condition.need == Kind::Note {
-                entry.life = Life::InPlace;
-            }
             entry
         })
         .collect()
 }
 
-/// A remedy that acts on the daemon's own machine's screen.
-fn here_only(remedy: &Remedy) -> bool {
-    matches!(remedy, Remedy::UnlockKeyring | Remedy::CreateKeyring)
-}
-
 #[cfg(test)]
 mod tests {
-    use molf_proto::{Condition, SetLabel};
+    use molf_proto::Condition;
 
     use super::*;
 
@@ -545,49 +522,23 @@ mod tests {
         let condition = |kind| Condition { kind, need: Kind::Action, about: None, remedies: Vec::new() };
         let source = Source::Conditions(host.clone());
         activity.put(note(Source::Voice));
+        let not_written = |detail: &str| condition(ConditionKind::HistoryNotWritten { detail: detail.into() });
         activity.set(
             &source,
-            of_conditions(
-                host.clone(),
-                true,
-                &[condition(ConditionKind::HistoryKeyringLocked), condition(ConditionKind::HistoryKeyUnusable)],
-            ),
+            of_conditions(host.clone(), &[not_written("full"), condition(ConditionKind::NewerSessions { count: 1 })]),
         );
         let seq_of = |activity: &Activity<K>| {
             activity
                 .list()
                 .iter()
-                .find(|e| e.what == What::Condition(ConditionKind::HistoryKeyringLocked))
+                .find(|e| e.what == What::Condition(ConditionKind::HistoryNotWritten { detail: "full".into() }))
                 .map(|e| e.seq)
         };
-        let locked = seq_of(&activity);
-        activity.set(&source, of_conditions(host, true, &[condition(ConditionKind::HistoryKeyringLocked)]));
+        let first = seq_of(&activity);
+        activity.set(&source, of_conditions(host, &[not_written("full")]));
         assert_eq!(activity.list().len(), 2);
-        assert_eq!(seq_of(&activity), locked);
+        assert_eq!(seq_of(&activity), first);
         activity.set(&source, Vec::new());
         assert_eq!(activity.list().len(), 1);
-    }
-
-    /// D330: the keyring's password window is offered only for this
-    /// machine's daemon; every other remedy acts on its own host.
-    #[test]
-    fn unlocking_is_offered_only_for_this_machine() {
-        let turn_off = Remedy::Set {
-            key: vec!["sessions".into(), "keep_output".into()],
-            value: Some(false.into()),
-            label: SetLabel::TurnOff,
-        };
-        let condition = Condition {
-            kind: ConditionKind::HistoryKeyringLocked,
-            need: Kind::Action,
-            about: None,
-            remedies: vec![Remedy::UnlockKeyring, Remedy::ShowSetting, turn_off.clone()],
-        };
-        let acts = |local| of_conditions::<K>("h".into(), local, std::slice::from_ref(&condition))[0].acts.clone();
-        assert_eq!(
-            acts(true),
-            [Act::Remedy(Remedy::UnlockKeyring), Act::Remedy(Remedy::ShowSetting), Act::Remedy(turn_off.clone())]
-        );
-        assert_eq!(acts(false), [Act::Remedy(Remedy::ShowSetting), Act::Remedy(turn_off)]);
     }
 }

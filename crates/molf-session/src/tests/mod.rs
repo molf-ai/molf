@@ -532,8 +532,7 @@ mod adoption {
     /// D330: a mark under the alternate screen — vim open over restored
     /// output — is kept by a capture for the disk and by a checkpoint, and
     /// a daemon that takes the session over while vim is still open puts
-    /// it back on its row once vim is gone. Before, both dropped it: a
-    /// mark was read only while it was on view.
+    /// it back on its row once vim is gone.
     #[test]
     fn a_mark_outlives_a_full_screen_program_and_a_takeover_under_it() {
         let mut launch =

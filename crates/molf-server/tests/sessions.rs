@@ -402,20 +402,16 @@ fn json_and_msgpack_clients_see_the_same_daemon() {
 }
 
 /// DM4 and DM13: with `sessions.restore: false` the sessions end with the
-/// daemon that held them, and the next one starts with none — a
-/// `state.json` an older build left behind included.
+/// daemon that held them, and the next one starts with none.
 #[test]
 fn after_shutdown_the_next_daemon_starts_with_no_sessions() {
     let daemon = start_forgetting();
     let peer = connect(&daemon);
-    let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]);
+    let _session = peer.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     daemon.hub.stop();
     assert!(peer.wait_for(|u| matches!(u, Update::ShuttingDown).then_some(())).is_some(), "said before leaving");
     assert!(until(|| daemon.hub.has_left()), "the daemon left");
     drop(peer);
-    let old = format!(r#"{{"version":1,"sessions":[{{"id":{},"cwd":"/tmp"}}]}}"#, session.id.0);
-    std::fs::create_dir_all(daemon.dirs.state.join("daemon")).unwrap();
-    std::fs::write(daemon.dirs.state.join("daemon/state.json"), old).unwrap();
     let next = start_in(daemon.into_temp());
     let peer = connect(&next);
     let CallResult::Sessions { sessions } = peer.call(Call::ListSessions) else { panic!() };

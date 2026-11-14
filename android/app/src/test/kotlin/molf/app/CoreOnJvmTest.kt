@@ -62,8 +62,8 @@ class CoreOnJvmTest {
     }
 
     /// The core's answers about hosts and rows, across the boundary:
-    /// nothing paired is nothing shown; a host
-    /// never reached has daemon.jsonc's rows (MB6).
+    /// nothing paired is nothing shown; a host never reached has
+    /// daemon.jsonc's rows (MB6).
     @Test
     fun theCoreDecidesWhatThePhoneShows() {
         val core = Core(SavedStorage(), RecordingListener(), "jvm")

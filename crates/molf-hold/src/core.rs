@@ -82,7 +82,7 @@ pub enum Effect {
 
 /// Output from `base` on, read from a cursor: the front goes on every
 /// checkpoint and, with a slow daemon, on every read at the cap — moving
-/// 64 MiB down for each of them is the quadratic copy the outbox once had.
+/// 64 MiB down for each of them is a quadratic copy.
 #[derive(Default)]
 struct Tail {
     bytes: Vec<u8>,
@@ -474,9 +474,8 @@ impl Core {
         }
         // Hung up, and the daemon that asked is gone without waiting for
         // the end: on Unix the holder leaves and the master closes with it,
-        // which is a hangup the program cannot ignore — what the kernel did
-        // when a daemon that held the master itself went away. Windows has
-        // closed the console already and waits for the program.
+        // which is a hangup the program cannot ignore. Windows has closed
+        // the console already and waits for the program.
         if self.hung_up && self.connection.is_none() && (self.config.hangup_grace.is_none() || self.finished) {
             return true;
         }

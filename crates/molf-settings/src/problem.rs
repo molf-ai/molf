@@ -71,12 +71,6 @@ pub enum ProblemKind {
         key: String,
         near: Option<String>,
     },
-    /// A section of an earlier molf, now under another name (D209): said,
-    /// with the new name, and applied to nothing until it is renamed.
-    Renamed {
-        key: String,
-        now: String,
-    },
     /// A value of the wrong type or out of range. The key keeps its last
     /// valid value.
     BadValue {
@@ -135,23 +129,6 @@ pub enum ProblemKind {
     Refused {
         detail: String,
     },
-}
-
-impl ProblemKind {
-    /// Whether the file is not applied as a whole, or what should be kept
-    /// may be lost — D157's error — rather than one entry passed over while
-    /// the rest works. Decided here, where the kinds are made, so that the
-    /// window for its own files and the daemon for `daemon.json` colour them
-    /// alike (D330).
-    pub fn stops_the_file(&self) -> bool {
-        matches!(
-            self,
-            ProblemKind::Read { .. }
-                | ProblemKind::Syntax { .. }
-                | ProblemKind::NotAnObject
-                | ProblemKind::Unrepairable
-        )
-    }
 }
 
 /// Why a context predicate cannot be read.

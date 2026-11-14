@@ -35,8 +35,9 @@ pub struct Sessions {
     /// Sessions come back with the same tabs, folders and names; off,
     /// nothing is written and what was written is deleted.
     pub restore: bool,
-    /// Their recent output comes back too, sealed with a key from the
-    /// system's keyring; off, output files are deleted.
+    /// Their recent output comes back too, sealed with the key in
+    /// `sessions/key` beside it (D348); off, output files and the key are
+    /// deleted.
     pub keep_output: bool,
     /// How many lines of output, apart from the switch, so that turning it
     /// off and on again keeps the number.
@@ -61,8 +62,8 @@ pub enum NotifyDevices {
     All,
 }
 
-/// The network listener for the phone (MB5, D126). Off by default: there
-/// is no TCP port at all, and the daemon behaves as before.
+/// The network listener for the phone (MB5, D126). Off by default: then
+/// there is no TCP port at all.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Net {
     pub enabled: bool,
@@ -220,8 +221,6 @@ impl Document for DaemonSettings {
     const FILE_NAME: &'static str = "daemon.json";
     const DEFAULTS: &'static str = include_str!("defaults/daemon.jsonc");
     const TITLE: &'static str = "molf daemon settings";
-    // The phone's network (D250): "remote" means another host by `ssh`.
-    const RENAMED: &'static [(&'static str, &'static str)] = &[("remote", "net")];
 
     fn absent_on(platform: Platform) -> &'static [&'static str] {
         match platform {

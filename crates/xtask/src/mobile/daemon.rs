@@ -255,8 +255,8 @@ impl Daemon {
 
 /// A scenario that failed returns early, past its `stop`: the daemon is
 /// stopped here all the same. With `net.enabled` it never leaves by
-/// itself (MB11), and every failed run left one behind — dozens of them
-/// were found running. A second `stop` after the scenario's own finds no
+/// itself (MB11), so every failed run would leave one behind — dozens
+/// of them piled up before this. A second `stop` after the scenario's own finds no
 /// daemon and changes nothing.
 impl Drop for Daemon {
     fn drop(&mut self) {

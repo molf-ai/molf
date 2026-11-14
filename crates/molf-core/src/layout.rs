@@ -174,7 +174,8 @@ impl Layout {
         // down keep their places, and the one left gets a shell rather than
         // stand empty. With `molf DIR` that shell is the one asked for, in
         // DIR: a second window beside an empty one is two windows for one
-        // request — what a launcher bound to `molf DIR` did on a cold start.
+        // request — what a launcher bound to `molf DIR` would get on a cold
+        // start.
         if fresh || self.model.sessions().is_empty() {
             out.push(Effect::Spawn { host: LOCAL, cwd: cwd.unwrap_or(start_dir), place: Place::Window(window) });
         } else if let Some(dir) = cwd {

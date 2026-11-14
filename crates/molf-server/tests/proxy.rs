@@ -160,7 +160,7 @@ fn a_daemon_of_another_build_is_named_and_replaced_on_request() {
     let _ = child.wait();
 }
 
-/// DM4, PR16: SIGTERM — how a client of another build stops the daemon —
+/// DM4, PR7: SIGTERM — how a client of another build stops the daemon —
 /// is an orderly stop: every client hears `ShuttingDown`, and its line
 /// closes as intended, so a window does not start the daemon again.
 #[test]
@@ -294,11 +294,10 @@ fn bring_replaces_the_daemon_only_with_the_windows_build() {
 /// A client that does not hold back after a restart — a window afar's
 /// `proxy`, which starts a daemon as soon as the lock is free — may take
 /// the lock before the restarter ever sees it free (measured 2026-10-23:
-/// 24 ms, against a look every 20 ms). The restarter then took a daemon
-/// that had gone for one that did not stop, and said so after ten seconds.
-/// Now the lock held by another process is the old daemon gone: the
-/// restarter says another build came first, restarts that one too, and its
-/// own build serves. The quick starter is played by the test, which takes
+/// 24 ms, against a look every 20 ms). The lock held by another process is
+/// therefore the old daemon gone, not one that did not stop: the restarter
+/// says another build came first, restarts that one too, and its own build
+/// serves. The quick starter is played by the test, which takes
 /// the lock the moment it is free in the name of a stand-in process.
 ///
 /// Whether the restarter names the stand-in's build is a race the test

@@ -4,7 +4,7 @@
 //! the catalogue with its facts in slots.
 
 use molf_core::activity::{Act, NotSent, Progress, Refused, Voice, What};
-use molf_proto::{Remedy, SetLabel};
+use molf_proto::Remedy;
 
 use super::Entry;
 use crate::{
@@ -22,7 +22,7 @@ pub struct Words {
     /// One sentence of molf's own more.
     pub detail: Option<String>,
     /// What the other side said, shown as it came — `ssh`'s words, a
-    /// parser's, the system's: data, under "Details" or in a mono block.
+    /// parser's, the system's: data, in a mono block of its own.
     pub said: Option<String>,
     /// The few words the button says for it when it is alone there.
     pub short: String,
@@ -160,12 +160,7 @@ pub fn label(act: &Act) -> String {
         Act::OpenFile(_) | Act::Remedy(Remedy::OpenFile) => t!("remedy-open-file"),
         Act::OpenSettings => t!("activity-open-settings"),
         Act::OpenLog => t!("activity-open-log"),
-        Act::ContinueWithoutHistory => t!("daemon-keyring-wait-skip"),
         Act::Remedy(Remedy::ShowSetting) => t!("remedy-show-setting"),
-        Act::Remedy(Remedy::Set { label: SetLabel::TurnOff, .. }) => t!("remedy-turn-off"),
-        Act::Remedy(Remedy::UnlockKeyring) => crate::gui::problems::unlock_label(),
-        Act::Remedy(Remedy::CreateKeyring) => t!("remedy-create-keyring"),
-        Act::Remedy(Remedy::Dismiss) => t!("remedy-dismiss"),
     }
 }
 

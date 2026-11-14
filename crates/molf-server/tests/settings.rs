@@ -110,7 +110,7 @@ fn the_name_is_in_the_hello_and_told_when_it_changes() {
 
 /// D330: what `daemon.json` cannot apply reaches every window as a
 /// condition about its key, with Open file, and goes once the file is
-/// fixed — no longer only the daemon's log.
+/// fixed.
 #[test]
 fn an_unknown_key_in_the_file_is_a_condition_until_it_is_fixed() {
     let daemon = start();
@@ -146,19 +146,4 @@ fn an_unknown_key_in_the_file_is_a_condition_until_it_is_fixed() {
         _ => None,
     });
     assert_eq!(cleared, Some(Vec::new()));
-}
-
-/// A daemon with no keyring to ask answers Unlock… with a failure, not
-/// silence; a window of another machine is refused before anything opens
-/// (D330: the password window would open on a screen nobody there sees).
-#[test]
-fn unlocking_the_keyring_is_answered() {
-    let daemon = start();
-    let peer = connect(&daemon);
-    let error = peer.error(Call::UnlockKeyring);
-    assert_eq!(error.code, ErrorCode::Failed, "{error:?}");
-    assert_eq!(error.keyring_failure(), Some(&KeyringFailure::NoKeyring), "a code the window words");
-    let afar = connect_afar(&daemon);
-    let error = afar.error(Call::UnlockKeyring);
-    assert_eq!(error.code, ErrorCode::Refused, "{error:?}");
 }

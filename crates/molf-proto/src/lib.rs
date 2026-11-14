@@ -119,7 +119,7 @@ mod tests {
         assert_eq!(parse_subprotocol("chat.1.json"), None);
         assert_eq!(parse_subprotocol(&format!("molf.{}.{WIRE}.json", PROTOCOL + 1)), None);
         assert_eq!(parse_subprotocol(&format!("molf.1.{WIRE}.cbor")), None);
-        // The form before D286, and a peer whose sources differ.
+        // No fingerprint, and a peer whose sources differ.
         assert_eq!(parse_subprotocol("molf.1.json"), None);
         assert_eq!(parse_subprotocol("molf.1.0000000000000000.json"), None);
     }

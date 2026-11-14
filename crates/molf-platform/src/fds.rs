@@ -7,14 +7,14 @@
 //! between a `fork` and its `exec` (`Command::pre_exec`).
 //!
 //! `close_range` is one call on Linux 5.9+, and it is what node-pty does
-//! before starting a shell. Elsewhere,
-//! and on an older kernel, every number up to the descriptor limit is
-//! tried: slower, but it needs neither a directory read nor memory, which a
-//! child of a threaded process may not take.
+//! before starting a shell. Elsewhere, and on an older kernel, every number
+//! up to the descriptor limit is tried: slower, but it needs neither a
+//! directory read nor memory, which a child of a threaded process may not
+//! take.
 
 /// Closes every descriptor above stderr. For a process that is becoming
-/// something else — the daemon after `setsid` — and has nothing of its own
-/// open yet.
+/// something else — the daemon after `setsid`, the tray at its start — and
+/// has nothing of its own open yet.
 pub fn close_above_stderr() {
     #[cfg(target_os = "linux")]
     if close_range() {

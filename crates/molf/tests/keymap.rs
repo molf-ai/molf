@@ -103,7 +103,7 @@ fn gpui_resolves_the_way_the_loader_says(cx: &mut TestAppContext) {
         );
         assert_eq!(resolve(cx, "ctrl-c", &["Workspace", "Terminal"]).as_deref(), Some("terminal::SendKeystroke"));
 
-        // Acceptance 2: the key is given back to the pty in the terminal only…
+        // Acceptance 5 of settings.md: the key is given back to the pty in the terminal only…
         let user = r#"{ "bindings": [
           { "context": "Terminal", "bindings": { "ctrl-shift-t": ["terminal::SendKeystroke", "ctrl-shift-t"] } },
           { "bindings": { "ctrl-shift-b": null, "ctrl-shift-d": "workspace::SplitDown" } }
@@ -143,7 +143,7 @@ fn the_widget_librarys_bindings_survive_a_reinstall(cx: &mut TestAppContext) {
         assert_eq!(library.len(), 1, "kept, and not duplicated");
         drop(keymap);
 
-        // An input field keeps `tab`; a terminal, being deeper, gets it as bytes.
+        // An input field keeps `tab`; a terminal, being deeper, hands it to its program.
         assert_eq!(resolve(cx, "tab", &["Workspace", "Input"]).as_deref(), Some("library::FocusNext"));
         assert_eq!(resolve(cx, "tab", &["Workspace", "Terminal"]).as_deref(), Some("terminal::SendKeystroke"));
     });

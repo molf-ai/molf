@@ -50,8 +50,8 @@ pub fn run(dirs: &Dirs, bring: Option<&str>, replace: bool, build: &str, start: 
     let gone = Arc::new(AtomicBool::new(false));
     let flag = gone.clone();
     molf_platform::process::on_input_closed(move || flag.store(true, Ordering::Release));
-    // A server put here without its holder — a copy of a build before
-    // holders, a hand that copied one file — would start sessions that
+    // A server put here without its holder — a hand that copied one
+    // file, a copy cut short — would start sessions that
     // fail: the window is told the server is missing, and puts both.
     #[cfg(unix)]
     if !std::env::current_exe().is_ok_and(|exe| molf_hold::beside(&exe).is_file()) {

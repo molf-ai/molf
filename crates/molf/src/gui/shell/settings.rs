@@ -2,7 +2,7 @@
 //! Daemon pages are about, that daemon's `daemon.json`, its restart.
 
 use gpui_kit::{AnyWindowHandle, Context, Entity};
-use molf_proto::{Call, CallResult, Condition, DaemonSettingsState, SettingEdit};
+use molf_proto::{Call, CallResult, DaemonSettingsState, SettingEdit};
 use molf_settings::{DaemonSettings, gui::Sound};
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
         notify,
         settings::SettingsView,
         shell::Shell,
-        table::{HostId, Key, LOCAL},
+        table::{HostId, Key},
     },
     t,
 };
@@ -57,7 +57,8 @@ impl Shell {
     }
 
     /// What a host's daemon says is so (D330), as it said it.
-    pub fn daemon_conditions_of(&self, host: HostId) -> &[Condition] {
+    #[cfg(test)]
+    pub fn daemon_conditions_of(&self, host: HostId) -> &[molf_proto::Condition] {
         &self.link(host).conditions
     }
 
@@ -111,12 +112,7 @@ impl Shell {
     /// Changes of `daemon.json`, written by the daemon (C13). A refusal is
     /// said; what is on screen follows the daemon's word either way.
     pub fn edit_daemon(&mut self, edits: Vec<SettingEdit>, cx: &mut Context<Self>) {
-        self.edit_daemon_on(self.settings_host, edits, cx)
-    }
-
-    /// [`edit_daemon`](Self::edit_daemon) of a given host's file: a
-    /// condition's remedy acts on the host the condition came from.
-    pub fn edit_daemon_on(&mut self, host: HostId, edits: Vec<SettingEdit>, cx: &mut Context<Self>) {
+        let host = self.settings_host;
         if !self.connected_to(host) {
             return self.tell(molf_core::activity::Kind::Failure, self.daemon_away(host), cx);
         }
@@ -131,33 +127,9 @@ impl Shell {
         });
     }
 
-    /// Asks this machine's daemon to have the system open the keyring
-    /// (D330). The keyring's own window answers; a refusal is said here.
-    pub fn unlock_keyring(&mut self, cx: &mut Context<Self>) {
-        if !self.connected_to(LOCAL) {
-            return self.tell(molf_core::activity::Kind::Failure, self.daemon_away(LOCAL), cx);
-        }
-        self.request(LOCAL, Call::UnlockKeyring, |shell, result, cx| {
-            let CallResult::Error(error) = result else { return };
-            let said = match error.keyring_failure() {
-                // The person closed the keyring's window: that was their
-                // answer, and there is nothing to tell them.
-                Some(molf_proto::KeyringFailure::Dismissed) => return,
-                Some(molf_proto::KeyringFailure::NoKeyring) => t!("keyring-unlock-no-keyring"),
-                Some(molf_proto::KeyringFailure::StillLocked) => t!("keyring-unlock-still-locked"),
-                Some(molf_proto::KeyringFailure::Failed { message }) => {
-                    t!("keyring-unlock-failed", detail = message.as_str())
-                }
-                None => t!("keyring-not-unlocked", reason = crate::errors::describe(&error)),
-            };
-            shell.tell(molf_core::activity::Kind::Failure, said, cx);
-        });
-    }
-
     /// "Send test notification": one note now, the way a waiting agent's
     /// would come, with the sound the settings give it. Without a desktop
-    /// to show it the settings window says so (D157: a toast where the
-    /// person acted, which a toast finds).
+    /// to show it, Activity says so where the person pressed the button.
     pub fn test_notification(&mut self, cx: &mut Context<Self>) {
         let note = notify::Note {
             title: t!("notify-test-title"),

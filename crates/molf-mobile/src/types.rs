@@ -185,8 +185,9 @@ impl HostStatus {
             Some(Kind::Note | Kind::Progress) => HostKind::NotConnected,
             Some(Kind::Action | Kind::Failure) => HostKind::ActionNeeded,
         };
-        // Starting a daemon and replacing one are the window's: done over
-        // `ssh`, which the phone has not.
+        // Start, Bring and Reopen are the window's: the phone cannot start
+        // a daemon on its host, has no build to bring there and no window
+        // to reopen.
         let action = standing.action.and_then(|action| match action {
             Action::Retry => Some(HostAction::TryAgain),
             Action::Pair => Some(HostAction::PairAgain),
@@ -358,7 +359,6 @@ pub struct SessionRow {
 /// type, not `molf_layout::SessionId`, whose host is a number the
 /// window gives out; and not the wire's, which names no host.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(from = "(String, u64)", into = "(String, u64)")]
 pub struct SessionId {
     pub host: String,
     pub id: u64,
@@ -367,20 +367,6 @@ pub struct SessionId {
 impl SessionId {
     pub fn new(host: impl Into<String>, id: u64) -> Self {
         SessionId { host: host.into(), id }
-    }
-}
-
-// Kept in the blob as the pair it was before it had a name: an order that
-// does not read would take the identity down with it (`Stored::load`).
-impl From<(String, u64)> for SessionId {
-    fn from((host, id): (String, u64)) -> Self {
-        SessionId { host, id }
-    }
-}
-
-impl From<SessionId> for (String, u64) {
-    fn from(key: SessionId) -> Self {
-        (key.host, key.id)
     }
 }
 
@@ -601,15 +587,6 @@ impl ScreenSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A session's name is kept as the pair it was kept as before it had
-    /// one: the order of an earlier blob reads back.
-    #[test]
-    fn a_session_id_is_kept_as_a_pair() {
-        let key = SessionId::new("ab", 3);
-        assert_eq!(serde_json::to_value(&key).unwrap(), serde_json::json!(["ab", 3]));
-        assert_eq!(serde_json::from_value::<SessionId>(serde_json::json!(["ab", 3])).unwrap(), key);
-    }
 
     #[test]
     fn a_name_of_the_rows_is_a_key_a_text_or_a_modifier() {

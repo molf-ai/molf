@@ -115,7 +115,7 @@ impl WindowView {
             })
         }))
         // Out into a window of its own, or — from a window whose only
-        // terminal it is — back to where it came from (W11, W22).
+        // terminal it is — back to where it came from (W11, W8).
         .on_action(cx.listener(|this, _: &ws_actions::DetachTab, window, cx| {
             // A window of its own beside this one; X11 honours the spot.
             let b = window.bounds();
@@ -227,7 +227,7 @@ impl WindowView {
             let open = !this.activity_open;
             this.set_activity_open(open, cx);
         }))
-        // On the host of the tab in front (spec/remote.md RM12).
+        // On the host of the tab in front (spec/remote.md RM13).
         .on_action(cx.listener(|this, _: &settings_actions::Open, _, cx| {
             let host = shell::shell(cx).read(cx).host_for(this.id);
             crate::gui::settings::open_on(None, Some(host), cx)

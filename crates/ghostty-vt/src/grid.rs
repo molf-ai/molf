@@ -127,8 +127,6 @@ const CELL_WIDE_WIDE: c_int = 1;
 const CELL_WIDE_SPACER_TAIL: c_int = 2;
 const CELL_WIDE_SPACER_HEAD: c_int = 3;
 
-// GhosttyTerminalScreen
-
 /// `GhosttyPointCoordinate`.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

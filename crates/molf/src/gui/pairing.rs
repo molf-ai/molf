@@ -1,5 +1,5 @@
 //! Pairing a phone (MB4): the dialog with the code, over the settings
-//! window.s Devices page, where the paired phones are listed.
+//! window's Devices page, where the paired phones are listed.
 //!
 //! The dialog asks the daemon for a code the moment it opens and shows the
 //! link as a QR — drawn module by module, no image. What ends a code is the
@@ -222,7 +222,7 @@ impl PairingView {
                         .child(t!("pair-reach"))
                         // The first listen asks Windows Defender Firewall,
                         // and a network marked Public keeps the phone out
-                        // whatever was answered (spec/windows.md, slice 8).
+                        // whatever was answered (WIN19).
                         .when(cfg!(windows), |this| this.child(t!("pair-reach-firewall")))
                         .child(h_flex().gap_4().font_family(mono.clone()).text_color(strong).children(
                             addrs.iter().map(|addr| div().debug_selector(|| "pair-addr".into()).child(addr.clone())),

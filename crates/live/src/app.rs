@@ -103,7 +103,7 @@ impl App {
         }
         // The person's login shell would bring their prompt and rc files into
         // every screen a test reads. No output history unless a test asks:
-        // it would ask the test bus's keyring at every start.
+        // a test's screens then hold only what the test itself wrote.
         let daemon_json = options.daemon_json.clone().unwrap_or_else(|| {
             r#"{ "terminal": { "shell": "/bin/sh" }, "voice": { "enabled": true }, "sessions": { "keep_output": false } }"#
                 .to_string()
@@ -291,7 +291,8 @@ impl App {
         })
     }
 
-    /// Window processes of this test (daemons and the tray excluded).
+    /// Window processes of this test: not the daemon, its workers, the
+    /// holders or the tray.
     pub fn windows_processes(&self) -> Vec<u32> {
         procs::with_cmdline(|args| {
             !procs::is_daemon(args)
@@ -581,6 +582,11 @@ impl Drop for App {
     }
 }
 
+/// `molf-server` of the build under test, beside the window.
+pub fn server_binary() -> PathBuf {
+    app_binary().with_file_name("molf-server")
+}
+
 /// The application under test: the one `cargo xtask live` built and named,
 /// or, run any other way, one this process builds.
 ///
@@ -589,14 +595,10 @@ impl Drop for App {
 /// dev-dependencies — GPUI's `test-support`, whose leak detector panics at
 /// exit over one terminal handle per window (seen live; most likely the
 /// focused terminal's input handler, which the platform window holds past
-/// the entities) — and a test of that binary tests something no person runs. `CARGO_BIN_EXE_*` only exists
-/// for binaries of the same package, so the build is asked for by name, the
-/// way `xtask` asks: afterwards the path holds the plain build again.
-/// `molf-server` of the build under test, beside the window.
-pub fn server_binary() -> PathBuf {
-    app_binary().with_file_name("molf-server")
-}
-
+/// the entities) — and a test of that binary tests something no person
+/// runs. `CARGO_BIN_EXE_*` only exists for binaries of the same package, so
+/// the build is asked for by name, the way `xtask` asks: afterwards the
+/// path holds the plain build again.
 fn app_binary() -> PathBuf {
     static BUILT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     if let Some(named) = std::env::var_os("MOLF_APP_BIN").map(PathBuf::from) {
@@ -635,9 +637,10 @@ fn target_dir() -> PathBuf {
 }
 
 /// A binary named by `MOLF_APP_BIN` that is older than a source it was built
-/// from is a build that was not run, and testing it would check yesterday's code under today's name. Cargo
-/// lists those sources next to the binary (`molf.d`), so the comparison is
-/// exact: no guessing which crates the binary depends on.
+/// from is a build that was not run, and testing it would check yesterday's
+/// code under today's name. Cargo lists those sources next to the binary
+/// (`molf.d`), so the comparison is exact: no guessing which crates the
+/// binary depends on.
 fn refuse_stale(binary: &Path) {
     let built = std::fs::metadata(binary)
         .and_then(|m| m.modified())

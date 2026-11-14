@@ -1,10 +1,10 @@
-//! Turning engines into pictures (DM9).
+//! Turning engines into pictures (DM7).
 //!
 //! A screen is computed once per session per frame no matter how many clients
 //! watch it: walking the cells is the expensive part, and doing it per viewer
 //! is how a daemon ends up slower than the terminal it serves. The pump sleeps
 //! on a condition until some pty has produced output; an idle daemon computes
-//! nothing and wakes nobody (A8). A session nobody watches is not computed
+//! nothing and wakes nobody. A session nobody watches is not computed
 //! either ([`Entry::render`](crate::entry::Entry::render)).
 
 use std::{
@@ -18,7 +18,7 @@ use crate::hub::Hub;
 /// client can draw them is paying for pictures nobody sees. This is the only
 /// pace a screen has on its way to a window: the window asks for no interval
 /// of its own, since a second throttle behind this one adds up to a frame of
-/// latency and saves nothing (PR10).
+/// latency and saves nothing (PR3).
 ///
 /// Per session, not one beat for the daemon: with a single beat, an agent
 /// printing in one tab held the echo of typing in another for up to a frame

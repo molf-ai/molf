@@ -303,10 +303,10 @@ impl Drop for Recorder {
 }
 
 /// The callback's conversion for a device's sample format: interleaved
-/// frames of any format in, mono s16 out. `None` for a format no microphone
-/// we know of delivers.
+/// frames of any format in, mono s16 out.
 type Convert = fn(&Data, usize, &mut Vec<i16>);
 
+/// `None` for a format no microphone we know of delivers.
 fn converter(format: SampleFormat) -> Option<Convert> {
     fn from<T: SizedSample>(data: &Data, channels: usize, out: &mut Vec<i16>)
     where

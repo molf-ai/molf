@@ -1,8 +1,10 @@
-//! A session's output as it lies on disk: gzip, then sealed (D329, D335).
+//! A session's output as it lies on disk: gzip, then sealed (D329, D335,
+//! D348).
 //!
 //! The output is what the person saw in their terminal — commands, paths,
-//! now and then a token — so it is never on disk in the clear. ChaCha20-
-//! Poly1305 from `ring`: a 256-bit key from the system's keyring, a random
+//! now and then a token — so it is never on disk in the clear, for a search
+//! to find. ChaCha20-Poly1305 from `ring`: a 256-bit key from
+//! `sessions/key` ([`Key`]), a random
 //! nonce for every write, and the session's id and the format in the
 //! associated data, so a file moved into another session's folder, or read
 //! as another version, fails like a corrupted one. ChaCha20 rather than

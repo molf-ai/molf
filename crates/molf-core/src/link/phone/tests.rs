@@ -1,6 +1,6 @@
 //! The phone's link by sequences of events: a link lost and made again, a
-//! new network, the trips to the background — and the scenarios of the
-//! review of 2026-10-12 (D238, D250).
+//! new network, the trips to the background, a list that never comes (D238,
+//! D250).
 
 use std::time::Duration;
 
@@ -186,10 +186,9 @@ fn a_line_made_in_the_background_waits_for_the_return_to_show() {
     assert!(link.apply(L::Synced(a, Ok(()), T0)).contains(&Effect::Resume { whole: true }), "a new connection");
 }
 
-/// The review of 2026-10-12, on the phone: a list that fails, or never
-/// comes over a socket that only looks open, is a broken link — let go and
-/// tried again at the pace of a host out of reach, not left serving
-/// nothing.
+/// A list that fails, or never comes over a socket that only looks open,
+/// is a broken link — let go and tried again at the pace of a host out of
+/// reach, not left serving nothing.
 #[test]
 fn a_line_without_its_list_is_made_again() {
     let mut link = phone();

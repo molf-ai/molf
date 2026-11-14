@@ -16,11 +16,10 @@
 //! places (our tab model and the dock's tree), and every defect the owner found
 //! in the window was born where the two disagreed.
 //!
-//! Sessions are not the model's: a tab refers to one by id, the host's
-//! and its daemon's. Which sessions
-//! exist is the daemon's knowledge; the model only guarantees that a session
-//! is shown by at most one tab across all windows, and that a window has at
-//! most one session list.
+//! Sessions are not the model's: a tab refers to one by id, the host's and
+//! its daemon's. Which sessions exist is the daemon's knowledge; the model
+//! only guarantees that a session is shown by at most one tab across all
+//! windows, and that a window has at most one session list.
 
 mod geometry;
 mod tree;

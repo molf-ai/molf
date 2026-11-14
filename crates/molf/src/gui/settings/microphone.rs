@@ -78,8 +78,8 @@ impl State {
     pub fn enter(&mut self, cx: &mut Context<SettingsView>) {
         self.generation += 1;
         let generation = self.generation;
-        // The inputs first, then the meter: one after the other, as they
-        // always were, so the audio stack is never asked both at once.
+        // The inputs first, then the meter: one after the other, so the
+        // audio stack is never asked both at once.
         let (sender, receiver) = oneshot::channel();
         let spawned = std::thread::Builder::new().name("molf-microphones".into()).spawn(move || {
             let _ = sender.send((molf_voice::record::microphones(), molf_voice::record::default_microphone()));
@@ -444,7 +444,6 @@ impl SettingsView {
                     Err(Failure::Audio(molf_voice::Error::Silence)) => Check::Silent,
                     Err(error) => Check::Failed(describe_recording(&error)),
                 };
-                // Back to the meter.
                 view.microphone.enter_meter_only(cx);
                 cx.notify();
             });

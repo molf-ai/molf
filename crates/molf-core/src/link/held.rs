@@ -1,6 +1,6 @@
-//! Typing held across a restart (DM13–DM20): a
-//! daemon that said it restarts is away for a second, its sessions stay,
-//! and what the person typed meanwhile is for the next one. The window and
+//! Typing held across a restart (DM13–DM20): a daemon that said it restarts
+//! is away for a second, its sessions stay, and what the person typed
+//! meanwhile is for the next one. The window and
 //! the phone hold it alike; each carries it out with its own connection.
 
 use std::time::{Duration, Instant};

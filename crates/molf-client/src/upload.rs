@@ -31,8 +31,8 @@ pub enum Failed {
 /// put them at, once all of them are there. `call` puts a call on the wire
 /// to the daemon — `Client::request`, or the window's way, whose answers
 /// come in order with its other news and whose stand-in daemon in the tests
-/// has no client at all. `progress` hears the bytes the
-/// daemon has taken; `cancelled` is asked before every piece. Whatever ends
+/// has no client at all. `progress` hears the bytes the daemon has taken;
+/// `cancelled` is asked before every piece. Whatever ends
 /// it early — a refusal, a read that failed, a cancel, the future dropped —
 /// tells the daemon, which deletes what came.
 pub async fn send(

@@ -11,8 +11,8 @@ use std::{collections::HashMap, hash::Hash};
 use serde::{Deserialize, Serialize};
 
 /// The sessions the person has placed, in their order. A session never
-/// placed goes after the placed ones, in the order it came
-/// in: a new session lands at the end, as it always has (S3).
+/// placed goes after the placed ones, in the order it came in: a new
+/// session lands at the end (S3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Order<K> {

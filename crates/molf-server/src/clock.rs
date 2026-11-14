@@ -1,9 +1,9 @@
-//! Things that must happen later: a reported directory settling (P32), the
-//! "elsewhere" mark lighting up, the idle-exit check (DM4).
+//! Things that must happen later: a reported folder settling (T14), a held
+//! notice going out, a holder's note, the idle-exit check (DM3).
 //!
 //! One thread that sleeps until the nearest deadline and not a moment less
 //! often. With nothing scheduled it sleeps on the channel, so an idle daemon
-//! has no timer of its own ticking (A8).
+//! has no timer of its own ticking.
 
 use std::{
     cmp::Reverse,

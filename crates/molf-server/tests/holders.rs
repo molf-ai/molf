@@ -187,7 +187,10 @@ fn a_program_that_ended_without_a_daemon_is_not_brought_back() {
 }
 
 fn sessions_on_disk(daemon: &Daemon) -> usize {
-    std::fs::read_dir(daemon.dirs.state.join("sessions")).map(|dir| dir.count()).unwrap_or(0)
+    // Folders only: `sessions/key` is no session.
+    std::fs::read_dir(daemon.dirs.state.join("sessions"))
+        .map(|dir| dir.flatten().filter(|entry| entry.path().is_dir()).count())
+        .unwrap_or(0)
 }
 
 fn dirs_of(temp: &tempfile::TempDir) -> molf_platform::Dirs {
@@ -375,12 +378,12 @@ fn the_order_survives() {
 }
 
 /// A query answered a moment before the daemon crashed is not answered
-/// again by the next one. The note saying how far the daemon had read went
-/// at most once a second, and the next daemon replayed the tail after it as
-/// live output: a crash within that second gave the program a second
-/// `\e[?62;22c` as input — at a shell prompt, "62;22c" typed by nobody
-/// (measured 2026-10-23). Now the note goes as soon as an answer does. Unix
-/// only: Windows' console host answers this query itself.
+/// again by the next one: the note saying how far the daemon had read goes
+/// as soon as an answer does. With only the once-a-second note, the next
+/// daemon replays the tail after it as live output, and a crash within that
+/// second gives the program a second `\e[?62;22c` as input — at a shell
+/// prompt, "62;22c" typed by nobody (measured 2026-10-23). Unix only:
+/// Windows' console host answers this query itself.
 #[cfg(unix)]
 #[test]
 fn a_query_answered_just_before_a_crash_is_not_answered_again() {

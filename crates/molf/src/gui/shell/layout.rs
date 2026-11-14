@@ -33,15 +33,13 @@ use crate::{
 
 /// `windows.json` (W12): the saved layout, versioned. The fields of `Saved`
 /// are spelled out rather than `#[serde(flatten)]`ed: flatten buffers the
-/// document and loses the key types of maps, so `hosts` with a key
-/// `"1"` no longer read as `u16`, and the file was set aside on every start
-/// once another host was in it.
+/// document and loses the key types of maps: `hosts` with a key `"1"` would
+/// not read as `u16`, and the file would be set aside on every start once
+/// another host is in it.
 #[derive(Serialize, Deserialize)]
 struct WindowsState {
     version: u32,
-    #[serde(default)]
     hosts: BTreeMap<u16, String>,
-    #[serde(default)]
     order: Order<SessionId>,
     layout: Workspace,
 }
@@ -81,7 +79,7 @@ pub(in crate::gui) struct Layout {
     pub(in crate::gui) core: molf_core::layout::Layout,
     /// Made when `windows.json` is first read, not before: an empty layout
     /// written ahead of the saved one would replace it. Stays `None` when the
-    /// file could be neither read nor set aside (ST8) — and for a whole run
+    /// file could be neither read nor set aside — and for a whole run
     /// without the daemon's list (`LinkState::NoSessionList`): the file is
     /// read only against that list, and a run that could not restore it has
     /// nothing to write but a layout without terminals over the saved one,
@@ -265,7 +263,7 @@ impl Shell {
         let saved = self.layout.core.saved(hosts, self.table.order().clone());
         writer.save_owned(WindowsState::new(saved));
         // True until a write passes again: what the person needs to know
-        // while it lasts, not a toast at every change of a tab (T14).
+        // while it lasts, not a toast at every change of a tab (AC11).
         match failure {
             Some(reason) if !self.layout.write_failed => {
                 self.layout.write_failed = true;

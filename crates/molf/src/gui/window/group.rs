@@ -202,8 +202,6 @@ impl WindowView {
     fn new_terminal_buttons(&self, gid: GroupId, shell: &Shell) -> impl IntoElement + use<> {
         use gpui_kit::component::button::{Button, ButtonVariants as _};
         use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-        // More than one host: an arrow beside "+" for the
-        // others (D211); "+" itself goes where the tab in front is.
         let choose = (shell.hosts().len() > 1).then(|| {
             let window = self.id;
             Button::new(("new-terminal-on", gid.0))

@@ -5,7 +5,7 @@
 //! its outbox — replies, the list, agents — and the screens of the sessions it
 //! is attached to. A slow client holds up only its own thread; the
 //! screens it missed collapse into the newest one, because a tracker diffs
-//! against what was last *sent*, not against what was last produced (PR10).
+//! against what was last *sent*, not against what was last produced (PR3).
 
 use std::{
     collections::HashMap,
@@ -207,7 +207,7 @@ impl Connection {
                     }
                     Ok(Recv::Idle) => break,
                     // A frame that does not decode is refused, and the
-                    // connection with it (PR6): nothing after it can be
+                    // connection with it: nothing after it can be
                     // trusted to mean what it says.
                     Err(error) => return Err(error),
                 }
@@ -286,9 +286,6 @@ impl Connection {
                 (None, Role::Window { desktop }) => {
                     if let Some(desktop) = desktop {
                         self.hub.launcher().set_desktop(self.client, desktop);
-                        // A host with a desktop now: no keyring there is
-                        // "attention", not a fact beside the setting (D330).
-                        self.hub.publish_history();
                     }
                 }
             },

@@ -1,4 +1,4 @@
-//! A host's Devices (C13, MB4, MB5, D220; was Remote access): whether
+//! A host's Devices (C13, MB4, MB5, D220): whether
 //! paired devices get in, the networks they reach it on, the paired ones
 //! and pairing another. The switch and the networks are `net` in its
 //! `daemon.json` — a network ticked is an `<interface>:<port>` entry of
@@ -174,7 +174,8 @@ impl SettingsView {
             .into_iter()
             .enumerate()
             .map(|(index, network)| {
-                // Said by the daemon, the same condition Activity lists                // dialog lists (D330), with its reason under the row.
+                // Said by the daemon, the same condition Activity lists
+                // (D330), with its reason under the row.
                 let key = network.entry.clone().map(|entry| ["net".to_string(), "listen".into(), entry]);
                 let refused = key.as_ref().is_some_and(|key| {
                     let key: Vec<&str> = key.iter().map(String::as_str).collect();
@@ -460,7 +461,6 @@ fn network_row(
         (true, true, false) => Some((t!("settings-listen-not-bound"), colors.warning)),
     };
     let listen = net.listen.clone();
-    // The whole line is the target, not only the box.
     let toggle = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
         let mut listen = listen.clone();
         match (&entry, !ticked) {

@@ -6,8 +6,8 @@
 //! The question is not asked here. It goes to the window that started
 //! `ssh`, through a socket of that window's (`MOLF_ASKPASS` names it), and
 //! the window asks it in a sheet of its own, where the person is already
-//! looking (D213). A window of our own, as before, surfaced over everything
-//! and came back every five seconds after a refusal.
+//! looking (D213). A window of `askpass`'s own was rejected: it surfaced
+//! over everything and came back every five seconds after a refusal.
 
 use std::{
     io::{BufRead as _, BufReader, Write as _},

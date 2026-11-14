@@ -225,8 +225,7 @@ impl SettingsView {
         // D336): this machine's — another host's daemon is not this
         // window's to stop, so its page has none. What it says comes back
         // is what the question will promise (`Shell::returns`): the
-        // settings above and whether the keyring keeps output now, each
-        // case its own sentence.
+        // settings above, each case its own sentence.
         let about = match shell.read(cx).returns() {
             crate::gui::shell::Returns::Nothing => t!("settings-shut-down-about-gone"),
             crate::gui::shell::Returns::Tabs => t!("settings-shut-down-about-tabs"),
@@ -267,8 +266,7 @@ impl SettingsView {
     }
 
     /// The group "After a restart" (D329): what comes back, each row keyed
-    /// so that what the daemon says of the keyring stands under Keep recent
-    /// output (D330).
+    /// so that what the daemon says of it stands under its own row (D330).
     fn after_restart(
         &self,
         colors: Colors,

@@ -66,12 +66,12 @@ pub struct Env {
     _sandbox: Sandbox,
 }
 
-/// Folders a test's bus gives whatever it starts on demand — the keyring
-/// above all. The bus activates services from the machine's own files, and
-/// `gnome-keyring-daemon` started on it would otherwise open the person's
-/// keyrings (`~/.local/share/keyrings`) and find their running daemon by
-/// its control socket in `XDG_RUNTIME_DIR` (spec/daemon.md DM12b: a test never
-/// touches the person's keyring).
+/// Folders a test's bus gives whatever it starts on demand. The bus
+/// activates services from the machine's own files, and one started on it
+/// — `gnome-keyring-daemon` among them, which a desktop library may ask
+/// for — would otherwise open the person's data in `~/.local/share` and
+/// find their running daemons by their sockets in `XDG_RUNTIME_DIR`: a test
+/// never touches the person's own.
 struct Sandbox(PathBuf);
 
 impl Sandbox {

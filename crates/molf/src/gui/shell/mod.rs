@@ -94,28 +94,12 @@ pub(super) struct Wiring {
     pub(super) encoding: Encoding,
 }
 
-/// Whether a condition of the daemon means no output is written now: the
-/// keyring holds no key it can use. A failing write is not one of them —
-/// what was written last still comes back.
-fn keeps_no_output(kind: &molf_proto::ConditionKind) -> bool {
-    use molf_proto::ConditionKind::*;
-    matches!(
-        kind,
-        HistoryNoKeyring
-            | HistoryKeyringLocked
-            | HistoryKeyringFailed { .. }
-            | HistoryKeyringSilent
-            | HistoryKeyUnusable
-    )
-}
-
 /// What Shut down daemon leaves for the next molf (D336).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Returns {
     /// The tabs and their recent output.
     Output,
-    /// The tabs without it: `sessions.keep_output: false`, or no keyring
-    /// that keeps its key now.
+    /// The tabs without it: `sessions.keep_output: false`.
     Tabs,
     /// Nothing (`sessions.restore: false`).
     Nothing,
@@ -310,12 +294,6 @@ impl Shell {
         });
         shell.update(cx, |shell, cx| shell._askpass = crate::gui::host::ask::listen(&shell.dirs.clone(), cx));
         cx.set_global(GlobalShell(shell.clone()));
-        // Global: a key bound in `keymap.json` may name it from any window,
-        // the settings window included; always this machine's daemon
-        // (`Need::Here`). A condition's button calls `unlock_keyring` itself.
-        cx.on_action(|_: &molf_keymap::actions::daemon::UnlockKeyring, cx| {
-            later(cx, |shell, cx| shell.unlock_keyring(cx));
-        });
         // Global, not on a window's root: the zoom is the same in every
         // window, the settings window included, which has no workspace
         // actions of its own.
@@ -405,11 +383,7 @@ impl Shell {
     }
 
     /// What Shut down daemon brings back next time: by this machine's
-    /// daemon.json, and — where output is wanted — by whether the daemon
-    /// can keep it now. A keyring that is missing, locked, silent or failing
-    /// keeps none, and the daemon says so (`History*`); then only the tabs
-    /// come back, whatever the setting says. As by default until the
-    /// daemon has said.
+    /// daemon.json, as by default until the daemon has said.
     pub fn returns(&self) -> Returns {
         let wanted = match self.daemon_settings_of(LOCAL) {
             Some(daemon) => (daemon.settings.sessions.restore, daemon.settings.sessions.keep_output),
@@ -418,7 +392,6 @@ impl Shell {
         match wanted {
             (false, _) => Returns::Nothing,
             (true, false) => Returns::Tabs,
-            (true, true) if self.daemon_conditions_of(LOCAL).iter().any(|c| keeps_no_output(&c.kind)) => Returns::Tabs,
             (true, true) => Returns::Output,
         }
     }

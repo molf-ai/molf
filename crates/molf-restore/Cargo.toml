@@ -5,14 +5,14 @@ edition.workspace = true
 publish.workspace = true
 
 # Sessions on disk, so that they come back after a reboot (D327–D336,
-# spec/daemon.md DM12–DM12e): the open record of each session, its recent output sealed with
-# a key from the system's keyring, the one thread that writes and deletes
-# them, and the loader for the daemon's start.
+# spec/daemon.md DM12–DM12e): the open record of each session, its recent
+# output sealed with the key beside it (D348), the one thread that writes
+# and deletes them, and the loader for the daemon's start.
 #
 # A crate of its own rather than a module of `molf-server`: it knows nothing
 # of the daemon — a session is a record and a closure that reads its
 # terminal — so its tests run without the daemon's tree, and the daemon
-# grows by one dependency instead of a folder of crypto and keyring code.
+# grows by one dependency instead of a folder of crypto and file code.
 [dependencies]
 # The text of a session's output (`Term::capture_output`).
 ghostty-vt.workspace = true
@@ -25,30 +25,6 @@ tracing.workspace = true
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 # AEAD and the random nonce: already in the tree through rustls (D335).
 ring = "0.17"
-
-# The Secret Service: the crate GPUI already uses, on the async-io runtime
-# the rest of molf's D-Bus runs on (D322), with its own crypto rather than
-# OpenSSL so the static build needs no C library.
-[target.'cfg(target_os = "linux")'.dependencies]
-# `unstable` is its D-Bus API under the wrapper: the wrapper connects only
-# through this process's environment, and the bus wanted is the one the
-# daemon was started with (keys/secret_service.rs). Pinned exactly because
-# of it: an unstable API may change in any release, and a change must be a
-# decision, not a `cargo update`.
-oo7 = { version = "=0.6.0", default-features = false, features = ["async-std", "native_crypto", "unstable"] }
-async-io = "2"
-futures-lite = "2"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-security-framework = "3"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Credentials"] }
-
-[features]
-# `keys::testing`: a keyring in memory that answers what a test tells it.
-# For the tests of this crate and the daemon's, never in a release build.
-testing = []
 
 [dev-dependencies]
 tempfile = "3"

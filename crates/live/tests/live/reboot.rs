@@ -5,9 +5,9 @@
 //! user's cgroup: `SIGTERM` to every process of molf and every program in
 //! its sessions at once, the window among them; a power cut as `kill -9`.
 //!
-//! Output history needs a keyring on the test's bus; these tests run with
-//! `sessions.keep_output: false` (the harness's default), and the history
-//! itself is the daemon's tests' (`molf-server/tests/restore.rs`).
+//! These tests run with `sessions.keep_output: false` (the harness's
+//! default); the history itself is the daemon's tests'
+//! (`molf-server/tests/restore.rs`).
 
 use std::{collections::BTreeSet, path::Path, time::Duration};
 

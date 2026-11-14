@@ -56,10 +56,6 @@ pub struct Timing {
     /// How long an exited program's record waits to see whether the daemon
     /// is stopping before it goes (DM12c).
     pub exit_grace: Duration,
-    /// How long the start waits for the keyring when there is output on
-    /// disk to open, and after which a keyring that has not answered is
-    /// said to be silent (DM12b).
-    pub keyring_wait: Duration,
 }
 
 impl Default for Timing {
@@ -75,7 +71,6 @@ impl Default for Timing {
             holder_hello: molf_hold::client::HELLO_WITHIN,
             write_interval: Duration::from_secs(5),
             exit_grace: Duration::from_secs(10),
-            keyring_wait: Duration::from_secs(2),
         }
     }
 }
@@ -95,7 +90,7 @@ impl Timing {
     pub fn to_env(&self) -> String {
         let ms = |d: Duration| d.as_millis();
         format!(
-            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},worker_restart={},worker_deadline={},holder_hello={},write_interval={},exit_grace={},keyring_wait={}",
+            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},worker_restart={},worker_deadline={},holder_hello={},write_interval={},exit_grace={}",
             ms(self.net_handshake),
             ms(self.guest_wait),
             ms(self.login_shell),
@@ -106,7 +101,6 @@ impl Timing {
             ms(self.holder_hello),
             ms(self.write_interval),
             ms(self.exit_grace),
-            ms(self.keyring_wait),
         )
     }
 
@@ -131,7 +125,6 @@ impl Timing {
                 "holder_hello" => &mut self.holder_hello,
                 "write_interval" => &mut self.write_interval,
                 "exit_grace" => &mut self.exit_grace,
-                "keyring_wait" => &mut self.keyring_wait,
                 _ => {
                     tracing::warn!("{ENV}: no wait called {name}");
                     continue;

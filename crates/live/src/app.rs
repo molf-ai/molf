@@ -103,7 +103,7 @@ impl App {
         }
         // The person's login shell would bring their prompt and rc files into
         // every screen a test reads. No output history unless a test asks:
-        // it would ask the test bus's keyring at every start.
+        // a test's screens then hold only what the test itself wrote.
         let daemon_json = options.daemon_json.clone().unwrap_or_else(|| {
             r#"{ "terminal": { "shell": "/bin/sh" }, "voice": { "enabled": true }, "sessions": { "keep_output": false } }"#
                 .to_string()

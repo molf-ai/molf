@@ -187,7 +187,10 @@ fn a_program_that_ended_without_a_daemon_is_not_brought_back() {
 }
 
 fn sessions_on_disk(daemon: &Daemon) -> usize {
-    std::fs::read_dir(daemon.dirs.state.join("sessions")).map(|dir| dir.count()).unwrap_or(0)
+    // Folders only: `sessions/key` is no session.
+    std::fs::read_dir(daemon.dirs.state.join("sessions"))
+        .map(|dir| dir.flatten().filter(|entry| entry.path().is_dir()).count())
+        .unwrap_or(0)
 }
 
 fn dirs_of(temp: &tempfile::TempDir) -> molf_platform::Dirs {

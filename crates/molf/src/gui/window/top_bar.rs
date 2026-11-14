@@ -98,8 +98,8 @@ impl WindowView {
     }
 
     /// A window with no terminal to show while this machine's daemon has
-    /// something to say — it did not come up, it is of another build, it
-    /// waits at the keyring's password window — says it large in the
+    /// something to say — it did not come up, it is of another build —
+    /// says it large in the
     /// terminals' place: `molf DIR` from a hotkey otherwise opens a window
     /// with nothing in it (DM13–DM20, D342). With the list's edge.
     pub(super) fn empty_area(&self, shell: &Shell, cx: &App) -> Option<(AnyElement, bool)> {

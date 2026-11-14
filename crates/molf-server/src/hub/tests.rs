@@ -31,7 +31,6 @@ fn hub(temp: &tempfile::TempDir) -> Arc<Hub> {
         addresses: Box::new(crate::SystemAddresses),
         settings: file.file(),
         timing: Default::default(),
-        keys: None,
     })
 }
 

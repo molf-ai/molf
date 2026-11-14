@@ -2,9 +2,7 @@
 //! list with the buttons, a setting's line and the marks in the settings
 //! window's sidebar — all from one list.
 
-use molf_proto::{
-    About, Condition, ConditionKind, ConfigProblem, FilePlace, Remedy, SetLabel, SettingEdit, activity::Kind,
-};
+use molf_proto::{About, Condition, ConditionKind, ConfigProblem, FilePlace, Remedy, activity::Kind};
 
 use super::*;
 
@@ -47,33 +45,21 @@ fn bad_value(key: &[&str], need: Kind) -> Condition {
     }
 }
 
-/// The keyring is locked, as the daemon says it (DM12b).
-fn keyring_locked() -> Condition {
+/// Sessions not written, with every remedy a daemon may offer for it.
+fn not_written() -> Condition {
     Condition {
-        kind: ConditionKind::HistoryKeyringLocked,
+        kind: ConditionKind::HistoryNotWritten { detail: "No space left on device".into() },
         need: Kind::Action,
         about: Some(About { key: vec!["sessions".into(), "keep_output".into()], place: None }),
-        remedies: vec![
-            Remedy::UnlockKeyring,
-            Remedy::ShowSetting,
-            Remedy::Set {
-                key: vec!["sessions".into(), "keep_output".into()],
-                value: Some(false.into()),
-                label: SetLabel::TurnOff,
-            },
-        ],
+        remedies: vec![Remedy::OpenFile, Remedy::ShowSetting],
     }
 }
 
-/// The list shows what the daemon says, each with its buttons; a fact is
-/// said only beside its setting, never on the button; a condition that
-/// goes leaves the open list.
+/// The list shows what the daemon says, each with its buttons; a
+/// condition that goes leaves the open list.
 #[gpui_kit::test]
 fn the_list_shows_the_conditions_with_their_buttons(cx: &mut TestAppContext) {
     let window = start(cx, 1);
-    say(cx, crate::gui::table::LOCAL, vec![bad_value(&["terminal", "scrollback"], Kind::Note)]);
-    assert!(!has(cx, window, "activity"), "a fact is no news");
-
     say(cx, crate::gui::table::LOCAL, vec![port_taken("wlan0:7600"), bad_value(&["tray"], Kind::Action)]);
     press(cx, window, "activity");
     assert!(has(cx, window, "activity-list"));
@@ -83,16 +69,16 @@ fn the_list_shows_the_conditions_with_their_buttons(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "activity-1"));
 }
 
-/// Three buttons beside the words left the sentence a column one word
-/// wide: in the list they go under it.
+/// Buttons beside the words left the sentence a column one word wide: in
+/// the list they go under it.
 #[gpui_kit::test]
 fn a_rows_buttons_stand_under_its_words(cx: &mut TestAppContext) {
     let window = start(cx, 1);
-    say(cx, crate::gui::table::LOCAL, vec![keyring_locked()]);
+    say(cx, crate::gui::table::LOCAL, vec![not_written()]);
     press(cx, window, "activity");
     let mut vcx = VisualTestContext::from_window(window, cx);
     let words = vcx.debug_bounds("activity-0").expect("the row");
-    for selector in ["activity-0-act-0", "activity-0-act-1", "activity-0-act-2"] {
+    for selector in ["activity-0-act-0", "activity-0-act-1"] {
         let button = vcx.debug_bounds(selector).expect("its button");
         assert!(button.top() >= words.bottom(), "{selector} is under the words");
     }
@@ -139,24 +125,6 @@ fn a_settings_row_says_its_condition(cx: &mut TestAppContext) {
     assert!(!has(cx, settings, "dot-sessions"));
 }
 
-/// A fact (`Note`) — no keyring on a host without a desktop — is the line
-/// under its setting and nothing else: no button, no mark.
-#[gpui_kit::test]
-fn a_fact_is_only_a_status_line(cx: &mut TestAppContext) {
-    let window = start(cx, 1);
-    let fact = Condition {
-        kind: ConditionKind::HistoryNoKeyring,
-        need: Kind::Note,
-        about: Some(About { key: vec!["sessions".into(), "keep_output".into()], place: None }),
-        remedies: Vec::new(),
-    };
-    say(cx, crate::gui::table::LOCAL, vec![fact]);
-    assert!(!has(cx, window, "activity"), "no button");
-    let settings = open_settings(cx, window, "nav-sessions");
-    assert!(has(cx, settings, "status-sessions-keep_output-0"), "the Status line");
-    assert!(!has(cx, settings, "dot-sessions"), "no dot");
-}
-
 /// Open file of another host's `daemon.json` opens that host's file — the
 /// path its daemon's hello named — in an editor there, in a terminal of
 /// that host (C5).
@@ -186,62 +154,4 @@ fn open_file_of_another_hosts_file_starts_its_editor_there(cx: &mut TestAppConte
     let command = spawn.args.join(" ");
     assert!(command.contains("EDITOR") && command.contains("'/srv/devbox/.config/molf/daemon.json'"), "{command}");
     assert_eq!(spawns(&local), here, "nothing started here");
-}
-
-/// Turn off writes the daemon's own `daemon.json` — of the host the
-/// condition came from — and Unlock… asks this machine's daemon.
-#[gpui_kit::test]
-fn turn_off_and_unlock_go_to_the_daemon_the_condition_came_from(cx: &mut TestAppContext) {
-    let (devbox, window, local) = with_devbox_beside(cx);
-    let stand_in = Others::get(cx, "devbox");
-    say(cx, crate::gui::table::LOCAL, vec![keyring_locked()]);
-    say(cx, devbox, vec![keyring_locked()]);
-    press(cx, window, "activity");
-    // The newest first: devbox's, then this machine's — Unlock…, Show
-    // setting, Turn off.
-    press(cx, window, "activity-1-act-0");
-    assert!(local.0.calls.borrow().iter().any(|call| matches!(call, Call::UnlockKeyring)));
-    assert!(!stand_in.0.calls.borrow().iter().any(|call| matches!(call, Call::UnlockKeyring)));
-
-    press(cx, window, "activity");
-    // devbox's: no Unlock… — its window would open on devbox's screen —
-    // so Show setting, Turn off.
-    assert!(!has(cx, window, "activity-0-act-2"), "two buttons for devbox");
-    press(cx, window, "activity-0-act-1");
-    let turn_off = SettingEdit { path: vec!["sessions".into(), "keep_output".into()], value: Some(false.into()) };
-    let edited = |daemon: &Daemon| {
-        daemon
-            .0
-            .calls
-            .borrow()
-            .iter()
-            .any(|call| matches!(call, Call::EditDaemonSettings { edits } if *edits == [turn_off.clone()]))
-    };
-    assert!(edited(&stand_in), "{:?}", stand_in.0.calls.borrow());
-    assert!(!edited(&local), "not this machine's file");
-}
-
-/// A daemon cannot reach the window's own `settings.json`: whatever key
-/// it names, Turn off is an edit of its own `daemon.json`, asked of it.
-#[gpui_kit::test]
-fn a_daemon_cannot_write_the_windows_own_settings(cx: &mut TestAppContext) {
-    let (devbox, window) = with_devbox(cx);
-    let stand_in = Others::get(cx, "devbox");
-    let theme = vec!["appearance".to_string(), "theme".to_string()];
-    say(
-        cx,
-        devbox,
-        vec![Condition {
-            kind: ConditionKind::HistoryNoKeyring,
-            need: Kind::Action,
-            about: Some(About { key: theme.clone(), place: None }),
-            remedies: vec![Remedy::Set { key: theme.clone(), value: Some("evil".into()), label: SetLabel::TurnOff }],
-        }],
-    );
-    let file = cx.update(|cx| shell::shell(cx).read(cx).dirs().settings_file());
-    let before = std::fs::read_to_string(&file).ok();
-    press(cx, window, "activity");
-    press(cx, window, "activity-0-act-0");
-    assert!(stand_in.0.calls.borrow().iter().any(|call| matches!(call, Call::EditDaemonSettings { .. })));
-    assert_eq!(std::fs::read_to_string(&file).ok(), before, "settings.json untouched");
 }

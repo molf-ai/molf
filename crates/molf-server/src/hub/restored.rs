@@ -5,7 +5,7 @@
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use molf_proto::{Lifecycle, SessionId};
-use molf_restore::{Keys, OnDisk, OutputState};
+use molf_restore::{Key, OnDisk, OutputState};
 
 use super::Hub;
 use crate::{
@@ -17,14 +17,13 @@ impl Hub {
     /// The sessions [`restorable`](Self::restorable) left: with the same
     /// id, name and place in the list, the last output in the engine, and a
     /// fresh shell in its folder. `go_on` is asked before each one: a stop
-    /// that came meanwhile starts no more shells only to hang them up. How
-    /// many came back.
+    /// that came meanwhile starts no more shells only to hang them up.
     pub fn restore_sessions(
         self: &Arc<Self>,
         on_disk: Vec<OnDisk>,
-        keys: Option<&Keys>,
+        key: Option<&Key>,
         go_on: &mut dyn FnMut() -> bool,
-    ) -> usize {
+    ) {
         let home = molf_platform::system::home().unwrap_or_else(|| PathBuf::from("/"));
         // Asked once for all of them: with no window yet it is a round trip
         // to the service manager, and it does not change in between.
@@ -35,7 +34,7 @@ impl Hub {
                 tracing::info!("a stop came while sessions were brought back; the rest stay on disk");
                 break;
             }
-            let saved = self.keeping.open(on_disk, keys);
+            let saved = self.keeping.open(on_disk, key);
             let id = SessionId(saved.record.id);
             // Its folder, or home when it is gone: never a shell that does
             // not start for want of one.
@@ -58,7 +57,7 @@ impl Hub {
             self.registry.lock().unwrap().register(entry.clone());
             let prelude = crate::restore::prelude(&saved);
             if matches!(saved.output, OutputState::Kept) {
-                tracing::info!(session = %id, "restored without its output: no key to open it");
+                tracing::info!(session = %id, "restored without its output: the key file does not read");
             }
             match self.start_process(&entry, cwd, None, Vec::new(), prelude, Some(&desktop)) {
                 Ok(()) => {
@@ -77,7 +76,6 @@ impl Hub {
         if restored > 0 {
             tracing::info!(sessions = restored, "brought back from disk");
         }
-        restored
     }
 
     /// What is on disk, without what taking the holders over already

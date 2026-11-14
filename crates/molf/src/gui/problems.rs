@@ -29,17 +29,6 @@ use molf_settings::{
 use crate::gui::activity::{Entry, Source};
 use crate::t;
 
-/// The command whose name and whose `Need::Here` the unlock button has.
-const UNLOCK: &str = "daemon::UnlockKeyring";
-
-/// The label of the unlock button: the command's own name.
-pub fn unlock_label() -> String {
-    molf_keymap::command(UNLOCK)
-        .and_then(|spec| spec.invocations().into_iter().next().map(|invocation| invocation.label))
-        .map(crate::i18n::label)
-        .unwrap_or_else(|| UNLOCK.to_string())
-}
-
 /// The problems of the window's own `settings.json` and `keymap.json` as
 /// entries: what only the person can settle — red is for a try that
 /// failed, and a file that does not apply is no try (D342) — with Open file,
@@ -97,20 +86,6 @@ pub fn condition_words(kind: &ConditionKind, about: Option<&About>) -> (String, 
             };
             (place, message(&config_kind(problem)), None)
         }
-        ConditionKind::HistoryNoKeyring => (t!("problem-place-history"), t!("condition-history-no-keyring"), None),
-        ConditionKind::HistoryLostNoKeyring => {
-            (t!("problem-place-history"), t!("condition-history-lost-no-keyring"), None)
-        }
-        ConditionKind::HistoryKeyringLocked => {
-            (t!("problem-place-history"), t!("condition-history-keyring-locked"), None)
-        }
-        ConditionKind::HistoryKeyringFailed { detail } => {
-            (t!("problem-place-history"), t!("condition-history-keyring-failed"), Some(detail.clone()))
-        }
-        ConditionKind::HistoryKeyringSilent => {
-            (t!("problem-place-history"), t!("condition-history-keyring-silent"), None)
-        }
-        ConditionKind::HistoryKeyUnusable => (t!("problem-place-history"), t!("condition-history-key-unusable"), None),
         ConditionKind::HistoryNotWritten { detail } => {
             (t!("problem-place-history"), t!("condition-history-not-written"), Some(detail.clone()))
         }

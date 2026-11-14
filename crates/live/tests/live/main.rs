@@ -6,8 +6,6 @@
 mod agent;
 #[cfg(target_os = "linux")]
 mod clipboard;
-#[cfg(target_os = "linux")]
-mod keyring;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "linux")]

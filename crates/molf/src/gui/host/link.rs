@@ -57,9 +57,6 @@ pub(in crate::gui) struct Link {
     /// daemon more after a change can tell one happened.
     pub(in crate::gui) daemon_settings_revision: u64,
     pub(in crate::gui) settings_asked: bool,
-    /// Its daemon, still starting, waits for the person at the keyring's
-    /// password window (DM12b): said instead of "Connecting…".
-    pub(in crate::gui) keyring_wait: bool,
 }
 
 /// What a link is made of: which host, how it is reached, and over
@@ -109,7 +106,6 @@ impl Link {
             daemon_settings: None,
             daemon_settings_revision: 0,
             settings_asked: false,
-            keyring_wait: false,
         }
     }
 }
@@ -163,15 +159,9 @@ impl Shell {
             match event {
                 DriverEvent::Connected(client, machine) => {
                     let link = self.link_mut(host);
-                    link.keyring_wait = false;
                     link.machine = *machine;
                     link.driver.set_client(client);
                     self.drive(host, common::Event::Reached(attempt), cx);
-                }
-                DriverEvent::KeyringWait(waiting) => {
-                    self.link_mut(host).keyring_wait = waiting;
-                    self.sync_activity(cx);
-                    cx.notify();
                 }
                 DriverEvent::Failed(reason) => {
                     // A restart's next daemon still stepping aside for the
@@ -179,7 +169,6 @@ impl Shell {
                     if !link.core.restart_pending() {
                         tracing::warn!(host, "daemon: {reason}");
                     }
-                    self.link_mut(host).keyring_wait = false;
                     self.drive(host, common::Event::Failed(attempt, reason, now), cx);
                 }
                 DriverEvent::Refused(refusal) => {

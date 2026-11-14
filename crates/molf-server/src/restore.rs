@@ -1,9 +1,8 @@
 //! The daemon's side of sessions on disk (D327–D336, spec/daemon.md
-//! DM12–DM12e): the writer every session is handed to, the keyring the key
-//! comes from, and what their state means for the person — the `History*`
-//! conditions (D330).
+//! DM12–DM12e): the writer every session is handed to, and what its state
+//! means for the person — the `HistoryNotWritten` condition (D330).
 //!
-//! `molf-restore` knows how to write, read and ask; this decides when. A
+//! `molf-restore` knows how to write, read and seal; this decides when. A
 //! session is handed to the writer when it appears (started, taken over,
 //! brought back), and the hub marks it on output and on every change of
 //! what it comes back with. What deletes a record is the person closing the
@@ -17,10 +16,8 @@ use std::{
     time::Duration,
 };
 
-use molf_proto::{About, Condition, ConditionKind, Remedy, SetLabel, activity::Kind};
-use molf_restore::{
-    Captured, Config, Failure, KeyState, KeyStore, Keyring, Keys, OnDisk, Record, Saved, Store, UnlockError, Writer,
-};
+use molf_proto::{About, Condition, ConditionKind, Remedy, activity::Kind};
+use molf_restore::{Captured, Config, Key, OnDisk, Record, Saved, Store, Writer};
 use molf_session::MarkKind;
 use molf_settings::DaemonSettings;
 
@@ -29,36 +26,6 @@ use crate::{entry::Entry, hub::Hub, timing::Timing};
 /// How long a stop or a `SIGTERM` waits for the marked sessions to be
 /// written: what a shutdown leaves of the last five seconds.
 pub const FLUSH_WAIT: Duration = Duration::from_secs(2);
-
-/// What the keyring said last, without the key: what the conditions are
-/// made of.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Heard {
-    /// Not asked: output is not kept, or there is no keyring to ask (a
-    /// daemon inside a test that keeps none).
-    NotAsked,
-    /// Asked, and no answer yet — for less than the start waits.
-    Waiting,
-    /// Asked, and no answer for longer than that.
-    Silent,
-    Ready,
-    Locked,
-    NoCollection,
-    NoStore,
-    Failed(Failure),
-}
-
-impl Heard {
-    fn of(state: &KeyState) -> Self {
-        match state {
-            KeyState::Ready { .. } => Heard::Ready,
-            KeyState::Locked => Heard::Locked,
-            KeyState::NoCollection => Heard::NoCollection,
-            KeyState::NoStore => Heard::NoStore,
-            KeyState::Failed(failure) => Heard::Failed(failure.clone()),
-        }
-    }
-}
 
 /// The three settings, as last applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,11 +43,6 @@ impl Wanted {
             lines: u64::from(config.sessions.keep_output_lines),
         }
     }
-
-    /// Whether output is written, and so whether a key is wanted.
-    fn history(self) -> bool {
-        self.restore && self.keep_output
-    }
 }
 
 /// Under one lock: whether a session is kept is decided against the
@@ -88,48 +50,19 @@ impl Wanted {
 /// turned off can never slip onto the disk after the rest was deleted.
 struct State {
     wanted: Wanted,
-    heard: Heard,
-    /// Why the last write failed, until one passes.
+    /// Why the last write failed — the key file among what is written —
+    /// until one passes.
     failing: Option<String>,
-    /// This start brought sessions back without a key to their output.
-    /// With no keyring at all that is history lost, said once (D337).
-    bare: bool,
-    /// The person dismissed that for good (`DISMISSED`).
-    dismissed: bool,
 }
-
-/// Beside the sessions in the state directory: the person dismissed
-/// "sessions came back without their output, there is no keyring" — a
-/// file, as the one answer molf keeps of a person's in this directory.
-const DISMISSED: &str = "history-no-keyring-dismissed";
 
 pub struct Keeping {
     store: Store,
     writer: Mutex<Option<Writer>>,
-    /// `None` for a daemon that has no keyring to ask: records are written,
-    /// output is not, and no condition is said.
-    keyring: Option<Arc<Keyring>>,
     state: Mutex<State>,
-    /// How long the start waits for the keyring, and the writer's times.
-    timing: Timing,
-    hub: Weak<Hub>,
-    /// [`start`](Self::start) has run: from then on the keyring is asked.
-    started: std::sync::atomic::AtomicBool,
-    /// The keyring's first answer, if "locked", is followed by its password
-    /// window (`unlock_when_locked`); taken by whichever comes first, that
-    /// answer or the arming.
-    unlock_armed: std::sync::atomic::AtomicBool,
-    dismissed_file: std::path::PathBuf,
 }
 
 impl Keeping {
-    pub fn new(
-        state: &Path,
-        config: &DaemonSettings,
-        keys: Option<Arc<dyn KeyStore>>,
-        hub: Weak<Hub>,
-        timing: Timing,
-    ) -> Self {
+    pub fn new(state: &Path, config: &DaemonSettings, hub: Weak<Hub>, timing: Timing) -> Self {
         let store = Store::in_state_dir(state);
         let wanted = Wanted::of(config);
         let writer_config = Config {
@@ -138,53 +71,20 @@ impl Keeping {
             lines: wanted.lines,
             keep_output: wanted.keep_output,
         };
-        let reporting = hub.clone();
         let report = move |why: Option<&str>| {
-            if let Some(hub) = reporting.upgrade() {
+            if let Some(hub) = hub.upgrade() {
                 hub.keeping().state.lock().unwrap().failing = why.map(str::to_string);
                 hub.publish_history();
             }
         };
-        let writer = match Writer::start(store.clone(), None, writer_config, report) {
+        let writer = match Writer::start(store.clone(), writer_config, report) {
             Ok(writer) => Some(writer),
             Err(error) => {
                 tracing::warn!("restore: no writer, sessions are not kept on disk: {error}");
                 None
             }
         };
-        let hearing = hub.clone();
-        let keyring = keys.and_then(|keys| {
-            let heard = move |state: &KeyState| {
-                if let Some(hub) = hearing.upgrade() {
-                    hub.keeping().heard(state);
-                    hub.publish_history();
-                }
-            };
-            match Keyring::start(keys, heard) {
-                Ok(keyring) => Some(Arc::new(keyring)),
-                Err(error) => {
-                    tracing::warn!("restore: the keyring cannot be asked: {error}");
-                    None
-                }
-            }
-        });
-        Self {
-            store,
-            writer: Mutex::new(writer),
-            keyring,
-            state: Mutex::new(State {
-                wanted,
-                heard: Heard::NotAsked,
-                failing: None,
-                bare: false,
-                dismissed: state.join(DISMISSED).exists(),
-            }),
-            timing,
-            hub,
-            started: std::sync::atomic::AtomicBool::new(false),
-            unlock_armed: std::sync::atomic::AtomicBool::new(false),
-            dismissed_file: state.join(DISMISSED),
-        }
+        Self { store, writer: Mutex::new(writer), state: Mutex::new(State { wanted, failing: None }) }
     }
 
     fn with_writer(&self, then: impl FnOnce(&Writer)) {
@@ -210,211 +110,48 @@ impl Keeping {
         self.store.scan()
     }
 
-    /// The daemon's start asks the keyring, without waiting: the answer is
-    /// waited for only where there is output to open
-    /// ([`keys_for`](Self::keys_for)), and taken whenever it comes. Before
-    /// this nothing asks — `daemon.json` read during the assembly included:
-    /// a daemon started only to stop never asks at all.
-    pub fn start(&self) {
-        self.started.store(true, std::sync::atomic::Ordering::Release);
-        self.ask();
-        if let Some(keyring) = &self.keyring
-            && !keyring.watch()
-        {
-            tracing::debug!("restore: the keyring's changes are not watched; asked again on a reread and an unlock");
-        }
-    }
-
-    /// The keys to open `on_disk` with: waited for, at most what is left of
-    /// the start's wait, only when some of it has output to open — a daemon
-    /// with nothing sealed on disk starts without the keyring's answer.
-    pub fn keys_for(&self, on_disk: &[OnDisk], left: Duration) -> Option<Keys> {
-        if !on_disk.iter().any(OnDisk::has_output) || !self.state.lock().unwrap().wanted.history() {
+    /// The key to open what is on disk with, read or made by the writer;
+    /// `None` while output is not kept, when the key file does not read,
+    /// or when nothing on disk is sealed — a start with nothing to open
+    /// makes no key (DM12b). Asked only by a start that brings sessions
+    /// back: a daemon started only to stop makes none either.
+    pub fn start(&self, on_disk: &[OnDisk]) -> Option<Key> {
+        if !on_disk.iter().any(OnDisk::has_output) {
             return None;
         }
-        self.keyring.as_ref()?.wait(left)?.keys().cloned()
+        let mut key = None;
+        self.with_writer(|writer| key = writer.key());
+        key
     }
 
-    /// The keyring said it is locked, and `on_disk` has output it would
-    /// open: worth the system's password window at the start (DM12b).
-    pub fn locked_over(&self, on_disk: &[OnDisk]) -> bool {
-        on_disk.iter().any(OnDisk::has_output)
-            && self.state.lock().unwrap().wanted.history()
-            && self.keyring.as_ref().and_then(|keyring| keyring.wait(Duration::ZERO)) == Some(KeyState::Locked)
-    }
-
-    /// The system's password window at the start, waited for until the
-    /// person answers it — a person takes what they take, and the window
-    /// says what it waits for. The wait also ends when `go_on` says the
-    /// daemon is to stop or restart, when the window asks to go on without
-    /// history (`skip` appears) and when output is no longer kept. The
-    /// keys it opened, if it did; otherwise the sessions come back without
-    /// their output, which stays on disk, as before.
-    pub fn unlock_at_start(&self, skip: &Path, go_on: &mut dyn FnMut() -> bool) -> Option<Keys> {
-        use std::sync::mpsc::{RecvTimeoutError, channel};
-        let keyring = self.keyring.as_ref()?;
-        let (done, ended) = channel();
-        keyring.unlock(move |result| {
-            let _ = done.send(result);
-        });
-        loop {
-            match ended.recv_timeout(Duration::from_millis(100)) {
-                Ok(Ok(())) => break,
-                Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => return None,
-                Err(RecvTimeoutError::Timeout) => {
-                    if skip.exists() {
-                        tracing::info!("the window asked to go on without the sessions' output");
-                        return None;
-                    }
-                    if !go_on() || !self.state.lock().unwrap().wanted.history() {
-                        return None;
-                    }
-                }
-            }
-        }
-        // The look that follows an unlock has answered by now.
-        keyring.wait(Duration::ZERO)?.keys().cloned()
-    }
-
-    /// The keyring's password window if — and only if — its first answer
-    /// is "locked": a start with nothing on disk to open does not wait for
-    /// it, and what comes from now on is kept once it is opened (D337). No
-    /// default collection, no keyring at all: nothing is shown, the setting
-    /// says it.
-    pub fn unlock_when_locked(&self) {
-        use std::sync::atomic::Ordering;
-        let Some(keyring) = &self.keyring else { return };
-        self.unlock_armed.store(true, Ordering::Release);
-        // Answered already: taken here, unless `heard` took it meanwhile.
-        if let Some(answer) = keyring.wait(Duration::ZERO) {
-            self.answered_while_armed(&answer);
-        }
-    }
-
-    fn answered_while_armed(&self, answer: &KeyState) {
-        if self.unlock_armed.swap(false, std::sync::atomic::Ordering::AcqRel)
-            && *answer == KeyState::Locked
-            && self.state.lock().unwrap().wanted.history()
-        {
-            tracing::info!("the keyring is locked; its password window is shown");
-            self.unlock(|_| {});
-        }
-    }
-
-    /// Sessions came back without a key to open their output: with no
-    /// keyring at all, the person is told once (D337).
-    pub fn came_back_bare(&self) {
-        self.state.lock().unwrap().bare = true;
-    }
-
-    /// The person dismissed `kind` for good. Only the one condition that
-    /// offers it can be.
-    pub fn dismiss(&self, kind: &ConditionKind) -> bool {
-        if *kind != ConditionKind::HistoryLostNoKeyring {
-            return false;
-        }
-        if let Err(error) = std::fs::write(&self.dismissed_file, b"") {
-            tracing::warn!("restore: the dismissal is not kept for the next start: {error}");
-        }
-        self.state.lock().unwrap().dismissed = true;
-        true
-    }
-
-    /// The sessions found on disk, their output opened with `keys`.
-    pub fn open(&self, on_disk: OnDisk, keys: Option<&Keys>) -> Saved {
-        self.store.open(on_disk, keys)
-    }
-
-    // ------------------------------------------------------------ the keyring
-
-    /// Look at the keyring (again), when output is kept: the start, a
-    /// reread of `daemon.json`. One that has not answered within the
-    /// start's wait is said to be silent until it does.
-    pub fn ask(&self) {
-        let Some(keyring) = &self.keyring else { return };
-        if !self.started.load(std::sync::atomic::Ordering::Acquire) {
-            return;
-        }
-        {
-            let mut state = self.state.lock().unwrap();
-            if !state.wanted.history() {
-                return;
-            }
-            if state.heard == Heard::NotAsked {
-                state.heard = Heard::Waiting;
-            }
-        }
-        keyring.ask();
-        let Some(hub) = self.hub.upgrade() else { return };
-        let later = Arc::downgrade(&hub);
-        hub.after(self.timing.keyring_wait, move || {
-            let Some(hub) = later.upgrade() else { return };
-            let silent = {
-                let mut state = hub.keeping().state.lock().unwrap();
-                let silent = state.heard == Heard::Waiting;
-                if silent {
-                    state.heard = Heard::Silent;
-                }
-                silent
-            };
-            if silent {
-                hub.publish_history();
-            }
-        });
-    }
-
-    /// What the keyring answered, whenever it answered: the key goes to the
-    /// writer from the next mark on. An answer to a question asked while
-    /// output was kept, arriving after it was turned off, is not taken.
-    fn heard(&self, answer: &KeyState) {
-        let mut state = self.state.lock().unwrap();
-        if !state.wanted.history() {
-            return;
-        }
-        state.heard = Heard::of(answer);
-        self.with_writer(|writer| writer.set_keys(answer.keys().cloned()));
-        drop(state);
-        self.answered_while_armed(answer);
-    }
-
-    /// The person's word: the system's password window for the keyring,
-    /// waited for on the keyring's thread — it waits for a person. `done`
-    /// hears how it ended; a look at the keyring follows either way.
-    pub fn unlock(&self, done: impl FnOnce(Result<(), UnlockError>) + Send + 'static) {
-        match &self.keyring {
-            Some(keyring) => keyring.unlock(done),
-            None => done(Err(UnlockError::NoKeyring)),
-        }
+    /// The sessions found on disk, their output opened with `key`.
+    pub fn open(&self, on_disk: OnDisk, key: Option<&Key>) -> Saved {
+        self.store.open(on_disk, key)
     }
 
     // ------------------------------------------------------------ sessions
 
-    /// `daemon.json` read again. Whether output is kept now and the keyring
-    /// is to be asked.
-    pub fn configure(&self, config: &DaemonSettings, entries: impl FnOnce() -> Vec<Arc<Entry>>) -> bool {
+    /// `daemon.json` read again.
+    pub fn configure(&self, config: &DaemonSettings, entries: impl FnOnce() -> Vec<Arc<Entry>>) {
         let now = Wanted::of(config);
         let mut state = self.state.lock().unwrap();
         let was = std::mem::replace(&mut state.wanted, now);
-        if was != now {
-            self.with_writer(|writer| writer.set_output(now.keep_output, now.lines));
-            if !now.history() {
-                state.heard = Heard::NotAsked;
-                self.with_writer(|writer| writer.set_keys(None));
+        if was == now {
+            return;
+        }
+        self.with_writer(|writer| writer.set_output(now.keep_output, now.lines));
+        if was.restore && !now.restore {
+            // Nothing written from now on, and what was written goes.
+            self.with_writer(Writer::delete_all);
+            for entry in entries() {
+                entry.set_keeper(None);
             }
-            if was.restore && !now.restore {
-                // Nothing written from now on, and what was written goes.
-                self.with_writer(Writer::delete_all);
-                for entry in entries() {
-                    entry.set_keeper(None);
-                }
-            } else if !was.restore && now.restore {
-                // Every live session, written whole from now on (DM12e).
-                for entry in entries() {
-                    self.add_kept(&entry);
-                }
+        } else if !was.restore && now.restore {
+            // Every live session, written whole from now on (DM12e).
+            for entry in entries() {
+                self.add_kept(&entry);
             }
         }
-        now.history()
     }
 
     /// A session to keep on disk from now on: written at once, its screen
@@ -489,95 +226,27 @@ impl Keeping {
         }
     }
 
-    /// What the person is told of output history now (D330). `desktop`:
-    /// whether this host has a desktop (D321, D322).
-    pub fn conditions(&self, desktop: bool) -> Vec<Condition> {
+    /// What the person is told of output history now (D330).
+    pub fn conditions(&self) -> Vec<Condition> {
         let state = self.state.lock().unwrap();
-        let lost = state.bare && !state.dismissed;
-        conditions(state.wanted, &state.heard, state.failing.as_deref(), desktop, lost)
+        conditions(state.wanted, state.failing.as_deref())
     }
 }
 
-/// The one mapping from what is so to what the person is told (D330):
-/// "attention" with what can be done on a desktop, a quiet fact beside the
-/// setting on a host without one.
-/// `lost`: sessions came back without their output at this start, and the
-/// person has not dismissed being told.
-pub fn conditions(wanted: Wanted, heard: &Heard, failing: Option<&str>, desktop: bool, lost: bool) -> Vec<Condition> {
-    if !wanted.restore {
-        return Vec::new();
-    }
-    let mut conditions = Vec::new();
-    if let Some(why) = failing {
-        conditions.push(Condition {
+/// The one mapping from what is so to what the person is told (D330): a
+/// write that fails — a full disk, no permission, a key file that does not
+/// read — is "attention" until one passes; with restore off nothing is.
+pub fn conditions(wanted: Wanted, failing: Option<&str>) -> Vec<Condition> {
+    match failing {
+        Some(why) if wanted.restore => vec![Condition {
             kind: ConditionKind::HistoryNotWritten { detail: why.to_string() },
             need: Kind::Action,
-            about: Some(about(RESTORE)),
+            about: Some(About { key: vec!["sessions".into(), "restore".into()], place: None }),
             remedies: vec![Remedy::ShowSetting],
-        });
+        }],
+        _ => Vec::new(),
     }
-    if !wanted.keep_output {
-        return conditions;
-    }
-    let turn_off = || Remedy::Set {
-        key: KEEP_OUTPUT.iter().map(|part| part.to_string()).collect(),
-        value: Some(serde_json::Value::Bool(false)),
-        label: SetLabel::TurnOff,
-    };
-    let attention = |kind| Condition {
-        kind,
-        need: Kind::Action,
-        about: Some(about(KEEP_OUTPUT)),
-        remedies: vec![Remedy::ShowSetting, turn_off()],
-    };
-    if let Heard::NoStore | Heard::NoCollection = heard {
-        // No keyring is no loss yet: a fact beside the setting, never a
-        // prompt or "attention" for someone who just installed molf. Once
-        // sessions came back without their output it is said, until
-        // dismissed (D337). Making a collection asks for a new password,
-        // so only where someone sits at this screen, and only by a click.
-        let create = (*heard == Heard::NoCollection && desktop).then_some(Remedy::CreateKeyring);
-        conditions.push(Condition {
-            kind: ConditionKind::HistoryNoKeyring,
-            need: Kind::Note,
-            about: Some(about(KEEP_OUTPUT)),
-            remedies: create.iter().cloned().collect(),
-        });
-        if lost {
-            conditions.push(Condition {
-                kind: ConditionKind::HistoryLostNoKeyring,
-                need: Kind::Action,
-                about: Some(about(KEEP_OUTPUT)),
-                remedies: create.into_iter().chain([Remedy::ShowSetting, Remedy::Dismiss]).collect(),
-            });
-        }
-        return conditions;
-    }
-    conditions.extend(match heard {
-        Heard::NotAsked | Heard::Waiting | Heard::Ready | Heard::NoStore | Heard::NoCollection => None,
-        Heard::Locked => Some(Condition {
-            kind: ConditionKind::HistoryKeyringLocked,
-            need: Kind::Action,
-            about: Some(about(KEEP_OUTPUT)),
-            remedies: vec![Remedy::UnlockKeyring, Remedy::ShowSetting, turn_off()],
-        }),
-        Heard::Silent => Some(attention(ConditionKind::HistoryKeyringSilent)),
-        Heard::Failed(Failure::NotAKey) => Some(attention(ConditionKind::HistoryKeyUnusable)),
-        Heard::Failed(Failure::Service(detail)) => {
-            Some(attention(ConditionKind::HistoryKeyringFailed { detail: detail.clone() }))
-        }
-    });
-    conditions
 }
-
-fn about(key: &[&str]) -> About {
-    About { key: key.iter().map(|part| part.to_string()).collect(), place: None }
-}
-
-/// Keep recent output — what every keyring condition is about.
-const KEEP_OUTPUT: &[&str] = &["sessions", "keep_output"];
-/// Restore sessions — what a failing write is about.
-const RESTORE: &[&str] = &["sessions", "restore"];
 
 /// A session as the writer reads it: followed weakly while it lives — a
 /// session that is gone must not be kept alive by the thread that writes it
@@ -760,97 +429,17 @@ mod tests {
         assert_eq!(marks(OutputState::None), [MarkKind::Restored { written: Some(1_793_000_000) }]);
     }
 
-    const ON: Wanted = Wanted { restore: true, keep_output: true, lines: 2_000 };
-
-    fn turn_off() -> Remedy {
-        Remedy::Set {
-            key: vec!["sessions".into(), "keep_output".into()],
-            value: Some(false.into()),
-            label: SetLabel::TurnOff,
-        }
-    }
-
-    fn kinds(conditions: &[Condition]) -> Vec<(ConditionKind, Kind, Vec<Remedy>)> {
-        conditions.iter().map(|c| (c.kind.clone(), c.need, c.remedies.clone())).collect()
-    }
-
-    /// Every state the keyring can be in, and exactly what the person is
-    /// offered for it: Unlock… first where it is locked, Show setting and
-    /// Turn off wherever output waits on a keyring that is there, and
-    /// nothing while the answer is still within the start's wait. No
-    /// keyring is only a fact beside the setting — Create keyring… there
-    /// when a service has no collection and someone is at this screen —
-    /// and "attention" once sessions came back without their output,
-    /// until dismissed (D337).
+    /// A failing write is "attention" about Restore sessions until one
+    /// passes; with restore off nothing is said.
     #[test]
-    fn each_keyring_state_has_its_condition_and_its_remedies() {
-        let one = |heard: Heard, desktop| kinds(&conditions(ON, &heard, None, desktop, false));
-        let attention = |kind| vec![(kind, Kind::Action, vec![Remedy::ShowSetting, turn_off()])];
-        let fact = |remedies| (ConditionKind::HistoryNoKeyring, Kind::Note, remedies);
-        assert_eq!(one(Heard::Ready, true), []);
-        assert_eq!(one(Heard::NotAsked, true), []);
-        assert_eq!(one(Heard::Waiting, true), [], "not yet silent");
-        assert_eq!(one(Heard::NoStore, true), [fact(vec![])]);
-        assert_eq!(one(Heard::NoStore, false), [fact(vec![])]);
-        assert_eq!(one(Heard::NoCollection, true), [fact(vec![Remedy::CreateKeyring])]);
-        assert_eq!(one(Heard::NoCollection, false), [fact(vec![])]);
-        assert_eq!(
-            one(Heard::Locked, false),
-            [(
-                ConditionKind::HistoryKeyringLocked,
-                Kind::Action,
-                vec![Remedy::UnlockKeyring, Remedy::ShowSetting, turn_off()]
-            )]
-        );
-        assert_eq!(one(Heard::Silent, true), attention(ConditionKind::HistoryKeyringSilent));
-        assert_eq!(one(Heard::Failed(Failure::NotAKey), true), attention(ConditionKind::HistoryKeyUnusable));
-        assert_eq!(
-            one(Heard::Failed(Failure::Service("org.freedesktop.Secret.Error.X".into())), true),
-            attention(ConditionKind::HistoryKeyringFailed { detail: "org.freedesktop.Secret.Error.X".into() })
-        );
-        let about = conditions(ON, &Heard::Locked, None, true, false)[0].about.clone().unwrap();
-        assert_eq!(about.key, ["sessions", "keep_output"]);
-
-        let lost = |heard: Heard, desktop| kinds(&conditions(ON, &heard, None, desktop, true));
-        assert_eq!(
-            lost(Heard::NoCollection, true),
-            [
-                fact(vec![Remedy::CreateKeyring]),
-                (
-                    ConditionKind::HistoryLostNoKeyring,
-                    Kind::Action,
-                    vec![Remedy::CreateKeyring, Remedy::ShowSetting, Remedy::Dismiss]
-                )
-            ]
-        );
-        assert_eq!(
-            lost(Heard::NoStore, false)[1],
-            (ConditionKind::HistoryLostNoKeyring, Kind::Action, vec![Remedy::ShowSetting, Remedy::Dismiss])
-        );
-        assert_eq!(lost(Heard::Locked, true).len(), 1, "a locked keyring loses nothing for good");
-    }
-
-    /// A failing write is about Restore sessions, said beside whatever the
-    /// keyring says; with output off only the write counts, and with
-    /// restore off nothing at all.
-    #[test]
-    fn a_failing_write_and_the_settings_that_silence_the_keyring() {
-        let both = conditions(ON, &Heard::Locked, Some("No space left on device"), true, false);
-        assert_eq!(
-            kinds(&both)[0],
-            (
-                ConditionKind::HistoryNotWritten { detail: "No space left on device".into() },
-                Kind::Action,
-                vec![Remedy::ShowSetting]
-            )
-        );
-        assert_eq!(both[0].about.as_ref().unwrap().key, ["sessions", "restore"]);
-        assert_eq!(both[1].kind, ConditionKind::HistoryKeyringLocked);
-
-        let output_off = Wanted { keep_output: false, ..ON };
-        assert_eq!(kinds(&conditions(output_off, &Heard::Locked, None, true, false)), []);
-        assert_eq!(conditions(output_off, &Heard::Locked, Some("full"), true, false).len(), 1);
-        let restore_off = Wanted { restore: false, ..ON };
-        assert_eq!(kinds(&conditions(restore_off, &Heard::Locked, Some("full"), true, false)), []);
+    fn a_failing_write_is_said_while_restore_is_on() {
+        let on = Wanted { restore: true, keep_output: true, lines: 2_000 };
+        assert!(conditions(on, None).is_empty());
+        let failing = conditions(on, Some("No space left on device"));
+        assert_eq!(failing.len(), 1);
+        assert_eq!(failing[0].kind, ConditionKind::HistoryNotWritten { detail: "No space left on device".into() });
+        assert_eq!((failing[0].need, &failing[0].remedies[..]), (Kind::Action, &[Remedy::ShowSetting][..]));
+        assert_eq!(failing[0].about.as_ref().unwrap().key, ["sessions", "restore"]);
+        assert!(conditions(Wanted { restore: false, ..on }, Some("full")).is_empty());
     }
 }

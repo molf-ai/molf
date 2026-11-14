@@ -59,9 +59,6 @@ pub enum DriverEvent {
     },
     /// It is there, or why not.
     Installed(Result<(), Failure>),
-    /// This machine's daemon, still starting, waits for the person to
-    /// answer the keyring's password window (DM12b) — or no longer does.
-    KeyringWait(bool),
 }
 
 /// What a link's channel carries: an event, and the try it belongs to.
@@ -373,40 +370,10 @@ impl Backend for Daemon {
                 // Where this window's desktop is: the daemon starts its
                 // sessions there (D208).
                 let hello = ClientHello::new(&name, Role::Window { desktop: Some(desktop()) });
-                // The daemon answers once its sessions are back; while its
-                // start waits for the person at the keyring's password
-                // window, the window says so instead of "Connecting…".
-                let answered = Arc::new(AtomicBool::new(false));
-                watch_keyring_wait(dirs.keyring_wait(), answered.clone(), sender.clone());
                 let connection = molf_client::over(stream, encoding, hello);
-                answered.store(true, Ordering::Release);
                 start_client(connection, &sender, Failure::Here);
             })
             .expect("connect thread");
-    }
-}
-
-/// Looks at the daemon's mark of its wait for the keyring
-/// (`Dirs::keyring_wait`) until `answered`, and says each change. A look
-/// five times a second at one file, and only while connecting: the wait is
-/// a person's, not a machine's.
-fn watch_keyring_wait(mark: std::path::PathBuf, answered: Arc<AtomicBool>, sender: Events) {
-    let spawned = std::thread::Builder::new().name("keyring-wait".into()).spawn(move || {
-        let mut said = false;
-        while !answered.load(Ordering::Acquire) {
-            let waiting = mark.exists();
-            if waiting != said {
-                said = waiting;
-                sender.send(DriverEvent::KeyringWait(waiting));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-        if said {
-            sender.send(DriverEvent::KeyringWait(false));
-        }
-    });
-    if let Err(error) = spawned {
-        tracing::debug!("the daemon's wait for the keyring is not watched: {error}");
     }
 }
 

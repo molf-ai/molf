@@ -94,7 +94,7 @@ impl Shell {
             let link = self.link(host);
             // A host tried from "Add a host" says how it went in its dialog.
             let mut entry = if link.core.trial() { None } else { core::of_link::<Key>(host, &link.core) };
-            let conditions = core::of_conditions::<Key>(host, host == LOCAL, &link.conditions);
+            let conditions = core::of_conditions::<Key>(host, &link.conditions);
             if let Some(entry) = entry.as_mut().filter(|_| host == LOCAL) {
                 entry.acts.extend(self.extra_acts_here(entry));
             }
@@ -121,13 +121,11 @@ impl Shell {
     }
 
     /// What this machine's standing offers beyond the core's one action:
-    /// the log of a daemon that did not come up, the way past the keyring's
-    /// password window it waits at (D337).
+    /// the log of a daemon that did not come up.
     fn extra_acts_here(&self, entry: &Entry) -> Vec<Act> {
         use molf_core::status::Reason;
         match entry.what {
             What::Host(Reason::Failed) => vec![Act::OpenLog],
-            What::Host(Reason::Connecting) if self.keyring_waiting() => vec![Act::ContinueWithoutHistory],
             _ => Vec::new(),
         }
     }
@@ -176,7 +174,6 @@ pub fn carry_out(entry: &Entry, act: Act, cx: &mut App) {
             let log = shell.dirs().daemon_log();
             cx.open_with_system(&log);
         }),
-        Act::ContinueWithoutHistory => shell::later(cx, |shell, _| shell.skip_keyring_wait()),
         Act::Remedy(remedy) => match remedy {
             Remedy::OpenFile => shell::later(cx, move |shell, cx| {
                 let window = shell.active_window();
@@ -185,16 +182,6 @@ pub fn carry_out(entry: &Entry, act: Act, cx: &mut App) {
             Remedy::ShowSetting => {
                 if let Some(about) = about {
                     crate::gui::settings::show(about, Some(host), cx);
-                }
-            }
-            Remedy::Set { key, value, .. } => shell::later(cx, move |shell, cx| {
-                shell.edit_daemon_on(host, vec![molf_proto::SettingEdit { path: key, value }], cx)
-            }),
-            // Never for another host: `of_conditions` leaves it out there.
-            Remedy::UnlockKeyring | Remedy::CreateKeyring => shell::later(cx, |shell, cx| shell.unlock_keyring(cx)),
-            Remedy::Dismiss => {
-                if let What::Condition(kind) = what {
-                    shell::later(cx, move |shell, cx| shell.call(host, molf_proto::Call::DismissCondition { kind }, cx))
                 }
             }
         },

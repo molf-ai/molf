@@ -137,18 +137,15 @@ pub struct Parts {
     pub addresses: Box<dyn AddressSource>,
     pub settings: Arc<SettingsFile>,
     pub timing: Timing,
-    /// The keyring the output history's key lives in; `None` keeps no
-    /// output (a daemon inside a test that does not ask for one).
-    pub keys: Option<Arc<dyn molf_restore::KeyStore>>,
 }
 
 impl Hub {
     pub fn new(parts: Parts) -> Arc<Self> {
-        let Parts { dirs, config, launcher, tray, leaving, addresses, settings, timing, keys } = parts;
+        let Parts { dirs, config, launcher, tray, leaving, addresses, settings, timing } = parts;
         let clock = Clock::start();
         Arc::new_cyclic(|hub: &Weak<Hub>| {
             let net = Arc::new(Net::new(hub.clone(), &dirs, addresses));
-            let keeping = crate::restore::Keeping::new(&dirs.state, &config, keys, hub.clone(), timing);
+            let keeping = crate::restore::Keeping::new(&dirs.state, &config, hub.clone(), timing);
             let files = crate::files::Folder::new(dirs.files_dir());
             files.recover();
             files.sweep(std::time::SystemTime::now());
@@ -192,10 +189,7 @@ impl Hub {
     /// What output history's state means now, to every subscriber when it
     /// changed (D330).
     pub fn publish_history(&self) {
-        // Asked with no lock held: with no window connected it is a round
-        // trip to the service manager.
-        let desktop = self.launcher.desktop().is_some();
-        let conditions = self.keeping.conditions(desktop);
+        let conditions = self.keeping.conditions();
         let mut registry = self.registry.lock().unwrap();
         if registry.set_history_conditions(conditions) {
             let conditions = Some(registry.conditions());

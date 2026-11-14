@@ -11,6 +11,11 @@
 //! the engine); decoding, compressing, sealing and the `fsync` happen here,
 //! after it is released.
 //!
+//! The key is the writer's too: read from `sessions/key`, or made there, on
+//! this thread and nowhere else — the first output to seal makes it, and
+//! turning output off deletes it with the output, so a key read elsewhere
+//! can never be one this thread is about to delete.
+//!
 //! Deleting goes through the same thread on purpose: were it done by the
 //! caller, a write already under way would rename its finished file into
 //! place after the delete, and a closed session would come back.
@@ -33,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use ghostty_vt::Capture;
 
-use crate::keys::Keys;
+use crate::keys::Key;
 use crate::record::{RECORD_VERSION, Record};
 use crate::seal::{Mark, Output};
 use crate::store::Store;
@@ -121,7 +126,7 @@ enum Command {
     Kill(u64),
     Exited(u64, Arc<dyn Session>),
     Stopping,
-    Key(Option<Keys>),
+    Key(SyncSender<Option<Key>>),
     Output { keep: bool, lines: u64 },
     DeleteAll,
     Flush(SyncSender<()>),
@@ -134,21 +139,18 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// Start the thread. `keys` is `None` while the keyring has not given
-    /// them: records are written, output is not, and the output files
-    /// already on disk are left as they are. `report` hears every change
+    /// Start the thread. `report` hears every change
     /// between "writes fail" (`Some(why)`) and "writes succeed again"
     /// (`None`), for the daemon's "attention".
     pub fn start(
         store: Store,
-        keys: Option<Keys>,
         config: Config,
         report: impl Fn(Option<&str>) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("restore-writer".into())
-            .spawn(move || Worker::new(store, keys, config, Box::new(report)).run(rx))?;
+            .spawn(move || Worker::new(store, config, Box::new(report)).run(rx))?;
         Ok(Self { tx, thread: Some(thread) })
     }
 
@@ -185,17 +187,21 @@ impl Writer {
         let _ = self.tx.send(Command::Stopping);
     }
 
-    /// The keyring answered — after an Unlock, or late. The first key
-    /// writes every session's screen as it is now, over what is on disk
-    /// (DM12b: no rewriting the past); output is written from then on.
-    pub fn set_keys(&self, keys: Option<Keys>) {
-        let _ = self.tx.send(Command::Key(keys));
+    /// The key, read or made, for the daemon's start to open what is on
+    /// disk with; `None` while output is not kept, or when the key file
+    /// does not read — and then that is reported as a failing write.
+    pub fn key(&self) -> Option<Key> {
+        let (reply, answer) = mpsc::sync_channel(1);
+        self.tx.send(Command::Key(reply)).ok()?;
+        answer.recv().ok().flatten()
     }
 
     /// `sessions.keep_output` and `sessions.keep_output_lines` as they are
-    /// now. Turned off, the output files on disk are deleted with the next
-    /// command — through this thread, so a write under way cannot put one
-    /// back — and only records are written from then on.
+    /// now. Turned off, the output files on disk and the key are deleted
+    /// with the next command — through this thread, so a write under way
+    /// cannot put one back — and only records are written from then on.
+    /// Turned on, every session's screen is written as it is now, over
+    /// what is on disk (DM12b: no rewriting the past).
     pub fn set_output(&self, keep: bool, lines: u64) {
         let _ = self.tx.send(Command::Output { keep, lines });
     }
@@ -231,7 +237,7 @@ impl Drop for Writer {
 
 struct Worker {
     store: Store,
-    keys: Option<Keys>,
+    key: Option<Key>,
     lines: u64,
     keep_output: bool,
     schedule: Schedule,
@@ -240,10 +246,10 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(store: Store, keys: Option<Keys>, config: Config, report: Report) -> Self {
+    fn new(store: Store, config: Config, report: Report) -> Self {
         Self {
             store,
-            keys,
+            key: None,
             lines: config.lines,
             keep_output: config.keep_output,
             schedule: Schedule::new(&config),
@@ -253,6 +259,14 @@ impl Worker {
     }
 
     fn run(mut self, rx: Receiver<Command>) {
+        // Started with output off: what an earlier daemon sealed, and its
+        // key, go now — not only when the switch is turned while running,
+        // or secrets would lie on disk for as long as it stays off.
+        if !self.keep_output
+            && let Err(error) = self.store.delete_outputs()
+        {
+            tracing::warn!("restore: the output on disk is not deleted: {error}");
+        }
         loop {
             let first = match self.schedule.next() {
                 Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
@@ -280,27 +294,38 @@ impl Worker {
                     }
                     Command::Exited(id, last) => self.schedule.exited(id, last, now),
                     Command::Stopping => self.schedule.stopping(now),
-                    Command::Key(keys) => {
-                        // The first key: what every session shows now is
-                        // written under it — one handed over before there
-                        // was a key, or before restore was turned on, may
-                        // print nothing for hours.
-                        if self.keys.is_none() && keys.is_some() {
-                            self.schedule.mark_all(OUTPUT, now);
-                        }
-                        self.keys = keys;
+                    Command::Key(reply) => {
+                        let key = match self.key() {
+                            Ok(key) => key,
+                            Err(error) => {
+                                tracing::warn!("restore: the key does not read: {error}");
+                                self.reported(Err(error));
+                                None
+                            }
+                        };
+                        let _ = reply.send(key);
                     }
                     Command::Output { keep, lines } => {
                         self.lines = lines;
-                        if self.keep_output
-                            && !keep
-                            && let Err(error) = self.store.delete_outputs()
-                        {
-                            tracing::warn!("restore: the output on disk is not deleted: {error}");
+                        if self.keep_output && !keep {
+                            self.key = None;
+                            if let Err(error) = self.store.delete_outputs() {
+                                tracing::warn!("restore: the output on disk is not deleted: {error}");
+                            }
+                        }
+                        // What every session shows now: one handed over
+                        // while output was off may print nothing for hours.
+                        if !self.keep_output && keep {
+                            self.schedule.mark_all(OUTPUT, now);
                         }
                         self.keep_output = keep;
                     }
                     Command::DeleteAll => {
+                        // The key file goes with the folder: kept here, it
+                        // would seal what comes after `restore` is on again
+                        // under a key no file holds, and the next start
+                        // would drop it all.
+                        self.key = None;
                         self.schedule.clear();
                         if let Err(error) = self.store.delete_all() {
                             tracing::warn!("restore: the sessions on disk are not deleted: {error}");
@@ -342,12 +367,16 @@ impl Worker {
         // last true state.
         let Some(mut record) = session.record() else { return };
         let mut result = Ok(());
-        if flags & OUTPUT != 0
-            && self.keep_output
-            && let Some(keys) = &self.keys
-            && let Some(output) = output_of(session.as_ref(), id, self.lines)
-        {
-            result = self.store.write_output(id, keys.sealing(), &output);
+        if flags & OUTPUT != 0 {
+            // The key before the terminal: without one it is not even read.
+            result = match self.key() {
+                Ok(Some(key)) => match output_of(session.as_ref(), id, self.lines) {
+                    Some(output) => self.store.write_output(id, &key, &output),
+                    None => Ok(()),
+                },
+                Ok(None) => Ok(()),
+                Err(error) => Err(error),
+            };
         }
         record.id = id;
         record.version = RECORD_VERSION;
@@ -361,19 +390,38 @@ impl Worker {
             self.schedule.retry(id, flags, now);
         }
 
+        if let Err(error) = &result {
+            tracing::warn!(session = %format!("{id:x}"), "restore: the session is not written: {error}");
+        }
+        self.reported(result);
+    }
+
+    /// The key while output is kept: the one this thread holds, else the
+    /// one in the key file, made there if there is none. An error when the
+    /// file does not read — tried again on the next write.
+    fn key(&mut self) -> std::io::Result<Option<Key>> {
+        if !self.keep_output {
+            return Ok(None);
+        }
+        if self.key.is_none() {
+            self.key = Some(self.store.key()?);
+        }
+        Ok(self.key.clone())
+    }
+
+    /// Every change between "writes fail" and "writes succeed again", to
+    /// the daemon.
+    fn reported(&mut self, result: std::io::Result<()>) {
         match result {
-            Err(error) => {
-                tracing::warn!(session = %format!("{id:x}"), "restore: the session is not written: {error}");
-                if !self.failing {
-                    self.failing = true;
-                    (self.report)(Some(&error.to_string()));
-                }
+            Err(error) if !self.failing => {
+                self.failing = true;
+                (self.report)(Some(&error.to_string()));
             }
             Ok(()) if self.failing => {
                 self.failing = false;
                 (self.report)(None);
             }
-            Ok(()) => {}
+            _ => {}
         }
     }
 }
@@ -577,17 +625,13 @@ mod tests {
         }
     }
 
-    fn key() -> Keys {
-        Keys::one(crate::keys::Key::from_bytes(&[9; 32]).unwrap())
-    }
-
     fn quick() -> Config {
         Config { interval: Duration::from_millis(50), ..Config::default() }
     }
 
     fn started(dir: &std::path::Path, config: Config) -> (Writer, Store) {
         let store = Store::in_state_dir(dir);
-        (Writer::start(store.clone(), Some(key()), config, |_| {}).unwrap(), store)
+        (Writer::start(store.clone(), config, |_| {}).unwrap(), store)
     }
 
     const WAIT: Duration = Duration::from_secs(10);
@@ -604,7 +648,7 @@ mod tests {
         let handle = writer.add(0x1d, session.clone());
         assert!(writer.flush(WAIT));
         assert_eq!(session.captures(), 1);
-        let saved = store.load(Some(&key()));
+        let saved = store.load(Some(&store.key().unwrap()));
         let OutputState::Read(output) = &saved[0].output else { panic!("{:?}", saved[0].output) };
         assert!(String::from_utf8_lossy(&output.history).contains("hello"));
         assert!(saved[0].record.written > 0);
@@ -616,7 +660,7 @@ mod tests {
         handle.output();
         assert!(writer.flush(WAIT));
         assert_eq!(session.captures(), 2);
-        let saved = store.load(Some(&key()));
+        let saved = store.load(Some(&store.key().unwrap()));
         let OutputState::Read(output) = &saved[0].output else { panic!("{:?}", saved[0].output) };
         assert!(String::from_utf8_lossy(&output.history).contains("again"));
         writer.close();
@@ -697,27 +741,63 @@ mod tests {
         writer.close();
     }
 
+    /// A key file that does not read is not replaced: records are written,
+    /// the output on disk is left as it is, the terminal is not even read,
+    /// and the failure is reported — until the file reads again, when the
+    /// same key seals the new output.
+    #[cfg(unix)]
     #[test]
-    fn without_a_key_records_are_written_and_old_output_is_left_alone() {
+    fn a_key_file_that_does_not_read_leaves_the_output_alone() {
+        use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let store = Store::in_state_dir(temp.path());
+        let key = store.key().unwrap();
         store.write_record(&Record::new(4)).unwrap();
-        store
-            .write_output(4, key().sealing(), &Output { history: b"before the reboot".to_vec(), ..Output::default() })
-            .unwrap();
+        store.write_output(4, &key, &Output { history: b"before the reboot".to_vec(), ..Output::default() }).unwrap();
         let before = std::fs::read(store.dir(4).join("output.bin")).unwrap();
+        let key_file = store.root().join("key");
+        std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&key_file).is_ok() {
+            return; // root reads it all the same
+        }
 
-        let writer = Writer::start(store.clone(), None, quick(), |_| {}).unwrap();
+        let reports = Arc::new(Mutex::new(Vec::new()));
+        let heard = reports.clone();
+        let writer =
+            Writer::start(store.clone(), quick(), move |why| heard.lock().unwrap().push(why.is_some())).unwrap();
+        assert_eq!(writer.key(), None);
         let session = TermSession::new(4, "after");
         writer.add(4, session.clone()).output();
         assert!(writer.flush(WAIT));
         assert_eq!(std::fs::read(store.dir(4).join("output.bin")).unwrap(), before);
+        assert!(store.dir(4).join("record.json").is_file());
         assert_eq!(session.captures(), 0, "without a key the terminal is not even read");
+        assert_eq!(*reports.lock().unwrap(), [true]);
 
-        writer.set_keys(Some(key()));
+        std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
         writer.add(4, session.clone()).output();
         assert!(writer.flush(WAIT));
+        assert_eq!(writer.key(), Some(key.clone()), "the same key, not a new one");
         assert_ne!(std::fs::read(store.dir(4).join("output.bin")).unwrap(), before, "new output over the old");
+        assert_eq!(*reports.lock().unwrap(), [true, false]);
+        writer.close();
+    }
+
+    /// Started with output off, the writer deletes what an earlier daemon
+    /// sealed and its key at once; the records stay.
+    #[test]
+    fn started_with_output_off_it_deletes_the_output_and_the_key() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::in_state_dir(temp.path());
+        let key = store.key().unwrap();
+        store.write_record(&Record::new(3)).unwrap();
+        store.write_output(3, &key, &Output { history: b"secret".to_vec(), ..Output::default() }).unwrap();
+
+        let writer = Writer::start(store.clone(), Config { keep_output: false, ..quick() }, |_| {}).unwrap();
+        assert!(writer.flush(WAIT));
+        assert!(!store.dir(3).join("output.bin").exists());
+        assert!(!store.root().join("key").exists());
+        assert!(store.dir(3).join("record.json").is_file());
         writer.close();
     }
 
@@ -737,12 +817,30 @@ mod tests {
         assert!(!store.dir(2).join("output.bin").exists(), "deleted, and not written again");
         assert!(store.dir(2).join("record.json").is_file(), "the record stays");
         assert_eq!(session.captures(), 1, "nor is the terminal read for it");
+        assert!(!store.root().join("key").exists(), "the key goes with the output");
 
         writer.set_output(true, 2_000);
-        handle.output();
         assert!(writer.flush(WAIT));
-        assert!(store.dir(2).join("output.bin").is_file(), "on again: written from the next output");
+        assert!(store.dir(2).join("output.bin").is_file(), "on again: the screen as it is now, under a new key");
         writer.close();
+    }
+
+    /// `restore` off takes the key file with the folder; on again, what is
+    /// written is sealed under a key that is on disk, not the one the
+    /// writer held before.
+    #[test]
+    fn after_everything_is_deleted_output_is_sealed_under_a_key_on_disk() {
+        let temp = tempfile::tempdir().unwrap();
+        let (writer, store) = started(temp.path(), quick());
+        writer.add(1, TermSession::new(1, "before\r\n"));
+        assert!(writer.flush(WAIT));
+        writer.delete_all();
+        writer.add(1, TermSession::new(1, "after\r\n"));
+        assert!(writer.flush(WAIT));
+        writer.close();
+
+        let saved = store.load(Some(&store.key().unwrap()));
+        assert!(matches!(&saved[0].output, OutputState::Read(_)), "{:?}", saved[0].output);
     }
 
     #[test]
@@ -753,7 +851,7 @@ mod tests {
         std::fs::write(&blocked, b"").unwrap();
         let reports = Arc::new(Mutex::new(Vec::new()));
         let heard = reports.clone();
-        let writer = Writer::start(Store::in_state_dir(&blocked), Some(key()), quick(), move |why| {
+        let writer = Writer::start(Store::in_state_dir(&blocked), quick(), move |why| {
             heard.lock().unwrap().push(why.map(str::to_string));
         })
         .unwrap();
@@ -798,7 +896,7 @@ mod tests {
         writer.stopping();
         assert!(writer.flush(WAIT));
 
-        let saved = store.load(Some(&key()));
+        let saved = store.load(Some(&store.key().unwrap()));
         let [saved] = saved.as_slice() else { panic!("{saved:?}") };
         assert_eq!(saved.record.name.as_deref(), Some("named"));
         assert_eq!((saved.record.order, saved.record.cols, saved.record.rows), (42, 100, 30));

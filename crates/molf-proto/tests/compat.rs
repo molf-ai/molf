@@ -159,13 +159,7 @@ fn the_daemon_state_and_its_changes_round_trip_and_a_condition_nobody_knows_is_a
         kind: ConditionKind::Config { problem: ConfigProblem::UnknownKey { key: "tery".into(), near: None } },
         need: Kind::Action,
         about: Some(About { key: vec!["tery".into()], place: Some(FilePlace { line: 4, column: 3 }) }),
-        remedies: vec![
-            Remedy::OpenFile,
-            Remedy::Set { key: vec!["tery".into()], value: Some(json!(false)), label: SetLabel::TurnOff },
-            Remedy::UnlockKeyring,
-            Remedy::CreateKeyring,
-            Remedy::Dismiss,
-        ],
+        remedies: vec![Remedy::OpenFile, Remedy::ShowSetting],
     };
     let problems = vec![listen("*:7600", "a wildcard"), listen("wlan0:7600", "port taken"), unknown];
     let state = DaemonState {

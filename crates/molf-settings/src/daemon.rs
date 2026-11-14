@@ -35,8 +35,9 @@ pub struct Sessions {
     /// Sessions come back with the same tabs, folders and names; off,
     /// nothing is written and what was written is deleted.
     pub restore: bool,
-    /// Their recent output comes back too, sealed with a key from the
-    /// system's keyring; off, output files are deleted.
+    /// Their recent output comes back too, sealed with the key in
+    /// `sessions/key` beside it (D348); off, output files and the key are
+    /// deleted.
     pub keep_output: bool,
     /// How many lines of output, apart from the switch, so that turning it
     /// off and on again keeps the number.

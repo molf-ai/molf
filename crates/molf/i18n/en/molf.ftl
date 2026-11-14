@@ -41,10 +41,6 @@ tray-window-failed-see-log = The reason is in { $path }.
 
 daemon-connecting = Connecting…
 daemon-connecting-on = Connecting to { $host }…
-daemon-keyring-wait = Waiting for the keyring to be unlocked…
-daemon-keyring-wait-on = Waiting for the keyring on { $host } to be unlocked…
-daemon-keyring-wait-detail = Your sessions reopen with their earlier output once it is unlocked.
-daemon-keyring-wait-skip = Continue without history
 daemon-reconnecting = The connection to the sessions was lost. Reconnecting…
 daemon-reconnecting-on = The connection to { $host } was lost. Reconnecting…
 daemon-failed = molf could not start its sessions. See { $log }
@@ -64,22 +60,10 @@ daemon-no-session-list-on = The list of sessions on { $host } did not come: { $r
 # A problem of another host's daemon: where, on which host.
 problem-place-on = { $host }: { $place }
 problem-place-history = Output history
-condition-history-no-keyring = There is no keyring on this computer to keep the key of the output history in, so the output is not written down.
-condition-history-lost-no-keyring = Sessions came back without their earlier output: there is no keyring on this computer to keep it in.
-condition-history-keyring-locked = The keyring is locked, so the output is not written down until it is unlocked.
-condition-history-keyring-failed = The keyring refused to keep the key of the output history, so the output is not written down.
-condition-history-keyring-silent = The keyring does not answer, so the output is not written down until it does.
-condition-history-key-unusable = The keyring holds something under molf’s name that is not a key. It is left as it is, and the output is not written down.
 condition-history-not-written = Sessions could not be written to disk, so what comes back after a restart may be older than what you see.
 remedy-open-file = Open file
 remedy-show-setting = Show setting
-remedy-turn-off = Turn off
-remedy-create-keyring = Create keyring…
 remedy-dismiss = Dismiss
-keyring-not-unlocked = The keyring was not unlocked: { $reason }
-keyring-unlock-no-keyring = There is no keyring on this computer to unlock.
-keyring-unlock-still-locked = The keyring is still locked.
-keyring-unlock-failed = The keyring was not unlocked: { $detail }
 
 error-failed = That did not work.
 error-failed-on = That did not work on { $host }.
@@ -216,7 +200,6 @@ cmd-keymap-open-file = Open keymap.json
 cmd-daemon-open-file = Open daemon.json
 cmd-daemon-pair-phone = Pair a phone
 cmd-daemon-paired-devices = Paired devices
-cmd-daemon-unlock-keyring = Unlock keyring…
 
 ## Pairing a phone (MB4)
 
@@ -707,7 +690,7 @@ settings-after-restart = After a restart
 settings-restore = Bring sessions back
 settings-restore-about = After a reboot, a logout or Shut down daemon, the next molf opens the same tabs, each with a fresh shell in its folder. Nothing is started for you.
 settings-keep-output = Keep recent output
-settings-keep-output-about = The last lines of each session come back too, encrypted on disk with a key from the system’s keyring.
+settings-keep-output-about = The last lines of each session come back too, encrypted on disk so that a search does not find what they show.
 settings-keep-output-lines = Lines kept
 settings-keep-output-lines-about = How many lines of output come back per session.
 settings-shut-down = Shut down daemon

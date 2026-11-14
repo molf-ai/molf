@@ -61,10 +61,3 @@ cli-device-revoked = Revoked { $name } ({ $fingerprint }).
 cli-device-not-found = No paired phone matches { $fingerprint }.
 device-dates-seen = paired { $paired }, last seen { $seen }
 device-dates-never-seen = paired { $paired }, not seen since pairing
-
-## What the system's keyring shows of molf (spec/daemon.md DM12b)
-
-# The item that holds the key the sessions' recent output is encrypted with.
-restore-keyring-item = molf: key for recent terminal output
-# The keyring Create keyring… makes when the system has none yet.
-restore-keyring-name = Default keyring

@@ -37,8 +37,9 @@
     // shell. Nothing is started for you. false: nothing is written, and what
     // was written is deleted.
     "restore": true,
-    // Their last lines of output come back too, encrypted on disk with a key
-    // kept in the system's keyring. false: only tabs, names and folders.
+    // Their last lines of output come back too, encrypted on disk so that a
+    // search does not find what they show. false: only tabs, names and
+    // folders.
     "keep_output": true,
     // How many lines of output come back per session.
     "keep_output_lines": 2000

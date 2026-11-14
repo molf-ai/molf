@@ -165,7 +165,7 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 | `activity` | `Toggle` — список Activity ([activity.md](activity.md) AC6) |
 | `settings`, `keymap`, `daemon` | `OpenFile` |
 | `settings` | `Open` — окно настроек (C13): `ctrl-,` на Linux (вне зоны `ctrl-shift-*`, как у Ghostty и VS Code: `ctrl-,` не управляющий байт), `cmd-,` на macOS |
-| `daemon` | `PairPhone` — окно настроек на Devices и диалог поверх; `PairedDevices` — та же страница ([mobile.md](mobile.md) MB4); `UnlockKeyring` — окно пароля хранилища, только кнопкой состояния, не в палитре (C19) |
+| `daemon` | `PairPhone` — окно настроек на Devices и диалог поверх; `PairedDevices` — та же страница ([mobile.md](mobile.md) MB4) |
 
 `SelectMode` — три команды, а не одна со слотом (отхождение X4 архива: в слот
 перевода слово не подставляется).
@@ -271,15 +271,15 @@ D260), Name — `name` в его `daemon.json`
 самый короткий, так что NixOS не показывает длинные пути `/nix/store`;
 «Other…» — путь полем), scrollback; группа «After a restart» (D329,
 [daemon.md](daemon.md) DM12e): Bring sessions back (`sessions.restore`),
-Keep recent output (`sessions.keep_output`; под ней — состояния `History*`
-хранилища, DM12b: строки знают свой ключ, C19) и Lines kept
+Keep recent output (`sessions.keep_output`; строки знают свой ключ, и
+состояние о нём встаёт под ней, C19) и Lines kept
 (`sessions.keep_output_lines`, поле с числом, как scrollback); «Running
 now» — сколько сессий и сколько агентов работает; Shut down daemon — та
 же, что в палитре и трее (DM4, D302, D319, D336): остановка у мастера
 демона, и molf уходит вместе с программами; вопрос `RunningPrograms`
 задают только при работающей программе — в окне настроек. Строка и вопрос
 перед ней говорят, что вернётся, — три целых предложения по
-`sessions.restore`, `sessions.keep_output` и состояниям `History*`, выбор
+`sessions.restore` и `sessions.keep_output`, выбор
 снаружи (правило 3 AGENTS.md) одной функцией `Shell::returns`; для этого
 окно спрашивает `daemon.json` своей машины перед `RunningPrograms` на том
 же соединении. Строка есть только у этой машины: демон другого хоста не
@@ -325,7 +325,7 @@ V9); `voice.host`: Automatic или хост
 окне нет.
 
 **C19. Состояния — одна модель** (D330). Всё, что верно, пока верна
-причина — файл не читается, порт занят, хранилище ключей заперто, — одно
+причина — файл не читается, порт занят, диск полон, — одно
 **состояние** (`molf_proto::Condition`): вид перечислением с данными
 (`ConditionKind`), что человеку с ним делать (`need` — вид Activity,
 `molf_proto::activity::Kind`: только `Note` или `Action`, D342), `about` —
@@ -333,12 +333,11 @@ V9); `voice.host`: Automatic или хост
 правке, место в файле; элемент списка — значением: `["net", "listen",
 "wlan0:7600"]`; файла в нём нет: другого файла, который окно открыло бы
 или записало для демона, у демона нет) и действия данными, закрытым
-списком (`Remedy`): Open file, Show setting (страница и строка
-настройки), Set (значение в `daemon.json`, подпись из закрытого списка —
-пока Turn off), Unlock… и Create keyring… (`UnlockKeyring` этому демону),
-Dismiss. Команды реестра по имени в списке нет: демон чужой машины не
-может ни записать окну его `settings.json`, ни выполнить в нём команду по
-своему выбору. Каждый источник шлёт свой набор целиком, и он заменяет
+списком (`Remedy`): Open file и Show setting (страница и строка
+настройки). Команды реестра по имени и записи значений в списке нет: демон
+чужой машины не может ни записать окну его `settings.json`, ни выполнить в
+нём команду по своему выбору (D348 убрал Set: его давало только запертое
+хранилище). Каждый источник шлёт свой набор целиком, и он заменяет
 прежний: окно — проблемы своих файлов (C3), каждый демон —
 `DaemonState.conditions` / `StateChange.conditions` ([daemon.md](daemon.md)
 PR6). Тостов и системных уведомлений у состояний нет, «скрыть» нет —
@@ -357,8 +356,7 @@ AC11):
 - **кнопка Activity** в верхней полосе и её список — состояния всех
   хостов и окна вместе с остальными записями; клик по кнопке записи
   закрывает список и делает своё; ушедшее состояние уходит и из открытого
-  списка. Факт (`Note`) в список и на кнопку не идёт, только к своей
-  строке;
+  списка;
 - **строка под настройкой** — каждая строка страницы знает свой ключ
   (тот, что пишет её правка), и записи о нём рисуются под ней той же
   строкой записи (`activity::row`, `Inline`) с теми же кнопками, без Show
@@ -370,19 +368,8 @@ AC11):
   окна настроек (у хоста — вместе с его связью; слово «Not connected» /
   «Action needed» рядом остаётся).
 
-Unlock… и Create keyring… имеют смысл только на машине демона: окно
-пароля хранилища открылось бы на её экране. Ядро у чужого хоста этих
-кнопок не создаёт (`of_conditions`), демон и сам отказывает окну издалека
-и телефону (`local_only`); подпись кнопки — имя команды
-`daemon::UnlockKeyring` (`Need::Here`) из реестра. Create keyring… — тот
-же вызов там, где у хранилища нет default-коллекции. Dismiss —
-`Call::DismissCondition` с видом состояния: демон больше его не говорит;
-так закрывается только `HistoryLostNoKeyring` (D337). Ответ на Unlock… —
-код (`KeyringFailure`), окно говорит своими словами, а на закрытое
-человеком окно пароля — ничего. Виды истории вывода — `HistoryNoKeyring`,
-`HistoryLostNoKeyring`, `HistoryKeyringLocked`, `HistoryKeyringFailed`,
-`HistoryKeyringSilent`, `HistoryKeyUnusable`, `HistoryNotWritten` —
-производит демон ([daemon.md](daemon.md) DM12a, DM12b). Телефон состояния
+Вид истории вывода — `HistoryNotWritten`: запись не прошла (диск, права,
+файл ключа не читается), его производит демон ([daemon.md](daemon.md) DM12a, DM12b). Телефон состояния
 не показывает (D330). Новое
 состояние — вариант `ConditionKind`, производитель, ветка функции слов и
 строка `i18n/en/molf.ftl`; вёрстки не нужно.
@@ -444,9 +431,9 @@ Appearance.
     справа «Not listening»; точка у Devices и у хоста.
 20. Плохое значение `terminal.scrollback` в `daemon.json` — под строкой
     Scrollback на Sessions строка записи с Open file, знак у Sessions.
-21. Хранилище заперто — оранжевая запись Activity с Unlock…, Show
-    setting, Turn off; Show setting — строка Keep recent output с записью
-    под ней; Turn off пишет `sessions.keep_output: false`, состояние уходит.
+21. Запись сессий не проходит (папка только для чтения) — оранжевая
+    запись Activity с Show setting; Show setting — строка Restore sessions
+    с записью под ней; запись прошла снова — состояние уходит.
 22. `sessions.restore: false` — строка Shut down daemon и вопрос перед
     ней говорят, что вкладки закроются; `keep_output: false` — что
     вернутся без вывода.
@@ -509,34 +496,23 @@ select — выделение мышью в терминале оказалос�
 состояние с `about` и действиями в обеих кодировках, неизвестный вид —
 ошибка), `molf-server` (`tests/settings.rs` — неизвестный ключ
 `daemon.json` приходит состоянием с местом и Open file и уходит после
-правки файла; `UnlockKeyring` отвечает кодом `no_keyring`, окну издалека —
-`refused`; `tests/net.rs` — `problems_reach`: занятый порт приходит
+правки файла; `tests/net.rs` — `problems_reach`: занятый порт приходит
 состоянием с видом и ключом записи; `tests/holders.rs` — сессии новее
-демона видом `Action`), ядро (`molf_core::activity` — Unlock… только у этой
-машины), окно (`gui::problems` — проблема файла окна вида `Action` с Open
+демона видом `Action`), ядро (`molf_core::activity` — набор источника
+заменяет прежний), окно (`gui::problems` — проблема файла окна вида `Action` с Open
 file, слова системы — в подробности). Слой 2 (`gui/tests/problems.rs`):
 список показывает состояния с их кнопками под словами, ушедшее уходит из
-открытого списка; факт (`Note`) — только строка под настройкой, без кнопки
-и знака; Show setting открывает Devices, строка отмечена, причина под ней,
+открытого списка; Show setting открывает Devices, строка отмечена, причина под ней,
 точки у Devices и у хоста; строка Scrollback показывает состояние, знак у
 страницы; Open file `daemon.json` другого хоста запускает редактор там, с
-путём из его `Hello`, а здесь ничего; Turn off уходит `EditDaemonSettings`
-хосту состояния, Unlock… — `UnlockKeyring` этой машине; Set демона чужой
-машины о ключе `settings.json` — правка его `daemon.json`, `settings.json`
-окна не тронут. Слой 3 (неизвестный ключ → кнопка Activity вживую) и
+путём из его `Hello`, а здесь ничего. Слой 3 (неизвестный ключ → кнопка Activity вживую) и
 взгляд на список и строки снимками — не делались.
 
 История вывода (DM12, приёмка 21–22). Слой 1: `molf-server` `restore.rs`
-(модульные — точный набор состояний и кнопок на каждый ответ хранилища, на
-отказ записи, с выключенными `restore` и `keep_output`) и
-`tests/restore.rs` (`Action` о `sessions.keep_output` с Unlock… первым,
-после Unlock уходит и ключ создаётся; закрытое окно пароля — код, не
-предложение; молчащее хранилище; Turn off; без хранилища — факт
-(`Note`) и со столом, и без, а потерянный вывод — `Action` до Dismiss;
-отказ записи — `HistoryNotWritten` и уход),
-`tests/settings.rs` `unlocking_the_keyring_is_answered`. Слой 2
+(модульный — отказ записи говорится, пока `restore` включено) и
+`tests/restore.rs` (отказ записи — `HistoryNotWritten` и уход). Слой 2
 (`gui/tests/link.rs`): предложение вопроса Shut down daemon целиком по трём
-вариантам и при запертом хранилище — только вкладки; строка в настройках
+вариантам; строка в настройках
 берёт тот же `Shell::returns`, её текст тестом не читается. Вид группы
 «After a restart» и строк под ней — не смотрелся.
 

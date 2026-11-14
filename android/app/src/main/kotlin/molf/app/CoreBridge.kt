@@ -410,6 +410,13 @@ class CoreBridge(
             return core.scrollSettle(t.host, t.session)
         }
 
+        // On the caller's thread too, as the swipe that is its wheel: the
+        // answer says whether the keyboard comes up for this tap.
+        override fun tap(col: Int, row: Int): Boolean {
+            val t = shown() ?: return false
+            return core.tap(t.host, t.session, col.toUShort(), row.toUShort())
+        }
+
         // The selection is the core's; these only take a lock there, so
         // they answer on the caller's thread, in time for its frame.
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? {

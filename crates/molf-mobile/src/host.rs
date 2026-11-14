@@ -273,26 +273,27 @@ impl HostLink {
             Swipe::Wheel(presses) => {
                 let button = if presses < 0 { MouseButton::WheelUp } else { MouseButton::WheelDown };
                 for _ in 0..presses.unsigned_abs() {
-                    // The engine wants pixels and the cell they are measured
-                    // in; a cell of one by one makes the finger's cell the
-                    // pixel.
-                    self.input(
-                        session,
-                        incarnation,
-                        InputEvent::Mouse(MouseInput {
-                            kind: MouseKind::Press,
-                            button,
-                            mods: 0,
-                            x: col as f32 + 0.5,
-                            y: row as f32 + 0.5,
-                            cell_width: 1.0,
-                            cell_height: 1.0,
-                        }),
-                    );
+                    self.input(session, incarnation, mouse_at(MouseKind::Press, button, col, row));
                 }
                 None
             }
         }
+    }
+
+    /// A tap over the cell (`col`, `row`). While the program has the mouse
+    /// (D107) it is that program's click — pressed and let go there, as a
+    /// mouse would — and the answer is `true`; otherwise nothing is sent,
+    /// and the tap is the interface's to show the keyboard (MB12). The
+    /// core decides, as for the swipe: it holds the copy of the screen
+    /// that knows the mode (D141).
+    pub fn tap(&self, session: SessionId, incarnation: Option<u32>, col: u16, row: u16) -> bool {
+        let mouse = self.model.lock().showings.get(&session).is_some_and(|s| s.replica.screen.mouse);
+        if mouse {
+            for kind in [MouseKind::Press, MouseKind::Release] {
+                self.input(session, incarnation, mouse_at(kind, MouseButton::Left, col, row));
+            }
+        }
+        mouse
     }
 
     /// Input to the session's current process; nothing without the
@@ -386,6 +387,21 @@ impl HostLink {
 
 /// `Attach` for a showing, answered to the host's thread with the try it
 /// was asked in.
+/// A mouse event over the middle of the finger's cell. The engine wants
+/// pixels and the cell they are measured in; a cell of one by one makes
+/// the finger's cell the pixel.
+fn mouse_at(kind: MouseKind, button: MouseButton, col: u16, row: u16) -> InputEvent {
+    InputEvent::Mouse(MouseInput {
+        kind,
+        button,
+        mods: 0,
+        x: f32::from(col) + 0.5,
+        y: f32::from(row) + 0.5,
+        cell_width: 1.0,
+        cell_height: 1.0,
+    })
+}
+
 fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, attempt: Attempt, session: SessionId) {
     let (cols, rows) = {
         let mut model = model.lock();

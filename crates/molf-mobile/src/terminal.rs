@@ -100,6 +100,14 @@ impl Core {
         self.with_link_value(&host, |link| link.swipe(SessionId(session), incarnation, rows, col, row))?.map(Into::into)
     }
 
+    /// A tap over the cell (`col`, `row`) of the screen: the program's
+    /// click while it has the mouse, answered `true`; `false` leaves the
+    /// tap to the interface — the keyboard (`HostLink::tap`).
+    pub fn tap(&self, host: String, session: u64, col: u16, row: u16) -> bool {
+        let incarnation = self.incarnation(&host, session);
+        self.with_link_value(&host, |link| link.tap(SessionId(session), incarnation, col, row)).unwrap_or(false)
+    }
+
     /// The finger is off and no fling carries the picture: it comes to rest
     /// on a whole row.
     pub fn scroll_settle(&self, host: String, session: u64) -> Option<ScrollPosition> {

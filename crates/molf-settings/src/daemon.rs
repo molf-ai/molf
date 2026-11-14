@@ -79,7 +79,7 @@ pub struct Net {
 pub struct Mobile {
     /// Rows of keys, top to bottom. A key is a name (`"ESC"`, `"/"`) or
     /// `{ "key": "-", "popup": "|" }`, where `popup` is what a swipe up
-    /// types instead.
+    /// gives instead: a key by its name, or text.
     pub extra_keys: Vec<Vec<ExtraKey>>,
 }
 

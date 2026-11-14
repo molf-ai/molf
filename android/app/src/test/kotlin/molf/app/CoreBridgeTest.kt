@@ -110,7 +110,7 @@ class CoreBridgeTest {
     fun aHostPairedAgainShowsItsFreshList() {
         core.hosts = listOf(host("a"), host("b"))
         core.sessions["b"] = listOf(shell)
-        val rows = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("F1", null, KeyRole.ENGINE))))
+        val rows = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("F1", null, KeyRole.ENGINE, null))))
         core.extraKeys = rows
         listener.settingsChanged("b")
         listener.hostsChanged()
@@ -202,8 +202,8 @@ class CoreBridgeTest {
     /// defaults until they come (MB6); a new host's are asked once.
     @Test
     fun settingsChangedKeepsRowsPerHost() {
-        val rows = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("F1", null, KeyRole.ENGINE))))
-        val other = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("ESC", null, KeyRole.ENGINE))))
+        val rows = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("F1", null, KeyRole.ENGINE, null))))
+        val other = listOf(ExtraKeyRow(listOf(ExtraKeyInfo("ESC", null, KeyRole.ENGINE, null))))
         core.extraKeys = rows
         listener.settingsChanged("a")
         core.extraKeys = other
@@ -850,6 +850,10 @@ private class ScriptedCore : CoreInterface {
     override fun scroll(host: String, session: ULong, rows: Float, col: UShort, row: UShort): ScrollPosition? {
         calls += "scroll $host $session $rows at $col,$row"
         return null
+    }
+    override fun tap(host: String, session: ULong, col: UShort, row: UShort): Boolean {
+        calls += "tap $host $session at $col,$row"
+        return false
     }
     override fun scrollSettle(host: String, session: ULong): ScrollPosition? {
         calls += "scrollSettle $host $session"

@@ -90,6 +90,7 @@
     <!-- Terminal -->
     <string name="enter_sends">⏎ sends</string>
     <string name="text_line">Text line</string>
+    <string name="keyboard">Keyboard</string>
     <string name="dictate">Dictate</string>
     <string name="dictate_stop">Stop recording and put the text into the terminal</string>
     <string name="dictate_discard">Discard the recording</string>

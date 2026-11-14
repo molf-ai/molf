@@ -52,6 +52,10 @@ class TerminalView(context: Context) : View(context) {
         fun onScroll(rows: Float, col: Int, row: Int): ScrollPosition?
         /// The finger is off and nothing carries the picture on.
         fun onSettle(): ScrollPosition?
+        /// A tap on the cell (`col`, `row`) of the screen; `true` when it
+        /// was the program's click (it has the mouse, D107), which leaves
+        /// the keyboard as it was (MB12).
+        fun onTap(col: Int, row: Int): Boolean
         /// CTRL or ALT held from the rows for the next key, and released.
         fun takeStickyMods(): Int
         /// A long press at `col` cells — fractional — on the absolute row
@@ -182,14 +186,18 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private fun moveBy(pixels: Float, x: Float, y: Float) {
-        val col = (x / cellWidth).toInt().coerceIn(0, maxOf(0, cols - 1))
-        val row = (y / cellHeight).toInt().coerceIn(0, maxOf(0, rows - 1))
+        val (col, row) = cellOf(x, y)
         val moved = host?.onScroll(pixels / cellHeight, col, row) ?: return
         if (moved != position) {
             position = moved
             invalidate()
         }
     }
+
+    /// The cell of the screen under a point of the view, as a program
+    /// with the mouse counts them.
+    private fun cellOf(x: Float, y: Float): Pair<Int, Int> =
+        (x / cellWidth).toInt().coerceIn(0, maxOf(0, cols - 1)) to (y / cellHeight).toInt().coerceIn(0, maxOf(0, rows - 1))
 
     private fun settle() {
         val rest = host?.onSettle() ?: return
@@ -214,9 +222,12 @@ class TerminalView(context: Context) : View(context) {
                 endSelection()
                 return true
             }
-            takeFocus()
-            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showSoftInput(this@TerminalView, 0)
+            // A program with the mouse takes the tap as its click — a tab,
+            // a button — and the keyboard is the rows' key there (MB12).
+            // A tap is a finger that did not move: a swipe never gets here.
+            val (col, row) = cellOf(e.x, e.y)
+            if (host?.onTap(col, row) == true) return true
+            showKeyboard()
             return true
         }
 
@@ -266,6 +277,18 @@ class TerminalView(context: Context) : View(context) {
         if (!isFocused) (parent as? android.view.ViewGroup)?.requestChildFocus(this, this)
         if (BuildConfig.DEBUG) Log.i("molf", "terminal focus requested=$ok focused=$isFocused")
     }
+
+    /// The system keyboard, typing into this view.
+    fun showKeyboard() {
+        takeFocus()
+        inputMethods().showSoftInput(this, 0)
+    }
+
+    fun hideKeyboard() {
+        inputMethods().hideSoftInputFromWindow(windowToken, 0)
+    }
+
+    private fun inputMethods() = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
 
     /// The daemon's picture, whole. The accessibility description is the
     /// screen's text: what a reader — or `uiautomator` in the live layer

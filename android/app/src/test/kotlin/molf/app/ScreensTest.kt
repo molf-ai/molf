@@ -6,6 +6,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.moveBy
 import androidx.compose.ui.test.performTouchInput
@@ -552,6 +554,7 @@ class ScreensTest {
         override fun paste(text: String) {}
         override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? = null
         override fun settle(): ScrollPosition? = null
+        override fun tap(col: Int, row: Int): Boolean = false
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? = null
         override fun selectExtend(col: Float, row: ULong): SelectionSnapshot? = null
         override fun selectHold(end: Boolean): SelectionSnapshot? = null
@@ -562,16 +565,22 @@ class ScreensTest {
 
     /// A core that selects what it is told to: the path on row 95 for any
     /// long press, and remembers what the view asked.
-    private class Selecting : TerminalActions {
+    private class Selecting(private val mouse: Boolean = false) : TerminalActions {
         val asked = mutableListOf<String>()
         var held: SelectionSnapshot? = null
         override fun resize(cols: Int, rows: Int) {}
         override fun text(text: String) {}
         override fun key(key: String, mods: Int, text: String?) {}
-        override fun extraKey(name: String, mods: Int) {}
+        override fun extraKey(name: String, mods: Int) {
+            asked += "key $name"
+        }
         override fun paste(text: String) {}
         override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? = null
         override fun settle(): ScrollPosition? = null
+        override fun tap(col: Int, row: Int): Boolean {
+            asked += "tap $col $row"
+            return mouse
+        }
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? {
             asked += "word ${col.toInt()} $row"
             held = SelectionSnapshot(95u, 7u, 95u, 31u)
@@ -618,6 +627,35 @@ class ScreensTest {
         view.performTouchInput { click(Offset(20f * cell, 2.5f * height)) }
         compose.waitForIdle()
         assertEquals(listOf("word 12 95", "clear"), actions.asked)
+    }
+
+    /// MB12: a tap is a finger that did not move, asked of the core by its
+    /// cell; a swipe is never a tap. The keyboard has its key in the rows,
+    /// and HOME, swiped up from ←, goes as the key.
+    @Test
+    fun terminalTapIsTheProgramsClick() {
+        val actions = Selecting(mouse = true)
+        compose.setContent {
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = defaultKeys, actions = actions, onBack = {}, textLine = false, onTextLine = {}) }
+        }
+        val view = compose.onNodeWithTag("terminal")
+        val paint = android.graphics.Paint().apply {
+            val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.lilex_regular)
+            textSize = 13f * context.resources.displayMetrics.scaledDensity
+        }
+        val cell = paint.measureText("M")
+        val height = kotlin.math.floor(paint.fontSpacing * 1.05f)
+        view.performTouchInput { click(Offset(5.5f * cell, 3.5f * height)) }
+        compose.waitForIdle()
+        assertEquals(listOf("tap 5 3"), actions.asked)
+        view.performTouchInput { swipeDown(startY = 2f * height, endY = 8f * height) }
+        compose.waitForIdle()
+        assertEquals(listOf("tap 5 3"), actions.asked)
+        compose.onNodeWithTag("key-KEYBOARD").assertIsDisplayed()
+        compose.onNodeWithTag("key-LEFT").performTouchInput { swipeUp() }
+        compose.waitForIdle()
+        assertEquals(listOf("tap 5 3", "key HOME"), actions.asked)
     }
 
     @Test

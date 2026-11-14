@@ -91,8 +91,9 @@ file (D330). Проблемы `daemon.json` демон шлёт окну сос�
   "voice": { "enabled": false, "provider": "gemini", "mode": "smart", "languages": [], "vocabulary": [],
              "gemini": { "api_key": null, "model": "gemini-3.5-transcribe" } },
   "net": { "enabled": false, "listen": ["tailscale0:7337"] },
-  "mobile": { "extra_keys": [["ESC", "/", { "key": "-", "popup": "|" }, "HOME", "UP", "END", "PGUP"],
-                             ["TAB", "CTRL", "ALT", "LEFT", "DOWN", "RIGHT", "PGDN"]] }
+  "mobile": { "extra_keys": [["ESC", "/", { "key": "-", "popup": "|" }, "KEYBOARD", "UP", "END", "PGUP"],
+                             ["TAB", "CTRL", "ALT", { "key": "LEFT", "popup": "HOME" }, "DOWN",
+                              { "key": "RIGHT", "popup": "END" }, "PGDN"]] }   // KEYBOARD — клавиатура (MB6)
 }
 ```
 

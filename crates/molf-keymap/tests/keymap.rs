@@ -138,11 +138,8 @@ fn the_linux_layer_is_table_w11() {
         (Some("SearchBar"), "ctrl-shift-f", "terminal::Find", None),
     ];
     for (index, key) in
-        ["alt-1", "alt-2", "alt-3", "alt-4", "alt-5", "alt-6", "alt-7", "alt-8", "alt-9"].into_iter().enumerate()
+        ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9"].into_iter().enumerate()
     {
-        table.push((None, key, "workspace::ActivateTab", Some(json!(index + 1))));
-    }
-    for (index, key) in ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5"].into_iter().enumerate() {
         table.push((None, key, "sessions::ShowNth", Some(json!(index + 1))));
     }
     assert_eq!(rows(&load(Platform::Linux, None), Source::Platform), expect(table));
@@ -187,7 +184,7 @@ fn the_macos_layer_is_table_w11() {
     for (index, key) in
         ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"].into_iter().enumerate()
     {
-        table.push((None, key, "workspace::ActivateTab", Some(json!(index + 1))));
+        table.push((None, key, "sessions::ShowNth", Some(json!(index + 1))));
     }
     assert_eq!(rows(&load(Platform::MacOs, None), Source::Platform), expect(table));
 }
@@ -299,8 +296,8 @@ fn a_wrong_shape_is_named_and_not_a_syntax_error() {
 fn arguments_are_checked_where_they_are_written() {
     let loaded = user(
         r#"{ "bindings": [ { "bindings": {
-  "alt-1": ["workspace::ActivateTab", "one"],
-  "alt-2": "workspace::ActivateTab",
+  "ctrl-1": ["sessions::ShowNth", "one"],
+  "ctrl-2": "sessions::ShowNth",
   "ctrl-shift-h": ["workspace::FocusPane", { "dir": "west" }],
   "ctrl-shift-l": ["workspace::FocusPane", { "dir": "right" }],
   "ctrl-shift-k": ["terminal::Copy", 1],
@@ -315,12 +312,12 @@ fn arguments_are_checked_where_they_are_written() {
     assert_eq!(
         kinds,
         [
-            (2, argument("workspace::ActivateTab", ArgumentError::NotANumber { field: None })),
+            (2, argument("sessions::ShowNth", ArgumentError::NotANumber { field: None })),
             (
                 3,
                 argument(
-                    "workspace::ActivateTab",
-                    ArgumentError::Missing { example: "[\"workspace::ActivateTab\", 1]".to_string() }
+                    "sessions::ShowNth",
+                    ArgumentError::Missing { example: "[\"sessions::ShowNth\", 1]".to_string() }
                 )
             ),
             (

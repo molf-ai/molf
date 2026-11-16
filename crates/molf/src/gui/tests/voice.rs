@@ -24,12 +24,12 @@ fn dictation_is_for_the_terminal_it_started_in_and_cancelled_from_anywhere(cx: &
         cx.update(|cx| shell::shell(cx).read(cx).dictation().map(|d| (d.phase, d.target.session)))
     };
 
-    cx.simulate_keystrokes(window, "alt-1");
+    cx.simulate_keystrokes(window, "ctrl-1");
     cx.simulate_keystrokes(window, "ctrl-q");
     cx.run_until_parked();
     assert_eq!(dictation(cx), Some((crate::gui::voice::Phase::Recording, SessionId::new(0, 1))));
 
-    cx.simulate_keystrokes(window, "alt-2");
+    cx.simulate_keystrokes(window, "ctrl-2");
     cx.run_until_parked();
     assert_eq!(dictation(cx).map(|d| d.1), Some(SessionId::new(0, 1)), "the target does not follow the focus");
     window
@@ -58,7 +58,7 @@ fn dictation_does_not_start_while_the_daemon_has_voice_off(cx: &mut TestAppConte
     let window = cx.windows()[0];
     let recording = |cx: &mut TestAppContext| cx.update(|cx| shell::shell(cx).read(cx).dictation().is_some());
 
-    cx.simulate_keystrokes(window, "alt-1");
+    cx.simulate_keystrokes(window, "ctrl-1");
     cx.simulate_keystrokes(window, "ctrl-q");
     cx.run_until_parked();
     assert!(!recording(cx), "no recording while voice is off");
@@ -108,11 +108,11 @@ fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppCo
         vcx.debug_bounds(selector).is_some()
     };
 
-    vcx.simulate_keystrokes("alt-1 ctrl-q");
+    vcx.simulate_keystrokes("ctrl-1 ctrl-q");
     assert!(shown(&mut vcx, "Stop and paste here"), "the pill is in the target");
     assert!(!shown(&mut vcx, "activity"), "and nowhere else");
 
-    vcx.simulate_keystrokes("alt-2");
+    vcx.simulate_keystrokes("ctrl-2");
     assert!(!shown(&mut vcx, "Stop and paste here"));
     assert!(shown(&mut vcx, "activity"), "the Activity button says it instead");
 
@@ -121,7 +121,7 @@ fn the_pill_is_in_the_target_and_escape_or_the_cross_discards(cx: &mut TestAppCo
     assert!(!recording(cx), "escape discards from any terminal");
 
     let mut vcx = VisualTestContext::from_window(window, cx);
-    vcx.simulate_keystrokes("alt-1 ctrl-q");
+    vcx.simulate_keystrokes("ctrl-1 ctrl-q");
     let cross = center(&mut vcx, "Discard the recording");
     vcx.simulate_click(cross, Modifiers::default());
     vcx.run_until_parked();

@@ -26,7 +26,7 @@ fn a_bell_marks_the_tab_until_it_is_looked_at(cx: &mut TestAppContext) {
     ring(2, cx);
     assert!(!bell(2, cx), "the tab being looked at only flashes");
     assert!(bell(1, cx), "the tab behind has a dot");
-    cx.simulate_keystrokes(window, "alt-1");
+    cx.simulate_keystrokes(window, "ctrl-1");
     cx.run_until_parked();
     assert!(!bell(1, cx), "looked at, the dot goes");
 }
@@ -160,10 +160,10 @@ fn a_tab_out_of_sight_lets_go_of_its_screens(cx: &mut TestAppContext) {
     assert!(!on_view(cx, 1).0, "behind the selected tab");
 
     // Back and forth within the grace: nothing is let go.
-    cx.simulate_keystrokes(window, "alt-1");
+    cx.simulate_keystrokes(window, "ctrl-1");
     cx.run_until_parked();
     wait(cx, 2);
-    cx.simulate_keystrokes(window, "alt-2");
+    cx.simulate_keystrokes(window, "ctrl-2");
     cx.run_until_parked();
     wait(cx, 2);
     assert_eq!(on_view(cx, 1), (false, 0), "a glance away keeps the screens");
@@ -173,7 +173,7 @@ fn a_tab_out_of_sight_lets_go_of_its_screens(cx: &mut TestAppContext) {
     assert_eq!(on_view(cx, 1), (false, 1), "out of sight long enough, it lets go");
     assert_eq!(on_view(cx, 2), (true, 0), "the tab on view keeps them");
 
-    cx.simulate_keystrokes(window, "alt-1");
+    cx.simulate_keystrokes(window, "ctrl-1");
     cx.run_until_parked();
     assert_eq!(on_view(cx, 1), (true, 1), "shown again, it takes them");
 }

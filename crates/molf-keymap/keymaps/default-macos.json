@@ -24,16 +24,19 @@
         "cmd-shift-]": "workspace::NextTab",
         "cmd-shift-left": "workspace::MoveTabLeft",
         "cmd-shift-right": "workspace::MoveTabRight",
-        "cmd-1": ["workspace::ActivateTab", 1],
-        "cmd-2": ["workspace::ActivateTab", 2],
-        "cmd-3": ["workspace::ActivateTab", 3],
-        "cmd-4": ["workspace::ActivateTab", 4],
-        "cmd-5": ["workspace::ActivateTab", 5],
-        "cmd-6": ["workspace::ActivateTab", 6],
-        "cmd-7": ["workspace::ActivateTab", 7],
-        "cmd-8": ["workspace::ActivateTab", 8],
-        // Nine is the last tab, however many there are.
-        "cmd-9": ["workspace::ActivateTab", 9],
+
+        // Row N of the session list, hidden or not (D109, D354): where a Mac
+        // keeps "the N-th thing", and cmd never reaches the pty. Nine is the
+        // ninth row, not the last: the number is the one the list shows.
+        "cmd-1": ["sessions::ShowNth", 1],
+        "cmd-2": ["sessions::ShowNth", 2],
+        "cmd-3": ["sessions::ShowNth", 3],
+        "cmd-4": ["sessions::ShowNth", 4],
+        "cmd-5": ["sessions::ShowNth", 5],
+        "cmd-6": ["sessions::ShowNth", 6],
+        "cmd-7": ["sessions::ShowNth", 7],
+        "cmd-8": ["sessions::ShowNth", 8],
+        "cmd-9": ["sessions::ShowNth", 9],
 
         "cmd-alt-up": ["workspace::FocusPane", { "dir": "up" }],
         "cmd-alt-down": ["workspace::FocusPane", { "dir": "down" }],

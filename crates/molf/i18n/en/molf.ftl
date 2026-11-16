@@ -140,7 +140,6 @@ cmd-workspace-next-tab = Next tab
 cmd-workspace-previous-tab = Previous tab
 cmd-workspace-move-tab-left = Move tab left
 cmd-workspace-move-tab-right = Move tab right
-cmd-workspace-activate-tab = Go to tab { $n }
 cmd-workspace-focus-pane-up = Focus pane above
 cmd-workspace-focus-pane-down = Focus pane below
 cmd-workspace-focus-pane-left = Focus pane to the left

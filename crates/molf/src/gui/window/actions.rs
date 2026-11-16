@@ -156,10 +156,6 @@ impl WindowView {
         .on_action(cx.listener(|this, _: &ws_actions::MoveTabRight, _, cx| {
             this.act(cx, |shell, id, cx| shell.shift_tab(id, 1, cx))
         }))
-        .on_action(cx.listener(|this, action: &ws_actions::ActivateTab, _, cx| {
-            let n = action.0 as usize;
-            this.with_model(cx, move |ws, id| drop(ws.activate_nth(id, n)))
-        }))
         .on_action(cx.listener(|this, action: &sessions_actions::ShowNth, _, cx| {
             let n = action.0 as usize;
             this.act(cx, move |shell, id, cx| {

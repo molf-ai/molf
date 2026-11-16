@@ -17,31 +17,26 @@
         "ctrl-shift-n": "workspace::DetachTab",
 
         // Outside the zone, for the habit of GNOME Terminal and kitty. The
-        // price is named in C8: vim inside loses ctrl-pageup, readline loses
-        // alt-digit as a numeric argument.
+        // price is named in C8: vim inside loses ctrl-pageup.
         "ctrl-pageup": "workspace::PreviousTab",
         "ctrl-pagedown": "workspace::NextTab",
         "ctrl-shift-pageup": "workspace::MoveTabLeft",
         "ctrl-shift-pagedown": "workspace::MoveTabRight",
-        "alt-1": ["workspace::ActivateTab", 1],
-        "alt-2": ["workspace::ActivateTab", 2],
-        "alt-3": ["workspace::ActivateTab", 3],
-        "alt-4": ["workspace::ActivateTab", 4],
-        "alt-5": ["workspace::ActivateTab", 5],
-        "alt-6": ["workspace::ActivateTab", 6],
-        "alt-7": ["workspace::ActivateTab", 7],
-        "alt-8": ["workspace::ActivateTab", 8],
-        // Nine is the last tab, however many there are — as in a browser.
-        "alt-9": ["workspace::ActivateTab", 9],
 
-        // The first rows of the session list. Nearly free in a terminal: the
-        // legacy encoding has no ctrl-digit, and the few that turn into
-        // control bytes (ctrl-2 NUL, ctrl-3 ESC) are reached otherwise.
+        // Row N of the session list, hidden or not (D109, D354) — the one
+        // digit family; tabs have no numbers. Taken from the pty: in the
+        // legacy encoding ctrl-2..8 turn into control bytes (NUL, ESC, ^\,
+        // ^], ^^, ^_, DEL), each of which another key reaches. Nine is the
+        // ninth row, not the last: the number is the one the list shows.
         "ctrl-1": ["sessions::ShowNth", 1],
         "ctrl-2": ["sessions::ShowNth", 2],
         "ctrl-3": ["sessions::ShowNth", 3],
         "ctrl-4": ["sessions::ShowNth", 4],
         "ctrl-5": ["sessions::ShowNth", 5],
+        "ctrl-6": ["sessions::ShowNth", 6],
+        "ctrl-7": ["sessions::ShowNth", 7],
+        "ctrl-8": ["sessions::ShowNth", 8],
+        "ctrl-9": ["sessions::ShowNth", 9],
 
         "ctrl-shift-up": ["workspace::FocusPane", { "dir": "up" }],
         "ctrl-shift-down": ["workspace::FocusPane", { "dir": "down" }],

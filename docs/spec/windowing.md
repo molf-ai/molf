@@ -132,7 +132,7 @@ Xvfb; на niri — ждёт владельца.
 | `workspace::DetachTab` | `ctrl-shift-n` | `cmd-shift-n` |
 | `workspace::PreviousTab` / `NextTab` | `ctrl-pageup` / `ctrl-pagedown` | `cmd-shift-[` / `cmd-shift-]` |
 | `workspace::MoveTabLeft` / `MoveTabRight` | `ctrl-shift-pageup` / `ctrl-shift-pagedown` | `cmd-shift-left` / `cmd-shift-right` |
-| `workspace::ActivateTab(n)` | `alt-1` … `alt-9`; `9` — последняя вкладка, как в браузере | `cmd-1` … `cmd-9` |
+| `sessions::ShowNth(n)` — строка `n` списка сессий, и скрытая ([S2](sessions.md#список)); у вкладок номеров нет (D354) | `ctrl-1` … `ctrl-9`; `9` — девятая строка, не последняя | `cmd-1` … `cmd-9` |
 | `workspace::FocusPane { dir }` | `ctrl-shift-<стрелка>` | `cmd-alt-<стрелка>` |
 | `workspace::MoveTabToPane { dir }` | `ctrl-shift-alt-<стрелка>` | `cmd-alt-shift-<стрелка>` |
 | `workspace::MoveTabToWindow { window }` | палитра | палитра |

@@ -102,7 +102,7 @@ impl CommandSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Args {
     None,
-    /// A bare value: `["workspace::ActivateTab", 3]`. The name is the slot the
+    /// A bare value: `["sessions::ShowNth", 3]`. The name is the slot the
     /// value goes into in the label.
     Value(&'static str, ArgType),
     /// An object: `["workspace::FocusPane", { "dir": "left" }]`.
@@ -267,8 +267,6 @@ commands! {
         PreviousTab () needs [Tab] => "cmd-workspace-previous-tab";
         MoveTabLeft () needs [Tab] => "cmd-workspace-move-tab-left";
         MoveTabRight () needs [Tab] => "cmd-workspace-move-tab-right";
-        /// Counted from 1; nine is the last tab, however many there are.
-        ActivateTab (n: u64), hidden => "cmd-workspace-activate-tab";
         /// By geometry, not by the layout tree (W11).
         FocusPane { dir: Direction } => [dir:
             "up" => "cmd-workspace-focus-pane-up",
@@ -510,17 +508,17 @@ mod tests {
             assert!(check_args(focus, way.args.as_ref()).is_ok());
         }
         assert_eq!(command("terminal::Copy").unwrap().invocations().len(), 1);
-        assert!(command("workspace::ActivateTab").unwrap().invocations().is_empty());
+        assert!(command("sessions::ShowNth").unwrap().invocations().is_empty());
     }
 
     #[test]
     fn arguments_are_checked_against_the_declaration() {
-        let tab = command("workspace::ActivateTab").unwrap();
-        assert!(check_args(tab, Some(&json!(3))).is_ok());
-        assert!(check_args(tab, Some(&json!("3"))).is_err());
+        let row = command("sessions::ShowNth").unwrap();
+        assert!(check_args(row, Some(&json!(3))).is_ok());
+        assert!(check_args(row, Some(&json!("3"))).is_err());
         assert_eq!(
-            check_args(tab, None),
-            Err(ArgumentError::Missing { example: "[\"workspace::ActivateTab\", 1]".to_string() })
+            check_args(row, None),
+            Err(ArgumentError::Missing { example: "[\"sessions::ShowNth\", 1]".to_string() })
         );
 
         let focus = command("workspace::FocusPane").unwrap();

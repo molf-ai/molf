@@ -83,6 +83,17 @@ impl Showing {
         });
     }
 
+    /// The address of the link under `at`, if the phone may open it (T8):
+    /// an OSC 8 address or a URL in the text, by the window's rules. A
+    /// `file://` address never is: it names a file on the daemon's disk,
+    /// and the phone is never that machine.
+    pub(crate) fn link_at(&self, at: Pos) -> Option<String> {
+        let row = self.replica.line_at(at.row)?;
+        molf_client::links::link_at(row, at.col, "")
+            .map(|link| link.url)
+            .filter(|url| !url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://")))
+    }
+
     pub(crate) fn select_extend(&mut self, to: Pos, side: Side) {
         let cols = self.replica.screen.cols;
         let row = self.replica.line_at(to.row).cloned();

@@ -92,13 +92,18 @@ pub(crate) fn terminal(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     std::thread::sleep(Duration::from_secs(1));
 
     // A program with the mouse (D107): the swipe is its wheel — `cat -v`
-    // shows the SGR reports, wheel up is button 64 — and CTRL+c ends it.
+    // shows the SGR reports, wheel up is button 64 — a tap its click, and
+    // CTRL+c ends it.
     desk.type_line(&term, "printf '\\033[?1000h\\033[?1006h'; cat -v")?;
     std::thread::sleep(Duration::from_secs(1));
     emulator.swipe_tag("TerminalView", 300)?;
     // As the dump writes `<`.
     emulator.wait_for_text("^[[&lt;64;")?;
+    // A tap is its click (MB12): the left button, button 0, pressed and
+    // let go. The keyboard comes from its key in the rows.
     emulator.tap_tag("TerminalView")?;
+    emulator.wait_for_text("^[[&lt;0;")?;
+    emulator.tap_tag("key-KEYBOARD")?;
     emulator.tap_text("CTRL")?;
     emulator.type_text("c")?;
     // The desk types over its own connection: before `^C` is through, the

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Items of the selection menu (T8) -->
+    <item name="copy_link" type="id" />
+</resources>

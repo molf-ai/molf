@@ -129,14 +129,14 @@ fn returning_to_an_agents_tab_marks_it_seen_once(cx: &mut TestAppContext) {
     agent_changed(cx, &daemon, 1, molf_proto::AgentState::Done);
     assert_eq!(marked(&daemon), 0, "out of sight, nobody has looked");
     let mut cx = VisualTestContext::from_window(window, cx);
-    cx.simulate_keystrokes("alt-1");
+    cx.simulate_keystrokes("ctrl-1");
     cx.run_until_parked();
     assert_eq!(marked(&daemon), 1);
     let seen = cx.update(|_, cx| shell::shell(cx).read(cx).session(SessionId::new(0, 1)).and_then(|s| s.agent.clone()));
     assert!(seen.is_some_and(|agent| agent.seen), "the daemon's answer is taken in");
 
-    cx.simulate_keystrokes("alt-2");
-    cx.simulate_keystrokes("alt-1");
+    cx.simulate_keystrokes("ctrl-2");
+    cx.simulate_keystrokes("ctrl-1");
     cx.run_until_parked();
     assert_eq!(marked(&daemon), 1, "seen once is seen");
 }

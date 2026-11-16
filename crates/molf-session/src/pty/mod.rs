@@ -30,6 +30,14 @@ fn default_env(id: PtyId) -> Vec<(String, String)> {
         ("COLORTERM".to_string(), "truecolor".to_string()),
         ("TERM_PROGRAM".to_string(), "molf".to_string()),
         ("TERM_PROGRAM_VERSION".to_string(), env!("CARGO_PKG_VERSION").to_string()),
+        // Programs cannot ask a terminal whether it shows OSC 8 links: no
+        // query, no terminfo capability exists, and the libraries agents use
+        // (supports-hyperlinks in npm and Rust, opentui, Claude Code's own
+        // check) keep closed lists of terminal names. This is the one switch
+        // all of them read. Without links an agent cuts a long address over
+        // several rows of plain text, and neither a click nor a copy gets it
+        // whole. `FORCE_HYPERLINK=0` in the shell's profile turns it off.
+        ("FORCE_HYPERLINK".to_string(), "1".to_string()),
         ("MOLF_SESSION".to_string(), id.0.to_string()),
     ]
 }

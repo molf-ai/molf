@@ -4,6 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,6 +71,12 @@ interface TerminalActions {
     fun scroll(rows: Float, col: Int, row: Int): ScrollPosition?
     /// The finger is off: the picture comes to rest on a whole row.
     fun settle(): ScrollPosition?
+    /// A tap on the cell (`col`, `row`) of the screen: `true` when it was
+    /// the program's click — it has the mouse — and so not the keyboard.
+    fun tap(col: Int, row: Int): Boolean
+    /// The link at `col` cells — fractional — on the absolute row `row`,
+    /// for the phone to open (T8).
+    fun linkAt(col: Float, row: ULong): String?
     // The selection (T5): the core holds it, answers where it is now.
     fun selectWord(col: Float, row: ULong): SelectionSnapshot?
     fun selectExtend(col: Float, row: ULong): SelectionSnapshot?
@@ -81,6 +90,7 @@ interface TerminalActions {
 /// The Terminal screen (mockups 3 and 4): the session in the bar with its
 /// agent's state, the screen, the text line when asked for, and the two
 /// rows of extra keys right above the keyboard.
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TerminalScreen(
     session: SessionRow?,
@@ -112,6 +122,7 @@ fun TerminalScreen(
     val ctrl = sticky.value and 2 != 0
     val alt = sticky.value and 4 != 0
     var terminal by remember { mutableStateOf<TerminalView?>(null) }
+    val keyboardShown = WindowInsets.isImeVisible
     // The keyboard's target is the terminal unless the text line is open.
     // Taken once when that changes, never on a frame: a frame comes with
     // every screen, and a running agent sends them without pause, so a
@@ -159,6 +170,8 @@ fun TerminalScreen(
                             override fun onKey(key: String, mods: Int, text: String?) = actions.key(key, mods, text)
                             override fun onScroll(rows: Float, col: Int, row: Int) = actions.scroll(rows, col, row)
                             override fun onSettle() = actions.settle()
+                            override fun onTap(col: Int, row: Int) = actions.tap(col, row)
+                            override fun linkAt(col: Float, row: ULong) = actions.linkAt(col, row)
                             override fun onSelectWord(col: Float, row: ULong) = actions.selectWord(col, row)
                             override fun onSelectExtend(col: Float, row: ULong) = actions.selectExtend(col, row)
                             override fun onSelectHold(end: Boolean) = actions.selectHold(end)
@@ -209,10 +222,19 @@ fun TerminalScreen(
             voice = voice,
             onMic = onMic,
             onKey = { key, popup ->
-                when (if (popup != null) KeyRole.TEXT else key.role) {
+                // A popup is a key by the same names: `HOME` under ← is
+                // the key, `|` under - is typed (MB6).
+                when (if (popup != null) key.popupRole ?: KeyRole.TEXT else key.role) {
                     KeyRole.CTRL -> sticky.value = sticky.value xor 2
                     KeyRole.ALT -> sticky.value = sticky.value xor 4
                     KeyRole.SHIFT -> sticky.value = sticky.value xor 1
+                    KeyRole.KEYBOARD -> when {
+                        keyboardShown -> terminal?.hideKeyboard()
+                        // The keyboard the key brings is the terminal's;
+                        // the text line had its own.
+                        textLine -> onTextLine(false)
+                        else -> terminal?.showKeyboard()
+                    }
                     KeyRole.ENGINE, KeyRole.TEXT -> {
                         terminal?.endSelection()
                         val mods = sticky.value
@@ -384,13 +406,17 @@ private fun ExtraKey(key: ExtraKeyInfo, active: Boolean, modifier: Modifier, onP
             .testTag("key-${key.key}"),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            keyLabel(key.key),
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 12.sp,
-            color = if (active) Ayu.bg else Ayu.text,
-            textAlign = TextAlign.Center,
-        )
+        if (key.role == KeyRole.KEYBOARD) {
+            Icon(painterResource(R.drawable.ic_keyboard), contentDescription = stringResource(R.string.keyboard), tint = Ayu.text)
+        } else {
+            Text(
+                keyLabel(key.key),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 12.sp,
+                color = if (active) Ayu.bg else Ayu.text,
+                textAlign = TextAlign.Center,
+            )
+        }
         key.popup?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, fontSize = 9.sp, color = Ayu.dim, modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 5.dp))
         }

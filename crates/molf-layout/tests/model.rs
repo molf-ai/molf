@@ -218,8 +218,8 @@ fn closing_a_window_hides_its_tabs() {
     assert_eq!(ws.active_window(), first_window(&ws));
 }
 
-/// Acceptance 6: next/previous round the group, `alt-3`; moving the tab is the
-/// list's business (D123), tested with the window.
+/// Acceptance 6: next/previous round the group; moving the tab is the list's
+/// business (D123), tested with the window. Tabs have no numbers (D354).
 #[test]
 fn keyboard_walks_and_moves_tabs() {
     let (mut ws, tabs) = with_tabs(4);
@@ -229,14 +229,6 @@ fn keyboard_walks_and_moves_tabs() {
     assert_eq!(ws.selected_tab(w), Some(tabs[0]), "next wraps round");
     ws.cycle(w, -1).unwrap();
     assert_eq!(ws.selected_tab(w), Some(tabs[3]));
-    ws.activate_nth(w, 3).unwrap();
-    assert_eq!(ws.selected_tab(w), Some(tabs[2]));
-    ws.activate_nth(w, 7).unwrap();
-    assert_eq!(ws.selected_tab(w), Some(tabs[2]), "past the end does nothing");
-    ws.activate_nth(w, 0).unwrap();
-    assert_eq!(ws.selected_tab(w), Some(tabs[2]), "nor does zero");
-    ws.activate_nth(w, 9).unwrap();
-    assert_eq!(ws.selected_tab(w), Some(tabs[3]), "nine is the last tab");
     ws.check().unwrap();
 }
 
@@ -569,7 +561,6 @@ fn the_revision_moves_only_when_the_layout_does() {
         assert!(ws.move_tab(tabs[1], Place::Window(molf_layout::WindowId(999))).is_err())
     });
     still(&mut ws, "no neighbour above", &|ws| ws.focus(w, Side::Up).unwrap());
-    still(&mut ws, "tab zero", &|ws| ws.activate_nth(w, 0).unwrap());
 
     let before = ws.revision();
     ws.close_tab(tabs[1]).unwrap();

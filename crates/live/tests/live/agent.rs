@@ -84,7 +84,7 @@ fn agent() {
     assert!(!with_agent(&app, session).unwrap().agent.unwrap().seen, "nobody has looked yet");
 
     // Looking at it in the focused window is what marks it seen.
-    app.key("alt+1");
+    app.key("ctrl+1");
     wait_until("the session marked seen", SOON, || {
         with_agent(&app, session).filter(|s| s.agent.as_ref().is_some_and(|a| a.seen))
     });

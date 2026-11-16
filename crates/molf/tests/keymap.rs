@@ -53,10 +53,10 @@ fn every_command_is_an_action_and_every_action_of_ours_is_a_command(cx: &mut Tes
 #[gpui_kit::test]
 fn gpui_reads_arguments_the_way_the_registry_describes_them(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        use molf_keymap::actions::{terminal::SendKeystroke, workspace};
+        use molf_keymap::actions::{sessions, terminal::SendKeystroke, workspace};
 
-        let tab = cx.build_action("workspace::ActivateTab", Some(json!(3))).unwrap();
-        assert!(tab.partial_eq(&workspace::ActivateTab(3)));
+        let row = cx.build_action("sessions::ShowNth", Some(json!(3))).unwrap();
+        assert!(row.partial_eq(&sessions::ShowNth(3)));
 
         let focus = cx.build_action("workspace::FocusPane", Some(json!({ "dir": "left" }))).unwrap();
         assert!(focus.partial_eq(&workspace::FocusPane { dir: molf_keymap::Direction::Left }));
@@ -67,7 +67,7 @@ fn gpui_reads_arguments_the_way_the_registry_describes_them(cx: &mut TestAppCont
         // What the registry refuses, GPUI refuses too.
         assert!(cx.build_action("workspace::FocusPane", Some(json!({ "dir": "west" }))).is_err());
         assert!(cx.build_action("workspace::FocusPane", Some(json!({ "dir": "up", "x": 1 }))).is_err());
-        assert!(cx.build_action("workspace::ActivateTab", Some(json!("three"))).is_err());
+        assert!(cx.build_action("sessions::ShowNth", Some(json!("three"))).is_err());
     });
 }
 

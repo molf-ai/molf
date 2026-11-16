@@ -100,6 +100,14 @@ impl Core {
         self.with_link_value(&host, |link| link.swipe(SessionId(session), incarnation, rows, col, row))?.map(Into::into)
     }
 
+    /// A tap over the cell (`col`, `row`) of the screen: the program's
+    /// click while it has the mouse, answered `true`; `false` leaves the
+    /// tap to the interface — the keyboard (`HostLink::tap`).
+    pub fn tap(&self, host: String, session: u64, col: u16, row: u16) -> bool {
+        let incarnation = self.incarnation(&host, session);
+        self.with_link_value(&host, |link| link.tap(SessionId(session), incarnation, col, row)).unwrap_or(false)
+    }
+
     /// The finger is off and no fling carries the picture: it comes to rest
     /// on a whole row.
     pub fn scroll_settle(&self, host: String, session: u64) -> Option<ScrollPosition> {
@@ -112,6 +120,15 @@ impl Core {
     pub fn select_word(&self, host: String, session: u64, col: f32, row: u64) -> Option<SelectionSnapshot> {
         let (at, side) = point(col, row);
         self.with_link_value(&host, |link| link.select_word(SessionId(session), at, side))?.map(Into::into)
+    }
+
+    /// The link at `col` cells from the left edge — fractional — on the
+    /// absolute row `row`, for a tap to open in the phone's browser (T8).
+    /// Asked before `tap`: a link is the person's even while the program
+    /// has the mouse, as with the modifier in the window.
+    pub fn link_at(&self, host: String, session: u64, col: f32, row: u64) -> Option<String> {
+        let (at, _) = point(col, row);
+        self.with_link_value(&host, |link| link.showing(SessionId(session), |showing| showing.link_at(at)))??
     }
 
     /// The finger that made the selection, or holds a handle, moved: the

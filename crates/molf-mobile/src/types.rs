@@ -98,13 +98,17 @@ impl From<(molf_proto::Pos, molf_proto::Pos)> for SelectionSnapshot {
 }
 
 /// A key of the rows (MB6): its name as daemon.json writes it, what a
-/// swipe up types, and what a tap is — the interface draws it and holds the
-/// modifiers, and hands the rest to `Core::extra_key`.
+/// swipe up gives, and what each of them is — the interface draws it,
+/// holds the modifiers and the keyboard, and hands the rest to
+/// `Core::extra_key`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ExtraKeyInfo {
     pub key: String,
     pub popup: Option<String>,
     pub role: KeyRole,
+    /// What the popup is, by the same names as a key: `HOME` under `←` is
+    /// the key, `|` under `-` is typed.
+    pub popup_role: Option<KeyRole>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -117,6 +121,10 @@ pub enum KeyRole {
     Ctrl,
     Alt,
     Shift,
+    /// `KEYBOARD`: shows the system keyboard, or hides it. A tap on the
+    /// screen of a program with the mouse is its click (MB12), so the
+    /// keyboard needs a key of its own there.
+    Keyboard,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -455,15 +463,27 @@ impl KeyRole {
             "CTRL" => KeyRole::Ctrl,
             "ALT" => KeyRole::Alt,
             "SHIFT" => KeyRole::Shift,
+            "KEYBOARD" => KeyRole::Keyboard,
             _ if engine_key(name).is_some() => KeyRole::Engine,
             _ => KeyRole::Text,
         }
     }
 }
 
+impl ExtraKeyInfo {
+    fn new(key: &str, popup: Option<&str>) -> Self {
+        ExtraKeyInfo {
+            key: key.to_string(),
+            popup: popup.map(str::to_string),
+            role: KeyRole::of(key),
+            popup_role: popup.map(KeyRole::of),
+        }
+    }
+}
+
 impl From<&ExtraKey> for ExtraKeyInfo {
     fn from(key: &ExtraKey) -> Self {
-        ExtraKeyInfo { key: key.key.clone(), popup: key.popup.clone(), role: KeyRole::of(&key.key) }
+        ExtraKeyInfo::new(&key.key, key.popup.as_deref())
     }
 }
 
@@ -480,13 +500,7 @@ impl ExtraKeyRow {
             .extra_keys
             .iter()
             .map(|row| {
-                row.iter()
-                    .map(|key| ExtraKeyInfo {
-                        key: key.key().to_string(),
-                        popup: key.popup().map(str::to_string),
-                        role: KeyRole::of(key.key()),
-                    })
-                    .collect()
+                row.iter().map(|key| ExtraKeyInfo::new(key.key(), key.popup())).collect()
             })
             .map(|keys| ExtraKeyRow { keys })
             .collect()
@@ -599,6 +613,7 @@ mod tests {
         assert_eq!(KeyRole::of("ctrl"), KeyRole::Ctrl);
         assert_eq!(KeyRole::of("UP"), KeyRole::Engine);
         assert_eq!(KeyRole::of("-"), KeyRole::Text);
+        assert_eq!(KeyRole::of("keyboard"), KeyRole::Keyboard);
     }
 
     /// MB6: before a daemon's rows, daemon.jsonc's, with their roles.
@@ -609,7 +624,12 @@ mod tests {
         let first = &rows[0].keys;
         assert_eq!((first[0].key.as_str(), first[0].role), ("ESC", KeyRole::Engine));
         assert_eq!((first[2].key.as_str(), first[2].popup.as_deref(), first[2].role), ("-", Some("|"), KeyRole::Text));
+        assert_eq!(first[2].popup_role, Some(KeyRole::Text));
+        assert_eq!((first[3].key.as_str(), first[3].role), ("KEYBOARD", KeyRole::Keyboard));
         assert_eq!(rows[1].keys[1].role, KeyRole::Ctrl);
+        // HOME gave its place to the keyboard and went under ←, as a key.
+        let left = &rows[1].keys[3];
+        assert_eq!((left.key.as_str(), left.popup.as_deref(), left.popup_role), ("LEFT", Some("HOME"), Some(KeyRole::Engine)));
     }
 
     /// D149: the host home shows — asked, else kept, else the first.

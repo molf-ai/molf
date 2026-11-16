@@ -560,18 +560,22 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
 
     // A program with the mouse (D107): the swipe is its wheel, pressed
     // once a row over the finger's cell, and the viewport stays put.
+    // Without the mouse a tap is the interface's: nothing is sent.
+    assert!(!core.tap(host.clone(), session.id.0, 3, 2));
     core.paste(host.clone(), session.id.0, "printf '\\033[?1000h\\033[?1006h'; cat -v".into());
     core.key(host.clone(), session.id.0, "enter".into(), 0, None);
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.mouse)), "mouse mode not seen");
     core.scroll(host.clone(), session.id.0, -1.5, 3, 2);
     core.scroll(host.clone(), session.id.0, -0.5, 3, 2);
     core.scroll(host.clone(), session.id.0, 1.0, 3, 2);
+    // A tap is its click there: the left button pressed and let go (MB12).
+    assert!(core.tap(host.clone(), session.id.0, 3, 2));
     // `cat -v` prints them once the line ends. Linux's tty shows them as
     // they come too (`echoctl`); Cygwin's console under ConPTY echoes no
     // mouse report (seen on the Windows stand), so the line is ended here.
     core.key(host.clone(), session.id.0, "enter".into(), 0, None);
     assert!(
-        until(|| screen_text(&core, &host, session.id.0).contains("^[[<64;4;3M^[[<64;4;3M^[[<65;4;3M")),
+        until(|| screen_text(&core, &host, session.id.0).contains("^[[<64;4;3M^[[<64;4;3M^[[<65;4;3M^[[<0;4;3M^[[<0;4;3m")),
         "{}",
         screen_text(&core, &host, session.id.0)
     );
@@ -1229,6 +1233,47 @@ fn until_some<T>(mut check: impl FnMut() -> Option<T>) -> T {
         found.is_some()
     }));
     found.unwrap()
+}
+
+/// T8 on the phone: a tap on a link opens it in the phone's browser. A URL in
+/// the text and an OSC 8 address are links; a file on the daemon's disk is
+/// not.
+#[test]
+fn a_link_under_the_finger_is_the_phones_to_open() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let (core, _) = phone(Arc::new(MemoryStorage::default()));
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    let id = session.id.0;
+    core.attach(host.clone(), id, 40, 20);
+    assert!(until(|| core.screen(host.clone(), id).is_some_and(|s| s.cols == 40)));
+    core.paste(
+        host.clone(),
+        id,
+        "printf 'go https://x.io/a\\n\\e]8;;https://y.io/b\\e\\\\why\\e]8;;\\e\\\\\\n\\e]8;;file:///etc/hosts\\e\\\\hosts\\e]8;;\\e\\\\\\n'"
+            .into(),
+    );
+    core.key(host.clone(), id, "enter".into(), 0, None);
+    // The command echoes the same words, wrapped: rows are found whole.
+    let row_of = |text: &str| {
+        let screen = core.screen(host.clone(), id)?;
+        screen.rows.iter().enumerate().find_map(|(index, row)| {
+            let here: String = row.spans.iter().map(|sp| sp.text.as_str()).collect();
+            (here.trim_end() == text).then(|| screen.first_row + index as u64)
+        })
+    };
+    assert!(until(|| row_of("hosts").is_some()), "{}", screen_text(&core, &host, id));
+    let url_row = row_of("go https://x.io/a").unwrap();
+    assert_eq!(core.link_at(host.clone(), id, 5.5, url_row).as_deref(), Some("https://x.io/a"));
+    assert_eq!(core.link_at(host.clone(), id, 0.5, url_row), None, "beside it, none");
+    let why = row_of("why").unwrap();
+    assert_eq!(core.link_at(host.clone(), id, 1.5, why).as_deref(), Some("https://y.io/b"));
+    let hosts = row_of("hosts").unwrap();
+    assert_eq!(core.link_at(host.clone(), id, 1.5, hosts), None, "the daemon's file is not the phone's");
 }
 
 #[test]

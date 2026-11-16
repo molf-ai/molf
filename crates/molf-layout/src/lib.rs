@@ -764,21 +764,6 @@ impl Workspace {
         })
     }
 
-    /// `ActivateTab { n }`, counted from 1 in the active group; nine is the
-    /// last tab however many there are, as in browsers. A number past the end,
-    /// or zero, does nothing.
-    pub fn activate_nth(&mut self, window: WindowId, n: usize) -> Result<(), Error> {
-        self.change(|ws| {
-            let tabs = ws.window(window).ok_or(Error::NoSuchWindow(window))?.active().tabs();
-            let index = if n == 9 { tabs.len().checked_sub(1) } else { n.checked_sub(1) };
-            let tab = index.and_then(|i| tabs.get(i)).map(|t| t.id);
-            match tab {
-                Some(tab) => ws.select(tab),
-                None => Ok(()),
-            }
-        })
-    }
-
     /// `NextTab` / `PreviousTab`: round the active group.
     pub fn cycle(&mut self, window: WindowId, delta: isize) -> Result<(), Error> {
         self.change(|ws| {

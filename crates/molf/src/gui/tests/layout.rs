@@ -55,9 +55,9 @@ fn a_row_dropped_on_a_tab_lands_where_the_tab_is(cx: &mut TestAppContext) {
     assert_eq!(terminal_groups(&model(cx), 0), 1, "no split on the way");
 }
 
-/// Acceptance 6: next round the strip, `alt-3`, moving the tab; the cross
-/// hides the tab of a session a program runs in and ends one at its prompt
-/// (D289).
+/// Acceptance 6: next round the strip, `ctrl-3` (the list's row, D354), moving
+/// the tab; the cross hides the tab of a session a program runs in and ends
+/// one at its prompt (D289).
 #[gpui_kit::test]
 fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
@@ -72,13 +72,13 @@ fn the_keyboard_walks_moves_and_hides_tabs(cx: &mut TestAppContext) {
     assert_eq!(selected(cx), 1, "round the strip");
     cx.simulate_keystrokes(window, "ctrl-pageup");
     assert_eq!(selected(cx), 4);
-    cx.simulate_keystrokes(window, "alt-3");
-    assert_eq!(selected(cx), 3);
+    cx.simulate_keystrokes(window, "ctrl-3");
+    assert_eq!(selected(cx), 3, "the third row of the list");
     cx.simulate_keystrokes(window, "ctrl-shift-pagedown");
     assert_eq!(order(&model(cx)), vec![1, 2, 4, 3]);
     assert_eq!(sessions(cx), vec![1, 2, 4, 3], "the list moved with the tab (D123)");
-    cx.simulate_keystrokes(window, "alt-9");
-    assert_eq!(selected(cx), 3, "nine is the last tab");
+    cx.simulate_keystrokes(window, "ctrl-9");
+    assert_eq!(selected(cx), 3, "nine is the ninth row, not the last; past the list, nothing");
 
     // A program runs in 2: its cross only hides the tab.
     let ws = model(cx);
@@ -158,7 +158,7 @@ fn the_macos_defaults_drive_the_same_actions(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "cmd-2");
     let ws = model(cx);
     let shown = ws.selected_session(ws.windows()[0].id).expect("a terminal in front");
-    assert_eq!(order(&ws)[1], shown.id, "cmd-2: the second tab of the group");
+    assert_eq!(order(&ws)[1], shown.id, "cmd-2: the second row of the list");
     cx.simulate_keystrokes(window, "cmd-w");
     assert_eq!(terminal_tabs(&model(cx), 0), 3, "cmd-w: the tab closed");
     assert!(!sessions(cx).contains(&shown.id), "and the session at its prompt ended (D289)");

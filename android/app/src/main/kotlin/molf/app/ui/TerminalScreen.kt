@@ -74,6 +74,9 @@ interface TerminalActions {
     /// A tap on the cell (`col`, `row`) of the screen: `true` when it was
     /// the program's click — it has the mouse — and so not the keyboard.
     fun tap(col: Int, row: Int): Boolean
+    /// The link at `col` cells — fractional — on the absolute row `row`,
+    /// for the phone to open (T8).
+    fun linkAt(col: Float, row: ULong): String?
     // The selection (T5): the core holds it, answers where it is now.
     fun selectWord(col: Float, row: ULong): SelectionSnapshot?
     fun selectExtend(col: Float, row: ULong): SelectionSnapshot?
@@ -168,6 +171,7 @@ fun TerminalScreen(
                             override fun onScroll(rows: Float, col: Int, row: Int) = actions.scroll(rows, col, row)
                             override fun onSettle() = actions.settle()
                             override fun onTap(col: Int, row: Int) = actions.tap(col, row)
+                            override fun linkAt(col: Float, row: ULong) = actions.linkAt(col, row)
                             override fun onSelectWord(col: Float, row: ULong) = actions.selectWord(col, row)
                             override fun onSelectExtend(col: Float, row: ULong) = actions.selectExtend(col, row)
                             override fun onSelectHold(end: Boolean) = actions.selectHold(end)

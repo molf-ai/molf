@@ -122,6 +122,9 @@ pub struct TerminalView {
     history_revision: u64,
     /// By absolute row.
     hovered_link: Option<(u64, Link)>,
+    /// A press opened a link: its release is not the program's either, which
+    /// never saw the press.
+    link_pressed: bool,
     /// The picture under the trackpad, ahead of the daemon's viewport by
     /// any fraction of a row (T6), and where it was last drawn from.
     scroller: Scroller,
@@ -158,6 +161,9 @@ pub struct TerminalView {
     /// connection to hear it on.
     #[cfg(test)]
     pub(crate) pasted: RefCell<Vec<String>>,
+    /// Mouse events sent to the program.
+    #[cfg(test)]
+    pub(crate) mice: std::cell::Cell<u32>,
 }
 
 impl gpui_kit::EventEmitter<TerminalEvent> for TerminalView {}
@@ -215,6 +221,7 @@ impl TerminalView {
             selecting: false,
             history_revision: 0,
             hovered_link: None,
+            link_pressed: false,
             scroller: Scroller::new(),
             at: ScrollView { top: 0, fraction: 0.0 },
             settle: None,
@@ -233,6 +240,8 @@ impl TerminalView {
             failed: Default::default(),
             #[cfg(test)]
             pasted: RefCell::default(),
+            #[cfg(test)]
+            mice: std::cell::Cell::new(0),
         }
     }
 
@@ -469,6 +478,17 @@ impl TerminalView {
         self.on_view
     }
 
+    /// The window position of the middle of a cell of the picture, as last
+    /// laid out.
+    #[cfg(test)]
+    pub(crate) fn cell_center(&self, col: u16, row: u16) -> gpui_kit::Point<Pixels> {
+        let geometry = self.geometry.get();
+        gpui_kit::point(
+            geometry.origin.x + geometry.cell_width * (col as f32 + 0.5),
+            geometry.origin.y + geometry.line_height * (row as f32 + 0.5),
+        )
+    }
+
     /// The marks' captions as this frame would draw them, by row of the
     /// picture.
     #[cfg(test)]
@@ -499,6 +519,10 @@ impl TerminalView {
         #[cfg(test)]
         if let InputEvent::Paste { data } = &event {
             self.pasted.borrow_mut().push(String::from_utf8_lossy(data).into_owned());
+        }
+        #[cfg(test)]
+        if let InputEvent::Mouse(_) = &event {
+            self.mice.set(self.mice.get() + 1);
         }
         if self.takes_input() {
             self.client.input(self.session, self.info.incarnation, event);

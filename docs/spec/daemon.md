@@ -129,7 +129,9 @@ and their recent output come back the next time you open molf.»
 
 **DM9. Оболочка** (архив DM11, T16–T17). `terminal.shell` из `daemon.json`,
 иначе `pw_shell`, затем `SHELL`, затем `/bin/sh`. Окружение — демона плюс
-`TERM`/`COLORTERM`/`TERM_PROGRAM` и маркеры интеграции.
+`TERM`/`COLORTERM`/`TERM_PROGRAM`, `FORCE_HYPERLINK=1` (ссылки OSC 8 у
+агентов, D353; `FORCE_HYPERLINK=0` в профиле оболочки выключает) и
+маркеры интеграции.
 
 **DM9a. Окружение демона — не того, кто его запустил** (D208). Демон
 переживает терминал, из которого его запустили, и иначе нёс бы его

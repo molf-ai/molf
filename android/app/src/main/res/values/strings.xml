@@ -148,4 +148,7 @@
     <!-- Where an entry is: the host, then the session -->
     <string name="activity_where">%1$s · %2$s</string>
     <string name="dismiss">Dismiss</string>
+
+    <!-- The menu of a selection begun on a link (T8) -->
+    <string name="copy_link">Copy link</string>
 </resources>

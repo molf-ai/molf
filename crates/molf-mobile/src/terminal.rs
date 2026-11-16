@@ -122,6 +122,15 @@ impl Core {
         self.with_link_value(&host, |link| link.select_word(SessionId(session), at, side))?.map(Into::into)
     }
 
+    /// The link at `col` cells from the left edge — fractional — on the
+    /// absolute row `row`, for a tap to open in the phone's browser (T8).
+    /// Asked before `tap`: a link is the person's even while the program
+    /// has the mouse, as with the modifier in the window.
+    pub fn link_at(&self, host: String, session: u64, col: f32, row: u64) -> Option<String> {
+        let (at, _) = point(col, row);
+        self.with_link_value(&host, |link| link.showing(SessionId(session), |showing| showing.link_at(at)))??
+    }
+
     /// The finger that made the selection, or holds a handle, moved: the
     /// moving end follows it — by words after a long press, by cells after
     /// `select_hold`.

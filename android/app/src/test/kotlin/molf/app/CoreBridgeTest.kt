@@ -855,6 +855,7 @@ private class ScriptedCore : CoreInterface {
         calls += "tap $host $session at $col,$row"
         return false
     }
+    override fun linkAt(host: String, session: ULong, col: Float, row: ULong): String? = null
     override fun scrollSettle(host: String, session: ULong): ScrollPosition? {
         calls += "scrollSettle $host $session"
         return null

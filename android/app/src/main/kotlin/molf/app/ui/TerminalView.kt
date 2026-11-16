@@ -1,13 +1,16 @@
 package molf.app.ui
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.net.Uri
 import android.text.InputType
 import android.util.Log
 import android.view.ActionMode
@@ -56,6 +59,9 @@ class TerminalView(context: Context) : View(context) {
         /// was the program's click (it has the mouse, D107), which leaves
         /// the keyboard as it was (MB12).
         fun onTap(col: Int, row: Int): Boolean
+        /// The address of the link at `col` cells — fractional — on the
+        /// absolute row `row`, if the phone may open it (T8).
+        fun linkAt(col: Float, row: ULong): String?
         /// CTRL or ALT held from the rows for the next key, and released.
         fun takeStickyMods(): Int
         /// A long press at `col` cells — fractional — on the absolute row
@@ -222,6 +228,14 @@ class TerminalView(context: Context) : View(context) {
                 endSelection()
                 return true
             }
+            // A tap on a link opens it in the phone's browser, before the
+            // program is asked: agents take the mouse for the whole session,
+            // and the window opens a link over it too (T8).
+            val link = screen?.let { textPoint(it, e.x, e.y) }?.let { (col, row) -> host?.linkAt(col, row) }
+            if (link != null) {
+                open(link)
+                return true
+            }
             // A program with the mouse takes the tap as its click — a tab,
             // a button — and the keyboard is the rows' key there (MB12).
             // A tap is a finger that did not move: a swipe never gets here.
@@ -234,7 +248,11 @@ class TerminalView(context: Context) : View(context) {
         override fun onLongPress(e: MotionEvent) {
             val snapshot = screen ?: return
             val (col, row) = textPoint(snapshot, e.x, e.y) ?: return
+            // Asked before the word is: the link is read off the rows as
+            // they are under the finger now.
+            val link = host?.linkAt(col, row)
             val made = host?.onSelectWord(col, row) ?: return
+            pressedLink = link
             selection = made
             growing = true
             selecting = e.x to e.y
@@ -523,6 +541,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private fun endSelectionUi() {
+        pressedLink = null
         growing = false
         selecting = null
         removeCallbacks(edgeScroll)
@@ -555,10 +574,17 @@ class TerminalView(context: Context) : View(context) {
         return true
     }
 
+    /// The link a long press began on: its address is whole even where the
+    /// program cut its text over several rows, and the menu offers it.
+    private var pressedLink: String? = null
+
     private val menuCallback = object : ActionMode.Callback2() {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             menu.add(Menu.NONE, android.R.id.copy, 0, android.R.string.copy)
             menu.add(Menu.NONE, android.R.id.paste, 1, android.R.string.paste)
+            // Opening is a tap's (T8); what a selection cannot take whole
+            // is the address, so that is the one item more.
+            if (pressedLink != null) menu.add(Menu.NONE, R.id.copy_link, 2, R.string.copy_link)
             return true
         }
 
@@ -570,6 +596,11 @@ class TerminalView(context: Context) : View(context) {
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
             when (item.itemId) {
                 android.R.id.copy -> copy()
+                R.id.copy_link -> {
+                    val link = pressedLink
+                    endSelection()
+                    if (link != null) clipboard().setPrimaryClip(ClipData.newPlainText(null, link))
+                }
                 android.R.id.paste -> {
                     val clip = clipboard().primaryClip?.takeIf { it.itemCount > 0 }
                     endSelection()
@@ -605,6 +636,15 @@ class TerminalView(context: Context) : View(context) {
         } else {
             shown.invalidateContentRect()
             shown.hide(0)
+        }
+    }
+
+    /// The phone's own handler for the address — the browser, a mail app —
+    /// as the system chooses it; nothing when there is none.
+    private fun open(url: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: ActivityNotFoundException) {
         }
     }
 

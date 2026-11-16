@@ -108,20 +108,25 @@ impl TerminalView {
     pub(super) fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         let Some(button) = wire_button(event.button) else { return };
+        // With the modifier, a click on a link opens it (T8) — before the
+        // program is asked, as in Ghostty: agents such as Claude Code take
+        // the mouse for the whole session, and a link that only opens with
+        // shift held as well is a link nobody finds. Only what `links`
+        // allows is a link at all; anywhere else the click is the program's.
+        if event.button == MouseButton::Left
+            && event.modifiers.secondary()
+            && let Some((_, link)) = self.link_at(event.position, cx)
+        {
+            self.link_pressed = true;
+            cx.open_url(&link.url);
+            return;
+        }
         if self.for_program(event.modifiers.shift) {
             return self.report_mouse(MouseKind::Press, button, &event.modifiers, event.position, cx);
         }
         match event.button {
             MouseButton::Left => {
-                // With the modifier, a click on a link opens it; without, a
-                // click is a selection (T8). Only what `links` allows is a
-                // link at all.
-                if event.modifiers.secondary()
-                    && let Some((_, link)) = self.link_at(event.position, cx)
-                {
-                    cx.open_url(&link.url);
-                    return;
-                }
+                // Without the modifier, a click is a selection.
                 let (at, side) = self.pointer(event.position);
                 let cols = self.cols();
                 let row = self.row_at(at).cloned();
@@ -154,6 +159,10 @@ impl TerminalView {
 
     pub(super) fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.for_program(event.modifiers.shift) {
+            // The link under the modifier is shown while the program has the
+            // mouse too: a click there opens it rather than reaching the
+            // program.
+            self.hover(event.position, event.modifiers.secondary(), cx);
             let button = event.pressed_button.and_then(wire_button).unwrap_or(WireButton::None);
             return self.report_mouse(MouseKind::Motion, button, &event.modifiers, event.position, cx);
         }
@@ -189,6 +198,9 @@ impl TerminalView {
     }
 
     pub(super) fn on_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left && std::mem::take(&mut self.link_pressed) {
+            return;
+        }
         if self.for_program(event.modifiers.shift) {
             let Some(button) = wire_button(event.button) else { return };
             return self.report_mouse(MouseKind::Release, button, &event.modifiers, event.position, cx);

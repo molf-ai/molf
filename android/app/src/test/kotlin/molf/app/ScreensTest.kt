@@ -555,6 +555,7 @@ class ScreensTest {
         override fun scroll(rows: Float, col: Int, row: Int): ScrollPosition? = null
         override fun settle(): ScrollPosition? = null
         override fun tap(col: Int, row: Int): Boolean = false
+        override fun linkAt(col: Float, row: ULong): String? = null
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? = null
         override fun selectExtend(col: Float, row: ULong): SelectionSnapshot? = null
         override fun selectHold(end: Boolean): SelectionSnapshot? = null
@@ -565,7 +566,7 @@ class ScreensTest {
 
     /// A core that selects what it is told to: the path on row 95 for any
     /// long press, and remembers what the view asked.
-    private class Selecting(private val mouse: Boolean = false) : TerminalActions {
+    private class Selecting(private val mouse: Boolean = false, private val link: String? = null) : TerminalActions {
         val asked = mutableListOf<String>()
         var held: SelectionSnapshot? = null
         override fun resize(cols: Int, rows: Int) {}
@@ -581,6 +582,7 @@ class ScreensTest {
             asked += "tap $col $row"
             return mouse
         }
+        override fun linkAt(col: Float, row: ULong): String? = link
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? {
             asked += "word ${col.toInt()} $row"
             held = SelectionSnapshot(95u, 7u, 95u, 31u)
@@ -656,6 +658,23 @@ class ScreensTest {
         compose.onNodeWithTag("key-LEFT").performTouchInput { swipeUp() }
         compose.waitForIdle()
         assertEquals(listOf("tap 5 3", "key HOME"), actions.asked)
+    }
+
+    /// T8: a tap on a link opens it with the phone's own handler, and the
+    /// program, though it has the mouse, hears no click.
+    @Test
+    fun terminalTapOpensALink() {
+        val actions = Selecting(mouse = true, link = "https://example.com")
+        compose.setContent {
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = defaultKeys, actions = actions, onBack = {}, textLine = false, onTextLine = {}) }
+        }
+        compose.onNodeWithTag("terminal").performTouchInput { click(Offset(40f, 40f)) }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), actions.asked)
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val started = org.robolectric.Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(android.content.Intent.ACTION_VIEW, started?.action)
+        assertEquals("https://example.com", started?.dataString)
     }
 
     @Test

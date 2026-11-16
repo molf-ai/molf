@@ -417,6 +417,11 @@ class CoreBridge(
             return core.tap(t.host, t.session, col.toUShort(), row.toUShort())
         }
 
+        override fun linkAt(col: Float, row: ULong): String? {
+            val t = shown() ?: return null
+            return core.linkAt(t.host, t.session, col, row)
+        }
+
         // The selection is the core's; these only take a lock there, so
         // they answer on the caller's thread, in time for its frame.
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? {

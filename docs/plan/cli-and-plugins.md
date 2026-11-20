@@ -12,7 +12,7 @@
 
 ## Как это выглядит
 
-- **CLI поверх протокола:** `molf ls --json`, `molf new [--on HOST]
+- **CLI поверх протокола** (развитие — в [cli.md](cli.md)): `molf ls --json`, `molf new [--on HOST]
   [--cwd D] -- cmd`, `molf send ID "text"`, `molf wait ID --until
   needs-you`, `molf show ID`. Ожидание держит демон, без гонок у клиента.
 - **Плагин — ещё один клиент протокола** с ролью `plugin`: подписка на

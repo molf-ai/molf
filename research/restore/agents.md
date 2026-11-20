@@ -155,6 +155,9 @@ Claude — после `/clear` пришёл `clear`, без перезапуск
 | **herdr** (17 агентов, по команде `herdr integration install`) | скрипт в `~/.claude/hooks/`, запись в `settings.json` | скрипт и `SessionStart` в `~/.codex/hooks.json`, `[features] hooks = true`; доверие **не** обрабатывает, демон Codex — тоже | JS-плагин в `plugins/` и **TUI-плагин** в `tui.json` — работает в процессе в терминале, не в общем сервисе | хуки в `settings.json`/`hooks.json`/`config.toml`/`config.yaml`; pi, omp — файл расширения |
 | **orca** (14 с хуками, ставит сам) | хук в настройки | хук в `~/.codex/hooks.json` + доверие через `codex app-server` `config/batchWrite`; не вышло — своя копия `CODEX_HOME` (ссылки, копия `config.toml`, жёсткие ссылки на разговоры); демон Codex не учитывает; без хука — не продолжает | `OPENCODE_CONFIG_DIR` вкладки на папку-прослойку | pi — `PI_CODING_AGENT_DIR`-прослойка |
 | **paneflow** | — | хук в `.codex/` проекта, флаг в `config.toml` на время; номер для продолжения — поиск `rollout-*.jsonl` по папке | — | — |
+
+> **2026-11-20: строка про paneflow неверна.** Он ставит хук в `$CODEX_HOME/hooks.json` по манифесту и подменяет запуск на `codex --no-daemon`, а не ищет `rollout-*.jsonl` по папке.
+
 | **zeron, VS Code** | — | сами запускают `codex app-server` и знают номер из `thread/start` | — | — |
 | **tern, zed** | — | ничего | — | — |
 

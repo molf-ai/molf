@@ -45,6 +45,9 @@ pub struct Options {
     /// root, such as the stand-in agent's gates: the root does not exist
     /// before the launch, and a directory elsewhere would outlive the test.
     pub dirs_in_root: Vec<(String, String)>,
+    /// The window's own working directory, as a launcher would leave it;
+    /// the test's when `None`.
+    pub cwd: Option<PathBuf>,
 }
 
 /// `windows.json` as the window writes it: the layout's own type, so a change
@@ -136,6 +139,9 @@ impl App {
         let mut command = Command::new(&self.binary);
         command.args(self.dirs.as_args()).args(&self.options.args);
         self.apply(&mut command);
+        if let Some(cwd) = &self.options.cwd {
+            command.current_dir(cwd);
+        }
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr);
         self.window = Some(Proc::spawn("molf", &mut command));
         self.a11y = None;

@@ -136,6 +136,19 @@ fn two_at_once() {
     wait_until("the window that stayed is mapped", SOON, || (app.x.windows_of(stayed).len() == 1).then_some(()));
 }
 
+/// A window started by the Dock, Finder, a desktop launcher or the tray —
+/// in `/`, with no terminal behind it — opens its first terminal at home,
+/// not in the launcher's folder (S5, D357). It was `/` on macOS, where
+/// LaunchServices starts every app there.
+#[test]
+fn a_launcher_opens_at_home() {
+    let app = App::launch_with(Options { cwd: Some("/".into()), ..Options::default() });
+    let sessions = wait_until("the first terminal", STARTUP, || app.sessions().filter(|s| !s.is_empty()));
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).expect("a home");
+    let home = std::fs::canonicalize(&home).unwrap_or(home);
+    assert_eq!(sessions[0].cwd.0, home, "the first terminal's folder");
+}
+
 fn terminal_groups(layout: &molf_layout::Workspace) -> usize {
     layout.windows()[0].groups().filter(|g| g.tabs().iter().any(|t| t.session().is_some())).count()
 }

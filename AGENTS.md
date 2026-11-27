@@ -184,10 +184,6 @@ idea:
   hand it in. `Instant::now()` in a shell is not a finding; inside a rule it
   is.
 
-Tools that count such things were tried and are not part of the build
-(D358): their numbers found a few real spots and far more noise, and none of
-them replaces reading the code.
-
 **Measure before you diagnose.** "It lags" is a symptom, not a diagnosis. Take a
 stack sample or a timing breakdown first; hypotheses come after. This has
 already cost a day of chasing the wrong layer.

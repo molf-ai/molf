@@ -3,7 +3,7 @@
 //! about the picture this connection holds.
 
 use std::{
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -67,10 +67,9 @@ impl Connection {
             live.scroll(convert::scroll(to));
         }
         hub.read_history(&attachment.entry);
-        attachment.entry.dirty.store(true, Ordering::Release);
         // Rendered right here rather than on the next frame: this is the one
         // call a person makes with their hand on a wheel.
-        attachment.entry.render();
+        attachment.entry.render_now();
         Ok(())
     }
 
@@ -95,8 +94,7 @@ impl Connection {
         // that viewport's rows: the picture of it goes into the queue ahead
         // of the answer, or the window would mark the match on the rows it
         // had before the scroll.
-        entry.dirty.store(true, Ordering::Release);
-        entry.render();
+        entry.render_now();
         self.flush_screen(session);
         CallResult::Match { query_revision, found }
     }
@@ -106,7 +104,7 @@ impl Connection {
         if let Some(live) = entry.live() {
             live.search_close();
         }
-        entry.dirty.store(true, Ordering::Release);
+        entry.invalidate();
         self.hub.request_pump();
         Ok(())
     }
@@ -161,13 +159,12 @@ impl Connection {
         // A session nobody has answered for yet — one a new daemon restored
         // (DM13) — answers in the theme of whoever looks at it first.
         if let Some(theme) = self.theme
-            && entry.theme_of.load(Ordering::Acquire) == 0
+            && entry.theme_owner() == 0
         {
             self.hub.set_theme(&entry, self.client, theme);
         }
         entry.add_watcher(Watcher { client: self.client, waker: Arc::downgrade(&self.outbox.waker()), overscan });
-        entry.dirty.store(true, Ordering::Release);
-        entry.render();
+        entry.render_now();
 
         // A fresh tracker means the reply is a full screen, which is what
         // attaching is: the client has nothing, so patching is not on offer.

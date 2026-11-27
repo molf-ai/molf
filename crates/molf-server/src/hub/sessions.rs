@@ -3,15 +3,15 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
 };
 
-use molf_proto::{CallError, ErrorCode, Lifecycle, RefusedReason, SessionId, SessionInfo, Spawn, Theme, Update};
+use molf_proto::{CallError, ErrorCode, RefusedReason, SessionId, SessionInfo, Spawn, Theme, Update};
 use molf_session::Session;
 
 use super::{Hub, random_u64};
 use crate::{
-    entry::{Entry, Meta},
+    entry::{Begun, Entry, Meta},
     launch::{Launcher, Start},
     registry::{Registry, Removed},
 };
@@ -54,12 +54,13 @@ impl Hub {
                     cwd: crate::cwd::CwdTrack::new(cwd.clone()),
                     cols: request.cols,
                     rows: request.rows,
-                    theme: theme.map(|(_, theme)| theme),
                     ..Default::default()
                 },
             );
-            if let Some((client, _)) = theme {
-                entry.theme_of.store(client, Ordering::Release);
+            // No process yet: the theme only waits for the one about to
+            // start.
+            if let Some((client, theme)) = theme {
+                entry.set_theme(client, theme);
             }
             // Registered before the pty exists: a program that exits at once
             // still finds the record its exit belongs to (DM6). Nobody is told
@@ -111,19 +112,7 @@ impl Hub {
             return Err(CallError::new(ErrorCode::Missing).with_message(format!("{} is not a folder", cwd.display())));
         }
         let config = self.config();
-        let (incarnation, cols, rows, theme) = {
-            let mut meta = entry.meta.lock().unwrap();
-            let incarnation = entry.next_incarnation(&mut meta);
-            meta.lifecycle = Lifecycle::Running;
-            // The new shell may have no integration at all: its folder is
-            // polled again until it speaks for itself (T14).
-            meta.cwd.restart(cwd.clone());
-            meta.agent.reset();
-            // What the old program asked to see is not the new one's.
-            meta.notice = None;
-            meta.title.clear();
-            (incarnation, meta.cols, meta.rows, meta.theme)
-        };
+        let Begun { incarnation, cols, rows, theme } = entry.begin_incarnation(cwd.clone());
 
         let start = Start { cwd, program, args, cols, rows, theme };
         let mut launch = match desktop {
@@ -145,8 +134,7 @@ impl Hub {
             Err(error) => {
                 // The incarnation was counted for a process that never came:
                 // a process of an earlier one must not stay as if it were it.
-                entry.clear_live();
-                entry.meta.lock().unwrap().lifecycle = Lifecycle::Failed { reason: error.to_string() };
+                entry.start_failed(error.to_string());
                 Err(CallError::failed(error.to_string()))
             }
         }
@@ -206,8 +194,7 @@ impl Hub {
 
     pub fn rename(self: &Arc<Self>, id: SessionId, name: Option<String>) -> Result<(), CallError> {
         let entry = self.find(id)?;
-        entry.meta.lock().unwrap().user_name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
-        entry.kept_changed();
+        entry.rename(name);
         self.changed(&entry);
         self.note_later(&entry);
         Ok(())
@@ -243,11 +230,7 @@ impl Hub {
     /// notice, having been seen, is gone.
     pub fn mark_seen(self: &Arc<Self>, id: SessionId) -> Result<(), CallError> {
         let entry = self.find(id)?;
-        let changed = {
-            let mut meta = entry.meta.lock().unwrap();
-            meta.agent.mark_seen() | meta.notice.take().is_some()
-        };
-        if changed {
+        if entry.mark_seen() {
             self.changed(&entry);
             self.note_later(&entry);
         }
@@ -257,20 +240,7 @@ impl Hub {
     /// The interactive client's geometry (DM8). Not written down: the next
     /// window to show the session sets its own.
     pub fn resize(&self, entry: &Entry, cols: u16, rows: u16) {
-        if let Some(live) = entry.live() {
-            live.resize(cols, rows);
-        }
-        let resized = {
-            let mut meta = entry.meta.lock().unwrap();
-            let resized = (meta.cols, meta.rows) != (cols, rows);
-            meta.cols = cols;
-            meta.rows = rows;
-            resized
-        };
-        if resized {
-            entry.kept_changed();
-        }
-        entry.dirty.store(true, Ordering::Release);
+        entry.resize(cols, rows);
         self.request_pump();
     }
 
@@ -280,22 +250,9 @@ impl Hub {
     /// one of them answers — whoever typed there last, as the size follows
     /// whoever typed last (MB3), or the session's creator before that.
     pub fn set_theme(&self, entry: &Entry, client: u64, theme: Theme) {
-        entry.theme_of.store(client, Ordering::Release);
-        {
-            let mut meta = entry.meta.lock().unwrap();
-            if meta.theme == Some(theme) {
-                return;
-            }
-            meta.theme = Some(theme);
+        if entry.set_theme(client, theme) {
+            self.request_pump();
         }
-        if let Some(live) = entry.live() {
-            live.set_colors(crate::convert::to_rgb(theme.fg), crate::convert::to_rgb(theme.bg));
-            live.set_palette(theme.ansi.map(crate::convert::to_rgb));
-        }
-        // What of the palette is the program's own is told apart from the
-        // theme by value (`ghostty-vt`), so a frame may read otherwise now.
-        entry.dirty.store(true, Ordering::Release);
-        self.request_pump();
     }
 }
 

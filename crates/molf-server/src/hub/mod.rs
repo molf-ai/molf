@@ -44,11 +44,7 @@ mod settings;
 mod tests;
 
 use std::{
-    sync::{
-        Arc, Mutex, RwLock, Weak,
-        atomic::{AtomicBool, Ordering},
-        mpsc::Sender,
-    },
+    sync::{Arc, Mutex, RwLock, Weak, atomic::AtomicBool, mpsc::Sender},
     time::{Duration, Instant},
 };
 
@@ -234,7 +230,7 @@ impl Hub {
     /// once it holds still (DM11). Cheap on the output path: one atomic, and
     /// the compressor is woken only if it did not already know.
     pub fn touch_history(&self, entry: &Entry) {
-        if !entry.history_touched.swap(true, Ordering::AcqRel) {
+        if entry.touch_history() {
             self.compress.raise();
         }
     }
@@ -242,7 +238,7 @@ impl Hub {
     /// Pages of this session's history were read back: compress them again
     /// once it holds still, whatever the engine's token says.
     pub fn read_history(&self, entry: &Entry) {
-        entry.history_read.store(true, Ordering::Release);
+        entry.mark_history_read();
         self.compress.raise();
     }
 

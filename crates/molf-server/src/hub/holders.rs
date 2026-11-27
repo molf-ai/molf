@@ -8,11 +8,7 @@
 //! change from build to build; a note this build cannot read is a session
 //! without a name at the end of the list, never a session lost.
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, atomic::Ordering},
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use molf_proto::{Lifecycle, ProgramNotice, SessionId, Theme, Update};
 use molf_session::{Pending, PtyId, Refused, Session};
@@ -67,23 +63,24 @@ struct Note {
 
 impl Note {
     fn of(entry: &Entry, session: &Session) -> Vec<u8> {
-        let meta = entry.meta.lock().unwrap();
-        let note = NoteRef {
-            version: NOTE_VERSION,
-            order: entry.order,
-            incarnation: entry.incarnation(),
-            user_name: &meta.user_name,
-            agent_name: &meta.agent_name,
-            cwd: meta.cwd.cwd(),
-            title: &meta.title,
-            cols: meta.cols,
-            rows: meta.rows,
-            agent: &meta.agent,
-            theme: &meta.theme,
-            notice: &meta.notice,
-            read_until: session.fed(),
-        };
-        serde_json::to_vec(&note).unwrap_or_default()
+        entry.read(|meta| {
+            let note = NoteRef {
+                version: NOTE_VERSION,
+                order: entry.order,
+                incarnation: entry.incarnation(),
+                user_name: &meta.user_name,
+                agent_name: &meta.agent_name,
+                cwd: meta.cwd.cwd(),
+                title: &meta.title,
+                cols: meta.cols,
+                rows: meta.rows,
+                agent: &meta.agent,
+                theme: &meta.theme,
+                notice: &meta.notice,
+                read_until: session.fed(),
+            };
+            serde_json::to_vec(&note).unwrap_or_default()
+        })
     }
 
     fn read(blob: &[u8]) -> Option<Self> {
@@ -115,13 +112,13 @@ impl Hub {
     /// the second. One timer per session at a time; a silent session asks
     /// for none.
     pub(crate) fn note_later(self: &Arc<Self>, entry: &Arc<Entry>) {
-        if entry.note_due.swap(true, Ordering::AcqRel) {
+        if !entry.owe_note() {
             return;
         }
         let (hub, entry) = (Arc::downgrade(self), Arc::downgrade(entry));
         self.clock.after(NOTE_EVERY, move || {
             let (Some(_hub), Some(entry)) = (hub.upgrade(), entry.upgrade()) else { return };
-            entry.note_due.store(false, Ordering::Release);
+            entry.note_taken();
             if let Some(session) = entry.live() {
                 session.note(&Note::of(&entry, &session));
             }
@@ -342,8 +339,7 @@ impl Hub {
             rows: meta.rows.max(1),
             theme: meta.theme,
         };
-        let entry = Entry::with_order(id, meta, order);
-        entry.adopt_incarnation(&mut entry.meta.lock().unwrap(), incarnation);
+        let entry = Entry::taken_over(id, meta, order, incarnation);
         self.registry.lock().unwrap().register(entry.clone());
         let launch = self.launcher.shape(&self.config(), start);
         let listener = self.listener(&entry, incarnation);
@@ -358,15 +354,9 @@ impl Hub {
                     let nudged = session.clone();
                     self.clock.after(NUDGE_FOR, move || nudged.unnudge());
                 }
-                {
-                    let mut meta = entry.meta.lock().unwrap();
-                    meta.cols = session.size().cols;
-                    meta.rows = session.size().rows;
-                    if order == u64::MAX {
-                        meta.cwd = CwdTrack::new(session.cwd());
-                    }
-                }
-                entry.set_live(session, incarnation);
+                // Without a note the folder is the one the process is in.
+                let cwd = (order == u64::MAX).then(|| session.cwd());
+                entry.set_adopted(session, cwd);
                 self.note_now(&entry);
                 let mut registry = self.registry.lock().unwrap();
                 registry.list(id);

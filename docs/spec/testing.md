@@ -280,6 +280,12 @@ true`): `float_cmp` и `too_many_lines` с порогом 150 (`clippy.toml`;
 подменном сервере тестов `gui/notify.rs`: его аргументы — сигнатура
 протокола — и у `network_row` в `gui/settings/devices`.
 
+Линтеры структуры в сборку не входят (D358): deslop-please и cargo-pup
+опробованы на этом дереве и дали больше шума, чем находок; `acyclic_modules`
+из `li-kai/rust-lints` круги между соседними модулями нашёл точно, брать ли
+его — вопрос владельцу. Чему они научили, записано словами в `AGENTS.md`
+(«Whoever keeps a rule keeps the state it is about»).
+
 ## Команды
 
 ```sh

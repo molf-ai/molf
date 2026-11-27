@@ -76,10 +76,11 @@ pointer to details, not an import of the whole chapter.
   5. no padding, alignment or status glyphs inside the literal;
   6. slots are named (`{count}`, never `{}`).
 
-Diagnostics are `tracing` events (D102) — `warn!("state file not written:
-{error}")`, never `eprintln!`. Fields are named (`session = id`), the target
-is the module, and `MOLF_LOG=molf_server=debug` is how a developer turns a
-level up. `eprintln!` is left to what the CLI answers a person and to tests.
+Diagnostics are `tracing` events (D102) — `warn!(session = id.0, "state file
+not written: {error}")`, never `eprintln!`. What says which thing the event
+is about — a session, a host, a peer — is a named field, so that a log can be
+searched by it; the reason reads better inside the message. The target is the
+module, and `MOLF_LOG=molf_server=debug` is how a developer turns a level up. `eprintln!` is left to what the CLI answers a person and to tests.
 
 Write comments that explain **why**, not what. The code already says what it
 does; a comment earns its place by recording the reason a decision was made,
@@ -149,6 +150,43 @@ proof than a choice between two workable options — at minimum, a look at how t
 people who use that thing in production live with it. We have already paid for
 skipping that: a whole line of work was built on "WIT cannot express our tree",
 which was true about the naive form and false about the problem.
+
+**Whoever keeps a rule keeps the state it is about.** A type with an
+invariant — "a changed name is written to disk", "this counter moves only
+under that lock" — keeps its fields private and offers operations named by
+what happened: `entry.rename(name)`, not `entry.meta.lock().unwrap().user_name
+= …` followed by a `kept_changed()` that the next caller forgets. We had
+exactly that: a session's `Entry` in the daemon was a bag of public fields, a
+dozen files locked its metadata and set its flags, and each had to remember
+what follows from a change. Plain data stays plain: a record, a settings
+struct, a protocol message has public fields and no getters — hiding fields
+that guard nothing is noise, not structure. Three things follow from the same
+idea:
+
+- **One lock per decision.** Ask and act under the same lock. `if
+  x.lock().a() { x.lock().b() }` is two decisions with a gap between them,
+  and a change that lands in the gap makes the second one wrong — the look at
+  processes asked "has the agent's process died?" and then, under a new lock,
+  declared gone whichever agent was there by then. Two locks are right only
+  when time is meant to pass between them, and then something carries across
+  the gap what the second must check, as the report number in `CwdTrack`
+  does.
+- **Sibling modules do not depend on each other in a circle.** If `a` reads
+  a constant of `b` while `b` calls `a`, one of them is taking what the other
+  should hand it: pass it as an argument, or move it below both. `entry` read
+  the pump's frame time while the pump called `entry`; now the pump passes
+  its pace. The large circle among the window's views through `shell` is
+  known, and is not a model to follow.
+- **Rules take time and IO from outside; a shell may call the clock.**
+  `molf-core` and the holder's core never call `Instant::now`: time arrives
+  as an event or an argument, which is why their tests do not sleep. A
+  thread's loop, a connection, the hub are shells: they read the clock and
+  hand it in. `Instant::now()` in a shell is not a finding; inside a rule it
+  is.
+
+Tools that count such things were tried and are not part of the build
+(D358): their numbers found a few real spots and far more noise, and none of
+them replaces reading the code.
 
 **Measure before you diagnose.** "It lags" is a symptom, not a diagnosis. Take a
 stack sample or a timing breakdown first; hypotheses come after. This has

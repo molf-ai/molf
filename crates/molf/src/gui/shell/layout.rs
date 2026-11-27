@@ -399,7 +399,7 @@ impl Shell {
             .collect();
         let launch = (self.launch.start_dir.clone(), self.launch.cwd.take());
         let edge = self.list_edge();
-        let effects = self.layout.core.restore(saved, &numbers, self.table.sessions_mut(), launch, edge);
+        let effects = self.table.restore_layout(&mut self.layout.core, saved, &numbers, launch, edge);
         for tab in self.layout.model().sessions() {
             self.ensure_view(tab, cx);
         }

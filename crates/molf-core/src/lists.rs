@@ -57,12 +57,6 @@ impl<K: Key> Lists<K> {
         &self.sessions
     }
 
-    /// The list for the window's layout, which brings the saved order back
-    /// with the saved layout (`layout::Layout::restore`).
-    pub fn sessions_mut(&mut self) -> &mut Sessions<K> {
-        &mut self.sessions
-    }
-
     pub fn attention(&self) -> &Attention<K> {
         &self.attention
     }

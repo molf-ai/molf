@@ -27,8 +27,15 @@ fn a_flood_reaches_the_client() {
             .unwrap();
     framed.get_mut().set_read_timeout(Some(Duration::from_millis(50))).unwrap();
     let mut replica = ScreenReplica::default();
-    let attach =
-        Call::Attach { session: session.id, cols: 120, rows: 40, interval_ms: None, observer: false, overscan: 0 };
+    let attach = Call::Attach {
+        session: session.id,
+        cols: 120,
+        rows: 40,
+        interval_ms: None,
+        observer: false,
+        overscan: 0,
+        cell: None,
+    };
     framed.send(&ClientMessage::Request(Request { id: 1, call: attach })).unwrap();
     let go = InputEvent::Text { text: "\r".into() };
     framed.send(&ClientMessage::Input { input: Input(1, session.id, session.incarnation, go) }).unwrap();

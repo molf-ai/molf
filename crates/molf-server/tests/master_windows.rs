@@ -124,7 +124,7 @@ fn a_worker_ended_leaves_the_program_and_the_next_one_types_into_it_and_resizes_
     window.type_line(&after, "echo typed-after-the-crash");
     assert!(window.wait_for_text(after.id, &mut screen, "typed-after-the-crash"), "{}", text_of(&screen));
 
-    window.ok(Call::Resize { session: after.id, cols: 100, rows: 30, overscan: 0 });
+    window.ok(Call::Resize { session: after.id, cols: 100, rows: 30, overscan: 0, cell: None });
     window.type_line(&after, "mode con");
     assert!(
         until(|| {

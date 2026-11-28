@@ -92,9 +92,9 @@ impl Connection {
         // glance.
         if answers
             && let Some(attachment) = self.attachments.get(&session_id).filter(|a| !a.observer)
-            && entry.size() != (attachment.cols, attachment.rows)
+            && entry.size() != attachment.size
         {
-            self.hub.resize(&entry, attachment.cols, attachment.rows);
+            self.hub.resize(&entry, attachment.size);
         }
         if answers {
             entry.typed_by(self.client);

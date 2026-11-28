@@ -82,6 +82,7 @@ impl Observer {
             interval_ms: None,
             observer: true,
             overscan: 0,
+            cell: None,
         };
         let result = self.call(attach)?;
         // An observer that stayed attached would be sent every delta of the

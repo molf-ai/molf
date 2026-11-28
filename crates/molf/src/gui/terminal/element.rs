@@ -34,7 +34,7 @@ use molf_client::{
     search::Match,
     selection::{Selection, Side},
 };
-use molf_proto::{Cell, Cells, CursorShape, Line, Span, Theme, attrs};
+use molf_proto::{Cell, CellPixels, Cells, CursorShape, Line, Span, Theme, attrs};
 
 use super::view::TerminalView;
 
@@ -109,6 +109,9 @@ pub struct Snapshot {
     /// The size the view last asked the daemon for, and whether it has asked
     /// at all: the element tells the view only when the panel says otherwise.
     pub grid: (u16, u16),
+    /// The cell in device pixels the view last had (D363): `None` before
+    /// its first frame.
+    pub cell: Option<CellPixels>,
     pub fitted: bool,
     pub selection: Option<Selection>,
     pub matches: Rc<[Match]>,
@@ -256,6 +259,15 @@ fn shape(batch: Batch, metrics: Metrics, font_size: Pixels, window: &Window) -> 
     let force = batch.columns.map(|columns| metrics.cell_width * columns as f32);
     let shaped = window.text_system().shape_line(SharedString::from(batch.text), font_size, &batch.runs, force);
     (batch.col, shaped)
+}
+
+/// A cell in the pixels of the display the window is on (D363): what a
+/// program is told a cell measures, and what the daemon sizes a picture by.
+/// Whole pixels, as every terminal reports them; the grid itself is laid
+/// out in the fractions the font gives.
+fn cell_pixels(metrics: Metrics, scale: f32) -> CellPixels {
+    let device = |logical: Pixels| (f32::from(logical) * scale).round().clamp(1.0, f32::from(u16::MAX)) as u16;
+    CellPixels(device(metrics.cell_width), device(metrics.line_height))
 }
 
 pub fn metrics(window: &Window, family: &SharedString, font_size: f32) -> Metrics {
@@ -471,10 +483,11 @@ impl Element for TerminalElement {
         // schedule another.
         let cols = (f32::from(bounds.size.width) / f32::from(metrics.cell_width)).floor().max(2.0) as u16;
         let rows = (f32::from(bounds.size.height) / f32::from(metrics.line_height)).floor().max(1.0) as u16;
-        if (cols, rows) != snapshot.grid || !snapshot.fitted {
+        let cell = cell_pixels(metrics, window.scale_factor());
+        if (cols, rows) != snapshot.grid || Some(cell) != snapshot.cell || !snapshot.fitted {
             let view = self.view.clone();
             window.defer(cx, move |_, cx| {
-                view.update(cx, |view, cx| view.fit(cols, rows, cx));
+                view.update(cx, |view, cx| view.fit(cols, rows, cell, cx));
             });
         }
 
@@ -632,6 +645,18 @@ mod tests {
 
     fn span(text: &str, bg: Option<u32>, cells: Cells) -> Span {
         Span { text: text.into(), bg: bg.map(Colour::Rgb), cells, ..Span::default() }
+    }
+
+    /// The cell a program hears of is in the display's pixels: the same
+    /// font on a display twice as dense is a cell twice as large.
+    #[test]
+    fn the_cell_is_told_in_device_pixels() {
+        let metrics = Metrics { cell_width: px(7.8), line_height: px(17.) };
+        assert_eq!(cell_pixels(metrics, 1.0), CellPixels(8, 17));
+        assert_eq!(cell_pixels(metrics, 2.0), CellPixels(16, 34));
+        assert_eq!(cell_pixels(metrics, 1.25), CellPixels(10, 21));
+        let none = Metrics { cell_width: px(0.), line_height: px(0.) };
+        assert_eq!(cell_pixels(none, 1.0), CellPixels(1, 1), "never a zero");
     }
 
     #[test]

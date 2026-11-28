@@ -51,6 +51,12 @@ pub struct Pos {
     pub col: u16,
 }
 
+/// One cell of a showing in device pixels, width then height (D363): the
+/// font and the display are the client's, and the daemon learns of them
+/// only through this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CellPixels(pub u16, pub u16);
+
 /// One changed row: its index in the viewport, and what it now contains.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row(pub u16, pub Line);

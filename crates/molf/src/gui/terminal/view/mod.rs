@@ -36,8 +36,8 @@ use molf_client::{
     selection::{self, Granularity, Selection, Side},
 };
 use molf_proto::{
-    Call, CallResult, Cell, Cursor, InputEvent, KeyAction, Lifecycle, Line, MouseButton as WireButton, MouseInput,
-    MouseKind, Pos, ScreenDelta, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta,
+    Call, CallResult, Cell, CellPixels, Cursor, InputEvent, KeyAction, Lifecycle, Line, MouseButton as WireButton,
+    MouseInput, MouseKind, Pos, ScreenDelta, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta,
 };
 
 use super::{
@@ -118,6 +118,12 @@ pub struct TerminalView {
     pub(crate) let_go: u32,
     /// What the panel asked for; the replica may lag a frame behind (T3).
     grid: (u16, u16),
+    /// One cell of the panel in device pixels (D363), from its first
+    /// frame on: it goes to the daemon with the grid, and changes without
+    /// it when the window moves to a display of another density.
+    cell: Option<CellPixels>,
+    /// The cell the daemon was last told, as `info` holds the grid it was.
+    told_cell: Option<CellPixels>,
     geometry: Rc<SharedCell<Geometry>>,
     rows: Rc<RefCell<RowCache>>,
     focus: FocusHandle,
@@ -210,6 +216,8 @@ impl TerminalView {
             client,
             session: info.id,
             grid: (info.cols, info.rows),
+            cell: None,
+            told_cell: None,
             info,
             replica: ScreenReplica::default(),
             screen: 0,
@@ -383,22 +391,35 @@ impl TerminalView {
         }
         self.attaching = true;
         self.refused_at = None;
-        let (session, (cols, rows)) = (self.session, self.grid);
+        let (session, (cols, rows), cell) = (self.session, self.grid, self.cell);
         let view = cx.entity().downgrade();
         let host = self.host;
         crate::gui::shell::later(cx, move |shell, _| {
-            let call =
-                Call::Attach { session, cols, rows, interval_ms: None, observer: false, overscan: overscan(rows) };
+            let call = Call::Attach {
+                session,
+                cols,
+                rows,
+                interval_ms: None,
+                observer: false,
+                overscan: overscan(rows),
+                cell,
+            };
             shell.request(host, call, move |_, result, cx| {
                 let Some(view) = view.upgrade() else { return };
-                view.update(cx, |view, cx| view.attached_with(result, (cols, rows), cx));
+                view.update(cx, |view, cx| view.attached_with(result, (cols, rows), cell, cx));
             });
         });
     }
 
-    /// `asked` is the size the `Attach` carried: the daemon gave the pty
-    /// that size, whatever `info` still says.
-    fn attached_with(&mut self, result: CallResult, asked: (u16, u16), cx: &mut Context<Self>) {
+    /// `asked` is the size the `Attach` carried, `cell` the cell: the
+    /// daemon gave the pty those, whatever `info` still says.
+    fn attached_with(
+        &mut self,
+        result: CallResult,
+        asked: (u16, u16),
+        cell: Option<CellPixels>,
+        cx: &mut Context<Self>,
+    ) {
         self.attaching = false;
         if let CallResult::Error(error) = &result {
             // Said once, and why; the panel stays as it is until
@@ -421,19 +442,25 @@ impl TerminalView {
             // `info` remembers differs from nothing in `info`, and the pty
             // stayed rows short until the next resize (headless sway,
             // 2026-10-22).
-            if asked != self.grid {
+            self.told_cell = cell;
+            if asked != self.grid || cell != self.cell {
                 self.resize(cx);
             }
         }
         cx.notify();
     }
 
-    /// Called by the element with what fits into the panel (T3).
-    pub fn fit(&mut self, cols: u16, rows: u16, cx: &mut Context<Self>) {
-        if (cols, rows) == self.grid && (self.attached || self.attaching || self.refused_at == Some(self.grid)) {
+    /// Called by the element with what fits into the panel (T3), and what
+    /// one cell of it measures on this display (D363).
+    pub fn fit(&mut self, cols: u16, rows: u16, cell: CellPixels, cx: &mut Context<Self>) {
+        if (cols, rows) == self.grid
+            && Some(cell) == self.cell
+            && (self.attached || self.attaching || self.refused_at == Some(self.grid))
+        {
             return;
         }
         self.grid = (cols, rows);
+        self.cell = Some(cell);
         if !self.attached {
             return self.attach(cx);
         }
@@ -445,7 +472,7 @@ impl TerminalView {
         self.resize_later = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESIZE_SETTLES).await;
             let _ = this.update(cx, |view, cx| {
-                if (view.info.cols, view.info.rows) != view.grid {
+                if (view.info.cols, view.info.rows) != view.grid || view.told_cell != view.cell {
                     view.resize(cx);
                 }
             });
@@ -457,9 +484,10 @@ impl TerminalView {
         let (cols, rows) = self.grid;
         self.info.cols = cols;
         self.info.rows = rows;
+        self.told_cell = self.cell;
         // The full screen that answers comes with the new rows around it.
         self.replica.overscan = overscan(rows);
-        client.send(Call::Resize { session: self.session, cols, rows, overscan: overscan(rows) });
+        client.send(Call::Resize { session: self.session, cols, rows, overscan: overscan(rows), cell: self.cell });
     }
 
     /// Whether its tab is on screen (T2a). Out of sight, the screens stop
@@ -776,6 +804,7 @@ impl TerminalView {
             offset: at.top,
             cols: screen.cols,
             grid: self.grid,
+            cell: self.cell,
             fitted: self.attached || self.attaching || self.refused_at == Some(self.grid),
             selection: self.selection.clone(),
             matches,

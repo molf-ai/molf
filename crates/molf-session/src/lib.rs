@@ -38,8 +38,8 @@ mod pwd;
 mod status;
 
 pub use ghostty_vt::{
-    Capture, Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll,
-    Scrollbar, SearchMatch, Span, attrs,
+    Capture, CellPixels, Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb,
+    Scroll, Scrollbar, SearchMatch, Span, attrs,
 };
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
@@ -253,17 +253,24 @@ pub struct Meta {
     pub bytes: u64,
 }
 
-/// Columns and rows of a terminal. Never smaller than two by one: the engine
-/// refuses a zero, and one column leaves no room for a wide character.
+/// Columns and rows of a terminal, and the pixels of one cell of whoever
+/// shows it (D363). Never smaller than two by one: the engine refuses a
+/// zero, and one column leaves no room for a wide character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
+    pub cell: CellPixels,
 }
 
 impl Size {
+    /// With the nominal cell: of a terminal no window has shown yet.
     pub fn new(cols: u16, rows: u16) -> Self {
-        Self { cols: cols.max(2), rows: rows.max(1) }
+        Self { cols: cols.max(2), rows: rows.max(1), cell: CellPixels::NOMINAL }
+    }
+
+    pub fn with_cell(self, cell: CellPixels) -> Self {
+        Self { cell, ..self }
     }
 }
 
@@ -550,7 +557,8 @@ impl Session {
         let fresh = || {
             let size = Size::new(launch.cols, launch.rows);
             let mut term = Term::new(size.cols, size.rows, launch.scrollback);
-            term.resize(size.cols, size.rows);
+            // The same cell the holder gave the pty it opened.
+            term.resize(size.cols, size.rows, size.cell);
             term
         };
         let (snapshot, saved_marks) = marks::unwrap(&snapshot);
@@ -581,6 +589,9 @@ impl Session {
         // limit, not the one asked for.
         term.set_image_storage_limit(launch.image_storage);
         let (cols, rows) = term.size();
+        // A terminal taken over keeps the cell of whoever showed it last:
+        // the engine restored it, and the pty never lost it.
+        let cell = term.cell_pixels().unwrap_or_default();
         let meta = Meta { title: term.title(), pwd: decode_pwd(&term.pwd()).and_then(Location::here), bytes: 0 };
 
         // Back on the rows they were on when the snapshot was taken, before
@@ -635,7 +646,7 @@ impl Session {
             shared,
             renderer: Mutex::new(Renderer::new()),
             terminal,
-            size: Mutex::new(Size::new(cols, rows)),
+            size: Mutex::new(Size::new(cols, rows).with_cell(cell)),
             start_cwd: launch.cwd.clone(),
             search: Mutex::new(None),
         };
@@ -761,14 +772,16 @@ impl Session {
     }
 
     /// Both halves of a resize: the grid reflows, the program is told (W2).
-    pub fn resize(&self, cols: u16, rows: u16) {
-        let new = Size::new(cols, rows);
+    /// The cell is part of the size: a program that sizes a picture reads
+    /// it from the pty or asks the engine, and both say the same.
+    pub fn resize(&self, cols: u16, rows: u16, cell: CellPixels) {
+        let new = Size::new(cols, rows).with_cell(cell);
         let mut size = self.size.lock().unwrap();
         if *size == new {
             return;
         }
         *size = new;
-        self.shared.term.lock().unwrap().resize(new.cols, new.rows);
+        self.shared.term.lock().unwrap().resize(new.cols, new.rows, new.cell);
         self.terminal.resize(new);
         drop(size);
         self.checkpoint();
@@ -783,7 +796,7 @@ impl Session {
     pub fn nudge(&self) {
         let size = *self.size.lock().unwrap();
         if size.rows > 1 {
-            self.terminal.resize(Size::new(size.cols, size.rows - 1));
+            self.terminal.resize(Size { rows: size.rows - 1, ..size });
         }
     }
 

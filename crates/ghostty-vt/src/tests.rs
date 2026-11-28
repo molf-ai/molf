@@ -57,6 +57,7 @@ mod layout {
             ("GhosttyTerminalScrollbar", std::mem::size_of::<RawScrollbar>()),
             ("GhosttyTerminalModeConfig", std::mem::size_of::<ModeConfig>()),
             ("GhosttyString", std::mem::size_of::<BorrowedString>()),
+            ("GhosttySizeReportSize", std::mem::size_of::<SizeReportSize>()),
             ("GhosttyTerminalDesktopNotification", std::mem::size_of::<DesktopNotification>()),
             ("GhosttyClipboardContent", std::mem::size_of::<ClipboardContent>()),
             ("GhosttyClipboardWrite", std::mem::size_of::<ClipboardWrite>()),
@@ -75,6 +76,9 @@ mod layout {
         let mut offsets = vec![
             ("GhosttyTerminalScrollViewport", "value", std::mem::offset_of!(ScrollViewport, value)),
             ("GhosttyTerminalModeConfig", "value", std::mem::offset_of!(ModeConfig, value)),
+            ("GhosttySizeReportSize", "columns", std::mem::offset_of!(SizeReportSize, columns)),
+            ("GhosttySizeReportSize", "cell_width", std::mem::offset_of!(SizeReportSize, cell_width)),
+            ("GhosttySizeReportSize", "cell_height", std::mem::offset_of!(SizeReportSize, cell_height)),
             ("GhosttyClipboardContent", "data", std::mem::offset_of!(ClipboardContent, data)),
             ("GhosttyClipboardWrite", "location", std::mem::offset_of!(ClipboardWrite, location)),
             ("GhosttyClipboardWrite", "contents", std::mem::offset_of!(ClipboardWrite, contents)),
@@ -107,6 +111,7 @@ mod layout {
             ("GhosttyTerminalOption", "WRITE_PTY", OPT_WRITE_PTY),
             ("GhosttyTerminalOption", "BELL", OPT_BELL),
             ("GhosttyTerminalOption", "TITLE_CHANGED", OPT_TITLE_CHANGED),
+            ("GhosttyTerminalOption", "SIZE", OPT_SIZE),
             ("GhosttyTerminalOption", "PWD_CHANGED", OPT_PWD_CHANGED),
             ("GhosttyTerminalOption", "COLOR_FOREGROUND", OPT_COLOR_FOREGROUND),
             ("GhosttyTerminalOption", "COLOR_BACKGROUND", OPT_COLOR_BACKGROUND),
@@ -126,6 +131,8 @@ mod layout {
             ("GhosttyTerminalData", "ACTIVE_SCREEN", DATA_ACTIVE_SCREEN),
             ("GhosttyTerminalData", "KITTY_KEYBOARD_FLAGS", DATA_KITTY_KEYBOARD_FLAGS),
             ("GhosttyTerminalData", "SCROLLBAR", DATA_SCROLLBAR),
+            ("GhosttyTerminalData", "WIDTH_PX", DATA_WIDTH_PX),
+            ("GhosttyTerminalData", "HEIGHT_PX", DATA_HEIGHT_PX),
             ("GhosttyTerminalData", "MOUSE_TRACKING", DATA_MOUSE_TRACKING),
             ("GhosttyTerminalData", "TITLE", DATA_TITLE),
             ("GhosttyTerminalData", "PWD", DATA_PWD),
@@ -828,7 +835,7 @@ mod grid_access {
         assert_eq!(term.compression_activity(), compressed);
         let found = term.search("needle", SearchAnchor::Viewport, Direction::Backward).expect("a match");
         assert_eq!((found.pos.row, found.col, found.len), (5000, 0, 6));
-        term.resize(30, 10);
+        term.resize(30, 10, CellPixels::NOMINAL);
         assert!(everything(&term).contains("Needle in the middle\nline 1\n"));
     }
 
@@ -875,7 +882,7 @@ mod grid_access {
         numbered(&mut term, 500);
         assert_eq!(term.history_revision(), start, "history that only grows renumbers nothing");
 
-        term.resize(30, 10);
+        term.resize(30, 10, CellPixels::NOMINAL);
         let resized = term.history_revision();
         assert!(resized > start, "a reflow renumbers");
 
@@ -1316,6 +1323,49 @@ mod snapshot {
         let back = Term::restore(&bytes, 10_000).unwrap();
         eprintln!("10k lines: {} KiB, encode {encoded:?}, decode {:?}", bytes.len() / 1024, start.elapsed());
         assert_eq!(back.scrollbar(), term.scrollbar());
+    }
+}
+
+mod cell {
+    //! The size of a cell, as a program hears of it (D363).
+
+    use super::clipboard::recording;
+    use super::*;
+
+    fn asked(term: &mut Term, seen: &std::sync::Mutex<super::clipboard::Seen>, query: &str) -> String {
+        seen.lock().unwrap().replies.clear();
+        term.feed(query.as_bytes());
+        String::from_utf8_lossy(&seen.lock().unwrap().replies).into_owned()
+    }
+
+    #[test]
+    fn a_program_that_asks_hears_the_cell_the_terminal_was_sized_with() {
+        let (mut term, seen) = recording();
+        assert_eq!(term.cell_pixels(), None);
+        assert_eq!(asked(&mut term, &seen, "\x1b[16t"), "", "never sized: no cell to tell of");
+
+        term.resize(100, 30, CellPixels { width: 9, height: 19 });
+        assert_eq!(term.cell_pixels(), Some(CellPixels { width: 9, height: 19 }));
+        assert_eq!(asked(&mut term, &seen, "\x1b[16t"), "\x1b[6;19;9t", "the cell: height, width");
+        assert_eq!(asked(&mut term, &seen, "\x1b[14t"), "\x1b[4;570;900t", "the text area in pixels");
+        assert_eq!(asked(&mut term, &seen, "\x1b[18t"), "\x1b[8;30;100t", "and in cells");
+
+        // Another window's cell, the grid as it was.
+        term.resize(100, 30, CellPixels { width: 12, height: 26 });
+        assert_eq!(asked(&mut term, &seen, "\x1b[16t"), "\x1b[6;26;12t");
+    }
+
+    /// A cell of another size renumbers nothing: a selection, a search and
+    /// the rows a client holds stay good across it.
+    #[test]
+    fn a_new_cell_alone_leaves_the_history_its_numbers() {
+        let mut term = term();
+        term.resize(80, 24, CellPixels::NOMINAL);
+        let before = term.history_revision();
+        term.resize(80, 24, CellPixels { width: 10, height: 20 });
+        assert_eq!(term.history_revision(), before);
+        term.resize(60, 24, CellPixels { width: 10, height: 20 });
+        assert_ne!(term.history_revision(), before, "a reflow does");
     }
 }
 

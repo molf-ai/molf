@@ -20,7 +20,7 @@ use std::{
 
 use molf_platform::wake::Waker;
 use molf_proto::{Lifecycle, ProgramNotice, Screen, SessionId, SessionInfo, Theme, WirePath};
-use molf_session::{ProgramStatus, Session};
+use molf_session::{ProgramStatus, Session, Size};
 
 use crate::{
     agent::AgentTrack,
@@ -413,15 +413,22 @@ impl Entry {
 
     // ------------------------------------------------------- what the list shows
 
-    pub fn size(&self) -> (u16, u16) {
+    /// The size the session has: its terminal's own, cell and all, while
+    /// it has one. Without a process there is no cell to have, and what
+    /// the list remembers stands at the nominal one.
+    pub fn size(&self) -> Size {
+        if let Some(live) = self.live() {
+            return live.size();
+        }
         let meta = self.meta.lock().unwrap();
-        (meta.cols, meta.rows)
+        Size::new(meta.cols, meta.rows)
     }
 
-    /// The interactive client's geometry (DM8).
-    pub fn resize(&self, cols: u16, rows: u16) {
+    /// The interactive client's geometry (DM8), its cell with it (D363).
+    pub fn resize(&self, size: Size) {
+        let Size { cols, rows, cell } = size;
         if let Some(live) = self.live() {
-            live.resize(cols, rows);
+            live.resize(cols, rows, cell);
         }
         let resized = {
             let mut meta = self.meta.lock().unwrap();

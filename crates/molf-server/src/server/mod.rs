@@ -52,10 +52,9 @@ struct Attachment {
     seen_generation: Option<u64>,
     incarnation: u32,
     observer: bool,
-    /// This showing's own size (MB3): the pty takes it when this client
-    /// types, and gives it back when another one does.
-    cols: u16,
-    rows: u16,
+    /// This showing's own size, its cell with it (MB3, D363): the pty takes
+    /// it when this client types, and gives it back when another one does.
+    size: molf_session::Size,
 }
 
 impl Attachment {

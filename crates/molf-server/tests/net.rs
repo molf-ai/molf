@@ -731,6 +731,7 @@ fn the_size_follows_whoever_typed_last() {
         interval_ms: Some(250),
         observer: false,
         overscan: 0,
+        cell: None,
     });
     assert!(matches!(phone_screen, CallResult::Screen { .. }));
     let size = |daemon: &Daemon| {

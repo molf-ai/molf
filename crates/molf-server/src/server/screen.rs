@@ -8,8 +8,10 @@ use std::{
 };
 
 use molf_proto::{
-    CallError, CallResult, ErrorCode, RefusedReason, ScrollTo, SearchDirection, SearchMatch, SessionId, Update,
+    CallError, CallResult, CellPixels, ErrorCode, RefusedReason, ScrollTo, SearchDirection, SearchMatch, SessionId,
+    Update,
 };
+use molf_session::Size;
 
 use super::{Attachment, Connection};
 use crate::{
@@ -33,14 +35,27 @@ const LEAST_ROWS: u16 = 4;
 const MOST_COLS: u16 = 1500;
 const MOST_ROWS: u16 = 500;
 
+/// The largest side of a cell a showing may name, in device pixels: a
+/// quarter of a 4K display for one character is nobody's font, and the
+/// engine multiplies it by the columns.
+const MOST_CELL: u16 = 1024;
+
 /// A showing's size within bounds: no smaller than a program can draw in,
 /// no larger than anybody shows, and no more cells than a message carries
 /// (`tracker::MOST_CELLS`) — it becomes the pty's size, and with it every
-/// other showing's screen.
-fn sane_size(cols: u16, rows: u16) -> (u16, u16) {
+/// other showing's screen. Its cell is the one it named; a client that
+/// draws nothing names none, and a zero is no cell: both show in the
+/// nominal one.
+pub(super) fn sane_size(cols: u16, rows: u16, cell: Option<CellPixels>) -> Size {
     let cols = cols.clamp(LEAST_COLS, MOST_COLS);
     let fits = (crate::tracker::MOST_CELLS / usize::from(cols)).min(usize::from(MOST_ROWS)) as u16;
-    (cols, rows.clamp(LEAST_ROWS, fits))
+    let cell = match cell {
+        Some(CellPixels(width, height)) if width > 0 && height > 0 => {
+            molf_session::CellPixels { width: width.min(MOST_CELL), height: height.min(MOST_CELL) }
+        }
+        _ => molf_session::CellPixels::NOMINAL,
+    };
+    Size::new(cols, rows.clamp(LEAST_ROWS, fits)).with_cell(cell)
 }
 
 impl Connection {
@@ -56,17 +71,15 @@ impl Connection {
         CallResult::Ok
     }
 
-    pub(super) fn resize(&mut self, session: SessionId, cols: u16, rows: u16, overscan: u16) -> Result<(), CallError> {
+    pub(super) fn resize(&mut self, session: SessionId, size: Size, overscan: u16) -> Result<(), CallError> {
         let (hub, client) = (self.hub.clone(), self.client);
         let attachment = self.interactive(session)?;
-        let (cols, rows) = sane_size(cols, rows);
         // How many of them go is settled when a screen is sent, by the
         // screen as it is then (`tracker::fitting_overscan`).
         let overscan = overscan.min(MOST_ROWS);
-        attachment.cols = cols;
-        attachment.rows = rows;
+        attachment.size = size;
         attachment.entry.set_overscan(client, overscan);
-        hub.resize(&attachment.entry, cols, rows);
+        hub.resize(&attachment.entry, size);
         // A reflow reads every page back.
         hub.read_history(&attachment.entry);
         // The geometry moved, so whatever the client holds cannot be
@@ -157,14 +170,12 @@ impl Connection {
     pub(super) fn attach(
         &mut self,
         session: SessionId,
-        cols: u16,
-        rows: u16,
+        size: Size,
         interval_ms: Option<u32>,
         observer: bool,
         overscan: u16,
     ) -> Result<CallResult, CallError> {
         let entry = self.hub.find(session)?;
-        let (cols, rows) = sane_size(cols, rows);
         // How many of them go is settled when a screen is sent, by the
         // screen as it is then (`tracker::fitting_overscan`).
         let overscan = overscan.min(MOST_ROWS);
@@ -174,7 +185,7 @@ impl Connection {
         let observer = observer || self.hub.is_observer(self.client);
         let was = entry.size();
         if !observer {
-            self.hub.resize(&entry, cols, rows);
+            self.hub.resize(&entry, size);
         }
         // A session nobody has answered for yet — one a new daemon restored
         // (DM13) — answers in the theme of whoever looks at it first.
@@ -209,7 +220,7 @@ impl Connection {
                 entry.remove_watcher(self.client);
             }
             if !observer && entry.size() != was {
-                self.hub.resize(&entry, was.0, was.1);
+                self.hub.resize(&entry, was);
             }
             return Err(CallError::new(ErrorCode::TooLarge));
         }
@@ -224,8 +235,7 @@ impl Connection {
                 seen_generation: Some(published.generation),
                 incarnation: published.incarnation,
                 observer,
-                cols,
-                rows,
+                size,
             },
         );
         Ok(result)
@@ -278,12 +288,24 @@ mod size_tests {
     #[test]
     fn a_showing_is_within_bounds_whatever_it_asks_for() {
         for (cols, rows) in [(u16::MAX, u16::MAX), (1500, 500), (20, 500), (1, 1)] {
-            let (cols, rows) = sane_size(cols, rows);
+            let Size { cols, rows, .. } = sane_size(cols, rows, None);
             assert!(usize::from(cols) * usize::from(rows) <= crate::tracker::MOST_CELLS, "{cols}x{rows}");
             assert!(cols >= LEAST_COLS && rows >= LEAST_ROWS);
         }
         for (cols, rows) in [(80, 24), (550, 150), (1280, 160)] {
-            assert_eq!(sane_size(cols, rows), (cols, rows));
+            assert_eq!(sane_size(cols, rows, None), Size::new(cols, rows));
         }
+    }
+
+    /// The cell is the showing's own when it names one a font could have;
+    /// otherwise the nominal one — never a zero for the engine to divide
+    /// by.
+    #[test]
+    fn a_showing_without_a_cell_has_the_nominal_one() {
+        use molf_session::CellPixels as Cell;
+        assert_eq!(sane_size(80, 24, None).cell, Cell::NOMINAL);
+        assert_eq!(sane_size(80, 24, Some(CellPixels(0, 20))).cell, Cell::NOMINAL);
+        assert_eq!(sane_size(80, 24, Some(CellPixels(9, 19))).cell, Cell { width: 9, height: 19 });
+        assert_eq!(sane_size(80, 24, Some(CellPixels(u16::MAX, 19))).cell, Cell { width: MOST_CELL, height: 19 });
     }
 }

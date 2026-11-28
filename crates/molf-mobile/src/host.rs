@@ -258,7 +258,7 @@ impl HostLink {
             // The full screen that answers comes with the new rows around it.
             showing.replica.overscan = overscan(rows);
         }
-        self.send(Call::Resize { session, cols, rows, overscan: overscan(rows) });
+        self.send(Call::Resize { session, cols, rows, overscan: overscan(rows), cell: None });
     }
 
     /// A swipe over the showing, with the finger over the cell (`col`,
@@ -425,6 +425,7 @@ fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, at
             interval_ms: None,
             observer: false,
             overscan: overscan(rows),
+            cell: None,
         },
         move |result| {
             let _ = to_worker.send(Msg::Attached(attempt, session, result));

@@ -481,3 +481,51 @@ mod adoption {
         adopted.session.kill();
     }
 }
+
+mod cell {
+    use super::*;
+
+    /// D363: the pixels of a cell come with the size, and the program is
+    /// told the same by the pty (`TIOCGWINSZ`) and by the engine
+    /// (`CSI 16 t`) — a picture sized by one and placed by the other would
+    /// not fit. Until a window says its own, the cell is the nominal one.
+    #[test]
+    fn the_program_reads_the_cell_the_terminal_was_sized_with() {
+        let mut probe =
+            Probe::run(&["pixels", "print", "ready>", "read-line", "pixels", "print", "\\e[16t", "sleep", "30"]);
+        let screen = probe.wait_text("ready>");
+        assert!(screen.starts_with("384 640"), "24 rows of 16, 80 columns of 8: {screen}");
+
+        let cell = CellPixels { width: 9, height: 19 };
+        probe.session.resize(90, 20, cell);
+        assert_eq!(probe.session.size(), Size::new(90, 20).with_cell(cell));
+        probe.session.write(b"\r").unwrap();
+        probe.wait_text("380 810");
+        // The engine's answer comes back through the pty, whose line
+        // discipline echoes it: `^[` is the escape.
+        probe.wait_text("^[[6;19;9t");
+        probe.session.kill();
+    }
+
+    /// A session taken over keeps the cell of whoever showed it last: the
+    /// engine comes back with it from the snapshot, as the pty kept it.
+    #[test]
+    fn a_session_taken_over_keeps_its_cell() {
+        use super::super::adoption::{listener, socket_of};
+        let launch = launch("printf 'here>'; exec sleep 30");
+        let id = PtyId(104);
+        let (tx, events) = mpsc::channel();
+        let first = Session::spawn(id, launch.clone(), Arc::new(move |_, event| drop(tx.send(event)))).unwrap();
+        let mut first = Probe { session: first, events, seen: Vec::new() };
+        first.wait_text("here>");
+        let cell = CellPixels { width: 11, height: 23 };
+        first.session.resize(100, 30, cell);
+        let read = first.session.fed();
+        first.session.abandon();
+        let pending = Session::connect(&socket_of(&launch), PATIENCE).unwrap();
+        let (listen, _events) = listener();
+        let adopted = Session::adopt(pending, id, &launch, read, listen).unwrap();
+        assert_eq!(adopted.session.size(), Size::new(100, 30).with_cell(cell));
+        adopted.session.kill();
+    }
+}

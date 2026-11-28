@@ -9,6 +9,8 @@
 //!   escape, bell, newline and a backslash;
 //! - `lines FROM TO` — one number a line, as `seq`;
 //! - `size` — the terminal's size, `ROWS COLS` and a newline;
+//! - `pixels` — the terminal's size in pixels as the system tells it,
+//!   `HEIGHT WIDTH` and a newline; zeros where it tells none (Windows);
 //! - `read-line` — waits for a line of input;
 //! - `sleep SECONDS` — waits, printing nothing;
 //! - `leave-child SECONDS` — starts another probe that sleeps that long with
@@ -40,6 +42,11 @@ fn main() {
             "size" => {
                 let (rows, cols) = terminal::size();
                 writeln!(out, "{rows} {cols}").unwrap();
+                out.flush().unwrap();
+            }
+            "pixels" => {
+                let (height, width) = terminal::pixels();
+                writeln!(out, "{height} {width}").unwrap();
                 out.flush().unwrap();
             }
             "read-line" => {
@@ -89,6 +96,13 @@ mod terminal {
         unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) };
         (size.ws_row, size.ws_col)
     }
+
+    pub fn pixels() -> (u16, u16) {
+        let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+        // SAFETY: as `size`.
+        unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) };
+        (size.ws_ypixel, size.ws_xpixel)
+    }
 }
 
 #[cfg(windows)]
@@ -119,5 +133,10 @@ mod terminal {
             let window = info.srWindow;
             ((window.Bottom - window.Top + 1) as u16, (window.Right - window.Left + 1) as u16)
         }
+    }
+
+    /// A console has no size in pixels to ask for.
+    pub fn pixels() -> (u16, u16) {
+        (0, 0)
     }
 }

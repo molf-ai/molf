@@ -280,6 +280,32 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
     }
 }
 
+/// The cell of a showing (D363): two numbers when the client draws, absent
+/// when it does not — and absent is what a client that never heard of it
+/// sends.
+#[test]
+fn a_showing_names_its_cell_or_leaves_it_out() {
+    let attach = |cell| Call::Attach {
+        session: SessionId(1),
+        cols: 80,
+        rows: 24,
+        interval_ms: None,
+        observer: false,
+        overscan: 0,
+        cell,
+    };
+    let said = serde_json::to_value(attach(Some(CellPixels(9, 19)))).unwrap();
+    assert_eq!(said["cell"], json!([9, 19]));
+    assert!(serde_json::to_value(attach(None)).unwrap().get("cell").is_none());
+    for back in round_trip(&attach(Some(CellPixels(9, 19)))) {
+        let Call::Attach { cell, .. } = back else { panic!("shape changed") };
+        assert_eq!(cell, Some(CellPixels(9, 19)));
+    }
+    let resize: Call =
+        serde_json::from_value(json!({ "call": "resize", "session": 1, "cols": 80, "rows": 24 })).unwrap();
+    let Call::Resize { cell: None, .. } = resize else { panic!("no cell said is no cell") };
+}
+
 #[test]
 fn the_cursor_is_empty_when_hidden_and_four_numbers_when_shown() {
     let shown = Cursor::Shown { at: Cell { col: 2, row: 0 }, shape: Some(CursorShape::Bar), blink: true };

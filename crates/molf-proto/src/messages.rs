@@ -22,7 +22,7 @@ use crate::{
     input::Input,
     net::{DeviceInfo, ExtraKey, PairingClosedReason},
     path::WirePath,
-    screen::ScreenDelta,
+    screen::{CellPixels, ScreenDelta},
     session::{SessionId, SessionInfo, SessionMeta},
     settings::{DaemonSettingsState, NetStatus, SettingEdit},
 };
@@ -288,18 +288,29 @@ pub enum Call {
         /// trackpad, by a fling's worth on a phone a network away.
         #[serde(default, skip_serializing_if = "is_zero")]
         overscan: u16,
+        /// One cell of this showing in device pixels (D363): what a
+        /// program is told when it asks, and what a picture is sized by.
+        /// It goes where the size goes — to the pty of whoever typed
+        /// last. `None` from a client that draws nothing: its showing has
+        /// the nominal cell.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cell: Option<CellPixels>,
     },
     Detach {
         session: SessionId,
     },
-    /// A new size for the showing, and the rows it now wants around its
-    /// viewport (`Attach::overscan`): a taller window runs further ahead.
+    /// A new size for the showing, the rows it now wants around its
+    /// viewport (`Attach::overscan`): a taller window runs further ahead —
+    /// and its cell (`Attach::cell`), which changes without the grid when
+    /// the window moves to a display of another density.
     Resize {
         session: SessionId,
         cols: u16,
         rows: u16,
         #[serde(default, skip_serializing_if = "is_zero")]
         overscan: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cell: Option<CellPixels>,
     },
     /// `None` clears the person's name and lets the ladder pick again (P10).
     Rename {

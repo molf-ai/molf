@@ -5,7 +5,7 @@
 
 use molf_proto::{Call, CallError, CallResult, RefusedReason, SessionId, Theme};
 
-use super::Connection;
+use super::{Connection, screen::sane_size};
 use crate::net::Peer;
 
 fn ok(result: Result<(), CallError>) -> CallResult {
@@ -48,14 +48,16 @@ impl Connection {
             }
 
             // One showing of a session: `screen`.
-            Call::Attach { session, cols, rows, interval_ms, observer, overscan } => {
-                match self.attach(session, cols, rows, interval_ms, observer, overscan) {
+            Call::Attach { session, cols, rows, interval_ms, observer, overscan, cell } => {
+                match self.attach(session, sane_size(cols, rows, cell), interval_ms, observer, overscan) {
                     Ok(result) => result,
                     Err(error) => CallResult::Error(error),
                 }
             }
             Call::Detach { session } => self.detach(session),
-            Call::Resize { session, cols, rows, overscan } => ok(self.resize(session, cols, rows, overscan)),
+            Call::Resize { session, cols, rows, overscan, cell } => {
+                ok(self.resize(session, sane_size(cols, rows, cell), overscan))
+            }
             Call::Scroll { session, to } => ok(self.scroll(session, to)),
             Call::Search { session, incarnation, query, query_revision, direction } => {
                 self.search(session, incarnation, &query, query_revision, direction)

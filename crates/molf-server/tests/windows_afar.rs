@@ -13,7 +13,7 @@ fn size(daemon: &Daemon, session: SessionId) -> (u16, u16) {
 }
 
 fn attach(peer: &Peer, session: SessionId, cols: u16, rows: u16) -> ScreenReplica {
-    let call = Call::Attach { session, cols, rows, interval_ms: None, observer: false, overscan: 0 };
+    let call = Call::Attach { session, cols, rows, interval_ms: None, observer: false, overscan: 0, cell: None };
     let CallResult::Screen { screen } = peer.call(call) else { panic!("attach") };
     let mut replica = ScreenReplica::default();
     replica.apply(&screen).unwrap();
@@ -48,8 +48,51 @@ fn two_windows_on_one_daemon_both_type_and_the_size_follows_the_last() {
     assert!(afar.wait_for_text(session.id, &mut far, "from-afar"), "input from afar was refused");
 
     // Its own resize is honoured, as an interactive showing's is.
-    afar.ok(Call::Resize { session: session.id, cols: 90, rows: 28, overscan: 0 });
+    afar.ok(Call::Resize { session: session.id, cols: 90, rows: 28, overscan: 0, cell: None });
     assert!(until(|| size(&daemon, session.id) == (90, 28)));
+}
+
+/// D363: the cell of a showing goes where its size goes. A program that
+/// asks the terminal for it (`CSI 16 t`) hears the cell of whoever typed
+/// last; the answer comes back through the pty, which echoes it — `^[`
+/// for the escape — onto the screen.
+#[test]
+fn the_cell_follows_whoever_typed_last() {
+    let daemon = start();
+    let here = connect(&daemon);
+    here.ok(Call::RegisterGui);
+    let afar = connect_afar(&daemon);
+    let script = "while read line; do printf '\\033[16t'; done";
+    let session = here.spawn_program(&common::tmp(), Some(common::sh()), &["-c", script]);
+    let showing = |peer: &Peer, cell| {
+        let call = Call::Attach {
+            session: session.id,
+            cols: 80,
+            rows: 24,
+            interval_ms: None,
+            observer: false,
+            overscan: 0,
+            cell,
+        };
+        let CallResult::Screen { screen } = peer.call(call) else { panic!("attach") };
+        let mut replica = ScreenReplica::default();
+        replica.apply(&screen).unwrap();
+        replica
+    };
+    let mut near = showing(&here, Some(CellPixels(9, 19)));
+    // A showing that names no cell — the phone, for now — has the nominal one.
+    let mut far = showing(&afar, None);
+
+    here.type_line(&session, "");
+    assert!(here.wait_for_text(session.id, &mut near, "^[[6;19;9t"), "{}", text_of(&near));
+    afar.type_line(&session, "");
+    assert!(afar.wait_for_text(session.id, &mut far, "^[[6;16;8t"), "{}", text_of(&far));
+
+    // The window moved to a display of another density: the same grid, a
+    // new cell, and no key needed for it — a resize is the showing's own.
+    here.ok(Call::Resize { session: session.id, cols: 80, rows: 24, overscan: 0, cell: Some(CellPixels(18, 38)) });
+    here.type_line(&session, "");
+    assert!(here.wait_for_text(session.id, &mut near, "^[[6;38;18t"), "{}", text_of(&near));
 }
 
 #[test]
@@ -111,7 +154,7 @@ fn a_size_too_small_to_draw_in_is_raised() {
     let session = here.spawn_program(&common::tmp(), Some(common::sh()), &[]);
     attach(&here, session.id, 145, 1);
     assert!(until(|| size(&daemon, session.id) == (145, 4)), "one row: an agent's TUI redraws a single line");
-    here.ok(Call::Resize { session: session.id, cols: 3, rows: 2, overscan: 0 });
+    here.ok(Call::Resize { session: session.id, cols: 3, rows: 2, overscan: 0, cell: None });
     assert!(until(|| size(&daemon, session.id) == (20, 4)));
 }
 

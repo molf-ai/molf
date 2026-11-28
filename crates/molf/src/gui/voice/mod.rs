@@ -30,7 +30,7 @@ use gpui_kit::{
 };
 use molf_core::provider::Choice;
 use molf_keymap::actions::voice as actions;
-use molf_proto::{Call, CallResult};
+use molf_proto::CallResult;
 
 use super::table::{HostId, Key};
 use molf_voice::{Recorder, record::Level, wav};
@@ -287,7 +287,8 @@ impl Shell {
     /// Stop the recorder and send what it heard to the daemon. The stop
     /// closes the stream and resamples the recording, so it happens on a
     /// thread of its own; the WAV comes back through the foreground executor and
-    /// goes out as a `Transcribe` call, whose answer is the text.
+    /// goes out in pieces and then as a `Transcribe` call (`Shell::transcribe`),
+    /// whose answer is the text.
     pub fn stop_dictation(&mut self, cx: &mut Context<Self>) {
         let Some(dictation) = self.voice.active.as_mut().filter(|dictation| dictation.phase == Phase::Recording) else {
             return;
@@ -314,14 +315,19 @@ impl Shell {
                     let said = Said::text(shell.disconnected(host));
                     shell.dictated(generation, Err(said), cx)
                 }
-                Ok(audio) => shell.request(host, Call::Transcribe { audio }, move |shell, result, cx| {
-                    let outcome = match result {
-                        CallResult::Text { text } => Ok(text),
-                        CallResult::Error(error) => Err(Said::refused(&error, shell.daemon_named(host).as_deref())),
-                        _ => Err(Said::text(t!("error-unknown"))),
-                    };
-                    shell.dictated(generation, outcome, cx);
-                }),
+                Ok(audio) => shell.transcribe(
+                    host,
+                    audio,
+                    move |shell, result, cx| {
+                        let outcome = match result {
+                            CallResult::Text { text } => Ok(text),
+                            CallResult::Error(error) => Err(Said::refused(&error, shell.daemon_named(host).as_deref())),
+                            _ => Err(Said::text(t!("error-unknown"))),
+                        };
+                        shell.dictated(generation, outcome, cx);
+                    },
+                    cx,
+                ),
             });
         })
         .detach();

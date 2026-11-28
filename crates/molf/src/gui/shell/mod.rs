@@ -506,6 +506,9 @@ impl Shell {
             // host's daemon stopping closes nothing here: its Activity
             // entry says so (spec/remote.md RM11).
             Update::ShuttingDown => self.drive(host, molf_core::link::window::Event::ShuttingDown, cx),
+            // The typist's, taken by the connection itself (D361): it
+            // never gets this far.
+            Update::InputTaken { .. } => {}
             // The daemon leaves for another and its sessions stay: typing
             // is held for the next one, and the host looks connected for a
             // moment longer (DM13–DM20).

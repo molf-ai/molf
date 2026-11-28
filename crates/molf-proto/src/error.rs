@@ -69,6 +69,11 @@ pub enum RefusedReason {
     /// Input into a session whose process has ended (D217): its own reason,
     /// so the window can say which session, rather than "it failed".
     Ended,
+    /// Input typed into a connection that broke, and not sent again with
+    /// the next (D361): too old by then, another start of the daemon, or
+    /// sent to several connections and taken by none. Said by the client's
+    /// own connection, never by the daemon — once for all of a session's.
+    Lost,
 }
 
 /// Why `Transcribe` gave no text (V6). Typed, so the window picks its own

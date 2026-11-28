@@ -258,8 +258,14 @@ impl Ssh {
                 .arg(format!("ControlPath={}", self.control.display()))
                 .args(["-o", "ControlPersist=60"]);
         }
-        // A link that died is found out within a minute, not at the next
-        // keystroke.
+        // A link that died is `ssh`'s to find out (D362): with nothing
+        // from the server for fifteen seconds it asks, and three questions
+        // unanswered end it — up to a minute, and its end closes our
+        // stream; what was typed into the dead link is kept a little
+        // longer than that (`typist::KEEP`). Not asked more often: its
+        // question travels behind whatever is being sent, and on a link
+        // slow enough a paste on its way would look like a server that
+        // does not answer.
         ssh.args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]);
         if let Some(askpass) = &self.askpass {
             ssh.env("SSH_ASKPASS", &askpass.program)

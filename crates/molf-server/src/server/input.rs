@@ -1,7 +1,7 @@
 //! Input: keys, text, pastes, the mouse and focus, with no reply but a
 //! refusal (PR5), and the size that follows whoever typed last (MB3).
 
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::Arc;
 
 use molf_proto::{CallError, ErrorCode, Input, InputEvent, RefusedReason, SessionId, Update};
 use molf_session::InputError;
@@ -27,7 +27,27 @@ impl Connection {
         }
     }
 
+    /// A typist's input lands once (D361): what it sent again on a new
+    /// connection because the old one broke before the daemon could say
+    /// "taken" is dropped here — and said taken again, which is the answer
+    /// that client missed. Whatever becomes of an input in `deliver` —
+    /// typed, refused — it is taken: sent once more it would fare the same
+    /// or, worse, differently.
     pub(super) fn input(&mut self, input: Input) {
+        let Some(typist) = self.typist.clone() else { return self.deliver(input) };
+        // Only what was typed is counted (`InputEvent::typed`). The rest
+        // is never sent again, and has no number to be told old by: it is
+        // taken from the connection the typist speaks through, and from an
+        // older one not at all.
+        if !input.event().typed() {
+            return typist.if_spoken_through(self.client, || self.deliver(input));
+        }
+        let (session, id) = (input.session(), input.input_id());
+        let upto = typist.once(session, id, || self.deliver(input));
+        self.taken.insert(session, upto);
+    }
+
+    fn deliver(&mut self, input: Input) {
         let (input_id, session_id, incarnation) = (input.input_id(), input.session(), input.incarnation());
         // A key let go and a focus change carry nothing the person meant to
         // deliver: refused, they made a toast per keystroke after `exit` —
@@ -61,10 +81,7 @@ impl Connection {
         let Some(session) = entry.live().filter(|s| s.is_alive()) else {
             return self.reject(reject(CallError::refused(RefusedReason::Ended)));
         };
-        let answers = matches!(
-            &input.3,
-            InputEvent::Key(key) if key.action != molf_proto::KeyAction::Release
-        ) || matches!(&input.3, InputEvent::Text { .. } | InputEvent::Paste { .. });
+        let answers = input.3.typed();
         // The size follows whoever typed last (MB3): a showing of another
         // size takes the pty over with its first key, and gives it back the
         // same way. The other showings see a full screen of the new size.
@@ -73,21 +90,18 @@ impl Connection {
         // every change of width leaves a copy of an agent's frame in the
         // history, and two windows side by side would trade it on every
         // glance.
-        if answers && let Some(attachment) = self.attachments.get(&session_id).filter(|a| !a.observer) {
-            let (cols, rows) = {
-                let meta = entry.meta.lock().unwrap();
-                (meta.cols, meta.rows)
-            };
-            if (cols, rows) != (attachment.cols, attachment.rows) {
-                self.hub.resize(&entry, attachment.cols, attachment.rows);
-            }
+        if answers
+            && let Some(attachment) = self.attachments.get(&session_id).filter(|a| !a.observer)
+            && entry.size() != (attachment.cols, attachment.rows)
+        {
+            self.hub.resize(&entry, attachment.cols, attachment.rows);
         }
         if answers {
-            entry.last_typist.store(self.client, Ordering::Release);
+            entry.typed_by(self.client);
             // And the program's questions about colours follow it the same
             // way: whoever types is who starts the next program (T11).
             if let Some(theme) = self.theme
-                && entry.theme_of.load(Ordering::Acquire) != self.client
+                && entry.theme_owner() != self.client
             {
                 self.hub.set_theme(&entry, self.client, theme);
             }
@@ -116,7 +130,7 @@ impl Connection {
                 // measured, 18 ms from keystroke to screen instead of 2 (D94),
                 // and a p99 of 16 ms beside a busy session (research/perf).
                 if !entry.published().screen.scrollback.at_bottom() {
-                    entry.dirty.store(true, Ordering::Release);
+                    entry.invalidate();
                     self.hub.request_pump();
                 }
             }

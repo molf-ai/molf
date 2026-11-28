@@ -50,6 +50,7 @@ fn allowed_to_phones(call: &Call) -> bool {
             | Call::SetTheme(_)
             | Call::Scroll { .. }
             | Call::ReadSelection { .. }
+            | Call::AudioBegin { .. }
             | Call::Transcribe { .. }
             // Share, Send a file, a pasted picture (D315).
             | Call::FileBegin { .. }

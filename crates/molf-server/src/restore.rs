@@ -269,15 +269,14 @@ impl Kept {
 impl molf_restore::Session for Kept {
     fn record(&self) -> Option<Record> {
         let entry = self.entry()?;
-        let meta = entry.meta.lock().unwrap();
-        Some(Record {
+        Some(entry.read(|meta| Record {
             name: meta.user_name.clone(),
             order: entry.order,
             cwd: Some(meta.cwd.cwd().to_path_buf()),
             cols: meta.cols,
             rows: meta.rows,
             ..Record::new(entry.id.0)
-        })
+        }))
     }
 
     fn capture(&self, lines: u64) -> Option<Captured> {

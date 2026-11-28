@@ -52,7 +52,10 @@ pub fn listen(listener: UnixListener, hub: Arc<Hub>) {
         let serving = hub.clone();
         let spawned = std::thread::Builder::new().name("connection".into()).spawn(move || {
             let hub = serving;
-            let ended = match stream.set_read_timeout(Some(SOCKET_HANDSHAKE)) {
+            let bounded = stream
+                .set_read_timeout(Some(SOCKET_HANDSHAKE))
+                .and_then(|()| stream.set_write_timeout(Some(SOCKET_HANDSHAKE)));
+            let ended = match bounded {
                 Ok(()) => serve_opened(stream, hub, opened, None, || {}).ended,
                 Err(error) => {
                     // Counted in `open`: a client left counted keeps an
@@ -112,7 +115,8 @@ pub(super) fn handshake<S: Transport>(stream: S) -> Result<Framed<S>, ProtocolEr
             .insert("sec-websocket-protocol", molf_proto::subprotocol(encoding).parse().expect("ascii"));
         Ok(response)
     };
-    let socket = tungstenite::accept_hdr(stream, negotiate).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
+    let socket = tungstenite::accept_hdr_with_config(stream, negotiate, Some(molf_proto::wire::websocket()))
+        .map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let encoding: Encoding = chosen.expect("set by the handshake callback");
     Ok(Framed::new(socket, encoding))
 }

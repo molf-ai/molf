@@ -11,14 +11,19 @@
 //! daemon's id. Two daemons number their sessions independently, so the id
 //! alone names nothing in a window that shows several (spec/remote.md RM9).
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use molf_core::{
     attention::{self, Wanted},
+    layout::{self, Layout, Saved},
     lists::{self, Lists},
     order::Order,
     sessions::{self, Sessions},
 };
+use molf_layout::ListEdge;
 pub use molf_layout::SessionId as Key;
 use molf_proto::{DaemonState, SessionId, SessionInfo, Update};
 use molf_settings::gui::Notify;
@@ -66,8 +71,18 @@ impl SessionTable {
         self.lists.sessions()
     }
 
-    pub fn sessions_mut(&mut self) -> &mut Sessions<Key> {
-        self.lists.sessions_mut()
+    /// The saved layout back, and the person's order with it
+    /// (`molf_core::layout::Layout::restore`): the one thing the layout
+    /// changes in the list, and it goes in as an event like the rest.
+    pub fn restore_layout(
+        &mut self,
+        layout: &mut Layout,
+        saved: Option<Saved>,
+        numbers: &HashMap<String, HostId>,
+        launch: (PathBuf, Option<PathBuf>),
+        edge: ListEdge,
+    ) -> Vec<layout::Effect> {
+        layout.restore(saved, numbers, &mut self.lists, launch, edge)
     }
 
     pub fn get(&self, key: Key) -> Option<&SessionInfo> {

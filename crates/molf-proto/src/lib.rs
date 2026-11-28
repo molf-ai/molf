@@ -2,7 +2,10 @@
 //! sessions — the messages, their encodings and the types they carry, and
 //! nothing a client or the daemon does with them: the list, the order and
 //! the replica of a screen are `molf-client`'s, the diff of a screen for one
-//! client is the daemon's (D232).
+//! client is the daemon's (D232). One thing both ends do alike is here
+//! too, because it is about the messages and the wire and nothing else:
+//! how each message travels ([`Lane`]) and the sender that keeps to it
+//! (`send`, D360).
 //!
 //! Two constraints shaped everything here, and they pull against each other:
 //! the types must be checked by a compiler on both ends, and the bytes must be
@@ -44,9 +47,12 @@ pub mod error;
 pub mod input;
 pub mod messages;
 pub mod net;
+pub mod pace;
 pub mod path;
 pub mod proxy;
 pub mod screen;
+#[cfg(feature = "framing")]
+pub mod send;
 pub mod session;
 pub mod settings;
 pub mod wire;
@@ -61,9 +67,9 @@ pub use proxy::ProxyStatus;
 pub use screen::*;
 pub use session::*;
 pub use settings::*;
-pub use wire::{Encoding, ProtocolError};
+pub use wire::{Encoding, MAX_MESSAGE, ProtocolError};
 #[cfg(feature = "framing")]
-pub use wire::{Framed, RawSocket, Recv, Transport};
+pub use wire::{Frame, Framed, RawSocket, Recv, Transport};
 
 /// The first version has no protocol versioning: nothing is kept so that a
 /// peer of another protocol can still read the stream. The number stays in

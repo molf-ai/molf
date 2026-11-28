@@ -5,7 +5,7 @@
 use std::{
     path::PathBuf,
     sync::{Arc, atomic::Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use molf_proto::{SessionMeta, Update};
@@ -13,10 +13,13 @@ use molf_session::{Clipboard, Event};
 
 use super::{
     Hub,
-    agents::name_from_agent,
     sessions::{canonical, is_shell},
 };
-use crate::{cwd::ProcReading, entry::Entry, registry::Removed};
+use crate::{
+    cwd::ProcReading,
+    entry::{Entry, Noticed},
+    registry::Removed,
+};
 
 /// A reported folder is believed once it has stayed put this long: a script
 /// that `cd`s through five folders must not repaint the list five times (T14).
@@ -34,23 +37,17 @@ impl Hub {
             self.note_later(entry);
         }
         match event {
-            // The hot path: every chunk a program prints. No lock but the
-            // pump's flag.
+            // The hot path: every chunk a program prints. Flags only
+            // (`Entry::output`), no lock on the session's metadata.
             Event::Output => {
-                entry.kept_output();
-                entry.dirty.store(true, Ordering::Release);
-                entry.activity.store(true, Ordering::Release);
+                entry.output();
                 self.request_pump();
                 self.touch_history(entry);
                 self.arm_proc_poll();
             }
             Event::Title(title) => {
                 let names_from_agent = self.config.read().unwrap().agents.names_from_agent;
-                let renamed = {
-                    let mut meta = entry.meta.lock().unwrap();
-                    meta.title = title.clone();
-                    name_from_agent(&mut meta, names_from_agent)
-                };
+                let renamed = entry.set_title(title.clone(), names_from_agent);
                 // The title itself is never a name (S4): it goes out as Meta,
                 // and the list is not repainted for it. Only the name the
                 // current agent put into it is (D106).
@@ -81,7 +78,7 @@ impl Hub {
             // lost, as it would be in a terminal that is closed.
             Event::Clipboard { clipboard, text } => {
                 let registry = self.registry.lock().unwrap();
-                let typist = entry.last_typist.load(Ordering::Acquire);
+                let typist = entry.last_typist();
                 let to = if registry.is_window_afar(typist) { Some(typist) } else { registry.gui() };
                 if let Some(to) = to {
                     let primary = clipboard == Clipboard::Primary;
@@ -113,7 +110,7 @@ impl Hub {
                 if registry.shutting_down {
                     return;
                 }
-                entry.meta.lock().unwrap().agent.reset();
+                entry.process_exited();
                 // The holder waits for a word after the program's end.
                 if let Some(session) = entry.live() {
                     session.release();
@@ -149,50 +146,29 @@ impl Hub {
             return;
         }
         let Some(notice) = crate::names::notice(title, body) else { return };
-        let now = std::time::Instant::now();
-        let held = {
-            let mut meta = entry.meta.lock().unwrap();
-            if meta.notice.as_ref() == Some(&notice) {
+        let wait = match entry.notice(notice, Instant::now(), NOTICE_EVERY) {
+            Noticed::Quiet => return,
+            Noticed::Say => {
+                self.changed(entry);
                 return;
             }
-            meta.notice = Some(notice);
-            match meta.notice_at.map(|at| now.duration_since(at)).filter(|since| *since < NOTICE_EVERY) {
-                // The end of this second is set already, and says the newest.
-                Some(_) if meta.notice_held => return,
-                Some(since) => {
-                    meta.notice_held = true;
-                    Some(NOTICE_EVERY - since)
-                }
-                None => {
-                    meta.notice_at = Some(now);
-                    None
-                }
-            }
-        };
-        let Some(wait) = held else {
-            self.changed(entry);
-            return;
+            Noticed::Hold(wait) => wait,
         };
         let (hub, entry) = (Arc::downgrade(self), Arc::downgrade(entry));
         self.clock.after(wait, move || {
             let (Some(hub), Some(entry)) = (hub.upgrade(), entry.upgrade()) else { return };
-            {
-                let mut meta = entry.meta.lock().unwrap();
-                meta.notice_held = false;
-                meta.notice_at = Some(std::time::Instant::now());
-            }
+            entry.notice_released(Instant::now());
             hub.changed(&entry);
         });
     }
 
     /// The shell said where it is (OSC 7). Believed after it has stayed put.
     fn cwd_reported(self: &Arc<Self>, entry: &Arc<Entry>, path: PathBuf) {
-        let generation = entry.meta.lock().unwrap().cwd.reported(path);
+        let generation = entry.cwd_reported(path);
         let (hub, entry) = (Arc::downgrade(self), Arc::downgrade(entry));
         self.clock.after(CWD_SETTLE, move || {
             let (Some(hub), Some(entry)) = (hub.upgrade(), entry.upgrade()) else { return };
-            let settled = entry.meta.lock().unwrap().cwd.settled(generation);
-            if let Some(path) = settled {
+            if let Some(path) = entry.cwd_settled(generation) {
                 hub.apply_cwd(&entry, path);
             }
         });
@@ -204,8 +180,7 @@ impl Hub {
         let Some(cwd) = canonical(&reported) else { return };
         // The folder is the name unless a prompt or a person gave another
         // (S4), so the list hears of every settled move.
-        if entry.meta.lock().unwrap().cwd.set(cwd) {
-            entry.kept_changed();
+        if entry.set_cwd(cwd) {
             self.changed(entry);
         }
     }
@@ -236,30 +211,17 @@ impl Hub {
         let configured_shell = config.terminal.shell.as_ref().map(|shell| shell.as_str());
         let mut again = false;
         for entry in self.entries() {
-            let active = entry.activity.swap(false, Ordering::AcqRel);
-            let waiting = entry.meta.lock().unwrap().cwd.awaits_proc();
-            if !(active || waiting) || !entry.has_process() {
+            if !entry.take_proc_look() {
                 continue;
             }
             // The program that reported died without a word: the shell
             // printing behind it is what brought this look (D301).
-            let died =
-                entry.meta.lock().unwrap().agent.process().is_some_and(|pid| !molf_platform::process::alive(pid));
-            if died && entry.meta.lock().unwrap().agent.gone() {
+            if entry.agent_died(molf_platform::process::alive) {
                 self.changed(&entry);
             }
             let Some(foreground) = entry.live().and_then(|s| s.foreground()) else { continue };
             let is_shell = is_shell(&foreground.comm, configured_shell);
-            let reading = {
-                let mut meta = entry.meta.lock().unwrap();
-                // A shell that has reported its folder itself is not
-                // second-guessed.
-                if meta.cwd.believes_shell() {
-                    continue;
-                }
-                meta.cwd.proc_read(foreground.cwd.filter(|_| is_shell))
-            };
-            match reading {
+            match entry.proc_cwd(foreground.cwd.filter(|_| is_shell)) {
                 ProcReading::Accepted(cwd) => self.apply_cwd(&entry, cwd),
                 ProcReading::Again => again = true,
                 ProcReading::Nothing => {}

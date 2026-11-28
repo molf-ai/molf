@@ -20,7 +20,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -52,8 +52,7 @@ pub fn run(hub: Arc<Hub>) {
         let entries = hub.entries();
         tracks.retain(|id, _| entries.iter().any(|entry| entry.id == *id));
         for entry in &entries {
-            let touched = entry.history_touched.swap(false, Ordering::AcqRel);
-            let read = entry.history_read.swap(false, Ordering::AcqRel);
+            let (touched, read) = entry.take_history_marks();
             let waiting = tracks.get(&entry.id).is_some_and(|track| !track.done);
             if !touched && !read && !waiting {
                 continue;
@@ -78,12 +77,7 @@ pub fn run(hub: Arc<Hub>) {
                 match session.compress_step() {
                     // Touched meanwhile: not idle any more. The touch has
                     // raised the signal, and the next pass starts the wait over.
-                    Compression::Pending
-                        if entry.history_touched.load(Ordering::Acquire)
-                            || entry.history_read.load(Ordering::Acquire) =>
-                    {
-                        break;
-                    }
+                    Compression::Pending if entry.history_marked() => break,
                     Compression::Pending => {}
                     // Compressing leaves the token alone: until it moves,
                     // there is nothing new to compress.

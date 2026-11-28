@@ -121,7 +121,7 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
         }
         std::thread::sleep(Duration::from_millis(100));
         let buffered = common::buffered(slow.get_mut());
-        assert!(buffered > 0 && buffered < 16 * 128 * 1024);
+        assert!(buffered > 0 && buffered < 16 * 128 * 1024, "{buffered} bytes wait in the socket");
         fast.type_line(&session, "seq 1 20000; printf '\nSCREEN_%s\n' FINAL; sleep 60");
         assert!(fast.wait_for_text(session.id, &mut fast_screen, "SCREEN_FINAL"), "fast observer stalled");
         fast.settle(session.id, &mut fast_screen);
@@ -147,4 +147,61 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
         assert_eq!(slow_screen.screen.rows, expected, "slow and fast replicas diverged");
         fast.ok(Call::Kill { session: session.id, incarnation: session.incarnation, if_idle: false });
     }
+}
+
+/// Megabytes each way at once: the client sends a paste while the answers
+/// to what it asked before it come back. A side that waited in its write
+/// for the other to read — as both did — would wait for ever here: the
+/// daemon's answers fill the client's socket while the client's paste
+/// fills the daemon's. Neither waits now (`molf_proto::send`, D360).
+#[test]
+fn neither_side_waits_for_the_other_to_read() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "cat >/dev/null"]);
+    let large_name = "x".repeat(128 * 1024);
+    peer.ok(Call::Rename { session: session.id, name: Some(large_name) });
+    let answers: Vec<_> = (0..32).map(|_| peer.client.request(Call::ListSessions)).collect();
+    peer.client.input(session.id, session.incarnation, InputEvent::Paste { data: vec![b'x'; 8 * 1024 * 1024] });
+    let started = Instant::now();
+    for answer in answers {
+        let answer = futures::executor::block_on(answer).expect("the connection lives");
+        assert!(matches!(answer, CallResult::Sessions { .. }), "{answer:?}");
+    }
+    // And the paste got there, whatever the session made of it.
+    peer.ok(Call::MarkSeen { session: session.id });
+    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+}
+
+/// A client that takes nothing for as long as the daemon waits loses its
+/// connection: its thread is not held for ever (A7).
+#[test]
+fn a_client_that_never_reads_again_is_let_go() {
+    let patience = Duration::from_millis(400);
+    let daemon = start_timed(molf_server::Timing { write_patience: patience, ..Default::default() });
+    let control = connect(&daemon);
+    let session = control.spawn_program(&common::tmp(), Some(common::sh()), &[]);
+    control.ok(Call::Rename { session: session.id, name: Some("x".repeat(128 * 1024)) });
+    let (mut slow, _) =
+        molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, molf_proto::ClientHello::window("deaf"))
+            .unwrap();
+    for id in 1..=64 {
+        slow.send(&ClientMessage::Request(Request { id, call: Call::ListSessions })).unwrap();
+    }
+    // Deaf for longer than the daemon waits; then it reads what the socket
+    // held, and finds the end before all the answers.
+    std::thread::sleep(patience * 3);
+    slow.get_mut().set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut answers = 0;
+    let ended = loop {
+        match slow.recv::<ServerMessage>() {
+            Ok(Recv::Message(_)) => answers += 1,
+            Ok(Recv::Idle) => break false,
+            Err(_) => break true,
+        }
+    };
+    assert!(ended, "the connection is still there after {answers} answers");
+    assert!(answers < 64, "all {answers} answers fit a socket nobody read");
+    // The daemon is none the worse.
+    assert!(matches!(control.call(Call::ListSessions), CallResult::Sessions { .. }));
 }

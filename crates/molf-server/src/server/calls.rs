@@ -3,8 +3,6 @@
 //! into sessions in `files`, and the rest — the list, the daemon, its
 //! settings, the phones — are short enough to stay here.
 
-use std::sync::atomic::Ordering;
-
 use molf_proto::{Call, CallError, CallResult, RefusedReason, SessionId, Theme};
 
 use super::Connection;
@@ -110,6 +108,7 @@ impl Connection {
             Call::RevokeDevice { fingerprint } => ok(hub.net().revoke(&fingerprint)),
 
             // Speech: `voice`.
+            Call::AudioBegin { size } => self.audio_begin(size),
             Call::Transcribe { audio } => return self.transcribe(id, audio),
 
             // Files sent into sessions: `files`.
@@ -128,7 +127,7 @@ impl Connection {
     fn set_theme(&mut self, theme: Theme) {
         self.theme = Some(theme);
         for entry in self.hub.entries() {
-            if entry.theme_of.load(Ordering::Acquire) == self.client {
+            if entry.theme_owner() == self.client {
                 self.hub.set_theme(&entry, self.client, theme);
             }
         }

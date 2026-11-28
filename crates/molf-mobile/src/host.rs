@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use molf_client::{Client, Event as ClientEvent, ScreenReplica, View, overscan, selection::Side};
+use molf_client::{Client, Event as ClientEvent, ScreenReplica, Typist, View, overscan, selection::Side};
 use molf_core::activity::Refused;
 use molf_core::link::{
     self as common, Attempt, Failure, Policy, Timer,
@@ -84,6 +84,9 @@ pub(crate) struct HostModel {
     /// Typing while a daemon that said it restarts is away, for the next
     /// one (DM13–DM20).
     held: molf_core::link::held::Held,
+    /// Who types on this phone to this host, on every connection (D361):
+    /// what the last one did not deliver goes to the next.
+    typist: Arc<Typist>,
 }
 
 impl HostModel {
@@ -130,6 +133,7 @@ impl HostLink {
             name: None,
             showings: HashMap::new(),
             held: Default::default(),
+            typist: Arc::default(),
         }));
         let (to_worker, inbox) = channel();
         let _ = to_worker.send(Msg::Link(common::Event::Start.into()));
@@ -601,12 +605,14 @@ impl Worker {
     ) {
         let events = self.to_self.clone();
         let machine = hello.machine.clone();
-        let client = match Client::start(
+        let typist = self.model.lock().typist.clone();
+        let client = match Client::start_typing(
             framed,
             hello,
             Box::new(move |event| {
                 let _ = events.send(Msg::Client(attempt, event));
             }),
+            typist,
         ) {
             Ok(client) => client,
             Err(error) => {
@@ -618,6 +624,9 @@ impl Worker {
         };
         let name = Some(machine.name).filter(|name| !name.is_empty());
         {
+            // The try was the current one (checked before the client was
+            // started): this is the connection the typist speaks through.
+            client.typing_here();
             let mut model = self.model.lock();
             model.client = Some(client);
             model.home = machine.home.map(|home| home.0);
@@ -771,7 +780,9 @@ impl Worker {
             // The daemon stopping on purpose is the window's switch (D105);
             // to the phone its close says it, and the link tries for the
             // next one.
-            | Update::ShuttingDown => {}
+            | Update::ShuttingDown
+            // The typist's, taken by the connection itself (D361).
+            | Update::InputTaken { .. } => {}
             // The daemon leaves for another and its sessions stay, as in the
             // window: typing is held for the next one, which is tried for at
             // once, and the host looks connected for a moment longer
@@ -812,7 +823,13 @@ impl Worker {
                     tracing::warn!(session = session.0, ?other, "attach refused");
                     model.showings.remove(&session);
                     drop(model);
-                    self.inner.say(crate::activity::refusal(Refused::NoSuchSession));
+                    // Gone, if the daemon says so; otherwise it could not
+                    // be shown, which is another thing to be told.
+                    let why = match &other {
+                        CallResult::Error(error) => crate::activity::refused(error, Refused::Show),
+                        _ => Refused::Show,
+                    };
+                    self.inner.say(crate::activity::refusal(why));
                     return;
                 }
             }

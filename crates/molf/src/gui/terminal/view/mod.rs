@@ -102,6 +102,12 @@ pub struct TerminalView {
     screen: u64,
     attached: bool,
     attaching: bool,
+    /// The grid the last `Attach` asked for and the daemon refused: not
+    /// asked again until the panel is another size or the link is made
+    /// again. Asked every frame, as a panel neither attached nor
+    /// attaching is, a refusal would be a call a frame — each resizing
+    /// the pty over there and building a screen to be refused.
+    refused_at: Option<(u16, u16)>,
     /// Its tab is the selected one of its group (T2a). Out of sight it
     /// attaches for nobody, and lets go after `HIDDEN_LETS_GO`.
     on_view: bool,
@@ -209,6 +215,7 @@ impl TerminalView {
             screen: 0,
             attached: false,
             attaching: false,
+            refused_at: None,
             on_view: true,
             letting_go: None,
             #[cfg(test)]
@@ -269,6 +276,8 @@ impl TerminalView {
             // old one's rows.
             self.selection = None;
             self.attached = false;
+            // Whatever was refused was refused of another connection or showing.
+            self.refused_at = None;
             self.attach(cx);
         }
         cx.notify();
@@ -317,6 +326,8 @@ impl TerminalView {
         let offset = self.replica.screen.scrollback.offset;
         let Ok(changes) = self.replica.apply(delta) else {
             self.attached = false;
+            // Whatever was refused was refused of another connection or showing.
+            self.refused_at = None;
             self.attach(cx);
             return;
         };
@@ -349,6 +360,8 @@ impl TerminalView {
     pub fn connection_changed(&mut self, connected: bool, cx: &mut Context<Self>) {
         self.connected = connected;
         self.attached = false;
+        // Whatever was refused was refused of another connection or showing.
+        self.refused_at = None;
         self.attaching = false;
         if connected {
             self.attach(cx);
@@ -369,6 +382,7 @@ impl TerminalView {
             return;
         }
         self.attaching = true;
+        self.refused_at = None;
         let (session, (cols, rows)) = (self.session, self.grid);
         let view = cx.entity().downgrade();
         let host = self.host;
@@ -386,6 +400,13 @@ impl TerminalView {
     /// that size, whatever `info` still says.
     fn attached_with(&mut self, result: CallResult, asked: (u16, u16), cx: &mut Context<Self>) {
         self.attaching = false;
+        if let CallResult::Error(error) = &result {
+            // Said once, and why; the panel stays as it is until
+            // something changes that could make the next try differ.
+            self.refused_at = Some(asked);
+            let (host, error) = (self.host, error.clone());
+            crate::gui::shell::later(cx, move |shell, cx| shell.fail(host, &error, cx));
+        }
         if let CallResult::Screen { screen } = result {
             self.replica = ScreenReplica { overscan: overscan(self.grid.1), ..ScreenReplica::default() };
             self.scroller.release();
@@ -409,7 +430,7 @@ impl TerminalView {
 
     /// Called by the element with what fits into the panel (T3).
     pub fn fit(&mut self, cols: u16, rows: u16, cx: &mut Context<Self>) {
-        if (cols, rows) == self.grid && (self.attached || self.attaching) {
+        if (cols, rows) == self.grid && (self.attached || self.attaching || self.refused_at == Some(self.grid)) {
             return;
         }
         self.grid = (cols, rows);
@@ -511,6 +532,8 @@ impl TerminalView {
             client.send(Call::Detach { session: self.session });
         }
         self.attached = false;
+        // Whatever was refused was refused of another connection or showing.
+        self.refused_at = None;
     }
 
     // ------------------------------------------------------------ typing
@@ -753,7 +776,7 @@ impl TerminalView {
             offset: at.top,
             cols: screen.cols,
             grid: self.grid,
-            fitted: self.attached || self.attaching,
+            fitted: self.attached || self.attaching || self.refused_at == Some(self.grid),
             selection: self.selection.clone(),
             matches,
             current_match: self.search.as_ref().and_then(|s| s.current),

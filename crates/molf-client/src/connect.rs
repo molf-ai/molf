@@ -49,6 +49,12 @@ pub fn connect_tls(
     socket.set_read_timeout(Some(timeout))?;
     socket.set_write_timeout(Some(timeout))?;
     socket.set_nodelay(true)?;
+    // A link that dies under this connection is the kernel's to notice
+    // (D362). Refused by a system that has no such option, the connection
+    // is made all the same.
+    if let Err(error) = molf_platform::socket::notice_a_dead_link(&socket) {
+        tracing::debug!("no bound on a silent link: {error}");
+    }
     // Any name: the verifier looks at the fingerprint and nothing else.
     let name = rustls::pki_types::ServerName::try_from("molf").expect("a valid DNS name");
     let connection =
@@ -87,8 +93,18 @@ pub fn over<S: Transport>(
     encoding: Encoding,
     hello_: ClientHello,
 ) -> Result<(Framed<S>, ServerHello), ProtocolError> {
+    // The reads are bounded by whoever made the stream, who knows what it
+    // waits for — a daemon starting, an `ssh` signing in. A write that
+    // finds no room is the same anywhere: nobody is reading.
+    stream.set_write_timeout(Some(HELLO_WRITE))?;
     hello(handshake(stream, encoding)?, hello_)
 }
+
+/// How long the handshake and the hello may wait for the socket to take
+/// them — a few hundred bytes. After them the connection's thread never
+/// waits in a write at all (`Client::start`); a caller that goes on using
+/// the stream itself, as the command line does, keeps this bound (A7).
+const HELLO_WRITE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The WebSocket handshake, carrying our version and encoding in the
 /// subprotocol. A daemon that cannot read this refuses here, before either
@@ -105,7 +121,8 @@ fn handshake<S: Transport>(stream: S, encoding: Encoding) -> Result<Framed<S>, P
         .header("Sec-WebSocket-Protocol", molf_proto::subprotocol(encoding))
         .body(())
         .map_err(|e| ProtocolError::Handshake(e.to_string()))?;
-    let (socket, response) = tungstenite::client(request, stream).map_err(|e| {
+    let config = Some(molf_proto::wire::websocket());
+    let (socket, response) = tungstenite::client::client_with_config(request, stream, config).map_err(|e| {
         let io = match &e {
             tungstenite::HandshakeError::Failure(tungstenite::Error::Io(io)) => refused(io),
             _ => None,

@@ -9,7 +9,7 @@ use std::{path::PathBuf, time::Duration};
 use common::*;
 use molf_proto::*;
 
-const PIECE: usize = 256 * 1024;
+use molf_client::upload::PIECE;
 
 fn begin(peer: &Peer, name: &str, size: usize) -> (u64, PathBuf) {
     match peer.call(Call::FileBegin { name: name.into(), size: size as u64 }) {

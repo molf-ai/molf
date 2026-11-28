@@ -27,6 +27,113 @@ use crate::{
     settings::{DaemonSettingsState, NetStatus, SettingEdit},
 };
 
+// ---------------------------------------------------------------- how a message travels
+
+/// How a message travels once it is said (D360): the one thing the sender
+/// of a connection reads off it (`send::Sender`). Declared here, beside the
+/// messages, and by a `match` with no catch-all — a new message does not
+/// compile until it has said which it is, and no sender has a list of its
+/// own to forget it in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lane {
+    /// Ahead of everything that waits. For what the other side paces
+    /// itself by and whose place among the rest means nothing: late, it
+    /// holds up the other direction.
+    Now,
+    /// In the order said — which the other side may rely on: a key typed
+    /// after a call lands after it, an answer comes among the updates
+    /// where the daemon put it (D93).
+    Ordered,
+    /// After everything else, and only as much unanswered as the link
+    /// carries in a moment (`pace`): a piece of `stream`, `bytes` long,
+    /// which the other side answers as call `id`. Anything said after it
+    /// may arrive before it.
+    Bulk { stream: u64, id: u32, bytes: usize },
+}
+
+/// A message a connection sends.
+pub trait Wire: Serialize {
+    fn lane(&self) -> Lane;
+    /// The stream whose pieces not yet sent are not to be: this message
+    /// ends it.
+    fn voids(&self) -> Option<u64> {
+        None
+    }
+}
+
+impl Wire for ClientMessage {
+    fn lane(&self) -> Lane {
+        match self {
+            // The daemon sends no next screen until this is there (D144).
+            ClientMessage::Ack { .. } => Lane::Now,
+            ClientMessage::Hello(_) | ClientMessage::Typing { .. } | ClientMessage::Input { .. } => Lane::Ordered,
+            ClientMessage::Request(request) => request.call.lane(request.id),
+        }
+    }
+
+    fn voids(&self) -> Option<u64> {
+        match self {
+            ClientMessage::Request(Request { call: Call::FileCancel { file }, .. }) => Some(*file),
+            _ => None,
+        }
+    }
+}
+
+impl Call {
+    /// A call's lane: its own piece of [`Wire::lane`], here so that the
+    /// `match` stands beside the calls.
+    fn lane(&self, id: u32) -> Lane {
+        match self {
+            Call::FileChunk { file, data, .. } => Lane::Bulk { stream: *file, id, bytes: data.len() },
+            Call::ConnectionStats
+            | Call::ListSessions
+            | Call::Subscribe
+            | Call::Spawn(_)
+            | Call::Attach { .. }
+            | Call::Detach { .. }
+            | Call::Resize { .. }
+            | Call::Rename { .. }
+            | Call::Kill { .. }
+            | Call::MarkSeen { .. }
+            | Call::Active
+            | Call::SetTheme(_)
+            | Call::Scroll { .. }
+            | Call::Search { .. }
+            | Call::SearchClose { .. }
+            | Call::ReadSelection { .. }
+            | Call::RegisterGui
+            | Call::OpenWindow { .. }
+            | Call::WindowOpened { .. }
+            | Call::RunningPrograms
+            | Call::Desktop
+            | Call::SubscribeDaemonSettings
+            | Call::EditDaemonSettings { .. }
+            | Call::NetStatus
+            | Call::OpenPairing
+            | Call::Pair { .. }
+            | Call::ListDevices
+            | Call::RevokeDevice { .. }
+            | Call::AudioBegin { .. }
+            | Call::Transcribe { .. }
+            | Call::FileBegin { .. }
+            | Call::FileEnd { .. }
+            | Call::FileCancel { .. } => Lane::Ordered,
+        }
+    }
+}
+
+impl Wire for ServerMessage {
+    fn lane(&self) -> Lane {
+        match self {
+            // A screen too: it comes after the answer that began it and
+            // before the one that speaks of it (PR3), and only one is ever
+            // on its way to a showing (D144). Nothing the daemon sends is
+            // bulk yet; the day it sends a file, its pieces say so here.
+            ServerMessage::Hello(_) | ServerMessage::Reply(_) | ServerMessage::Update(_) => Lane::Ordered,
+        }
+    }
+}
+
 // ---------------------------------------------------------------- client → daemon
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,6 +159,16 @@ pub enum ClientMessage {
     Ack {
         session: SessionId,
         generation: u64,
+    },
+    /// Who types on this connection (D361): a number the client made up
+    /// once and says again on every connection it makes to this host. Its
+    /// `Input`s are numbered in one row across those connections, and the
+    /// daemon remembers, session by session, the last it took from this
+    /// typist — so input sent again after a connection broke lands once,
+    /// and the daemon says how far it got (`Update::InputTaken`). A client that says nothing here
+    /// types as before: unnumbered to the daemon, nothing sent again.
+    Typing {
+        typist: u64,
     },
 }
 
@@ -303,14 +420,22 @@ pub enum Call {
         fingerprint: String,
     },
     // ---- speech
-    /// Audio into text by the daemon's speech service (V6): a WAV — 16 kHz,
-    /// mono, 16-bit — and the answer is `Text`. The daemon holds the
-    /// provider and its key, so any client can ask; where the text goes is
-    /// the caller's business. Bytes, not a file: the recording is the
-    /// caller's, and the daemon may be on another machine one day.
+    /// A recording on its way to `Transcribe`: a WAV — 16 kHz, mono,
+    /// 16-bit — `size` bytes long, kept by the daemon in memory. The answer
+    /// is `AudioBegun`; its bytes follow as `FileChunk`s under that number,
+    /// and `FileCancel` drops it. In pieces, not in the call that asks for
+    /// the text (D359): a minute of speech is megabytes, and one message
+    /// that long lets nothing else through until all of it has gone.
+    AudioBegin {
+        size: u64,
+    },
+    /// Audio into text by the daemon's speech service (V6): the recording
+    /// `audio`, all of whose bytes have come, and the answer is `Text`. The
+    /// daemon holds the provider and its key, so any client can ask; where
+    /// the text goes is the caller's business. The recording is gone with
+    /// the call, whatever the answer.
     Transcribe {
-        #[serde(with = "serde_bytes")]
-        audio: Vec<u8>,
+        audio: u64,
     },
     // ---- files sent into a session (D315)
     /// A file for an agent on this machine: the daemon keeps it in its
@@ -324,9 +449,11 @@ pub enum Call {
         name: String,
         size: u64,
     },
-    /// The next piece, at `offset`, which must be where the last one ended.
-    /// Each is answered: a sender keeps a few unanswered, so the screens of
-    /// other sessions on the same connection do not wait behind megabytes.
+    /// The next piece, at `offset`, which must be where the last one ended
+    /// — of a file, or of a recording (`AudioBegin`). Each is answered, and
+    /// the answers are what a sender paces itself by: it keeps unanswered
+    /// only what the link carries in a moment, so a keystroke on the same
+    /// connection does not wait behind megabytes (D359).
     FileChunk {
         file: u64,
         offset: u64,
@@ -519,6 +646,11 @@ pub enum CallResult {
         file: u64,
         path: WirePath,
     },
+    /// The answer to `AudioBegin`: the recording's number for its pieces
+    /// and for `Transcribe`.
+    AudioBegun {
+        audio: u64,
+    },
     /// The answer to `Desktop`: the values of [`DESKTOP_VARS`] it names,
     /// and `None` when the daemon knows of no desktop.
     Desktop {
@@ -591,6 +723,14 @@ pub enum Update {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         primary: bool,
         text: String,
+    },
+    /// Every `Input` of this connection's typist for `session` up to this
+    /// number has been taken — given to the session or refused: the client
+    /// need not keep them to send again (D361). Sent after input, at most
+    /// once per session for all that came together.
+    InputTaken {
+        session: SessionId,
+        upto: u64,
     },
     /// The daemon is stopping because it was told to. A client that sees this
     /// does not start a new one (PR16).

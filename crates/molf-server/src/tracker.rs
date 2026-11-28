@@ -67,7 +67,11 @@ impl ScreenTracker {
         };
         let mut around = Vec::new();
         let mut known_around = HashMap::new();
-        for (row, line) in screen.around_for(self.overscan) {
+        // What the peer asked for around its viewport, within what a
+        // message carries of the screen as it is now: its size is the
+        // pty's, which follows whoever typed last, not this peer's own.
+        let overscan = fitting_overscan(screen.cols, screen.rows.len(), self.overscan);
+        for (row, line) in screen.around_for(overscan) {
             let held = if numbering_kept { self.known_around.get(&row).or_else(|| on_screen(row)) } else { None };
             if held.is_none_or(|held| !same(held, line)) {
                 around.push(Around(row, line.clone()));
@@ -81,7 +85,7 @@ impl ScreenTracker {
         let mouse_moved = known.is_none_or(|k| k.mouse != screen.mouse);
         // The marks on the rows the peer holds: few, so sent whole when
         // any of them differs.
-        let (first, last) = held_rows(screen, self.overscan);
+        let (first, last) = held_rows(screen, overscan);
         let marks: Vec<Mark> =
             screen.marks.iter().filter(|Mark(row, _)| (first..last).contains(row)).copied().collect();
         let marks_moved = known.is_none() || full || marks != self.known_marks;
@@ -122,6 +126,34 @@ impl ScreenTracker {
         self.known = Some(screen.clone());
         Some(delta)
     }
+}
+
+/// What a cell is planned to cost on the wire at the worst, in bytes.
+/// Its own run with its own two colours, attributes and a character of
+/// three bytes measures 35 in JSON, the larger of the two encodings
+/// (`a_cell_at_its_worst_is_within_what_is_planned_for`); this is nearly
+/// twice that. Not a bound: a run may also carry a link or a long
+/// cluster, which is why a screen that does not fit a message after all
+/// is dealt with too (`Attachment::not_sent`).
+pub(crate) const CELL_BYTES: usize = 64;
+
+/// The most cells a peer may be sent at once — a screen and the rows
+/// asked for around it — so that a full screen fits the largest message.
+pub(crate) const MOST_CELLS: usize = molf_proto::MAX_MESSAGE / CELL_BYTES;
+
+/// The rows around a screen of `cols` by `rows` that a peer may be sent:
+/// what it asked for, and no more than leaves the whole within
+/// [`MOST_CELLS`]. Not also "no more than the screen is tall": the screen
+/// is the pty's, and a showing taller than it keeps a showing's worth
+/// around (`ScreenReplica::around_window`) — sent fewer, it would hold
+/// rows the daemon no longer keeps up to date. Real showings are far inside
+/// it: a 4K display in a small font is 550 by 150, with its rows around
+/// two fifths of it. One that is not gets fewer rows around it
+/// than it asked for, and finds rows missing sooner when scrolled fast,
+/// as it does on a slow link.
+pub(crate) fn fitting_overscan(cols: u16, rows: usize, overscan: u16) -> u16 {
+    let room = (MOST_CELLS / usize::from(cols.max(1))).saturating_sub(rows) / 2;
+    usize::from(overscan).min(room) as u16
 }
 
 /// The absolute rows a peer with `overscan` holds: the viewport and that
@@ -647,5 +679,63 @@ mod round_trip {
                 started.elapsed() / runs
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use molf_client::screen::testing::screen;
+    use molf_proto::{Cells, Span};
+
+    use super::*;
+
+    /// A screen at its worst that is planned for — every cell a run of its
+    /// own, with its own colours — costs no more a cell than the budget
+    /// takes it to, in either encoding. If the wire grows, this says so.
+    #[test]
+    fn a_cell_at_its_worst_is_within_what_is_planned_for() {
+        use molf_proto::{Colour, Encoding, ServerMessage, Update};
+        let (cols, rows) = (200usize, 50usize);
+        let line = |row: usize| -> molf_proto::Line {
+            (0..cols)
+                .map(|col| Span {
+                    text: "\u{20ac}".into(),
+                    fg: Some(Colour::Rgb(0xabcdef - (row * cols + col) as u32)),
+                    bg: Some(Colour::Rgb(0x123456 + (row * cols + col) as u32)),
+                    attrs: 0xff,
+                    link: None,
+                    cells: Cells::Narrow,
+                })
+                .collect()
+        };
+        let mut worst = screen(&[]);
+        worst.cols = cols as u16;
+        worst.rows = (0..rows).map(line).collect();
+        let delta = ScreenTracker::default().delta(SessionId(u64::MAX), u32::MAX, &Arc::new(worst)).unwrap();
+        let message = ServerMessage::Update(Update::Screen { delta });
+        for encoding in [Encoding::Json, Encoding::MessagePack] {
+            let a_cell = encoding.encode(&message).unwrap().len() as f64 / (cols * rows) as f64;
+            assert!(a_cell <= CELL_BYTES as f64, "{encoding:?}: {a_cell:.1} bytes a cell");
+            assert!(a_cell * 2.0 > CELL_BYTES as f64 || encoding == Encoding::MessagePack, "{encoding:?}: {a_cell:.1}");
+        }
+    }
+
+    /// Whatever screen there is and whatever was asked for around it, the
+    /// whole stays within the cells a message carries — the screen being
+    /// the pty's, which another showing may have made larger than this
+    /// one's own; and what real windows ask for is untouched.
+    #[test]
+    fn the_rows_around_a_screen_fit_a_message_with_it() {
+        for (cols, rows, asked) in [(1500u16, 436usize, 50u16), (1500, 436, u16::MAX), (20, 500, 500), (200, 50, 5000)]
+        {
+            let around = usize::from(fitting_overscan(cols, rows, asked));
+            assert!(usize::from(cols) * (rows + 2 * around) <= MOST_CELLS.max(usize::from(cols) * rows));
+        }
+        for (cols, rows) in [(80u16, 24usize), (550, 150)] {
+            assert_eq!(usize::from(fitting_overscan(cols, rows, rows as u16)), rows, "{cols}x{rows}");
+        }
+        // A showing taller than the pty it looks at keeps its own height
+        // around, and is sent that.
+        assert_eq!(fitting_overscan(80, 24, 60), 60);
     }
 }

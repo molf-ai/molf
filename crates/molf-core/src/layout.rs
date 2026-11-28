@@ -17,7 +17,11 @@ use std::{
 use molf_layout::{GroupId, ListEdge, Place, SessionId as Key, Tab, WindowId, Workspace};
 use serde::{Deserialize, Serialize};
 
-use crate::{order::Order, sessions::Sessions};
+use crate::{
+    lists::{self, Lists},
+    order::Order,
+    sessions::{self, Sessions},
+};
 
 /// This machine, in the window's numbering of hosts.
 pub const LOCAL: u16 = 0;
@@ -133,7 +137,7 @@ impl Layout {
         &mut self,
         saved: Option<Saved>,
         numbers: &HashMap<String, u16>,
-        sessions: &mut Sessions<Key>,
+        lists: &mut Lists<Key>,
         (start_dir, cwd): (PathBuf, Option<PathBuf>),
         edge: ListEdge,
     ) -> Vec<Effect> {
@@ -147,9 +151,12 @@ impl Layout {
                     .chain([(LOCAL, LOCAL)])
                     .collect();
                 let renumber = |s: &Key| numbers.get(&s.host).map(|c| Key::new(*c, s.id));
-                sessions.apply(crate::sessions::Event::Restore(Order::new(
-                    saved.order.keys().iter().filter_map(renumber).collect(),
-                )));
+                // Through the one way in the list has (`Lists::apply`). What
+                // it says back is that rows stand elsewhere, and the strips
+                // are made to follow the order just below.
+                let order = Order::new(saved.order.keys().iter().filter_map(renumber).collect());
+                lists.apply(lists::Event::Sessions(sessions::Event::Restore(order)));
+                let sessions = lists.sessions();
                 let mut layout = saved.layout;
                 layout.renumber_sessions(|s| renumber(&s));
                 // A host whose list is in keeps only the tabs of
@@ -168,7 +175,7 @@ impl Layout {
         if fresh {
             // The first window shows its session list; the moved-out ones
             // start without (W8).
-            let _ = self.op(sessions, |ws| ws.show_list(window, edge));
+            let _ = self.op(lists.sessions(), |ws| ws.show_list(window, edge));
         }
         // A new daemon starts with no sessions (DM13): the windows written
         // down keep their places, and the one left gets a shell rather than
@@ -303,11 +310,11 @@ mod tests {
         }
     }
 
-    fn sessions(host: u16, ids: &[u64]) -> Sessions<Key> {
-        let mut sessions = Sessions::default();
-        sessions.apply(Event::Listed(host, ids.iter().map(|id| info(*id)).collect()));
-        sessions.apply(Event::Online(host, true));
-        sessions
+    fn sessions(host: u16, ids: &[u64]) -> Lists<Key> {
+        let mut lists = Lists::default();
+        lists.apply(lists::Event::Sessions(Event::Listed(host, ids.iter().map(|id| info(*id)).collect())));
+        lists.apply(lists::Event::Sessions(Event::Online(host, true)));
+        lists
     }
 
     fn launch() -> (PathBuf, Option<PathBuf>) {
@@ -339,8 +346,8 @@ mod tests {
         let mut saved = Layout::default();
         let window = saved.model().windows()[0].id;
         let mut both = sessions(LOCAL, &[1]);
-        both.apply(Event::Listed(5, vec![info(7), info(8)]));
-        let _ = saved.op(&both, |ws| {
+        both.apply(lists::Event::Sessions(Event::Listed(5, vec![info(7), info(8)])));
+        let _ = saved.op(both.sessions(), |ws| {
             ws.open(Key::new(LOCAL, 1), Place::Window(window)).unwrap();
             ws.open(Key::new(5, 7), Place::Window(window)).unwrap();
             ws.open(Key::new(5, 8), Place::Window(window)).unwrap();
@@ -357,9 +364,9 @@ mod tests {
         assert!(layout.model().sessions().contains(&Key::new(2, 8)));
 
         // Its list comes without session 8.
-        s.apply(Event::Listed(2, vec![info(7)]));
-        s.apply(Event::Online(2, true));
-        let effects = layout.listed(2, &s, PathBuf::from("/start"));
+        s.apply(lists::Event::Sessions(Event::Listed(2, vec![info(7)])));
+        s.apply(lists::Event::Sessions(Event::Online(2, true)));
+        let effects = layout.listed(2, s.sessions(), PathBuf::from("/start"));
         assert_eq!(effects, [Effect::Changed { layout: true }]);
         assert!(!layout.model().sessions().contains(&Key::new(2, 8)));
     }
@@ -382,7 +389,7 @@ mod tests {
         let mut saved = Layout::default();
         let mut s = sessions(LOCAL, &[1]);
         let first = saved.model().windows()[0].id;
-        let _ = saved.op(&s, |ws| ws.open(Key::new(LOCAL, 1), Place::Window(first)));
+        let _ = saved.op(s.sessions(), |ws| ws.open(Key::new(LOCAL, 1), Place::Window(first)));
         let file = saved.saved(BTreeMap::new(), Order::default());
         let mut layout = Layout::default();
         let effects = layout.restore(Some(file), &HashMap::new(), &mut s, dir(), ListEdge::Left);
@@ -401,9 +408,9 @@ mod tests {
         let mut s = sessions(LOCAL, &[1]);
         layout.restore(None, &HashMap::new(), &mut s, launch(), ListEdge::Left);
         let window = layout.model().windows()[0].id;
-        let _ = layout.op(&s, |ws| ws.open(Key::new(LOCAL, 1), Place::Window(window)));
-        s.apply(Event::Listed(LOCAL, vec![]));
-        assert_eq!(spawns(&layout.listed(LOCAL, &s, PathBuf::from("/start"))), 1);
+        let _ = layout.op(s.sessions(), |ws| ws.open(Key::new(LOCAL, 1), Place::Window(window)));
+        s.apply(lists::Event::Sessions(Event::Listed(LOCAL, vec![])));
+        assert_eq!(spawns(&layout.listed(LOCAL, s.sessions(), PathBuf::from("/start"))), 1);
     }
 
     /// A gap of a strip is a place in the list: before the tab dropped
@@ -414,7 +421,7 @@ mod tests {
         let mut s = sessions(LOCAL, &[1, 2, 3]);
         layout.restore(None, &HashMap::new(), &mut s, launch(), ListEdge::Left);
         let window = layout.model().windows()[0].id;
-        let _ = layout.op(&s, |ws| {
+        let _ = layout.op(s.sessions(), |ws| {
             for id in [1, 2, 3] {
                 ws.open(Key::new(LOCAL, id), Place::Window(window)).unwrap();
             }
@@ -424,8 +431,8 @@ mod tests {
         let k = |id| Key::new(LOCAL, id);
         // The list's tab is first in the strip: the first session tab is at 1.
         let first = tabs - 3;
-        assert_eq!(layout.slot(k(3), group, first, &s), Some((k(3), 0)));
-        assert_eq!(layout.slot(k(1), group, tabs, &s), Some((k(1), 2)));
-        assert_eq!(layout.slot(k(1), group, first, &s), None, "dropped on itself");
+        assert_eq!(layout.slot(k(3), group, first, s.sessions()), Some((k(3), 0)));
+        assert_eq!(layout.slot(k(1), group, tabs, s.sessions()), Some((k(1), 2)));
+        assert_eq!(layout.slot(k(1), group, first, s.sessions()), None, "dropped on itself");
     }
 }

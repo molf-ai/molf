@@ -3,7 +3,7 @@
 //! about the picture this connection holds.
 
 use std::{
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -26,8 +26,21 @@ use crate::{
 const LEAST_COLS: u16 = 20;
 const LEAST_ROWS: u16 = 4;
 
-fn least_size(cols: u16, rows: u16) -> (u16, u16) {
-    (cols.max(LEAST_COLS), rows.max(LEAST_ROWS))
+/// The largest a showing may be. An 8K display in a six-pixel font is
+/// 1280 columns; nobody shows more, and a number sent by mistake — or on
+/// purpose — must not make a pty a program cannot draw or an engine that
+/// allocates for sixty-five thousand columns.
+const MOST_COLS: u16 = 1500;
+const MOST_ROWS: u16 = 500;
+
+/// A showing's size within bounds: no smaller than a program can draw in,
+/// no larger than anybody shows, and no more cells than a message carries
+/// (`tracker::MOST_CELLS`) — it becomes the pty's size, and with it every
+/// other showing's screen.
+fn sane_size(cols: u16, rows: u16) -> (u16, u16) {
+    let cols = cols.clamp(LEAST_COLS, MOST_COLS);
+    let fits = (crate::tracker::MOST_CELLS / usize::from(cols)).min(usize::from(MOST_ROWS)) as u16;
+    (cols, rows.clamp(LEAST_ROWS, fits))
 }
 
 impl Connection {
@@ -46,7 +59,10 @@ impl Connection {
     pub(super) fn resize(&mut self, session: SessionId, cols: u16, rows: u16, overscan: u16) -> Result<(), CallError> {
         let (hub, client) = (self.hub.clone(), self.client);
         let attachment = self.interactive(session)?;
-        let (cols, rows) = least_size(cols, rows);
+        let (cols, rows) = sane_size(cols, rows);
+        // How many of them go is settled when a screen is sent, by the
+        // screen as it is then (`tracker::fitting_overscan`).
+        let overscan = overscan.min(MOST_ROWS);
         attachment.cols = cols;
         attachment.rows = rows;
         attachment.entry.set_overscan(client, overscan);
@@ -67,10 +83,9 @@ impl Connection {
             live.scroll(convert::scroll(to));
         }
         hub.read_history(&attachment.entry);
-        attachment.entry.dirty.store(true, Ordering::Release);
         // Rendered right here rather than on the next frame: this is the one
         // call a person makes with their hand on a wheel.
-        attachment.entry.render();
+        attachment.entry.render_now();
         Ok(())
     }
 
@@ -95,8 +110,7 @@ impl Connection {
         // that viewport's rows: the picture of it goes into the queue ahead
         // of the answer, or the window would mark the match on the rows it
         // had before the scroll.
-        entry.dirty.store(true, Ordering::Release);
-        entry.render();
+        entry.render_now();
         self.flush_screen(session);
         CallResult::Match { query_revision, found }
     }
@@ -106,7 +120,7 @@ impl Connection {
         if let Some(live) = entry.live() {
             live.search_close();
         }
-        entry.dirty.store(true, Ordering::Release);
+        entry.invalidate();
         self.hub.request_pump();
         Ok(())
     }
@@ -150,24 +164,27 @@ impl Connection {
         overscan: u16,
     ) -> Result<CallResult, CallError> {
         let entry = self.hub.find(session)?;
-        let (cols, rows) = least_size(cols, rows);
+        let (cols, rows) = sane_size(cols, rows);
+        // How many of them go is settled when a screen is sent, by the
+        // screen as it is then (`tracker::fitting_overscan`).
+        let overscan = overscan.min(MOST_ROWS);
         // One interactive showing per session, and it belongs to the GUI
         // (DM8). Anyone else looking while a GUI is there looks and does not
         // touch: no resize, no scroll, no typing.
         let observer = observer || self.hub.is_observer(self.client);
+        let was = entry.size();
         if !observer {
             self.hub.resize(&entry, cols, rows);
         }
         // A session nobody has answered for yet — one a new daemon restored
         // (DM13) — answers in the theme of whoever looks at it first.
         if let Some(theme) = self.theme
-            && entry.theme_of.load(Ordering::Acquire) == 0
+            && entry.theme_owner() == 0
         {
             self.hub.set_theme(&entry, self.client, theme);
         }
         entry.add_watcher(Watcher { client: self.client, waker: Arc::downgrade(&self.outbox.waker()), overscan });
-        entry.dirty.store(true, Ordering::Release);
-        entry.render();
+        entry.render_now();
 
         // A fresh tracker means the reply is a full screen, which is what
         // attaching is: the client has nothing, so patching is not on offer.
@@ -179,6 +196,23 @@ impl Connection {
         let delta = tracker
             .delta(session, published.incarnation, &published.screen)
             .expect("a fresh tracker always yields a full screen");
+        // A first screen larger than a message may be would not be sent
+        // (`Connection::say`), and a client attached without it would be
+        // sent changes to a screen it never got. Found out here, before
+        // anything of the attaching stays: the pty goes back to the size
+        // it had, and whatever this client was shown of the session
+        // before is as it was.
+        let result = CallResult::Screen { screen: delta };
+        let fits = self.encoding.encode(&result).is_ok_and(|bytes| bytes.len() < molf_proto::MAX_MESSAGE);
+        if !fits {
+            if !self.attachments.contains_key(&session) {
+                entry.remove_watcher(self.client);
+            }
+            if !observer && entry.size() != was {
+                self.hub.resize(&entry, was.0, was.1);
+            }
+            return Err(CallError::new(ErrorCode::TooLarge));
+        }
         self.attachments.insert(
             session,
             Attachment {
@@ -194,7 +228,7 @@ impl Connection {
                 rows,
             },
         );
-        Ok(CallResult::Screen { screen: delta })
+        Ok(result)
     }
 
     /// The newest picture of one attached session, queued now — so that a
@@ -207,6 +241,8 @@ impl Connection {
     /// of a picture the client does not have. One more screen in flight,
     /// and only on a search.
     fn flush_screen(&mut self, session: SessionId) {
+        // Through the outbox, to stand before the answer in it; if it
+        // proves too large to send, `Connection::say` tells the showing.
         if let Some(attachment) = self.attachments.get_mut(&session)
             && let Some(delta) = attachment.catch_up(session, Instant::now())
         {
@@ -229,5 +265,25 @@ impl Connection {
             return Err(CallError::mismatch(ErrorCode::StaleIncarnation, incarnation, current));
         }
         Ok(entry)
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    /// Whatever is asked for, a showing — and so the pty — stays within
+    /// the cells a message carries and no smaller than a program can draw
+    /// in; what real windows ask for is untouched.
+    #[test]
+    fn a_showing_is_within_bounds_whatever_it_asks_for() {
+        for (cols, rows) in [(u16::MAX, u16::MAX), (1500, 500), (20, 500), (1, 1)] {
+            let (cols, rows) = sane_size(cols, rows);
+            assert!(usize::from(cols) * usize::from(rows) <= crate::tracker::MOST_CELLS, "{cols}x{rows}");
+            assert!(cols >= LEAST_COLS && rows >= LEAST_ROWS);
+        }
+        for (cols, rows) in [(80, 24), (550, 150), (1280, 160)] {
+            assert_eq!(sane_size(cols, rows), (cols, rows));
+        }
     }
 }

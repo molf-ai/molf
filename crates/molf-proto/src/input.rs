@@ -10,11 +10,30 @@ use crate::session::SessionId;
 
 /// Positional, like the screen rows: `(input_id, session, incarnation, event)`.
 ///
-/// `input_id` grows by one per connection and comes back in
-/// `Update::InputRejected`. The incarnation keeps a keystroke that was already
+/// `input_id` grows by one per typist — per connection, for a client that
+/// names none (`ClientMessage::Typing`, D361) — and comes back in
+/// `Update::InputRejected` and `Update::InputTaken`. The incarnation keeps a keystroke that was already
 /// in flight from landing in the shell that replaced the one it was typed at.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Input(pub u64, pub SessionId, pub u32, pub InputEvent);
+
+impl InputEvent {
+    /// Whether a person typed this: a key going down, text, a paste. Such
+    /// input is the typist's (D361) — numbered for the daemon to take
+    /// once, kept by the client until it has, sent again after a broken
+    /// connection. A key let go, the mouse and the focus are of the
+    /// moment they happened in: sent a minute late they mean nothing, or
+    /// something else; they go as they come, and the daemon counts none of
+    /// them — counted, a focus arriving first on a new connection would
+    /// say "taken" past everything typed on the last.
+    pub fn typed(&self) -> bool {
+        match self {
+            InputEvent::Key(key) => key.action != KeyAction::Release,
+            InputEvent::Text { .. } | InputEvent::Paste { .. } => true,
+            InputEvent::Mouse(_) | InputEvent::Focus { .. } => false,
+        }
+    }
+}
 
 impl Input {
     pub fn input_id(&self) -> u64 {

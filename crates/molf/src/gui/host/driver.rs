@@ -19,7 +19,7 @@ use std::{
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use molf_client::{
-    Client, Event,
+    Client, Event, Typist,
     daemon::{NoDaemon, server_beside_exe},
     reach::{Askpass, Fault, Local, Ssh, Unreached},
 };
@@ -221,6 +221,12 @@ impl Driver {
 
     /// The connection came up with `client`, or went down (`None`).
     pub fn set_client(&self, client: Option<Arc<Client>>) {
+        // The try this client came of is the link's current one — its
+        // caller checked: this is the connection the typist speaks
+        // through from here on, not one made by a try given up on (D361).
+        if let Some(client) = &client {
+            client.typing_here();
+        }
         self.client.set(client);
     }
 
@@ -299,11 +305,20 @@ pub struct Daemon {
     brought: Arc<AtomicBool>,
     /// The next connection starts no daemon (`RESTART_HOLD`).
     hold: Arc<AtomicBool>,
+    /// Who types here, on every connection to this daemon (D361).
+    typist: Arc<Typist>,
 }
 
 impl Daemon {
     pub fn new(dirs: Dirs, encoding: Encoding) -> Self {
-        Self { dirs, encoding, replace: Arc::default(), brought: Arc::default(), hold: Arc::default() }
+        Self {
+            dirs,
+            encoding,
+            replace: Arc::default(),
+            brought: Arc::default(),
+            hold: Arc::default(),
+            typist: Arc::default(),
+        }
     }
 }
 
@@ -321,7 +336,7 @@ impl Backend for Daemon {
     }
 
     fn connect(&self, sender: Events) {
-        let (dirs, encoding) = (self.dirs.clone(), self.encoding);
+        let (dirs, encoding, typist) = (self.dirs.clone(), self.encoding, self.typist.clone());
         let replace = self.replace.swap(false, Ordering::AcqRel);
         let start = !self.hold.swap(false, Ordering::AcqRel);
         let bring = !self.brought.swap(true, Ordering::AcqRel);
@@ -371,7 +386,7 @@ impl Backend for Daemon {
                 // sessions there (D208).
                 let hello = ClientHello::new(&name, Role::Window { desktop: Some(desktop()) });
                 let connection = molf_client::over(stream, encoding, hello);
-                start_client(connection, &sender, Failure::Here);
+                start_client(connection, &sender, typist, Failure::Here);
             })
             .expect("connect thread");
     }
@@ -386,6 +401,7 @@ impl Backend for Daemon {
 fn start_client<S: Transport>(
     connection: Result<(molf_proto::Framed<S>, ServerHello), ProtocolError>,
     sender: &Events,
+    typist: Arc<Typist>,
     failure: fn(String) -> Failure,
 ) {
     let events = sender.clone();
@@ -394,7 +410,7 @@ fn start_client<S: Transport>(
     let reader_gate = gate.clone();
     let started = connection.and_then(|(framed, hello)| {
         let machine = hello.machine.clone();
-        Client::start(
+        Client::start_typing(
             framed,
             hello,
             Box::new(move |event| {
@@ -404,6 +420,7 @@ fn start_client<S: Transport>(
                     Event::Closed { intended } => DriverEvent::Closed { intended },
                 });
             }),
+            typist,
         )
         .map(|client| (client, machine))
     });
@@ -426,6 +443,8 @@ pub struct Remote {
     replace: Arc<AtomicBool>,
     /// As `Daemon::brought`, for the host over there.
     brought: Arc<AtomicBool>,
+    /// As `Daemon::typist`.
+    typist: Arc<Typist>,
 }
 
 impl Remote {
@@ -444,6 +463,7 @@ impl Remote {
             encoding,
             replace: Arc::default(),
             brought: Arc::default(),
+            typist: Arc::default(),
         }
     }
 }
@@ -479,7 +499,7 @@ fn failure(fault: Fault) -> Failure {
 
 impl Backend for Remote {
     fn connect(&self, sender: Events) {
-        let (ssh, encoding) = (self.ssh.clone(), self.encoding);
+        let (ssh, encoding, typist) = (self.ssh.clone(), self.encoding, self.typist.clone());
         let replace = self.replace.swap(false, Ordering::AcqRel);
         let bring = !self.brought.swap(true, Ordering::AcqRel);
         std::thread::Builder::new()
@@ -488,7 +508,7 @@ impl Backend for Remote {
                 Ok(stream) => {
                     let name = format!("molf-gui/{}", env!("CARGO_PKG_VERSION"));
                     let connection = molf_client::over(stream, encoding, ClientHello::new(&name, Role::WindowAfar));
-                    start_client(connection, &sender, Failure::Daemon);
+                    start_client(connection, &sender, typist, Failure::Daemon);
                 }
                 Err(why) => {
                     sender.send(unreached(why));

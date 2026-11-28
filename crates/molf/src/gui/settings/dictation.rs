@@ -21,7 +21,7 @@ use gpui_kit::{
     Subscription, Window, div, prelude::*,
 };
 use molf_core::provider::{Capability, Choice};
-use molf_proto::{Call, CallResult};
+use molf_proto::CallResult;
 
 use crate::gui::problems::ConfigFile;
 use molf_settings::daemon::VoiceMode;
@@ -595,10 +595,10 @@ impl SettingsView {
                 Ok(audio) => {
                     let started = Instant::now();
                     let weak = cx.weak_entity();
-                    shell::later(cx, move |shell, _| {
+                    shell::later(cx, move |shell, cx| {
                         let host = shell.settings_host();
                         let named = shell.daemon_named(host);
-                        shell.request(host, Call::Transcribe { audio }, move |_, result, cx| {
+                        let heard = move |_: &mut shell::Shell, result: CallResult, cx: &mut Context<shell::Shell>| {
                             let _ = weak.update(cx, |view, cx| {
                                 if !matches!(view.dictation.trial, Trial::Waiting { generation: g } if g == generation)
                                 {
@@ -613,7 +613,8 @@ impl SettingsView {
                                 };
                                 cx.notify();
                             });
-                        });
+                        };
+                        shell.transcribe(host, audio, heard, cx);
                     });
                 }
             });

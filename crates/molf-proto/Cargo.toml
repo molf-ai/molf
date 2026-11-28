@@ -6,7 +6,9 @@ publish.workspace = true
 
 # The protocol and nothing else: no pty, no engine, no window. A browser
 # client is written against this crate's documentation, not against its code,
-# so anything platform-shaped that leaks in here is a bug.
+# so anything platform-shaped that leaks in here is a bug. The rule of what a
+# connection sends first (`send`, behind `framing`) is the protocol's too:
+# both ends keep it, and each message says here how it travels (D360).
 [dependencies]
 # `rc`: screen rows are shared `Arc<[Span]>`, on the wire and off it.
 serde = { workspace = true, features = ["rc"] }

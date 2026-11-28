@@ -5,7 +5,7 @@
 //! is how a daemon ends up slower than the terminal it serves. The pump sleeps
 //! on a condition until some pty has produced output; an idle daemon computes
 //! nothing and wakes nobody. A session nobody watches is not computed
-//! either ([`Entry::render`](crate::entry::Entry::render)).
+//! either ([`Entry::render_paced`](crate::entry::Entry::render_paced)).
 
 use std::{
     sync::Arc,
@@ -36,5 +36,5 @@ pub fn run(hub: Arc<Hub>) {
 /// One pass over the sessions that changed. Returns when the earliest one
 /// held back by its pace is due.
 pub fn pump_once(hub: &Hub, now: Instant) -> Option<Instant> {
-    hub.entries().iter().filter_map(|entry| entry.render_paced(now)).min()
+    hub.entries().iter().filter_map(|entry| entry.render_paced(now, FRAME)).min()
 }

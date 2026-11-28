@@ -33,6 +33,7 @@
 
 mod agents;
 mod clients;
+pub use clients::Taken;
 mod events;
 mod holders;
 mod net;
@@ -44,11 +45,8 @@ mod settings;
 mod tests;
 
 use std::{
-    sync::{
-        Arc, Mutex, RwLock, Weak,
-        atomic::{AtomicBool, Ordering},
-        mpsc::Sender,
-    },
+    collections::HashMap,
+    sync::{Arc, Mutex, RwLock, Weak, atomic::AtomicBool, mpsc::Sender},
     time::{Duration, Instant},
 };
 
@@ -121,6 +119,10 @@ pub struct Hub {
     /// Where files sent into sessions land (D315).
     files: crate::files::Folder,
 
+    // input
+    /// The last input taken from each typist (D361, `clients.rs`).
+    typists: Mutex<HashMap<u64, Arc<clients::Taken>>>,
+
     // restore
     /// Sessions on disk, to come back after a reboot (`restore.rs`).
     keeping: crate::restore::Keeping,
@@ -160,6 +162,7 @@ impl Hub {
                 clock,
                 launcher,
                 registry: Mutex::new(Registry::new()),
+                typists: Mutex::new(HashMap::new()),
                 config: RwLock::new(config),
                 pump: Signal::default(),
                 compress: Signal::default(),
@@ -234,7 +237,7 @@ impl Hub {
     /// once it holds still (DM11). Cheap on the output path: one atomic, and
     /// the compressor is woken only if it did not already know.
     pub fn touch_history(&self, entry: &Entry) {
-        if !entry.history_touched.swap(true, Ordering::AcqRel) {
+        if entry.touch_history() {
             self.compress.raise();
         }
     }
@@ -242,7 +245,7 @@ impl Hub {
     /// Pages of this session's history were read back: compress them again
     /// once it holds still, whatever the engine's token says.
     pub fn read_history(&self, entry: &Entry) {
-        entry.history_read.store(true, Ordering::Release);
+        entry.mark_history_read();
         self.compress.raise();
     }
 

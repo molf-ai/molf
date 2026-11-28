@@ -201,3 +201,99 @@ mod tests {
         assert_eq!(&back, b"pong");
     }
 }
+
+/// How long bytes sent over TCP may stay unacknowledged by the other
+/// machine before the connection is given up, and what an idle one is
+/// probed with ([`notice_a_dead_link`]). A quarter of a minute: a tunnel
+/// or a lift is shorter, and what a person typed into a link that died is
+/// worth sending again for a minute and a half (`molf-client`'s typist,
+/// D361).
+pub const UNANSWERED: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// An idle connection is probed after this long, and the probe looked
+/// for after [`PROBE_EVERY`]: rarely enough that a phone's radio sleeps
+/// between, often enough that a screen nobody updates any more is not
+/// looked at for minutes. A dead idle link ends at the sum of the two —
+/// with the user timeout set the kernel ends it at the first look that
+/// finds a probe unanswered and the timeout passed, whatever the count of
+/// probes says, so none is set.
+const PROBE_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+const PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Tells the kernel to give up a TCP connection whose other end stopped
+/// answering — the link died, the phone left the network — within
+/// [`UNANSWERED`], instead of in the quarter of an hour its retransmission
+/// takes by default: the next read or write fails, and the connection's
+/// thread makes it again.
+///
+/// This is where a dead link is visible. TCP knows whether the other
+/// machine acknowledged its bytes; nothing above it does — a WebSocket
+/// ping waits behind whatever is being sent, and silence while megabytes
+/// cross a slow link looks the same as silence from a dead one (D362).
+/// `TCP_USER_TIMEOUT` is "bytes sent and not acknowledged for this long"
+/// (RFC 5482, tcp(7)); keepalive probes give an idle connection bytes to
+/// have acknowledged, and with the user timeout set it is that timeout,
+/// not the probe count, that ends it: an idle link that died is gone 35
+/// seconds after its last byte.
+///
+/// Linux and Android. Elsewhere this does nothing and the system's own
+/// patience stands: macOS and Windows have their options for it
+/// (`TCP_RXT_CONNDROPTIME`, `TCP_MAXRT`), unset here until somebody can
+/// run them — the phone, whose link it mostly is, is covered from its own
+/// end. A window's link to another host is `ssh`'s own TCP, and `ssh`'s
+/// to watch (`ServerAliveInterval`).
+pub fn notice_a_dead_link(stream: &std::net::TcpStream) -> std::io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use std::os::fd::AsRawFd;
+        let set = |level: libc::c_int, option: libc::c_int, value: libc::c_int| {
+            // SAFETY: a socket we hold, an int of ours, and its size.
+            let rc = unsafe {
+                libc::setsockopt(
+                    stream.as_raw_fd(),
+                    level,
+                    option,
+                    std::ptr::from_ref(&value).cast(),
+                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+                )
+            };
+            if rc == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+        };
+        set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1)?;
+        set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, PROBE_AFTER.as_secs() as libc::c_int)?;
+        set(libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, PROBE_EVERY.as_secs() as libc::c_int)?;
+        set(libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT, UNANSWERED.as_millis() as libc::c_int)?;
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let _ = stream;
+    Ok(())
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
+mod dead_link_tests {
+    use std::os::fd::AsRawFd;
+
+    use super::*;
+
+    fn option(stream: &std::net::TcpStream, level: libc::c_int, option: libc::c_int) -> libc::c_int {
+        let mut value: libc::c_int = 0;
+        let mut size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: a socket we hold, an int of ours, and its size.
+        let rc = unsafe {
+            libc::getsockopt(stream.as_raw_fd(), level, option, std::ptr::from_mut(&mut value).cast(), &mut size)
+        };
+        assert_eq!(rc, 0);
+        value
+    }
+
+    /// The kernel is told, and says so back.
+    #[test]
+    fn the_kernel_is_told_how_long_a_silent_peer_is_waited_for() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        notice_a_dead_link(&stream).unwrap();
+        assert_eq!(option(&stream, libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT), 15_000);
+        assert_ne!(option(&stream, libc::SOL_SOCKET, libc::SO_KEEPALIVE), 0);
+        assert_eq!(option(&stream, libc::IPPROTO_TCP, libc::TCP_KEEPIDLE), 30);
+    }
+}

@@ -123,6 +123,23 @@ pub enum Ready {
     Timeout,
 }
 
+/// What a wait for a socket in both directions found. A wake-up and a
+/// timeout need no telling apart there: whoever waits looks at its queues,
+/// its socket and its clock after every one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Io {
+    /// The socket takes bytes again — asked for only while some wait to
+    /// be written.
+    pub writable: bool,
+}
+
+/// What `poll` said of the socket and of the pipe.
+struct Polled {
+    readable: bool,
+    writable: bool,
+    woken: bool,
+}
+
 impl WakeReader {
     /// The descriptor that becomes readable on a wake-up, for a waiter that
     /// blocks in something other than `wait` — a kqueue on macOS.
@@ -131,14 +148,15 @@ impl WakeReader {
         self.read.as_raw_fd()
     }
 
-    /// Blocks until the socket is readable, somebody woke us, or the timeout.
     #[cfg(windows)]
-    pub fn wait(&mut self, socket: RawSocket, waker: &Waker, timeout: Option<Duration>) -> std::io::Result<Ready> {
+    fn poll(&mut self, socket: RawSocket, write: bool, timeout: Option<Duration>) -> std::io::Result<Option<Polled>> {
         use windows_sys::Win32::Networking::WinSock::{
-            POLLERR, POLLHUP, POLLRDNORM, SOCKET, SOCKET_ERROR, WSAEINTR, WSAGetLastError, WSAPOLLFD, WSAPoll,
+            POLLERR, POLLHUP, POLLRDNORM, POLLWRNORM, SOCKET, SOCKET_ERROR, WSAEINTR, WSAGetLastError, WSAPOLLFD,
+            WSAPoll,
         };
+        let events = if write { POLLRDNORM | POLLWRNORM } else { POLLRDNORM };
         let mut fds = [
-            WSAPOLLFD { fd: socket as SOCKET, events: POLLRDNORM, revents: 0 },
+            WSAPOLLFD { fd: socket as SOCKET, events, revents: 0 },
             WSAPOLLFD { fd: crate::socket::raw(&self.read) as SOCKET, events: POLLRDNORM, revents: 0 },
         ];
         let millis = timeout.map(|t| t.as_millis().min(i32::MAX as u128) as i32).unwrap_or(-1);
@@ -147,46 +165,74 @@ impl WakeReader {
         if rc == SOCKET_ERROR {
             // SAFETY: reads the calling thread's last socket error.
             let code = unsafe { WSAGetLastError() };
-            return if code == WSAEINTR { Ok(Ready::Timeout) } else { Err(io::Error::from_raw_os_error(code)) };
+            return if code == WSAEINTR { Ok(None) } else { Err(io::Error::from_raw_os_error(code)) };
         }
-        if fds[1].revents != 0 {
-            let mut sink = [0u8; 64];
-            while matches!((&self.read).read(&mut sink), Ok(n) if n > 0) {}
-            waker.disarm();
-            return Ok(Ready::Woken);
-        }
-        // A closed peer is readable too: the read that follows sees the end.
-        if fds[0].revents & (POLLRDNORM | POLLHUP | POLLERR) != 0 {
-            return Ok(Ready::Socket);
-        }
-        Ok(Ready::Timeout)
+        Ok(Some(Polled {
+            // A closed peer is readable too: the read that follows sees the end.
+            readable: fds[0].revents & (POLLRDNORM | POLLHUP | POLLERR) != 0,
+            writable: fds[0].revents & POLLWRNORM != 0,
+            woken: fds[1].revents != 0,
+        }))
     }
 
-    /// Blocks until the socket is readable, somebody woke us, or the timeout.
     #[cfg(unix)]
-    pub fn wait(&mut self, socket: RawFd, waker: &Waker, timeout: Option<Duration>) -> std::io::Result<Ready> {
+    fn poll(&mut self, socket: RawFd, write: bool, timeout: Option<Duration>) -> std::io::Result<Option<Polled>> {
+        let events = if write { libc::POLLIN | libc::POLLOUT } else { libc::POLLIN };
         let mut fds = [
-            libc::pollfd { fd: socket, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: socket, events, revents: 0 },
             libc::pollfd { fd: self.read.as_raw_fd(), events: libc::POLLIN, revents: 0 },
         ];
         let millis = timeout.map(|t| t.as_millis().min(i32::MAX as u128) as i32).unwrap_or(-1);
+        // SAFETY: two initialised entries, as the count says.
         let rc = unsafe { libc::poll(fds.as_mut_ptr(), 2, millis) };
         if rc < 0 {
             let error = std::io::Error::last_os_error();
-            return if error.kind() == std::io::ErrorKind::Interrupted { Ok(Ready::Timeout) } else { Err(error) };
+            return if error.kind() == std::io::ErrorKind::Interrupted { Ok(None) } else { Err(error) };
         }
-        if fds[1].revents != 0 {
-            let mut sink = [0u8; 64];
-            while matches!((&self.read).read(&mut sink), Ok(n) if n > 0) {}
-            waker.disarm();
+        Ok(Some(Polled {
+            // An end or an error is readable too: the read that follows
+            // sees it.
+            readable: fds[0].revents & !libc::POLLOUT != 0,
+            writable: fds[0].revents & libc::POLLOUT != 0,
+            woken: fds[1].revents != 0,
+        }))
+    }
+
+    /// Takes the wake-up out of the pipe, so that the next one is seen.
+    fn woken(&mut self, waker: &Waker) {
+        let mut sink = [0u8; 64];
+        while matches!((&self.read).read(&mut sink), Ok(n) if n > 0) {}
+        waker.disarm();
+    }
+
+    /// Blocks until the socket is readable, somebody woke us, or the timeout.
+    pub fn wait(&mut self, socket: RawSocket, waker: &Waker, timeout: Option<Duration>) -> std::io::Result<Ready> {
+        let Some(polled) = self.poll(socket, false, timeout)? else { return Ok(Ready::Timeout) };
+        if polled.woken {
+            self.woken(waker);
             // The socket may be readable as well; the caller looks at both
             // after any wake-up, so reporting one of them is enough.
             return Ok(Ready::Woken);
         }
-        if fds[0].revents != 0 {
-            return Ok(Ready::Socket);
+        Ok(if polled.readable { Ready::Socket } else { Ready::Timeout })
+    }
+
+    /// Blocks until the socket is readable — or, when `write` asks, takes
+    /// bytes again — somebody woke us, or the timeout. For a connection
+    /// that never blocks in a write: it waits here for room instead, and
+    /// goes on reading meanwhile.
+    pub fn wait_io(
+        &mut self,
+        socket: RawSocket,
+        write: bool,
+        waker: &Waker,
+        timeout: Option<Duration>,
+    ) -> std::io::Result<Io> {
+        let Some(polled) = self.poll(socket, write, timeout)? else { return Ok(Io { writable: false }) };
+        if polled.woken {
+            self.woken(waker);
         }
-        Ok(Ready::Timeout)
+        Ok(Io { writable: polled.writable })
     }
 }
 
@@ -223,6 +269,16 @@ mod tests {
         assert!(matches!(ready, Ready::Woken));
         let ready = reader.wait(socket, &waker, Some(Duration::ZERO)).unwrap();
         assert!(matches!(ready, Ready::Timeout), "nothing left in the pipe");
+    }
+
+    /// A socket with room says so only to a waiter that asked.
+    #[test]
+    fn room_to_write_is_told_when_asked_for() {
+        let (waker, mut reader) = pair().unwrap();
+        let (socket, _other) = crate::socket::pair().unwrap();
+        let raw = crate::socket::raw(&socket);
+        assert!(reader.wait_io(raw, true, &waker, Some(Duration::from_secs(5))).unwrap().writable);
+        assert!(!reader.wait_io(raw, false, &waker, Some(Duration::ZERO)).unwrap().writable);
     }
 
     /// Readable data and a closed peer both wake the waiter as the socket.

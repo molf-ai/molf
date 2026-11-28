@@ -3,6 +3,9 @@
 
 #![allow(dead_code)]
 
+#[cfg(unix)]
+pub mod link;
+
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -166,16 +169,25 @@ pub fn connect_watcher(daemon: &Daemon) -> Peer {
     peer(molf_client::connect(&daemon.dirs.socket(), Encoding::MessagePack, hello).expect("connect"))
 }
 
-pub fn peer<S: Transport>((framed, hello): (Framed<S>, ServerHello)) -> Peer {
+pub fn peer<S: Transport>(connected: (Framed<S>, ServerHello)) -> Peer {
+    peer_typing(connected, Arc::new(molf_client::Typist::default()))
+}
+
+/// A client a person types at, as `typist`: what the window and the phone
+/// are, one typist for every connection they make to a host (D361).
+pub fn peer_typing<S: Transport>((framed, hello): (Framed<S>, ServerHello), typist: Arc<molf_client::Typist>) -> Peer {
     let (tx, rx) = channel();
-    let client = Client::start(
+    let client = Client::start_typing(
         framed,
         hello,
         Box::new(move |event| {
             let _ = tx.send(event);
         }),
+        typist,
     )
     .expect("client");
+    // The connection a test made is the one it speaks through.
+    client.typing_here();
     Peer { client, events: rx, seen: Mutex::new(Vec::new()) }
 }
 
@@ -193,6 +205,28 @@ impl Peer {
 
     pub fn error(&self, call: Call) -> CallError {
         match self.call(call) {
+            CallResult::Error(error) => error,
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
+
+    /// A recording sent the way the window and the phone send one — in
+    /// pieces (`molf_client::upload::recording`) — and what the daemon said
+    /// to it, or to the call for its text.
+    pub fn transcribe(&self, wav: &[u8]) -> CallResult {
+        let sent = futures::executor::block_on(molf_client::upload::recording(
+            |call| self.client.request(call),
+            wav,
+            || false,
+        ));
+        match sent {
+            Ok(audio) => self.call(Call::Transcribe { audio }),
+            Err(error) => CallResult::Error(error),
+        }
+    }
+
+    pub fn transcribe_error(&self, wav: &[u8]) -> CallError {
+        match self.transcribe(wav) {
             CallResult::Error(error) => error,
             other => panic!("expected an error, got {other:?}"),
         }

@@ -143,3 +143,28 @@ fn what_grew_old_before_its_session_was_shown_is_not_typed() {
     near.settle(session.id, &mut replica);
     assert!(!text_of(&replica).contains("stale"), "{}", text_of(&replica));
 }
+
+/// A new connection says the window has the focus before it attaches to
+/// anything, and a key held across the break is let go into it. Neither is
+/// typing: the daemon counts neither, so neither says "taken" past what
+/// was typed on the last connection and is still to come.
+#[test]
+fn a_focus_before_the_attaching_does_not_eat_what_was_typed() {
+    let daemon = start();
+    let near = connect(&daemon);
+    let session = near.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "cat"]);
+    let mut replica = near.attach(session.id);
+    let typist = Arc::new(Typist::default());
+
+    let (first, cut) = connect_as(&daemon, &typist);
+    cut.both();
+    type_word(&first, &session, "kept");
+    let (second, _cut) = connect_as(&daemon, &typist);
+    second.client.input(session.id, session.incarnation, InputEvent::Focus { focused: true });
+    let release = KeyInput { key: "a".into(), mods: 0, text: None, action: KeyAction::Release };
+    second.client.input(session.id, session.incarnation, InputEvent::Key(release));
+    // Both are with the daemon before anything else is said.
+    second.ok(Call::MarkSeen { session: session.id });
+    second.attach(session.id);
+    assert!(near.wait_for_text(session.id, &mut replica, "kept"), "{}", text_of(&replica));
+}

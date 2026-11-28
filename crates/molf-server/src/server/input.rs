@@ -34,7 +34,11 @@ impl Connection {
     /// typed, refused — it is taken: sent once more it would fare the same
     /// or, worse, differently.
     pub(super) fn input(&mut self, input: Input) {
-        let Some(typist) = self.typist.clone() else { return self.deliver(input) };
+        // Only what was typed (`InputEvent::typed`): the rest is not in
+        // the typist's count, and is never sent again.
+        let Some(typist) = self.typist.clone().filter(|_| input.event().typed()) else {
+            return self.deliver(input);
+        };
         let (session, id) = (input.session(), input.input_id());
         let upto = typist.once(session, id, || self.deliver(input));
         self.taken.insert(session, upto);

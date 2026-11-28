@@ -209,9 +209,13 @@ mod tests {
 /// worth sending again for a minute (`molf-client`'s typist, D361).
 pub const UNANSWERED: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// An idle connection is probed after this long, every [`PROBE_EVERY`]:
-/// rarely enough that a phone's radio sleeps between, often enough that a
-/// screen nobody updates any more is not looked at for minutes.
+/// An idle connection is probed after this long, and the probe looked
+/// for after [`PROBE_EVERY`]: rarely enough that a phone's radio sleeps
+/// between, often enough that a screen nobody updates any more is not
+/// looked at for minutes. A dead idle link ends at the sum of the two —
+/// with the user timeout set the kernel ends it at the first look that
+/// finds a probe unanswered and the timeout passed, whatever the count of
+/// probes says, so none is set.
 const PROBE_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 const PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -228,14 +232,15 @@ const PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// `TCP_USER_TIMEOUT` is "bytes sent and not acknowledged for this long"
 /// (RFC 5482, tcp(7)); keepalive probes give an idle connection bytes to
 /// have acknowledged, and with the user timeout set it is that timeout,
-/// not the probe count, that ends it.
+/// not the probe count, that ends it: an idle link that died is gone 35
+/// seconds after its last byte.
 ///
 /// Linux and Android. Elsewhere this does nothing and the system's own
 /// patience stands: macOS and Windows have their options for it
 /// (`TCP_RXT_CONNDROPTIME`, `TCP_MAXRT`), unset here until somebody can
 /// run them — the phone, whose link it mostly is, is covered from its own
-/// end. A window's link to another host is `ssh`'s to watch
-/// (`ServerAliveInterval`).
+/// end. A window's link to another host is `ssh`'s own TCP, and `ssh`'s
+/// to watch (`ServerAliveInterval`).
 pub fn notice_a_dead_link(stream: &std::net::TcpStream) -> std::io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
@@ -256,7 +261,6 @@ pub fn notice_a_dead_link(stream: &std::net::TcpStream) -> std::io::Result<()> {
         set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1)?;
         set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, PROBE_AFTER.as_secs() as libc::c_int)?;
         set(libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, PROBE_EVERY.as_secs() as libc::c_int)?;
-        set(libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 3)?;
         set(libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT, UNANSWERED.as_millis() as libc::c_int)?;
     }
     #[cfg(not(any(target_os = "linux", target_os = "android")))]

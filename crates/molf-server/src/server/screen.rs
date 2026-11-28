@@ -33,35 +33,14 @@ const LEAST_ROWS: u16 = 4;
 const MOST_COLS: u16 = 1500;
 const MOST_ROWS: u16 = 500;
 
-/// What a cell is taken to cost on the wire at the worst, in bytes: its
-/// own run with its own colours and a few bytes of text. An assumption,
-/// not a proof — a cell may carry a long cluster or a link — which is why
-/// a screen that does not fit a message after all is dealt with too
-/// (`Attachment::not_sent`).
-const CELL_BYTES: usize = 64;
-
-/// The most cells a showing may be sent at once — its screen and the rows
-/// asked for around it — so that a full screen fits the largest message.
-const MOST_CELLS: usize = molf_proto::MAX_MESSAGE / CELL_BYTES;
-
 /// A showing's size within bounds: no smaller than a program can draw in,
-/// no larger than anybody shows, and no more cells than fit a message.
+/// no larger than anybody shows, and no more cells than a message carries
+/// (`tracker::MOST_CELLS`) — it becomes the pty's size, and with it every
+/// other showing's screen.
 fn sane_size(cols: u16, rows: u16) -> (u16, u16) {
     let cols = cols.clamp(LEAST_COLS, MOST_COLS);
-    let fits = (MOST_CELLS / usize::from(cols)).min(usize::from(MOST_ROWS)) as u16;
+    let fits = (crate::tracker::MOST_CELLS / usize::from(cols)).min(usize::from(MOST_ROWS)) as u16;
     (cols, rows.clamp(LEAST_ROWS, fits))
-}
-
-/// The rows around a showing of `cols` by `rows` that it may be sent:
-/// what it asked for, no more than a screen's worth each way — what the
-/// window and the phone ask (`molf_client::overscan`) — and no more than
-/// leaves the whole within [`MOST_CELLS`]. Real showings are far inside
-/// it: a 4K display in a small font is 550 by 150, a fifth of the cells.
-/// One that is not gets fewer rows around it than it asked for, and finds
-/// rows missing sooner when scrolled fast, as it does on a slow link.
-fn sane_overscan(cols: u16, rows: u16, overscan: u16) -> u16 {
-    let room = (MOST_CELLS / usize::from(cols)).saturating_sub(usize::from(rows)) / 2;
-    overscan.min(rows).min(room.min(usize::from(u16::MAX)) as u16)
 }
 
 impl Connection {
@@ -81,7 +60,9 @@ impl Connection {
         let (hub, client) = (self.hub.clone(), self.client);
         let attachment = self.interactive(session)?;
         let (cols, rows) = sane_size(cols, rows);
-        let overscan = sane_overscan(cols, rows, overscan);
+        // How many of them go is settled when a screen is sent, by the
+        // screen as it is then (`tracker::fitting_overscan`).
+        let overscan = overscan.min(MOST_ROWS);
         attachment.cols = cols;
         attachment.rows = rows;
         attachment.entry.set_overscan(client, overscan);
@@ -184,7 +165,9 @@ impl Connection {
     ) -> Result<CallResult, CallError> {
         let entry = self.hub.find(session)?;
         let (cols, rows) = sane_size(cols, rows);
-        let overscan = sane_overscan(cols, rows, overscan);
+        // How many of them go is settled when a screen is sent, by the
+        // screen as it is then (`tracker::fitting_overscan`).
+        let overscan = overscan.min(MOST_ROWS);
         // One interactive showing per session, and it belongs to the GUI
         // (DM8). Anyone else looking while a GUI is there looks and does not
         // touch: no resize, no scroll, no typing.
@@ -271,20 +254,18 @@ impl Connection {
 mod size_tests {
     use super::*;
 
-    /// Whatever is asked for, the screen and the rows around it stay within
-    /// the cells a message carries; what real windows ask for is untouched.
+    /// Whatever is asked for, a showing — and so the pty — stays within
+    /// the cells a message carries and no smaller than a program can draw
+    /// in; what real windows ask for is untouched.
     #[test]
-    fn a_showing_fits_a_message_whatever_it_asks_for() {
-        for (cols, rows, overscan) in [(u16::MAX, u16::MAX, u16::MAX), (1500, 500, 1000), (20, 500, 500), (1, 1, 0)] {
+    fn a_showing_is_within_bounds_whatever_it_asks_for() {
+        for (cols, rows) in [(u16::MAX, u16::MAX), (1500, 500), (20, 500), (1, 1)] {
             let (cols, rows) = sane_size(cols, rows);
-            let overscan = sane_overscan(cols, rows, overscan);
-            let cells = usize::from(cols) * (usize::from(rows) + 2 * usize::from(overscan));
-            assert!(cells <= MOST_CELLS, "{cols}x{rows} and {overscan} around: {cells} cells");
+            assert!(usize::from(cols) * usize::from(rows) <= crate::tracker::MOST_CELLS, "{cols}x{rows}");
             assert!(cols >= LEAST_COLS && rows >= LEAST_ROWS);
         }
         for (cols, rows) in [(80, 24), (550, 150), (1280, 160)] {
             assert_eq!(sane_size(cols, rows), (cols, rows));
-            assert_eq!(sane_overscan(cols, rows, rows), rows, "{cols}x{rows}");
         }
     }
 }

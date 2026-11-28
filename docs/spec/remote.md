@@ -41,8 +41,8 @@ cmd` видят разные `XDG_RUNTIME_DIR`, а демон на машине 
 каждое — своя связь окна. `ssh -T` с `ControlMaster=auto`,
 `ControlPath=<runtime>/ssh-<FNV-1a имени, 16 hex>` (не `%C`: на macOS
 путь с ним длиннее 104 байт сокета, D264), `ControlPersist=60`,
-`ServerAliveInterval=5`, `ServerAliveCountMax=3` (D362) (оборванную связь окно
-замечает примерно за 20 с, а не при следующем нажатии): ключи, агент, ProxyJump и `known_hosts` — как в
+`ServerAliveInterval=15`, `ServerAliveCountMax=3` (D362) (оборванную связь окно
+замечает не позже чем за минуту, а не при следующем нажатии): ключи, агент, ProxyJump и `known_hosts` — как в
 терминале; своего SSH и TLS нет. Пароль, passphrase ключа и «да» новому
 ключу хоста `ssh` спрашивает через `SSH_ASKPASS` — это сам `molf`
 (`SSH_ASKPASS_REQUIRE=force`, `MOLF_ASKPASS` — сокет окна в

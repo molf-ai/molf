@@ -333,6 +333,12 @@ impl Connection {
         }
         match message {
             ServerMessage::Reply(reply) => {
+                // An attaching's first screen: the client was not
+                // attached after all, and is told so — kept attached, it
+                // would be sent changes to a screen it never got.
+                if let CallResult::Screen { screen } = &reply.result {
+                    self.detach(screen.session);
+                }
                 let refusal = CallResult::Error(CallError::new(ErrorCode::TooLarge));
                 sender.queue(framed, &ServerMessage::Reply(Reply { id: reply.id, result: refusal }))?;
             }

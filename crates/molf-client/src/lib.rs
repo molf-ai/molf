@@ -138,7 +138,7 @@ impl Client {
         // anything typed. What the last connection did not deliver goes
         // when its session is attached (`Thread::say`); what another start
         // of the daemon makes of it is the thread's first news.
-        let (connection, lost) = typist.begin(&hello.run);
+        let (connection, lost) = typist.begin(&hello.run, Instant::now());
         if let Some(id) = typist.id() {
             let _ = out_tx.send(ClientMessage::Typing { typist: id });
         }
@@ -451,7 +451,7 @@ impl Thread {
         // A focus or a pointer passing over is no typing: it brings
         // nothing ahead of the session's attaching.
         if let ClientMessage::Input { input } = &message
-            && typist::meant(input.event())
+            && input.event().typed()
         {
             self.send_again(serving, framed, input.session(), Some(input.input_id()), sink)?;
         }

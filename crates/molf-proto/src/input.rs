@@ -17,6 +17,24 @@ use crate::session::SessionId;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Input(pub u64, pub SessionId, pub u32, pub InputEvent);
 
+impl InputEvent {
+    /// Whether a person typed this: a key going down, text, a paste. Such
+    /// input is the typist's (D361) — numbered for the daemon to take
+    /// once, kept by the client until it has, sent again after a broken
+    /// connection. A key let go, the mouse and the focus are of the
+    /// moment they happened in: sent a minute late they mean nothing, or
+    /// something else; they go as they come, and the daemon counts none of
+    /// them — counted, a focus arriving first on a new connection would
+    /// say "taken" past everything typed on the last.
+    pub fn typed(&self) -> bool {
+        match self {
+            InputEvent::Key(key) => key.action != KeyAction::Release,
+            InputEvent::Text { .. } | InputEvent::Paste { .. } => true,
+            InputEvent::Mouse(_) | InputEvent::Focus { .. } => false,
+        }
+    }
+}
+
 impl Input {
     pub fn input_id(&self) -> u64 {
         self.0

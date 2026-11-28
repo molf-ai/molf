@@ -43,13 +43,10 @@ file (D330). Проблемы `daemon.json` демон шлёт окну сос�
 клавиши, `tray` — сразу; `shell`, `shell_integration` и `option_as_alt` —
 для новых сессий; `scrollback` — без сброса живых терминалов;
 `terminal.images` в `daemon.json` — сразу и в работающих сессиях, в
-`settings.json` — сразу ([terminal.md](terminal.md) T16). Раздел
-`terminal.images` есть в обоих файлах, как `terminal` и `voice`: у демона —
-берёт ли он картинки и сколько хранит (`enabled`, `storage_mb`), у окна —
-показывает ли оно их и сколько держит (`show`, `cache_mb`). Общих ключей
-у двух файлов по-прежнему нет: ключ — значение, на любой глубине
-(`the_two_owners_share_no_key` сравнивает листья; раньше сравнивал два
-уровня и на общем разделе второго уровня упал бы).
+`settings.json` — сразу ([terminal.md](terminal.md) T16). Ключи окна —
+`terminal.show_images` и `terminal.images_cache_mb` — лежат не в разделе
+`images`: он демона, а общих ключей у двух файлов нет
+(`the_two_owners_share_no_key`).
 
 **C5. Открыть файл** (D285). `settings::OpenFile`, `keymap::OpenFile`,
 `daemon::OpenFile` — и кнопка с именем файла в шапке каждой страницы окна
@@ -71,7 +68,7 @@ file (D330). Проблемы `daemon.json` демон шлёт окну сос�
     "font_family": "Lilex", "font_size": 13, "palette": null, "cursor": "block",
     "bell": "visual", "confirm_multiline_paste": true,
     "copy_on_select": false, "clipboard_write": true, "primary_selection": true,
-    "images": { "show": true, "cache_mb": 128 }   // картинки kitty в этом окне (T16, D363)
+    "show_images": true, "images_cache_mb": 128   // картинки kitty в этом окне (T16, D363)
   },
   "sidebar": { "side": "left" },
   "agent": { "notify": "done", "sound": "waiting", "attention": true },

@@ -252,7 +252,7 @@ impl Shell {
             let parts =
                 link::Parts { host: LOCAL, reach: Reach::Local, trial: false, platform: None, backend, machine };
             let link = Link::new(parts, batch, cx);
-            let pictures = crate::gui::pictures::Pictures::new(settings.settings().terminal.images.cache_mb);
+            let pictures = crate::gui::pictures::Pictures::new(settings.settings().terminal.images_cache_mb);
             Shell {
                 dirs,
                 config: Config {

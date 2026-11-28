@@ -53,9 +53,10 @@ struct Attachment {
     seen_generation: Option<u64>,
     incarnation: u32,
     observer: bool,
-    /// This showing's own size, its cell with it (MB3, D363): the pty takes
-    /// it when this client types, and gives it back when another one does.
-    size: molf_session::Size,
+    /// What this showing asked to be, its cell with it if it named one
+    /// (MB3, D363): the pty takes it when this client types, and gives it
+    /// back when another one does.
+    showing: screen::Showing,
 }
 
 impl Attachment {

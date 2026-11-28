@@ -54,8 +54,11 @@ fn two_windows_on_one_daemon_both_type_and_the_size_follows_the_last() {
 
 /// D363: the cell of a showing goes where its size goes. A program that
 /// asks the terminal for it (`CSI 16 t`) hears the cell of whoever typed
-/// last; the answer comes back through the pty, which echoes it — `^[`
-/// for the escape — onto the screen.
+/// last and named one; the answer comes back through the pty, which
+/// echoes it — `^[` for the escape — onto the screen. A showing that names
+/// no cell takes the grid and leaves the cell: the pictures on the screen
+/// were sized in it, and a phone typing a line must not resize them for
+/// the window beside it.
 #[test]
 fn the_cell_follows_whoever_typed_last() {
     let daemon = start();
@@ -79,14 +82,32 @@ fn the_cell_follows_whoever_typed_last() {
         replica.apply(&screen).unwrap();
         replica
     };
-    let mut near = showing(&here, Some(CellPixels(9, 19)));
-    // A showing that names no cell — the phone, for now — has the nominal one.
+    // Nobody has named a cell yet: the nominal one.
     let mut far = showing(&afar, None);
-
-    here.type_line(&session, "");
-    assert!(here.wait_for_text(session.id, &mut near, "^[[6;19;9t"), "{}", text_of(&near));
     afar.type_line(&session, "");
     assert!(afar.wait_for_text(session.id, &mut far, "^[[6;16;8t"), "{}", text_of(&far));
+
+    let mut near = showing(&here, Some(CellPixels(9, 19)));
+    here.type_line(&session, "");
+    assert!(here.wait_for_text(session.id, &mut near, "^[[6;19;9t"), "{}", text_of(&near));
+
+    // The one without a cell types, at another grid: the pty takes its
+    // grid, and the cell stays the window's.
+    afar.ok(Call::Resize { session: session.id, cols: 100, rows: 30, overscan: 0, cell: None });
+    afar.type_line(&session, "");
+    assert!(until(|| size(&daemon, session.id) == (100, 30)));
+    let heard = |far: &ScreenReplica, cell: &str| text_of(far).matches(cell).count();
+    assert!(
+        until(|| {
+            afar.settle(session.id, &mut far);
+            heard(&far, "^[[6;19;9t") == 2
+        }),
+        "the window's cell once more: {}",
+        text_of(&far)
+    );
+    assert_eq!(heard(&far, "^[[6;16;8t"), 1, "and the nominal one never again: {}", text_of(&far));
+    here.type_line(&session, "");
+    assert!(until(|| size(&daemon, session.id) == (80, 24)));
 
     // The window moved to a display of another density: the same grid, a
     // new cell, and no key needed for it — a resize is the showing's own.

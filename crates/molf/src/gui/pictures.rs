@@ -41,7 +41,7 @@ pub struct Pictures {
 }
 
 impl Pictures {
-    /// `cache_mb` is `terminal.images.cache_mb`.
+    /// `cache_mb` is `terminal.images_cache_mb`.
     pub fn new(cache_mb: u32) -> Self {
         Self { store: ImageStore::new(budget(cache_mb)), runs: HashMap::new() }
     }
@@ -253,9 +253,9 @@ impl Shell {
         self.pictures_named(cx);
     }
 
-    /// `terminal.images.cache_mb` as the file says it now.
+    /// `terminal.images_cache_mb` as the file says it now.
     pub(in crate::gui) fn pictures_budget(&mut self, cx: &mut Context<Self>) {
-        self.pictures.store.set_budget(budget(self.settings().terminal.images.cache_mb));
+        self.pictures.store.set_budget(budget(self.settings().terminal.images_cache_mb));
         self.pictures_go_on(cx);
     }
 }

@@ -99,7 +99,7 @@ fn a_picture_a_screen_names_is_fetched_drawn_and_let_go(cx: &mut TestAppContext)
     let daemon = Daemon::default();
     daemon.0.pictures.borrow_mut().insert(7, (2, 1, ImageFormat::Rgba, vec![1, 2, 3, 255, 4, 5, 6, 255]));
     // Nothing kept beyond what is on screen.
-    launch_with_settings(cx, daemon.clone(), Some(r#"{ "terminal": { "images": { "cache_mb": 0 } } }"#));
+    launch_with_settings(cx, daemon.clone(), Some(r#"{ "terminal": { "images_cache_mb": 0 } }"#));
     let window = cx.windows()[0];
 
     send(cx, screen(1, 1, 10, Some(vec![placed(7, 11)])));
@@ -149,12 +149,12 @@ fn a_picture_on_its_way_has_a_frame_and_a_bar(cx: &mut TestAppContext) {
     assert_eq!(drawn(cx, window, 1), [(7, "picture 200x120".to_string())]);
 }
 
-/// `terminal.images.show: false`: this window neither asks nor draws.
+/// `terminal.show_images: false`: this window neither asks nor draws.
 #[gpui_kit::test]
 fn pictures_not_shown_here_are_not_asked_for(cx: &mut TestAppContext) {
     let daemon = Daemon::default();
     daemon.0.pictures.borrow_mut().insert(7, (2, 1, ImageFormat::Gray, vec![1, 2]));
-    launch_with_settings(cx, daemon.clone(), Some(r#"{ "terminal": { "images": { "show": false } } }"#));
+    launch_with_settings(cx, daemon.clone(), Some(r#"{ "terminal": { "show_images": false } }"#));
     let window = cx.windows()[0];
     send(cx, screen(1, 1, 10, Some(vec![placed(7, 11)])));
     assert!(asked(&daemon).is_empty());

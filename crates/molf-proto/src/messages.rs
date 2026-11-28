@@ -311,8 +311,8 @@ pub enum Call {
         /// One cell of this showing in device pixels (D363): what a
         /// program is told when it asks, and what a picture is sized by.
         /// It goes where the size goes — to the pty of whoever typed
-        /// last. `None` from a client that draws nothing: its showing has
-        /// the nominal cell.
+        /// last. `None` from a client that draws nothing: when it types,
+        /// the session takes its grid and keeps the cell it has.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cell: Option<CellPixels>,
     },

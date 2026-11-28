@@ -35,7 +35,7 @@ pub struct TerminalLook {
     /// The shape when the program asks for none (T11).
     pub cursor: CursorShape,
     pub colors: TerminalColors,
-    /// Pictures are asked for and drawn (`terminal.images.show`, D363).
+    /// Pictures are asked for and drawn (`terminal.show_images`, D363).
     pub show_images: bool,
 }
 
@@ -93,6 +93,6 @@ pub fn terminal_look(settings: &Settings, zoom: f32, cx: &App) -> TerminalLook {
             Cursor::Underline => CursorShape::Underline,
         },
         colors: colors(settings, cx),
-        show_images: settings.images.show,
+        show_images: settings.show_images,
     }
 }

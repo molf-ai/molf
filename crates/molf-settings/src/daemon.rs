@@ -145,7 +145,7 @@ pub struct TerminalService {
 
 /// Pictures a program draws in a terminal by the kitty graphics protocol
 /// (D363): whether the daemon takes them at all, and how much it keeps.
-/// Whether a window shows them is that window's (`terminal.images.show`).
+/// Whether a window shows them is that window's (`terminal.show_images` in settings.json).
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Images {
     /// Off, a program that asks is not answered and learns there are no

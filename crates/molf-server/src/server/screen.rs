@@ -26,8 +26,18 @@ use crate::{
 const LEAST_COLS: u16 = 20;
 const LEAST_ROWS: u16 = 4;
 
-fn least_size(cols: u16, rows: u16) -> (u16, u16) {
-    (cols.max(LEAST_COLS), rows.max(LEAST_ROWS))
+/// The largest a showing may be, and the most rows around it it may ask
+/// for. An 8K display in a six-pixel font is 1280 columns; nobody shows
+/// more, and a number sent by mistake — or on purpose — must not make a
+/// screen that is megabytes on the wire, a pty a program cannot draw, or
+/// an engine that allocates for sixty-five thousand columns. With these a
+/// full screen stays well under the largest message (`MAX_MESSAGE`).
+const MOST_COLS: u16 = 1500;
+const MOST_ROWS: u16 = 500;
+const MOST_OVERSCAN: u16 = 1000;
+
+fn sane_size(cols: u16, rows: u16) -> (u16, u16) {
+    (cols.clamp(LEAST_COLS, MOST_COLS), rows.clamp(LEAST_ROWS, MOST_ROWS))
 }
 
 impl Connection {
@@ -46,7 +56,8 @@ impl Connection {
     pub(super) fn resize(&mut self, session: SessionId, cols: u16, rows: u16, overscan: u16) -> Result<(), CallError> {
         let (hub, client) = (self.hub.clone(), self.client);
         let attachment = self.interactive(session)?;
-        let (cols, rows) = least_size(cols, rows);
+        let (cols, rows) = sane_size(cols, rows);
+        let overscan = overscan.min(MOST_OVERSCAN);
         attachment.cols = cols;
         attachment.rows = rows;
         attachment.entry.set_overscan(client, overscan);
@@ -148,7 +159,8 @@ impl Connection {
         overscan: u16,
     ) -> Result<CallResult, CallError> {
         let entry = self.hub.find(session)?;
-        let (cols, rows) = least_size(cols, rows);
+        let (cols, rows) = sane_size(cols, rows);
+        let overscan = overscan.min(MOST_OVERSCAN);
         // One interactive showing per session, and it belongs to the GUI
         // (DM8). Anyone else looking while a GUI is there looks and does not
         // touch: no resize, no scroll, no typing.

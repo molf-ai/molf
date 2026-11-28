@@ -68,6 +68,7 @@ remedy-dismiss = Dismiss
 error-failed = That did not work.
 error-failed-on = That did not work on { $host }.
 error-refused-ended = The program in that session has ended.
+error-refused-lost = What you typed while the connection was down was not sent.
 input-ended = “{ $name }” has ended
 input-ended-on = “{ $name }” on { $host } has ended
 input-ended-body = What you typed did not reach it.

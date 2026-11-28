@@ -13,12 +13,15 @@
 //! already has. Eternal Terminal and VS Code's remote number and resend
 //! the same way.
 //!
-//! Sent again only to the same start of the daemon: another one has no
-//! memory of what the last took, and a line typed twice into a shell is
-//! worse than a line lost. Only whole: a part of what was typed into a
-//! session — the end of a command without its beginning — is never sent.
-//! And only a few times: input that broke one connection after another
-//! is the reason they break.
+//! What is kept for a session is one unbroken run of what was typed into
+//! it, and it goes again whole or not at all — the end of a command
+//! without its beginning is not what was typed. Three things let it go,
+//! each judged at the moment it would be sent, and each said to the
+//! person once ([`Again::Lost`]): another start of the daemon, which has
+//! no memory of what the last took, and a line typed twice into a shell
+//! is worse than a line lost; its oldest input past [`KEEP`]; and input
+//! that went to [`TRIES`] connections and was taken by none — it may be
+//! what breaks them.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -32,7 +35,7 @@ use parking_lot::Mutex;
 /// How long what was typed is worth sending again. A link that comes back
 /// within a minute finds the person still at the line they were typing;
 /// later, an Enter arriving on its own is a surprise, not a rescue. A
-/// broken link is noticed in a quarter of that (`LIVENESS` in `lib.rs`).
+/// broken link is noticed in a quarter of that (`Liveness` in `lib.rs`).
 pub const KEEP: Duration = Duration::from_secs(60);
 
 /// The most that is kept for one session, in events. A person does not
@@ -40,23 +43,29 @@ pub const KEEP: Duration = Duration::from_secs(60);
 /// wire's and the session's to refuse.
 const MOST: usize = 4096;
 
-/// How many connections in a row the same input is sent to with nothing
-/// of it taken. Past that it is what ends them — or the daemon will never
-/// take it — and it is let go.
+/// How many connections an input goes to with the daemon taking nothing
+/// of it. Past that it is what ends them — or the daemon will never take
+/// it — and it is let go.
 const TRIES: u32 = 3;
 
 struct Typed {
     input: Input,
     at: Instant,
+    /// Connections it was sent on.
+    sends: u32,
 }
 
-/// What is kept for one session.
+/// What is kept for one session: an unbroken run of what was typed into
+/// it, after everything the daemon took.
 #[derive(Default)]
 struct Stream {
     kept: VecDeque<Typed>,
-    /// More was typed unanswered than is kept: what is kept has a hole in
-    /// it, and none of it is sent again. Over once nothing is kept.
-    holed: bool,
+    /// More was typed unanswered than is kept, up to this number: nothing
+    /// is kept until the daemon has taken that far, or what is kept would
+    /// have a hole in it.
+    gap: Option<u64>,
+    /// The connection on which what is kept was last sent or let go.
+    connection: u64,
 }
 
 #[derive(Default)]
@@ -65,14 +74,26 @@ struct State {
     streams: HashMap<SessionId, Stream>,
     /// The start of the daemon the kept input was sent to.
     run: Option<String>,
-    /// Connections begun since the daemon last took anything kept.
-    tries: u32,
+    /// Counts the connections.
+    connection: u64,
+}
+
+/// What becomes, on a new connection, of a session's input the last one
+/// did not deliver.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Again {
+    Nothing,
+    /// It goes again, in this order.
+    Send(Vec<Input>),
+    /// It was let go; the oldest of it, for whoever tells the person.
+    Lost(Input),
 }
 
 pub struct Typist {
     /// What the daemon knows this typist by; `None` types on one connection
     /// only and is not told to the daemon.
     id: Option<u64>,
+    keep: Duration,
     state: Mutex<State>,
 }
 
@@ -80,15 +101,21 @@ impl Typist {
     /// A typist for every connection to one host, under a number no other
     /// has: the daemon tells typists apart by it and by nothing else.
     pub fn new() -> Self {
+        Self::keeping(KEEP)
+    }
+
+    /// `new`, with its own idea of how long typing is worth sending
+    /// again: a test's, which cannot wait a minute.
+    pub fn keeping(keep: Duration) -> Self {
         // The standard library's own source of randomness for its hash
         // maps: a number per process and call, which is all this needs.
         let id = std::collections::hash_map::RandomState::new().build_hasher().finish();
-        Self { id: Some(id), state: Mutex::default() }
+        Self { id: Some(id), keep, state: Mutex::default() }
     }
 
     /// For one connection: numbers its input and keeps nothing.
     pub(crate) fn passing() -> Self {
-        Self { id: None, state: Mutex::default() }
+        Self { id: None, keep: KEEP, state: Mutex::default() }
     }
 
     pub(crate) fn id(&self) -> Option<u64> {
@@ -110,16 +137,20 @@ impl Typist {
         let mut state = self.state.lock();
         state.next += 1;
         let input = Input(state.next, session, incarnation, event);
+        let id = input.input_id();
         if self.id.is_some() && meant(input.event()) {
-            let stream = state.streams.entry(session).or_default();
-            if stream.kept.len() >= MOST {
+            // New on this connection: nothing of it is from an earlier one.
+            let connection = state.connection;
+            let stream = state.streams.entry(session).or_insert_with(|| Stream { connection, ..Stream::default() });
+            if let Some(gap) = &mut stream.gap {
+                *gap = id;
+            } else if stream.kept.len() >= MOST {
                 stream.kept.clear();
-                stream.holed = true;
-            } else if !stream.holed {
-                stream.kept.push_back(Typed { input: input.clone(), at: now });
+                stream.gap = Some(id);
+            } else {
+                stream.kept.push_back(Typed { input: input.clone(), at: now, sends: 1 });
             }
         }
-        let id = input.input_id();
         send(input);
         id
     }
@@ -127,62 +158,82 @@ impl Typist {
     /// The daemon took everything typed into `session` up to `upto`.
     pub(crate) fn taken(&self, session: SessionId, upto: u64) {
         let mut state = self.state.lock();
-        let next = state.next;
         let Some(stream) = state.streams.get_mut(&session) else { return };
-        let before = stream.kept.len();
         while stream.kept.front().is_some_and(|typed| typed.input.input_id() <= upto) {
             stream.kept.pop_front();
         }
-        let moved = stream.kept.len() != before;
-        if stream.kept.is_empty() && (!stream.holed || upto >= next) {
-            state.streams.remove(&session);
+        if stream.gap.is_some_and(|gap| upto >= gap) {
+            stream.gap = None;
         }
-        if moved {
-            state.tries = 0;
+        if stream.kept.is_empty() && stream.gap.is_none() {
+            state.streams.remove(&session);
         }
     }
 
-    /// Input `id` for `session` was not sent and will not be: nothing of
-    /// it is kept.
+    /// Input `id` for `session` was not sent and will not be: it is not
+    /// kept.
     pub(crate) fn refused(&self, session: SessionId, id: u64) {
-        let mut state = self.state.lock();
-        if let Some(stream) = state.streams.get_mut(&session) {
+        if let Some(stream) = self.state.lock().streams.get_mut(&session) {
             stream.kept.retain(|typed| typed.input.input_id() != id);
         }
     }
 
-    /// Whether anything typed waits for the daemon's word: a connection
-    /// with nothing else to hear of has this to listen for.
-    pub(crate) fn waits(&self) -> bool {
-        self.state.lock().streams.values().any(|stream| !stream.kept.is_empty())
+    /// The session is gone: so is what was typed into it.
+    pub(crate) fn forget(&self, session: SessionId) {
+        self.state.lock().streams.remove(&session);
     }
 
-    /// A connection to the daemon's start `run` begins at `now`: what is
-    /// to go to it again, session by session, each in the order typed.
-    /// Nothing for another daemon; nothing for a session whose oldest
-    /// input is past [`KEEP`] or which has a hole; nothing at all once the
-    /// same input has gone to [`TRIES`] connections untaken. What is not
-    /// to go is not kept either.
-    pub(crate) fn again(&self, run: &str, now: Instant) -> HashMap<SessionId, Vec<Input>> {
+    /// A connection to the daemon's start `run` begins. Another start than
+    /// the last connection's knows nothing of what that one took: what is
+    /// kept is let go, and the oldest of each session is returned for the
+    /// telling.
+    pub(crate) fn begin(&self, run: &str) -> Vec<Input> {
         let mut state = self.state.lock();
+        state.connection += 1;
         let same = state.run.as_deref().is_none_or(|last| last == run);
         state.run = Some(run.to_string());
-        state.tries += 1;
-        if !same || state.tries > TRIES {
-            state.streams.clear();
-            state.tries = 0;
+        if same {
+            return Vec::new();
         }
-        state.streams.retain(|_, stream| {
-            !stream.holed && stream.kept.front().is_some_and(|typed| now.saturating_duration_since(typed.at) < KEEP)
-        });
-        if state.streams.is_empty() {
-            state.tries = 0;
+        let lost = state.streams.values().filter_map(|stream| Some(stream.kept.front()?.input.clone())).collect();
+        state.streams.clear();
+        lost
+    }
+
+    /// The connection is about to say something to `session` at `now` —
+    /// it attaches to it, or (`before`) sends input of that number: what
+    /// becomes of the session's input from earlier connections. Asked once
+    /// a connection for each session; and judged here, when it would go,
+    /// not when the connection began — the session may be shown minutes
+    /// after it.
+    pub(crate) fn again(&self, session: SessionId, before: Option<u64>, now: Instant) -> Again {
+        let mut state = self.state.lock();
+        let connection = state.connection;
+        let Some(stream) = state.streams.get_mut(&session) else { return Again::Nothing };
+        if std::mem::replace(&mut stream.connection, connection) == connection {
+            return Again::Nothing;
         }
-        state
-            .streams
-            .iter()
-            .map(|(session, stream)| (*session, stream.kept.iter().map(|typed| typed.input.clone()).collect()))
-            .collect()
+        let earlier =
+            stream.kept.iter().take_while(|typed| before.is_none_or(|id| typed.input.input_id() < id)).count();
+        let Some(oldest) = stream.kept.front().filter(|_| earlier > 0) else { return Again::Nothing };
+        let stale = now.saturating_duration_since(oldest.at) >= self.keep;
+        let spent = stream.kept.iter().take(earlier).any(|typed| typed.sends >= TRIES);
+        if stale || spent {
+            let lost = oldest.input.clone();
+            stream.kept.drain(..earlier);
+            return Again::Lost(lost);
+        }
+        Again::Send(
+            stream
+                .kept
+                .iter_mut()
+                .take(earlier)
+                .map(|typed| {
+                    typed.sends += 1;
+                    typed.input.clone()
+                })
+                .collect(),
+        )
     }
 }
 
@@ -222,9 +273,15 @@ mod tests {
         type_into(typist, ONE, word, now)
     }
 
-    /// The numbers to go again, for session one.
-    fn again(typist: &Typist, run: &str, now: Instant) -> Vec<u64> {
-        typist.again(run, now).remove(&ONE).unwrap_or_default().iter().map(Input::input_id).collect()
+    /// The numbers that go again for `session` on a new connection that
+    /// attaches to it at `now`; `None` when they were let go.
+    fn reattach(typist: &Typist, session: SessionId, now: Instant) -> Option<Vec<u64>> {
+        assert!(typist.begin("run").is_empty());
+        match typist.again(session, None, now) {
+            Again::Nothing => Some(Vec::new()),
+            Again::Send(inputs) => Some(inputs.iter().map(Input::input_id).collect()),
+            Again::Lost(_) => None,
+        }
     }
 
     /// What the daemon has not taken goes to the next connection, in
@@ -232,16 +289,28 @@ mod tests {
     #[test]
     fn what_was_not_taken_is_sent_again() {
         let (typist, t0) = (Typist::new(), Instant::now());
-        assert!(again(&typist, "run", t0).is_empty());
+        assert_eq!(reattach(&typist, ONE, t0), Some(vec![]));
         let ids: Vec<u64> = ["a", "b", "c"].iter().map(|word| type_(&typist, word, t0)).collect();
         assert_eq!(ids, [1, 2, 3]);
-        assert!(typist.waits());
         typist.taken(ONE, 1);
-        assert_eq!(again(&typist, "run", t0 + Duration::from_secs(5)), [2, 3]);
+        assert_eq!(reattach(&typist, ONE, t0 + Duration::from_secs(5)), Some(vec![2, 3]));
+        assert_eq!(typist.again(ONE, None, t0), Again::Nothing, "once a connection");
         typist.taken(ONE, 3);
-        assert!(!typist.waits());
-        assert!(again(&typist, "run", t0 + Duration::from_secs(10)).is_empty());
+        assert_eq!(reattach(&typist, ONE, t0 + Duration::from_secs(10)), Some(vec![]));
         assert_eq!(type_(&typist, "d", t0), 4, "the row goes on across connections");
+    }
+
+    /// Typed on the new connection before its session is attached: what
+    /// was kept goes just before it, and not the new input itself.
+    #[test]
+    fn what_was_kept_goes_before_what_is_typed_now() {
+        let (typist, t0) = (Typist::new(), Instant::now());
+        typist.begin("run");
+        let old = type_(&typist, "old", t0);
+        typist.begin("run");
+        let new = type_(&typist, "new", t0);
+        let Again::Send(inputs) = typist.again(ONE, Some(new), t0) else { panic!("it goes again") };
+        assert_eq!(inputs.iter().map(Input::input_id).collect::<Vec<_>>(), [old]);
     }
 
     /// Each session is a line of its own: what one took says nothing of
@@ -249,98 +318,108 @@ mod tests {
     #[test]
     fn sessions_are_kept_apart() {
         let (typist, t0) = (Typist::new(), Instant::now());
-        typist.again("run", t0);
+        typist.begin("run");
         let old = type_into(&typist, ONE, "old", t0);
         let new = type_into(&typist, TWO, "new", t0 + KEEP - Duration::from_secs(1));
-        typist.taken(ONE, new);
-        assert!(typist.waits(), "the other session's is still kept");
-        let _ = old;
-        let other = type_into(&typist, ONE, "again", t0);
-        let sent = typist.again("run", t0 + KEEP);
-        assert!(!sent.contains_key(&ONE), "its oldest is a minute old: {other}");
-        assert_eq!(sent[&TWO].iter().map(Input::input_id).collect::<Vec<_>>(), [new]);
+        typist.taken(TWO, old);
+        typist.begin("run");
+        assert!(matches!(typist.again(ONE, None, t0 + KEEP), Again::Lost(lost) if lost.input_id() == old));
+        let Again::Send(inputs) = typist.again(TWO, None, t0 + KEEP) else { panic!("fresh") };
+        assert_eq!(inputs[0].input_id(), new);
     }
 
     /// Another start of the daemon does not know what the last one took:
-    /// nothing is sent to it, and nothing after it either.
+    /// nothing is sent to it, and the person is told of what went.
     #[test]
     fn another_daemon_is_sent_nothing() {
         let (typist, t0) = (Typist::new(), Instant::now());
-        again(&typist, "one", t0);
-        type_(&typist, "a", t0);
-        assert!(again(&typist, "two", t0).is_empty());
-        assert!(again(&typist, "two", t0).is_empty(), "dropped, not put off");
+        assert!(typist.begin("one").is_empty());
+        let id = type_(&typist, "a", t0);
+        let lost = typist.begin("two");
+        assert_eq!(lost.iter().map(Input::input_id).collect::<Vec<_>>(), [id]);
+        assert_eq!(typist.again(ONE, None, t0), Again::Nothing);
     }
 
-    /// Past a minute nothing is sent, the newer of it neither: the end of
-    /// a line without its beginning is not what was typed.
+    /// Past a minute nothing is sent — judged when the session is shown,
+    /// however long after the connection began — and the newer of it
+    /// neither: the end of a line without its beginning is not what was
+    /// typed.
     #[test]
-    fn old_input_takes_the_rest_of_its_session_with_it() {
+    fn old_input_is_let_go_when_it_would_be_sent() {
         let (typist, t0) = (Typist::new(), Instant::now());
-        again(&typist, "run", t0);
-        type_(&typist, "rm -rf", t0);
+        typist.begin("run");
+        let first = type_(&typist, "rm -rf", t0);
         type_(&typist, " build", t0 + KEEP - Duration::from_secs(1));
-        assert!(again(&typist, "run", t0 + KEEP).is_empty());
-        assert!(!typist.waits());
+        // The connection is made in time; the session is shown too late.
+        typist.begin("run");
+        assert!(matches!(typist.again(ONE, None, t0 + KEEP), Again::Lost(lost) if lost.input_id() == first));
+        assert_eq!(reattach(&typist, ONE, t0 + KEEP), Some(vec![]), "all of it went");
     }
 
-    /// Input that goes to one connection after another and is never taken
-    /// is let go: it may be what ends them.
+    /// Input that went to three connections and was taken by none is let
+    /// go; connections it never went to — its session was not shown —
+    /// do not count.
     #[test]
     fn input_no_connection_survives_is_let_go() {
         let (typist, t0) = (Typist::new(), Instant::now());
-        again(&typist, "run", t0);
+        typist.begin("run");
         let id = type_(&typist, "poison", t0);
-        for _ in 0..TRIES {
-            assert_eq!(again(&typist, "run", t0), [id]);
+        for _ in 0..10 {
+            // Connections that never show the session.
+            typist.begin("run");
         }
-        assert!(again(&typist, "run", t0).is_empty());
-        assert!(!typist.waits());
-        // While the daemon takes some of it each time, it is not counted
-        // against what is left.
-        let ids: Vec<u64> = (0..TRIES * 2 + 1).map(|_| type_(&typist, "a", t0)).collect();
-        for id in &ids[..ids.len() - 1] {
-            assert!(!again(&typist, "run", t0).is_empty());
-            typist.taken(ONE, *id);
+        for _ in 1..TRIES {
+            assert_eq!(reattach(&typist, ONE, t0), Some(vec![id]));
         }
-        assert_eq!(again(&typist, "run", t0), ids[ids.len() - 1..]);
+        assert_eq!(reattach(&typist, ONE, t0), None);
+        assert_eq!(reattach(&typist, ONE, t0), Some(vec![]));
     }
 
-    /// What was never sent — too large for the wire — is not kept.
+    /// What was never sent — too large for the wire — is not kept, nor is
+    /// what was typed into a session that is gone.
     #[test]
-    fn refused_input_is_not_kept() {
+    fn refused_and_forgotten_input_is_not_kept() {
         let (typist, t0) = (Typist::new(), Instant::now());
-        again(&typist, "run", t0);
+        typist.begin("run");
         let small = type_(&typist, "a", t0);
         let large = type_(&typist, "large", t0);
         typist.refused(ONE, large);
-        assert_eq!(again(&typist, "run", t0), [small]);
+        type_into(&typist, TWO, "gone", t0);
+        typist.forget(TWO);
+        assert_eq!(reattach(&typist, ONE, t0), Some(vec![small]));
+        assert_eq!(typist.again(TWO, None, t0), Again::Nothing);
     }
 
     /// The mouse, the focus and a key let go are numbered and not kept.
     #[test]
     fn only_what_was_meant_is_kept() {
         let (typist, t0) = (Typist::new(), Instant::now());
-        again(&typist, "run", t0);
+        typist.begin("run");
         typist.typed(ONE, 1, InputEvent::Focus { focused: true }, t0, |_| {});
         let kept = type_(&typist, "a", t0);
-        assert_eq!(again(&typist, "run", t0), [kept]);
+        assert_eq!(reattach(&typist, ONE, t0), Some(vec![kept]));
     }
 
-    /// More unanswered than is kept: none of it is sent again, until the
-    /// daemon has caught up with what is typed.
+    /// More unanswered than is kept: nothing of the session is kept until
+    /// the daemon has taken as far as was typed into it — whatever was
+    /// typed elsewhere meanwhile.
     #[test]
-    fn more_than_is_kept_is_not_sent_in_part() {
+    fn more_than_is_kept_leaves_no_part_behind() {
         let (typist, t0) = (Typist::new(), Instant::now());
-        again(&typist, "run", t0);
+        typist.begin("run");
         for _ in 0..=MOST {
             type_(&typist, "x", t0);
         }
         let last = type_(&typist, "y", t0);
-        assert!(again(&typist, "run", t0).is_empty());
-        typist.taken(ONE, last);
-        let next = type_(&typist, "z", t0);
-        assert_eq!(again(&typist, "run", t0), [next]);
+        type_into(&typist, TWO, "elsewhere", t0);
+        assert_eq!(reattach(&typist, ONE, t0), Some(vec![]));
+        typist.taken(ONE, last - 1);
+        type_(&typist, "still behind the hole", t0);
+        assert_eq!(reattach(&typist, ONE, t0), Some(vec![]));
+        let caught_up = type_(&typist, "z", t0);
+        typist.taken(ONE, caught_up);
+        let next = type_(&typist, "kept", t0);
+        assert_eq!(reattach(&typist, ONE, t0), Some(vec![next]));
     }
 
     /// A typist of one connection keeps nothing and is nobody to the daemon.
@@ -349,6 +428,6 @@ mod tests {
         let (typist, t0) = (Typist::passing(), Instant::now());
         assert_eq!(typist.id(), None);
         assert_eq!(type_(&typist, "a", t0), 1);
-        assert!(again(&typist, "run", t0).is_empty());
+        assert_eq!(reattach(&typist, ONE, t0), Some(vec![]));
     }
 }

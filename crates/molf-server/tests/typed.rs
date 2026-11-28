@@ -161,3 +161,63 @@ fn a_silent_link_is_found_out_while_the_typing_is_still_fresh() {
     second.attach(session.id);
     assert!(near.wait_for_text(session.id, &mut replica, "typed"), "{}", text_of(&replica));
 }
+
+/// What was typed is judged when it would be sent, not when the link came
+/// back: the connection is made again in time, the person looks elsewhere,
+/// and the session is shown after the typing has grown old. It does not
+/// land then — and the person is told that it did not.
+#[test]
+fn what_grew_old_before_its_session_was_shown_is_not_typed() {
+    let daemon = start();
+    let near = connect(&daemon);
+    let session = near.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "cat"]);
+    let mut replica = near.attach(session.id);
+    let keep = Duration::from_millis(600);
+    let typist = Arc::new(Typist::keeping(keep));
+
+    let (first, cut) = connect_as(&daemon, &typist);
+    cut.both();
+    type_word(&first, &session, "stale");
+    let (second, _cut) = connect_as(&daemon, &typist);
+    std::thread::sleep(keep + Duration::from_millis(200));
+    second.attach(session.id);
+    let told = second.wait_for(|update| match update {
+        Update::InputRejected { session: of, error, .. } if *of == session.id => Some(error.reason()),
+        _ => None,
+    });
+    assert_eq!(told, Some(Some(RefusedReason::Lost)));
+    type_word(&second, &session, "fresh");
+    assert!(near.wait_for_text(session.id, &mut replica, "fresh"));
+    near.settle(session.id, &mut replica);
+    assert!(!text_of(&replica).contains("stale"), "{}", text_of(&replica));
+}
+
+/// A big paste over a slow link is minutes of nothing whole arriving
+/// either way, and the question whether the daemon is there waits behind
+/// the paste. That is not a dead link: bytes are moving, and what was
+/// said is given the time a link takes to carry it. Directly — a phone,
+/// whose socket fills and drains — and through `ssh`, which takes the
+/// whole paste off this side's hands at once.
+#[test]
+fn a_large_paste_over_a_slow_link_is_not_taken_for_a_dead_one() {
+    for swallowed in [PHONE, SSH] {
+        let daemon = start();
+        let near = connect(&daemon);
+        let session = near.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "cat >/dev/null"]);
+        let link = Link { name: "", rate: mbit(1), delay: Duration::from_millis(20), swallowed };
+        let (stream, _cut) = stream_over(&daemon, link);
+        let hello = ClientHello::new("test-afar", Role::WindowAfar);
+        let connected = molf_client::over(stream, Encoding::MessagePack, hello).expect("connect");
+        // A daemon silent for under a second would be gone — and the paste
+        // takes this link more than three.
+        let quick = molf_client::Liveness { quiet: Duration::from_millis(300), gone: Duration::from_millis(500) };
+        let afar = peer_with(connected, Arc::new(Typist::default()), quick);
+        let started = std::time::Instant::now();
+        afar.client.input(session.id, session.incarnation, InputEvent::Paste { data: vec![b'x'; 400 * 1024] });
+        // Said after the paste, answered once the paste is through.
+        let answer = afar.client.call_blocking(Call::MarkSeen { session: session.id }, Duration::from_secs(30));
+        assert!(matches!(answer, CallResult::Ok), "{answer:?} after {:?}", started.elapsed());
+        assert!(started.elapsed() > Duration::from_secs(2), "the link was slow: {:?}", started.elapsed());
+        assert!(afar.client.is_connected());
+    }
+}

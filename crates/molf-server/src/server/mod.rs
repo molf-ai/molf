@@ -393,8 +393,17 @@ impl Connection {
                 continue;
             }
             if let Some(delta) = attachment.catch_up(*id, now) {
-                sender.queue(framed, &ServerMessage::Update(Update::Screen { delta }))?;
-                self.outbox.counted();
+                if sender.queue(framed, &ServerMessage::Update(Update::Screen { delta }))? {
+                    self.outbox.counted();
+                } else {
+                    // Larger than a message may be, which the bounds on a
+                    // showing's size are there to rule out. Not sent, so
+                    // no ack will come for it: the showing waits for none,
+                    // and its next screen is a whole one.
+                    tracing::warn!(session = id.0, "a screen too large to send was dropped");
+                    attachment.awaiting = None;
+                    attachment.tracker.reset();
+                }
             }
         }
         Ok(next_due)

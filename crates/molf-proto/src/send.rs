@@ -66,6 +66,8 @@ pub struct Sender {
     patience: Duration,
     /// Frames of `ordered` written out since `take_written`.
     written: usize,
+    /// Bytes handed to the socket since `take_said`, bulk aside.
+    said: usize,
     /// Calls whose pieces were dropped unsent since `take_voided`.
     voided: Vec<u32>,
 }
@@ -83,6 +85,7 @@ impl Sender {
             moved: now,
             patience,
             written: 0,
+            said: 0,
             voided: Vec::new(),
         }
     }
@@ -150,9 +153,11 @@ impl Sender {
             }
             let (frame, ordered) = if let Some(frame) = self.now.pop_front() {
                 self.waiting -= frame.len();
+                self.said += frame.len();
                 (frame, false)
             } else if let Some(frame) = self.ordered.pop_front() {
                 self.waiting -= frame.len();
+                self.said += frame.len();
                 (frame, true)
             } else if self.pace.room(now)
                 && let Some(piece) = self.bulk.pop_front()
@@ -204,6 +209,15 @@ impl Sender {
     /// time this was asked.
     pub fn take_written(&mut self) -> usize {
         std::mem::take(&mut self.written)
+    }
+
+    /// How many bytes were handed to the socket since the last time this
+    /// was asked, bulk aside: what the link has to carry before the other
+    /// end can answer anything said after them. Bulk is not counted — it
+    /// is paced, and never more of it is on its way than the link carries
+    /// in a moment.
+    pub fn take_said(&mut self) -> usize {
+        std::mem::take(&mut self.said)
     }
 
     /// The calls whose pieces were dropped unsent since the last time this

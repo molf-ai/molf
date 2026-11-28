@@ -128,6 +128,8 @@ pub enum Ready {
 /// its socket and its clock after every one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Io {
+    /// Bytes came, or the socket's end.
+    pub readable: bool,
     /// The socket takes bytes again — asked for only while some wait to
     /// be written.
     pub writable: bool,
@@ -228,11 +230,13 @@ impl WakeReader {
         waker: &Waker,
         timeout: Option<Duration>,
     ) -> std::io::Result<Io> {
-        let Some(polled) = self.poll(socket, write, timeout)? else { return Ok(Io { writable: false }) };
+        let Some(polled) = self.poll(socket, write, timeout)? else {
+            return Ok(Io { readable: false, writable: false });
+        };
         if polled.woken {
             self.woken(waker);
         }
-        Ok(Io { writable: polled.writable })
+        Ok(Io { readable: polled.readable, writable: polled.writable })
     }
 }
 

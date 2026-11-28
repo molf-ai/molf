@@ -1,7 +1,7 @@
 //! A file sent to a daemon (D315): the window's and the phone's one way of
-//! doing it. The daemon answers every piece, and a few unanswered pieces are
-//! all that is ever on the wire — the screens of other sessions on the same
-//! connection queue behind at most a megabyte, not behind the whole file.
+//! doing it. The daemon answers every piece. How many pieces are
+//! on the wire unanswered is the connection's to decide (`pace`): here they
+//! are only cut, handed over, and counted as they are answered.
 
 use std::{collections::VecDeque, io::Read, path::PathBuf};
 
@@ -9,13 +9,18 @@ use molf_proto::{Call, CallError, CallResult};
 
 use futures::channel::oneshot;
 
-/// What one piece carries: what the daemon's tests send too.
-pub const PIECE: usize = 256 * 1024;
+pub use crate::pace::PIECE;
 
-/// Pieces sent and not yet answered. One would leave the link idle for a
-/// round trip per piece — over `ssh` to another continent, most of the
-/// time; more only queues other sessions' screens behind the file.
-pub const IN_FLIGHT: usize = 4;
+/// Pieces handed to the connection and not yet answered, in bytes: what an
+/// upload holds in memory. As much as the connection ever lets fly, so it
+/// is never the reason a link stands idle.
+pub const AHEAD: usize = crate::pace::MOST;
+
+/// How much more the daemon has to have taken before `progress` hears of
+/// it again. Pieces are small for the link's sake; a bar redrawn — on the
+/// phone, a list handed to the interface — for each would be hundreds a
+/// second on a fast one.
+const PROGRESS_STEP: u64 = 256 * 1024;
 
 #[derive(Debug)]
 pub enum Failed {
@@ -40,7 +45,7 @@ pub async fn send(
     name: &str,
     size: u64,
     source: &mut dyn Read,
-    mut progress: impl FnMut(u64),
+    progress: impl FnMut(u64),
     cancelled: impl Fn() -> bool,
 ) -> Result<PathBuf, Failed> {
     let (file, path) = match call(Call::FileBegin { name: name.to_string(), size }).await {
@@ -48,13 +53,33 @@ pub async fn send(
         other => return Err(Failed::Refused(refusal(other))),
     };
     let mut upload = Begun { call: &call, file: Some(file) };
+    pieces(&call, file, size, source, progress, cancelled).await?;
+    match call(Call::FileEnd { file }).await {
+        Ok(CallResult::Ok) => {
+            upload.file = None;
+            Ok(path)
+        }
+        other => Err(Failed::Refused(refusal(other))),
+    }
+}
+
+/// The bytes of upload `file`, piece by piece, until the daemon has
+/// answered every one.
+async fn pieces(
+    call: &impl Fn(Call) -> oneshot::Receiver<CallResult>,
+    file: u64,
+    size: u64,
+    source: &mut dyn Read,
+    mut progress: impl FnMut(u64),
+    cancelled: impl Fn() -> bool,
+) -> Result<(), Failed> {
     let mut unanswered = VecDeque::new();
-    let (mut sent, mut taken) = (0u64, 0u64);
+    let (mut sent, mut taken, mut told) = (0u64, 0u64, 0u64);
     while sent < size || !unanswered.is_empty() {
         if cancelled() {
             return Err(Failed::Cancelled);
         }
-        if sent < size && unanswered.len() < IN_FLIGHT {
+        if sent < size && ((sent - taken) as usize) < AHEAD {
             let mut data = vec![0; PIECE.min((size - sent) as usize)];
             source.read_exact(&mut data).map_err(Failed::Read)?;
             let length = data.len() as u64;
@@ -66,18 +91,15 @@ pub async fn send(
         match answer.await {
             Ok(CallResult::Ok) => {
                 taken += length;
-                progress(taken);
+                if taken - told >= PROGRESS_STEP || taken == size {
+                    told = taken;
+                    progress(taken);
+                }
             }
             other => return Err(Failed::Refused(refusal(other))),
         }
     }
-    match call(Call::FileEnd { file }).await {
-        Ok(CallResult::Ok) => {
-            upload.file = None;
-            Ok(path)
-        }
-        other => Err(Failed::Refused(refusal(other))),
-    }
+    Ok(())
 }
 
 fn refusal(answer: Result<CallResult, oneshot::Canceled>) -> CallError {

@@ -80,7 +80,8 @@ fn a_file_dropped_on_another_host_goes_there(cx: &mut TestAppContext) {
             _ => None,
         })
         .collect();
-    assert_eq!(pieces, [256 * 1024, 44 * 1024], "in pieces");
+    assert_eq!(pieces.iter().sum::<u64>(), 300 * 1024, "all of it");
+    assert!(pieces.len() > 1 && pieces.iter().all(|piece| *piece <= molf_client::upload::PIECE as u64), "in pieces");
     assert!(calls.iter().any(|call| matches!(call, Call::FileEnd { .. })));
     assert_eq!(pasted(cx, SessionId::new(1, 1)), ["/r/files/shot.png "]);
     let said = cx.update(|cx| shell::shell(cx).read(cx).said.clone());

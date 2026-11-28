@@ -9,6 +9,8 @@
 //! about two megabytes that way (its channel window), a phone's TCP far
 //! less.
 //!
+//! One check (D359): with a file on its way, a keystroke still comes back
+//! within a second on a link where the file alone would hold it for four.
 //! The table is a measurement, run by hand to compare builds:
 //!
 //! ```text
@@ -129,7 +131,10 @@ fn connect_over(daemon: &Daemon, link: Link) -> Peer {
     let far = UnixStream::connect(daemon.dirs.socket()).expect("the daemon's socket");
     carry(theirs.try_clone().unwrap(), far.try_clone().unwrap(), link);
     carry(far, theirs, link);
-    peer(molf_client::over(ours, Encoding::MessagePack, ClientHello::new("test-afar", Role::WindowAfar)).expect("connect"))
+    peer(
+        molf_client::over(ours, Encoding::MessagePack, ClientHello::new("test-afar", Role::WindowAfar))
+            .expect("connect"),
+    )
 }
 
 /// A file that is never read off a disk and never ends by itself.
@@ -221,6 +226,10 @@ impl Times {
         let mark = if lost > 0 { format!(" ({lost} never)") } else { String::new() };
         format!("{:>5} / {:>5} ms{mark}", times[times.len() / 2].as_millis(), times[times.len() - 1].as_millis())
     }
+
+    fn worst(&self, patience: Duration) -> Duration {
+        self.0.iter().map(|time| time.unwrap_or(patience)).max().unwrap_or_default()
+    }
 }
 
 struct Measured {
@@ -258,9 +267,8 @@ fn measure(link: Link, sending: bool, rounds: usize, patience: Duration) -> Meas
         watched.0.push(echo(&near, &afar, &session, &mut replica, &format!("w{round:03} "), patience));
         std::thread::sleep(Duration::from_millis(100));
     }
-    let carried = file.as_ref().map_or(0.0, |file| {
-        file.taken.load(Ordering::Acquire) as f64 / began.elapsed().as_secs_f64()
-    });
+    let carried =
+        file.as_ref().map_or(0.0, |file| file.taken.load(Ordering::Acquire) as f64 / began.elapsed().as_secs_f64());
     drop(file);
     Measured { typed, watched, carried }
 }
@@ -279,7 +287,7 @@ fn typing_while_a_file_is_sent() {
         Link { name: "ssh 10 Mbit/s far", rate: mbit(10), delay: Duration::from_millis(100), swallowed: SSH },
     ];
     println!("median / worst; typed = typed and seen over the link, watched = typed beside the daemon");
-    println!("{:<18} {:<8} {:<22} {:<22} {}", "link", "file", "typed", "watched", "file, of the link");
+    println!("{:<18} {:<8} {:<22} {:<22} file, of the link", "link", "file", "typed", "watched");
     for link in links {
         for sending in [false, true] {
             let rounds = if sending { 8 } else { 5 };
@@ -294,4 +302,21 @@ fn typing_while_a_file_is_sent() {
             );
         }
     }
+}
+
+/// D359: the pieces of a file wait behind what a person typed, and only as
+/// many are unanswered as the link carries in a moment — through `ssh`
+/// too, which would take megabytes off the sender's hands. Before, a
+/// megabyte was always on its way: four seconds of this link.
+#[test]
+fn a_keystroke_is_not_held_up_by_a_file() {
+    let patience = Duration::from_secs(10);
+    let link = Link { name: "", rate: mbit(2), delay: Duration::from_millis(20), swallowed: SSH };
+    let measured = measure(link, true, 4, patience);
+    let (typed, watched) = (measured.typed.worst(patience), measured.watched.worst(patience));
+    assert!(typed < Duration::from_secs(1), "typed over the link: {typed:?}");
+    assert!(watched < Duration::from_secs(1), "typed beside the daemon: {watched:?}");
+    // Counted as its progress is heard — a quarter of a megabyte at a
+    // time, of the megabyte these seconds carry — so the bound is loose.
+    assert!(measured.carried > link.rate as f64 * 0.3, "the file keeps going: {} B/s", measured.carried);
 }

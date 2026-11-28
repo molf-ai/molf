@@ -4,6 +4,9 @@
 //! One thread owns the socket. It sends what is queued *before* it reads — a
 //! keystroke stuck behind an incoming screen is a keystroke the person feels
 //! (PR14) — and hands replies and updates to whoever registered for them.
+//! What it sends goes in two lanes (D359): everything a person waits for
+//! first, and the pieces of a file or a recording after it, only as many
+//! unanswered as the link carries in a moment (`pace`).
 //! Nothing here waits for the daemon on the caller's thread unless the caller
 //! asks for exactly that, which only the command line and tests do (PR15).
 //!
@@ -18,18 +21,19 @@
 pub mod connect;
 pub mod daemon;
 pub mod machine;
+pub mod pace;
 pub mod reach;
 pub mod screen;
 pub mod upload;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::{Receiver, Sender, TryRecvError, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures::channel::oneshot;
@@ -231,6 +235,7 @@ impl Thread {
         sink: &Sink,
     ) -> bool {
         let mut intended = false;
+        let mut lanes = Lanes { pending: &self.pending, bulk: VecDeque::new(), pace: pace::Pace::default() };
         loop {
             // Nobody holds the client any more: nobody wants this connection.
             if self.closing.load(Ordering::Acquire) {
@@ -241,7 +246,7 @@ impl Thread {
             loop {
                 match outgoing.try_recv() {
                     Ok(message) => {
-                        if let Err(error) = framed.send(&message) {
+                        if let Err(error) = lanes.take(framed, message) {
                             tracing::warn!("connection ended on send: {error}");
                             return intended;
                         }
@@ -251,11 +256,19 @@ impl Thread {
                     Err(TryRecvError::Disconnected) => return intended,
                 }
             }
+            // One piece, and then a look at what came and at what was
+            // typed meanwhile: the write of a piece is the one thing here
+            // a keystroke cannot overtake.
+            if let Err(error) = lanes.send_a_piece(framed) {
+                tracing::warn!("connection ended on send: {error}");
+                return intended;
+            }
             loop {
                 match framed.try_recv::<ServerMessage>() {
                     Ok(Recv::Message(ServerMessage::Reply(reply))) => {
                         // A caller that gave up is normal, so a missing slot
                         // is not an error.
+                        lanes.pace.answered(reply.id, Instant::now());
                         let slot = self.pending.lock().remove(&reply.id);
                         if let Some(slot) = slot {
                             slot(reply.result);
@@ -293,11 +306,16 @@ impl Thread {
                 // A keystroke typed while a burst of screens is being read
                 // does not wait for the burst to end.
                 if let Ok(message) = outgoing.try_recv()
-                    && let Err(error) = framed.send(&message)
+                    && let Err(error) = lanes.take(framed, message)
                 {
                     tracing::warn!("connection ended on send: {error}");
                     return intended;
                 }
+            }
+            // A piece that may go is not waited with: the socket was read
+            // dry, and the next turn sends it.
+            if lanes.a_piece_may_go() {
+                continue;
             }
             match wake_reader.wait(fd, &self.waker, None) {
                 Ok(Ready::Socket | Ready::Woken | Ready::Timeout) => {}
@@ -307,5 +325,72 @@ impl Thread {
                 }
             }
         }
+    }
+}
+
+/// A piece of a file or of a recording, waiting for room on the link.
+struct Piece {
+    id: u32,
+    upload: u64,
+    bytes: usize,
+    message: ClientMessage,
+}
+
+/// What the connection's thread sends, in two lanes (D359). Everything but
+/// the pieces of an upload goes out the moment the thread has it, in the
+/// order it was asked; the pieces wait here and go one at a time while
+/// `pace` has room for them. Which lane a message takes is read off the
+/// message, so nobody who calls can get it wrong.
+struct Lanes<'a> {
+    pending: &'a Mutex<HashMap<u32, ReplySlot>>,
+    bulk: VecDeque<Piece>,
+    pace: pace::Pace,
+}
+
+impl Lanes<'_> {
+    /// A message from a caller: on the wire now, or — a piece — in line.
+    fn take<S: Transport>(&mut self, framed: &mut Framed<S>, message: ClientMessage) -> Result<(), ProtocolError> {
+        let piece = match &message {
+            ClientMessage::Request(Request { id, call: Call::FileChunk { file, data, .. } }) => {
+                Some((*id, *file, data.len()))
+            }
+            _ => None,
+        };
+        if let Some((id, upload, bytes)) = piece {
+            self.bulk.push_back(Piece { id, upload, bytes, message });
+            return Ok(());
+        }
+        // The pieces of a cancelled upload that have not gone do not go:
+        // over a slow link they would hold it for seconds, for a file
+        // nobody wants. Whoever still waits for their answers is told.
+        if let ClientMessage::Request(Request { call: Call::FileCancel { file }, .. }) = &message {
+            let (dropped, kept): (VecDeque<Piece>, VecDeque<Piece>) =
+                std::mem::take(&mut self.bulk).into_iter().partition(|piece| piece.upload == *file);
+            self.bulk = kept;
+            for piece in dropped {
+                // Taken out before it is called: a slot may call in again.
+                let slot = self.pending.lock().remove(&piece.id);
+                if let Some(slot) = slot {
+                    slot(CallResult::Error(CallError::failed("upload cancelled")));
+                }
+            }
+        }
+        framed.send(&message)
+    }
+
+    fn a_piece_may_go(&self) -> bool {
+        !self.bulk.is_empty() && self.pace.room()
+    }
+
+    fn send_a_piece<S: Transport>(&mut self, framed: &mut Framed<S>) -> Result<(), ProtocolError> {
+        if !self.pace.room() {
+            return Ok(());
+        }
+        let Some(piece) = self.bulk.pop_front() else { return Ok(()) };
+        // Before the write: a write that waits for the socket is the
+        // link being full, which is what the pace is there to see.
+        self.pace.sent(piece.id, piece.bytes, Instant::now());
+        framed.send(&piece.message)?;
+        Ok(())
     }
 }

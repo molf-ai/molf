@@ -20,12 +20,13 @@ use std::{
 
 use molf_platform::wake::Waker;
 use molf_proto::{Lifecycle, ProgramNotice, Screen, SessionId, SessionInfo, Theme, WirePath};
-use molf_session::{ProgramStatus, Session, Size};
+use molf_session::{ImageInfo, ProgramStatus, Session, Size};
 
 use crate::{
     agent::AgentTrack,
     cwd::{CwdTrack, ProcReading},
     names,
+    pictures::{Encoded, Png},
 };
 
 #[derive(Debug, Default)]
@@ -175,6 +176,9 @@ pub struct Entry {
     render: Mutex<Option<Instant>>,
     published: Mutex<Published>,
     watchers: Mutex<Vec<Watcher>>,
+    /// The session's pictures as PNG, for clients not on this machine
+    /// (D363): kept while the published screen has the picture.
+    encoded: Arc<Encoded>,
     /// What tells the restore writer this session changed (`restore.rs`);
     /// `None` while sessions are not kept on disk. A lock on the output
     /// path, uncontended: it is replaced only when `sessions.restore` is
@@ -210,6 +214,7 @@ impl Entry {
             render: Mutex::new(None),
             published: Mutex::new(Published::default()),
             watchers: Mutex::new(Vec::new()),
+            encoded: Arc::default(),
             keeper: Mutex::new(None),
         })
     }
@@ -338,6 +343,41 @@ impl Entry {
             live.set_image_storage(bytes);
         }
         self.invalidate();
+    }
+
+    // ------------------------------------------------------- pictures (D363)
+
+    /// What picture `key` of the screen on view is, for a client that
+    /// takes the engine's bytes as they are; `None` when the screen has no
+    /// such picture.
+    pub fn picture(&self, key: u64) -> Option<ImageInfo> {
+        self.live()?.image(key, |info, _| info)
+    }
+
+    /// `len` of the picture's own bytes from `offset`, copied out under
+    /// the engine's lock: found and read in one step, so they are this
+    /// key's bytes or none. `None` too when it has no such bytes.
+    pub fn picture_piece(&self, key: u64, offset: u64, len: u32) -> Option<Vec<u8>> {
+        self.live()?.image(key, |_, pixels| {
+            let start = usize::try_from(offset).ok()?;
+            pixels.get(start..start.checked_add(len as usize)?).map(<[u8]>::to_vec)
+        })?
+    }
+
+    /// Picture `key` as PNG, to `then` once it is made — at once when it
+    /// was made already — or `None` when the screen has no such picture.
+    pub fn picture_png(&self, key: u64, then: impl FnOnce(Option<Arc<Png>>) + Send + 'static) {
+        // Asked of the engine first, also when a PNG of it is kept: what
+        // is kept is dropped with the next published screen, and until then
+        // would answer for a picture that went a moment ago.
+        let Some(live) = self.live().filter(|live| live.image(key, |_, _| ()).is_some()) else { return then(None) };
+        self.encoded.get(key, || live.image(key, |info, pixels| (info, pixels.to_vec())), then);
+    }
+
+    /// `len` bytes of that PNG from `offset`; `None` once the screen has
+    /// dropped the picture, or without such bytes.
+    pub fn picture_png_piece(&self, key: u64, offset: u64, len: u32) -> Option<Vec<u8>> {
+        self.encoded.piece(key, offset, len)
     }
 
     // ------------------------------------------------------- the process
@@ -628,7 +668,10 @@ impl Entry {
         else {
             return;
         };
-        let mut screen = crate::convert::to_screen(session.frame_snapshot(self.overscan()));
+        let snapshot = session.frame_snapshot(self.overscan());
+        // What the screen has no more of is nobody's to ask for.
+        self.encoded.keep(&snapshot.pictures);
+        let mut screen = crate::convert::to_screen(snapshot);
         {
             let mut published = self.published.lock().unwrap();
             screen.share_rows_with(&published.screen);

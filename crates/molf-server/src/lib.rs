@@ -25,6 +25,7 @@ mod lifecycle;
 pub mod master;
 mod names;
 mod net;
+mod pictures;
 mod presence;
 mod pump;
 mod registry;

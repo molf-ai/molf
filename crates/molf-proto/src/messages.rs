@@ -45,10 +45,24 @@ pub enum Lane {
     /// where the daemon put it (D93).
     Ordered,
     /// After everything else, and only as much unanswered as the link
-    /// carries in a moment (`pace`): a piece of `stream`, `bytes` long,
-    /// which the other side answers as call `id`. Anything said after it
-    /// may arrive before it.
-    Bulk { stream: u64, id: u32, bytes: usize },
+    /// carries in a moment (`pace`): a piece of `stream`, which the other
+    /// side answers as call `id`, and which puts `bytes` on the link —
+    /// its own, when it carries them, or its answer's, when it asks for
+    /// them (D363): the pace counts what an answer waited behind, whichever
+    /// way it went. Anything said after it may arrive before it.
+    Bulk { stream: Stream, id: u32, bytes: usize },
+}
+
+/// What a piece of bulk is a piece of: all that is still unsent of it can
+/// be dropped together ([`Wire::voids`]). Two kinds, numbered apart — an
+/// upload by the daemon's count of uploads, a picture by the engine's
+/// stamp — so the kind is part of the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Stream {
+    /// A file or a recording on its way to the daemon (`Call::FileChunk`).
+    Upload(u64),
+    /// A picture on its way from it (`Call::ImageChunk`).
+    Image(u64),
 }
 
 /// A message a connection sends.
@@ -56,7 +70,7 @@ pub trait Wire: Serialize {
     fn lane(&self) -> Lane;
     /// The stream whose pieces not yet sent are not to be: this message
     /// ends it.
-    fn voids(&self) -> Option<u64> {
+    fn voids(&self) -> Option<Stream> {
         None
     }
 }
@@ -71,9 +85,9 @@ impl Wire for ClientMessage {
         }
     }
 
-    fn voids(&self) -> Option<u64> {
+    fn voids(&self) -> Option<Stream> {
         match self {
-            ClientMessage::Request(Request { call: Call::FileCancel { file }, .. }) => Some(*file),
+            ClientMessage::Request(Request { call: Call::FileCancel { file }, .. }) => Some(Stream::Upload(*file)),
             _ => None,
         }
     }
@@ -84,7 +98,11 @@ impl Call {
     /// `match` stands beside the calls.
     fn lane(&self, id: u32) -> Lane {
         match self {
-            Call::FileChunk { file, data, .. } => Lane::Bulk { stream: *file, id, bytes: data.len() },
+            Call::FileChunk { file, data, .. } => Lane::Bulk { stream: Stream::Upload(*file), id, bytes: data.len() },
+            // The request is a few bytes; its answer is the piece.
+            Call::ImageChunk { image, len, .. } => {
+                Lane::Bulk { stream: Stream::Image(*image), id, bytes: *len as usize }
+            }
             Call::ConnectionStats
             | Call::ListSessions
             | Call::Subscribe
@@ -117,7 +135,8 @@ impl Call {
             | Call::Transcribe { .. }
             | Call::FileBegin { .. }
             | Call::FileEnd { .. }
-            | Call::FileCancel { .. } => Lane::Ordered,
+            | Call::FileCancel { .. }
+            | Call::ImageBegin { .. } => Lane::Ordered,
         }
     }
 }
@@ -127,8 +146,9 @@ impl Wire for ServerMessage {
         match self {
             // A screen too: it comes after the answer that began it and
             // before the one that speaks of it (PR3), and only one is ever
-            // on its way to a showing (D144). Nothing the daemon sends is
-            // bulk yet; the day it sends a file, its pieces say so here.
+            // on its way to a showing (D144). The daemon paces nothing
+            // itself: the pieces of a picture are answers, and the client
+            // asks for no more of them than the link carries (D363).
             ServerMessage::Hello(_) | ServerMessage::Reply(_) | ServerMessage::Update(_) => Lane::Ordered,
         }
     }
@@ -481,6 +501,28 @@ pub enum Call {
     FileCancel {
         file: u64,
     },
+    // ---- pictures in a terminal (D363)
+    /// The pixels of a picture a screen named (`Placement::image`), which
+    /// this client does not hold: the answer is `ImageBegun` — what it is
+    /// and how many bytes — or `ImageGone`. The bytes follow as answers to
+    /// `ImageChunk`. The daemon keeps no account of what a client holds:
+    /// one that reconnected, or dropped a picture to make room, asks
+    /// again, and is answered the same.
+    ImageBegin {
+        session: SessionId,
+        image: u64,
+    },
+    /// `len` bytes of the picture from `offset` — as many as `ImageBegun`
+    /// said there are beyond it, never more. The answer is `ImageChunk`
+    /// with exactly those, or `ImageGone` when the picture went meanwhile:
+    /// then the client waits for the next set of placements, which no
+    /// longer names it.
+    ImageChunk {
+        session: SessionId,
+        image: u64,
+        offset: u64,
+        len: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -662,6 +704,24 @@ pub enum CallResult {
     AudioBegun {
         audio: u64,
     },
+    /// The answer to `ImageBegin`: the picture's size in its own pixels,
+    /// how its `size` bytes are to be read, and how many they are.
+    ImageBegun {
+        width: u32,
+        height: u32,
+        format: ImageFormat,
+        size: u64,
+    },
+    /// The answer to `ImageChunk`.
+    ImageChunk {
+        #[serde(with = "serde_bytes")]
+        data: Vec<u8>,
+    },
+    /// The session's screen has no such picture — any more, or yet again:
+    /// deleted, pushed out by newer ones, sent anew under another key, or
+    /// on the other of the session's two screens. Not an error: it is what
+    /// asking a moment late looks like.
+    ImageGone,
     /// The answer to `Desktop`: the values of [`DESKTOP_VARS`] it names,
     /// and `None` when the daemon knows of no desktop.
     Desktop {
@@ -669,6 +729,40 @@ pub enum CallResult {
         desktop: Option<Vec<(String, String)>>,
     },
     Error(CallError),
+}
+
+/// How the bytes of a picture are to be read (`CallResult::ImageBegun`).
+/// The raw ones are the engine's own, a row after a row from the top, the
+/// alpha straight: what a client on the daemon's machine gets, with no work
+/// done on either side. A client further away gets `Png`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFormat {
+    /// Three bytes a pixel.
+    Rgb,
+    /// Four.
+    Rgba,
+    /// One.
+    Gray,
+    /// Two: grey, alpha.
+    GrayAlpha,
+    /// A PNG file of eight bits a channel, in whichever of the four
+    /// layouts above the picture is kept in.
+    Png,
+}
+
+impl ImageFormat {
+    /// Bytes a pixel takes; `None` for PNG, whose length says nothing of
+    /// its pixels.
+    pub fn bytes_per_pixel(self) -> Option<usize> {
+        match self {
+            ImageFormat::Rgb => Some(3),
+            ImageFormat::Rgba => Some(4),
+            ImageFormat::Gray => Some(1),
+            ImageFormat::GrayAlpha => Some(2),
+            ImageFormat::Png => None,
+        }
+    }
 }
 
 /// Where the match sits in the viewport the daemon has just scrolled to.

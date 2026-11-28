@@ -24,6 +24,7 @@
 
 pub mod connect;
 pub mod daemon;
+pub mod images;
 pub mod machine;
 pub mod reach;
 pub mod screen;
@@ -44,7 +45,7 @@ use futures::channel::oneshot;
 use molf_platform::wake::{self, Waker};
 use molf_proto::{
     Call, CallError, CallResult, ClientMessage, ErrorCode, Framed, InputEvent, ProtocolError, Recv, Request,
-    ServerHello, ServerMessage, SessionId, Transport, Update,
+    ServerHello, ServerMessage, SessionId, Stream, Transport, Update,
     send::{self, PATIENCE},
 };
 use parking_lot::Mutex;
@@ -69,9 +70,18 @@ pub enum Event {
 pub type Sink = Box<dyn Fn(Event) + Send>;
 type ReplySlot = Box<dyn FnOnce(CallResult) + Send>;
 
+/// What a holder of the client hands the connection's thread.
+enum Outgoing {
+    /// A message for the daemon.
+    Say(ClientMessage),
+    /// The pieces of this stream not yet sent are not to be (`Client::void`):
+    /// a word for the thread alone, the daemon hears nothing of it.
+    Void(Stream),
+}
+
 pub struct Client {
     pub hello: ServerHello,
-    outgoing: Sender<ClientMessage>,
+    outgoing: Sender<Outgoing>,
     waker: Arc<Waker>,
     pending: Arc<Mutex<HashMap<u32, ReplySlot>>>,
     next_request: AtomicU32,
@@ -135,7 +145,7 @@ impl Client {
         let fd = framed.raw_socket();
         let (waker, mut wake_reader) = wake::pair()?;
         let waker = Arc::new(waker);
-        let (out_tx, out_rx) = channel::<ClientMessage>();
+        let (out_tx, out_rx) = channel::<Outgoing>();
         // Who types is said to the daemon, and what the last connection
         // did not deliver goes, once this one is taken for the typist's
         // own (`typing_here`).
@@ -194,11 +204,25 @@ impl Client {
     }
 
     fn enqueue(&self, message: ClientMessage) -> bool {
-        let sent = self.is_connected() && self.outgoing.send(message).is_ok();
+        self.hand(Outgoing::Say(message))
+    }
+
+    fn hand(&self, outgoing: Outgoing) -> bool {
+        let sent = self.is_connected() && self.outgoing.send(outgoing).is_ok();
         if sent {
             self.waker.wake();
         }
         sent
+    }
+
+    /// Nobody wants `stream` any more: its pieces that have not gone to
+    /// the daemon are dropped, and whoever waits for their answers is
+    /// answered "not sent". For a stream that ends without a call of its
+    /// own — the requests for a picture no screen shows any longer (D363);
+    /// an upload is ended by `Call::FileCancel`, which does this by
+    /// itself. Pieces already on the wire are answered as ever.
+    pub fn void(&self, stream: Stream) {
+        self.hand(Outgoing::Void(stream));
     }
 
     /// A call whose answer is handed to `on_reply`, on the connection's
@@ -302,7 +326,7 @@ impl Thread {
         &self,
         framed: &mut Framed<S>,
         fd: molf_proto::RawSocket,
-        outgoing: &Receiver<ClientMessage>,
+        outgoing: &Receiver<Outgoing>,
         wake_reader: &mut wake::WakeReader,
         sink: &Sink,
     ) -> bool {
@@ -341,7 +365,7 @@ impl Thread {
         &self,
         framed: &mut Framed<S>,
         fd: molf_proto::RawSocket,
-        outgoing: &Receiver<ClientMessage>,
+        outgoing: &Receiver<Outgoing>,
         wake_reader: &mut wake::WakeReader,
         sink: &Sink,
         serving: &mut Serving,
@@ -357,8 +381,8 @@ impl Thread {
             // Outgoing first (PR14).
             loop {
                 match outgoing.try_recv() {
-                    Ok(message) => {
-                        self.say(serving, framed, message, sink)?;
+                    Ok(handed) => {
+                        self.take(serving, framed, handed, sink)?;
                         // Out as it is queued while the socket has room:
                         // the first of many does not wait for the last to
                         // be encoded.
@@ -420,8 +444,8 @@ impl Thread {
                 }
                 // A keystroke typed while a burst of screens is being read
                 // does not wait for the burst to end, nor does an ack.
-                if let Ok(message) = outgoing.try_recv() {
-                    self.say(serving, framed, message, sink)?;
+                if let Ok(handed) = outgoing.try_recv() {
+                    self.take(serving, framed, handed, sink)?;
                 }
                 self.pump(&mut serving.sender, framed)?;
             }
@@ -470,6 +494,25 @@ impl Thread {
             incarnation: lost.incarnation,
             error: CallError::refused(molf_proto::RefusedReason::Lost),
         })));
+    }
+
+    /// What a holder of the client handed over: a message to say, or a
+    /// stream to stop sending the pieces of — whose callers hear of it
+    /// with the next pump.
+    fn take<S: Transport>(
+        &self,
+        serving: &mut Serving,
+        framed: &mut Framed<S>,
+        handed: Outgoing,
+        sink: &Sink,
+    ) -> Result<(), ProtocolError> {
+        match handed {
+            Outgoing::Say(message) => self.say(serving, framed, message, sink),
+            Outgoing::Void(stream) => {
+                serving.sender.void(stream);
+                Ok(())
+            }
+        }
     }
 
     /// A message from whoever holds the client, into the sender — and with
@@ -559,7 +602,7 @@ impl Thread {
             // Taken out before it is called: a slot may call in again.
             let slot = self.pending.lock().remove(&id);
             if let Some(slot) = slot {
-                slot(CallResult::Error(CallError::failed("upload cancelled")));
+                slot(CallResult::Error(CallError::failed("not sent: nobody wants it any more")));
             }
         }
         Ok(())

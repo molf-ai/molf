@@ -13,7 +13,7 @@ impl Connection {
     /// The session, from this connection's own attachments when it has one:
     /// input comes at typing speed, and every keystroke need not wait for
     /// the list's lock.
-    fn entry(&self, session: SessionId) -> Result<Arc<Entry>, CallError> {
+    pub(super) fn entry(&self, session: SessionId) -> Result<Arc<Entry>, CallError> {
         match self.attachments.get(&session) {
             Some(attachment) => Ok(attachment.entry.clone()),
             None => self.hub.find(session),

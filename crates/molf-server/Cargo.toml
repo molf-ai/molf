@@ -29,6 +29,9 @@ path = "src/main.rs"
 [dependencies]
 molf-proto.workspace = true
 molf-session.workspace = true
+# A session's pictures as PNG for the clients further off (`pictures.rs`,
+# D363). Pure Rust, as everything in this tree but `ring` is.
+png = "0.18"
 # The holder's protocol version for the lock's record, and its sockets'
 # names (DM13–DM20).
 molf-hold.workspace = true

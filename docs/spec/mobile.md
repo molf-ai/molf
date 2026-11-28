@@ -469,7 +469,9 @@ IPv6 пропускается; wildcard и неразборчивая запис
 `ConnectionStats`, `ListSessions`, `Subscribe`, `Spawn`,
 `Attach`/`Detach`/`Resize`, `Rename`, `Kill`, `MarkSeen`, `Active`,
 `SetTheme`, `Scroll`, `ReadSelection`, `AudioBegin`, `Transcribe`, `FileBegin`/
-`FileChunk`/`FileEnd`/`FileCancel` (MB14), `Pair`; ввод (`Input`) идёт
+`FileChunk`/`FileEnd`/`FileCancel` (MB14), `ImageBegin`/`ImageChunk`
+(пиксели картинок экрана, [terminal.md](terminal.md) T16 — телефон их
+пока не просит и картинок не рисует), `Pair`; ввод (`Input`) идёт
 как обычно. Остальное — `refused` `local_only`; `Pair` от окна — `refused`
 `pairing_closed`. `Pair` от спаренного телефона при открытом окне —
 обычное спаривание (D130): телефон забыл хост, а хост его помнит, и код —

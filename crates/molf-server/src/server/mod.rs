@@ -32,6 +32,7 @@ mod calls;
 mod files;
 mod gate;
 mod input;
+mod pictures;
 mod screen;
 mod socket;
 mod voice;
@@ -97,6 +98,9 @@ struct Connection {
     /// Over the network, with a certificate: a paired device, or a guest
     /// that may only `Pair` (MB4). `None` is the unix socket.
     peer: Option<Peer>,
+    /// A client of the unix socket that said in its hello it is on another
+    /// machine (D206): its pictures go as PNG (D363).
+    afar: bool,
     /// A guest's time to send `Pair`.
     guest_deadline: Option<Instant>,
     /// This client's theme (T11), once it has said: what a program in a
@@ -186,6 +190,7 @@ fn serve_opened<S: Transport>(
         outbox,
         attachments: HashMap::new(),
         peer,
+        afar: false,
         guest_deadline: matches!(peer, Some(Peer::Guest(_))).then(|| Instant::now() + hub.timing.guest_wait),
         theme: None,
         uploads: HashMap::new(),
@@ -448,7 +453,10 @@ impl Connection {
                 // or a guest, whatever the hello says (D206, D234).
                 (Some(_), _) => {}
                 (None, Role::Watcher) => self.hub.client_watches(self.client),
-                (None, Role::WindowAfar | Role::Phone) => self.hub.client_is_window_afar(self.client),
+                (None, Role::WindowAfar | Role::Phone) => {
+                    self.afar = true;
+                    self.hub.client_is_window_afar(self.client);
+                }
                 // This machine's window: where it draws is where new
                 // sessions start (D208).
                 (None, Role::Window { desktop }) => {

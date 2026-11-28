@@ -1,6 +1,7 @@
 //! A request and its answer. `call` only says which kind a call is; the
 //! calls about one showing are in `screen`, speech in `voice`, files sent
-//! into sessions in `files`, and the rest — the list, the daemon, its
+//! into sessions in `files`, the pixels of pictures in `pictures`, and the
+//! rest — the list, the daemon, its
 //! settings, the phones — are short enough to stay here.
 
 use molf_proto::{Call, CallError, CallResult, RefusedReason, SessionId, Theme};
@@ -121,6 +122,10 @@ impl Connection {
                 self.uploads.remove(&file);
                 CallResult::Ok
             }
+
+            // The pixels of a screen's pictures: `pictures`.
+            Call::ImageBegin { session, image } => return self.image_begin(id, session, image),
+            Call::ImageChunk { session, image, offset, len } => self.image_chunk(session, image, offset, len),
         })
     }
 

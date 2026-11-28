@@ -6,9 +6,10 @@
 //! fires for a title, a working directory, a bell and a desktop notification,
 //! a write to the clipboard, the write-back channel for VT queries, and the
 //! semantic-prompt flag; the
-//! encoders for keys, the mouse, a paste and focus (`input`); and reading the
+//! encoders for keys, the mouse, a paste and focus (`input`); reading the
 //! grid by address — a range of text, a search, the hyperlinks of the
-//! viewport (`grid`).
+//! viewport (`grid`); and the pictures of the kitty graphics protocol, with
+//! the PNG decoder the engine asks its host for (`kitty`).
 //!
 //! Nothing of the engine's leaves this crate: every type in the public
 //! interface is declared here, and every C struct mirrored here is checked
@@ -22,12 +23,14 @@ use std::ptr::NonNull;
 
 mod grid;
 mod input;
+mod kitty;
 mod snapshot;
 
 pub use grid::TrackedRow;
 pub use grid::{Capture, SavedOutput};
 pub use grid::{Direction, Pos, SearchAnchor, SearchMatch};
 pub use input::{KeyAction, KeyEvent, MouseAction, MouseButton, MouseEvent, OptionAsAlt, mods};
+pub use kitty::{ImageInfo, ImagePlacement, PixelFormat, SourceRect};
 pub use snapshot::SnapshotError;
 
 pub(crate) type Terminal = *mut c_void;
@@ -278,6 +281,7 @@ pub struct Term {
     hooks: Option<NonNull<Box<dyn Hooks>>>,
     encoders: input::Encoders,
     history: grid::HistoryWatch,
+    placements: kitty::Placements,
 }
 
 /// What the engine tells the host while it parses. Every call happens inside
@@ -338,7 +342,14 @@ impl Term {
         let rc = unsafe { ghostty_terminal_set(raw, OPT_SCROLLBACK_MAX_BYTES, std::ptr::null()) };
         assert_eq!(rc, SUCCESS, "clear scrollback bytes");
 
-        Self { raw, hooks: None, encoders: input::Encoders::new(), history: grid::HistoryWatch::new(raw) }
+        kitty::prepare(raw);
+        Self {
+            raw,
+            hooks: None,
+            encoders: input::Encoders::new(),
+            history: grid::HistoryWatch::new(raw),
+            placements: kitty::Placements::new(),
+        }
     }
 
     /// Install the callbacks. The engine keeps one userdata pointer for all of
@@ -421,6 +432,7 @@ impl Term {
             ghostty_terminal_set(self.raw, OPT_KITTY_IMAGE_STORAGE_LIMIT, &bytes as *const u64 as *const c_void)
         };
         assert_eq!(rc, SUCCESS, "set image storage limit");
+        kitty::storage_limit_is(bytes);
     }
 
     /// True while the program has any mouse tracking mode on — the moment the
@@ -698,6 +710,7 @@ impl Drop for Term {
         // The pin first: freed while its terminal lives, it unregisters
         // itself; the other order works too, but only by the engine's grace.
         self.history.free();
+        self.placements.free();
         unsafe { ghostty_terminal_free(self.raw) };
         // After the terminal, which is the only other holder of the pointer.
         if let Some(hooks) = self.hooks.take() {

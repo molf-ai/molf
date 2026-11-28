@@ -115,6 +115,10 @@ impl ScreenReplica {
         if let Some(marks) = &delta.marks {
             self.screen.marks = marks.clone();
         }
+        // And the pictures, likewise (D363).
+        if let Some(images) = &delta.images {
+            self.screen.images = images.clone();
+        }
         self.generation = delta.generation;
         for Around(row, line) in &delta.around {
             self.around.insert(*row, line.clone());

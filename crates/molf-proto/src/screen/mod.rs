@@ -57,6 +57,51 @@ pub struct Pos {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CellPixels(pub u16, pub u16);
 
+/// A picture standing on the grid (kitty graphics, D363): which, where,
+/// over how many cells. The pixels are not here — a client that sees an
+/// `image` it does not hold asks for it (`Call::ImageBegin`).
+///
+/// Pixels in `offset` and `size` are the daemon's: of the cell the session
+/// was sized with when this was computed, `cell`. A client whose own cell
+/// is another draws at its cell over this one, each way — so the picture
+/// covers the same `cols` by `rows` cells in every window, whatever its
+/// font.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Placement {
+    /// The picture's key: unique for the daemon's run (`ServerHello::run`),
+    /// across sessions and across the two screens of one, and another one
+    /// whenever the pixels are — a picture sent again under the program's
+    /// same number has a new key.
+    pub image: u64,
+    /// The absolute row of its top left cell (the row space of the
+    /// scrollbar), so it moves with its text while a client's picture runs
+    /// ahead of the daemon's viewport. Signed: a placement hung on another
+    /// may begin above the first row.
+    pub row: i64,
+    pub col: i32,
+    pub cols: u32,
+    pub rows: u32,
+    /// Where in its first cell the picture begins: across, down.
+    pub offset: (u32, u32),
+    /// How large it is drawn: width, height.
+    pub size: (u32, u32),
+    /// The part of the picture shown, in the picture's own pixels: x, y,
+    /// width, height.
+    pub source: (u32, u32, u32, u32),
+    /// Its layer: below `i32::MIN / 2` under the cells' backgrounds, below
+    /// zero under the text, otherwise over it.
+    pub z: i32,
+    pub cell: CellPixels,
+}
+
+impl Placement {
+    /// Whether any row it covers is among `first..last`.
+    pub fn on_rows(&self, first: u64, last: u64) -> bool {
+        let (first, last) = (first.min(i64::MAX as u64) as i64, last.min(i64::MAX as u64) as i64);
+        self.row < last && self.row.saturating_add(i64::from(self.rows)) > first
+    }
+}
+
 /// One changed row: its index in the viewport, and what it now contains.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row(pub u16, pub Line);
@@ -188,6 +233,9 @@ pub struct Screen {
     /// The marks on any of those rows (D330), by absolute row. Each client
     /// is sent those on the rows it holds (`ScreenDelta::marks`).
     pub marks: Vec<Mark>,
+    /// The pictures on any of those rows (D363), lower layers first. Each
+    /// client is sent those on the rows it holds (`ScreenDelta::images`).
+    pub images: Vec<Placement>,
 }
 
 /// A mark the daemon put on a row of history (D330): its absolute row,
@@ -330,6 +378,13 @@ pub struct ScreenDelta {
     /// differs from what it was told last. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marks: Option<Vec<Mark>>,
+    /// Every picture on the rows this client holds, the whole set in the
+    /// order to draw it, when it differs from what it was told last
+    /// (D363). Absent means unchanged — which, rows being absolute, is
+    /// what output that scrolls a picture up and a viewport that moves
+    /// over it both are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<Vec<Placement>>,
 }
 
 fn is_false(value: &bool) -> bool {

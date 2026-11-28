@@ -38,8 +38,8 @@ mod pwd;
 mod status;
 
 pub use ghostty_vt::{
-    Capture, CellPixels, Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb,
-    Scroll, Scrollbar, SearchMatch, Span, attrs,
+    Capture, CellPixels, Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, ImagePlacement,
+    OptionAsAlt, Pos, Rgb, Scroll, Scrollbar, SearchMatch, SourceRect, Span, attrs,
 };
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
@@ -66,6 +66,11 @@ pub struct Snapshot {
     /// The marks on the rows above, on and below the viewport that come
     /// along, by absolute row (D330).
     pub marks: Vec<(u64, MarkKind)>,
+    /// The pictures standing on any of those rows (D363), lower layers
+    /// first, and the cell their pixels are counted in — read under the
+    /// lock the rows were, so a picture never comes with rows it is not on.
+    pub images: Vec<ImagePlacement>,
+    pub cell: CellPixels,
 }
 
 /// The number a session's pty is told under, as the daemon hands it in.
@@ -750,7 +755,7 @@ impl Session {
     /// recolours or reflows them.
     pub fn frame_snapshot(&self, overscan: u16) -> Snapshot {
         let mut renderer = self.renderer.lock().unwrap();
-        let (scrollbar, revision, above, below, marks) = {
+        let (scrollbar, revision, above, below, marks, images, cell) = {
             let term = self.shared.term.lock().unwrap();
             renderer.update(&term);
             let scrollbar = term.scrollbar();
@@ -766,9 +771,18 @@ impl Session {
             let last = scrollbar.offset + scrollbar.len + n;
             let mut marks = self.shared.marks.lock().unwrap().on_view(&term);
             marks.retain(|(row, _)| (first..last).contains(row));
-            (scrollbar, term.history_revision(), above, below, marks)
+            // Every picture of the screen is walked — the engine has no
+            // "those near here" — and those on the rows above are kept:
+            // a session without pictures pays for an empty walk.
+            let mut images = term.image_placements();
+            images.retain(|image| {
+                image.row < last.min(i64::MAX as u64) as i64
+                    && image.row.saturating_add(i64::from(image.rows)) > first as i64
+            });
+            let cell = term.cell_pixels().unwrap_or_default();
+            (scrollbar, term.history_revision(), above, below, marks, images, cell)
         };
-        Snapshot { frame: renderer.frame(), scrollbar, revision, above, below, marks }
+        Snapshot { frame: renderer.frame(), scrollbar, revision, above, below, marks, images, cell }
     }
 
     /// Both halves of a resize: the grid reflows, the program is told (W2).

@@ -274,6 +274,18 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
             Mark(75, MarkKind::Restored { written: Some(1_793_378_520) }),
             Mark(76, MarkKind::Restored { written: None }),
         ]),
+        images: Some(vec![Placement {
+            image: u64::MAX,
+            row: -2,
+            col: -1,
+            cols: 12,
+            rows: 6,
+            offset: (3, 5),
+            size: (117, 115),
+            source: (0, 0, 640, 480),
+            z: i32::MIN,
+            cell: CellPixels(10, 20),
+        }]),
     };
     for back in round_trip(&delta) {
         assert_eq!(back, delta);
@@ -358,6 +370,7 @@ fn a_link_survives_both_encodings() {
         history_revision: None,
         mouse: None,
         marks: None,
+        images: None,
     };
     for back in round_trip(&delta) {
         assert_eq!(back.rows[0].1[0].link.as_deref(), Some("https://example.com"));

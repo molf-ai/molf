@@ -69,6 +69,7 @@ mod layout {
         ];
         sizes.extend(grid::layout::sizes());
         sizes.extend(input::layout::sizes());
+        sizes.extend(kitty::layout::sizes());
         for (name, size) in sizes {
             assert_eq!(number(object(&json, name), "size"), size as i64, "size of {name}");
         }
@@ -97,6 +98,7 @@ mod layout {
             ("GhosttyStyle", "underline", std::mem::offset_of!(Style, underline)),
         ];
         offsets.extend(grid::layout::offsets());
+        offsets.extend(kitty::layout::offsets());
         for (name, field, offset) in offsets {
             let fields = object(object(&json, name), "fields");
             assert_eq!(number(object(fields, field), "offset"), offset as i64, "offset of {name}.{field}");
@@ -165,6 +167,7 @@ mod layout {
         ];
         members.extend(grid::layout::enum_values());
         members.extend(input::layout::enum_values());
+        members.extend(kitty::layout::enum_values());
         for (name, member, value) in members {
             let values = object(object(&json, name), "values");
             assert_eq!(number(values, member), value as i64, "{name}.{member}");
@@ -1373,6 +1376,36 @@ mod images {
     //! Pictures over the kitty graphics protocol (D363).
 
     use super::clipboard::{base64, recording};
+    use super::*;
+
+    const CELL: CellPixels = CellPixels { width: 10, height: 20 };
+
+    /// A terminal of 80 by 24 cells of ten by twenty pixels, and what it
+    /// answers.
+    fn sized() -> (Term, std::sync::Arc<std::sync::Mutex<super::clipboard::Seen>>) {
+        let (mut term, seen) = recording();
+        term.resize(80, 24, CELL);
+        (term, seen)
+    }
+
+    fn replies(seen: &std::sync::Mutex<super::clipboard::Seen>) -> String {
+        String::from_utf8_lossy(&std::mem::take(&mut seen.lock().unwrap().replies)).into_owned()
+    }
+
+    /// `width` by `height` pixels of RGBA, each byte its own index, so that
+    /// a byte read back says where it came from.
+    fn rgba(width: usize, height: usize) -> Vec<u8> {
+        (0..width * height * 4).map(|i| i as u8).collect()
+    }
+
+    fn png(width: u32, height: u32, color: png::ColorType, pixels: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().unwrap().write_image_data(pixels).unwrap();
+        out
+    }
 
     /// One graphics command: its control keys and its payload, base64 as
     /// the protocol wants it.
@@ -1417,5 +1450,248 @@ mod images {
         term.feed(&asks_for_pictures());
         let replies = String::from_utf8_lossy(&seen.lock().unwrap().replies).into_owned();
         assert!(replies.starts_with("\x1b_Gi=31;OK\x1b\\"), "{replies:?}");
+    }
+
+    /// The picture stands where the cursor stood, over the cells the
+    /// program asked for, and its pixels come back as they were sent.
+    #[test]
+    fn a_picture_stands_where_the_cursor_stood() {
+        let (mut term, seen) = sized();
+        term.feed(b"one\r\ntwo\x1b[2;5H");
+        let pixels = rgba(2, 2);
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=7,c=3,r=2", &pixels));
+        assert_eq!(replies(&seen), "\x1b_Gi=7;OK\x1b\\");
+
+        let placements = term.image_placements();
+        let [placement] = placements.as_slice() else { panic!("one placement: {placements:?}") };
+        assert_ne!(placement.image, 0);
+        assert_eq!(
+            *placement,
+            ImagePlacement {
+                image: placement.image,
+                row: 1,
+                col: 4,
+                cols: 3,
+                rows: 2,
+                x_offset: 0,
+                y_offset: 0,
+                width: 30,
+                height: 40,
+                source: SourceRect { x: 0, y: 0, width: 2, height: 2 },
+                z: 0,
+            }
+        );
+        let read = term.image(placement.image, |info, bytes| (info, bytes.to_vec()));
+        assert_eq!(read, Some((ImageInfo { width: 2, height: 2, format: PixelFormat::Rgba }, pixels)));
+        assert_eq!(term.image(placement.image + 1000, |_, _| ()), None, "no such picture");
+    }
+
+    /// A picture placed at its own size covers the cells its pixels need
+    /// in the cell the terminal was sized with; an offset into the first
+    /// cell, a part of the picture and a layer come through as asked.
+    #[test]
+    fn the_geometry_is_the_engines_in_the_terminals_cell() {
+        let (mut term, _) = sized();
+        // 12 by 21 pixels of grey in cells of 10 by 20: two cells each way.
+        term.feed(&apc("a=T,f=24,s=12,v=21,i=1", &vec![7u8; 12 * 21 * 3]));
+        let native = term.image_placements()[0];
+        assert_eq!((native.cols, native.rows, native.width, native.height), (2, 2, 12, 21));
+        assert_eq!(term.image(native.image, |info, _| info.format), Some(PixelFormat::Rgb));
+
+        term.feed(b"\x1b[5;1H");
+        term.feed(&apc("a=T,f=32,s=8,v=8,i=2,c=4,r=1,X=3,Y=5,x=1,y=2,w=4,h=3,z=-7", &rgba(8, 8)));
+        let placements = term.image_placements();
+        assert_eq!(placements.len(), 2);
+        // Below the text first.
+        let part = placements[0];
+        assert_eq!((part.row, part.col, part.z), (4, 0, -7));
+        assert_eq!((part.x_offset, part.y_offset), (3, 5));
+        assert_eq!((part.cols, part.rows), (4, 1));
+        assert_eq!((part.width, part.height), (40 - 3, 20 - 5), "the cells asked for, less the offset");
+        assert_eq!(part.source, SourceRect { x: 1, y: 2, width: 4, height: 3 });
+        assert_eq!(placements[1], native);
+    }
+
+    /// PNG is decoded here, by the callback the engine asks for: colour
+    /// gets its alpha, grey is widened, and what comes back is always RGBA.
+    #[test]
+    fn png_is_decoded_into_rgba() {
+        let (mut term, seen) = sized();
+        let rgb = png(2, 1, png::ColorType::Rgb, &[10, 20, 30, 40, 50, 60]);
+        term.feed(&apc("a=T,f=100,i=3", &rgb));
+        assert_eq!(replies(&seen), "\x1b_Gi=3;OK\x1b\\");
+        let key = term.image_placements()[0].image;
+        assert_eq!(
+            term.image(key, |info, bytes| (info, bytes.to_vec())),
+            Some((
+                ImageInfo { width: 2, height: 1, format: PixelFormat::Rgba },
+                vec![10, 20, 30, 255, 40, 50, 60, 255]
+            ))
+        );
+
+        let grey = png(3, 1, png::ColorType::GrayscaleAlpha, &[1, 2, 3, 4, 5, 6]);
+        term.feed(&apc("a=T,f=100,i=4", &grey));
+        let key = term.image_placements().iter().map(|p| p.image).max().unwrap();
+        assert_eq!(
+            term.image(key, |_, bytes| bytes.to_vec()),
+            Some(vec![1, 1, 1, 2, 3, 3, 3, 4, 5, 5, 5, 6]),
+            "grey with alpha, widened in place"
+        );
+
+        // A single grey pixel: the narrowest case of widening in place.
+        term.feed(&apc("a=T,f=100,i=5", &png(1, 1, png::ColorType::Grayscale, &[9])));
+        let key = term.image_placements().iter().map(|p| p.image).max().unwrap();
+        assert_eq!(term.image(key, |_, bytes| bytes.to_vec()), Some(vec![9, 9, 9, 255]));
+    }
+
+    /// Bytes from a program are not trusted: what is not PNG, and a PNG
+    /// larger than any screen here keeps, is refused before its pixels are
+    /// allocated — the program is told, and nothing is placed.
+    #[test]
+    fn a_png_that_cannot_be_kept_is_refused() {
+        let (mut term, seen) = sized();
+        term.feed(&apc("a=T,f=100,i=8", b"not a png at all"));
+        assert!(replies(&seen).starts_with("\x1b_Gi=8;E"), "refused");
+        // Cut in the middle of its pixels.
+        let whole = png(4, 4, png::ColorType::Rgba, &rgba(4, 4));
+        term.feed(&apc("a=T,f=100,i=9", &whole[..whole.len() - 20]));
+        assert!(replies(&seen).starts_with("\x1b_Gi=9;E"), "refused");
+        assert!(term.image_placements().is_empty());
+
+        // The header alone says twenty thousand pixels a side.
+        let mut huge = Vec::new();
+        png::Encoder::new(&mut huge, 20_000, 20_000).write_header().unwrap();
+        term.feed(&apc("a=T,f=100,i=10", &huge));
+        assert!(replies(&seen).starts_with("\x1b_Gi=10;E"), "refused");
+        // Sixteen megabytes of pixels, where no terminal of this test
+        // binary keeps more than the engine's ten: the decoder reads that
+        // off the header and decodes nothing.
+        let mut large = Vec::new();
+        png::Encoder::new(&mut large, 2_000, 2_000).write_header().unwrap();
+        term.feed(&apc("a=T,f=100,i=11", &large));
+        assert!(replies(&seen).starts_with("\x1b_Gi=11;E"), "refused");
+        assert!(term.image_placements().is_empty());
+    }
+
+    /// The row of a placement is absolute: output that scrolls it up and a
+    /// viewport that moves over the history leave it its number — also
+    /// when the picture is wholly outside the viewport, above or below,
+    /// where the engine's header promises nothing and its code is held to
+    /// what it does (D363).
+    #[test]
+    fn a_placement_keeps_its_row_wherever_the_viewport_is() {
+        let (mut term, _) = sized();
+        term.feed(b"\x1b[3;1H");
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=1,c=2,r=2", &rgba(2, 2)));
+        assert_eq!(term.image_placements()[0].row, 2);
+
+        // A hundred lines push it into the history: far above the viewport.
+        for line in 0..100 {
+            term.feed(format!("\r\nline {line}").as_bytes());
+        }
+        let bar = term.scrollbar();
+        assert!(bar.offset > 50, "{bar:?}");
+        let above = term.image_placements();
+        assert_eq!(above.len(), 1, "told of although the viewport does not show it");
+        assert_eq!(above[0].row, 2, "the same row, counted from the top of the history");
+
+        // The viewport on top of it, partly over it, and past it again.
+        term.scroll(Scroll::Row(0));
+        assert_eq!(term.image_placements()[0].row, 2);
+        term.scroll(Scroll::Row(3));
+        assert_eq!(term.image_placements()[0].row, 2, "its top row is above the viewport now");
+        term.scroll(Scroll::Top);
+        // A second one at the bottom of the screen: below a viewport that
+        // looks at the top of the history.
+        term.scroll(Scroll::Bottom);
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=2,c=1,r=1", &rgba(2, 2)));
+        let low = term.image_placements().iter().map(|p| p.row).max().unwrap();
+        term.scroll(Scroll::Top);
+        let rows: Vec<i64> = term.image_placements().iter().map(|p| p.row).collect();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.contains(&2) && rows.contains(&low), "{rows:?} with {low} below the viewport");
+        assert!(low as u64 >= term.scrollbar().len, "it is below what the viewport shows");
+    }
+
+    /// Each screen has its pictures: a full-screen program hides the
+    /// shell's and shows its own, and leaving it brings the shell's back
+    /// as they were — the same stamps, so nobody fetches them again.
+    #[test]
+    fn the_alternate_screen_has_pictures_of_its_own() {
+        let (mut term, _) = sized();
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=1", &rgba(2, 2)));
+        let main = term.image_placements();
+        assert_eq!(main.len(), 1);
+
+        term.feed(b"\x1b[?1049h");
+        assert!(term.image_placements().is_empty());
+        assert_eq!(term.image(main[0].image, |_, _| ()), None, "not on this screen");
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=1", &rgba(2, 2)));
+        let alternate = term.image_placements();
+        assert_eq!(alternate.len(), 1);
+        assert_ne!(alternate[0].image, main[0].image, "the same number, another screen, another stamp");
+
+        term.feed(b"\x1b[?1049l");
+        assert_eq!(term.image_placements(), main);
+    }
+
+    /// The stamp names pixels, not the program's number: sent again under
+    /// the same number, the picture is another one, and the old stamp names
+    /// nothing. Deleted, it is gone.
+    #[test]
+    fn a_picture_sent_again_has_another_stamp() {
+        let (mut term, _) = sized();
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=5,p=1", &rgba(2, 2)));
+        let before = term.image_placements()[0].image;
+        term.feed(b"\x1b[1;1H");
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=5,p=1", &[9u8; 16]));
+        let placements = term.image_placements();
+        assert_eq!(placements.len(), 1);
+        let after = placements[0].image;
+        assert!(after > before, "stamps only grow");
+        assert_eq!(term.image(before, |_, _| ()), None);
+        assert_eq!(term.image(after, |_, bytes| bytes.to_vec()), Some(vec![9u8; 16]));
+
+        term.feed(b"\x1b_Ga=d,d=I,i=5\x1b\\");
+        assert!(term.image_placements().is_empty());
+        assert_eq!(term.image(after, |_, _| ()), None);
+    }
+
+    /// A placement by Unicode placeholders stands where its cells are,
+    /// which the engine does not tell: it is passed over, not placed at
+    /// the origin.
+    #[test]
+    fn a_virtual_placement_is_passed_over() {
+        let (mut term, _) = sized();
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=6,U=1,c=2,r=1", &rgba(2, 2)));
+        assert!(term.image_placements().is_empty());
+    }
+
+    /// Two walks over the same pictures give the same list: the engine
+    /// keeps placements in a hash map, and a set that reordered itself
+    /// would read as news on every frame.
+    #[test]
+    fn the_order_of_placements_does_not_change_between_walks() {
+        let (mut term, _) = sized();
+        for id in 1..=20 {
+            term.feed(format!("\x1b[{};{}H", id, id).as_bytes());
+            term.feed(&apc(&format!("a=T,f=32,s=1,v=1,i={id},z={}", id % 3 - 1), &[1, 2, 3, 4]));
+        }
+        let first = term.image_placements();
+        assert_eq!(first.len(), 20);
+        assert!(first.windows(2).all(|pair| pair[0].z <= pair[1].z), "lower layers first");
+        for _ in 0..5 {
+            assert_eq!(term.image_placements(), first);
+        }
+    }
+
+    /// Turned off, the pictures there were are gone with it.
+    #[test]
+    fn no_storage_keeps_no_pictures() {
+        let (mut term, _) = sized();
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=1", &rgba(2, 2)));
+        assert_eq!(term.image_placements().len(), 1);
+        term.set_image_storage_limit(0);
+        assert!(term.image_placements().is_empty());
     }
 }

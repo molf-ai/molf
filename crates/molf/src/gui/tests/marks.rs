@@ -24,6 +24,7 @@ fn screen(generation: u64, offset: u64, marks: Option<Vec<Mark>>) -> Update {
             history_revision: Some(1),
             mouse: Some(false),
             marks,
+            images: None,
         },
     }
 }

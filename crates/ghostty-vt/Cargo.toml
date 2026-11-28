@@ -8,6 +8,10 @@ publish.workspace = true
 # and extended with what a workspace needs beyond a benchmark: the title, pwd,
 # bell and notification callbacks, and the write-back channel for VT queries.
 [dependencies]
+# PNG into pixels for the kitty graphics protocol: the engine has no decoder
+# and asks its host for one (`kitty.rs`). Pure Rust, so `molf-server` stays
+# one static binary under musl.
+png = "0.18"
 
 [lints]
 workspace = true

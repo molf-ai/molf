@@ -529,3 +529,55 @@ mod cell {
         adopted.session.kill();
     }
 }
+
+mod images {
+    use super::*;
+
+    /// D363: a picture a program drew comes with the rows it stands on, by
+    /// absolute row and in the cell the terminal is sized with — and with
+    /// the rows around the viewport as with the viewport itself, so a
+    /// client that asked for rows around holds the pictures on them before
+    /// it scrolls there.
+    #[test]
+    fn a_picture_comes_with_the_rows_it_stands_on() {
+        // One pixel of RGBA over two cells by two, on the second row.
+        let picture = "\\e_Ga=T,f=32,s=1,v=1,i=1,c=2,r=2;AQIDBA==\\e\\\\";
+        let mut probe = Probe::run(&[
+            "print",
+            "one\\n",
+            "print",
+            picture,
+            "print",
+            "\\nready>",
+            "read-line",
+            "lines",
+            "1",
+            "60",
+            "print",
+            "done>",
+            "sleep",
+            "30",
+        ]);
+        probe.wait_text("ready>");
+        let snapshot = probe.session.frame_snapshot(0);
+        assert_eq!(snapshot.cell, CellPixels::NOMINAL);
+        let [placed] = snapshot.images.as_slice() else { panic!("one picture: {:?}", snapshot.images) };
+        assert_eq!((placed.row, placed.col, placed.cols, placed.rows), (1, 0, 2, 2));
+        assert_eq!((placed.width, placed.height), (16, 32), "two nominal cells each way");
+        let placed = *placed;
+
+        // Sixty lines push it out of the viewport and into the history.
+        probe.session.write(b"\r").unwrap();
+        probe.wait_text("done>");
+        assert!(probe.session.frame_snapshot(0).images.is_empty(), "no row of it is on view");
+        assert_eq!(probe.session.frame_snapshot(100).images, [placed], "the rows around bring it, on the row it had");
+
+        // Another window's cell: the same cells, counted in other pixels.
+        probe.session.resize(80, 24, CellPixels { width: 10, height: 20 });
+        let resized = probe.session.frame_snapshot(100);
+        assert_eq!(resized.cell, CellPixels { width: 10, height: 20 });
+        assert_eq!((resized.images[0].cols, resized.images[0].rows), (2, 2));
+        assert_eq!((resized.images[0].width, resized.images[0].height), (20, 40));
+        probe.session.kill();
+    }
+}

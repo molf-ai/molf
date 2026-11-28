@@ -154,7 +154,7 @@ impl Sender {
             } else if let Some(frame) = self.ordered.pop_front() {
                 self.waiting -= frame.len();
                 (frame, true)
-            } else if self.pace.room(now)
+            } else if self.bulk.front().is_some_and(|piece| self.pace.room(piece.bytes, now))
                 && let Some(piece) = self.bulk.pop_front()
             {
                 // Before the write: a write the socket has no room for is

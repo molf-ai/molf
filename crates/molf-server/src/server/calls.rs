@@ -108,6 +108,7 @@ impl Connection {
             Call::RevokeDevice { fingerprint } => ok(hub.net().revoke(&fingerprint)),
 
             // Speech: `voice`.
+            Call::AudioBegin { size } => self.audio_begin(size),
             Call::Transcribe { audio } => return self.transcribe(id, audio),
 
             // Files sent into sessions: `files`.

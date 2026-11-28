@@ -695,7 +695,7 @@ fn transcribe_from_the_phone_reaches_the_daemons_service() {
     let (live, result) = pair(&open_pairing(&desk), &phone(), "Pixel");
     assert!(matches!(result, CallResult::Ok));
     // Off until daemon.json says (V8): told, not served.
-    let error = live.error(Call::Transcribe { audio: molf_voice::wav::wrap(&[0; 3200]) });
+    let error = live.transcribe_error(&molf_voice::wav::wrap(&[0; 3200]));
     assert_eq!(error.voice_failure(), Some(&VoiceFailure::Disabled));
     subscribe(&live);
     daemon_json(
@@ -703,9 +703,9 @@ fn transcribe_from_the_phone_reaches_the_daemons_service() {
         r#"{ "net": { "enabled": true, "listen": ["lo:0"] }, "voice": { "enabled": true } }"#,
     );
     assert_eq!(changed(&live, |c| c.voice), Some(true));
-    let error = live.error(Call::Transcribe { audio: molf_voice::wav::wrap(&[0; 3200]) });
+    let error = live.transcribe_error(&molf_voice::wav::wrap(&[0; 3200]));
     assert_eq!(error.voice_failure(), Some(&VoiceFailure::NoApiKey), "the call did not reach the service");
-    let error = live.error(Call::Transcribe { audio: vec![0; molf_voice::MAX_AUDIO_BYTES + 1] });
+    let error = live.transcribe_error(&vec![0; molf_voice::MAX_AUDIO_BYTES + 1]);
     assert_eq!(error.voice_failure(), Some(&VoiceFailure::TooLong));
 }
 

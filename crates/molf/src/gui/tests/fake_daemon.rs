@@ -208,6 +208,7 @@ impl StandIn {
                 let path = molf_proto::WirePath::new(format!("/r/files/{name}"));
                 (CallResult::FileBegun { file: self.calls.borrow().len() as u64, path }, Vec::new())
             }
+            Call::AudioBegin { .. } => (CallResult::AudioBegun { audio: self.calls.borrow().len() as u64 }, Vec::new()),
             _ => (CallResult::Ok, Vec::new()),
         }
     }

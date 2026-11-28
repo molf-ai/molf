@@ -434,7 +434,7 @@ Kotlin постит локальное уведомление в одном из
 ядро (`dictation_feed`); отладочная сборка берёт запись из
 `files/dictation.raw` приложения, если он есть. WAV собирает ядро;
 потолок 14 МиБ — лишнее отбрасывается на входе. Адрес берётся при старте
-(V2); `Transcribe { audio }` на слушающем хосте, текст — одним `Paste` в
+(V2); запись кусками и `Transcribe { audio }` на слушающем хосте (V6, D359), текст — одним `Paste` в
 сессию начала записи (V4; вопрос про несколько строк — дело демона и
 окна, на телефоне его нет). Сессия исчезла — текст в буфер обмена
 телефона и сообщение; пустой результат — «Nothing was recognised.»;
@@ -466,7 +466,7 @@ IPv6 пропускается; wildcard и неразборчивая запис
 **Что можно спаренному телефону** — белый список (`server/gate.rs`):
 `ConnectionStats`, `ListSessions`, `Subscribe`, `Spawn`,
 `Attach`/`Detach`/`Resize`, `Rename`, `Kill`, `MarkSeen`, `Active`,
-`SetTheme`, `Scroll`, `ReadSelection`, `Transcribe`, `FileBegin`/
+`SetTheme`, `Scroll`, `ReadSelection`, `AudioBegin`, `Transcribe`, `FileBegin`/
 `FileChunk`/`FileEnd`/`FileCancel` (MB14), `Pair`; ввод (`Input`) идёт
 как обычно. Остальное — `refused` `local_only`; `Pair` от окна — `refused`
 `pairing_closed`. `Pair` от спаренного телефона при открытом окне —

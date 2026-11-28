@@ -89,9 +89,10 @@ struct Connection {
     /// This client's theme (T11), once it has said: what a program in a
     /// session it types into is told its colours are.
     theme: Option<Theme>,
-    /// Files this client is sending (D315), by number. An upload is the
-    /// connection's: when it ends, what came of an unfinished one goes.
-    uploads: HashMap<u64, crate::files::Upload>,
+    /// Files and recordings this client is sending (D315, D359), by
+    /// number. An upload is the connection's: when it ends, what came of
+    /// an unfinished one goes.
+    uploads: HashMap<u64, files::Incoming>,
     next_upload: u64,
 }
 

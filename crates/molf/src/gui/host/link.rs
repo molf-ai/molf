@@ -8,7 +8,7 @@
 
 use std::{collections::HashMap, time::Duration};
 
-use futures::StreamExt as _;
+use futures::{StreamExt as _, channel::oneshot};
 use gpui_kit::Context;
 use molf_core::{
     layout::OnList,
@@ -110,6 +110,35 @@ impl Link {
     }
 }
 
+/// Calls to `host`'s daemon as answers to wait for: what
+/// `molf_client::upload` sends through. The link's own calls, whose answers
+/// come in order with the rest of its news, and which the stand-in daemon
+/// of the tests answers too. A task of its own for each call, not the app
+/// borrowed in place: the cancel of an upload dropped with its view or its
+/// cross is sent from that drop, inside an update already.
+pub(in crate::gui) fn calls(
+    host: HostId,
+    cx: &gpui_kit::AsyncApp,
+) -> impl Fn(Call) -> oneshot::Receiver<CallResult> + 'static {
+    let (app, executor) = (cx.clone(), cx.foreground_executor().clone());
+    move |call: Call| {
+        let (tx, rx) = oneshot::channel();
+        let app = app.clone();
+        executor
+            .spawn(async move {
+                app.update(|cx| {
+                    crate::gui::shell::later(cx, move |shell, _| {
+                        shell.request(host, call, move |_, result, _| {
+                            let _ = tx.send(result);
+                        })
+                    })
+                })
+            })
+            .detach();
+        rx
+    }
+}
+
 impl Shell {
     /// A call to `host`'s daemon whose answer is handled in its place
     /// among that daemon's updates (A5). Without a connection the answer is
@@ -126,6 +155,27 @@ impl Shell {
         link.next_token += 1;
         link.replies.insert(token, Box::new(on_reply));
         link.driver.request(call, token);
+    }
+
+    /// The text of a recording — a WAV — from `host`'s speech service.
+    /// The recording goes in pieces first, as a file does (D359); the call
+    /// for its text is answered like any other, and so is a recording
+    /// that did not get there.
+    pub fn transcribe(
+        &mut self,
+        host: HostId,
+        wav: Vec<u8>,
+        on_reply: impl FnOnce(&mut Shell, CallResult, &mut Context<Shell>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |shell, cx| {
+            let sent = molf_client::upload::recording(calls(host, cx), &wav).await;
+            let _ = shell.update(cx, |shell, cx| match sent {
+                Ok(audio) => shell.request(host, Call::Transcribe { audio }, on_reply),
+                Err(error) => on_reply(shell, CallResult::Error(error), cx),
+            });
+        })
+        .detach();
     }
 
     /// A call whose only answer of interest is a refusal, which is said.

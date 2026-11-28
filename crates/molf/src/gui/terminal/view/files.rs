@@ -18,12 +18,11 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use futures::channel::oneshot;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{ClipboardEntry, Context, ExternalPaths, ImageFormat, PathPromptOptions, Window, div, prelude::*};
 use molf_client::upload::{self, Failed};
 use molf_core::activity::{Act, Kind, NotSent, Progress, Scope, What};
-use molf_proto::{Call, InputEvent};
+use molf_proto::InputEvent;
 
 use super::{TerminalEvent, TerminalView};
 use crate::{
@@ -380,29 +379,7 @@ async fn send_batch(
             },
             Source::Bytes(bytes) => Box::new(std::io::Cursor::new(bytes)),
         };
-        // The window's way to the daemon: the link's own calls, whose
-        // answers come in order with the rest of its news, and which the
-        // stand-in daemon of the tests answers too.
-        // A task of its own for each call, not the app borrowed in place:
-        // the cancel of an upload dropped with its view or its cross is
-        // sent from that drop, inside an update already.
-        let (app, executor) = (cx.clone(), cx.foreground_executor().clone());
-        let call = move |call: Call| {
-            let (tx, rx) = oneshot::channel();
-            let app = app.clone();
-            executor
-                .spawn(async move {
-                    app.update(|cx| {
-                        shell::later(cx, move |shell, _| {
-                            shell.request(host, call, move |_, result, _| {
-                                let _ = tx.send(result);
-                            })
-                        })
-                    })
-                })
-                .detach();
-            rx
-        };
+        let call = crate::gui::host::link::calls(host, cx);
         let progress = {
             let (this, app) = (this.clone(), cx.clone());
             move |taken| {

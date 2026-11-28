@@ -17,8 +17,33 @@ pub(crate) struct Dictation {
     pcm: Vec<u8>,
 }
 
-/// How long the speech service may take for one recording.
+/// How long the speech service may take for one recording — and, before
+/// that, the recording to get to the daemon.
 const TRANSCRIBE_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The text of a recording, from `client`'s daemon: the WAV goes in pieces
+/// (`upload::recording`, D359), then the call for its text. Blocks. The
+/// pieces go from a thread of their own, so that a link gone silent ends
+/// the wait here as it ends the wait for the text; the thread ends with
+/// the connection.
+fn transcribed(client: std::sync::Arc<molf_client::Client>, wav: Vec<u8>) -> CallResult {
+    let (said, heard) = std::sync::mpsc::sync_channel(1);
+    let sender = client.clone();
+    let spawned = std::thread::Builder::new().name("recording".into()).spawn(move || {
+        let sent = futures::executor::block_on(molf_client::upload::recording(|call| sender.request(call), &wav));
+        let _ = said.send(sent);
+    });
+    if let Err(error) = spawned {
+        return CallResult::Error(molf_proto::CallError::failed(format!("no thread for the recording: {error}")));
+    }
+    match heard.recv_timeout(TRANSCRIBE_WAIT) {
+        Ok(Ok(audio)) => client.call_blocking(Call::Transcribe { audio }, TRANSCRIBE_WAIT),
+        Ok(Err(error)) => CallResult::Error(error),
+        Err(_) => CallResult::Error(
+            molf_proto::CallError::new(molf_proto::ErrorCode::Unknown).with_message("no answer in time"),
+        ),
+    }
+}
 
 #[uniffi::export]
 impl Core {
@@ -109,7 +134,7 @@ impl Core {
         else {
             return done(String::new(), false, Some(Voice::Failed));
         };
-        match listening.call_blocking(Call::Transcribe { audio }, TRANSCRIBE_WAIT) {
+        match transcribed(listening, audio) {
             CallResult::Text { text } if text.trim().is_empty() => {
                 done(String::new(), false, Some(Voice::NothingHeard))
             }

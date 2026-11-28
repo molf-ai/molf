@@ -303,14 +303,22 @@ pub enum Call {
         fingerprint: String,
     },
     // ---- speech
-    /// Audio into text by the daemon's speech service (V6): a WAV — 16 kHz,
-    /// mono, 16-bit — and the answer is `Text`. The daemon holds the
-    /// provider and its key, so any client can ask; where the text goes is
-    /// the caller's business. Bytes, not a file: the recording is the
-    /// caller's, and the daemon may be on another machine one day.
+    /// A recording on its way to `Transcribe`: a WAV — 16 kHz, mono,
+    /// 16-bit — `size` bytes long, kept by the daemon in memory. The answer
+    /// is `AudioBegun`; its bytes follow as `FileChunk`s under that number,
+    /// and `FileCancel` drops it. In pieces, not in the call that asks for
+    /// the text (D359): a minute of speech is megabytes, and one message
+    /// that long lets nothing else through until all of it has gone.
+    AudioBegin {
+        size: u64,
+    },
+    /// Audio into text by the daemon's speech service (V6): the recording
+    /// `audio`, all of whose bytes have come, and the answer is `Text`. The
+    /// daemon holds the provider and its key, so any client can ask; where
+    /// the text goes is the caller's business. The recording is gone with
+    /// the call, whatever the answer.
     Transcribe {
-        #[serde(with = "serde_bytes")]
-        audio: Vec<u8>,
+        audio: u64,
     },
     // ---- files sent into a session (D315)
     /// A file for an agent on this machine: the daemon keeps it in its
@@ -324,9 +332,11 @@ pub enum Call {
         name: String,
         size: u64,
     },
-    /// The next piece, at `offset`, which must be where the last one ended.
-    /// Each is answered: a sender keeps a few unanswered, so the screens of
-    /// other sessions on the same connection do not wait behind megabytes.
+    /// The next piece, at `offset`, which must be where the last one ended
+    /// — of a file, or of a recording (`AudioBegin`). Each is answered, and
+    /// the answers are what a sender paces itself by: it keeps unanswered
+    /// only what the link carries in a moment, so a keystroke on the same
+    /// connection does not wait behind megabytes (D359).
     FileChunk {
         file: u64,
         offset: u64,
@@ -518,6 +528,11 @@ pub enum CallResult {
     FileBegun {
         file: u64,
         path: WirePath,
+    },
+    /// The answer to `AudioBegin`: the recording's number for its pieces
+    /// and for `Transcribe`.
+    AudioBegun {
+        audio: u64,
     },
     /// The answer to `Desktop`: the values of [`DESKTOP_VARS`] it names,
     /// and `None` when the daemon knows of no desktop.

@@ -198,6 +198,24 @@ impl Peer {
         }
     }
 
+    /// A recording sent the way the window and the phone send one — in
+    /// pieces (`molf_client::upload::recording`) — and what the daemon said
+    /// to it, or to the call for its text.
+    pub fn transcribe(&self, wav: &[u8]) -> CallResult {
+        let sent = futures::executor::block_on(molf_client::upload::recording(|call| self.client.request(call), wav));
+        match sent {
+            Ok(audio) => self.call(Call::Transcribe { audio }),
+            Err(error) => CallResult::Error(error),
+        }
+    }
+
+    pub fn transcribe_error(&self, wav: &[u8]) -> CallError {
+        match self.transcribe(wav) {
+            CallResult::Error(error) => error,
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
+
     pub fn spawn(&self, cwd: &Path) -> SessionInfo {
         self.spawn_program(cwd, None, &[])
     }

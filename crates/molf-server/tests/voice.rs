@@ -21,7 +21,7 @@ fn with_voice() -> Daemon {
 fn a_disabled_voice_says_so() {
     let daemon = start();
     let peer = connect(&daemon);
-    let error = peer.error(Call::Transcribe { audio: molf_voice::wav::wrap(&[0; 3200]) });
+    let error = peer.transcribe_error(&molf_voice::wav::wrap(&[0; 3200]));
     assert_eq!(error.voice_failure(), Some(&VoiceFailure::Disabled));
 }
 
@@ -35,7 +35,7 @@ fn without_a_key_the_daemon_says_so_instead_of_asking() {
     }
     let daemon = with_voice();
     let peer = connect(&daemon);
-    let error = peer.error(Call::Transcribe { audio: molf_voice::wav::wrap(&[0; 3200]) });
+    let error = peer.transcribe_error(&molf_voice::wav::wrap(&[0; 3200]));
     assert_eq!(error.code, ErrorCode::Failed);
     assert_eq!(error.voice_failure(), Some(&VoiceFailure::NoApiKey));
 }
@@ -44,6 +44,29 @@ fn without_a_key_the_daemon_says_so_instead_of_asking() {
 fn a_recording_longer_than_one_request_carries_is_refused_at_once() {
     let daemon = with_voice();
     let peer = connect(&daemon);
-    let error = peer.error(Call::Transcribe { audio: vec![0; molf_voice::MAX_AUDIO_BYTES + 1] });
+    let error = peer.transcribe_error(&vec![0; molf_voice::MAX_AUDIO_BYTES + 1]);
     assert_eq!(error.voice_failure(), Some(&VoiceFailure::TooLong));
+}
+
+/// A recording comes in pieces (D359), and the text is asked for once all
+/// of them have: asked early, there is nothing to hear, and the recording
+/// is gone; nor is a recording a file.
+#[test]
+fn a_recording_is_heard_only_whole() {
+    let daemon = with_voice();
+    let peer = connect(&daemon);
+    let begin = |size| match peer.call(Call::AudioBegin { size }) {
+        CallResult::AudioBegun { audio } => audio,
+        other => panic!("begin: {other:?}"),
+    };
+    let audio = begin(8);
+    peer.ok(Call::FileChunk { file: audio, offset: 0, data: vec![0; 4] });
+    assert_eq!(peer.error(Call::Transcribe { audio }).code, ErrorCode::Failed, "half of it");
+    assert_eq!(peer.error(Call::Transcribe { audio }).code, ErrorCode::Failed, "gone with the call");
+
+    let audio = begin(4);
+    assert_eq!(peer.error(Call::FileChunk { file: audio, offset: 0, data: vec![0; 5] }).code, ErrorCode::Failed);
+    let audio = begin(4);
+    peer.ok(Call::FileChunk { file: audio, offset: 0, data: vec![0; 4] });
+    assert_eq!(peer.error(Call::FileEnd { file: audio }).code, ErrorCode::Failed, "not a file");
 }

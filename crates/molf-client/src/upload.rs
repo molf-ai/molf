@@ -1,5 +1,6 @@
 //! A file sent to a daemon (D315): the window's and the phone's one way of
-//! doing it. The daemon answers every piece. How many pieces are
+//! doing it — and a recording on its way to the speech service, which goes
+//! the same way (D359). The daemon answers every piece. How many pieces are
 //! on the wire unanswered is the connection's to decide (`pace`): here they
 //! are only cut, handed over, and counted as they are answered.
 
@@ -60,6 +61,29 @@ pub async fn send(
             Ok(path)
         }
         other => Err(Failed::Refused(refusal(other))),
+    }
+}
+
+/// Sends a recording — a WAV — and answers the number the daemon knows it
+/// by: what `Call::Transcribe` names. In pieces like a file, and for the
+/// same reason: a minute of speech is megabytes, and as one message nothing
+/// else would get through until all of it had. The call for the text is
+/// the caller's, made the way it makes its other calls; a recording that
+/// did not get there is cancelled here.
+pub async fn recording(call: impl Fn(Call) -> oneshot::Receiver<CallResult>, wav: &[u8]) -> Result<u64, CallError> {
+    let size = wav.len() as u64;
+    let audio = match call(Call::AudioBegin { size }).await {
+        Ok(CallResult::AudioBegun { audio }) => audio,
+        other => return Err(refusal(other)),
+    };
+    let mut upload = Begun { call: &call, file: Some(audio) };
+    match pieces(&call, audio, size, &mut &wav[..], |_| {}, || false).await {
+        Ok(()) => {
+            upload.file = None;
+            Ok(audio)
+        }
+        Err(Failed::Refused(error)) => Err(error),
+        Err(failed) => Err(CallError::failed(format!("recording not sent: {failed:?}"))),
     }
 }
 

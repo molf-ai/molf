@@ -142,16 +142,18 @@ pub(crate) const CELL_BYTES: usize = 64;
 pub(crate) const MOST_CELLS: usize = molf_proto::MAX_MESSAGE / CELL_BYTES;
 
 /// The rows around a screen of `cols` by `rows` that a peer may be sent:
-/// what it asked for, no more than a screen's worth each way — what the
-/// window and the phone ask (`molf_client::overscan`) — and no more than
-/// leaves the whole within [`MOST_CELLS`]. Real showings are far inside
+/// what it asked for, and no more than leaves the whole within
+/// [`MOST_CELLS`]. Not also "no more than the screen is tall": the screen
+/// is the pty's, and a showing taller than it keeps a showing's worth
+/// around (`ScreenReplica::around_window`) — sent fewer, it would hold
+/// rows the daemon no longer keeps up to date. Real showings are far inside
 /// it: a 4K display in a small font is 550 by 150, with its rows around
 /// two fifths of it. One that is not gets fewer rows around it
 /// than it asked for, and finds rows missing sooner when scrolled fast,
 /// as it does on a slow link.
 pub(crate) fn fitting_overscan(cols: u16, rows: usize, overscan: u16) -> u16 {
     let room = (MOST_CELLS / usize::from(cols.max(1))).saturating_sub(rows) / 2;
-    usize::from(overscan).min(rows).min(room) as u16
+    usize::from(overscan).min(room) as u16
 }
 
 /// The absolute rows a peer with `overscan` holds: the viewport and that
@@ -728,10 +730,12 @@ mod budget_tests {
         {
             let around = usize::from(fitting_overscan(cols, rows, asked));
             assert!(usize::from(cols) * (rows + 2 * around) <= MOST_CELLS.max(usize::from(cols) * rows));
-            assert!(around <= rows);
         }
         for (cols, rows) in [(80u16, 24usize), (550, 150)] {
             assert_eq!(usize::from(fitting_overscan(cols, rows, rows as u16)), rows, "{cols}x{rows}");
         }
+        // A showing taller than the pty it looks at keeps its own height
+        // around, and is sent that.
+        assert_eq!(fitting_overscan(80, 24, 60), 60);
     }
 }

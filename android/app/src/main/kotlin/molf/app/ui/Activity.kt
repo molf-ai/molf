@@ -283,6 +283,7 @@ internal fun activityTitle(entry: ActivityEntry, several: Boolean): String {
                 RefusedCall.RENAME -> R.string.notice_rename_refused
                 RefusedCall.STOP -> R.string.notice_stop_refused
                 RefusedCall.SPAWN -> R.string.notice_spawn_failed
+                RefusedCall.SHOW -> R.string.notice_not_shown
             },
         )
     }

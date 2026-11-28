@@ -172,6 +172,7 @@ impl Connection {
         // (DM8). Anyone else looking while a GUI is there looks and does not
         // touch: no resize, no scroll, no typing.
         let observer = observer || self.hub.is_observer(self.client);
+        let was = entry.size();
         if !observer {
             self.hub.resize(&entry, cols, rows);
         }
@@ -195,6 +196,23 @@ impl Connection {
         let delta = tracker
             .delta(session, published.incarnation, &published.screen)
             .expect("a fresh tracker always yields a full screen");
+        // A first screen larger than a message may be would not be sent
+        // (`Connection::say`), and a client attached without it would be
+        // sent changes to a screen it never got. Found out here, before
+        // anything of the attaching stays: the pty goes back to the size
+        // it had, and whatever this client was shown of the session
+        // before is as it was.
+        let result = CallResult::Screen { screen: delta };
+        let fits = self.encoding.encode(&result).is_ok_and(|bytes| bytes.len() < molf_proto::MAX_MESSAGE);
+        if !fits {
+            if !self.attachments.contains_key(&session) {
+                entry.remove_watcher(self.client);
+            }
+            if !observer && entry.size() != was {
+                self.hub.resize(&entry, was.0, was.1);
+            }
+            return Err(CallError::new(ErrorCode::TooLarge));
+        }
         self.attachments.insert(
             session,
             Attachment {
@@ -210,7 +228,7 @@ impl Connection {
                 rows,
             },
         );
-        Ok(CallResult::Screen { screen: delta })
+        Ok(result)
     }
 
     /// The newest picture of one attached session, queued now — so that a

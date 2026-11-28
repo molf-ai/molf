@@ -186,6 +186,8 @@ pub fn peer_typing<S: Transport>((framed, hello): (Framed<S>, ServerHello), typi
         typist,
     )
     .expect("client");
+    // The connection a test made is the one it speaks through.
+    client.typing_here();
     Peer { client, events: rx, seen: Mutex::new(Vec::new()) }
 }
 

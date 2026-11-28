@@ -221,6 +221,12 @@ impl Driver {
 
     /// The connection came up with `client`, or went down (`None`).
     pub fn set_client(&self, client: Option<Arc<Client>>) {
+        // The try this client came of is the link's current one — its
+        // caller checked: this is the connection the typist speaks
+        // through from here on, not one made by a try given up on (D361).
+        if let Some(client) = &client {
+            client.typing_here();
+        }
         self.client.set(client);
     }
 

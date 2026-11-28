@@ -92,6 +92,8 @@ pub enum RefusedCall {
     Rename,
     Stop,
     Spawn,
+    /// The session could not be shown.
+    Show,
 }
 
 /// A button of an entry; the first of an entry's is its main one.
@@ -384,6 +386,7 @@ pub(crate) fn shown(
                 Refused::Rename => RefusedCall::Rename,
                 Refused::Stop => RefusedCall::Stop,
                 Refused::Spawn => RefusedCall::Spawn,
+                Refused::Show => RefusedCall::Show,
             },
         },
         // The window's: a daemon's conditions, folders, the recording

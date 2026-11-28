@@ -624,6 +624,9 @@ impl Worker {
         };
         let name = Some(machine.name).filter(|name| !name.is_empty());
         {
+            // The try was the current one (checked before the client was
+            // started): this is the connection the typist speaks through.
+            client.typing_here();
             let mut model = self.model.lock();
             model.client = Some(client);
             model.home = machine.home.map(|home| home.0);
@@ -820,7 +823,13 @@ impl Worker {
                     tracing::warn!(session = session.0, ?other, "attach refused");
                     model.showings.remove(&session);
                     drop(model);
-                    self.inner.say(crate::activity::refusal(Refused::NoSuchSession));
+                    // Gone, if the daemon says so; otherwise it could not
+                    // be shown, which is another thing to be told.
+                    let why = match &other {
+                        CallResult::Error(error) => crate::activity::refused(error, Refused::Show),
+                        _ => Refused::Show,
+                    };
+                    self.inner.say(crate::activity::refusal(why));
                     return;
                 }
             }

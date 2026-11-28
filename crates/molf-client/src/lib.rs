@@ -78,6 +78,8 @@ pub struct Client {
     typist: Arc<Typist>,
     /// This connection's number among the typist's.
     connection: u64,
+    /// Set by `typing_here`, taken by the thread.
+    typing_here: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
     /// Set when the last handle goes away, so the thread — asleep in `poll` —
     /// can be woken to find out and close the socket.
@@ -134,14 +136,11 @@ impl Client {
         let (waker, mut wake_reader) = wake::pair()?;
         let waker = Arc::new(waker);
         let (out_tx, out_rx) = channel::<ClientMessage>();
-        // Before anybody holds the client: who types is said before
-        // anything typed. What the last connection did not deliver goes
-        // when its session is attached (`Thread::say`); what another start
-        // of the daemon makes of it is the thread's first news.
-        let (connection, lost) = typist.begin(&hello.run, Instant::now());
-        if let Some(id) = typist.id() {
-            let _ = out_tx.send(ClientMessage::Typing { typist: id });
-        }
+        // Who types is said to the daemon, and what the last connection
+        // did not deliver goes, once this one is taken for the typist's
+        // own (`typing_here`).
+        let connection = typist.begin();
+        let typing_here = Arc::new(AtomicBool::new(false));
         let pending: Arc<Mutex<HashMap<u32, ReplySlot>>> = Default::default();
         let alive = Arc::new(AtomicBool::new(true));
         let closing = Arc::new(AtomicBool::new(false));
@@ -154,9 +153,11 @@ impl Client {
             waker: waker.clone(),
             typist: typist.clone(),
             connection,
+            run: hello.run.clone(),
+            typing_here: typing_here.clone(),
         };
         std::thread::Builder::new().name("daemon-connection".into()).spawn(move || {
-            let intended = thread.run(&mut framed, fd, &out_rx, &mut wake_reader, &sink, lost.first().copied());
+            let intended = thread.run(&mut framed, fd, &out_rx, &mut wake_reader, &sink);
             thread.alive.store(false, Ordering::Release);
             drop(said_goodbye);
             // The close first: an answer cut off by it is the link's end,
@@ -181,6 +182,7 @@ impl Client {
             next_request: AtomicU32::new(1),
             typist,
             connection,
+            typing_here,
             alive,
             closing,
             ended: Mutex::new(ended),
@@ -246,6 +248,18 @@ impl Client {
         })
     }
 
+    /// This is the connection its holder speaks through — the one a
+    /// window's link took for its own, not a try that finished after it
+    /// was given up on: what the typist kept of the last one goes through
+    /// here, and what it lets go is said here (D361). Said by whoever
+    /// starts the client, once it has decided to keep it and before it
+    /// attaches to anything. A client nobody says this of types and sends
+    /// nothing again.
+    pub fn typing_here(&self) {
+        self.typing_here.store(true, Ordering::Release);
+        self.waker.wake();
+    }
+
     /// Input for a session. Returns the id a rejection would name (PR12).
     /// On a connection already gone it is still the typist's: kept for the
     /// next one, if a person types here (D361).
@@ -264,6 +278,10 @@ struct Thread {
     typist: Arc<Typist>,
     /// This connection's number among the typist's.
     connection: u64,
+    /// The start of the daemon it is to.
+    run: String,
+    /// Its holder took it for the one it speaks through (`typing_here`).
+    typing_here: Arc<AtomicBool>,
 }
 
 /// What the thread keeps of a connection besides its socket.
@@ -287,7 +305,6 @@ impl Thread {
         outgoing: &Receiver<ClientMessage>,
         wake_reader: &mut wake::WakeReader,
         sink: &Sink,
-        lost: Option<typist::Lost>,
     ) -> bool {
         let mut intended = false;
         let mut serving = Serving {
@@ -295,11 +312,6 @@ impl Thread {
             sent_again: HashMap::new(),
             told_lost: false,
         };
-        // Another start of the daemon: what was typed for the last one
-        // went nowhere.
-        if let Some(lost) = lost {
-            self.tell_lost(&mut serving, lost, sink);
-        }
         let ended = self.serve(framed, fd, outgoing, wake_reader, sink, &mut serving, &mut intended);
         // The kind of failure, never what was in the frames. A daemon that
         // said it was leaving drops the socket without a close frame; that
@@ -341,6 +353,7 @@ impl Thread {
                 framed.close();
                 return Ok(());
             }
+            self.accepted(serving, framed, sink)?;
             // Outgoing first (PR14).
             loop {
                 match outgoing.try_recv() {
@@ -422,6 +435,29 @@ impl Thread {
         }
     }
 
+    /// The holder took this connection for its own since the last look:
+    /// the daemon is told who types on it — which makes it, for the
+    /// daemon too, the one this typist speaks through — the typist is
+    /// told, and the person of what it lets go: another start of the
+    /// daemon, or input grown old. Looked at before anything is said to
+    /// the daemon, so that the first attaching already sends again.
+    fn accepted<S: Transport>(
+        &self,
+        serving: &mut Serving,
+        framed: &mut Framed<S>,
+        sink: &Sink,
+    ) -> Result<(), ProtocolError> {
+        if !self.typing_here.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let Some(typist) = self.typist.id() else { return Ok(()) };
+        serving.sender.queue(framed, &ClientMessage::Typing { typist })?;
+        if let Some(lost) = self.typist.accept(self.connection, &self.run, Instant::now()).first() {
+            self.tell_lost(serving, *lost, sink);
+        }
+        Ok(())
+    }
+
     /// What the person is told when what they typed into a connection
     /// that broke is not sent with the next: once a connection.
     fn tell_lost(&self, serving: &mut Serving, lost: typist::Lost, sink: &Sink) {
@@ -448,6 +484,7 @@ impl Thread {
         message: ClientMessage,
         sink: &Sink,
     ) -> Result<(), ProtocolError> {
+        self.accepted(serving, framed, sink)?;
         // A focus or a pointer passing over is no typing: it brings
         // nothing ahead of the session's attaching.
         if let ClientMessage::Input { input } = &message

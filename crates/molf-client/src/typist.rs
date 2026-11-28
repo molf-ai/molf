@@ -78,6 +78,8 @@ struct Gap {
     /// The last of it, without what it carried.
     upto: u64,
     incarnation: u32,
+    /// When that was typed: a hole grows old like what it swallowed.
+    at: Instant,
     /// The connection it went into, or which was told that it is lost.
     into: Option<u64>,
 }
@@ -88,8 +90,13 @@ struct State {
     streams: HashMap<SessionId, Stream>,
     /// The start of the daemon the kept input was sent to.
     run: Option<String>,
-    /// Counts the connections.
+    /// Counts the connections made.
     connections: u64,
+    /// The connection whoever holds the typist took for its own
+    /// (`accept`): the one that sends again. Not simply the last made — a
+    /// try at connecting that was given up on for a newer one may finish
+    /// after it, and nobody speaks through that.
+    live: u64,
     /// The first connection to this start of the daemon: input typed into
     /// an earlier one was for another daemon.
     run_since: u64,
@@ -193,7 +200,7 @@ impl Typist {
             let here = went && stream.kept.iter().all(|typed| typed.into == Some(connection));
             let here = here && stream.gap.as_ref().is_none_or(|gap| gap.into == Some(connection));
             stream.kept.clear();
-            stream.gap = Some(Gap { upto: id, incarnation, into: here.then_some(connection) });
+            stream.gap = Some(Gap { upto: id, incarnation, at: now, into: here.then_some(connection) });
         }
         id
     }
@@ -226,31 +233,41 @@ impl Typist {
         self.state.lock().streams.remove(&session);
     }
 
-    /// A connection to the daemon's start `run` begins at `now`: its
-    /// number, and what was let go here, one of each session for the
-    /// telling. All of it, when this is another start than the last
-    /// connection's, which knows nothing of what that one took; and what
-    /// has grown old meanwhile — its session may be gone, and would never
-    /// be attached to be told of.
-    pub(crate) fn begin(&self, run: &str, now: Instant) -> (u64, Vec<Lost>) {
+    /// A connection is made: its number. Nothing else yet — whether it
+    /// is the one spoken through is its holder's to say (`accept`).
+    pub(crate) fn begin(&self) -> u64 {
         let mut state = self.state.lock();
         state.connections += 1;
+        state.connections
+    }
+
+    /// Whoever holds the typist took `connection`, to the daemon's start
+    /// `run`, for its own at `now`: from here on it is the one that sends
+    /// again. Returns what was let go here, one of each session for the
+    /// telling: all of it, when this is another start than the last
+    /// accepted connection's, which knows nothing of what that one took;
+    /// and what has grown old meanwhile — its session may be gone, and
+    /// would never be attached to be told of.
+    pub(crate) fn accept(&self, connection: u64, run: &str, now: Instant) -> Vec<Lost> {
+        let mut state = self.state.lock();
+        state.live = connection;
         let same = state.run.as_deref().is_none_or(|last| last == run);
         state.run = Some(run.to_string());
         if !same {
-            state.run_since = state.connections;
+            state.run_since = connection;
         }
         let keep = self.keep;
         let mut lost = Vec::new();
         state.streams.retain(|session, stream| {
-            let stale = stream.kept.front().is_some_and(|typed| now.saturating_duration_since(typed.at) >= keep);
+            let oldest = stream.kept.front().map(|typed| typed.at).or(stream.gap.as_ref().map(|gap| gap.at));
+            let stale = oldest.is_some_and(|at| now.saturating_duration_since(at) >= keep);
             if same && !stale {
                 return true;
             }
             lost.extend(stream.oldest(*session));
             false
         });
-        (state.connections, lost)
+        lost
     }
 
     /// `connection` is about to say something to `session` at `now` — it
@@ -260,11 +277,11 @@ impl Typist {
     /// began — the session may be shown minutes after it.
     pub(crate) fn again(&self, connection: u64, session: SessionId, before: Option<u64>, now: Instant) -> Again {
         let mut state = self.state.lock();
-        // Only the newest connection sends anything again. An older one
-        // still alive — not yet known to be dead — would send it back,
-        // and the two would count each other's sends until the input was
-        // taken for one no connection survives.
-        if connection != state.connections {
+        // Only the connection spoken through sends anything again. An
+        // older one still alive — not yet known to be dead — would send it
+        // back, and the two would count each other's sends until the
+        // input was taken for one no connection survives.
+        if connection != state.live {
             return Again::Nothing;
         }
         let Some(stream) = state.streams.get_mut(&session) else { return Again::Nothing };
@@ -332,8 +349,8 @@ mod tests {
     impl Desk {
         fn new() -> Self {
             let typist = Typist::new();
-            let (connection, lost) = typist.begin("run", Instant::now());
-            assert!(lost.is_empty());
+            let connection = typist.begin();
+            assert!(typist.accept(connection, "run", Instant::now()).is_empty());
             Self { typist, connection }
         }
 
@@ -344,9 +361,8 @@ mod tests {
 
         /// As `reconnect`, at `now`: old input is judged by it.
         fn reconnect_at(&mut self, now: Instant) -> Vec<Lost> {
-            let (connection, lost) = self.typist.begin("run", now);
-            self.connection = connection;
-            lost
+            self.connection = self.typist.begin();
+            self.typist.accept(self.connection, "run", now)
         }
 
         fn type_into(&self, session: SessionId, word: &str, now: Instant) -> u64 {
@@ -444,8 +460,8 @@ mod tests {
     fn what_was_typed_for_another_daemon_late_is_not_for_this_one() {
         let (desk, t0) = (Desk::new(), Instant::now());
         let old = desk.connection;
-        let (new, lost) = desk.typist.begin("another", t0);
-        assert!(lost.is_empty());
+        let new = desk.typist.begin();
+        assert!(desk.typist.accept(new, "another", t0).is_empty());
         desk.typist.typed(old, ONE, 1, text("late"), t0, |_| true);
         assert_eq!(desk.typist.again(new, ONE, None, t0), Again::Nothing);
     }
@@ -482,7 +498,8 @@ mod tests {
     fn another_daemon_is_sent_nothing() {
         let (desk, t0) = (Desk::new(), Instant::now());
         let id = desk.type_("a", t0);
-        let (connection, lost) = desk.typist.begin("another", t0);
+        let connection = desk.typist.begin();
+        let lost = desk.typist.accept(connection, "another", t0);
         assert_eq!(lost, [Lost { input_id: id, session: ONE, incarnation: 1 }]);
         assert_eq!(desk.typist.again(connection, ONE, None, t0), Again::Nothing);
     }
@@ -588,12 +605,38 @@ mod tests {
         assert_eq!(desk.attach(ONE, t0), Some(vec![]));
     }
 
+    /// A try at connecting that was given up on finishes after the one
+    /// that replaced it: its connection is the last made and nobody's.
+    /// The one that was accepted goes on sending again.
+    #[test]
+    fn a_connection_made_later_and_never_accepted_changes_nothing() {
+        let (mut desk, t0) = (Desk::new(), Instant::now());
+        let id = desk.type_("a", t0);
+        desk.reconnect();
+        let stray = desk.typist.begin();
+        assert_eq!(desk.typist.again(stray, ONE, None, t0), Again::Nothing);
+        assert_eq!(desk.attach(ONE, t0), Some(vec![id]));
+    }
+
+    /// A hole grows old like what fell into it.
+    #[test]
+    fn a_hole_grows_old() {
+        let (mut desk, t0) = (Desk::new(), Instant::now());
+        for _ in 0..=MOST {
+            desk.type_("x", t0);
+        }
+        let lost = desk.reconnect_at(t0 + KEEP);
+        assert_eq!(lost.len(), 1);
+        assert_eq!(desk.attach(ONE, t0 + KEEP), Some(vec![]), "told when the connection was accepted");
+    }
+
     /// A typist of one connection keeps nothing and is nobody to the daemon.
     #[test]
     fn a_passing_typist_only_numbers() {
         let (typist, t0) = (Typist::passing(), Instant::now());
         assert_eq!(typist.id(), None);
-        let (connection, _) = typist.begin("run", t0);
+        let connection = typist.begin();
+        typist.accept(connection, "run", t0);
         assert_eq!(typist.typed(connection, ONE, 1, text("a"), t0, |_| true), 1);
         assert_eq!(typist.again(connection + 1, ONE, None, t0), Again::Nothing);
     }

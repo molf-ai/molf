@@ -109,6 +109,7 @@
     <string name="voice_failed">The speech could not be sent for recognition.</string>
     <string name="notice_input_rejected">The terminal did not take that input.</string>
     <string name="notice_no_such_session">That session is gone.</string>
+    <string name="notice_not_shown">That session could not be shown.</string>
     <string name="notice_copy_failed">The text could not be copied.</string>
     <string name="notice_rename_refused">The session could not be renamed.</string>
     <string name="notice_stop_refused">The session could not be stopped.</string>

@@ -24,10 +24,17 @@ use crate::{
 const TYPISTS: usize = 65536;
 
 /// What the daemon remembers of one typist (D361): the last input it took
-/// from it, session by session. Every connection of that typist holds the
-/// same one.
+/// from it, session by session, and which connection it speaks through.
+/// Every connection of that typist holds the same one.
 #[derive(Default)]
-pub struct Taken(Mutex<HashMap<SessionId, u64>>);
+pub struct Taken(Mutex<TakenState>);
+
+#[derive(Default)]
+struct TakenState {
+    last: HashMap<SessionId, u64>,
+    /// The client that said last that this typist types on it.
+    speaks: u64,
+}
 
 impl Taken {
     /// Input `id` for `session`: `take` deals with it — unless it was
@@ -37,24 +44,40 @@ impl Taken {
     /// one after it — may bring input at once, and whichever asked first
     /// must also reach the session first, or two keys change places.
     pub fn once(&self, session: SessionId, id: u64, take: impl FnOnce()) -> u64 {
-        let mut taken = self.0.lock().unwrap();
-        let last = taken.entry(session).or_insert(0);
+        let mut state = self.0.lock().unwrap();
+        let last = state.last.entry(session).or_insert(0);
         if id > *last {
             *last = id;
             take();
         }
-        *taken.get(&session).unwrap_or(&id)
+        *state.last.get(&session).unwrap_or(&id)
+    }
+
+    /// What is no typing — the focus, the mouse, a key let go — is not
+    /// numbered and cannot be told old from new by itself: it is `take`n
+    /// only from the connection the typist speaks through. From an older
+    /// one still draining it would undo what the new one said — a focus
+    /// lost there after it was gained here leaves the program thinking
+    /// nobody looks.
+    pub fn if_spoken_through(&self, client: u64, take: impl FnOnce()) {
+        let state = self.0.lock().unwrap();
+        if state.speaks == client {
+            take();
+        }
     }
 }
 
 impl Hub {
-    /// What this start of the daemon remembers of `typist`.
-    pub fn typist(&self, typist: u64) -> Arc<Taken> {
+    /// What this start of the daemon remembers of `typist`, which speaks
+    /// through `client` from here on.
+    pub fn typist(&self, typist: u64, client: u64) -> Arc<Taken> {
         let mut typists = self.typists.lock().unwrap();
         if typists.len() >= TYPISTS && !typists.contains_key(&typist) {
             typists.clear();
         }
-        typists.entry(typist).or_default().clone()
+        let taken: Arc<Taken> = typists.entry(typist).or_default().clone();
+        taken.0.lock().unwrap().speaks = client;
+        taken
     }
 
     pub fn add_client(&self, outbox: Outbox, peer: Option<Peer>) -> Option<u64> {
@@ -153,5 +176,31 @@ impl Hub {
 
     pub fn window_opened(&self, request_id: &str) {
         self.registry.lock().unwrap().window_opened(request_id);
+    }
+}
+
+#[cfg(test)]
+mod typist_tests {
+    use super::*;
+
+    /// Typed input is taken once, by its number; what is no typing is
+    /// taken only from the connection the typist last said it types on.
+    #[test]
+    fn a_typist_is_taken_once_and_heard_through_one_connection() {
+        let taken = Taken::default();
+        let session = SessionId(1);
+        let mut typed = Vec::new();
+        for id in [1, 2, 2, 1, 3] {
+            taken.once(session, id, || typed.push(id));
+        }
+        assert_eq!(typed, [1, 2, 3]);
+        assert_eq!(taken.once(session, 2, || unreachable!("taken already")), 3);
+
+        taken.0.lock().unwrap().speaks = 7;
+        let mut heard = Vec::new();
+        for client in [6, 7, 6] {
+            taken.if_spoken_through(client, || heard.push(client));
+        }
+        assert_eq!(heard, [7]);
     }
 }

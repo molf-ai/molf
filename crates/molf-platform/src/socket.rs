@@ -206,7 +206,8 @@ mod tests {
 /// machine before the connection is given up, and what an idle one is
 /// probed with ([`notice_a_dead_link`]). A quarter of a minute: a tunnel
 /// or a lift is shorter, and what a person typed into a link that died is
-/// worth sending again for a minute (`molf-client`'s typist, D361).
+/// worth sending again for a minute and a half (`molf-client`'s typist,
+/// D361).
 pub const UNANSWERED: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// An idle connection is probed after this long, and the probe looked

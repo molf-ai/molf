@@ -165,6 +165,9 @@ pub enum Refused {
     Rename,
     Stop,
     Spawn,
+    /// The session could not be shown: its screen is more than a message
+    /// carries, or the daemon said no for a reason of its own.
+    Show,
 }
 
 /// What an entry says. Every message is a whole variant; its facts go into

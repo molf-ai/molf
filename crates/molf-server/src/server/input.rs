@@ -34,11 +34,14 @@ impl Connection {
     /// typed, refused — it is taken: sent once more it would fare the same
     /// or, worse, differently.
     pub(super) fn input(&mut self, input: Input) {
-        // Only what was typed (`InputEvent::typed`): the rest is not in
-        // the typist's count, and is never sent again.
-        let Some(typist) = self.typist.clone().filter(|_| input.event().typed()) else {
-            return self.deliver(input);
-        };
+        let Some(typist) = self.typist.clone() else { return self.deliver(input) };
+        // Only what was typed is counted (`InputEvent::typed`). The rest
+        // is never sent again, and has no number to be told old by: it is
+        // taken from the connection the typist speaks through, and from an
+        // older one not at all.
+        if !input.event().typed() {
+            return typist.if_spoken_through(self.client, || self.deliver(input));
+        }
         let (session, id) = (input.session(), input.input_id());
         let upto = typist.once(session, id, || self.deliver(input));
         self.taken.insert(session, upto);
@@ -78,10 +81,7 @@ impl Connection {
         let Some(session) = entry.live().filter(|s| s.is_alive()) else {
             return self.reject(reject(CallError::refused(RefusedReason::Ended)));
         };
-        let answers = matches!(
-            &input.3,
-            InputEvent::Key(key) if key.action != molf_proto::KeyAction::Release
-        ) || matches!(&input.3, InputEvent::Text { .. } | InputEvent::Paste { .. });
+        let answers = input.3.typed();
         // The size follows whoever typed last (MB3): a showing of another
         // size takes the pty over with its first key, and gives it back the
         // same way. The other showings see a full screen of the new size.

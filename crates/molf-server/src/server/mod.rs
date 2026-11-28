@@ -109,6 +109,9 @@ struct Connection {
     uploads: HashMap<u64, files::Incoming>,
     /// Who types on this connection, if it said (D361): input is taken
     /// once per typist, whatever connection it comes on.
+    /// How this connection's messages are written: what an attaching
+    /// measures its first screen in.
+    encoding: molf_proto::Encoding,
     typist: Option<Arc<crate::hub::Taken>>,
     /// The typist's input was taken up to here, session by session, since
     /// it was last told.
@@ -187,6 +190,8 @@ fn serve_opened<S: Transport>(
         guest_deadline: matches!(peer, Some(Peer::Guest(_))).then(|| Instant::now() + hub.timing.guest_wait),
         theme: None,
         uploads: HashMap::new(),
+        // Until the handshake has said.
+        encoding: molf_proto::Encoding::MessagePack,
         typist: None,
         taken: HashMap::new(),
         metas: Vec::new(),
@@ -213,6 +218,7 @@ impl Connection {
     ) -> Result<(), ProtocolError> {
         let fd = framed.raw_socket();
         let waker = self.outbox.waker();
+        self.encoding = framed.encoding();
 
         // The hello still under the handshake's bounds, on a socket that
         // blocks; from then on neither a read nor a write waits — the
@@ -333,12 +339,6 @@ impl Connection {
         }
         match message {
             ServerMessage::Reply(reply) => {
-                // An attaching's first screen: the client was not
-                // attached after all, and is told so — kept attached, it
-                // would be sent changes to a screen it never got.
-                if let CallResult::Screen { screen } = &reply.result {
-                    self.detach(screen.session);
-                }
                 let refusal = CallResult::Error(CallError::new(ErrorCode::TooLarge));
                 sender.queue(framed, &ServerMessage::Reply(Reply { id: reply.id, result: refusal }))?;
             }
@@ -463,7 +463,7 @@ impl Connection {
             // changed its mind about who it is has only confused itself.
             ClientMessage::Typing { typist } => {
                 if self.typist.is_none() {
-                    self.typist = Some(self.hub.typist(typist));
+                    self.typist = Some(self.hub.typist(typist, self.client));
                 }
             }
             ClientMessage::Ack { session, generation } => {

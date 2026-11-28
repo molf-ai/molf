@@ -111,6 +111,7 @@ mod layout {
             ("GhosttyTerminalOption", "COLOR_FOREGROUND", OPT_COLOR_FOREGROUND),
             ("GhosttyTerminalOption", "COLOR_BACKGROUND", OPT_COLOR_BACKGROUND),
             ("GhosttyTerminalOption", "COLOR_PALETTE", OPT_COLOR_PALETTE),
+            ("GhosttyTerminalOption", "KITTY_IMAGE_STORAGE_LIMIT", OPT_KITTY_IMAGE_STORAGE_LIMIT),
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_LINES", OPT_SCROLLBACK_MAX_LINES),
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_BYTES", OPT_SCROLLBACK_MAX_BYTES),
             ("GhosttyTerminalOption", "DESKTOP_NOTIFICATION", OPT_DESKTOP_NOTIFICATION),
@@ -1109,9 +1110,9 @@ mod clipboard {
     use std::sync::{Arc, Mutex};
 
     #[derive(Default)]
-    struct Seen {
+    pub(super) struct Seen {
         writes: Vec<(Clipboard, String)>,
-        replies: Vec<u8>,
+        pub(super) replies: Vec<u8>,
     }
 
     struct Recorder(Arc<Mutex<Seen>>);
@@ -1129,7 +1130,7 @@ mod clipboard {
         }
     }
 
-    fn recording() -> (Term, Arc<Mutex<Seen>>) {
+    pub(super) fn recording() -> (Term, Arc<Mutex<Seen>>) {
         let seen = Arc::new(Mutex::new(Seen::default()));
         let mut term = term();
         term.set_hooks(Box::new(Recorder(seen.clone())));
@@ -1142,7 +1143,7 @@ mod clipboard {
 
     /// The minimal encoder a test needs; the engine's decoder is the one
     /// under test.
-    fn base64(data: &[u8]) -> String {
+    pub(super) fn base64(data: &[u8]) -> String {
         const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut out = String::new();
         for chunk in data.chunks(3) {
@@ -1315,5 +1316,56 @@ mod snapshot {
         let back = Term::restore(&bytes, 10_000).unwrap();
         eprintln!("10k lines: {} KiB, encode {encoded:?}, decode {:?}", bytes.len() / 1024, start.elapsed());
         assert_eq!(back.scrollbar(), term.scrollbar());
+    }
+}
+
+mod images {
+    //! Pictures over the kitty graphics protocol (D363).
+
+    use super::clipboard::{base64, recording};
+
+    /// One graphics command: its control keys and its payload, base64 as
+    /// the protocol wants it.
+    fn apc(control: &str, payload: &[u8]) -> Vec<u8> {
+        format!("\x1b_G{control};{}\x1b\\", base64(payload)).into_bytes()
+    }
+
+    /// What a program does to learn whether it may draw: the query for one
+    /// pixel, and the device attributes right behind it. A terminal that
+    /// knows no pictures answers the second alone.
+    fn asks_for_pictures() -> Vec<u8> {
+        let mut bytes = apc("i=31,s=1,v=1,a=q,t=d,f=24", &[0, 0, 0]);
+        bytes.extend_from_slice(b"\x1b[c");
+        bytes
+    }
+
+    #[test]
+    fn a_program_that_asks_is_told_there_are_pictures() {
+        let (mut term, seen) = recording();
+        term.feed(&asks_for_pictures());
+        let replies = String::from_utf8_lossy(&seen.lock().unwrap().replies).into_owned();
+        assert!(replies.starts_with("\x1b_Gi=31;OK\x1b\\"), "{replies:?}");
+        assert!(replies.contains("\x1b[?"), "and the device attributes after it: {replies:?}");
+    }
+
+    /// `terminal.images.enabled: false` is a limit of zero: the query gets
+    /// no answer at all — not an OK the screen would then fail to honour —
+    /// and the device attributes behind it are answered as ever, which is
+    /// the protocol's own way of saying no.
+    #[test]
+    fn with_no_storage_the_query_is_left_unanswered() {
+        let (mut term, seen) = recording();
+        term.set_image_storage_limit(0);
+        term.feed(&asks_for_pictures());
+        let replies = String::from_utf8_lossy(&seen.lock().unwrap().replies).into_owned();
+        assert!(!replies.contains("\x1b_G"), "{replies:?}");
+        assert!(replies.starts_with("\x1b[?"), "the device attributes alone: {replies:?}");
+
+        // And back: the limit is live, not a property of a new terminal.
+        seen.lock().unwrap().replies.clear();
+        term.set_image_storage_limit(1024 * 1024);
+        term.feed(&asks_for_pictures());
+        let replies = String::from_utf8_lossy(&seen.lock().unwrap().replies).into_owned();
+        assert!(replies.starts_with("\x1b_Gi=31;OK\x1b\\"), "{replies:?}");
     }
 }

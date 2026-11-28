@@ -46,6 +46,7 @@ const OPT_CLIPBOARD_WRITE: c_int = 26;
 const OPT_COLOR_FOREGROUND: c_int = 11;
 const OPT_COLOR_BACKGROUND: c_int = 12;
 const OPT_COLOR_PALETTE: c_int = 14;
+const OPT_KITTY_IMAGE_STORAGE_LIMIT: c_int = 15;
 const OPT_SCROLLBACK_MAX_LINES: c_int = 28;
 const OPT_SCROLLBACK_MAX_BYTES: c_int = 27;
 const OPT_DESKTOP_NOTIFICATION: c_int = 29;
@@ -375,6 +376,19 @@ impl Term {
         palette[..16].copy_from_slice(&ansi);
         let rc = unsafe { ghostty_terminal_set(self.raw, OPT_COLOR_PALETTE, palette.as_ptr() as *const c_void) };
         assert_eq!(rc, SUCCESS, "set palette");
+    }
+
+    /// How many bytes of pictures each screen keeps for the kitty graphics
+    /// protocol; past it the engine drops the oldest that nothing shows.
+    /// Zero turns the protocol off and drops what is kept: the engine then
+    /// answers no graphics command at all, the query included, which is how
+    /// a program learns there are no pictures here — it asks for the device
+    /// attributes right after the query, and gets only those.
+    pub fn set_image_storage_limit(&mut self, bytes: u64) {
+        let rc = unsafe {
+            ghostty_terminal_set(self.raw, OPT_KITTY_IMAGE_STORAGE_LIMIT, &bytes as *const u64 as *const c_void)
+        };
+        assert_eq!(rc, SUCCESS, "set image storage limit");
     }
 
     /// True while the program has any mouse tracking mode on — the moment the

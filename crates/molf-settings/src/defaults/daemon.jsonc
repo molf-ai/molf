@@ -29,7 +29,17 @@
     // layout's characters, as it does in every other Mac terminal (false).
     // alt-b, alt-. and alt-enter in a shell want true. New sessions only.
     // Not a knob on Linux, where Alt is Alt.
-    "option_as_alt": false
+    "option_as_alt": false,
+    "images": {
+      // Pictures in the terminal (kitty graphics protocol): kitten icat,
+      // chafa, timg, yazi, matplotlib. false: a program that asks whether
+      // it may draw is told no. Takes effect at once, in running sessions
+      // too. Whether a window shows them is its own settings.json.
+      "enabled": true,
+      // Megabytes of pictures a session keeps per screen; past it the
+      // oldest that nothing shows are dropped.
+      "storage_mb": 64
+    }
   },
   "sessions": {
     // After a reboot, a logout or Shut down daemon, the next molf brings the

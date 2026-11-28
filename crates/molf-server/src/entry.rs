@@ -330,6 +330,16 @@ impl Entry {
         true
     }
 
+    /// How many bytes of pictures the session keeps per screen from now on
+    /// (D363); zero drops them and answers no program that asks. The
+    /// picture may have lost its pictures: the caller raises the pump.
+    pub fn set_image_storage(&self, bytes: u64) {
+        if let Some(live) = self.live() {
+            live.set_image_storage(bytes);
+        }
+        self.invalidate();
+    }
+
     // ------------------------------------------------------- the process
 
     pub fn live(&self) -> Option<Arc<Session>> {

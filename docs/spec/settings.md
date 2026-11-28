@@ -41,7 +41,9 @@ file (D330). Проблемы `daemon.json` демон шлёт окну сос�
 и чтение файла поводом не считаются — иначе на Linux перечитка будила
 бы сама себя (D287). Тема, шрифт,
 клавиши, `tray` — сразу; `shell`, `shell_integration` и `option_as_alt` —
-для новых сессий; `scrollback` — без сброса живых терминалов.
+для новых сессий; `scrollback` — без сброса живых терминалов;
+`terminal.images` — сразу и в работающих сессиях ([terminal.md](terminal.md)
+T16).
 
 **C5. Открыть файл** (D285). `settings::OpenFile`, `keymap::OpenFile`,
 `daemon::OpenFile` — и кнопка с именем файла в шапке каждой страницы окна
@@ -83,7 +85,8 @@ file (D330). Проблемы `daemon.json` демон шлёт окну сос�
   "terminal": { "shell": null, "scrollback": 10000, "shell_integration": true,
                 "notifications": true,      // OSC 9 / 777 программ (T10a, D300)
                 "notification_filters": [], // текст, по которому их выбросить (D301)
-                "option_as_alt": false },   // macOS only: true, "left", "right" — Option как Alt (D133)
+                "option_as_alt": false,     // macOS only: true, "left", "right" — Option как Alt (D133)
+                "images": { "enabled": true, "storage_mb": 64 } },   // картинки kitty (T16, D363)
   "sessions": { "restore": true, "keep_output": true,  // после перезагрузки и Shut down daemon (DM12, D329)
                 "keep_output_lines": 2000 },
   "agents": { "names_from_agent": true },

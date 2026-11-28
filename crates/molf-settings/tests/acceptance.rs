@@ -123,6 +123,25 @@ fn option_as_alt_is_a_bool_or_a_side() {
     assert_eq!(daemon.settings().terminal.option_as_alt, OptionAsAlt::Both(false), "the default stands");
 }
 
+/// Pictures in the terminal (D363): on unless said otherwise, and off is
+/// the engine's limit of zero, whatever the megabytes say.
+#[test]
+fn pictures_are_on_until_the_file_says_no() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("daemon.json");
+    let daemon = Store::<DaemonSettings>::open(&file, Platform::Linux);
+    let images = daemon.settings().terminal.images.clone();
+    assert!(images.enabled);
+    assert_eq!(images.storage_bytes(), 64 * 1024 * 1024);
+
+    fs::write(&file, r#"{ "terminal": { "images": { "enabled": false } } }"#).unwrap();
+    let daemon = Store::<DaemonSettings>::open(&file, Platform::Linux);
+    assert!(daemon.snapshot().problems.is_empty(), "{:?}", daemon.snapshot().problems);
+    let images = daemon.settings().terminal.images.clone();
+    assert_eq!(images.storage_mb, 64, "the number stays for when it is turned on again");
+    assert_eq!(images.storage_bytes(), 0);
+}
+
 #[test]
 fn the_two_owners_share_no_key() {
     // "Two clients with different themes do not change the daemon's config":

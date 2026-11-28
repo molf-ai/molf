@@ -200,6 +200,7 @@ impl Launcher {
         launch.cols = cols;
         launch.rows = rows;
         launch.scrollback = config.terminal.scrollback as usize;
+        launch.image_storage = config.terminal.images.storage_bytes();
         launch.option_as_alt = option_as_alt(config.terminal.option_as_alt);
         launch.hold = self.hold.clone();
         if let Some(theme) = theme {

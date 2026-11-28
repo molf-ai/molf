@@ -132,6 +132,9 @@ pub struct Launch {
     pub cols: u16,
     pub rows: u16,
     pub scrollback: usize,
+    /// Bytes of pictures each screen keeps (kitty graphics, D363); zero
+    /// turns the protocol off.
+    pub image_storage: u64,
     /// Default foreground and background the program is told of, from a
     /// watcher's theme (T11).
     pub colors: Option<(Rgb, Rgb)>,
@@ -171,6 +174,7 @@ impl Launch {
             cols: 80,
             rows: 24,
             scrollback: 10_000,
+            image_storage: 64 * 1024 * 1024,
             colors: None,
             palette: None,
             option_as_alt: OptionAsAlt::default(),
@@ -573,6 +577,9 @@ impl Session {
             term.set_palette(palette);
         }
         term.set_option_as_alt(launch.option_as_alt);
+        // Here and not in `fresh`: a restored terminal has the engine's own
+        // limit, not the one asked for.
+        term.set_image_storage_limit(launch.image_storage);
         let (cols, rows) = term.size();
         let meta = Meta { title: term.title(), pwd: decode_pwd(&term.pwd()).and_then(Location::here), bytes: 0 };
 
@@ -928,6 +935,13 @@ impl Session {
     /// The sixteen ANSI colours the program is told of when it asks (T12).
     pub fn set_palette(&self, palette: [Rgb; 16]) {
         self.shared.term.lock().unwrap().set_palette(palette);
+    }
+
+    /// Bytes of pictures each screen keeps from now on (D363). Zero turns
+    /// the protocol off and drops the pictures there are; the caller asks
+    /// for a new frame, as after a scroll.
+    pub fn set_image_storage(&self, bytes: u64) {
+        self.shared.term.lock().unwrap().set_image_storage_limit(bytes);
     }
 
     pub fn meta(&self) -> Meta {

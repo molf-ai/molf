@@ -56,6 +56,9 @@ pub struct Timing {
     /// How long an exited program's record waits to see whether the daemon
     /// is stopping before it goes (DM12c).
     pub exit_grace: Duration,
+    /// How long a client may take nothing of what is sent to it before its
+    /// connection ends (`molf_proto::send`, A7).
+    pub write_patience: Duration,
 }
 
 impl Default for Timing {
@@ -71,6 +74,7 @@ impl Default for Timing {
             holder_hello: molf_hold::client::HELLO_WITHIN,
             write_interval: Duration::from_secs(5),
             exit_grace: Duration::from_secs(10),
+            write_patience: molf_proto::send::PATIENCE,
         }
     }
 }
@@ -90,7 +94,7 @@ impl Timing {
     pub fn to_env(&self) -> String {
         let ms = |d: Duration| d.as_millis();
         format!(
-            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},worker_restart={},worker_deadline={},holder_hello={},write_interval={},exit_grace={}",
+            "net_handshake={},guest_wait={},login_shell={},start={},proc_poll={},worker_restart={},worker_deadline={},holder_hello={},write_interval={},exit_grace={},write_patience={}",
             ms(self.net_handshake),
             ms(self.guest_wait),
             ms(self.login_shell),
@@ -101,6 +105,7 @@ impl Timing {
             ms(self.holder_hello),
             ms(self.write_interval),
             ms(self.exit_grace),
+            ms(self.write_patience),
         )
     }
 
@@ -125,6 +130,7 @@ impl Timing {
                 "holder_hello" => &mut self.holder_hello,
                 "write_interval" => &mut self.write_interval,
                 "exit_grace" => &mut self.exit_grace,
+                "write_patience" => &mut self.write_patience,
                 _ => {
                     tracing::warn!("{ENV}: no wait called {name}");
                     continue;

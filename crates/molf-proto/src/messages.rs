@@ -27,6 +27,113 @@ use crate::{
     settings::{DaemonSettingsState, NetStatus, SettingEdit},
 };
 
+// ---------------------------------------------------------------- how a message travels
+
+/// How a message travels once it is said (D360): the one thing the sender
+/// of a connection reads off it (`send::Sender`). Declared here, beside the
+/// messages, and by a `match` with no catch-all — a new message does not
+/// compile until it has said which it is, and no sender has a list of its
+/// own to forget it in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lane {
+    /// Ahead of everything that waits. For what the other side paces
+    /// itself by and whose place among the rest means nothing: late, it
+    /// holds up the other direction.
+    Now,
+    /// In the order said — which the other side may rely on: a key typed
+    /// after a call lands after it, an answer comes among the updates
+    /// where the daemon put it (D93).
+    Ordered,
+    /// After everything else, and only as much unanswered as the link
+    /// carries in a moment (`pace`): a piece of `stream`, `bytes` long,
+    /// which the other side answers as call `id`. Anything said after it
+    /// may arrive before it.
+    Bulk { stream: u64, id: u32, bytes: usize },
+}
+
+/// A message a connection sends.
+pub trait Wire: Serialize {
+    fn lane(&self) -> Lane;
+    /// The stream whose pieces not yet sent are not to be: this message
+    /// ends it.
+    fn voids(&self) -> Option<u64> {
+        None
+    }
+}
+
+impl Wire for ClientMessage {
+    fn lane(&self) -> Lane {
+        match self {
+            // The daemon sends no next screen until this is there (D144).
+            ClientMessage::Ack { .. } => Lane::Now,
+            ClientMessage::Hello(_) | ClientMessage::Typing { .. } | ClientMessage::Input { .. } => Lane::Ordered,
+            ClientMessage::Request(request) => request.call.lane(request.id),
+        }
+    }
+
+    fn voids(&self) -> Option<u64> {
+        match self {
+            ClientMessage::Request(Request { call: Call::FileCancel { file }, .. }) => Some(*file),
+            _ => None,
+        }
+    }
+}
+
+impl Call {
+    /// A call's lane: its own piece of [`Wire::lane`], here so that the
+    /// `match` stands beside the calls.
+    fn lane(&self, id: u32) -> Lane {
+        match self {
+            Call::FileChunk { file, data, .. } => Lane::Bulk { stream: *file, id, bytes: data.len() },
+            Call::ConnectionStats
+            | Call::ListSessions
+            | Call::Subscribe
+            | Call::Spawn(_)
+            | Call::Attach { .. }
+            | Call::Detach { .. }
+            | Call::Resize { .. }
+            | Call::Rename { .. }
+            | Call::Kill { .. }
+            | Call::MarkSeen { .. }
+            | Call::Active
+            | Call::SetTheme(_)
+            | Call::Scroll { .. }
+            | Call::Search { .. }
+            | Call::SearchClose { .. }
+            | Call::ReadSelection { .. }
+            | Call::RegisterGui
+            | Call::OpenWindow { .. }
+            | Call::WindowOpened { .. }
+            | Call::RunningPrograms
+            | Call::Desktop
+            | Call::SubscribeDaemonSettings
+            | Call::EditDaemonSettings { .. }
+            | Call::NetStatus
+            | Call::OpenPairing
+            | Call::Pair { .. }
+            | Call::ListDevices
+            | Call::RevokeDevice { .. }
+            | Call::AudioBegin { .. }
+            | Call::Transcribe { .. }
+            | Call::FileBegin { .. }
+            | Call::FileEnd { .. }
+            | Call::FileCancel { .. } => Lane::Ordered,
+        }
+    }
+}
+
+impl Wire for ServerMessage {
+    fn lane(&self) -> Lane {
+        match self {
+            // A screen too: it comes after the answer that began it and
+            // before the one that speaks of it (PR3), and only one is ever
+            // on its way to a showing (D144). Nothing the daemon sends is
+            // bulk yet; the day it sends a file, its pieces say so here.
+            ServerMessage::Hello(_) | ServerMessage::Reply(_) | ServerMessage::Update(_) => Lane::Ordered,
+        }
+    }
+}
+
 // ---------------------------------------------------------------- client → daemon
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,6 +159,16 @@ pub enum ClientMessage {
     Ack {
         session: SessionId,
         generation: u64,
+    },
+    /// Who types on this connection (D361): a number the client made up
+    /// once and says again on every connection it makes to this host. Its
+    /// `Input`s are numbered in one row across those connections, and the
+    /// daemon remembers the last it took from this typist — so input sent
+    /// again after a connection broke lands once, and the daemon says how
+    /// far it got (`Update::InputTaken`). A client that says nothing here
+    /// types as before: unnumbered to the daemon, nothing sent again.
+    Typing {
+        typist: u64,
     },
 }
 
@@ -609,6 +726,13 @@ pub enum Update {
     },
     /// The daemon is stopping because it was told to. A client that sees this
     /// does not start a new one (PR16).
+    /// Every `Input` of this connection's typist up to this number has
+    /// been taken — given to its session or refused: the client need not
+    /// keep them to send again (D361). Sent after input, at most once for
+    /// all that came together.
+    InputTaken {
+        upto: u64,
+    },
     ShuttingDown,
     /// The daemon is leaving for another — a window brought its own build —
     /// and its sessions stay with their holders for the next one

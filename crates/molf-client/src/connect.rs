@@ -87,8 +87,18 @@ pub fn over<S: Transport>(
     encoding: Encoding,
     hello_: ClientHello,
 ) -> Result<(Framed<S>, ServerHello), ProtocolError> {
+    // The reads are bounded by whoever made the stream, who knows what it
+    // waits for — a daemon starting, an `ssh` signing in. A write that
+    // finds no room is the same anywhere: nobody is reading.
+    stream.set_write_timeout(Some(HELLO_WRITE))?;
     hello(handshake(stream, encoding)?, hello_)
 }
+
+/// How long the handshake and the hello may wait for the socket to take
+/// them — a few hundred bytes. After them the connection's thread never
+/// waits in a write at all (`Client::start`); a caller that goes on using
+/// the stream itself, as the command line does, keeps this bound (A7).
+const HELLO_WRITE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The WebSocket handshake, carrying our version and encoding in the
 /// subprotocol. A daemon that cannot read this refuses here, before either

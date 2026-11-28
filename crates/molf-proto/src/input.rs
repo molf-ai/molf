@@ -10,8 +10,9 @@ use crate::session::SessionId;
 
 /// Positional, like the screen rows: `(input_id, session, incarnation, event)`.
 ///
-/// `input_id` grows by one per connection and comes back in
-/// `Update::InputRejected`. The incarnation keeps a keystroke that was already
+/// `input_id` grows by one per typist — per connection, for a client that
+/// names none (`ClientMessage::Typing`, D361) — and comes back in
+/// `Update::InputRejected` and `Update::InputTaken`. The incarnation keeps a keystroke that was already
 /// in flight from landing in the shell that replaced the one it was typed at.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Input(pub u64, pub SessionId, pub u32, pub InputEvent);

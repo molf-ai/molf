@@ -63,8 +63,17 @@ impl Outbox {
         }
     }
 
-    pub fn delivered(&self) {
-        self.counts.pending.fetch_sub(1, Ordering::AcqRel);
+    /// So many of them were written out whole.
+    pub fn delivered(&self, messages: usize) {
+        self.counts.pending.fetch_sub(messages as u64, Ordering::AcqRel);
+    }
+
+    /// The connection's thread queued one itself — a screen, a word about
+    /// input — past this outbox: counted with the rest, so that what
+    /// `stats` says is all that waits for this client.
+    pub fn counted(&self) {
+        let pending = self.counts.pending.fetch_add(1, Ordering::AcqRel) + 1;
+        self.counts.high_water.fetch_max(pending, Ordering::AcqRel);
     }
 
     /// Messages queued and not yet written, and the most there ever were.
@@ -517,7 +526,7 @@ mod tests {
         assert_eq!(outbox.stats(), (400, 400));
         for remaining in (0..400).rev() {
             receiver.recv().unwrap();
-            outbox.delivered();
+            outbox.delivered(1);
             assert_eq!(outbox.stats(), (remaining, 400));
         }
         drop(receiver);

@@ -44,6 +44,7 @@ mod settings;
 mod tests;
 
 use std::{
+    collections::HashMap,
     sync::{Arc, Mutex, RwLock, Weak, atomic::AtomicBool, mpsc::Sender},
     time::{Duration, Instant},
 };
@@ -117,6 +118,10 @@ pub struct Hub {
     /// Where files sent into sessions land (D315).
     files: crate::files::Folder,
 
+    // input
+    /// The last input taken from each typist (D361, `clients.rs`).
+    typists: Mutex<HashMap<u64, u64>>,
+
     // restore
     /// Sessions on disk, to come back after a reboot (`restore.rs`).
     keeping: crate::restore::Keeping,
@@ -156,6 +161,7 @@ impl Hub {
                 clock,
                 launcher,
                 registry: Mutex::new(Registry::new()),
+                typists: Mutex::new(HashMap::new()),
                 config: RwLock::new(config),
                 pump: Signal::default(),
                 compress: Signal::default(),

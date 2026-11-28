@@ -4,9 +4,9 @@
 //! takes, and how fast the file itself goes.
 //!
 //! The link is a relay between the client and the daemon's socket
-//! ([`Link`]): so many bytes a second each way, a delay, and a buffer in
-//! front that takes bytes before the link has carried them — `ssh` takes
-//! about two megabytes that way (its channel window), a phone's TCP far
+//! (`common::Link`): so many bytes a second each way, a delay, and a buffer
+//! in front that takes bytes before the link has carried them — `ssh`
+//! takes two megabytes that way (its channel window), a phone's TCP far
 //! less.
 //!
 //! One check (D359): with a file on its way, a keystroke still comes back
@@ -21,121 +21,17 @@
 mod common;
 
 use std::{
-    collections::VecDeque,
-    io::{Read, Write},
-    os::unix::net::UnixStream,
+    io::Read,
     sync::{
-        Arc, Condvar, Mutex,
+        Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 
-use common::*;
+use common::{link::*, *};
 use molf_client::ScreenReplica;
 use molf_proto::*;
-
-/// A link between a client and the daemon.
-#[derive(Clone, Copy)]
-struct Link {
-    name: &'static str,
-    /// Bytes a second, each way.
-    rate: usize,
-    /// One way.
-    delay: Duration,
-    /// What is taken from the sender before the link has carried it.
-    swallowed: usize,
-}
-
-const SSH: usize = 2 * 1024 * 1024;
-const PHONE: usize = 16 * 1024;
-
-const fn mbit(n: usize) -> usize {
-    n * 1_000_000 / 8
-}
-
-/// Bytes waiting for the link, at most `room` of them.
-struct Waiting {
-    bytes: Mutex<(VecDeque<u8>, bool)>,
-    moved: Condvar,
-    room: usize,
-}
-
-/// One direction of the link: three threads, so that a reader that takes
-/// bytes early, a link that carries them slowly and a far end that gets
-/// them late are three different things, as they are over a network.
-fn carry(mut from: UnixStream, mut to: UnixStream, link: Link) {
-    let waiting = Arc::new(Waiting { bytes: Default::default(), moved: Condvar::new(), room: link.swallowed });
-    let taking = waiting.clone();
-    std::thread::spawn(move || {
-        let mut buffer = vec![0; 16 * 1024];
-        loop {
-            let read = from.read(&mut buffer).unwrap_or(0);
-            let mut held = taking.bytes.lock().unwrap();
-            if read == 0 {
-                held.1 = true;
-                taking.moved.notify_all();
-                return;
-            }
-            let mut rest = &buffer[..read];
-            while !rest.is_empty() {
-                while held.0.len() >= taking.room {
-                    held = taking.moved.wait(held).unwrap();
-                }
-                let fits = (taking.room - held.0.len()).min(rest.len());
-                held.0.extend(&rest[..fits]);
-                rest = &rest[fits..];
-                taking.moved.notify_all();
-            }
-        }
-    });
-    let (late, arriving) = std::sync::mpsc::channel::<(Instant, Vec<u8>)>();
-    std::thread::spawn(move || {
-        // Five milliseconds of the link at a time: fine enough that a
-        // keystroke is not held for a slice, coarse enough to sleep on.
-        let slice = (link.rate / 200).max(64);
-        let mut free = Instant::now();
-        loop {
-            let mut held = waiting.bytes.lock().unwrap();
-            while held.0.is_empty() {
-                if held.1 {
-                    return;
-                }
-                held = waiting.moved.wait(held).unwrap();
-            }
-            let take = slice.min(held.0.len());
-            let bytes: Vec<u8> = held.0.drain(..take).collect();
-            waiting.moved.notify_all();
-            drop(held);
-            free = free.max(Instant::now()) + Duration::from_secs_f64(bytes.len() as f64 / link.rate as f64);
-            std::thread::sleep(free.saturating_duration_since(Instant::now()));
-            if late.send((free + link.delay, bytes)).is_err() {
-                return;
-            }
-        }
-    });
-    std::thread::spawn(move || {
-        for (at, bytes) in arriving {
-            std::thread::sleep(at.saturating_duration_since(Instant::now()));
-            if to.write_all(&bytes).is_err() {
-                return;
-            }
-        }
-        let _ = to.shutdown(std::net::Shutdown::Write);
-    });
-}
-
-/// A client whose every byte to the daemon and back goes over `link`.
-fn connect_over(daemon: &Daemon, link: Link) -> Peer {
-    let (ours, theirs) = UnixStream::pair().expect("a socket pair");
-    let far = UnixStream::connect(daemon.dirs.socket()).expect("the daemon's socket");
-    carry(theirs.try_clone().unwrap(), far.try_clone().unwrap(), link);
-    carry(far, theirs, link);
-    peer(
-        molf_client::over(ours, Encoding::MessagePack, ClientHello::new("test-afar", Role::WindowAfar))
-            .expect("connect"),
-    )
-}
 
 /// A file that is never read off a disk and never ends by itself.
 struct Zeros;

@@ -24,13 +24,15 @@ pub type RawSocket = std::os::windows::io::RawSocket;
 #[cfg(feature = "framing")]
 /// What a connection runs over: a unix socket for the window, TCP under TLS
 /// for the phone (MB5). The loop on either side needs three things of it
-/// besides bytes — a socket to `poll` on, a switch to non-blocking for
-/// draining what is there, and a read timeout for the handshake — and
-/// nothing else, so the same loop serves both.
+/// besides bytes — a socket to `poll` on, a switch to non-blocking, which
+/// is how it runs once the hellos are said (`send`), and timeouts for the
+/// handshake before that, in both directions: nothing waits without a
+/// bound (A7) — and nothing else, so the same loop serves both.
 pub trait Transport: io::Read + io::Write + Send + 'static {
     fn raw_socket(&self) -> RawSocket;
     fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()>;
     fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
 }
 
 #[cfg(all(feature = "framing", unix))]
@@ -44,6 +46,9 @@ impl Transport for std::os::unix::net::UnixStream {
     fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         std::os::unix::net::UnixStream::set_read_timeout(self, timeout)
     }
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        std::os::unix::net::UnixStream::set_write_timeout(self, timeout)
+    }
 }
 
 #[cfg(all(feature = "framing", windows))]
@@ -56,6 +61,9 @@ impl Transport for uds_windows::UnixStream {
     }
     fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         uds_windows::UnixStream::set_read_timeout(self, timeout)
+    }
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        uds_windows::UnixStream::set_write_timeout(self, timeout)
     }
 }
 
@@ -72,6 +80,9 @@ impl Transport for std::net::TcpStream {
     }
     fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         std::net::TcpStream::set_read_timeout(self, timeout)
+    }
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        std::net::TcpStream::set_write_timeout(self, timeout)
     }
 }
 
@@ -142,6 +153,11 @@ pub enum ProtocolError {
     /// client's certificate (D250). Not the same as not getting through.
     NotLetIn(String),
     Closed,
+    /// The peer stopped taking what is sent to it: nothing got through for
+    /// as long as a connection waits, or more queued up for it than a
+    /// connection keeps (`send`). The connection ends; a thread waiting on
+    /// it for ever would be worse (A7).
+    Stalled(&'static str),
     /// The socket itself failed. Kept whole: its kind says what happened,
     /// which a string would only describe.
     Io(std::io::Error),
@@ -159,6 +175,7 @@ impl std::fmt::Display for ProtocolError {
             ProtocolError::Handshake(m) => write!(f, "handshake: {m}"),
             ProtocolError::NotLetIn(m) => write!(f, "not let in: {m}"),
             ProtocolError::Closed => write!(f, "connection closed"),
+            ProtocolError::Stalled(how) => write!(f, "the peer stopped reading: {how}"),
             ProtocolError::Io(error) => write!(f, "io: {error}"),
             #[cfg(feature = "framing")]
             ProtocolError::WebSocket(error) => write!(f, "websocket: {error}"),
@@ -179,7 +196,7 @@ impl From<std::io::Error> for ProtocolError {
 #[derive(Debug)]
 pub enum Recv<T> {
     Message(T),
-    /// Nothing complete is there yet (`try_recv`), or nothing arrived before
+    /// Nothing complete is there yet (a socket that does not block), or nothing arrived before
     /// the read timed out. Not an error: it is how a single-threaded
     /// connection loop hands the waiting back to `poll` without a second
     /// thread and without a lock over the socket.
@@ -187,9 +204,26 @@ pub enum Recv<T> {
 }
 
 #[cfg(feature = "framing")]
+/// One message, encoded: what `Framed::frame` makes and `Framed::begin`
+/// takes.
+pub struct Frame(tungstenite::Message);
+
+#[cfg(feature = "framing")]
+impl Frame {
+    /// Its bytes, without the WebSocket's few around them.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+#[cfg(feature = "framing")]
 /// A WebSocket carrying one of the two encodings.
 ///
-/// Blocking, one thread per connection. A daemon holds a handful of clients,
+/// One thread per connection, no runtime: a daemon holds a handful of clients,
 /// not thousands, and an async runtime here would buy contention with the
 /// pty reader threads rather than throughput.
 pub struct Framed<S: std::io::Read + std::io::Write> {
@@ -207,20 +241,53 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
         self.encoding
     }
 
-    pub fn send<T: Serialize>(&mut self, value: &T) -> Result<(), ProtocolError> {
+    /// A message as it goes on the wire, not yet sent.
+    pub fn frame<T: Serialize>(&self, value: &T) -> Result<Frame, ProtocolError> {
         let bytes = self.encoding.encode(value)?;
-        let message = if self.encoding.is_text() {
+        Ok(Frame(if self.encoding.is_text() {
             tungstenite::Message::Text(
                 String::from_utf8(bytes).map_err(|e| ProtocolError::Encode(e.to_string()))?.into(),
             )
         } else {
             tungstenite::Message::Binary(bytes.into())
-        };
-        self.socket.send(message).map_err(map_ws_error)
+        }))
     }
 
-    /// The next message, or `Idle` once the read times out. Pings and pongs
-    /// are answered and skipped; a close is `Err(Closed)`.
+    /// Sends and waits until all of it is written: for the hellos, the
+    /// command line and tests, on a socket that blocks. A connection's
+    /// loop sends through `send::Sender`, which never waits in a write.
+    pub fn send<T: Serialize>(&mut self, value: &T) -> Result<(), ProtocolError> {
+        let frame = self.frame(value)?;
+        self.socket.send(frame.0).map_err(map_ws_error)
+    }
+
+    /// Hands a frame to the socket, which writes as much of it as it takes
+    /// now; `flush` says when the rest has gone. One frame at a time: the
+    /// next is begun once the last is flushed, so that what is sent next
+    /// can still be chosen.
+    pub fn begin(&mut self, frame: Frame) -> Result<(), ProtocolError> {
+        match self.socket.write(frame.0) {
+            Ok(()) => Ok(()),
+            // Kept by the socket and written on the next `flush`.
+            Err(tungstenite::Error::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(()),
+            Err(error) => Err(map_ws_error(error)),
+        }
+    }
+
+    /// Writes what the socket still holds. `false`: it took no more, and
+    /// some is left — on a socket that does not block.
+    pub fn flush(&mut self) -> Result<bool, ProtocolError> {
+        match self.socket.flush() {
+            Ok(()) => Ok(true),
+            Err(tungstenite::Error::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
+            Err(error) => Err(map_ws_error(error)),
+        }
+    }
+
+    /// The next message, or `Idle` once the read times out — at once, on a
+    /// socket that does not block: what a connection's loop drains with
+    /// after `poll` said "readable". Pings and pongs are answered and
+    /// skipped; a close is `Err(Closed)`.
     pub fn recv<T: DeserializeOwned>(&mut self) -> Result<Recv<T>, ProtocolError> {
         loop {
             let message = match self.socket.read() {
@@ -265,19 +332,15 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
 
 #[cfg(feature = "framing")]
 impl<S: Transport> Framed<S> {
-    /// The next message the socket already holds, or `Idle` at once.
-    ///
-    /// What a connection loop drains with after `poll` said "readable". Not
-    /// a short read timeout: the kernel counts `SO_RCVTIMEO` in jiffies, so
-    /// a timeout of 1 ms — or of 1 µs — blocks for one to three, and a
-    /// screen or a keystroke that is ready meanwhile waits for it (measured
-    /// in research/perf: a third of every echo went there). The socket is
-    /// non-blocking only for the read; writes stay blocking.
-    pub fn try_recv<T: DeserializeOwned>(&mut self) -> Result<Recv<T>, ProtocolError> {
-        self.socket.get_ref().set_nonblocking(true)?;
-        let received = self.recv();
-        self.socket.get_ref().set_nonblocking(false)?;
-        received
+    /// From here on neither a read nor a write waits: a read with nothing
+    /// there is `Idle`, a write the socket has no room for is finished by
+    /// `flush` later. What a connection's loop runs on. Not a short read
+    /// timeout instead: the kernel counts `SO_RCVTIMEO` in jiffies, so a
+    /// timeout of 1 ms — or of 1 µs — blocks for one to three, and a screen
+    /// or a keystroke that is ready meanwhile waits for it (measured in
+    /// research/perf: a third of every echo went there).
+    pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        self.socket.get_ref().set_nonblocking(nonblocking)
     }
 
     pub fn raw_socket(&self) -> RawSocket {
@@ -286,6 +349,10 @@ impl<S: Transport> Framed<S> {
 
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         self.socket.get_ref().set_read_timeout(timeout)
+    }
+
+    pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.socket.get_ref().set_write_timeout(timeout)
     }
 }
 

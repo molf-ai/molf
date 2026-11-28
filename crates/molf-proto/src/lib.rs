@@ -44,9 +44,12 @@ pub mod error;
 pub mod input;
 pub mod messages;
 pub mod net;
+pub mod pace;
 pub mod path;
 pub mod proxy;
 pub mod screen;
+#[cfg(feature = "framing")]
+pub mod send;
 pub mod session;
 pub mod settings;
 pub mod wire;
@@ -63,7 +66,7 @@ pub use session::*;
 pub use settings::*;
 pub use wire::{Encoding, ProtocolError};
 #[cfg(feature = "framing")]
-pub use wire::{Framed, RawSocket, Recv, Transport};
+pub use wire::{Frame, Framed, RawSocket, Recv, Transport};
 
 /// The first version has no protocol versioning: nothing is kept so that a
 /// peer of another protocol can still read the stream. The number stays in

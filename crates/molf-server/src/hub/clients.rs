@@ -14,7 +14,31 @@ use crate::{
     settings::extra_keys,
 };
 
+/// The most typists remembered. Each is two numbers, and a client makes
+/// one per host for its life; this is only so that nobody can make the
+/// daemon remember without end. Forgetting them all costs one thing: a
+/// client that reconnects at that very moment may have a line typed twice.
+const TYPISTS: usize = 65536;
+
 impl Hub {
+    /// Whether input `id` of `typist` is new to this start of the daemon,
+    /// and the last of its input taken either way (D361). Asked and noted
+    /// under one lock: two connections of one typist — the one that broke,
+    /// not yet known to have, and the one after it — may bring the same
+    /// input at once.
+    pub fn takes_input(&self, typist: u64, id: u64) -> (bool, u64) {
+        let mut typists = self.typists.lock().unwrap();
+        if typists.len() >= TYPISTS && !typists.contains_key(&typist) {
+            typists.clear();
+        }
+        let last = typists.entry(typist).or_insert(0);
+        let new = id > *last;
+        if new {
+            *last = id;
+        }
+        (new, *last)
+    }
+
     pub fn add_client(&self, outbox: Outbox, peer: Option<Peer>) -> Option<u64> {
         self.registry.lock().unwrap().add_client(outbox, peer)
     }

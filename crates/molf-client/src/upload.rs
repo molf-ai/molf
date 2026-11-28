@@ -10,12 +10,12 @@ use molf_proto::{Call, CallError, CallResult};
 
 use futures::channel::oneshot;
 
-pub use crate::pace::PIECE;
+pub use molf_proto::pace::PIECE;
 
 /// Pieces handed to the connection and not yet answered, in bytes: what an
 /// upload holds in memory. As much as the connection ever lets fly, so it
 /// is never the reason a link stands idle.
-pub const AHEAD: usize = crate::pace::MOST;
+pub const AHEAD: usize = molf_proto::pace::MOST;
 
 /// How much more the daemon has to have taken before `progress` hears of
 /// it again. Pieces are small for the link's sake; a bar redrawn — on the

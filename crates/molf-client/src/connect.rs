@@ -115,7 +115,8 @@ fn handshake<S: Transport>(stream: S, encoding: Encoding) -> Result<Framed<S>, P
         .header("Sec-WebSocket-Protocol", molf_proto::subprotocol(encoding))
         .body(())
         .map_err(|e| ProtocolError::Handshake(e.to_string()))?;
-    let (socket, response) = tungstenite::client(request, stream).map_err(|e| {
+    let config = Some(molf_proto::wire::websocket());
+    let (socket, response) = tungstenite::client::client_with_config(request, stream, config).map_err(|e| {
         let io = match &e {
             tungstenite::HandshakeError::Failure(tungstenite::Error::Io(io)) => refused(io),
             _ => None,

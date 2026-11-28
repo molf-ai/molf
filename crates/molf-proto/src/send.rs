@@ -25,14 +25,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Frame, Framed, Lane, ProtocolError, Transport, Wire, pace::Pace};
+use crate::{Frame, Framed, Lane, MAX_MESSAGE, ProtocolError, Transport, Wire, pace::Pace};
 
-/// The most that may wait to be written, bulk aside, in bytes. A peer that
-/// reads is never near it — a megabyte paste, a list of a thousand
-/// sessions; one that does not is ended by `patience` long before, unless
-/// what is said to it is a flood. Then this is what keeps the flood out of
+/// The most that may wait to be written, bulk aside, in bytes: a few
+/// messages of the largest size there is. A peer that reads is never near
+/// it; one that does not is ended by `patience` long before, unless what
+/// is said to it is a flood. Then this is what keeps the flood out of
 /// memory.
-pub const WAITING: usize = 64 * 1024 * 1024;
+pub const WAITING: usize = 3 * MAX_MESSAGE;
 
 /// How long a peer may take nothing before its connection ends, unless
 /// whoever holds the sender says otherwise. `ssh` gives a silent link 45
@@ -54,11 +54,14 @@ pub struct Sender {
     pace: Pace,
     /// Bytes in `now` and `ordered`.
     waiting: usize,
-    /// A frame is in the socket and not all of it has gone; whether it
-    /// came from `ordered`.
+    /// A frame was handed to the socket and is not known to be out;
+    /// whether it came from `ordered`.
     begun: Option<bool>,
-    /// When the frame in the socket last moved: begun, or room made for
-    /// more of it.
+    /// The socket took no more, and something is left for it: the frame
+    /// begun, or what the WebSocket and what it runs over owe by
+    /// themselves — a pong, a TLS record.
+    full: bool,
+    /// When the socket last moved: found full, or room made in it.
     moved: Instant,
     patience: Duration,
     /// Frames of `ordered` written out since `take_written`.
@@ -76,6 +79,7 @@ impl Sender {
             pace: Pace::default(),
             waiting: 0,
             begun: None,
+            full: false,
             moved: now,
             patience,
             written: 0,
@@ -84,8 +88,14 @@ impl Sender {
     }
 
     /// A message to send: in its line from here on. It goes with the next
-    /// [`Sender::pump`].
-    pub fn queue<S: Transport, M: Wire>(&mut self, framed: &Framed<S>, message: &M) -> Result<(), ProtocolError> {
+    /// [`Sender::pump`]. `false`: it is larger than a message may be
+    /// ([`MAX_MESSAGE`]) and was not taken — the other end would end the
+    /// connection over it; whoever said it is told by the caller.
+    pub fn queue<S: Transport, M: Wire>(&mut self, framed: &Framed<S>, message: &M) -> Result<bool, ProtocolError> {
+        let frame = framed.frame(message)?;
+        if frame.len() > MAX_MESSAGE {
+            return Ok(false);
+        }
         if let Some(stream) = message.voids() {
             // Over a slow link the pieces still here would hold it for
             // seconds, for something nobody wants any more.
@@ -94,35 +104,48 @@ impl Sender {
             self.bulk = kept;
             self.voided.extend(dropped.iter().map(|piece| piece.id));
         }
-        let frame = framed.frame(message)?;
         match message.lane() {
             Lane::Bulk { stream, id, bytes } => self.bulk.push_back(Piece { stream, id, bytes, frame }),
-            lane => {
-                self.waiting += frame.len();
-                if self.waiting > WAITING {
-                    return Err(ProtocolError::Stalled("more waits to be sent than a connection keeps"));
-                }
-                match lane {
-                    Lane::Now => self.now.push_back(frame),
-                    _ => self.ordered.push_back(frame),
-                }
-            }
+            lane => self.wait(frame, lane)?,
+        }
+        Ok(true)
+    }
+
+    /// A WebSocket ping, ahead of everything: the other end's WebSocket
+    /// answers it by itself, which says that it is there.
+    pub fn ping(&mut self) -> Result<(), ProtocolError> {
+        self.wait(Frame::ping(), Lane::Now)
+    }
+
+    fn wait(&mut self, frame: Frame, lane: Lane) -> Result<(), ProtocolError> {
+        self.waiting += frame.len();
+        if self.waiting > WAITING {
+            return Err(ProtocolError::Stalled("more waits to be sent than a connection keeps"));
+        }
+        match lane {
+            Lane::Now => self.now.push_back(frame),
+            _ => self.ordered.push_back(frame),
         }
         Ok(())
     }
 
-    /// Writes what the socket takes at `now`: the frame begun, then the
-    /// next in line, until the socket is full or nothing may go.
+    /// Writes what the socket takes at `now`: what it still holds, then
+    /// the next in line, until the socket is full or nothing may go.
     pub fn pump<S: Transport>(&mut self, framed: &mut Framed<S>, now: Instant) -> Result<(), ProtocolError> {
         loop {
-            if let Some(ordered) = self.begun {
-                if !framed.flush()? {
-                    if now.saturating_duration_since(self.moved) >= self.patience {
-                        return Err(ProtocolError::Stalled("nothing got through for as long as a connection waits"));
-                    }
-                    return Ok(());
+            // Whether or not a frame of ours is in it: a pong the
+            // WebSocket put off while reading waits for this too.
+            if !framed.flush()? {
+                if !std::mem::replace(&mut self.full, true) {
+                    self.moved = now;
                 }
-                self.begun = None;
+                if now.saturating_duration_since(self.moved) >= self.patience {
+                    return Err(ProtocolError::Stalled("nothing got through for as long as a connection waits"));
+                }
+                return Ok(());
+            }
+            self.full = false;
+            if let Some(ordered) = self.begun.take() {
                 self.written += usize::from(ordered);
             }
             let (frame, ordered) = if let Some(frame) = self.now.pop_front() {
@@ -144,7 +167,6 @@ impl Sender {
             };
             framed.begin(frame)?;
             self.begun = Some(ordered);
-            self.moved = now;
         }
     }
 
@@ -154,10 +176,10 @@ impl Sender {
         self.pace.answered(id, now);
     }
 
-    /// The socket has no room for the rest of a frame: whoever waits asks
+    /// The socket has no room for what is left for it: whoever waits asks
     /// `poll` for room, and says so here when it comes.
     pub fn blocked(&self) -> bool {
-        self.begun.is_some()
+        self.full
     }
 
     /// `poll` said the socket takes bytes again.
@@ -169,13 +191,13 @@ impl Sender {
     /// waits for room. Whoever waits wakes by then and pumps, which ends
     /// the connection if the time is up.
     pub fn patience_left(&self, now: Instant) -> Option<Duration> {
-        self.begun.map(|_| self.patience.saturating_sub(now.saturating_duration_since(self.moved)))
+        self.full.then(|| self.patience.saturating_sub(now.saturating_duration_since(self.moved)))
     }
 
     /// Nothing waits to be written and nothing is half written — bulk
     /// aside, which waits for answers, not for the socket.
     pub fn clear(&self) -> bool {
-        self.begun.is_none() && self.now.is_empty() && self.ordered.is_empty()
+        !self.full && self.begun.is_none() && self.now.is_empty() && self.ordered.is_empty()
     }
 
     /// How many frames said in order have gone out whole since the last
@@ -192,20 +214,21 @@ impl Sender {
 
     /// Writes out what waits — bulk aside — and waits for it, up to
     /// `patience` a write: for a connection about to close that still owes
-    /// the other side its last words. The socket blocks from here on.
+    /// the other side its last words. The socket blocks from here on, and
+    /// its own timeout is the clock.
     pub fn finish<S: Transport>(&mut self, framed: &mut Framed<S>, patience: Duration) -> Result<(), ProtocolError> {
         framed.set_nonblocking(false)?;
         framed.set_write_timeout(Some(patience))?;
         self.bulk.clear();
-        let now = Instant::now();
-        while !self.clear() {
-            self.pump(framed, now)?;
-            if self.blocked() {
-                // A blocking socket that would not flush timed out.
+        loop {
+            // On a socket that blocks, a flush that did not finish timed out.
+            if !framed.flush()? {
                 return Err(ProtocolError::Stalled("the last words were not taken"));
             }
+            let Some(frame) = self.now.pop_front().or_else(|| self.ordered.pop_front()) else { return Ok(()) };
+            self.waiting -= frame.len();
+            framed.begin(frame)?;
         }
-        Ok(())
     }
 }
 
@@ -324,7 +347,7 @@ mod tests {
         let (mut ours, _theirs) = pair();
         let start = Instant::now();
         let mut sender = Sender::new(Duration::from_secs(30), start);
-        sender.queue(&ours, &paste(1, 2 * 1024 * 1024)).unwrap();
+        assert!(sender.queue(&ours, &paste(1, 2 * 1024 * 1024)).unwrap());
         sender.pump(&mut ours, start).unwrap();
         assert_eq!(sender.patience_left(start), Some(Duration::from_secs(30)));
         sender.pump(&mut ours, start + Duration::from_secs(29)).unwrap();
@@ -336,8 +359,59 @@ mod tests {
 
         let (ours, _theirs) = pair();
         let mut sender = Sender::new(PATIENCE, start);
-        let big = paste(1, 8 * 1024 * 1024);
-        let flood = (0..9).map(|_| sender.queue(&ours, &big)).find(Result::is_err);
+        let big = paste(1, 30 * 1024 * 1024);
+        let flood = (0..5).map(|_| sender.queue(&ours, &big)).find(Result::is_err);
         assert!(matches!(flood, Some(Err(ProtocolError::Stalled(_)))));
+    }
+
+    /// A message the other end would not read is not sent: it is refused
+    /// here, and the connection goes on.
+    #[test]
+    fn a_message_larger_than_any_may_be_is_refused_not_sent() {
+        let (mut ours, mut theirs) = pair();
+        let mut sender = Sender::new(PATIENCE, Instant::now());
+        assert!(!sender.queue(&ours, &paste(1, MAX_MESSAGE + 1)).unwrap());
+        assert!(sender.clear());
+        assert!(sender.queue(&ours, &paste(2, 1)).unwrap());
+        assert_eq!(read(&mut sender, &mut ours, &mut theirs, 1), "input2");
+    }
+
+    /// What the WebSocket owes by itself — a pong for a ping read while
+    /// the socket was full — is asked room for like a frame of ours, and
+    /// goes out with the next pump.
+    #[test]
+    fn a_pong_put_off_by_a_full_socket_is_sent_when_there_is_room() {
+        let (mut ours, mut theirs) = pair();
+        let mut sender = Sender::new(PATIENCE, Instant::now());
+        // Our socket is full of a paste nobody reads yet.
+        sender.queue(&ours, &paste(1, 2 * 1024 * 1024)).unwrap();
+        sender.pump(&mut ours, Instant::now()).unwrap();
+        assert!(sender.blocked());
+        let mut theirs_sender = Sender::new(PATIENCE, Instant::now());
+        theirs_sender.ping().unwrap();
+        theirs.set_nonblocking(true).unwrap();
+        theirs_sender.pump(&mut theirs, Instant::now()).unwrap();
+        // We read the ping; its pong cannot go yet.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ours.take_heard() {
+            assert!(matches!(ours.recv::<ClientMessage>().unwrap(), Recv::Idle));
+            assert!(Instant::now() < deadline, "the ping never came");
+        }
+        // They read the paste, and then find the pong behind it.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut got = false;
+        theirs.take_heard();
+        while !(got && theirs.take_heard()) {
+            sender.pump(&mut ours, Instant::now()).unwrap();
+            match theirs.recv::<ClientMessage>().unwrap() {
+                Recv::Message(_) => {
+                    got = true;
+                    theirs.take_heard();
+                }
+                Recv::Idle => std::thread::sleep(Duration::from_millis(1)),
+            }
+            assert!(Instant::now() < deadline, "no pong after the paste");
+        }
+        assert!(!sender.blocked());
     }
 }

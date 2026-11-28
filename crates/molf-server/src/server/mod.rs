@@ -22,8 +22,8 @@ use std::{
 
 use molf_platform::wake::{self, WakeReader};
 use molf_proto::{
-    CallError, CallResult, ClientMessage, Framed, ProtocolError, Recv, RefusedReason, Role, ScreenDelta, ServerHello,
-    ServerMessage, SessionId, Theme, Transport, Update, send::Sender,
+    CallError, CallResult, ClientMessage, ErrorCode, Framed, ProtocolError, Recv, RefusedReason, Reply, Role,
+    ScreenDelta, ServerHello, ServerMessage, SessionId, SessionMeta, Theme, Transport, Update, send::Sender,
 };
 
 use crate::{entry::Entry, hub::Hub, net::Peer, registry::Outbox, tracker::ScreenTracker};
@@ -99,10 +99,24 @@ struct Connection {
     uploads: HashMap<u64, files::Incoming>,
     /// Who types on this connection, if it said (D361): input is taken
     /// once per typist, whatever connection it comes on.
-    typist: Option<u64>,
-    /// The typist's input was taken up to here since it was last told.
-    taken: Option<u64>,
+    typist: Option<Arc<crate::hub::Taken>>,
+    /// The typist's input was taken up to here, session by session, since
+    /// it was last told.
+    taken: HashMap<SessionId, u64>,
+    /// Titles and bells not yet sent (PR6): what came one after another,
+    /// merged — the latest title of a session, whether its bell rang — and
+    /// sent at a pace ([`META_PACE`]), so that a program that changes its
+    /// title a thousand times a second sends twenty, not a queue that a
+    /// slow link never gets to the end of.
+    metas: Vec<SessionMeta>,
+    metas_sent: Instant,
 }
+
+/// How often titles and bells go to a client. By time, not by whether the
+/// socket has room: through `ssh` the socket has room for megabytes the
+/// link has not carried (D359), and a title is a state as a screen is —
+/// only the latest matters. Twenty a second is more than anybody reads.
+const META_PACE: Duration = Duration::from_millis(50);
 
 /// How long a connection being ended waits for the socket to take the
 /// answer that says why.
@@ -164,7 +178,9 @@ fn serve_opened<S: Transport>(
         theme: None,
         uploads: HashMap::new(),
         typist: None,
-        taken: None,
+        taken: HashMap::new(),
+        metas: Vec::new(),
+        metas_sent: Instant::now(),
     };
     let ended = handshake(stream).and_then(|framed| {
         shaken();
@@ -223,17 +239,39 @@ impl Connection {
                 }
             }
             // Once for all the input that came together (D361).
-            if let Some(upto) = self.taken.take() {
-                sender.queue(&framed, &ServerMessage::Update(Update::InputTaken { upto }))?;
+            for (session, upto) in self.taken.drain() {
+                sender.queue(&framed, &ServerMessage::Update(Update::InputTaken { session, upto }))?;
                 self.outbox.counted();
             }
+            // Room made since the last turn is known before anything is
+            // decided by it.
+            self.pump(&mut sender, &mut framed)?;
             // Replies and updates queued by anybody, in the order queued.
             // Each goes out as it is queued while the socket has room: the
             // first of many is not kept until the last is encoded.
             while let Ok(message) = receiver.try_recv() {
-                sender.queue(&framed, &message)?;
+                match message {
+                    // A title or a bell waits here for its turn, merged
+                    // with the next of its session.
+                    ServerMessage::Update(Update::Meta(meta)) => self.keep_meta(meta),
+                    message => {
+                        // In its place among the rest: whatever comes
+                        // after a title was said after it.
+                        self.send_metas(&mut sender, &framed)?;
+                        self.say(&mut sender, &framed, message)?;
+                    }
+                }
                 if !sender.blocked() {
                     self.pump(&mut sender, &mut framed)?;
+                }
+            }
+            let mut next_due = None;
+            if !self.metas.is_empty() {
+                let since = self.metas_sent.elapsed();
+                if since >= META_PACE {
+                    self.send_metas(&mut sender, &framed)?;
+                } else {
+                    next_due = Some(META_PACE - since);
                 }
             }
             self.pump(&mut sender, &mut framed)?;
@@ -244,9 +282,12 @@ impl Connection {
             // made — a write that emptied the queue just after screens
             // were passed over would leave them unsent with nobody to
             // wake this thread.
-            let mut next_due = None;
             if sender.clear() {
-                next_due = self.push_screens(&framed, &mut sender)?;
+                let screens = self.push_screens(&framed, &mut sender)?;
+                next_due = match (next_due, screens) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
                 self.pump(&mut sender, &mut framed)?;
             }
             let now = Instant::now();
@@ -265,6 +306,60 @@ impl Connection {
                 sender.writable(Instant::now());
             }
         }
+    }
+
+    /// One of the outbox's messages, into the sender. One larger than a
+    /// message may be is not sent — the client's WebSocket would end the
+    /// connection over it: an answer is replaced by the refusal, anything
+    /// else is dropped and said in the log.
+    fn say<S: Transport>(
+        &self,
+        sender: &mut Sender,
+        framed: &Framed<S>,
+        message: ServerMessage,
+    ) -> Result<(), ProtocolError> {
+        if sender.queue(framed, &message)? {
+            return Ok(());
+        }
+        match message {
+            ServerMessage::Reply(reply) => {
+                let refusal = CallResult::Error(CallError::new(ErrorCode::TooLarge));
+                sender.queue(framed, &ServerMessage::Reply(Reply { id: reply.id, result: refusal }))?;
+            }
+            _ => {
+                tracing::warn!(client = self.client, "a message too large to send was dropped");
+                self.outbox.delivered(1);
+            }
+        }
+        Ok(())
+    }
+
+    /// A title or a bell: merged into what waits of its session and
+    /// incarnation.
+    fn keep_meta(&mut self, meta: SessionMeta) {
+        let same =
+            self.metas.iter_mut().find(|kept| kept.session == meta.session && kept.incarnation == meta.incarnation);
+        match same {
+            Some(kept) => {
+                kept.bell |= meta.bell;
+                if meta.title.is_some() {
+                    kept.title = meta.title;
+                }
+                // One message where there were two.
+                self.outbox.delivered(1);
+            }
+            None => self.metas.push(meta),
+        }
+    }
+
+    fn send_metas<S: Transport>(&mut self, sender: &mut Sender, framed: &Framed<S>) -> Result<(), ProtocolError> {
+        if !self.metas.is_empty() {
+            self.metas_sent = Instant::now();
+        }
+        for meta in std::mem::take(&mut self.metas) {
+            self.say(sender, framed, ServerMessage::Update(Update::Meta(meta)))?;
+        }
+        Ok(())
     }
 
     /// Writes what the socket takes, and counts what went.
@@ -340,7 +435,9 @@ impl Connection {
             // Said once: a connection has one typist, and a client that
             // changed its mind about who it is has only confused itself.
             ClientMessage::Typing { typist } => {
-                self.typist.get_or_insert(typist);
+                if self.typist.is_none() {
+                    self.typist = Some(self.hub.typist(typist));
+                }
             }
             ClientMessage::Ack { session, generation } => {
                 if let Some(attachment) = self.attachments.get_mut(&session)

@@ -216,3 +216,39 @@ fn a_keystroke_is_not_held_up_by_a_file() {
     // time, of the megabyte these seconds carry — so the bound is loose.
     assert!(measured.carried > link.rate as f64 * 0.3, "the file keeps going: {} B/s", measured.carried);
 }
+
+/// A program that changes its title and rings its bell as fast as it can
+/// says more than a slow link carries. Its titles are merged while the
+/// socket is full — the latest wins — so the screens of other sessions
+/// still come; queued one by one, they kept every screen behind a line
+/// that only grew, until the connection was ended for it.
+#[test]
+fn a_flood_of_titles_does_not_hold_up_screens() {
+    let patience = Duration::from_secs(10);
+    let link = Link { name: "", rate: mbit(1), delay: Duration::from_millis(20), swallowed: SSH };
+    let daemon = start();
+    let near = connect(&daemon);
+    let afar = connect_over(&daemon, link);
+    assert!(matches!(afar.call(Call::Subscribe), CallResult::State(_)), "told of every session");
+    let spew = "i=0; while :; do i=$((i+1)); printf '\\033]0;title %s\\007\\007' $i; done";
+    let loud = near.spawn_program(&common::tmp(), Some(common::sh()), &["-c", spew]);
+    let session = near.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "cat"]);
+    let mut replica = afar.attach(session.id);
+    assert!(echo(&afar, &afar, &session, &mut replica, "ready ", WAIT).is_some(), "the session echoes");
+    // The flood has had its seconds to pile up.
+    std::thread::sleep(Duration::from_secs(2));
+    let mut times = Times::default();
+    for round in 0..4 {
+        times.0.push(echo(&afar, &afar, &session, &mut replica, &format!("t{round:03} "), patience));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let worst = times.worst(patience);
+    assert!(worst < Duration::from_secs(2), "typed while titles flood: {worst:?}");
+    assert!(afar.client.is_connected());
+    // And the titles still come: the latest, not all of them.
+    let titled = afar.wait_for(|update| match update {
+        Update::Meta(meta) if meta.session == loud.id => meta.title.clone(),
+        _ => None,
+    });
+    assert!(titled.is_some_and(|title| title.starts_with("title ")));
+}

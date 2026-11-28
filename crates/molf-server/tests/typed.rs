@@ -50,7 +50,12 @@ fn what_was_typed_into_a_dead_link_arrives_with_the_next_connection() {
     near.settle(session.id, &mut replica);
     assert!(!text_of(&replica).contains("two"), "the link is cut");
 
+    // Nothing goes again until the new connection shows the session: then
+    // it lands as typing there does.
     let (second, _cut) = connect_as(&daemon, &typist);
+    near.settle(session.id, &mut replica);
+    assert!(!text_of(&replica).contains("two"), "not before its session is attached");
+    second.attach(session.id);
     assert!(near.wait_for_text(session.id, &mut replica, "one two three"), "{}", text_of(&replica));
     type_word(&second, &session, "four");
     assert!(near.wait_for_text(session.id, &mut replica, "one two three four"), "{}", text_of(&replica));
@@ -75,6 +80,7 @@ fn what_the_daemon_took_is_not_typed_twice() {
     type_word(&first, &session, "one ");
     assert!(near.wait_for_text(session.id, &mut replica, "one"));
 
+    // Typed there before attaching: what goes again goes just before it.
     let (second, _cut) = connect_as(&daemon, &typist);
     type_word(&second, &session, "two");
     assert!(near.wait_for_text(session.id, &mut replica, "one two"), "{}", text_of(&replica));
@@ -84,4 +90,74 @@ fn what_the_daemon_took_is_not_typed_twice() {
     // too: what comes on it late changes nothing.
     std::thread::sleep(Duration::from_millis(50));
     drop(first);
+}
+
+/// A paste larger than a message may be is refused to whoever pasted it,
+/// in the daemon's own words, and never sent: the daemon would end the
+/// connection over it, and sent again with the next connection it would
+/// end that one too. The connection goes on.
+#[test]
+fn a_paste_too_large_for_the_wire_is_refused_and_the_connection_lives() {
+    let daemon = start();
+    let peer = connect(&daemon);
+    let session = peer.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "cat"]);
+    let mut replica = peer.attach(session.id);
+    let huge = InputEvent::Paste { data: vec![b'x'; molf_proto::MAX_MESSAGE + 1] };
+    let id = peer.client.input(session.id, session.incarnation, huge);
+    let refused = peer.wait_for(|update| match update {
+        Update::InputRejected { input_id, error, .. } if *input_id == id => Some(error.code),
+        _ => None,
+    });
+    assert_eq!(refused, Some(ErrorCode::TooLarge));
+    type_word(&peer, &session, "after");
+    assert!(peer.wait_for_text(session.id, &mut replica, "after"));
+    assert!(peer.client.is_connected());
+}
+
+/// A link that died says nothing, and a few keys do not fill a socket: a
+/// connection that expects the daemon's word on what was typed asks
+/// whether it is there, and ends when nothing comes — in time for the
+/// next one to bring what was typed.
+#[test]
+fn a_silent_link_is_found_out_while_the_typing_is_still_fresh() {
+    let daemon = start();
+    let near = connect(&daemon);
+    let session = near.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "cat"]);
+    let mut replica = near.attach(session.id);
+    let typist = Arc::new(Typist::default());
+    let quick = molf_client::Liveness { quiet: Duration::from_millis(200), gone: Duration::from_millis(300) };
+    let over = |cut: bool| {
+        let (stream, link) = stream_over(&daemon, FAST);
+        if cut {
+            link.both();
+        }
+        let hello = ClientHello::new("test-afar", Role::WindowAfar);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let connected = molf_client::over(stream, Encoding::MessagePack, hello);
+        (connected, tx, rx, link)
+    };
+    let (connected, tx, events, cut) = over(false);
+    let (framed, hello) = connected.expect("connect");
+    let sink = Box::new(move |event| {
+        let _ = tx.send(event);
+    });
+    let first = molf_client::Client::start_with(framed, hello, sink, typist.clone(), quick).expect("client");
+    // Idle, it is asked nothing and stays.
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(first.is_connected(), "nothing was expected of the daemon");
+    cut.both();
+    first.input(session.id, session.incarnation, InputEvent::Text { text: "typed".into() });
+    let ended = std::time::Instant::now() + Duration::from_secs(5);
+    let closed = loop {
+        match events.recv_timeout(Duration::from_millis(50)) {
+            Ok(molf_client::Event::Closed { .. }) => break true,
+            _ if std::time::Instant::now() > ended => break false,
+            _ => {}
+        }
+    };
+    assert!(closed, "a daemon that answers nothing is gone");
+
+    let (second, _cut) = connect_as(&daemon, &typist);
+    second.attach(session.id);
+    assert!(near.wait_for_text(session.id, &mut replica, "typed"), "{}", text_of(&replica));
 }

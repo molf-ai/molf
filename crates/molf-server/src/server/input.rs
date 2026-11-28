@@ -27,21 +27,21 @@ impl Connection {
         }
     }
 
+    /// A typist's input lands once (D361): what it sent again on a new
+    /// connection because the old one broke before the daemon could say
+    /// "taken" is dropped here — and said taken again, which is the answer
+    /// that client missed. Whatever becomes of an input in `deliver` —
+    /// typed, refused — it is taken: sent once more it would fare the same
+    /// or, worse, differently.
     pub(super) fn input(&mut self, input: Input) {
+        let Some(typist) = self.typist.clone() else { return self.deliver(input) };
+        let (session, id) = (input.session(), input.input_id());
+        let upto = typist.once(session, id, || self.deliver(input));
+        self.taken.insert(session, upto);
+    }
+
+    fn deliver(&mut self, input: Input) {
         let (input_id, session_id, incarnation) = (input.input_id(), input.session(), input.incarnation());
-        // A typist's input lands once (D361): what it sent again on a new
-        // connection because the old one broke before the daemon could say
-        // "taken" is dropped here — and said taken again, which is the
-        // answer that client missed. Whatever becomes of an input below —
-        // typed, refused — it is taken: sent once more it would fare the
-        // same or, worse, differently.
-        if let Some(typist) = self.typist {
-            let (new, upto) = self.hub.takes_input(typist, input_id);
-            self.taken = Some(upto);
-            if !new {
-                return;
-            }
-        }
         // A key let go and a focus change carry nothing the person meant to
         // deliver: refused, they made a toast per keystroke after `exit` —
         // the Enter that ended the shell is let go a moment later (D217).

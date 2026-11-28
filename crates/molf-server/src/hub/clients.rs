@@ -1,9 +1,12 @@
 //! Connections and what they asked for: the list, the watch, the GUI seat
 //! (A4, DM8, TR3).
 
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
-use molf_proto::{CallError, CallResult, DaemonState, RefusedReason, SessionInfo, Update, WirePath};
+use molf_proto::{CallError, CallResult, DaemonState, RefusedReason, SessionId, SessionInfo, Update, WirePath};
 
 use super::Hub;
 use crate::{
@@ -14,29 +17,44 @@ use crate::{
     settings::extra_keys,
 };
 
-/// The most typists remembered. Each is two numbers, and a client makes
+/// The most typists remembered. Each is a few numbers, and a client makes
 /// one per host for its life; this is only so that nobody can make the
 /// daemon remember without end. Forgetting them all costs one thing: a
 /// client that reconnects at that very moment may have a line typed twice.
 const TYPISTS: usize = 65536;
 
+/// What the daemon remembers of one typist (D361): the last input it took
+/// from it, session by session. Every connection of that typist holds the
+/// same one.
+#[derive(Default)]
+pub struct Taken(Mutex<HashMap<SessionId, u64>>);
+
+impl Taken {
+    /// Input `id` for `session`: `take` deals with it — unless it was
+    /// taken already — and the last taken for that session is returned
+    /// either way. Under one lock, the dealing included: two connections
+    /// of one typist — the one that broke, not yet known to have, and the
+    /// one after it — may bring input at once, and whichever asked first
+    /// must also reach the session first, or two keys change places.
+    pub fn once(&self, session: SessionId, id: u64, take: impl FnOnce()) -> u64 {
+        let mut taken = self.0.lock().unwrap();
+        let last = taken.entry(session).or_insert(0);
+        if id > *last {
+            *last = id;
+            take();
+        }
+        *taken.get(&session).unwrap_or(&id)
+    }
+}
+
 impl Hub {
-    /// Whether input `id` of `typist` is new to this start of the daemon,
-    /// and the last of its input taken either way (D361). Asked and noted
-    /// under one lock: two connections of one typist — the one that broke,
-    /// not yet known to have, and the one after it — may bring the same
-    /// input at once.
-    pub fn takes_input(&self, typist: u64, id: u64) -> (bool, u64) {
+    /// What this start of the daemon remembers of `typist`.
+    pub fn typist(&self, typist: u64) -> Arc<Taken> {
         let mut typists = self.typists.lock().unwrap();
         if typists.len() >= TYPISTS && !typists.contains_key(&typist) {
             typists.clear();
         }
-        let last = typists.entry(typist).or_insert(0);
-        let new = id > *last;
-        if new {
-            *last = id;
-        }
-        (new, *last)
+        typists.entry(typist).or_default().clone()
     }
 
     pub fn add_client(&self, outbox: Outbox, peer: Option<Peer>) -> Option<u64> {

@@ -203,6 +203,26 @@ pub enum Recv<T> {
     Idle,
 }
 
+/// The most one message may be on the wire, in bytes: what both ends tell
+/// their WebSocket to read, and what neither sends more than (`send`). A
+/// session takes 32 MiB of input at once (`molf-session`), and a paste
+/// that size has to get there to be refused in the session's own words;
+/// what does not fit here is refused before it is sent, to whoever said
+/// it — a frame the other end will not read ends the connection, and sent
+/// again by a client that keeps its input (D361) it would end the next
+/// one too.
+pub const MAX_MESSAGE: usize = 40 * 1024 * 1024;
+
+#[cfg(feature = "framing")]
+/// What both ends tell tungstenite: one frame a message, up to
+/// [`MAX_MESSAGE`]. Its own defaults disagree with each other — 16 MiB a
+/// frame, 64 MiB a message — and with what a session takes.
+pub fn websocket() -> tungstenite::protocol::WebSocketConfig {
+    tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE))
+        .max_frame_size(Some(MAX_MESSAGE))
+}
+
 #[cfg(feature = "framing")]
 /// One message, encoded: what `Framed::frame` makes and `Framed::begin`
 /// takes.
@@ -210,6 +230,12 @@ pub struct Frame(tungstenite::Message);
 
 #[cfg(feature = "framing")]
 impl Frame {
+    /// A WebSocket ping: the other end's WebSocket answers it by itself,
+    /// with the next thing it writes.
+    pub fn ping() -> Self {
+        Self(tungstenite::Message::Ping(Default::default()))
+    }
+
     /// Its bytes, without the WebSocket's few around them.
     pub fn len(&self) -> usize {
         self.0.len()
@@ -229,12 +255,15 @@ impl Frame {
 pub struct Framed<S: std::io::Read + std::io::Write> {
     socket: tungstenite::WebSocket<S>,
     encoding: Encoding,
+    /// A frame of any kind came since `take_heard`: a message, a ping, a
+    /// pong.
+    heard: bool,
 }
 
 #[cfg(feature = "framing")]
 impl<S: std::io::Read + std::io::Write> Framed<S> {
     pub fn new(socket: tungstenite::WebSocket<S>, encoding: Encoding) -> Self {
-        Self { socket, encoding }
+        Self { socket, encoding, heard: false }
     }
 
     pub fn encoding(&self) -> Encoding {
@@ -274,8 +303,10 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
         }
     }
 
-    /// Writes what the socket still holds. `false`: it took no more, and
-    /// some is left — on a socket that does not block.
+    /// Writes what the socket still holds — the frame begun, and whatever
+    /// the WebSocket or what it runs over owes the other end by itself: a
+    /// pong, a TLS record. `false`: the socket took no more, and some is
+    /// left — on a socket that does not block.
     pub fn flush(&mut self) -> Result<bool, ProtocolError> {
         match self.socket.flush() {
             Ok(()) => Ok(true),
@@ -299,6 +330,7 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
                 }
                 Err(error) => return Err(map_ws_error(error)),
             };
+            self.heard = true;
             return match message {
                 tungstenite::Message::Text(text) => self.encoding.decode(text.as_bytes()).map(Recv::Message),
                 tungstenite::Message::Binary(bytes) => self.encoding.decode(&bytes).map(Recv::Message),
@@ -306,6 +338,13 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
                 _ => continue,
             };
         }
+    }
+
+    /// Whether anything at all came from the other end since this was last
+    /// asked — a message, or only its WebSocket's pong: the other end is
+    /// there.
+    pub fn take_heard(&mut self) -> bool {
+        std::mem::take(&mut self.heard)
     }
 
     /// The next message, waiting through any number of read timeouts.

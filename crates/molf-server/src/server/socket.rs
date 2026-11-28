@@ -115,7 +115,8 @@ pub(super) fn handshake<S: Transport>(stream: S) -> Result<Framed<S>, ProtocolEr
             .insert("sec-websocket-protocol", molf_proto::subprotocol(encoding).parse().expect("ascii"));
         Ok(response)
     };
-    let socket = tungstenite::accept_hdr(stream, negotiate).map_err(|e| ProtocolError::Handshake(e.to_string()))?;
+    let socket = tungstenite::accept_hdr_with_config(stream, negotiate, Some(molf_proto::wire::websocket()))
+        .map_err(|e| ProtocolError::Handshake(e.to_string()))?;
     let encoding: Encoding = chosen.expect("set by the handshake callback");
     Ok(Framed::new(socket, encoding))
 }

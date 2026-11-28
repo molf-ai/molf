@@ -67,7 +67,7 @@ pub use proxy::ProxyStatus;
 pub use screen::*;
 pub use session::*;
 pub use settings::*;
-pub use wire::{Encoding, ProtocolError};
+pub use wire::{Encoding, MAX_MESSAGE, ProtocolError};
 #[cfg(feature = "framing")]
 pub use wire::{Frame, Framed, RawSocket, Recv, Transport};
 

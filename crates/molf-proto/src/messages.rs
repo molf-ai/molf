@@ -163,9 +163,9 @@ pub enum ClientMessage {
     /// Who types on this connection (D361): a number the client made up
     /// once and says again on every connection it makes to this host. Its
     /// `Input`s are numbered in one row across those connections, and the
-    /// daemon remembers the last it took from this typist — so input sent
-    /// again after a connection broke lands once, and the daemon says how
-    /// far it got (`Update::InputTaken`). A client that says nothing here
+    /// daemon remembers, session by session, the last it took from this
+    /// typist — so input sent again after a connection broke lands once,
+    /// and the daemon says how far it got (`Update::InputTaken`). A client that says nothing here
     /// types as before: unnumbered to the daemon, nothing sent again.
     Typing {
         typist: u64,
@@ -724,15 +724,16 @@ pub enum Update {
         primary: bool,
         text: String,
     },
-    /// The daemon is stopping because it was told to. A client that sees this
-    /// does not start a new one (PR16).
-    /// Every `Input` of this connection's typist up to this number has
-    /// been taken — given to its session or refused: the client need not
-    /// keep them to send again (D361). Sent after input, at most once for
-    /// all that came together.
+    /// Every `Input` of this connection's typist for `session` up to this
+    /// number has been taken — given to the session or refused: the client
+    /// need not keep them to send again (D361). Sent after input, at most
+    /// once per session for all that came together.
     InputTaken {
+        session: SessionId,
         upto: u64,
     },
+    /// The daemon is stopping because it was told to. A client that sees this
+    /// does not start a new one (PR16).
     ShuttingDown,
     /// The daemon is leaving for another — a window brought its own build —
     /// and its sessions stay with their holders for the next one

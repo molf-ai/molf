@@ -99,13 +99,23 @@ pub struct Pace {
     path: [Option<Duration>; 2],
     /// When this stretch began.
     since: Option<Instant>,
+    /// When a piece was last sent or answered.
+    active: Option<Instant>,
     /// Readings on their way: one is enough to stop pausing for.
     readings: usize,
 }
 
 impl Default for Pace {
     fn default() -> Self {
-        Self { window: PIECE, in_flight: 0, flights: HashMap::new(), path: [None; 2], since: None, readings: 0 }
+        Self {
+            window: PIECE,
+            in_flight: 0,
+            flights: HashMap::new(),
+            path: [None; 2],
+            since: None,
+            active: None,
+            readings: 0,
+        }
     }
 }
 
@@ -138,10 +148,11 @@ impl Pace {
     /// The stretch ends when its time is up, by the clock alone: a
     /// reading taken early in it is as old as the stretch when it ends.
     fn turn(&mut self, now: Instant) {
+        let idle = now.saturating_duration_since(self.active.replace(now).unwrap_or(now));
         let age = now.saturating_duration_since(*self.since.get_or_insert(now));
-        if age >= AGE * 2 {
-            // Nothing was sent for so long that what is known is of
-            // another time: the link is met anew.
+        if idle >= AGE * 2 {
+            // Nothing was sent or answered for so long that what is known
+            // is of another time: the link is met anew.
             self.path = [None; 2];
             self.window = PIECE;
             self.since = Some(now);

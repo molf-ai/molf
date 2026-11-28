@@ -33,6 +33,7 @@
 
 mod agents;
 mod clients;
+pub use clients::Taken;
 mod events;
 mod holders;
 mod net;
@@ -120,7 +121,7 @@ pub struct Hub {
 
     // input
     /// The last input taken from each typist (D361, `clients.rs`).
-    typists: Mutex<HashMap<u64, u64>>,
+    typists: Mutex<HashMap<u64, Arc<clients::Taken>>>,
 
     // restore
     /// Sessions on disk, to come back after a reboot (`restore.rs`).

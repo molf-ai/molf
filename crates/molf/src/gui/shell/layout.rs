@@ -420,6 +420,7 @@ impl Shell {
         let effects = self.layout.core.listed(host, self.table.sessions(), self.launch.start_dir.clone());
         let table = &self.table;
         self.views.retain(|id, _| id.host != host || table.contains(*id));
+        self.pictures_named(cx);
         self.carry_out_layout(effects, cx);
         for tab in self.layout.model().sessions().into_iter().filter(|s| s.host == host) {
             self.ensure_view(tab, cx);

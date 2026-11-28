@@ -133,6 +133,10 @@ fn pictures_are_on_until_the_file_says_no() {
     let images = daemon.settings().terminal.images.clone();
     assert!(images.enabled);
     assert_eq!(images.storage_bytes(), 64 * 1024 * 1024);
+    // The window's half: whether it shows them, and how much it keeps.
+    let gui = Store::<GuiSettings>::open(temp.path().join("settings.json"), Platform::Linux);
+    assert!(gui.settings().terminal.images.show);
+    assert_eq!(gui.settings().terminal.images.cache_mb, 128);
 
     fs::write(&file, r#"{ "terminal": { "images": { "enabled": false } } }"#).unwrap();
     let daemon = Store::<DaemonSettings>::open(&file, Platform::Linux);
@@ -147,23 +151,37 @@ fn the_two_owners_share_no_key() {
     // "Two clients with different themes do not change the daemon's config":
     // nothing a window owns exists in daemon.json, so there is nothing for a
     // window's preference to overwrite there.
-    let leaves = |tree: &serde_json::Value| {
-        let mut out = Vec::new();
-        for (section, value) in tree.as_object().unwrap() {
-            match value.as_object() {
-                Some(object) => out.extend(object.keys().map(|key| format!("{section}.{key}"))),
-                None => out.push(section.clone()),
+    //
+    // A key is a value, however deep: a section both files have — `voice`,
+    // `terminal`, and under it `images` (D363: whether the daemon takes
+    // pictures, whether this window shows them) — is a heading, and names
+    // nothing either side could set for the other.
+    fn leaves(prefix: &str, tree: &serde_json::Value, out: &mut Vec<String>) {
+        match tree.as_object() {
+            Some(object) if !object.is_empty() => {
+                for (key, value) in object {
+                    let path = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
+                    leaves(&path, value, out);
+                }
             }
+            _ => out.push(prefix.to_string()),
         }
+    }
+    let of = |tree: &serde_json::Value| {
+        let mut out = Vec::new();
+        leaves("", tree, &mut out);
         out
     };
-    let gui = leaves(&document::defaults::<GuiSettings>(Platform::Linux));
-    let daemon = leaves(&document::defaults::<DaemonSettings>(Platform::Linux));
+    let gui = of(&document::defaults::<GuiSettings>(Platform::Linux));
+    let daemon = of(&document::defaults::<DaemonSettings>(Platform::Linux));
     for key in &gui {
         assert!(!daemon.contains(key), "{key} has two owners");
     }
     assert!(gui.contains(&"terminal.font_size".to_string()));
     assert!(daemon.contains(&"terminal.scrollback".to_string()));
+    assert!(gui.contains(&"terminal.images.show".to_string()));
+    assert!(daemon.contains(&"terminal.images.enabled".to_string()));
+    assert!(daemon.contains(&"voice.gemini.api_key".to_string()), "a value three deep is a key too");
 }
 
 #[test]

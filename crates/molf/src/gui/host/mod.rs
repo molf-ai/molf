@@ -227,6 +227,7 @@ impl Shell {
         let changes = self.table.drop_host(host);
         self.carry_out_table(changes, cx);
         self.views.retain(|key, _| key.host != host);
+        self.pictures_forget(host, cx);
         if self.settings_host == host {
             self.settings_host = LOCAL;
         }

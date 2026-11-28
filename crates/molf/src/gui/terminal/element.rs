@@ -36,7 +36,10 @@ use molf_client::{
 };
 use molf_proto::{Cell, CellPixels, Cells, CursorShape, Line, Span, Theme, attrs};
 
-use super::view::TerminalView;
+use super::{
+    picture::{self, Layer, Painted, What},
+    view::TerminalView,
+};
 
 /// Line height as a multiple of the font size. The engine thinks in rows, so
 /// this is what turns a panel's height into a row count (T3).
@@ -132,6 +135,14 @@ pub struct Snapshot {
     /// (D330): a grey caption on its blank row, in the terminal's face.
     pub marks: Vec<(u64, SharedString)>,
     pub mark_color: Hsla,
+    /// The pictures standing on the rows held (T16), in the order to draw
+    /// them, by absolute row like everything else here.
+    pub pictures: Vec<Painted>,
+    /// What stands where a picture is still on its way: a frame, a pale
+    /// fill, and a bar for how much of it came — the theme's colours.
+    pub picture_frame: Hsla,
+    pub picture_fill: Hsla,
+    pub picture_bar: Hsla,
 }
 
 /// What the element keeps between frames, owned by the view.
@@ -598,8 +609,73 @@ impl Element for TerminalElement {
             )
         };
         let fg = color(self.snapshot.colours.fg);
+        let snapshot = &self.snapshot;
+        // A rectangle of the picture's arithmetic, in the window: from the
+        // top of the first row drawn, which is `shift` above the panel.
+        let on_screen = |rect: picture::Rect| {
+            Bounds::new(
+                point(bounds.origin.x + px(rect.x), bounds.origin.y + px(rect.y) - shift),
+                size(px(rect.width), px(rect.height)),
+            )
+        };
+        // The pictures of one layer, each where its cells are, and where
+        // those were — for what must be drawn over them again.
+        let pictures = |layer: Layer, window: &mut Window| -> Vec<Bounds<Pixels>> {
+            let cell = (f32::from(metrics.cell_width), f32::from(metrics.line_height));
+            let mut drawn = Vec::new();
+            for painted in snapshot.pictures.iter().filter(|painted| picture::layer(painted.placement.z) == layer) {
+                let place = picture::place(&painted.placement, snapshot.offset, cell);
+                let cells = on_screen(place.cells);
+                if !cells.intersects(&bounds) {
+                    continue;
+                }
+                match &painted.what {
+                    What::Picture(image) => {
+                        // The texture: the picture and its edge around it.
+                        let texture = image.size(0);
+                        let whole = picture::whole(
+                            place.shown,
+                            painted.placement.source,
+                            (texture.width.0.max(0) as u32, texture.height.0.max(0) as u32),
+                        );
+                        let Some(whole) = whole else { continue };
+                        // The part shown is what of the whole picture falls
+                        // into the rectangle it is shown in.
+                        let outcome = window.paint_image(
+                            on_screen(place.shown),
+                            on_screen(whole),
+                            gpui_kit::Corners::default(),
+                            image.clone(),
+                            0,
+                            false,
+                        );
+                        if let Err(error) = outcome {
+                            tracing::debug!("a picture was not painted: {error}");
+                        }
+                    }
+                    What::Coming(part) => {
+                        window.paint_quad(fill(cells, snapshot.picture_fill));
+                        window.paint_quad(outline(cells, snapshot.picture_frame, gpui_kit::BorderStyle::Solid));
+                        if let Some(part) = part {
+                            let height = px(2.).min(cells.size.height);
+                            let bar = Bounds::new(
+                                point(cells.origin.x, cells.origin.y + cells.size.height - height),
+                                size(cells.size.width * part.clamp(0.0, 1.0), height),
+                            );
+                            window.paint_quad(fill(bar, snapshot.picture_bar));
+                        }
+                    }
+                    What::Unusable => {
+                        window.paint_quad(outline(cells, snapshot.picture_frame, gpui_kit::BorderStyle::Solid));
+                    }
+                }
+                drawn.push(cells);
+            }
+            drawn
+        };
         window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
             window.paint_quad(fill(bounds, color(self.snapshot.colours.bg)));
+            pictures(Layer::BelowBackground, window);
             for (row, laid_out) in &layout.rows {
                 for background in &laid_out.backgrounds {
                     let origin = at(background.col, *row);
@@ -607,6 +683,7 @@ impl Element for TerminalElement {
                     window.paint_quad(fill(Bounds::new(origin, extent), color(background.color)));
                 }
             }
+            pictures(Layer::BelowText, window);
             for (rect, overlay) in &layout.overlays {
                 window.paint_quad(fill(*rect, *overlay));
             }
@@ -614,6 +691,17 @@ impl Element for TerminalElement {
                 for (col, shaped) in &laid_out.batches {
                     let _ = shaped.paint(at(*col, *row), metrics.line_height, TextAlign::Left, None, window, cx);
                 }
+            }
+            // A picture over the text is over the selection's tint too,
+            // which was drawn under the text: the tint goes on again, on
+            // the picture alone — a selection is seen on whatever it covers.
+            for covered in pictures(Layer::OverText, window) {
+                let covered = covered.intersect(&bounds);
+                window.with_content_mask(Some(gpui_kit::ContentMask { bounds: covered }), |window| {
+                    for (rect, overlay) in &layout.overlays {
+                        window.paint_quad(fill(*rect, *overlay));
+                    }
+                });
             }
             if let Some(underline) = layout.underline {
                 window.paint_quad(fill(underline, fg));

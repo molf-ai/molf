@@ -4651,6 +4651,7 @@ dependencies = [
  "gpui-kit",
  "i18n-embed",
  "i18n-embed-fl",
+ "image",
  "intl-memoizer",
  "ksni",
  "molf-client",

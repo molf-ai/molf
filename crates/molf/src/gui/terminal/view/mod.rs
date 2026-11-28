@@ -30,6 +30,7 @@ use gpui_kit::{
 };
 use molf_client::{
     Client, ScreenReplica, Scroller, View as ScrollView, grid,
+    images::{Look, Rank},
     links::{self, Link},
     overscan,
     search::{self, Match},
@@ -43,6 +44,7 @@ use molf_proto::{
 use super::{
     element::{Geometry, RowCache, Snapshot, TerminalElement},
     keys,
+    picture::{self, Painted, What},
 };
 use molf_keymap::actions::{terminal::*, voice as voice_actions};
 
@@ -165,6 +167,15 @@ pub struct TerminalView {
     /// until committed (T4).
     marked: Option<String>,
     connected: bool,
+    /// The pictures this screen names now, each with how soon it is
+    /// wanted, as the shell was last told (D363): none while the tab is
+    /// out of sight, out of touch, or pictures are not shown here.
+    named: Vec<(u64, Rank)>,
+    /// When the frame of a picture still on its way is due
+    /// (`picture::SHOWN_AFTER`), as the last frame found it, and the wait
+    /// for it.
+    frame_due: Option<std::time::Instant>,
+    frame_wait: Option<gpui_kit::Task<()>>,
     /// Files on their way to the session's computer (D315).
     sending: Option<files::Sending>,
     /// Batches that did not arrive, by number, kept for Retry.
@@ -251,6 +262,9 @@ impl TerminalView {
             focus_events: None,
             marked: None,
             connected: true,
+            named: Vec::new(),
+            frame_due: None,
+            frame_wait: None,
             sending: None,
             failed: Default::default(),
             #[cfg(test)]
@@ -293,7 +307,128 @@ impl TerminalView {
 
     pub fn set_look(&mut self, look: TerminalLook, cx: &mut Context<Self>) {
         self.look = look;
+        self.name_pictures(cx);
         cx.notify();
+    }
+
+    // ------------------------------------------------------------ pictures (D363)
+
+    /// The pictures this screen names, as the shell was last told: what it
+    /// asks the daemon for.
+    pub fn pictures(&self) -> &[(u64, Rank)] {
+        &self.named
+    }
+
+    /// The pictures on the rows this view holds, the sooner wanted those a
+    /// row of which is in the picture now. None while nobody sees the tab,
+    /// while its daemon is out of touch — nothing can be asked of it, and
+    /// what is held is drawn all the same — and when pictures are not
+    /// shown here.
+    fn pictures_now(&self) -> Vec<(u64, Rank)> {
+        if !(self.on_view && self.connected && self.look.show_images) {
+            return Vec::new();
+        }
+        let screen = &self.replica.screen;
+        let (top, bottom) = (self.at.top, self.at.top + screen.rows.len() as u64);
+        let mut named: Vec<(u64, Rank)> = screen
+            .images
+            .iter()
+            .map(|image| (image.image, if image.on_rows(top, bottom) { Rank::OnView } else { Rank::Around }))
+            .collect();
+        // One placement of a picture on view makes the picture wanted now.
+        named.sort_unstable();
+        named.dedup_by_key(|(image, _)| *image);
+        named
+    }
+
+    /// Tells the shell when this screen names other pictures than it was
+    /// last told, or wants them sooner or later: after a screen, a scroll,
+    /// a look or a tab that changed. Nothing is said when nothing changed —
+    /// which is nearly every frame.
+    fn name_pictures(&mut self, cx: &mut Context<Self>) {
+        let named = self.pictures_now();
+        if named != self.named {
+            self.named = named;
+            shell::later(cx, |shell, cx| shell.pictures_named(cx));
+        }
+    }
+
+    /// What a frame draws of the pictures: those that are here, a frame
+    /// for those long enough on their way, nothing yet for the rest — and
+    /// when the first of those is due its frame.
+    fn painted(&mut self, cx: &App) -> Vec<Painted> {
+        self.frame_due = None;
+        if !self.look.show_images || self.replica.screen.images.is_empty() {
+            return Vec::new();
+        }
+        let now = cx.background_executor().now();
+        let shell = shell::shell(cx).read(cx);
+        let mut painted = Vec::new();
+        let mut frame_due: Option<std::time::Instant> = None;
+        for placement in &self.replica.screen.images {
+            let what = match shell.picture(self.host, placement.image) {
+                Look::Held(image) => What::Picture(image.clone()),
+                Look::Coming { since, got, size } => {
+                    let due = since + picture::SHOWN_AFTER;
+                    if now < due {
+                        frame_due = Some(frame_due.map_or(due, |sooner| sooner.min(due)));
+                        continue;
+                    }
+                    What::Coming(size.filter(|size| *size > 0).map(|size| got as f32 / size as f32))
+                }
+                Look::Unusable => What::Unusable,
+                // Gone: the next screen will not name it. Unknown: the
+                // shell has not heard of it yet, and will within the frame.
+                Look::Gone | Look::Unknown => continue,
+            };
+            painted.push(Painted { placement: *placement, what });
+        }
+        self.frame_due = frame_due;
+        painted
+    }
+
+    /// A picture not yet due its frame gets it when it is: nothing else
+    /// would draw this terminal again while the daemon is silent.
+    fn wait_for_frames(&mut self, cx: &mut Context<Self>) {
+        let Some(due) = self.frame_due else {
+            self.frame_wait = None;
+            return;
+        };
+        if self.frame_wait.is_some() {
+            return;
+        }
+        let wait = due.saturating_duration_since(cx.background_executor().now());
+        self.frame_wait = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |view, cx| {
+                view.frame_wait = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// What this frame would draw of the pictures: the placement's key and
+    /// a word for what stands there.
+    #[cfg(test)]
+    pub(crate) fn pictures_drawn(&mut self, window: &Window, cx: &App) -> Vec<(u64, String)> {
+        let snapshot = self.snapshot(window, cx);
+        snapshot
+            .pictures
+            .iter()
+            .map(|painted| {
+                let what = match &painted.what {
+                    What::Picture(image) => {
+                        // The picture's own size: its texture less the edge.
+                        let (size, edge) = (image.size(0), 2 * picture::EDGE as i32);
+                        format!("picture {}x{}", size.width.0 - edge, size.height.0 - edge)
+                    }
+                    What::Coming(None) => "coming".to_string(),
+                    What::Coming(Some(part)) => format!("coming {:.0}%", part * 100.0),
+                    What::Unusable => "unusable".to_string(),
+                };
+                (painted.placement.image, what)
+            })
+            .collect()
     }
 
     /// A bell flashes the frame; the dot on a tab nobody is looking at is the
@@ -374,6 +509,7 @@ impl TerminalView {
         if connected {
             self.attach(cx);
         }
+        self.name_pictures(cx);
         cx.notify();
     }
 
@@ -499,6 +635,8 @@ impl TerminalView {
             return;
         }
         self.on_view = on_view;
+        // A tab out of sight draws no frame to say so in.
+        self.name_pictures(cx);
         if on_view {
             self.letting_go = None;
             // Its first frame may have asked already, while it was still
@@ -796,6 +934,8 @@ impl TerminalView {
         // empty copy before the first screen has none, so a new tab is the
         // theme's background from its first frame, not black.
         let colours = self.look.colors.theme().under(screen.fg, screen.bg);
+        let pictures = self.painted(cx);
+        let screen = &self.replica.screen;
         Snapshot {
             rows,
             shift: at.fraction,
@@ -823,6 +963,12 @@ impl TerminalView {
                 .map(|molf_proto::Mark(row, kind)| (*row, super::mark::caption(kind).into()))
                 .collect(),
             mark_color: theme.muted_foreground,
+            pictures,
+            // A frame in the colours a border and a quiet surface have in
+            // this theme, the bar in the colour of quiet text.
+            picture_frame: theme.border,
+            picture_fill: theme.muted.opacity(0.4),
+            picture_bar: theme.muted_foreground,
         }
     }
 }
@@ -843,6 +989,10 @@ impl Render for TerminalView {
         let (border, bar_color, warning, popover, popover_text) =
             (theme.border, theme.scrollbar_thumb, theme.warning, theme.popover, theme.popover_foreground);
         let mut snapshot = self.snapshot(window, cx);
+        // The snapshot settled where the picture stands: which of its
+        // pictures are on view may have changed with it.
+        self.name_pictures(cx);
+        self.wait_for_frames(cx);
         // Where dictated text will go, while there is some (V5): the pill,
         // and the cursor in the recording colour.
         let (recording, pill) = {

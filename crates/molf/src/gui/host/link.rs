@@ -208,6 +208,10 @@ impl Shell {
             let now = std::time::SystemTime::now();
             match event {
                 DriverEvent::Connected(client, machine) => {
+                    // Which start of the daemon this is, before the views
+                    // attach and name its pictures (D363).
+                    let run = client.as_ref().map(|client| client.hello.run.clone());
+                    self.pictures_connected(host, run, cx);
                     let link = self.link_mut(host);
                     link.machine = *machine;
                     link.driver.set_client(client);
@@ -461,6 +465,7 @@ impl Shell {
         for (_, (view, _)) in self.views.iter().filter(|(k, _)| k.host == host) {
             view.update(cx, |view, cx| view.connection_changed(false, cx));
         }
+        self.pictures_interrupted(host);
     }
 }
 

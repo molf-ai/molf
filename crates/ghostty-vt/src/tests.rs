@@ -1573,6 +1573,22 @@ mod images {
         assert!(term.image_placements().is_empty());
     }
 
+    /// Only pixels sent in the stream are taken. A file, a temporary file
+    /// or shared memory would be read by the daemon, as itself and on its
+    /// own machine — which over `ssh` is not where the program runs.
+    #[test]
+    fn a_picture_named_by_a_file_is_refused() {
+        let (mut term, seen) = sized();
+        let file = std::env::temp_dir().join(format!("molf-picture-{}.rgba", std::process::id()));
+        std::fs::write(&file, rgba(2, 2)).unwrap();
+        for (id, medium) in [(1, "f"), (2, "t"), (3, "s")] {
+            term.feed(&apc(&format!("a=T,f=32,s=2,v=2,i={id},t={medium}"), file.to_string_lossy().as_bytes()));
+            assert!(replies(&seen).starts_with(&format!("\x1b_Gi={id};E")), "medium {medium} refused");
+        }
+        let _ = std::fs::remove_file(&file);
+        assert!(term.image_placements().is_empty());
+    }
+
     /// The row of a placement is absolute: output that scrolls it up and a
     /// viewport that moves over the history leave it its number — also
     /// when the picture is wholly outside the viewport, above or below,

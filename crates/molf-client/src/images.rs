@@ -417,6 +417,17 @@ impl<O: Copy + Eq + Hash, T> ImageStore<O, T> {
         }
     }
 
+    /// The connection to `origin` broke: whatever of its pictures was on
+    /// its way is on its way no more, and is asked for anew when a screen
+    /// names it over the next connection. What is held stays — the same
+    /// start of the daemon will name it by the same key; another start is
+    /// for the holder to see, and to [`forget`](Self::forget).
+    pub fn interrupted(&mut self, origin: O) {
+        self.flying.remove(&origin);
+        self.entries
+            .retain(|key, entry| key.0 != origin || matches!(entry.state, State::Taken { .. } | State::Held { .. }));
+    }
+
     /// Pictures no shown screen names are kept while they fit the budget
     /// together; past it the one named longest ago goes first.
     fn keep_within_budget(&mut self) {
@@ -709,6 +720,34 @@ mod tests {
         store.forget(2);
         store.hold(2, 9, "late", 10);
         assert_eq!(store.take_dropped(), ["late"]);
+    }
+
+    /// A connection that broke takes what was on its way and leaves what
+    /// was held: over the next one the same screen is shown from what is
+    /// here, and only the rest is asked for again — not left as "gone" by
+    /// the answers a closing connection gives.
+    #[test]
+    fn a_broken_connection_keeps_what_is_held_and_asks_the_rest_again() {
+        let mut store = Store::new(0);
+        let now = Instant::now();
+        store.show([want(1, Rank::OnView)], now);
+        fetch(&mut store, 1, 8, "one", 10);
+        store.show([want(1, Rank::OnView), want(2, Rank::OnView)], now);
+        let begin = asks(&mut store);
+        store.answered(1, begin[0].tag, begun(3 * AHEAD as u64));
+        let flying = asks(&mut store);
+
+        store.interrupted(1);
+        // What the closing connection says of the calls it could not carry.
+        store.answered(1, flying[0].tag, CallResult::Error(CallError::failed("connection closed")));
+        assert!(matches!(store.get(1, 1), Look::Held(&"one")));
+        assert!(matches!(store.get(1, 2), Look::Unknown));
+
+        store.show([want(1, Rank::OnView), want(2, Rank::OnView)], now);
+        let again = asks(&mut store);
+        assert!(matches!(again.as_slice(), [Ask { call: Call::ImageBegin { image: 2, .. }, .. }]), "{again:?}");
+        store.answered(1, again[0].tag, begun(8));
+        assert_eq!(asks(&mut store).len(), 1, "nothing of the old connection still counts as flying");
     }
 
     /// What a daemon says of a picture is believed within what a picture

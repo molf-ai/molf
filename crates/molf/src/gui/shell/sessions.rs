@@ -148,6 +148,8 @@ impl Shell {
             Update::SessionRemoved { session } => {
                 let session = key(host, session);
                 self.views.remove(&session);
+                // Its screen names no pictures any more.
+                self.pictures_named(cx);
                 // The tab goes with it, in any window (DM10); the list loses
                 // its row whether or not there was a tab.
                 self.apply(cx, |ws| ws.remove_session(session));

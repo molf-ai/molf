@@ -138,6 +138,7 @@ impl Shell {
         }
         self.follow_hosts(cx);
         self.sync_activity(cx);
+        self.pictures_budget(cx);
         cx.notify();
     }
 

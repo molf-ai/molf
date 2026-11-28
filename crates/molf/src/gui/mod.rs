@@ -11,6 +11,7 @@ mod notify;
 mod pairing;
 mod palette;
 mod picker;
+mod pictures;
 mod problems;
 pub(crate) mod scale;
 mod sessions;

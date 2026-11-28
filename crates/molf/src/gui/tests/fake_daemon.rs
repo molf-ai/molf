@@ -5,6 +5,10 @@ use super::*;
 /// An answer the stand-in holds back.
 pub(super) type Reply = Box<dyn FnOnce(CallResult) + Send>;
 
+/// A picture the stand-in has: width, height, how its bytes are to be
+/// read, and the bytes.
+pub(super) type Picture = (u32, u32, molf_proto::ImageFormat, Vec<u8>);
+
 /// The daemon as the window sees it, in memory: sessions named by their
 /// number, and every call answered the daemon's way — the update it causes,
 /// then its answer, through the one channel.
@@ -71,6 +75,13 @@ pub(super) struct StandIn {
     /// Pieces of a file are refused: the connection lost under an upload.
     pub(super) refuse_files: std::cell::Cell<bool>,
     pub(super) unanswered: RefCell<Vec<Reply>>,
+    /// The pictures this daemon has, by key (D363): their size, how their
+    /// bytes are to be read, and the bytes.
+    pub(super) pictures: RefCell<std::collections::HashMap<u64, Picture>>,
+    /// Calls about pictures are held back, each with its answer, until the
+    /// test lets them go (`let_pictures`): a slow link.
+    pub(super) slow_pictures: std::cell::Cell<bool>,
+    pub(super) held_pictures: RefCell<std::collections::VecDeque<(Reply, CallResult)>>,
 }
 
 impl StandIn {
@@ -209,6 +220,23 @@ impl StandIn {
                 (CallResult::FileBegun { file: self.calls.borrow().len() as u64, path }, Vec::new())
             }
             Call::AudioBegin { .. } => (CallResult::AudioBegun { audio: self.calls.borrow().len() as u64 }, Vec::new()),
+            Call::ImageBegin { image, .. } => match self.pictures.borrow().get(&image) {
+                Some((width, height, format, bytes)) => {
+                    let (width, height, format, size) = (*width, *height, *format, bytes.len() as u64);
+                    (CallResult::ImageBegun { width, height, format, size }, Vec::new())
+                }
+                None => (CallResult::ImageGone, Vec::new()),
+            },
+            Call::ImageChunk { image, offset, len, .. } => {
+                let pictures = self.pictures.borrow();
+                let piece = pictures
+                    .get(&image)
+                    .and_then(|(.., bytes)| bytes.get(offset as usize..offset as usize + len as usize));
+                match piece {
+                    Some(data) => (CallResult::ImageChunk { data: data.to_vec() }, Vec::new()),
+                    None => (CallResult::ImageGone, Vec::new()),
+                }
+            }
             _ => (CallResult::Ok, Vec::new()),
         }
     }
@@ -222,6 +250,15 @@ pub(super) struct Daemon(pub(super) Rc<StandIn>);
 impl Daemon {
     pub(super) fn machine(&self) -> molf_proto::Machine {
         self.0.machine()
+    }
+
+    /// Answers the `count` oldest calls about pictures held back.
+    pub(super) fn let_pictures(&self, count: usize) {
+        for _ in 0..count {
+            let held = self.0.held_pictures.borrow_mut().pop_front();
+            let Some((reply, result)) = held else { return };
+            reply(result);
+        }
     }
 }
 
@@ -289,9 +326,14 @@ impl Backend for Daemon {
 
     fn request(&self, call: Call, reply: Box<dyn FnOnce(CallResult) + Send>) {
         let piece = matches!(call, Call::FileChunk { .. });
+        let picture = matches!(call, Call::ImageBegin { .. } | Call::ImageChunk { .. });
         let (result, updates) = self.0.answer(call);
         if piece && self.0.slow_files.get() {
             self.0.unanswered.borrow_mut().push(reply);
+            return;
+        }
+        if picture && self.0.slow_pictures.get() {
+            self.0.held_pictures.borrow_mut().push_back((reply, result));
             return;
         }
         if let Some(events) = self.0.events.borrow().as_ref() {

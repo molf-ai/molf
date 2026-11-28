@@ -633,7 +633,7 @@ fn app_binary() -> PathBuf {
         .unwrap_or_else(|err| panic!("no application to test: {err}"))
 }
 
-fn target_dir() -> PathBuf {
+pub fn target_dir() -> PathBuf {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     match std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) {
         Some(dir) if dir.is_relative() => workspace.join(dir),

@@ -43,7 +43,7 @@ use std::{
 use futures::channel::oneshot;
 use molf_platform::wake::{self, Waker};
 use molf_proto::{
-    Call, CallError, CallResult, ClientMessage, ErrorCode, Framed, Input, InputEvent, ProtocolError, Recv, Request,
+    Call, CallError, CallResult, ClientMessage, ErrorCode, Framed, InputEvent, ProtocolError, Recv, Request,
     ServerHello, ServerMessage, SessionId, Transport, Update,
     send::{self, PATIENCE},
 };
@@ -76,6 +76,8 @@ pub struct Client {
     pending: Arc<Mutex<HashMap<u32, ReplySlot>>>,
     next_request: AtomicU32,
     typist: Arc<Typist>,
+    /// This connection's number among the typist's.
+    connection: u64,
     alive: Arc<AtomicBool>,
     /// Set when the last handle goes away, so the thread — asleep in `poll` —
     /// can be woken to find out and close the socket.
@@ -120,22 +122,10 @@ impl Client {
     /// every connection it makes to this host, and what it kept of the
     /// last one goes to the daemon first (D361).
     pub fn start_typing<S: Transport>(
-        framed: Framed<S>,
-        hello: ServerHello,
-        sink: Sink,
-        typist: Arc<Typist>,
-    ) -> Result<Arc<Self>, ProtocolError> {
-        Self::start_with(framed, hello, sink, typist, Liveness::default())
-    }
-
-    /// `start_typing`, with its own idea of how soon a silent daemon is
-    /// gone: a test's, which cannot wait a quarter of a minute.
-    pub fn start_with<S: Transport>(
         mut framed: Framed<S>,
         hello: ServerHello,
         sink: Sink,
         typist: Arc<Typist>,
-        liveness: Liveness,
     ) -> Result<Arc<Self>, ProtocolError> {
         // From here on nothing waits in a read or in a write: the waiting
         // is `poll`'s, for both.
@@ -148,10 +138,9 @@ impl Client {
         // anything typed. What the last connection did not deliver goes
         // when its session is attached (`Thread::say`); what another start
         // of the daemon makes of it is the thread's first news.
-        let mut lost = Vec::new();
+        let (connection, lost) = typist.begin(&hello.run);
         if let Some(id) = typist.id() {
             let _ = out_tx.send(ClientMessage::Typing { typist: id });
-            lost = typist.begin(&hello.run);
         }
         let pending: Arc<Mutex<HashMap<u32, ReplySlot>>> = Default::default();
         let alive = Arc::new(AtomicBool::new(true));
@@ -164,13 +153,10 @@ impl Client {
             closing: closing.clone(),
             waker: waker.clone(),
             typist: typist.clone(),
-            liveness,
+            connection,
         };
         std::thread::Builder::new().name("daemon-connection".into()).spawn(move || {
-            for input in lost {
-                sink(not_sent_again(&input));
-            }
-            let intended = thread.run(&mut framed, fd, &out_rx, &mut wake_reader, &sink);
+            let intended = thread.run(&mut framed, fd, &out_rx, &mut wake_reader, &sink, lost.first().copied());
             thread.alive.store(false, Ordering::Release);
             drop(said_goodbye);
             // The close first: an answer cut off by it is the link's end,
@@ -194,6 +180,7 @@ impl Client {
             pending,
             next_request: AtomicU32::new(1),
             typist,
+            connection,
             alive,
             closing,
             ended: Mutex::new(ended),
@@ -263,8 +250,8 @@ impl Client {
     /// On a connection already gone it is still the typist's: kept for the
     /// next one, if a person types here (D361).
     pub fn input(&self, session: SessionId, incarnation: u32, event: InputEvent) -> u64 {
-        self.typist.typed(session, incarnation, event, Instant::now(), |input| {
-            self.enqueue(ClientMessage::Input { input });
+        self.typist.typed(self.connection, session, incarnation, event, Instant::now(), |input| {
+            self.enqueue(ClientMessage::Input { input })
         })
     }
 }
@@ -275,49 +262,8 @@ struct Thread {
     closing: Arc<AtomicBool>,
     waker: Arc<Waker>,
     typist: Arc<Typist>,
-    liveness: Liveness,
-}
-
-/// How a connection finds out that the daemon is gone while something is
-/// expected of it (`Thread::alive_within`).
-#[derive(Debug, Clone, Copy)]
-pub struct Liveness {
-    /// How long nothing may move, either way, before the daemon is asked
-    /// whether it is there.
-    pub quiet: Duration,
-    /// How long it has to answer that, with anything at all, before the
-    /// connection is taken for gone.
-    pub gone: Duration,
-}
-
-impl Default for Liveness {
-    /// A quarter of a minute in all: a dead link is found while what was
-    /// typed into it is still worth sending again (`typist::KEEP`).
-    /// Without this a phone's TCP finds out in minutes, and `ssh` in
-    /// forty-five seconds.
-    fn default() -> Self {
-        Self { quiet: Duration::from_secs(5), gone: Duration::from_secs(10) }
-    }
-}
-
-/// The slowest a link may carry what was said and still be a link, in
-/// bytes a second: 64 kbit/s. A megabyte said into `ssh` leaves this
-/// side's socket at once and takes the link a quarter of a minute at a
-/// megabit — silence all the while, and no sign of life to be had: the
-/// question whether the daemon is there waits behind the megabyte. So the
-/// daemon is given the time the said bytes take at this rate before
-/// silence means it is gone.
-const SLOWEST: f64 = 8.0 * 1024.0;
-
-/// What the person is told when what they typed into a connection that
-/// broke is not sent with the next: once for a session.
-fn not_sent_again(input: &Input) -> Event {
-    Event::Update(Box::new(Update::InputRejected {
-        input_id: input.input_id(),
-        session: input.session(),
-        incarnation: input.incarnation(),
-        error: CallError::refused(molf_proto::RefusedReason::Lost),
-    }))
+    /// This connection's number among the typist's.
+    connection: u64,
 }
 
 /// What the thread keeps of a connection besides its socket.
@@ -326,17 +272,10 @@ struct Serving {
     /// The last input sent again for each session, and whether a refusal
     /// of it was already told: one says it for all.
     sent_again: HashMap<SessionId, (u64, bool)>,
-    /// The last input sent on this connection for each session that the
-    /// daemon has not said it took: something to expect of it.
-    untaken: HashMap<SessionId, u64>,
-    /// When anything last moved, either way — or nothing was expected.
-    life: Instant,
-    /// When the daemon was asked whether it is there, with nothing moved
-    /// since.
-    asked: Option<Instant>,
-    /// By when a link no slower than [`SLOWEST`] has carried everything
-    /// said so far: until then silence says nothing.
-    carried_by: Instant,
+    /// The person was told on this connection that something typed was
+    /// not sent again: once says it, however many sessions it was typed
+    /// into.
+    told_lost: bool,
 }
 
 impl Thread {
@@ -348,17 +287,19 @@ impl Thread {
         outgoing: &Receiver<ClientMessage>,
         wake_reader: &mut wake::WakeReader,
         sink: &Sink,
+        lost: Option<typist::Lost>,
     ) -> bool {
         let mut intended = false;
-        let now = Instant::now();
         let mut serving = Serving {
-            sender: send::Sender::new(PATIENCE, now),
+            sender: send::Sender::new(PATIENCE, Instant::now()),
             sent_again: HashMap::new(),
-            untaken: HashMap::new(),
-            life: now,
-            asked: None,
-            carried_by: now,
+            told_lost: false,
         };
+        // Another start of the daemon: what was typed for the last one
+        // went nowhere.
+        if let Some(lost) = lost {
+            self.tell_lost(&mut serving, lost, sink);
+        }
         let ended = self.serve(framed, fd, outgoing, wake_reader, sink, &mut serving, &mut intended);
         // The kind of failure, never what was in the frames. A daemon that
         // said it was leaving drops the socket without a close frame; that
@@ -374,6 +315,15 @@ impl Thread {
 
     /// The loop, until the connection ends: `Ok` when nobody wants it any
     /// more, `Err` with what ended it otherwise.
+    ///
+    /// Whether the link under it is still there is not asked here. A link
+    /// that died is seen where bytes are acknowledged — by TCP, told to
+    /// give up in a quarter of a minute (`notice_a_dead_link`), and by
+    /// `ssh`, which asks its server every few seconds (`reach::Ssh`) — and
+    /// reaches this loop as a read or a write that fails (D362). From
+    /// here it cannot be seen: a question to the daemon waits behind
+    /// whatever is being sent, and silence while a megabyte crosses a slow
+    /// link is the same silence as a dead one's.
     #[allow(clippy::too_many_arguments)]
     fn serve<S: Transport>(
         &self,
@@ -385,8 +335,6 @@ impl Thread {
         serving: &mut Serving,
         intended: &mut bool,
     ) -> Result<(), ProtocolError> {
-        // Whether the last wait ended with bytes moving, either way.
-        let mut moved = false;
         loop {
             // Nobody holds the client any more: nobody wants this connection.
             if self.closing.load(Ordering::Acquire) {
@@ -425,9 +373,6 @@ impl Thread {
                     // The typist's, and nobody else's news.
                     Recv::Message(ServerMessage::Update(Update::InputTaken { session, upto })) => {
                         self.typist.taken(session, upto);
-                        if serving.untaken.get(&session).is_some_and(|sent| *sent <= upto) {
-                            serving.untaken.remove(&session);
-                        }
                     }
                     Recv::Message(ServerMessage::Update(update)) => {
                         match &update {
@@ -441,12 +386,9 @@ impl Thread {
                                 let ack = ClientMessage::Ack { session: delta.session, generation: delta.generation };
                                 serving.sender.queue(framed, &ack)?;
                             }
-                            // Nothing more is owed to a session that is
-                            // gone, and nothing typed into it is kept.
-                            Update::SessionRemoved { session } => {
-                                self.typist.forget(*session);
-                                serving.untaken.remove(session);
-                            }
+                            // Nothing typed into a session that is gone is
+                            // kept.
+                            Update::SessionRemoved { session } => self.typist.forget(*session),
                             _ => {}
                         }
                         // Input sent again to a program that is gone is
@@ -472,75 +414,26 @@ impl Thread {
             }
             // What was read may have made room: an answer for a piece.
             self.pump(&mut serving.sender, framed)?;
-            let now = Instant::now();
-            let mut wait = serving.sender.patience_left(now);
-            if let Some(liveness) = self.alive_within(serving, framed, moved, now)? {
-                wait = Some(wait.map_or(liveness, |wait| wait.min(liveness)));
-            }
+            let wait = serving.sender.patience_left(Instant::now());
             let io = wake_reader.wait_io(fd, serving.sender.blocked(), &self.waker, wait)?;
             if io.writable {
                 serving.sender.writable(Instant::now());
             }
-            moved = io.readable || io.writable;
         }
     }
 
-    /// Whether the daemon is still there, for a connection that expects
-    /// something of it — an answer, its word that it took what was typed.
-    /// A link that died says nothing: the socket takes a few keys and
-    /// their bytes sit in it for minutes. So when nothing moves while
-    /// something is expected, the daemon is asked ([`Liveness`]), and when
-    /// nothing moves after that either, the connection ends — the next
-    /// one gets what was typed.
-    ///
-    /// Anything moving is life (`moved`): bytes that came, though the
-    /// message they belong to is megabytes from whole, and room made in a
-    /// full socket, which is the daemon reading. And silence is not
-    /// counted until a slow link would have carried what was said
-    /// ([`SLOWEST`]) — the question and its answer travel behind it.
-    ///
-    /// Nothing is asked of a daemon nothing is expected of: an idle phone
-    /// stays quiet. Returns how long until this wants another look.
-    fn alive_within<S: Transport>(
-        &self,
-        serving: &mut Serving,
-        framed: &mut Framed<S>,
-        moved: bool,
-        now: Instant,
-    ) -> Result<Option<Duration>, ProtocolError> {
-        let expecting = !self.pending.lock().is_empty() || !serving.untaken.is_empty();
-        let said = serving.sender.take_said();
-        if said > 0 {
-            serving.carried_by = serving.carried_by.max(now) + Duration::from_secs_f64(said as f64 / SLOWEST);
+    /// What the person is told when what they typed into a connection
+    /// that broke is not sent with the next: once a connection.
+    fn tell_lost(&self, serving: &mut Serving, lost: typist::Lost, sink: &Sink) {
+        if std::mem::replace(&mut serving.told_lost, true) {
+            return;
         }
-        if moved || framed.take_heard() || !expecting {
-            serving.life = now;
-            serving.asked = None;
-        }
-        if !expecting {
-            return Ok(None);
-        }
-        match serving.asked {
-            Some(asked) => {
-                let left = (asked.max(serving.carried_by) + self.liveness.gone).saturating_duration_since(now);
-                if left.is_zero() {
-                    return Err(ProtocolError::Stalled("the daemon answers nothing"));
-                }
-                Ok(Some(left))
-            }
-            None => {
-                let left = (serving.life.max(serving.carried_by) + self.liveness.quiet).saturating_duration_since(now);
-                if !left.is_zero() {
-                    return Ok(Some(left));
-                }
-                serving.sender.ping()?;
-                self.pump(&mut serving.sender, framed)?;
-                // The question is not counted among what it waits behind.
-                serving.sender.take_said();
-                serving.asked = Some(now);
-                Ok(Some(self.liveness.gone))
-            }
-        }
+        sink(Event::Update(Box::new(Update::InputRejected {
+            input_id: lost.input_id,
+            session: lost.session,
+            incarnation: lost.incarnation,
+            error: CallError::refused(molf_proto::RefusedReason::Lost),
+        })));
     }
 
     /// A message from whoever holds the client, into the sender — and with
@@ -555,7 +448,11 @@ impl Thread {
         message: ClientMessage,
         sink: &Sink,
     ) -> Result<(), ProtocolError> {
-        if let ClientMessage::Input { input } = &message {
+        // A focus or a pointer passing over is no typing: it brings
+        // nothing ahead of the session's attaching.
+        if let ClientMessage::Input { input } = &message
+            && typist::meant(input.event())
+        {
             self.send_again(serving, framed, input.session(), Some(input.input_id()), sink)?;
         }
         if !serving.sender.queue(framed, &message)? {
@@ -581,16 +478,8 @@ impl Thread {
             }
             return Ok(());
         }
-        match &message {
-            // The daemon says how far it took a typist's input, and until
-            // it does there is something to hear from it.
-            ClientMessage::Input { input } if self.typist.id().is_some() => {
-                serving.untaken.insert(input.session(), input.input_id());
-            }
-            ClientMessage::Request(Request { call: Call::Attach { session, .. }, .. }) => {
-                self.send_again(serving, framed, *session, None, sink)?;
-            }
-            _ => {}
+        if let ClientMessage::Request(Request { call: Call::Attach { session, .. }, .. }) = &message {
+            self.send_again(serving, framed, *session, None, sink)?;
         }
         Ok(())
     }
@@ -605,10 +494,10 @@ impl Thread {
         before: Option<u64>,
         sink: &Sink,
     ) -> Result<(), ProtocolError> {
-        let inputs = match self.typist.again(session, before, Instant::now()) {
+        let inputs = match self.typist.again(self.connection, session, before, Instant::now()) {
             typist::Again::Nothing => return Ok(()),
-            typist::Again::Lost(input) => {
-                sink(not_sent_again(&input));
+            typist::Again::Lost(lost) => {
+                self.tell_lost(serving, lost, sink);
                 return Ok(());
             }
             typist::Again::Send(inputs) => inputs,
@@ -618,7 +507,6 @@ impl Thread {
             let id = input.input_id();
             if serving.sender.queue(framed, &ClientMessage::Input { input })? {
                 serving.sent_again.insert(session, (id, false));
-                serving.untaken.insert(session, id);
             } else {
                 self.typist.refused(session, id);
             }

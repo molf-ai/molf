@@ -51,6 +51,11 @@ fn run(stream: TcpStream, hub: Arc<Hub>, slot: Slot) -> Result<(), ProtocolError
     let bound = hub.timing.net_handshake;
     let deadline = Deadline::arm(&stream, bound)?;
     stream.set_nodelay(true)?;
+    // A phone that left the network without a word is the kernel's to
+    // notice (D362): its attachments go with the connection.
+    if let Err(error) = molf_platform::socket::notice_a_dead_link(&stream) {
+        tracing::debug!("no bound on a silent link: {error}");
+    }
     // The socket's own bound stays for writes: a phone that stops reading
     // holds up only its own thread, and not for ever (A7).
     stream.set_write_timeout(Some(bound))?;

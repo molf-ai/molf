@@ -175,25 +175,15 @@ pub fn peer<S: Transport>(connected: (Framed<S>, ServerHello)) -> Peer {
 
 /// A client a person types at, as `typist`: what the window and the phone
 /// are, one typist for every connection they make to a host (D361).
-pub fn peer_typing<S: Transport>(connected: (Framed<S>, ServerHello), typist: Arc<molf_client::Typist>) -> Peer {
-    peer_with(connected, typist, molf_client::Liveness::default())
-}
-
-/// `peer_typing`, with its own idea of how soon a silent daemon is gone.
-pub fn peer_with<S: Transport>(
-    (framed, hello): (Framed<S>, ServerHello),
-    typist: Arc<molf_client::Typist>,
-    liveness: molf_client::Liveness,
-) -> Peer {
+pub fn peer_typing<S: Transport>((framed, hello): (Framed<S>, ServerHello), typist: Arc<molf_client::Typist>) -> Peer {
     let (tx, rx) = channel();
-    let client = Client::start_with(
+    let client = Client::start_typing(
         framed,
         hello,
         Box::new(move |event| {
             let _ = tx.send(event);
         }),
         typist,
-        liveness,
     )
     .expect("client");
     Peer { client, events: rx, seen: Mutex::new(Vec::new()) }

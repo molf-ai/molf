@@ -35,9 +35,11 @@ use crate::{Frame, Framed, Lane, MAX_MESSAGE, ProtocolError, Transport, Wire, pa
 pub const WAITING: usize = 3 * MAX_MESSAGE;
 
 /// How long a peer may take nothing before its connection ends, unless
-/// whoever holds the sender says otherwise. `ssh` gives a silent link 45
-/// seconds (`ServerAliveInterval` 15, three times); a socket that has had
-/// no room for a single byte for this long has nobody reading it.
+/// whoever holds the sender says otherwise. A link that died is found
+/// sooner and elsewhere — by TCP or by `ssh`, in a quarter of a minute
+/// (D362); this is for a peer that is there and does not read: a socket
+/// that has had no room for a single byte for this long has nobody
+/// reading it.
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
 struct Piece {
@@ -66,8 +68,6 @@ pub struct Sender {
     patience: Duration,
     /// Frames of `ordered` written out since `take_written`.
     written: usize,
-    /// Bytes handed to the socket since `take_said`, bulk aside.
-    said: usize,
     /// Calls whose pieces were dropped unsent since `take_voided`.
     voided: Vec<u32>,
 }
@@ -85,7 +85,6 @@ impl Sender {
             moved: now,
             patience,
             written: 0,
-            said: 0,
             voided: Vec::new(),
         }
     }
@@ -109,27 +108,18 @@ impl Sender {
         }
         match message.lane() {
             Lane::Bulk { stream, id, bytes } => self.bulk.push_back(Piece { stream, id, bytes, frame }),
-            lane => self.wait(frame, lane)?,
+            lane => {
+                self.waiting += frame.len();
+                if self.waiting > WAITING {
+                    return Err(ProtocolError::Stalled("more waits to be sent than a connection keeps"));
+                }
+                match lane {
+                    Lane::Now => self.now.push_back(frame),
+                    _ => self.ordered.push_back(frame),
+                }
+            }
         }
         Ok(true)
-    }
-
-    /// A WebSocket ping, ahead of everything: the other end's WebSocket
-    /// answers it by itself, which says that it is there.
-    pub fn ping(&mut self) -> Result<(), ProtocolError> {
-        self.wait(Frame::ping(), Lane::Now)
-    }
-
-    fn wait(&mut self, frame: Frame, lane: Lane) -> Result<(), ProtocolError> {
-        self.waiting += frame.len();
-        if self.waiting > WAITING {
-            return Err(ProtocolError::Stalled("more waits to be sent than a connection keeps"));
-        }
-        match lane {
-            Lane::Now => self.now.push_back(frame),
-            _ => self.ordered.push_back(frame),
-        }
-        Ok(())
     }
 
     /// Writes what the socket takes at `now`: what it still holds, then
@@ -153,11 +143,9 @@ impl Sender {
             }
             let (frame, ordered) = if let Some(frame) = self.now.pop_front() {
                 self.waiting -= frame.len();
-                self.said += frame.len();
                 (frame, false)
             } else if let Some(frame) = self.ordered.pop_front() {
                 self.waiting -= frame.len();
-                self.said += frame.len();
                 (frame, true)
             } else if self.pace.room(now)
                 && let Some(piece) = self.bulk.pop_front()
@@ -209,15 +197,6 @@ impl Sender {
     /// time this was asked.
     pub fn take_written(&mut self) -> usize {
         std::mem::take(&mut self.written)
-    }
-
-    /// How many bytes were handed to the socket since the last time this
-    /// was asked, bulk aside: what the link has to carry before the other
-    /// end can answer anything said after them. Bulk is not counted — it
-    /// is paced, and never more of it is on its way than the link carries
-    /// in a moment.
-    pub fn take_said(&mut self) -> usize {
-        std::mem::take(&mut self.said)
     }
 
     /// The calls whose pieces were dropped unsent since the last time this
@@ -395,37 +374,34 @@ mod tests {
     /// goes out with the next pump.
     #[test]
     fn a_pong_put_off_by_a_full_socket_is_sent_when_there_is_room() {
-        let (mut ours, mut theirs) = pair();
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        ours.set_nonblocking(true).unwrap();
+        theirs.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut ours = Framed::new(WebSocket::from_raw_socket(ours, Role::Client, None), Encoding::MessagePack);
+        // The other end speaks WebSocket itself, to send a ping and see
+        // the pong.
+        let mut theirs = WebSocket::from_raw_socket(theirs, Role::Server, None);
         let mut sender = Sender::new(PATIENCE, Instant::now());
         // Our socket is full of a paste nobody reads yet.
         sender.queue(&ours, &paste(1, 2 * 1024 * 1024)).unwrap();
         sender.pump(&mut ours, Instant::now()).unwrap();
         assert!(sender.blocked());
-        let mut theirs_sender = Sender::new(PATIENCE, Instant::now());
-        theirs_sender.ping().unwrap();
-        theirs.set_nonblocking(true).unwrap();
-        theirs_sender.pump(&mut theirs, Instant::now()).unwrap();
+        theirs.send(tungstenite::Message::Ping(Default::default())).unwrap();
         // We read the ping; its pong cannot go yet.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !ours.take_heard() {
-            assert!(matches!(ours.recv::<ClientMessage>().unwrap(), Recv::Idle));
-            assert!(Instant::now() < deadline, "the ping never came");
-        }
-        // They read the paste, and then find the pong behind it.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut got = false;
-        theirs.take_heard();
-        while !(got && theirs.take_heard()) {
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(matches!(ours.recv::<ClientMessage>().unwrap(), Recv::Idle));
+        // They read the paste, and find the pong behind it.
+        let reading = std::thread::spawn(move || {
+            let paste = theirs.read().unwrap();
+            let pong = theirs.read().unwrap();
+            (paste.is_binary(), pong.is_pong())
+        });
+        while !reading.is_finished() {
             sender.pump(&mut ours, Instant::now()).unwrap();
-            match theirs.recv::<ClientMessage>().unwrap() {
-                Recv::Message(_) => {
-                    got = true;
-                    theirs.take_heard();
-                }
-                Recv::Idle => std::thread::sleep(Duration::from_millis(1)),
-            }
-            assert!(Instant::now() < deadline, "no pong after the paste");
+            std::thread::sleep(Duration::from_millis(1));
         }
+        assert_eq!(reading.join().unwrap(), (true, true));
+        sender.pump(&mut ours, Instant::now()).unwrap();
         assert!(!sender.blocked());
     }
 }

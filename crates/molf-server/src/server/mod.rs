@@ -78,6 +78,16 @@ impl Attachment {
         self.awaiting = Some(delta.generation);
         Some(delta)
     }
+
+    /// The screen `catch_up` made was not sent — larger than a message
+    /// may be, which the bounds on a showing's size are there to rule out
+    /// (`screen::sane_size`). No ack will come for it: the showing waits
+    /// for none, and its next screen is a whole one. The one place that
+    /// says so, whichever way the screen was going.
+    fn not_sent(&mut self) {
+        self.awaiting = None;
+        self.tracker.reset();
+    }
 }
 
 struct Connection {
@@ -313,7 +323,7 @@ impl Connection {
     /// connection over it: an answer is replaced by the refusal, anything
     /// else is dropped and said in the log.
     fn say<S: Transport>(
-        &self,
+        &mut self,
         sender: &mut Sender,
         framed: &Framed<S>,
         message: ServerMessage,
@@ -326,9 +336,16 @@ impl Connection {
                 let refusal = CallResult::Error(CallError::new(ErrorCode::TooLarge));
                 sender.queue(framed, &ServerMessage::Reply(Reply { id: reply.id, result: refusal }))?;
             }
-            _ => {
+            other => {
                 tracing::warn!(client = self.client, "a message too large to send was dropped");
                 self.outbox.delivered(1);
+                // A screen on its way before an answer (a search): its
+                // showing must not wait for an ack of it.
+                if let ServerMessage::Update(Update::Screen { delta }) = other
+                    && let Some(attachment) = self.attachments.get_mut(&delta.session)
+                {
+                    attachment.not_sent();
+                }
             }
         }
         Ok(())
@@ -396,13 +413,8 @@ impl Connection {
                 if sender.queue(framed, &ServerMessage::Update(Update::Screen { delta }))? {
                     self.outbox.counted();
                 } else {
-                    // Larger than a message may be, which the bounds on a
-                    // showing's size are there to rule out. Not sent, so
-                    // no ack will come for it: the showing waits for none,
-                    // and its next screen is a whole one.
                     tracing::warn!(session = id.0, "a screen too large to send was dropped");
-                    attachment.awaiting = None;
-                    attachment.tracker.reset();
+                    attachment.not_sent();
                 }
             }
         }

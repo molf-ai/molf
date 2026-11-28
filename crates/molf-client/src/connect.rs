@@ -49,6 +49,12 @@ pub fn connect_tls(
     socket.set_read_timeout(Some(timeout))?;
     socket.set_write_timeout(Some(timeout))?;
     socket.set_nodelay(true)?;
+    // A link that dies under this connection is the kernel's to notice
+    // (D362). Refused by a system that has no such option, the connection
+    // is made all the same.
+    if let Err(error) = molf_platform::socket::notice_a_dead_link(&socket) {
+        tracing::debug!("no bound on a silent link: {error}");
+    }
     // Any name: the verifier looks at the fingerprint and nothing else.
     let name = rustls::pki_types::ServerName::try_from("molf").expect("a valid DNS name");
     let connection =

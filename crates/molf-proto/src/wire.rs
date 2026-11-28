@@ -230,12 +230,6 @@ pub struct Frame(tungstenite::Message);
 
 #[cfg(feature = "framing")]
 impl Frame {
-    /// A WebSocket ping: the other end's WebSocket answers it by itself,
-    /// with the next thing it writes.
-    pub fn ping() -> Self {
-        Self(tungstenite::Message::Ping(Default::default()))
-    }
-
     /// Its bytes, without the WebSocket's few around them.
     pub fn len(&self) -> usize {
         self.0.len()
@@ -255,15 +249,12 @@ impl Frame {
 pub struct Framed<S: std::io::Read + std::io::Write> {
     socket: tungstenite::WebSocket<S>,
     encoding: Encoding,
-    /// A frame of any kind came since `take_heard`: a message, a ping, a
-    /// pong.
-    heard: bool,
 }
 
 #[cfg(feature = "framing")]
 impl<S: std::io::Read + std::io::Write> Framed<S> {
     pub fn new(socket: tungstenite::WebSocket<S>, encoding: Encoding) -> Self {
-        Self { socket, encoding, heard: false }
+        Self { socket, encoding }
     }
 
     pub fn encoding(&self) -> Encoding {
@@ -330,7 +321,6 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
                 }
                 Err(error) => return Err(map_ws_error(error)),
             };
-            self.heard = true;
             return match message {
                 tungstenite::Message::Text(text) => self.encoding.decode(text.as_bytes()).map(Recv::Message),
                 tungstenite::Message::Binary(bytes) => self.encoding.decode(&bytes).map(Recv::Message),
@@ -338,13 +328,6 @@ impl<S: std::io::Read + std::io::Write> Framed<S> {
                 _ => continue,
             };
         }
-    }
-
-    /// Whether anything at all came from the other end since this was last
-    /// asked — a message, or only its WebSocket's pong: the other end is
-    /// there.
-    pub fn take_heard(&mut self) -> bool {
-        std::mem::take(&mut self.heard)
     }
 
     /// The next message, waiting through any number of read timeouts.

@@ -114,54 +114,6 @@ fn a_paste_too_large_for_the_wire_is_refused_and_the_connection_lives() {
     assert!(peer.client.is_connected());
 }
 
-/// A link that died says nothing, and a few keys do not fill a socket: a
-/// connection that expects the daemon's word on what was typed asks
-/// whether it is there, and ends when nothing comes — in time for the
-/// next one to bring what was typed.
-#[test]
-fn a_silent_link_is_found_out_while_the_typing_is_still_fresh() {
-    let daemon = start();
-    let near = connect(&daemon);
-    let session = near.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "cat"]);
-    let mut replica = near.attach(session.id);
-    let typist = Arc::new(Typist::default());
-    let quick = molf_client::Liveness { quiet: Duration::from_millis(200), gone: Duration::from_millis(300) };
-    let over = |cut: bool| {
-        let (stream, link) = stream_over(&daemon, FAST);
-        if cut {
-            link.both();
-        }
-        let hello = ClientHello::new("test-afar", Role::WindowAfar);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let connected = molf_client::over(stream, Encoding::MessagePack, hello);
-        (connected, tx, rx, link)
-    };
-    let (connected, tx, events, cut) = over(false);
-    let (framed, hello) = connected.expect("connect");
-    let sink = Box::new(move |event| {
-        let _ = tx.send(event);
-    });
-    let first = molf_client::Client::start_with(framed, hello, sink, typist.clone(), quick).expect("client");
-    // Idle, it is asked nothing and stays.
-    std::thread::sleep(Duration::from_millis(700));
-    assert!(first.is_connected(), "nothing was expected of the daemon");
-    cut.both();
-    first.input(session.id, session.incarnation, InputEvent::Text { text: "typed".into() });
-    let ended = std::time::Instant::now() + Duration::from_secs(5);
-    let closed = loop {
-        match events.recv_timeout(Duration::from_millis(50)) {
-            Ok(molf_client::Event::Closed { .. }) => break true,
-            _ if std::time::Instant::now() > ended => break false,
-            _ => {}
-        }
-    };
-    assert!(closed, "a daemon that answers nothing is gone");
-
-    let (second, _cut) = connect_as(&daemon, &typist);
-    second.attach(session.id);
-    assert!(near.wait_for_text(session.id, &mut replica, "typed"), "{}", text_of(&replica));
-}
-
 /// What was typed is judged when it would be sent, not when the link came
 /// back: the connection is made again in time, the person looks elsewhere,
 /// and the session is shown after the typing has grown old. It does not
@@ -190,34 +142,4 @@ fn what_grew_old_before_its_session_was_shown_is_not_typed() {
     assert!(near.wait_for_text(session.id, &mut replica, "fresh"));
     near.settle(session.id, &mut replica);
     assert!(!text_of(&replica).contains("stale"), "{}", text_of(&replica));
-}
-
-/// A big paste over a slow link is minutes of nothing whole arriving
-/// either way, and the question whether the daemon is there waits behind
-/// the paste. That is not a dead link: bytes are moving, and what was
-/// said is given the time a link takes to carry it. Directly — a phone,
-/// whose socket fills and drains — and through `ssh`, which takes the
-/// whole paste off this side's hands at once.
-#[test]
-fn a_large_paste_over_a_slow_link_is_not_taken_for_a_dead_one() {
-    for swallowed in [PHONE, SSH] {
-        let daemon = start();
-        let near = connect(&daemon);
-        let session = near.spawn_program(&common::tmp(), Some(common::sh()), &["-c", "cat >/dev/null"]);
-        let link = Link { name: "", rate: mbit(1), delay: Duration::from_millis(20), swallowed };
-        let (stream, _cut) = stream_over(&daemon, link);
-        let hello = ClientHello::new("test-afar", Role::WindowAfar);
-        let connected = molf_client::over(stream, Encoding::MessagePack, hello).expect("connect");
-        // A daemon silent for under a second would be gone — and the paste
-        // takes this link more than three.
-        let quick = molf_client::Liveness { quiet: Duration::from_millis(300), gone: Duration::from_millis(500) };
-        let afar = peer_with(connected, Arc::new(Typist::default()), quick);
-        let started = std::time::Instant::now();
-        afar.client.input(session.id, session.incarnation, InputEvent::Paste { data: vec![b'x'; 400 * 1024] });
-        // Said after the paste, answered once the paste is through.
-        let answer = afar.client.call_blocking(Call::MarkSeen { session: session.id }, Duration::from_secs(30));
-        assert!(matches!(answer, CallResult::Ok), "{answer:?} after {:?}", started.elapsed());
-        assert!(started.elapsed() > Duration::from_secs(2), "the link was slow: {:?}", started.elapsed());
-        assert!(afar.client.is_connected());
-    }
 }

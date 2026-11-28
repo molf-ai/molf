@@ -58,9 +58,14 @@ pub struct Pace {
     window: usize,
     in_flight: usize,
     flights: HashMap<u32, Flight>,
-    /// The quickest answer to a piece on this connection: the path with
-    /// nothing queued. A minimum, so one lucky piece sets it and a queue
-    /// never does.
+    /// The quickest answer to a whole piece on this connection: the path
+    /// with nothing queued. A minimum, so one lucky piece sets it and a
+    /// queue never does. Of whole pieces only: a round trip is the path
+    /// and the time the link takes to carry the piece, and at a megabit a
+    /// second the second is three times the first. The few bytes that end a
+    /// file come back in the path alone; taken for the quickest, they made
+    /// every whole piece after them look queued, and the window stayed at
+    /// one piece for the rest of the connection.
     quickest: Option<Duration>,
 }
 
@@ -87,8 +92,11 @@ impl Pace {
         let Some(flight) = self.flights.remove(&id) else { return };
         self.in_flight -= flight.bytes;
         let rtt = now.saturating_duration_since(flight.sent).max(Duration::from_micros(1));
-        let quickest = self.quickest.map_or(rtt, |quickest| quickest.min(rtt));
-        self.quickest = Some(quickest);
+        if flight.bytes >= PIECE {
+            self.quickest = Some(self.quickest.map_or(rtt, |quickest| quickest.min(rtt)));
+        }
+        // Nothing to compare with until a whole piece has come back.
+        let Some(quickest) = self.quickest else { return };
         let allowed = quickest + TARGET;
         // What the link carried in this round trip, stretched to the round
         // trip it may take.
@@ -122,8 +130,11 @@ mod tests {
     /// piece got through. Returns the window after `seconds`, and the
     /// longest a piece waited at the link.
     fn run(rate: f64, delay: Duration, seconds: f64) -> (usize, Duration) {
+        run_on(Pace::default(), rate, delay, seconds)
+    }
+
+    fn run_on(mut pace: Pace, rate: f64, delay: Duration, seconds: f64) -> (usize, Duration) {
         let start = Instant::now();
-        let mut pace = Pace::default();
         // (when the answer arrives, the call).
         let mut answers: std::collections::VecDeque<(Instant, u32)> = Default::default();
         let (mut now, mut link_free, mut id) = (start, start, 0u32);
@@ -165,6 +176,24 @@ mod tests {
             // The target, and the piece being carried when it came.
             let bound = TARGET * 2 + Duration::from_secs_f64(2.0 * PIECE as f64 / rate);
             assert!(longest < bound, "{rate} B/s, {delay_ms} ms: a piece waited {longest:?}");
+        }
+    }
+
+    /// A small file first — one piece of a few bytes, back in the path's
+    /// own time — and then a big one: the window opens as if the small one
+    /// had not been.
+    #[test]
+    fn a_small_piece_does_not_set_the_quickest_round_trip() {
+        for (rate, delay_ms) in [(125_000.0, 20), (125_000.0, 100), (1_250_000.0, 20)] {
+            let delay = Duration::from_millis(delay_ms);
+            let mut pace = Pace::default();
+            let now = Instant::now();
+            pace.sent(0, 100, now);
+            pace.answered(0, now + delay * 2);
+            let (after_small, _) = run_on(pace, rate, delay, 30.0);
+            let (alone, _) = run(rate, delay, 30.0);
+            assert_eq!(after_small, alone, "{rate} B/s, {delay_ms} ms");
+            assert!(alone > PIECE, "{rate} B/s, {delay_ms} ms: {alone}");
         }
     }
 

@@ -202,7 +202,11 @@ impl Peer {
     /// pieces (`molf_client::upload::recording`) — and what the daemon said
     /// to it, or to the call for its text.
     pub fn transcribe(&self, wav: &[u8]) -> CallResult {
-        let sent = futures::executor::block_on(molf_client::upload::recording(|call| self.client.request(call), wav));
+        let sent = futures::executor::block_on(molf_client::upload::recording(
+            |call| self.client.request(call),
+            wav,
+            || false,
+        ));
         match sent {
             Ok(audio) => self.call(Call::Transcribe { audio }),
             Err(error) => CallResult::Error(error),

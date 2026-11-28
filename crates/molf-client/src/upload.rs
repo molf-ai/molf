@@ -69,15 +69,22 @@ pub async fn send(
 /// same reason: a minute of speech is megabytes, and as one message nothing
 /// else would get through until all of it had. The call for the text is
 /// the caller's, made the way it makes its other calls; a recording that
-/// did not get there is cancelled here.
-pub async fn recording(call: impl Fn(Call) -> oneshot::Receiver<CallResult>, wav: &[u8]) -> Result<u64, CallError> {
+/// did not get there is cancelled here — and so is one `cancelled` says
+/// nobody waits for any more. A caller that takes the number and then makes
+/// no `Transcribe` owes the daemon a `FileCancel`: until one of the two, the
+/// daemon holds the recording.
+pub async fn recording(
+    call: impl Fn(Call) -> oneshot::Receiver<CallResult>,
+    wav: &[u8],
+    cancelled: impl Fn() -> bool,
+) -> Result<u64, CallError> {
     let size = wav.len() as u64;
     let audio = match call(Call::AudioBegin { size }).await {
         Ok(CallResult::AudioBegun { audio }) => audio,
         other => return Err(refusal(other)),
     };
     let mut upload = Begun { call: &call, file: Some(audio) };
-    match pieces(&call, audio, size, &mut &wav[..], |_| {}, || false).await {
+    match pieces(&call, audio, size, &mut &wav[..], |_| {}, cancelled).await {
         Ok(()) => {
             upload.file = None;
             Ok(audio)

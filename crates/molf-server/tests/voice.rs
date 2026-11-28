@@ -70,3 +70,25 @@ fn a_recording_is_heard_only_whole() {
     peer.ok(Call::FileChunk { file: audio, offset: 0, data: vec![0; 4] });
     assert_eq!(peer.error(Call::FileEnd { file: audio }).code, ErrorCode::Failed, "not a file");
 }
+
+/// A connection holds only so many recordings at once: one begun beyond
+/// that takes the place of the oldest, whose pieces find nothing.
+#[test]
+fn recordings_begun_and_never_ended_do_not_pile_up() {
+    let daemon = with_voice();
+    let peer = connect(&daemon);
+    let begin = || match peer.call(Call::AudioBegin { size: 8 }) {
+        CallResult::AudioBegun { audio } => audio,
+        other => panic!("begin: {other:?}"),
+    };
+    let (first, second, third) = (begin(), begin(), begin());
+    assert_eq!(peer.error(Call::FileChunk { file: first, offset: 0, data: vec![0; 4] }).code, ErrorCode::Failed);
+    peer.ok(Call::FileChunk { file: second, offset: 0, data: vec![0; 4] });
+    peer.ok(Call::FileChunk { file: third, offset: 0, data: vec![0; 4] });
+
+    // Another connection's numbers are its own: this one's name nothing there.
+    let other = connect(&daemon);
+    assert_eq!(other.error(Call::FileChunk { file: third, offset: 0, data: vec![0; 4] }).code, ErrorCode::Failed);
+    other.ok(Call::FileCancel { file: third });
+    peer.ok(Call::FileChunk { file: third, offset: 4, data: vec![0; 4] });
+}

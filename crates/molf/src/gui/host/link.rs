@@ -169,7 +169,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |shell, cx| {
-            let sent = molf_client::upload::recording(calls(host, cx), &wav).await;
+            let sent = molf_client::upload::recording(calls(host, cx), &wav, || false).await;
             let _ = shell.update(cx, |shell, cx| match sent {
                 Ok(audio) => shell.request(host, Call::Transcribe { audio }, on_reply),
                 Err(error) => on_reply(shell, CallResult::Error(error), cx),

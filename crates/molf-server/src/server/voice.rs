@@ -6,8 +6,14 @@ use molf_proto::{CallError, CallResult, VoiceFailure};
 
 use super::{
     Connection,
-    files::{Incoming, no_upload},
+    files::{Incoming, next_upload, no_upload},
 };
+
+/// Recordings one connection may have on their way at once. A person
+/// dictates one at a time, and the settings' trial may run beside it; each
+/// is held in memory, megabytes of it, so the count is what bounds a client
+/// that begins recordings and never ends them.
+const RECORDINGS: usize = 2;
 
 /// A recording on its way: its pieces in order, in memory — it is on a
 /// disk for nobody, and the service takes it whole.
@@ -88,8 +94,22 @@ impl Connection {
         if !self.hub.config().voice.enabled {
             return CallResult::Error(CallError::voice(VoiceFailure::Disabled));
         }
-        let audio = self.next_upload;
-        self.next_upload += 1;
+        // One more than may be: the oldest goes, not the new one. Refusing
+        // the new one would leave a client that lost track of a recording
+        // unable to dictate until it reconnects; this way only what it
+        // forgot is lost, and its pieces are answered "no such upload".
+        let mut recordings: Vec<u64> = self
+            .uploads
+            .iter()
+            .filter_map(|(number, incoming)| matches!(incoming, Incoming::Audio(_)).then_some(*number))
+            .collect();
+        if recordings.len() >= RECORDINGS {
+            recordings.sort_unstable();
+            for oldest in &recordings[..=recordings.len() - RECORDINGS] {
+                self.uploads.remove(oldest);
+            }
+        }
+        let audio = next_upload();
         // Not reserved: what is held is what was sent, never what was said.
         self.uploads.insert(audio, Incoming::Audio(Recording { size: size as usize, bytes: Vec::new() }));
         CallResult::AudioBegun { audio }

@@ -4,11 +4,25 @@
 //! answers are what the sender paces the next ones by (D359). A recording
 //! for the speech service comes the same way, into memory (`voice`).
 
-use std::time::SystemTime;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::SystemTime,
+};
 
 use molf_proto::{CallError, CallResult, WirePath};
 
 use super::{Connection, voice::Recording};
+
+/// The number of the next upload. One count for every connection of this
+/// process, not one each: a client that lost its connection and made
+/// another may still send a cancel, or a call for a recording's text, for
+/// an upload of the old one — and a number that began again at one would
+/// name whatever the new connection is sending. A stale number names
+/// nothing.
+pub(super) fn next_upload() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 /// What a connection is being sent in pieces.
 pub(super) enum Incoming {
@@ -22,8 +36,7 @@ impl Connection {
         folder.sweep(SystemTime::now());
         match folder.begin(name, size) {
             Ok(upload) => {
-                let file = self.next_upload;
-                self.next_upload += 1;
+                let file = next_upload();
                 let path = WirePath::from(upload.path());
                 tracing::debug!(file, size, path = %upload.path().display(), "file upload begun");
                 self.uploads.insert(file, Incoming::File(upload));

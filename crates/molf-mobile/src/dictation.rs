@@ -24,14 +24,28 @@ const TRANSCRIBE_WAIT: std::time::Duration = std::time::Duration::from_secs(120)
 /// The text of a recording, from `client`'s daemon: the WAV goes in pieces
 /// (`upload::recording`, D359), then the call for its text. Blocks. The
 /// pieces go from a thread of their own, so that a link gone silent ends
-/// the wait here as it ends the wait for the text; the thread ends with
-/// the connection.
+/// the wait here as it ends the wait for the text.
+///
+/// Whoever gives up tells the daemon, which otherwise holds the recording
+/// for as long as the phone stays connected: the wait that ran out stops
+/// the pieces (`gave_up`), and a recording that got there with nobody left
+/// to take its number is cancelled by the thread that sent it. The hand-off
+/// has no buffer, so a number is either taken here or known there not to
+/// have been.
 fn transcribed(client: std::sync::Arc<molf_client::Client>, wav: Vec<u8>) -> CallResult {
-    let (said, heard) = std::sync::mpsc::sync_channel(1);
-    let sender = client.clone();
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (said, heard) = std::sync::mpsc::sync_channel(0);
+    let gave_up = std::sync::Arc::new(AtomicBool::new(false));
+    let (sender, stop) = (client.clone(), gave_up.clone());
     let spawned = std::thread::Builder::new().name("recording".into()).spawn(move || {
-        let sent = futures::executor::block_on(molf_client::upload::recording(|call| sender.request(call), &wav));
-        let _ = said.send(sent);
+        let sent = futures::executor::block_on(molf_client::upload::recording(
+            |call| sender.request(call),
+            &wav,
+            || stop.load(Ordering::Acquire),
+        ));
+        if let Err(std::sync::mpsc::SendError(Ok(audio))) = said.send(sent) {
+            sender.send(Call::FileCancel { file: audio });
+        }
     });
     if let Err(error) = spawned {
         return CallResult::Error(molf_proto::CallError::failed(format!("no thread for the recording: {error}")));
@@ -39,9 +53,12 @@ fn transcribed(client: std::sync::Arc<molf_client::Client>, wav: Vec<u8>) -> Cal
     match heard.recv_timeout(TRANSCRIBE_WAIT) {
         Ok(Ok(audio)) => client.call_blocking(Call::Transcribe { audio }, TRANSCRIBE_WAIT),
         Ok(Err(error)) => CallResult::Error(error),
-        Err(_) => CallResult::Error(
-            molf_proto::CallError::new(molf_proto::ErrorCode::Unknown).with_message("no answer in time"),
-        ),
+        Err(_) => {
+            gave_up.store(true, Ordering::Release);
+            CallResult::Error(
+                molf_proto::CallError::new(molf_proto::ErrorCode::Unknown).with_message("no answer in time"),
+            )
+        }
     }
 }
 

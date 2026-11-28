@@ -166,7 +166,9 @@ impl Client {
     }
 
     /// A call whose answer is handed to `on_reply`, on the connection's
-    /// thread. The building block for the ones below.
+    /// thread. The building block for the ones below. Calls reach the
+    /// daemon in the order made — but for the pieces of an upload
+    /// (`FileChunk`), which any later call may overtake (`Lanes`).
     pub fn request_with(&self, call: Call, on_reply: impl FnOnce(CallResult) + Send + 'static) {
         let id = self.next_request.fetch_add(1, Ordering::Relaxed);
         self.pending.lock().insert(id, Box::new(on_reply));
@@ -341,6 +343,10 @@ struct Piece {
 /// order it was asked; the pieces wait here and go one at a time while
 /// `pace` has room for them. Which lane a message takes is read off the
 /// message, so nobody who calls can get it wrong.
+///
+/// A call made after a piece may therefore reach the daemon before it:
+/// whoever needs the piece there first waits for its answer, as
+/// `upload` does before it ends a file or asks for a recording's text.
 struct Lanes<'a> {
     pending: &'a Mutex<HashMap<u32, ReplySlot>>,
     bulk: VecDeque<Piece>,

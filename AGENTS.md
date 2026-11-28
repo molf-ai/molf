@@ -80,7 +80,8 @@ Diagnostics are `tracing` events (D102) — `warn!(session = id.0, "state file
 not written: {error}")`, never `eprintln!`. What says which thing the event
 is about — a session, a host, a peer — is a named field, so that a log can be
 searched by it; the reason reads better inside the message. The target is the
-module, and `MOLF_LOG=molf_server=debug` is how a developer turns a level up. `eprintln!` is left to what the CLI answers a person and to tests.
+module, and `MOLF_LOG=molf_server=debug` is how a developer turns a level
+up. `eprintln!` is left to what the CLI answers a person and to tests.
 
 Write comments that explain **why**, not what. The code already says what it
 does; a comment earns its place by recording the reason a decision was made,

@@ -356,7 +356,7 @@ impl Hub {
                 }
                 // Without a note the folder is the one the process is in.
                 let cwd = (order == u64::MAX).then(|| session.cwd());
-                entry.set_adopted(session, cwd);
+                entry.set_adopted(session, incarnation, cwd);
                 self.note_now(&entry);
                 let mut registry = self.registry.lock().unwrap();
                 registry.list(id);

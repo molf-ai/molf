@@ -376,7 +376,7 @@ impl Entry {
     /// A process taken over from its holder draws here (`Entry::taken_over`).
     /// The size is the one its pty has; `cwd` is where it is, when no note
     /// said.
-    pub fn set_adopted(&self, session: Arc<Session>, cwd: Option<PathBuf>) {
+    pub fn set_adopted(&self, session: Arc<Session>, incarnation: u32, cwd: Option<PathBuf>) {
         {
             let mut meta = self.meta.lock().unwrap();
             let size = session.size();
@@ -386,7 +386,10 @@ impl Entry {
                 meta.cwd = CwdTrack::new(cwd);
             }
         }
-        self.set_live(session, self.incarnation());
+        // The incarnation the listener was built with, not whatever `meta`
+        // says by now: the entry is findable from `register` on, so a restart
+        // could already have moved it (see `set_live`).
+        self.set_live(session, incarnation);
     }
 
     /// The leading process ended on its own.

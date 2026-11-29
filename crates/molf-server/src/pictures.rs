@@ -100,7 +100,10 @@ fn work(taken: &Mutex<Receiver<Job>>) {
     loop {
         let job = taken.lock().unwrap().recv();
         match job {
-            Ok(job) => job(),
+            // A job answers for its own panics; this is for what it calls
+            // once it has — a waiter's code — so that the thread, one of
+            // few, outlives it.
+            Ok(job) => drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))),
             Err(_) => return,
         }
     }
@@ -143,17 +146,27 @@ impl Encoded {
         }
         let store = self.clone();
         let job: Job = Box::new(move || {
-            let Some((info, pixels)) = pixels() else { return store.finish(key, Err(Missing::Gone)) };
-            let started = std::time::Instant::now();
-            let png = encode(info, &pixels);
-            tracing::debug!(
-                picture = key,
-                pixels = pixels.len(),
-                png = png.as_ref().map_or(0, |png| png.len()),
-                elapsed = ?started.elapsed(),
-                "picture encoded"
-            );
-            let made = png.map(|bytes| Arc::new(Png { info, bytes })).ok_or(Missing::Failed("not encoded"));
+            let make = move || {
+                let (info, pixels) = pixels().ok_or(Missing::Gone)?;
+                let started = std::time::Instant::now();
+                let png = encode(info, &pixels);
+                tracing::debug!(
+                    picture = key,
+                    pixels = pixels.len(),
+                    png = png.as_ref().map_or(0, |png| png.len()),
+                    elapsed = ?started.elapsed(),
+                    "picture encoded"
+                );
+                png.map(|bytes| Arc::new(Png { info, bytes })).ok_or(Missing::Failed("not encoded"))
+            };
+            // Whoever waits is answered whatever becomes of the making: a
+            // panic in it — the encoder's, on pixels a program chose —
+            // left the picture "being made" for ever, and everyone who
+            // asked for it without an answer.
+            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).unwrap_or_else(|_| {
+                tracing::error!(picture = key, "encoding a picture panicked");
+                Err(Missing::Failed("the encoder failed"))
+            });
             store.finish(key, made);
         });
         if encoders.run(job).is_err() {
@@ -314,6 +327,30 @@ mod tests {
         assert!(hears.recv().unwrap().is_ok(), "made, and its waiter told so");
         store.keep(&[]);
         assert!(ask(&store, &encoders, 9, false).recv().unwrap().is_err(), "and dropped by the next list");
+    }
+
+    /// A making that panics answers "failed" — to everyone who waited —
+    /// and takes no thread with it: there are few, and the next picture
+    /// needs one.
+    #[test]
+    fn a_making_that_panics_is_answered_and_the_threads_live() {
+        let (store, encoders) = (Arc::new(Encoded::default()), Encoders::default());
+        // More of them than there are threads.
+        let answers: Vec<Answer> = (0..2 * WORKERS as u64 + 1)
+            .map(|key| {
+                let (said, hears) = channel();
+                let read =
+                    || -> Option<(ImageInfo, Vec<u8>)> { panic!("a test's own panic, in the making of a picture") };
+                store.get(key, &encoders, read, move |png| drop(said.send(png)));
+                hears
+            })
+            .collect();
+        for answer in answers {
+            let answered = answer.recv_timeout(std::time::Duration::from_secs(10)).expect("an answer");
+            assert_eq!(answered.err(), Some(Missing::Failed("the encoder failed")));
+        }
+        assert!(ask(&store, &encoders, 100, true).recv().unwrap().is_ok(), "the threads are there for the next");
+        assert!(ask(&store, &encoders, 0, true).recv().unwrap().is_ok(), "and a failure is not kept");
     }
 
     /// However many pictures are asked for at once, they are encoded on

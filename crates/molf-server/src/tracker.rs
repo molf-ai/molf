@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use molf_proto::{Around, Line, Mark, Row, Screen, ScreenDelta, SessionId};
+use molf_proto::{Around, Line, Mark, Placement, Row, Screen, ScreenDelta, SessionId};
 
 /// One of these per attachment, not per session: two clients of the same
 /// session are at different generations, and a phone that just woke up must
@@ -20,6 +20,11 @@ pub struct ScreenTracker {
     known_around: HashMap<u64, Line>,
     /// The marks on those rows the peer was told (D330).
     known_marks: Vec<Mark>,
+    /// And the pictures (D363).
+    known_images: Vec<Placement>,
+    /// The peer is told its pictures with the next delta whether or not
+    /// they differ from what it was told (`owe_images`).
+    images_owed: bool,
 }
 
 impl ScreenTracker {
@@ -32,6 +37,15 @@ impl ScreenTracker {
         self.known = None;
         self.known_around.clear();
         self.known_marks.clear();
+        self.known_images.clear();
+    }
+
+    /// The peer was told a picture is gone, and may have stopped waiting
+    /// for one its screen still names: the next delta carries the set as
+    /// it is, though nothing in it moved — the daemon's word that these
+    /// are the pictures there are.
+    pub fn owe_images(&mut self) {
+        self.images_owed = true;
     }
 
     /// Produces the update to send, or `None` when nothing changed at all —
@@ -89,6 +103,12 @@ impl ScreenTracker {
         let marks: Vec<Mark> =
             screen.marks.iter().filter(|Mark(row, _)| (first..last).contains(row)).copied().collect();
         let marks_moved = known.is_none() || full || marks != self.known_marks;
+        // The pictures any of whose rows the peer holds, by the same rule:
+        // few, in the order the session gave them, sent whole when the set
+        // differs. A picture that only scrolled keeps its absolute row and
+        // is not news.
+        let images: Vec<Placement> = screen.images.iter().filter(|image| image.on_rows(first, last)).copied().collect();
+        let images_moved = known.is_none() || full || self.images_owed || images != self.known_images;
         self.known_around = known_around;
         if indices.is_empty()
             && around.is_empty()
@@ -99,6 +119,7 @@ impl ScreenTracker {
             && !history_moved
             && !mouse_moved
             && !marks_moved
+            && !images_moved
         {
             return None;
         }
@@ -121,8 +142,11 @@ impl ScreenTracker {
             history_revision: (history_moved || full).then_some(screen.history_revision),
             mouse: (mouse_moved || full).then_some(screen.mouse),
             marks: marks_moved.then(|| marks.clone()),
+            images: images_moved.then(|| images.clone()),
         };
         self.known_marks = marks;
+        self.known_images = images;
+        self.images_owed = false;
         self.known = Some(screen.clone());
         Some(delta)
     }
@@ -269,6 +293,69 @@ mod tests {
         assert_eq!(gone.marks, Some(Vec::new()));
         replica.apply(&gone).unwrap();
         assert!(replica.screen.marks.is_empty());
+    }
+
+    /// D363: the pictures go to a client as the marks do — the whole set,
+    /// once, and only those any of whose rows it holds. Output that
+    /// scrolls a picture up changes no absolute row and is not news; a
+    /// picture that leaves the rows held is told by a set without it.
+    #[test]
+    fn pictures_are_told_once_and_only_on_rows_the_client_holds() {
+        use molf_proto::{CellPixels, Placement, Scrollbar};
+        let placed = |image: u64, row: i64, rows: u32| Placement {
+            image,
+            row,
+            col: 0,
+            cols: 4,
+            rows,
+            offset: (0, 0),
+            size: (40, 20 * rows),
+            source: (0, 0, 8, 8),
+            z: 0,
+            cell: CellPixels(10, 20),
+        };
+        let mut tracker = ScreenTracker::with_overscan(2);
+        let mut replica = ScreenReplica { overscan: 2, ..ScreenReplica::default() };
+        // Three rows on view from row 10, two held on either side: 8..15.
+        let mut picture = screen(&["a", "b", "c"]);
+        picture.scrollback = Scrollbar { total: 40, offset: 10, len: 3 };
+        let on_view = placed(1, 11, 1);
+        // Its top is above what is held; its last row is the first held.
+        let reaching_in = placed(2, 5, 4);
+        let (above, below) = (placed(3, 4, 4), placed(4, 15, 2));
+        picture.images = vec![reaching_in, on_view, above, below];
+        let first = tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).unwrap();
+        assert_eq!(first.images, Some(vec![reaching_in, on_view]), "in the order given, those it holds a row of");
+        replica.apply(&first).unwrap();
+        assert_eq!(replica.screen.images, [reaching_in, on_view]);
+
+        assert!(tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).is_none(), "nothing new");
+
+        // A line of output: the viewport moves down one row, the pictures
+        // stay on their rows — and one of them is no longer held.
+        picture.scrollback = Scrollbar { total: 41, offset: 11, len: 3 };
+        picture.rows = vec![picture.rows[1].clone(), picture.rows[2].clone(), molf_client::screen::testing::line("d")];
+        let scrolled = tracker.delta(SessionId(1), 1, &Arc::new(picture.clone())).unwrap();
+        assert_eq!(scrolled.images, Some(vec![on_view, below]), "the set as it is on the rows held now");
+        replica.apply(&scrolled).unwrap();
+
+        picture.images.retain(|image| image.image != 1);
+        let gone = tracker.delta(SessionId(1), 1, &Arc::new(picture)).unwrap();
+        assert_eq!(gone.images, Some(vec![below]));
+        assert!(gone.rows.is_empty(), "and nothing else");
+        replica.apply(&gone).unwrap();
+        assert_eq!(replica.screen.images, [below]);
+
+        // Told that a picture is gone, the client is owed the set once
+        // more, as it is — and once only.
+        let picture = Arc::new(screen(&["a"]));
+        tracker.delta(SessionId(1), 1, &picture);
+        assert!(tracker.delta(SessionId(1), 1, &picture).is_none());
+        tracker.owe_images();
+        let owed = tracker.delta(SessionId(1), 1, &picture).expect("a delta for the set alone");
+        assert_eq!(owed.images, Some(Vec::new()));
+        assert!(owed.rows.is_empty());
+        assert!(tracker.delta(SessionId(1), 1, &picture).is_none());
     }
 
     #[test]

@@ -2555,6 +2555,9 @@ dependencies = [
 [[package]]
 name = "ghostty-vt"
 version = "0.1.0"
+dependencies = [
+ "png 0.18.1",
+]
 
 [[package]]
 name = "gif"
@@ -4648,6 +4651,7 @@ dependencies = [
  "gpui-kit",
  "i18n-embed",
  "i18n-embed-fl",
+ "image",
  "intl-memoizer",
  "ksni",
  "molf-client",
@@ -4830,6 +4834,7 @@ dependencies = [
  "molf-tls",
  "molf-voice",
  "once_cell",
+ "png 0.18.1",
  "qrcode",
  "rust-embed",
  "rustls",

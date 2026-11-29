@@ -32,6 +32,7 @@ mod calls;
 mod files;
 mod gate;
 mod input;
+mod pictures;
 mod screen;
 mod socket;
 mod voice;
@@ -52,10 +53,10 @@ struct Attachment {
     seen_generation: Option<u64>,
     incarnation: u32,
     observer: bool,
-    /// This showing's own size (MB3): the pty takes it when this client
-    /// types, and gives it back when another one does.
-    cols: u16,
-    rows: u16,
+    /// What this showing asked to be, its cell with it if it named one
+    /// (MB3, D363): the pty takes it when this client types, and gives it
+    /// back when another one does.
+    showing: screen::Showing,
 }
 
 impl Attachment {
@@ -79,6 +80,13 @@ impl Attachment {
         Some(delta)
     }
 
+    /// The next screen sent to this showing says which pictures there
+    /// are, changed or not, and is made even if nothing else moved.
+    fn owe_pictures(&mut self) {
+        self.tracker.owe_images();
+        self.seen_generation = None;
+    }
+
     /// The screen `catch_up` made was not sent — larger than a message
     /// may be, which the bounds on a showing's size are there to rule out
     /// (`screen::sane_size`). No ack will come for it: the showing waits
@@ -98,6 +106,9 @@ struct Connection {
     /// Over the network, with a certificate: a paired device, or a guest
     /// that may only `Pair` (MB4). `None` is the unix socket.
     peer: Option<Peer>,
+    /// A client of the unix socket that said in its hello it is on another
+    /// machine (D206): its pictures go as PNG (D363).
+    afar: bool,
     /// A guest's time to send `Pair`.
     guest_deadline: Option<Instant>,
     /// This client's theme (T11), once it has said: what a program in a
@@ -107,6 +118,10 @@ struct Connection {
     /// number. An upload is the connection's: when it ends, what came of
     /// an unfinished one goes.
     uploads: HashMap<u64, files::Incoming>,
+    /// The calls about pictures not yet answered, and the session each is
+    /// about: an answer may come from another thread, by its number alone
+    /// (`pictures`).
+    picture_calls: HashMap<u32, SessionId>,
     /// Who types on this connection, if it said (D361): input is taken
     /// once per typist, whatever connection it comes on.
     /// How this connection's messages are written: what an attaching
@@ -187,9 +202,11 @@ fn serve_opened<S: Transport>(
         outbox,
         attachments: HashMap::new(),
         peer,
+        afar: false,
         guest_deadline: matches!(peer, Some(Peer::Guest(_))).then(|| Instant::now() + hub.timing.guest_wait),
         theme: None,
         uploads: HashMap::new(),
+        picture_calls: HashMap::new(),
         // Until the handshake has said.
         encoding: molf_proto::Encoding::MessagePack,
         typist: None,
@@ -204,6 +221,7 @@ fn serve_opened<S: Transport>(
     for (_, attachment) in connection.attachments.drain() {
         attachment.entry.remove_watcher(client);
     }
+    connection.pictures_abandoned();
     hub.remove_client(client);
     Served { ended, peer: connection.peer }
 }
@@ -271,6 +289,20 @@ impl Connection {
                     // with the next of its session.
                     ServerMessage::Update(Update::Meta(meta)) => self.keep_meta(meta),
                     message => {
+                        // The client stops waiting for a picture it is
+                        // told is gone — and its idea of the screen may
+                        // be a frame older than the one that was asked:
+                        // its showing of that session is owed the
+                        // pictures anew, after this answer (D363). Only
+                        // that one: another session's set says nothing
+                        // of this picture.
+                        if let ServerMessage::Reply(reply) = &message
+                            && let Some(session) = self.picture_calls.remove(&reply.id)
+                            && matches!(reply.result, CallResult::ImageGone)
+                            && let Some(attachment) = self.attachments.get_mut(&session)
+                        {
+                            attachment.owe_pictures();
+                        }
                         // In its place among the rest: whatever comes
                         // after a title was said after it.
                         self.send_metas(&mut sender, &framed)?;
@@ -449,7 +481,10 @@ impl Connection {
                 // or a guest, whatever the hello says (D206, D234).
                 (Some(_), _) => {}
                 (None, Role::Watcher) => self.hub.client_watches(self.client),
-                (None, Role::WindowAfar | Role::Phone) => self.hub.client_is_window_afar(self.client),
+                (None, Role::WindowAfar | Role::Phone) => {
+                    self.afar = true;
+                    self.hub.client_is_window_afar(self.client);
+                }
                 // This machine's window: where it draws is where new
                 // sessions start (D208).
                 (None, Role::Window { desktop }) => {

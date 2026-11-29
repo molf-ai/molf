@@ -12,6 +12,7 @@ mod link;
 mod list;
 mod marks;
 mod pairing;
+mod pictures;
 mod problems;
 mod settings;
 mod terminal;

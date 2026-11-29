@@ -453,7 +453,7 @@ fn screen_text(core: &Core, host: &str, session: u64) -> String {
 /// looks and leaves (DM10).
 fn daemon_text(desk: &Client, id: SessionId) -> String {
     let text = match desk.call_blocking(
-        Call::Attach { session: id, cols: 60, rows: 20, interval_ms: None, observer: true, overscan: 0 },
+        Call::Attach { session: id, cols: 60, rows: 20, interval_ms: None, observer: true, overscan: 0, cell: None },
         WAIT,
     ) {
         CallResult::Screen { screen } => screen

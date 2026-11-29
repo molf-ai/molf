@@ -106,6 +106,7 @@ fn a_link_opens_while_the_program_has_the_mouse(cx: &mut TestAppContext) {
             history_revision: Some(1),
             mouse: Some(true),
             marks: None,
+            images: None,
         },
     };
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_update(crate::gui::table::LOCAL, update, cx)));

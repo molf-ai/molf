@@ -94,6 +94,12 @@ impl Section {
         let second = key.get(1).map(String::as_str);
         Some(match (file, first) {
             (ConfigFile::Keymap, _) => Section::Keyboard,
+            // Pictures are set in the file alone (D363): no page has a row
+            // to take the person to.
+            (ConfigFile::Daemon, Some("terminal")) if second == Some("images") => return None,
+            (ConfigFile::Settings, Some("terminal")) if matches!(second, Some("show_images" | "images_cache_mb")) => {
+                return None;
+            }
             (ConfigFile::Settings, Some("appearance")) => Section::Appearance,
             (ConfigFile::Settings, Some("terminal")) => Section::Terminal,
             (ConfigFile::Settings, Some("agent")) => Section::Notifications,

@@ -22,7 +22,7 @@ use crate::{
     input::Input,
     net::{DeviceInfo, ExtraKey, PairingClosedReason},
     path::WirePath,
-    screen::ScreenDelta,
+    screen::{CellPixels, ScreenDelta},
     session::{SessionId, SessionInfo, SessionMeta},
     settings::{DaemonSettingsState, NetStatus, SettingEdit},
 };
@@ -45,10 +45,24 @@ pub enum Lane {
     /// where the daemon put it (D93).
     Ordered,
     /// After everything else, and only as much unanswered as the link
-    /// carries in a moment (`pace`): a piece of `stream`, `bytes` long,
-    /// which the other side answers as call `id`. Anything said after it
-    /// may arrive before it.
-    Bulk { stream: u64, id: u32, bytes: usize },
+    /// carries in a moment (`pace`): a piece of `stream`, which the other
+    /// side answers as call `id`, and which puts `bytes` on the link —
+    /// its own, when it carries them, or its answer's, when it asks for
+    /// them (D363): the pace counts what an answer waited behind, whichever
+    /// way it went. Anything said after it may arrive before it.
+    Bulk { stream: Stream, id: u32, bytes: usize },
+}
+
+/// What a piece of bulk is a piece of: all that is still unsent of it can
+/// be dropped together ([`Wire::voids`]). Two kinds, numbered apart — an
+/// upload by the daemon's count of uploads, a picture by the engine's
+/// stamp — so the kind is part of the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Stream {
+    /// A file or a recording on its way to the daemon (`Call::FileChunk`).
+    Upload(u64),
+    /// A picture on its way from it (`Call::ImageChunk`).
+    Image(u64),
 }
 
 /// A message a connection sends.
@@ -56,7 +70,7 @@ pub trait Wire: Serialize {
     fn lane(&self) -> Lane;
     /// The stream whose pieces not yet sent are not to be: this message
     /// ends it.
-    fn voids(&self) -> Option<u64> {
+    fn voids(&self) -> Option<Stream> {
         None
     }
 }
@@ -71,9 +85,12 @@ impl Wire for ClientMessage {
         }
     }
 
-    fn voids(&self) -> Option<u64> {
+    fn voids(&self) -> Option<Stream> {
         match self {
-            ClientMessage::Request(Request { call: Call::FileCancel { file }, .. }) => Some(*file),
+            ClientMessage::Request(Request { call: Call::FileCancel { file }, .. }) => Some(Stream::Upload(*file)),
+            ClientMessage::Request(Request { call: Call::ImageCancel { image, .. }, .. }) => {
+                Some(Stream::Image(*image))
+            }
             _ => None,
         }
     }
@@ -84,7 +101,11 @@ impl Call {
     /// `match` stands beside the calls.
     fn lane(&self, id: u32) -> Lane {
         match self {
-            Call::FileChunk { file, data, .. } => Lane::Bulk { stream: *file, id, bytes: data.len() },
+            Call::FileChunk { file, data, .. } => Lane::Bulk { stream: Stream::Upload(*file), id, bytes: data.len() },
+            // The request is a few bytes; its answer is the piece.
+            Call::ImageChunk { image, len, .. } => {
+                Lane::Bulk { stream: Stream::Image(*image), id, bytes: *len as usize }
+            }
             Call::ConnectionStats
             | Call::ListSessions
             | Call::Subscribe
@@ -117,7 +138,9 @@ impl Call {
             | Call::Transcribe { .. }
             | Call::FileBegin { .. }
             | Call::FileEnd { .. }
-            | Call::FileCancel { .. } => Lane::Ordered,
+            | Call::FileCancel { .. }
+            | Call::ImageBegin { .. }
+            | Call::ImageCancel { .. } => Lane::Ordered,
         }
     }
 }
@@ -127,8 +150,9 @@ impl Wire for ServerMessage {
         match self {
             // A screen too: it comes after the answer that began it and
             // before the one that speaks of it (PR3), and only one is ever
-            // on its way to a showing (D144). Nothing the daemon sends is
-            // bulk yet; the day it sends a file, its pieces say so here.
+            // on its way to a showing (D144). The daemon paces nothing
+            // itself: the pieces of a picture are answers, and the client
+            // asks for no more of them than the link carries (D363).
             ServerMessage::Hello(_) | ServerMessage::Reply(_) | ServerMessage::Update(_) => Lane::Ordered,
         }
     }
@@ -288,18 +312,29 @@ pub enum Call {
         /// trackpad, by a fling's worth on a phone a network away.
         #[serde(default, skip_serializing_if = "is_zero")]
         overscan: u16,
+        /// One cell of this showing in device pixels (D363): what a
+        /// program is told when it asks, and what a picture is sized by.
+        /// It goes where the size goes — to the pty of whoever typed
+        /// last. `None` from a client that draws nothing: when it types,
+        /// the session takes its grid and keeps the cell it has.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cell: Option<CellPixels>,
     },
     Detach {
         session: SessionId,
     },
-    /// A new size for the showing, and the rows it now wants around its
-    /// viewport (`Attach::overscan`): a taller window runs further ahead.
+    /// A new size for the showing, the rows it now wants around its
+    /// viewport (`Attach::overscan`): a taller window runs further ahead —
+    /// and its cell (`Attach::cell`), which changes without the grid when
+    /// the window moves to a display of another density.
     Resize {
         session: SessionId,
         cols: u16,
         rows: u16,
         #[serde(default, skip_serializing_if = "is_zero")]
         overscan: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cell: Option<CellPixels>,
     },
     /// `None` clears the person's name and lets the ladder pick again (P10).
     Rename {
@@ -469,6 +504,40 @@ pub enum Call {
     /// upload left when its connection ended.
     FileCancel {
         file: u64,
+    },
+    // ---- pictures in a terminal (D363)
+    /// The pixels of a picture a screen named (`Placement::image`), which
+    /// this client does not hold: the answer is `ImageBegun` — what it is
+    /// and how many bytes — or `ImageGone`. The bytes follow as answers to
+    /// `ImageChunk`. The daemon keeps no account of what a client holds:
+    /// one that reconnected, or dropped a picture to make room, asks
+    /// again, and is answered the same.
+    ImageBegin {
+        session: SessionId,
+        image: u64,
+    },
+    /// `len` bytes of the picture from `offset` — as many as `ImageBegun`
+    /// said there are beyond it, never more. The answer is `ImageChunk`
+    /// with exactly those, or `ImageGone` when the picture went meanwhile:
+    /// then the client waits for the next set of placements, which no
+    /// longer names it.
+    ImageChunk {
+        session: SessionId,
+        image: u64,
+        offset: u64,
+        len: u32,
+    },
+    /// This client no longer wants the picture it began: no screen it
+    /// shows names it any more. Its requests for pieces that have not gone
+    /// are dropped where they wait, and the daemon lets go of what it was
+    /// doing for this client alone — a picture queued to be made into PNG
+    /// that nobody else waits for is not made. A fast scroll past hundreds
+    /// of thumbnails would otherwise be encoded in the order scrolled,
+    /// ahead of the ones stopped at. Calls of it still unanswered are
+    /// answered with a failure.
+    ImageCancel {
+        session: SessionId,
+        image: u64,
     },
 }
 
@@ -651,6 +720,24 @@ pub enum CallResult {
     AudioBegun {
         audio: u64,
     },
+    /// The answer to `ImageBegin`: the picture's size in its own pixels,
+    /// how its `size` bytes are to be read, and how many they are.
+    ImageBegun {
+        width: u32,
+        height: u32,
+        format: ImageFormat,
+        size: u64,
+    },
+    /// The answer to `ImageChunk`.
+    ImageChunk {
+        #[serde(with = "serde_bytes")]
+        data: Vec<u8>,
+    },
+    /// The session's screen has no such picture — any more, or yet again:
+    /// deleted, pushed out by newer ones, sent anew under another key, or
+    /// on the other of the session's two screens. Not an error: it is what
+    /// asking a moment late looks like.
+    ImageGone,
     /// The answer to `Desktop`: the values of [`DESKTOP_VARS`] it names,
     /// and `None` when the daemon knows of no desktop.
     Desktop {
@@ -658,6 +745,40 @@ pub enum CallResult {
         desktop: Option<Vec<(String, String)>>,
     },
     Error(CallError),
+}
+
+/// How the bytes of a picture are to be read (`CallResult::ImageBegun`).
+/// The raw ones are the engine's own, a row after a row from the top, the
+/// alpha straight: what a client on the daemon's machine gets, with no work
+/// done on either side. A client further away gets `Png`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFormat {
+    /// Three bytes a pixel.
+    Rgb,
+    /// Four.
+    Rgba,
+    /// One.
+    Gray,
+    /// Two: grey, alpha.
+    GrayAlpha,
+    /// A PNG file of eight bits a channel, in whichever of the four
+    /// layouts above the picture is kept in.
+    Png,
+}
+
+impl ImageFormat {
+    /// Bytes a pixel takes; `None` for PNG, whose length says nothing of
+    /// its pixels.
+    pub fn bytes_per_pixel(self) -> Option<usize> {
+        match self {
+            ImageFormat::Rgb => Some(3),
+            ImageFormat::Rgba => Some(4),
+            ImageFormat::Gray => Some(1),
+            ImageFormat::GrayAlpha => Some(2),
+            ImageFormat::Png => None,
+        }
+    }
 }
 
 /// Where the match sits in the viewport the daemon has just scrolled to.

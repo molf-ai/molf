@@ -274,10 +274,48 @@ fn a_screen_delta_with_links_and_attributes_round_trips() {
             Mark(75, MarkKind::Restored { written: Some(1_793_378_520) }),
             Mark(76, MarkKind::Restored { written: None }),
         ]),
+        images: Some(vec![Placement {
+            image: u64::MAX,
+            row: -2,
+            col: -1,
+            cols: 12,
+            rows: 6,
+            offset: (3, 5),
+            size: (117, 115),
+            source: (0, 0, 640, 480),
+            z: i32::MIN,
+            cell: CellPixels(10, 20),
+        }]),
     };
     for back in round_trip(&delta) {
         assert_eq!(back, delta);
     }
+}
+
+/// The cell of a showing (D363): two numbers when the client draws, absent
+/// when it does not — and absent is what a client that never heard of it
+/// sends.
+#[test]
+fn a_showing_names_its_cell_or_leaves_it_out() {
+    let attach = |cell| Call::Attach {
+        session: SessionId(1),
+        cols: 80,
+        rows: 24,
+        interval_ms: None,
+        observer: false,
+        overscan: 0,
+        cell,
+    };
+    let said = serde_json::to_value(attach(Some(CellPixels(9, 19)))).unwrap();
+    assert_eq!(said["cell"], json!([9, 19]));
+    assert!(serde_json::to_value(attach(None)).unwrap().get("cell").is_none());
+    for back in round_trip(&attach(Some(CellPixels(9, 19)))) {
+        let Call::Attach { cell, .. } = back else { panic!("shape changed") };
+        assert_eq!(cell, Some(CellPixels(9, 19)));
+    }
+    let resize: Call =
+        serde_json::from_value(json!({ "call": "resize", "session": 1, "cols": 80, "rows": 24 })).unwrap();
+    let Call::Resize { cell: None, .. } = resize else { panic!("no cell said is no cell") };
 }
 
 #[test]
@@ -332,6 +370,7 @@ fn a_link_survives_both_encodings() {
         history_revision: None,
         mouse: None,
         marks: None,
+        images: None,
     };
     for back in round_trip(&delta) {
         assert_eq!(back.rows[0].1[0].link.as_deref(), Some("https://example.com"));

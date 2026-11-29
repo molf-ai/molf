@@ -57,6 +57,7 @@ mod layout {
             ("GhosttyTerminalScrollbar", std::mem::size_of::<RawScrollbar>()),
             ("GhosttyTerminalModeConfig", std::mem::size_of::<ModeConfig>()),
             ("GhosttyString", std::mem::size_of::<BorrowedString>()),
+            ("GhosttySizeReportSize", std::mem::size_of::<SizeReportSize>()),
             ("GhosttyTerminalDesktopNotification", std::mem::size_of::<DesktopNotification>()),
             ("GhosttyClipboardContent", std::mem::size_of::<ClipboardContent>()),
             ("GhosttyClipboardWrite", std::mem::size_of::<ClipboardWrite>()),
@@ -68,6 +69,7 @@ mod layout {
         ];
         sizes.extend(grid::layout::sizes());
         sizes.extend(input::layout::sizes());
+        sizes.extend(kitty::layout::sizes());
         for (name, size) in sizes {
             assert_eq!(number(object(&json, name), "size"), size as i64, "size of {name}");
         }
@@ -75,6 +77,9 @@ mod layout {
         let mut offsets = vec![
             ("GhosttyTerminalScrollViewport", "value", std::mem::offset_of!(ScrollViewport, value)),
             ("GhosttyTerminalModeConfig", "value", std::mem::offset_of!(ModeConfig, value)),
+            ("GhosttySizeReportSize", "columns", std::mem::offset_of!(SizeReportSize, columns)),
+            ("GhosttySizeReportSize", "cell_width", std::mem::offset_of!(SizeReportSize, cell_width)),
+            ("GhosttySizeReportSize", "cell_height", std::mem::offset_of!(SizeReportSize, cell_height)),
             ("GhosttyClipboardContent", "data", std::mem::offset_of!(ClipboardContent, data)),
             ("GhosttyClipboardWrite", "location", std::mem::offset_of!(ClipboardWrite, location)),
             ("GhosttyClipboardWrite", "contents", std::mem::offset_of!(ClipboardWrite, contents)),
@@ -93,6 +98,7 @@ mod layout {
             ("GhosttyStyle", "underline", std::mem::offset_of!(Style, underline)),
         ];
         offsets.extend(grid::layout::offsets());
+        offsets.extend(kitty::layout::offsets());
         for (name, field, offset) in offsets {
             let fields = object(object(&json, name), "fields");
             assert_eq!(number(object(fields, field), "offset"), offset as i64, "offset of {name}.{field}");
@@ -107,10 +113,12 @@ mod layout {
             ("GhosttyTerminalOption", "WRITE_PTY", OPT_WRITE_PTY),
             ("GhosttyTerminalOption", "BELL", OPT_BELL),
             ("GhosttyTerminalOption", "TITLE_CHANGED", OPT_TITLE_CHANGED),
+            ("GhosttyTerminalOption", "SIZE", OPT_SIZE),
             ("GhosttyTerminalOption", "PWD_CHANGED", OPT_PWD_CHANGED),
             ("GhosttyTerminalOption", "COLOR_FOREGROUND", OPT_COLOR_FOREGROUND),
             ("GhosttyTerminalOption", "COLOR_BACKGROUND", OPT_COLOR_BACKGROUND),
             ("GhosttyTerminalOption", "COLOR_PALETTE", OPT_COLOR_PALETTE),
+            ("GhosttyTerminalOption", "KITTY_IMAGE_STORAGE_LIMIT", OPT_KITTY_IMAGE_STORAGE_LIMIT),
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_LINES", OPT_SCROLLBACK_MAX_LINES),
             ("GhosttyTerminalOption", "SCROLLBACK_MAX_BYTES", OPT_SCROLLBACK_MAX_BYTES),
             ("GhosttyTerminalOption", "DESKTOP_NOTIFICATION", OPT_DESKTOP_NOTIFICATION),
@@ -125,6 +133,8 @@ mod layout {
             ("GhosttyTerminalData", "ACTIVE_SCREEN", DATA_ACTIVE_SCREEN),
             ("GhosttyTerminalData", "KITTY_KEYBOARD_FLAGS", DATA_KITTY_KEYBOARD_FLAGS),
             ("GhosttyTerminalData", "SCROLLBAR", DATA_SCROLLBAR),
+            ("GhosttyTerminalData", "WIDTH_PX", DATA_WIDTH_PX),
+            ("GhosttyTerminalData", "HEIGHT_PX", DATA_HEIGHT_PX),
             ("GhosttyTerminalData", "MOUSE_TRACKING", DATA_MOUSE_TRACKING),
             ("GhosttyTerminalData", "TITLE", DATA_TITLE),
             ("GhosttyTerminalData", "PWD", DATA_PWD),
@@ -157,6 +167,7 @@ mod layout {
         ];
         members.extend(grid::layout::enum_values());
         members.extend(input::layout::enum_values());
+        members.extend(kitty::layout::enum_values());
         for (name, member, value) in members {
             let values = object(object(&json, name), "values");
             assert_eq!(number(values, member), value as i64, "{name}.{member}");
@@ -827,7 +838,7 @@ mod grid_access {
         assert_eq!(term.compression_activity(), compressed);
         let found = term.search("needle", SearchAnchor::Viewport, Direction::Backward).expect("a match");
         assert_eq!((found.pos.row, found.col, found.len), (5000, 0, 6));
-        term.resize(30, 10);
+        term.resize(30, 10, CellPixels::NOMINAL);
         assert!(everything(&term).contains("Needle in the middle\nline 1\n"));
     }
 
@@ -874,7 +885,7 @@ mod grid_access {
         numbered(&mut term, 500);
         assert_eq!(term.history_revision(), start, "history that only grows renumbers nothing");
 
-        term.resize(30, 10);
+        term.resize(30, 10, CellPixels::NOMINAL);
         let resized = term.history_revision();
         assert!(resized > start, "a reflow renumbers");
 
@@ -1109,9 +1120,9 @@ mod clipboard {
     use std::sync::{Arc, Mutex};
 
     #[derive(Default)]
-    struct Seen {
+    pub(super) struct Seen {
         writes: Vec<(Clipboard, String)>,
-        replies: Vec<u8>,
+        pub(super) replies: Vec<u8>,
     }
 
     struct Recorder(Arc<Mutex<Seen>>);
@@ -1129,7 +1140,7 @@ mod clipboard {
         }
     }
 
-    fn recording() -> (Term, Arc<Mutex<Seen>>) {
+    pub(super) fn recording() -> (Term, Arc<Mutex<Seen>>) {
         let seen = Arc::new(Mutex::new(Seen::default()));
         let mut term = term();
         term.set_hooks(Box::new(Recorder(seen.clone())));
@@ -1142,7 +1153,7 @@ mod clipboard {
 
     /// The minimal encoder a test needs; the engine's decoder is the one
     /// under test.
-    fn base64(data: &[u8]) -> String {
+    pub(super) fn base64(data: &[u8]) -> String {
         const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut out = String::new();
         for chunk in data.chunks(3) {
@@ -1315,5 +1326,388 @@ mod snapshot {
         let back = Term::restore(&bytes, 10_000).unwrap();
         eprintln!("10k lines: {} KiB, encode {encoded:?}, decode {:?}", bytes.len() / 1024, start.elapsed());
         assert_eq!(back.scrollbar(), term.scrollbar());
+    }
+}
+
+mod cell {
+    //! The size of a cell, as a program hears of it (D363).
+
+    use super::clipboard::recording;
+    use super::*;
+
+    fn asked(term: &mut Term, seen: &std::sync::Mutex<super::clipboard::Seen>, query: &str) -> String {
+        seen.lock().unwrap().replies.clear();
+        term.feed(query.as_bytes());
+        String::from_utf8_lossy(&seen.lock().unwrap().replies).into_owned()
+    }
+
+    #[test]
+    fn a_program_that_asks_hears_the_cell_the_terminal_was_sized_with() {
+        let (mut term, seen) = recording();
+        assert_eq!(term.cell_pixels(), None);
+        assert_eq!(asked(&mut term, &seen, "\x1b[16t"), "", "never sized: no cell to tell of");
+
+        term.resize(100, 30, CellPixels { width: 9, height: 19 });
+        assert_eq!(term.cell_pixels(), Some(CellPixels { width: 9, height: 19 }));
+        assert_eq!(asked(&mut term, &seen, "\x1b[16t"), "\x1b[6;19;9t", "the cell: height, width");
+        assert_eq!(asked(&mut term, &seen, "\x1b[14t"), "\x1b[4;570;900t", "the text area in pixels");
+        assert_eq!(asked(&mut term, &seen, "\x1b[18t"), "\x1b[8;30;100t", "and in cells");
+
+        // Another window's cell, the grid as it was.
+        term.resize(100, 30, CellPixels { width: 12, height: 26 });
+        assert_eq!(asked(&mut term, &seen, "\x1b[16t"), "\x1b[6;26;12t");
+    }
+
+    /// A cell of another size renumbers nothing: a selection, a search and
+    /// the rows a client holds stay good across it.
+    #[test]
+    fn a_new_cell_alone_leaves_the_history_its_numbers() {
+        let mut term = term();
+        term.resize(80, 24, CellPixels::NOMINAL);
+        let before = term.history_revision();
+        term.resize(80, 24, CellPixels { width: 10, height: 20 });
+        assert_eq!(term.history_revision(), before);
+        term.resize(60, 24, CellPixels { width: 10, height: 20 });
+        assert_ne!(term.history_revision(), before, "a reflow does");
+    }
+}
+
+mod images {
+    //! Pictures over the kitty graphics protocol (D363).
+
+    use super::clipboard::{base64, recording};
+    use super::*;
+
+    const CELL: CellPixels = CellPixels { width: 10, height: 20 };
+
+    /// A terminal of 80 by 24 cells of ten by twenty pixels, and what it
+    /// answers.
+    fn sized() -> (Term, std::sync::Arc<std::sync::Mutex<super::clipboard::Seen>>) {
+        let (mut term, seen) = recording();
+        term.resize(80, 24, CELL);
+        (term, seen)
+    }
+
+    fn replies(seen: &std::sync::Mutex<super::clipboard::Seen>) -> String {
+        String::from_utf8_lossy(&std::mem::take(&mut seen.lock().unwrap().replies)).into_owned()
+    }
+
+    /// `width` by `height` pixels of RGBA, each byte its own index, so that
+    /// a byte read back says where it came from.
+    fn rgba(width: usize, height: usize) -> Vec<u8> {
+        (0..width * height * 4).map(|i| i as u8).collect()
+    }
+
+    fn png(width: u32, height: u32, color: png::ColorType, pixels: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().unwrap().write_image_data(pixels).unwrap();
+        out
+    }
+
+    /// One graphics command: its control keys and its payload, base64 as
+    /// the protocol wants it.
+    fn apc(control: &str, payload: &[u8]) -> Vec<u8> {
+        format!("\x1b_G{control};{}\x1b\\", base64(payload)).into_bytes()
+    }
+
+    /// What a program does to learn whether it may draw: the query for one
+    /// pixel, and the device attributes right behind it. A terminal that
+    /// knows no pictures answers the second alone.
+    fn asks_for_pictures() -> Vec<u8> {
+        let mut bytes = apc("i=31,s=1,v=1,a=q,t=d,f=24", &[0, 0, 0]);
+        bytes.extend_from_slice(b"\x1b[c");
+        bytes
+    }
+
+    #[test]
+    fn a_program_that_asks_is_told_there_are_pictures() {
+        let (mut term, seen) = recording();
+        term.feed(&asks_for_pictures());
+        let replies = String::from_utf8_lossy(&seen.lock().unwrap().replies).into_owned();
+        assert!(replies.starts_with("\x1b_Gi=31;OK\x1b\\"), "{replies:?}");
+        assert!(replies.contains("\x1b[?"), "and the device attributes after it: {replies:?}");
+    }
+
+    /// `terminal.images.enabled: false` is a limit of zero: the query gets
+    /// no answer at all — not an OK the screen would then fail to honour —
+    /// and the device attributes behind it are answered as ever, which is
+    /// the protocol's own way of saying no.
+    #[test]
+    fn with_no_storage_the_query_is_left_unanswered() {
+        let (mut term, seen) = recording();
+        term.set_image_storage_limit(0);
+        term.feed(&asks_for_pictures());
+        let replies = String::from_utf8_lossy(&seen.lock().unwrap().replies).into_owned();
+        assert!(!replies.contains("\x1b_G"), "{replies:?}");
+        assert!(replies.starts_with("\x1b[?"), "the device attributes alone: {replies:?}");
+
+        // And back: the limit is live, not a property of a new terminal.
+        seen.lock().unwrap().replies.clear();
+        term.set_image_storage_limit(1024 * 1024);
+        term.feed(&asks_for_pictures());
+        let replies = String::from_utf8_lossy(&seen.lock().unwrap().replies).into_owned();
+        assert!(replies.starts_with("\x1b_Gi=31;OK\x1b\\"), "{replies:?}");
+    }
+
+    /// The picture stands where the cursor stood, over the cells the
+    /// program asked for, and its pixels come back as they were sent.
+    #[test]
+    fn a_picture_stands_where_the_cursor_stood() {
+        let (mut term, seen) = sized();
+        term.feed(b"one\r\ntwo\x1b[2;5H");
+        let pixels = rgba(2, 2);
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=7,c=3,r=2", &pixels));
+        assert_eq!(replies(&seen), "\x1b_Gi=7;OK\x1b\\");
+
+        let placements = term.image_placements();
+        let [placement] = placements.as_slice() else { panic!("one placement: {placements:?}") };
+        assert_ne!(placement.image, 0);
+        assert_eq!(
+            *placement,
+            ImagePlacement {
+                image: placement.image,
+                row: 1,
+                col: 4,
+                cols: 3,
+                rows: 2,
+                x_offset: 0,
+                y_offset: 0,
+                width: 30,
+                height: 40,
+                source: SourceRect { x: 0, y: 0, width: 2, height: 2 },
+                z: 0,
+            }
+        );
+        let read = term.image(placement.image, |info, bytes| (info, bytes.to_vec()));
+        assert_eq!(read, Some((ImageInfo { width: 2, height: 2, format: PixelFormat::Rgba }, pixels)));
+        assert_eq!(term.image(placement.image + 1000, |_, _| ()), None, "no such picture");
+    }
+
+    /// A picture placed at its own size covers the cells its pixels need
+    /// in the cell the terminal was sized with; an offset into the first
+    /// cell, a part of the picture and a layer come through as asked.
+    #[test]
+    fn the_geometry_is_the_engines_in_the_terminals_cell() {
+        let (mut term, _) = sized();
+        // 12 by 21 pixels of grey in cells of 10 by 20: two cells each way.
+        term.feed(&apc("a=T,f=24,s=12,v=21,i=1", &vec![7u8; 12 * 21 * 3]));
+        let native = term.image_placements()[0];
+        assert_eq!((native.cols, native.rows, native.width, native.height), (2, 2, 12, 21));
+        assert_eq!(term.image(native.image, |info, _| info.format), Some(PixelFormat::Rgb));
+
+        term.feed(b"\x1b[5;1H");
+        term.feed(&apc("a=T,f=32,s=8,v=8,i=2,c=4,r=1,X=3,Y=5,x=1,y=2,w=4,h=3,z=-7", &rgba(8, 8)));
+        let placements = term.image_placements();
+        assert_eq!(placements.len(), 2);
+        // Below the text first.
+        let part = placements[0];
+        assert_eq!((part.row, part.col, part.z), (4, 0, -7));
+        assert_eq!((part.x_offset, part.y_offset), (3, 5));
+        assert_eq!((part.cols, part.rows), (4, 1));
+        assert_eq!((part.width, part.height), (40 - 3, 20 - 5), "the cells asked for, less the offset");
+        assert_eq!(part.source, SourceRect { x: 1, y: 2, width: 4, height: 3 });
+        assert_eq!(placements[1], native);
+    }
+
+    /// PNG is decoded here, by the callback the engine asks for: colour
+    /// gets its alpha, grey is widened, and what comes back is always RGBA.
+    #[test]
+    fn png_is_decoded_into_rgba() {
+        let (mut term, seen) = sized();
+        let rgb = png(2, 1, png::ColorType::Rgb, &[10, 20, 30, 40, 50, 60]);
+        term.feed(&apc("a=T,f=100,i=3", &rgb));
+        assert_eq!(replies(&seen), "\x1b_Gi=3;OK\x1b\\");
+        let key = term.image_placements()[0].image;
+        assert_eq!(
+            term.image(key, |info, bytes| (info, bytes.to_vec())),
+            Some((
+                ImageInfo { width: 2, height: 1, format: PixelFormat::Rgba },
+                vec![10, 20, 30, 255, 40, 50, 60, 255]
+            ))
+        );
+
+        let grey = png(3, 1, png::ColorType::GrayscaleAlpha, &[1, 2, 3, 4, 5, 6]);
+        term.feed(&apc("a=T,f=100,i=4", &grey));
+        let key = term.image_placements().iter().map(|p| p.image).max().unwrap();
+        assert_eq!(
+            term.image(key, |_, bytes| bytes.to_vec()),
+            Some(vec![1, 1, 1, 2, 3, 3, 3, 4, 5, 5, 5, 6]),
+            "grey with alpha, widened in place"
+        );
+
+        // A single grey pixel: the narrowest case of widening in place.
+        term.feed(&apc("a=T,f=100,i=5", &png(1, 1, png::ColorType::Grayscale, &[9])));
+        let key = term.image_placements().iter().map(|p| p.image).max().unwrap();
+        assert_eq!(term.image(key, |_, bytes| bytes.to_vec()), Some(vec![9, 9, 9, 255]));
+    }
+
+    /// Bytes from a program are not trusted: what is not PNG, and a PNG
+    /// larger than any screen here keeps, is refused before its pixels are
+    /// allocated — the program is told, and nothing is placed.
+    #[test]
+    fn a_png_that_cannot_be_kept_is_refused() {
+        let (mut term, seen) = sized();
+        term.feed(&apc("a=T,f=100,i=8", b"not a png at all"));
+        assert!(replies(&seen).starts_with("\x1b_Gi=8;E"), "refused");
+        // Cut in the middle of its pixels.
+        let whole = png(4, 4, png::ColorType::Rgba, &rgba(4, 4));
+        term.feed(&apc("a=T,f=100,i=9", &whole[..whole.len() - 20]));
+        assert!(replies(&seen).starts_with("\x1b_Gi=9;E"), "refused");
+        assert!(term.image_placements().is_empty());
+
+        // The header alone says twenty thousand pixels a side.
+        let mut huge = Vec::new();
+        png::Encoder::new(&mut huge, 20_000, 20_000).write_header().unwrap();
+        term.feed(&apc("a=T,f=100,i=10", &huge));
+        assert!(replies(&seen).starts_with("\x1b_Gi=10;E"), "refused");
+        // Sixteen megabytes of pixels, where no terminal of this test
+        // binary keeps more than the engine's ten: the decoder reads that
+        // off the header and decodes nothing.
+        let mut large = Vec::new();
+        png::Encoder::new(&mut large, 2_000, 2_000).write_header().unwrap();
+        term.feed(&apc("a=T,f=100,i=11", &large));
+        assert!(replies(&seen).starts_with("\x1b_Gi=11;E"), "refused");
+        assert!(term.image_placements().is_empty());
+    }
+
+    /// Only pixels sent in the stream are taken. A file, a temporary file
+    /// or shared memory would be read by the daemon, as itself and on its
+    /// own machine — which over `ssh` is not where the program runs.
+    #[test]
+    fn a_picture_named_by_a_file_is_refused() {
+        let (mut term, seen) = sized();
+        let file = std::env::temp_dir().join(format!("molf-picture-{}.rgba", std::process::id()));
+        std::fs::write(&file, rgba(2, 2)).unwrap();
+        for (id, medium) in [(1, "f"), (2, "t"), (3, "s")] {
+            term.feed(&apc(&format!("a=T,f=32,s=2,v=2,i={id},t={medium}"), file.to_string_lossy().as_bytes()));
+            assert!(replies(&seen).starts_with(&format!("\x1b_Gi={id};E")), "medium {medium} refused");
+        }
+        let _ = std::fs::remove_file(&file);
+        assert!(term.image_placements().is_empty());
+    }
+
+    /// The row of a placement is absolute: output that scrolls it up and a
+    /// viewport that moves over the history leave it its number — also
+    /// when the picture is wholly outside the viewport, above or below,
+    /// where the engine's header promises nothing and its code is held to
+    /// what it does (D363).
+    #[test]
+    fn a_placement_keeps_its_row_wherever_the_viewport_is() {
+        let (mut term, _) = sized();
+        term.feed(b"\x1b[3;1H");
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=1,c=2,r=2", &rgba(2, 2)));
+        assert_eq!(term.image_placements()[0].row, 2);
+
+        // A hundred lines push it into the history: far above the viewport.
+        for line in 0..100 {
+            term.feed(format!("\r\nline {line}").as_bytes());
+        }
+        let bar = term.scrollbar();
+        assert!(bar.offset > 50, "{bar:?}");
+        let above = term.image_placements();
+        assert_eq!(above.len(), 1, "told of although the viewport does not show it");
+        assert_eq!(above[0].row, 2, "the same row, counted from the top of the history");
+
+        // The viewport on top of it, partly over it, and past it again.
+        term.scroll(Scroll::Row(0));
+        assert_eq!(term.image_placements()[0].row, 2);
+        term.scroll(Scroll::Row(3));
+        assert_eq!(term.image_placements()[0].row, 2, "its top row is above the viewport now");
+        term.scroll(Scroll::Top);
+        // A second one at the bottom of the screen: below a viewport that
+        // looks at the top of the history.
+        term.scroll(Scroll::Bottom);
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=2,c=1,r=1", &rgba(2, 2)));
+        let low = term.image_placements().iter().map(|p| p.row).max().unwrap();
+        term.scroll(Scroll::Top);
+        let rows: Vec<i64> = term.image_placements().iter().map(|p| p.row).collect();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.contains(&2) && rows.contains(&low), "{rows:?} with {low} below the viewport");
+        assert!(low as u64 >= term.scrollbar().len, "it is below what the viewport shows");
+    }
+
+    /// Each screen has its pictures: a full-screen program hides the
+    /// shell's and shows its own, and leaving it brings the shell's back
+    /// as they were — the same stamps, so nobody fetches them again.
+    #[test]
+    fn the_alternate_screen_has_pictures_of_its_own() {
+        let (mut term, _) = sized();
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=1", &rgba(2, 2)));
+        let main = term.image_placements();
+        assert_eq!(main.len(), 1);
+
+        term.feed(b"\x1b[?1049h");
+        assert!(term.image_placements().is_empty());
+        assert_eq!(term.image(main[0].image, |_, _| ()), None, "not on this screen");
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=1", &rgba(2, 2)));
+        let alternate = term.image_placements();
+        assert_eq!(alternate.len(), 1);
+        assert_ne!(alternate[0].image, main[0].image, "the same number, another screen, another stamp");
+
+        term.feed(b"\x1b[?1049l");
+        assert_eq!(term.image_placements(), main);
+    }
+
+    /// The stamp names pixels, not the program's number: sent again under
+    /// the same number, the picture is another one, and the old stamp names
+    /// nothing. Deleted, it is gone.
+    #[test]
+    fn a_picture_sent_again_has_another_stamp() {
+        let (mut term, _) = sized();
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=5,p=1", &rgba(2, 2)));
+        let before = term.image_placements()[0].image;
+        term.feed(b"\x1b[1;1H");
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=5,p=1", &[9u8; 16]));
+        let placements = term.image_placements();
+        assert_eq!(placements.len(), 1);
+        let after = placements[0].image;
+        assert!(after > before, "stamps only grow");
+        assert_eq!(term.image(before, |_, _| ()), None);
+        assert_eq!(term.image(after, |_, bytes| bytes.to_vec()), Some(vec![9u8; 16]));
+
+        term.feed(b"\x1b_Ga=d,d=I,i=5\x1b\\");
+        assert!(term.image_placements().is_empty());
+        assert_eq!(term.image(after, |_, _| ()), None);
+    }
+
+    /// A placement by Unicode placeholders stands where its cells are,
+    /// which the engine does not tell: it is passed over, not placed at
+    /// the origin.
+    #[test]
+    fn a_virtual_placement_is_passed_over() {
+        let (mut term, _) = sized();
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=6,U=1,c=2,r=1", &rgba(2, 2)));
+        assert!(term.image_placements().is_empty());
+    }
+
+    /// Two walks over the same pictures give the same list: the engine
+    /// keeps placements in a hash map, and a set that reordered itself
+    /// would read as news on every frame.
+    #[test]
+    fn the_order_of_placements_does_not_change_between_walks() {
+        let (mut term, _) = sized();
+        for id in 1..=20 {
+            term.feed(format!("\x1b[{};{}H", id, id).as_bytes());
+            term.feed(&apc(&format!("a=T,f=32,s=1,v=1,i={id},z={}", id % 3 - 1), &[1, 2, 3, 4]));
+        }
+        let first = term.image_placements();
+        assert_eq!(first.len(), 20);
+        assert!(first.windows(2).all(|pair| pair[0].z <= pair[1].z), "lower layers first");
+        for _ in 0..5 {
+            assert_eq!(term.image_placements(), first);
+        }
+    }
+
+    /// Turned off, the pictures there were are gone with it.
+    #[test]
+    fn no_storage_keeps_no_pictures() {
+        let (mut term, _) = sized();
+        term.feed(&apc("a=T,f=32,s=2,v=2,i=1", &rgba(2, 2)));
+        assert_eq!(term.image_placements().len(), 1);
+        term.set_image_storage_limit(0);
+        assert!(term.image_placements().is_empty());
     }
 }

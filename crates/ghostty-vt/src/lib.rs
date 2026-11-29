@@ -6,9 +6,10 @@
 //! fires for a title, a working directory, a bell and a desktop notification,
 //! a write to the clipboard, the write-back channel for VT queries, and the
 //! semantic-prompt flag; the
-//! encoders for keys, the mouse, a paste and focus (`input`); and reading the
+//! encoders for keys, the mouse, a paste and focus (`input`); reading the
 //! grid by address — a range of text, a search, the hyperlinks of the
-//! viewport (`grid`).
+//! viewport (`grid`); and the pictures of the kitty graphics protocol, with
+//! the PNG decoder the engine asks its host for (`kitty`).
 //!
 //! Nothing of the engine's leaves this crate: every type in the public
 //! interface is declared here, and every C struct mirrored here is checked
@@ -22,12 +23,14 @@ use std::ptr::NonNull;
 
 mod grid;
 mod input;
+mod kitty;
 mod snapshot;
 
 pub use grid::TrackedRow;
 pub use grid::{Capture, SavedOutput};
 pub use grid::{Direction, Pos, SearchAnchor, SearchMatch};
 pub use input::{KeyAction, KeyEvent, MouseAction, MouseButton, MouseEvent, OptionAsAlt, mods};
+pub use kitty::{ImageInfo, ImagePlacement, PixelFormat, SourceRect};
 pub use snapshot::SnapshotError;
 
 pub(crate) type Terminal = *mut c_void;
@@ -41,11 +44,13 @@ const OPT_USERDATA: c_int = 0;
 const OPT_WRITE_PTY: c_int = 1;
 const OPT_BELL: c_int = 2;
 const OPT_TITLE_CHANGED: c_int = 5;
+const OPT_SIZE: c_int = 6;
 const OPT_PWD_CHANGED: c_int = 25;
 const OPT_CLIPBOARD_WRITE: c_int = 26;
 const OPT_COLOR_FOREGROUND: c_int = 11;
 const OPT_COLOR_BACKGROUND: c_int = 12;
 const OPT_COLOR_PALETTE: c_int = 14;
+const OPT_KITTY_IMAGE_STORAGE_LIMIT: c_int = 15;
 const OPT_SCROLLBACK_MAX_LINES: c_int = 28;
 const OPT_SCROLLBACK_MAX_BYTES: c_int = 27;
 const OPT_DESKTOP_NOTIFICATION: c_int = 29;
@@ -61,6 +66,8 @@ const DATA_MODE: c_int = 37;
 const DATA_TITLE: c_int = 12;
 const DATA_PWD: c_int = 13;
 const DATA_SCROLLBAR: c_int = 9;
+const DATA_WIDTH_PX: c_int = 16;
+const DATA_HEIGHT_PX: c_int = 17;
 const DATA_CURSOR_AT_PROMPT: c_int = 39;
 
 /// A borrowed byte string, as the engine hands them out (`GhosttyString`).
@@ -143,13 +150,38 @@ unsafe extern "C" {
     fn ghostty_terminal_compress(terminal: Terminal, mode: c_int, out: *mut c_int) -> Result_;
 }
 
-/// The size of a cell in pixels, as far as a program can ask (XTWINOPS,
-/// the pty's `ws_xpixel`). A made-up number: the daemon draws nothing and
-/// knows no font, and a window's real cell size does not travel with a
-/// resize. Named once, here, so that the engine and the pty tell a program
-/// the same thing, and so there is one place to change when the size does
-/// travel.
-pub const NOMINAL_CELL_PIXELS: (u32, u32) = (8, 16);
+/// The size of a cell in device pixels: what a program is told when it asks
+/// (XTWINOPS, the pty's `ws_xpixel`), and what the engine sizes a picture
+/// by — how many cells it covers, how far the cursor moves past it (D363).
+/// The daemon draws nothing and knows no font: the number is the window's,
+/// and comes with its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CellPixels {
+    pub width: u16,
+    pub height: u16,
+}
+
+impl CellPixels {
+    /// The cell until a window has said its own: a session nobody has
+    /// shown, or one shown by a client that draws nothing. Named once, so
+    /// that the engine and the pty tell a program the same thing.
+    pub const NOMINAL: CellPixels = CellPixels { width: 8, height: 16 };
+}
+
+impl Default for CellPixels {
+    fn default() -> Self {
+        Self::NOMINAL
+    }
+}
+
+/// `GhosttySizeReportSize`: what a size report is made of.
+#[repr(C)]
+struct SizeReportSize {
+    rows: u16,
+    columns: u16,
+    cell_width: u32,
+    cell_height: u32,
+}
 
 /// Where the viewport should go. The engine owns the scroll position, which
 /// is the only place it can live: history is its pages, and a copy of the
@@ -249,6 +281,7 @@ pub struct Term {
     hooks: Option<NonNull<Box<dyn Hooks>>>,
     encoders: input::Encoders,
     history: grid::HistoryWatch,
+    placements: kitty::Placements,
 }
 
 /// What the engine tells the host while it parses. Every call happens inside
@@ -309,7 +342,14 @@ impl Term {
         let rc = unsafe { ghostty_terminal_set(raw, OPT_SCROLLBACK_MAX_BYTES, std::ptr::null()) };
         assert_eq!(rc, SUCCESS, "clear scrollback bytes");
 
-        Self { raw, hooks: None, encoders: input::Encoders::new(), history: grid::HistoryWatch::new(raw) }
+        kitty::prepare(raw);
+        Self {
+            raw,
+            hooks: None,
+            encoders: input::Encoders::new(),
+            history: grid::HistoryWatch::new(raw),
+            placements: kitty::Placements::new(),
+        }
     }
 
     /// Install the callbacks. The engine keeps one userdata pointer for all of
@@ -325,6 +365,7 @@ impl Term {
         let pwd: unsafe extern "C" fn(Terminal, *mut c_void) = hook_pwd;
         let notification: unsafe extern "C" fn(Terminal, *mut c_void, *const DesktopNotification) = hook_notification;
         let clipboard: unsafe extern "C" fn(Terminal, *mut c_void, *const ClipboardWrite) = hook_clipboard_write;
+        let size: unsafe extern "C" fn(Terminal, *mut c_void, *mut SizeReportSize) -> bool = hook_size;
         // Every one of these can only fail on a wrong option number, which
         // is our bug and the same on every run; a terminal missing its
         // write-back channel would leave a program waiting for replies
@@ -337,6 +378,9 @@ impl Term {
             (OPT_PWD_CHANGED, pwd as *const () as *const c_void),
             (OPT_DESKTOP_NOTIFICATION, notification as *const () as *const c_void),
             (OPT_CLIPBOARD_WRITE, clipboard as *const () as *const c_void),
+            // Needs none of the hooks, and is installed with them all the
+            // same: its answer leaves through `write_pty`.
+            (OPT_SIZE, size as *const () as *const c_void),
         ] {
             let rc = unsafe { ghostty_terminal_set(self.raw, option, value) };
             assert_eq!(rc, SUCCESS, "install hook option {option}");
@@ -375,6 +419,20 @@ impl Term {
         palette[..16].copy_from_slice(&ansi);
         let rc = unsafe { ghostty_terminal_set(self.raw, OPT_COLOR_PALETTE, palette.as_ptr() as *const c_void) };
         assert_eq!(rc, SUCCESS, "set palette");
+    }
+
+    /// How many bytes of pictures each screen keeps for the kitty graphics
+    /// protocol; past it the engine drops the oldest that nothing shows.
+    /// Zero turns the protocol off and drops what is kept: the engine then
+    /// answers no graphics command at all, the query included, which is how
+    /// a program learns there are no pictures here — it asks for the device
+    /// attributes right after the query, and gets only those.
+    pub fn set_image_storage_limit(&mut self, bytes: u64) {
+        let rc = unsafe {
+            ghostty_terminal_set(self.raw, OPT_KITTY_IMAGE_STORAGE_LIMIT, &bytes as *const u64 as *const c_void)
+        };
+        assert_eq!(rc, SUCCESS, "set image storage limit");
+        kitty::storage_limit_is(bytes);
     }
 
     /// True while the program has any mouse tracking mode on — the moment the
@@ -432,11 +490,22 @@ impl Term {
         self.history.check(self.raw);
     }
 
-    pub fn resize(&mut self, cols: u16, rows: u16) {
-        let (width, height) = NOMINAL_CELL_PIXELS;
-        let rc = unsafe { ghostty_terminal_resize(self.raw, cols, rows, width, height) };
+    /// The grid's size and the size of a cell of whoever shows it. A cell
+    /// of another size alone moves no row: the history keeps its numbers.
+    pub fn resize(&mut self, cols: u16, rows: u16, cell: CellPixels) {
+        let reflows = self.size() != (cols, rows);
+        let rc =
+            unsafe { ghostty_terminal_resize(self.raw, cols, rows, u32::from(cell.width), u32::from(cell.height)) };
         assert_eq!(rc, SUCCESS, "ghostty_terminal_resize");
-        self.history.invalidate(self.raw);
+        if reflows {
+            self.history.invalidate(self.raw);
+        }
+    }
+
+    /// The cell the terminal was last sized with; `None` for one that
+    /// never was.
+    pub fn cell_pixels(&self) -> Option<CellPixels> {
+        cell_pixels(self.raw)
     }
 
     /// Changes whenever something that compression cares about changes:
@@ -554,6 +623,36 @@ unsafe extern "C" fn hook_pwd(terminal: Terminal, userdata: *mut c_void) {
     }
 }
 
+/// The cell as the engine has it: it keeps the grid's size in pixels, which
+/// `resize` gave it as a cell.
+fn cell_pixels(raw: Terminal) -> Option<CellPixels> {
+    let (mut cols, mut rows) = (0u16, 0u16);
+    let (mut width, mut height) = (0u32, 0u32);
+    unsafe {
+        ghostty_terminal_get(raw, DATA_COLS, &mut cols as *mut u16 as *mut c_void);
+        ghostty_terminal_get(raw, DATA_ROWS, &mut rows as *mut u16 as *mut c_void);
+        ghostty_terminal_get(raw, DATA_WIDTH_PX, &mut width as *mut u32 as *mut c_void);
+        ghostty_terminal_get(raw, DATA_HEIGHT_PX, &mut height as *mut u32 as *mut c_void);
+    }
+    let per = |pixels: u32, cells: u16| u16::try_from(pixels.checked_div(u32::from(cells))?).ok().filter(|&n| n > 0);
+    Some(CellPixels { width: per(width, cols)?, height: per(height, rows)? })
+}
+
+/// XTWINOPS (`CSI 14/16/18 t`) and in-band size reports (mode 2048): the
+/// grid and the cell as `resize` last gave them. A terminal never sized has
+/// no cell, and says nothing rather than zero.
+unsafe extern "C" fn hook_size(terminal: Terminal, _: *mut c_void, out: *mut SizeReportSize) -> bool {
+    let (Some(cell), Some(out)) = (cell_pixels(terminal), unsafe { out.as_mut() }) else { return false };
+    let (mut cols, mut rows) = (0u16, 0u16);
+    unsafe {
+        ghostty_terminal_get(terminal, DATA_COLS, &mut cols as *mut u16 as *mut c_void);
+        ghostty_terminal_get(terminal, DATA_ROWS, &mut rows as *mut u16 as *mut c_void);
+    }
+    *out =
+        SizeReportSize { rows, columns: cols, cell_width: u32::from(cell.width), cell_height: u32::from(cell.height) };
+    true
+}
+
 unsafe extern "C" fn hook_notification(_: Terminal, userdata: *mut c_void, notification: *const DesktopNotification) {
     let (Some(hooks), Some(notification)) = (unsafe { hooks(userdata) }, unsafe { notification.as_ref() }) else {
         return;
@@ -611,6 +710,7 @@ impl Drop for Term {
         // The pin first: freed while its terminal lives, it unregisters
         // itself; the other order works too, but only by the engine's grace.
         self.history.free();
+        self.placements.free();
         unsafe { ghostty_terminal_free(self.raw) };
         // After the terminal, which is the only other holder of the pointer.
         if let Some(hooks) = self.hooks.take() {

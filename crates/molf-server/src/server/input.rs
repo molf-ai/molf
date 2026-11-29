@@ -13,7 +13,7 @@ impl Connection {
     /// The session, from this connection's own attachments when it has one:
     /// input comes at typing speed, and every keystroke need not wait for
     /// the list's lock.
-    fn entry(&self, session: SessionId) -> Result<Arc<Entry>, CallError> {
+    pub(super) fn entry(&self, session: SessionId) -> Result<Arc<Entry>, CallError> {
         match self.attachments.get(&session) {
             Some(attachment) => Ok(attachment.entry.clone()),
             None => self.hub.find(session),
@@ -90,11 +90,14 @@ impl Connection {
         // every change of width leaves a copy of an agent's frame in the
         // history, and two windows side by side would trade it on every
         // glance.
-        if answers
-            && let Some(attachment) = self.attachments.get(&session_id).filter(|a| !a.observer)
-            && entry.size() != (attachment.cols, attachment.rows)
-        {
-            self.hub.resize(&entry, attachment.cols, attachment.rows);
+        if answers && let Some(attachment) = self.attachments.get(&session_id).filter(|a| !a.observer) {
+            // Asked and acted on from one reading of the size: a showing
+            // that named no cell is measured against the cell there is.
+            let has = entry.size();
+            let wants = attachment.showing.over(has);
+            if has != wants {
+                self.hub.resize(&entry, wants);
+            }
         }
         if answers {
             entry.typed_by(self.client);

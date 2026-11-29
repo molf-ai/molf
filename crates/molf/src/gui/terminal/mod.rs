@@ -6,6 +6,8 @@
 mod element;
 mod keys;
 mod mark;
+mod picture;
 mod view;
 
+pub use picture::EDGE as picture_edge;
 pub use view::{TerminalEvent, TerminalView};

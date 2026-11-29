@@ -74,6 +74,26 @@ impl Observer {
 
     /// The session's screen as text, one line per row, trailing blanks cut.
     pub fn screen(&mut self, id: SessionId) -> Option<String> {
+        let replica = self.replica(id)?;
+        Some(
+            replica
+                .screen
+                .rows
+                .iter()
+                .map(|row| row.iter().map(|span| span.text.as_str()).collect::<String>().trim_end().to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    }
+
+    /// The pictures standing on the session's screen (D363), in the order
+    /// they are drawn.
+    pub fn pictures(&mut self, id: SessionId) -> Option<Vec<molf_proto::Placement>> {
+        Some(self.replica(id)?.screen.images)
+    }
+
+    /// One look at the session's screen, by an observer attach.
+    fn replica(&mut self, id: SessionId) -> Option<ScreenReplica> {
         let session = self.session(id)?;
         let attach = Call::Attach {
             session: id,
@@ -82,6 +102,7 @@ impl Observer {
             interval_ms: None,
             observer: true,
             overscan: 0,
+            cell: None,
         };
         let result = self.call(attach)?;
         // An observer that stayed attached would be sent every delta of the
@@ -92,15 +113,7 @@ impl Observer {
         let CallResult::Screen { screen } = result else { return None };
         let mut replica = ScreenReplica::default();
         replica.apply(&screen).ok()?;
-        Some(
-            replica
-                .screen
-                .rows
-                .iter()
-                .map(|row| row.iter().map(|span| span.text.as_str()).collect::<String>().trim_end().to_string())
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
+        Some(replica)
     }
 
     /// Stops the daemon as every client does, through its master (D319),

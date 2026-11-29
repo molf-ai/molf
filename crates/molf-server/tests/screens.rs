@@ -85,8 +85,15 @@ fn a_search_answer_arrives_after_the_screen_it_speaks_of() {
 
     let mut framed = raw(&daemon);
     let mut replica = ScreenReplica::default();
-    let attach =
-        Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false, overscan: 0 };
+    let attach = Call::Attach {
+        session: session.id,
+        cols: 80,
+        rows: 24,
+        interval_ms: None,
+        observer: false,
+        overscan: 0,
+        cell: None,
+    };
     framed.send(&ClientMessage::Request(Request { id: 1, call: attach })).unwrap();
     read_until(&mut framed, &mut replica, |replica, _| visible(replica).contains("READY"));
 
@@ -117,8 +124,15 @@ fn rows_around_the_viewport_come_with_it() {
 
     let mut framed = raw(&daemon);
     let mut replica = ScreenReplica { overscan: 10, ..ScreenReplica::default() };
-    let attach =
-        Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false, overscan: 10 };
+    let attach = Call::Attach {
+        session: session.id,
+        cols: 80,
+        rows: 24,
+        interval_ms: None,
+        observer: false,
+        overscan: 10,
+        cell: None,
+    };
     framed.send(&ClientMessage::Request(Request { id: 1, call: attach })).unwrap();
     read_until(&mut framed, &mut replica, |replica, _| visible(replica).contains("READY"));
     // The line break after READY may come a frame later: ConPTY paints the
@@ -165,8 +179,15 @@ fn the_next_screen_waits_for_the_ack_of_the_last_and_is_the_newest() {
     let session = control.spawn_program(&common::tmp(), Some(common::sh()), &["-c", script]);
 
     let mut framed = raw(&daemon);
-    let attach =
-        Call::Attach { session: session.id, cols: 80, rows: 24, interval_ms: None, observer: false, overscan: 0 };
+    let attach = Call::Attach {
+        session: session.id,
+        cols: 80,
+        rows: 24,
+        interval_ms: None,
+        observer: false,
+        overscan: 0,
+        cell: None,
+    };
     framed.send(&ClientMessage::Request(Request { id: 1, call: attach })).unwrap();
     let mut screens = Vec::new();
     let deadline = Instant::now() + Duration::from_millis(600);

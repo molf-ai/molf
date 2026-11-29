@@ -57,6 +57,10 @@ fn allowed_to_phones(call: &Call) -> bool {
             | Call::FileChunk { .. }
             | Call::FileEnd { .. }
             | Call::FileCancel { .. }
+            // The pictures of a screen it may attach to (D363).
+            | Call::ImageBegin { .. }
+            | Call::ImageChunk { .. }
+            | Call::ImageCancel { .. }
             // A known phone that forgot this host pairs again (D130);
             // with no window open the daemon refuses it like any code.
             | Call::Pair { .. }

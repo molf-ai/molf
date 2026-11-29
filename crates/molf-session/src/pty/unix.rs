@@ -97,17 +97,17 @@ impl Terminal {
     }
 }
 
-/// What the program reads with TIOCGWINSZ. The pixel fields are the
-/// engine's nominal cell (see [`ghostty_vt::NOMINAL_CELL_PIXELS`]),
-/// computed wide: 8 × 8192 columns does not fit a u16.
+/// What the program reads with TIOCGWINSZ. The pixel fields are the grid
+/// in the cell the engine was given with the same size; a [`Size`] made
+/// with a cell has one whose grid fits them (`Size::with_cell`), and the
+/// saturation here is for one put together by hand.
 fn winsize(size: Size) -> libc::winsize {
-    let (width, height) = ghostty_vt::NOMINAL_CELL_PIXELS;
-    let pixels = |cells: u16, per_cell: u32| u16::try_from(u32::from(cells) * per_cell).unwrap_or(u16::MAX);
+    let pixels = |cells: u16, per_cell: u16| u16::try_from(u32::from(cells) * u32::from(per_cell)).unwrap_or(u16::MAX);
     libc::winsize {
         ws_row: size.rows,
         ws_col: size.cols,
-        ws_xpixel: pixels(size.cols, width),
-        ws_ypixel: pixels(size.rows, height),
+        ws_xpixel: pixels(size.cols, size.cell.width),
+        ws_ypixel: pixels(size.rows, size.cell.height),
     }
 }
 

@@ -40,6 +40,7 @@ pub mod testing {
             above: Vec::new(),
             below: Vec::new(),
             marks: Vec::new(),
+            images: Vec::new(),
         }
     }
 }

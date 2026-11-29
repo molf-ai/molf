@@ -38,8 +38,8 @@ mod pwd;
 mod status;
 
 pub use ghostty_vt::{
-    Capture, Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, OptionAsAlt, Pos, Rgb, Scroll,
-    Scrollbar, SearchMatch, Span, attrs,
+    Capture, CellPixels, Cells, Clipboard, Colour, Compression, CursorShape, Direction, Frame, ImageInfo,
+    ImagePlacement, OptionAsAlt, PixelFormat, Pos, Rgb, Scroll, Scrollbar, SearchMatch, SourceRect, Span, attrs,
 };
 use ghostty_vt::{Hooks, KeyEvent, Renderer, SearchAnchor, Term};
 use input::InputQueue;
@@ -66,6 +66,16 @@ pub struct Snapshot {
     /// The marks on the rows above, on and below the viewport that come
     /// along, by absolute row (D330).
     pub marks: Vec<(u64, MarkKind)>,
+    /// The pictures standing on any of those rows (D363), lower layers
+    /// first, and the cell their pixels are counted in — read under the
+    /// lock the rows were, so a picture never comes with rows it is not on.
+    pub images: Vec<ImagePlacement>,
+    pub cell: CellPixels,
+    /// The key of every picture standing anywhere on the screen now, each
+    /// once: what the screen can still be asked for ([`Session::image`]).
+    /// Whoever keeps something made of a picture lets go of what is not
+    /// among these.
+    pub pictures: Vec<u64>,
 }
 
 /// The number a session's pty is told under, as the daemon hands it in.
@@ -132,6 +142,9 @@ pub struct Launch {
     pub cols: u16,
     pub rows: u16,
     pub scrollback: usize,
+    /// Bytes of pictures each screen keeps (kitty graphics, D363); zero
+    /// turns the protocol off.
+    pub image_storage: u64,
     /// Default foreground and background the program is told of, from a
     /// watcher's theme (T11).
     pub colors: Option<(Rgb, Rgb)>,
@@ -171,6 +184,7 @@ impl Launch {
             cols: 80,
             rows: 24,
             scrollback: 10_000,
+            image_storage: 64 * 1024 * 1024,
             colors: None,
             palette: None,
             option_as_alt: OptionAsAlt::default(),
@@ -249,17 +263,31 @@ pub struct Meta {
     pub bytes: u64,
 }
 
-/// Columns and rows of a terminal. Never smaller than two by one: the engine
-/// refuses a zero, and one column leaves no room for a wide character.
+/// Columns and rows of a terminal, and the pixels of one cell of whoever
+/// shows it (D363). Never smaller than two by one: the engine refuses a
+/// zero, and one column leaves no room for a wide character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
+    pub cell: CellPixels,
 }
 
 impl Size {
+    /// With the nominal cell: of a terminal no window has shown yet.
     pub fn new(cols: u16, rows: u16) -> Self {
-        Self { cols: cols.max(2), rows: rows.max(1) }
+        Self { cols: cols.max(2), rows: rows.max(1), cell: CellPixels::NOMINAL }
+    }
+
+    /// In `cell`, as far as a pty can say it: the grid in pixels is two
+    /// sixteen-bit numbers there (`ws_xpixel`, `ws_ypixel`), and a cell too
+    /// large for its grid to fit them is made the largest that does. The
+    /// engine is given the same cell, so a program hears one size from
+    /// both — the pty saturating at 65535 while `CSI 14 t` told the true
+    /// product was two answers to one question.
+    pub fn with_cell(self, cell: CellPixels) -> Self {
+        let fit = |per_cell: u16, cells: u16| per_cell.min(u16::MAX / cells.max(1)).max(1);
+        Self { cell: CellPixels { width: fit(cell.width, self.cols), height: fit(cell.height, self.rows) }, ..self }
     }
 }
 
@@ -546,7 +574,8 @@ impl Session {
         let fresh = || {
             let size = Size::new(launch.cols, launch.rows);
             let mut term = Term::new(size.cols, size.rows, launch.scrollback);
-            term.resize(size.cols, size.rows);
+            // The same cell the holder gave the pty it opened.
+            term.resize(size.cols, size.rows, size.cell);
             term
         };
         let (snapshot, saved_marks) = marks::unwrap(&snapshot);
@@ -573,7 +602,13 @@ impl Session {
             term.set_palette(palette);
         }
         term.set_option_as_alt(launch.option_as_alt);
+        // Here and not in `fresh`: a restored terminal has the engine's own
+        // limit, not the one asked for.
+        term.set_image_storage_limit(launch.image_storage);
         let (cols, rows) = term.size();
+        // A terminal taken over keeps the cell of whoever showed it last:
+        // the engine restored it, and the pty never lost it.
+        let cell = term.cell_pixels().unwrap_or_default();
         let meta = Meta { title: term.title(), pwd: decode_pwd(&term.pwd()).and_then(Location::here), bytes: 0 };
 
         // Back on the rows they were on when the snapshot was taken, before
@@ -628,7 +663,7 @@ impl Session {
             shared,
             renderer: Mutex::new(Renderer::new()),
             terminal,
-            size: Mutex::new(Size::new(cols, rows)),
+            size: Mutex::new(Size::new(cols, rows).with_cell(cell)),
             start_cwd: launch.cwd.clone(),
             search: Mutex::new(None),
         };
@@ -732,7 +767,7 @@ impl Session {
     /// recolours or reflows them.
     pub fn frame_snapshot(&self, overscan: u16) -> Snapshot {
         let mut renderer = self.renderer.lock().unwrap();
-        let (scrollbar, revision, above, below, marks) = {
+        let (scrollbar, revision, above, below, marks, images, cell, pictures) = {
             let term = self.shared.term.lock().unwrap();
             renderer.update(&term);
             let scrollbar = term.scrollbar();
@@ -748,20 +783,34 @@ impl Session {
             let last = scrollbar.offset + scrollbar.len + n;
             let mut marks = self.shared.marks.lock().unwrap().on_view(&term);
             marks.retain(|(row, _)| (first..last).contains(row));
-            (scrollbar, term.history_revision(), above, below, marks)
+            // Every picture of the screen is walked — the engine has no
+            // "those near here" — and those on the rows above are kept:
+            // a session without pictures pays for an empty walk.
+            let mut images = term.image_placements();
+            let mut pictures: Vec<u64> = images.iter().map(|image| image.image).collect();
+            pictures.sort_unstable();
+            pictures.dedup();
+            images.retain(|image| {
+                image.row < last.min(i64::MAX as u64) as i64
+                    && image.row.saturating_add(i64::from(image.rows)) > first as i64
+            });
+            let cell = term.cell_pixels().unwrap_or_default();
+            (scrollbar, term.history_revision(), above, below, marks, images, cell, pictures)
         };
-        Snapshot { frame: renderer.frame(), scrollbar, revision, above, below, marks }
+        Snapshot { frame: renderer.frame(), scrollbar, revision, above, below, marks, images, cell, pictures }
     }
 
     /// Both halves of a resize: the grid reflows, the program is told (W2).
-    pub fn resize(&self, cols: u16, rows: u16) {
-        let new = Size::new(cols, rows);
+    /// The cell is part of the size: a program that sizes a picture reads
+    /// it from the pty or asks the engine, and both say the same.
+    pub fn resize(&self, cols: u16, rows: u16, cell: CellPixels) {
+        let new = Size::new(cols, rows).with_cell(cell);
         let mut size = self.size.lock().unwrap();
         if *size == new {
             return;
         }
         *size = new;
-        self.shared.term.lock().unwrap().resize(new.cols, new.rows);
+        self.shared.term.lock().unwrap().resize(new.cols, new.rows, new.cell);
         self.terminal.resize(new);
         drop(size);
         self.checkpoint();
@@ -776,7 +825,7 @@ impl Session {
     pub fn nudge(&self) {
         let size = *self.size.lock().unwrap();
         if size.rows > 1 {
-            self.terminal.resize(Size::new(size.cols, size.rows - 1));
+            self.terminal.resize(Size { rows: size.rows - 1, ..size });
         }
     }
 
@@ -928,6 +977,23 @@ impl Session {
     /// The sixteen ANSI colours the program is told of when it asks (T12).
     pub fn set_palette(&self, palette: [Rgb; 16]) {
         self.shared.term.lock().unwrap().set_palette(palette);
+    }
+
+    /// A picture a snapshot named ([`ImagePlacement::image`]), lent for one
+    /// look under the engine's lock: what it is and its pixels. `None`
+    /// once the screen on view has no such picture — deleted, pushed out,
+    /// sent again (which is another key), or left on the other screen. The
+    /// look is one step with the finding: the pixels are those of this
+    /// key or nothing, whatever the program does meanwhile.
+    pub fn image<R>(&self, key: u64, read: impl FnOnce(ImageInfo, &[u8]) -> R) -> Option<R> {
+        self.shared.term.lock().unwrap().image(key, read)
+    }
+
+    /// Bytes of pictures each screen keeps from now on (D363). Zero turns
+    /// the protocol off and drops the pictures there are; the caller asks
+    /// for a new frame, as after a scroll.
+    pub fn set_image_storage(&self, bytes: u64) {
+        self.shared.term.lock().unwrap().set_image_storage_limit(bytes);
     }
 
     pub fn meta(&self) -> Meta {

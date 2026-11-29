@@ -99,6 +99,7 @@ fn screens_catch_up_from_the_last_delivered_delta_after_a_blocked_write() {
                 interval_ms: Some(16),
                 observer: true,
                 overscan: 0,
+                cell: None,
             },
         }))
         .unwrap();

@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use molf_proto::{
-    Cell, Cells, Colour, Cursor, CursorShape, KeyAction, Mark, MarkKind, MouseButton, MouseInput, MouseKind, Screen,
-    Scrollbar, Span,
+    Cell, CellPixels, Cells, Colour, Cursor, CursorShape, KeyAction, Mark, MarkKind, MouseButton, MouseInput,
+    MouseKind, Placement, Screen, Scrollbar, Span,
 };
 
 pub fn to_rgb(value: u32) -> molf_session::Rgb {
@@ -73,7 +73,18 @@ pub fn mouse(input: MouseInput) -> molf_session::Mouse {
 /// Takes the frame by value: its text moves into the wire spans instead of
 /// being copied, which on a busy screen is most of what a frame weighs.
 pub fn to_screen(snapshot: molf_session::Snapshot) -> Screen {
-    let molf_session::Snapshot { frame, scrollbar: bar, revision: history_revision, above, below, marks } = snapshot;
+    let molf_session::Snapshot {
+        frame,
+        scrollbar: bar,
+        revision: history_revision,
+        above,
+        below,
+        marks,
+        images,
+        cell,
+        pictures: _,
+    } = snapshot;
+    let cell = CellPixels(cell.width, cell.height);
     let line = |row: Vec<molf_session::Span>| row.into_iter().map(span).collect::<Arc<[Span]>>();
     let cursor = match frame.cursor {
         None => Cursor::Hidden,
@@ -102,6 +113,25 @@ pub fn to_screen(snapshot: molf_session::Snapshot) -> Screen {
         above: above.into_iter().map(line).collect(),
         below: below.into_iter().map(line).collect(),
         marks: marks.into_iter().map(|(row, kind)| Mark(row, mark_kind(kind))).collect(),
+        images: images.into_iter().map(|image| placement(image, cell)).collect(),
+    }
+}
+
+/// A picture's placement as the wire carries it: with the cell its pixels
+/// are counted in, since a client's own cell is another.
+fn placement(image: molf_session::ImagePlacement, cell: CellPixels) -> Placement {
+    let source = image.source;
+    Placement {
+        image: image.image,
+        row: image.row,
+        col: image.col,
+        cols: image.cols,
+        rows: image.rows,
+        offset: (image.x_offset, image.y_offset),
+        size: (image.width, image.height),
+        source: (source.x, source.y, source.width, source.height),
+        z: image.z,
+        cell,
     }
 }
 

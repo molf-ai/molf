@@ -140,6 +140,27 @@ pub struct TerminalService {
     /// `false`. New sessions only, like `shell`.
     #[serde(default)]
     pub option_as_alt: OptionAsAlt,
+    pub images: Images,
+}
+
+/// Pictures a program draws in a terminal by the kitty graphics protocol
+/// (D363): whether the daemon takes them at all, and how much it keeps.
+/// Whether a window shows them is that window's (`terminal.show_images` in settings.json).
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+pub struct Images {
+    /// Off, a program that asks is not answered and learns there are no
+    /// pictures here, rather than being told OK and drawing into nothing.
+    pub enabled: bool,
+    /// Megabytes of pictures kept per screen of a session; past it the
+    /// oldest that nothing shows go.
+    pub storage_mb: u32,
+}
+
+impl Images {
+    /// What the engine is given as its limit: zero is its word for off.
+    pub fn storage_bytes(&self) -> u64 {
+        if self.enabled { u64::from(self.storage_mb) * 1024 * 1024 } else { 0 }
+    }
 }
 
 /// What the Option key is in a terminal on a Mac: Alt — an escape before

@@ -145,10 +145,10 @@ mod tests {
         assert!(moved < *was);
         assert_eq!(&text(&term, moved), marked, "the same row, renumbered");
 
-        term.resize(10, 6);
+        term.resize(10, 6, crate::CellPixels::NOMINAL);
         let narrow = pin.row(&term).expect("after the reflow");
         assert!(text(&term, narrow).starts_with(marked.split(' ').next().unwrap()), "{:?}", text(&term, narrow));
-        term.resize(80, 6);
+        term.resize(80, 6, crate::CellPixels::NOMINAL);
         let wide = pin.row(&term).expect("after the second reflow");
         assert_eq!(&text(&term, wide), marked);
     }

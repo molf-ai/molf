@@ -294,6 +294,7 @@ fn an_observer_looks_and_does_not_touch() {
         interval_ms: None,
         observer: false,
         overscan: 0,
+        cell: None,
     }) else {
         panic!()
     };
@@ -301,7 +302,7 @@ fn an_observer_looks_and_does_not_touch() {
     // the person sees did not move.
     let CallResult::Sessions { sessions, .. } = watcher.call(Call::ListSessions) else { panic!() };
     assert_eq!((sessions[0].cols, sessions[0].rows), (80, 24));
-    let refused = watcher.error(Call::Resize { session: session.id, cols: 20, rows: 5, overscan: 0 });
+    let refused = watcher.error(Call::Resize { session: session.id, cols: 20, rows: 5, overscan: 0, cell: None });
     assert_eq!(refused.reason(), Some(RefusedReason::Observer));
     let refused = watcher.error(Call::Scroll { session: session.id, to: ScrollTo::Top });
     assert_eq!(refused.reason(), Some(RefusedReason::Observer));

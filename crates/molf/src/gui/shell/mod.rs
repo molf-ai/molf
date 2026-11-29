@@ -152,6 +152,9 @@ pub struct Shell {
     pub(super) launch: Launch,
     /// The one dictation there can be (V1); its methods are in `voice`.
     pub(super) voice: voice::Voice,
+    /// The pictures of every terminal shown (T16, D363); its methods are
+    /// in `crate::gui::pictures`.
+    pub(in crate::gui) pictures: crate::gui::pictures::Pictures,
     /// The desktop's notification server; without it, GPUI's notifications
     /// stand in.
     pub(super) desktop: Option<Desktop>,
@@ -249,6 +252,7 @@ impl Shell {
             let parts =
                 link::Parts { host: LOCAL, reach: Reach::Local, trial: false, platform: None, backend, machine };
             let link = Link::new(parts, batch, cx);
+            let pictures = crate::gui::pictures::Pictures::new(settings.settings().terminal.images_cache_mb);
             Shell {
                 dirs,
                 config: Config {
@@ -283,6 +287,7 @@ impl Shell {
                 said: Vec::new(),
                 launch,
                 voice: voice::Voice::default(),
+                pictures,
                 desktop: None,
                 settings_window: None,
                 quitting: false,

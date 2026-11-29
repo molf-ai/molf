@@ -481,3 +481,120 @@ mod adoption {
         adopted.session.kill();
     }
 }
+
+mod cell {
+    use super::*;
+
+    /// D363: the pixels of a cell come with the size, and the program is
+    /// told the same by the pty (`TIOCGWINSZ`) and by the engine
+    /// (`CSI 16 t`) — a picture sized by one and placed by the other would
+    /// not fit. Until a window says its own, the cell is the nominal one.
+    #[test]
+    fn the_program_reads_the_cell_the_terminal_was_sized_with() {
+        let mut probe =
+            Probe::run(&["pixels", "print", "ready>", "read-line", "pixels", "print", "\\e[16t", "sleep", "30"]);
+        let screen = probe.wait_text("ready>");
+        assert!(screen.starts_with("384 640"), "24 rows of 16, 80 columns of 8: {screen}");
+
+        let cell = CellPixels { width: 9, height: 19 };
+        probe.session.resize(90, 20, cell);
+        assert_eq!(probe.session.size(), Size::new(90, 20).with_cell(cell));
+        probe.session.write(b"\r").unwrap();
+        probe.wait_text("380 810");
+        // The engine's answer comes back through the pty, whose line
+        // discipline echoes it: `^[` is the escape.
+        probe.wait_text("^[[6;19;9t");
+        probe.session.kill();
+    }
+
+    /// A cell too large for its grid to be told in a pty's sixteen bits is
+    /// made the largest that fits, for the pty and the engine alike: the
+    /// program hears one size, whichever way it asks.
+    #[test]
+    fn a_cell_too_large_for_the_pty_is_the_same_smaller_one_for_both() {
+        let mut probe = Probe::run(&["print", "ready>", "read-line", "pixels", "print", "\\e[14t", "sleep", "30"]);
+        probe.wait_text("ready>");
+        probe.session.resize(1500, 100, CellPixels { width: 1024, height: 1024 });
+        // 65535 / 1500 and 65535 / 100.
+        let cell = CellPixels { width: 43, height: 655 };
+        assert_eq!(probe.session.size(), Size::new(1500, 100).with_cell(cell));
+        probe.session.write(b"\r").unwrap();
+        probe.wait_text("65500 64500");
+        probe.wait_text("^[[4;65500;64500t");
+        probe.session.kill();
+    }
+
+    /// A session taken over keeps the cell of whoever showed it last: the
+    /// engine comes back with it from the snapshot, as the pty kept it.
+    #[test]
+    fn a_session_taken_over_keeps_its_cell() {
+        use super::super::adoption::{listener, socket_of};
+        let launch = launch("printf 'here>'; exec sleep 30");
+        let id = PtyId(104);
+        let (tx, events) = mpsc::channel();
+        let first = Session::spawn(id, launch.clone(), Arc::new(move |_, event| drop(tx.send(event)))).unwrap();
+        let mut first = Probe { session: first, events, seen: Vec::new() };
+        first.wait_text("here>");
+        let cell = CellPixels { width: 11, height: 23 };
+        first.session.resize(100, 30, cell);
+        let read = first.session.fed();
+        first.session.abandon();
+        let pending = Session::connect(&socket_of(&launch), PATIENCE).unwrap();
+        let (listen, _events) = listener();
+        let adopted = Session::adopt(pending, id, &launch, read, listen).unwrap();
+        assert_eq!(adopted.session.size(), Size::new(100, 30).with_cell(cell));
+        adopted.session.kill();
+    }
+}
+
+mod images {
+    use super::*;
+
+    /// D363: a picture a program drew comes with the rows it stands on, by
+    /// absolute row and in the cell the terminal is sized with — and with
+    /// the rows around the viewport as with the viewport itself, so a
+    /// client that asked for rows around holds the pictures on them before
+    /// it scrolls there.
+    #[test]
+    fn a_picture_comes_with_the_rows_it_stands_on() {
+        // One pixel of RGBA over two cells by two, on the second row.
+        let picture = "\\e_Ga=T,f=32,s=1,v=1,i=1,c=2,r=2;AQIDBA==\\e\\\\";
+        let mut probe = Probe::run(&[
+            "print",
+            "one\\n",
+            "print",
+            picture,
+            "print",
+            "\\nready>",
+            "read-line",
+            "lines",
+            "1",
+            "60",
+            "print",
+            "done>",
+            "sleep",
+            "30",
+        ]);
+        probe.wait_text("ready>");
+        let snapshot = probe.session.frame_snapshot(0);
+        assert_eq!(snapshot.cell, CellPixels::NOMINAL);
+        let [placed] = snapshot.images.as_slice() else { panic!("one picture: {:?}", snapshot.images) };
+        assert_eq!((placed.row, placed.col, placed.cols, placed.rows), (1, 0, 2, 2));
+        assert_eq!((placed.width, placed.height), (16, 32), "two nominal cells each way");
+        let placed = *placed;
+
+        // Sixty lines push it out of the viewport and into the history.
+        probe.session.write(b"\r").unwrap();
+        probe.wait_text("done>");
+        assert!(probe.session.frame_snapshot(0).images.is_empty(), "no row of it is on view");
+        assert_eq!(probe.session.frame_snapshot(100).images, [placed], "the rows around bring it, on the row it had");
+
+        // Another window's cell: the same cells, counted in other pixels.
+        probe.session.resize(80, 24, CellPixels { width: 10, height: 20 });
+        let resized = probe.session.frame_snapshot(100);
+        assert_eq!(resized.cell, CellPixels { width: 10, height: 20 });
+        assert_eq!((resized.images[0].cols, resized.images[0].rows), (2, 2));
+        assert_eq!((resized.images[0].width, resized.images[0].height), (20, 40));
+        probe.session.kill();
+    }
+}

@@ -340,6 +340,7 @@ impl Desk {
             interval_ms: None,
             observer: false,
             overscan: 0,
+            cell: None,
         })
         .map(drop)
     }

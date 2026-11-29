@@ -20,6 +20,16 @@ impl Hub {
         self.net.configure(&config.net);
         self.keeping.configure(&config, || self.entries());
         self.publish_history();
+        // Pictures are taken or not from this moment, in the sessions that
+        // run too: a switch that waited for the next shell would leave a
+        // program drawing where the person has just said no.
+        let images = config.terminal.images.storage_bytes();
+        if images != self.config.read().unwrap().terminal.images.storage_bytes() {
+            for entry in self.entries() {
+                entry.set_image_storage(images);
+            }
+            self.request_pump();
+        }
         // Written and told under the registry lock, which `subscribe` reads
         // the configuration under: a subscriber gets the new values either
         // in its answer or in the change, never the old ones last.

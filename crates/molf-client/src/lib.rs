@@ -24,6 +24,7 @@
 
 pub mod connect;
 pub mod daemon;
+pub mod images;
 pub mod machine;
 pub mod reach;
 pub mod screen;
@@ -559,7 +560,7 @@ impl Thread {
             // Taken out before it is called: a slot may call in again.
             let slot = self.pending.lock().remove(&id);
             if let Some(slot) = slot {
-                slot(CallResult::Error(CallError::failed("upload cancelled")));
+                slot(CallResult::Error(CallError::failed("not sent: cancelled")));
             }
         }
         Ok(())

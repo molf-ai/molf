@@ -226,8 +226,8 @@ mod events {
         let mut probe = Probe::spawn(launch);
         probe.wait_text("ready>");
         assert!(probe.screen().starts_with("30 100"), "{}", probe.screen());
-        probe.session.resize(90, 20);
-        assert_eq!(probe.session.size(), Size { cols: 90, rows: 20 });
+        probe.session.resize(90, 20, CellPixels::NOMINAL);
+        assert_eq!(probe.session.size(), Size::new(90, 20));
         probe.session.write(b"\r").unwrap();
         probe.wait_text("20 90");
         probe.session.kill();
@@ -372,7 +372,7 @@ mod history {
         assert_eq!(session.read_text(Pos { row: 0, col: 0 }, Pos { row: 9000, col: 0 }), None);
 
         // After a reflow the same numbers name other rows, and say so.
-        session.resize(60, 24);
+        session.resize(60, 24, CellPixels::NOMINAL);
         assert_eq!(
             session.read_text_at(revision, Pos { row: 0, col: 0 }, Pos { row: 1, col: 0 }),
             Err(ReadError::Stale)
@@ -490,7 +490,7 @@ mod adoption {
     fn an_adopted_session_takes_input_and_a_new_size() {
         let steps = ["print", "ready>", "read-line", "size", "print", "got-it", "sleep", "30"];
         let (_first, adopted) = hand_over(PtyId(102), &steps, "ready>");
-        adopted.session.resize(90, 20);
+        adopted.session.resize(90, 20, CellPixels::NOMINAL);
         adopted.session.write(b"\r").unwrap();
         wait_screen(&adopted.session, "got-it");
         wait_screen(&adopted.session, "20 90");

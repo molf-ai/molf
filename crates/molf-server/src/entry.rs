@@ -20,13 +20,24 @@ use std::{
 
 use molf_platform::wake::Waker;
 use molf_proto::{Lifecycle, ProgramNotice, Screen, SessionId, SessionInfo, Theme, WirePath};
-use molf_session::{ProgramStatus, Session};
+use molf_session::{ImageInfo, ProgramStatus, Session, Size};
 
 use crate::{
     agent::AgentTrack,
     cwd::{CwdTrack, ProcReading},
     names,
+    pictures::{Encoded, Encoders, Missing, Png},
 };
+
+/// A piece asked for past the end of what there is: a client that counts
+/// wrong, not a picture that went.
+const NO_SUCH_BYTES: Missing = Missing::Failed("no such bytes in the picture");
+
+/// `len` bytes of `bytes` from `offset`, if it has them.
+fn cut(bytes: &[u8], offset: u64, len: u32) -> Option<Vec<u8>> {
+    let start = usize::try_from(offset).ok()?;
+    bytes.get(start..start.checked_add(len as usize)?).map(<[u8]>::to_vec)
+}
 
 #[derive(Debug, Default)]
 pub struct Meta {
@@ -175,6 +186,9 @@ pub struct Entry {
     render: Mutex<Option<Instant>>,
     published: Mutex<Published>,
     watchers: Mutex<Vec<Watcher>>,
+    /// The session's pictures as PNG, for clients not on this machine
+    /// (D363): kept while the published screen has the picture.
+    encoded: Arc<Encoded>,
     /// What tells the restore writer this session changed (`restore.rs`);
     /// `None` while sessions are not kept on disk. A lock on the output
     /// path, uncontended: it is replaced only when `sessions.restore` is
@@ -210,6 +224,7 @@ impl Entry {
             render: Mutex::new(None),
             published: Mutex::new(Published::default()),
             watchers: Mutex::new(Vec::new()),
+            encoded: Arc::default(),
             keeper: Mutex::new(None),
         })
     }
@@ -330,6 +345,80 @@ impl Entry {
         true
     }
 
+    /// How many bytes of pictures the session keeps per screen from now on
+    /// (D363); zero drops them and answers no program that asks. The
+    /// picture may have lost its pictures: the caller raises the pump.
+    pub fn set_image_storage(&self, bytes: u64) {
+        if let Some(live) = self.live() {
+            live.set_image_storage(bytes);
+        }
+        self.invalidate();
+    }
+
+    // ------------------------------------------------------- pictures (D363)
+
+    /// The engine whose pictures are asked for. A session without one —
+    /// its program could not be started — has no picture to call gone:
+    /// "gone" is the engine's word, and a client that hears it asks again
+    /// when the screen names the picture anew.
+    fn engine(&self) -> Result<Arc<Session>, Missing> {
+        self.live().ok_or(Missing::Failed("no terminal behind the session"))
+    }
+
+    /// What picture `key` of the screen on view is, for a client that
+    /// takes the engine's bytes as they are.
+    pub fn picture(&self, key: u64) -> Result<ImageInfo, Missing> {
+        self.engine()?.image(key, |info, _| info).ok_or(Missing::Gone)
+    }
+
+    /// `len` of the picture's own bytes from `offset`, copied out under
+    /// the engine's lock: found and read in one step, so they are this
+    /// key's bytes or none.
+    pub fn picture_piece(&self, key: u64, offset: u64, len: u32) -> Result<Vec<u8>, Missing> {
+        let piece = self.engine()?.image(key, |_, pixels| cut(pixels, offset, len));
+        piece.ok_or(Missing::Gone)?.ok_or(NO_SUCH_BYTES)
+    }
+
+    /// Picture `key` as PNG, to `then` once it is made — at once when it
+    /// is kept. Whether the picture is there is asked of the engine, now
+    /// and again by whoever makes the PNG: that no PNG of it is kept —
+    /// dropped with a screen that for a frame was a full-screen program's
+    /// — is no reason to call it gone.
+    pub fn picture_png(
+        &self,
+        (key, who): (u64, u64),
+        encoders: &Encoders,
+        then: impl FnOnce(Result<Arc<Png>, Missing>) + Send + 'static,
+    ) {
+        let live = match self.engine() {
+            Ok(live) if live.image(key, |_, _| ()).is_some() => live,
+            Ok(_) => return then(Err(Missing::Gone)),
+            Err(why) => return then(Err(why)),
+        };
+        let read = move || live.image(key, |info, pixels| (info, pixels.to_vec()));
+        self.encoded.get((key, who), encoders, read, then);
+    }
+
+    /// `len` bytes of that PNG from `offset`, to `then`: from the one kept,
+    /// or from one made for the asking.
+    pub fn picture_png_piece(
+        &self,
+        picture: (u64, u64),
+        (offset, len): (u64, u32),
+        encoders: &Encoders,
+        then: impl FnOnce(Result<Vec<u8>, Missing>) + Send + 'static,
+    ) {
+        self.picture_png(picture, encoders, move |png| {
+            then(png.and_then(|png| cut(&png.bytes, offset, len).ok_or(NO_SUCH_BYTES)))
+        });
+    }
+
+    /// Client `who` gave up picture `key`, or with no key every picture
+    /// it asked for here: what was to be made for it alone is not made.
+    pub fn picture_abandoned(&self, key: Option<u64>, who: u64) {
+        self.encoded.abandon(key, who);
+    }
+
     // ------------------------------------------------------- the process
 
     pub fn live(&self) -> Option<Arc<Session>> {
@@ -371,6 +460,22 @@ impl Entry {
     pub fn start_failed(&self, reason: String) {
         *self.live.lock().unwrap() = None;
         self.meta.lock().unwrap().lifecycle = Lifecycle::Failed { reason };
+        // The last picture stays for whoever looks, but not its pictures:
+        // a screen names a picture for as long as an engine has it to
+        // give, and there is no engine here any more. Left named, each
+        // would be asked for, found missing, told anew and asked for
+        // again, for as long as the tab is looked at.
+        let mut published = self.published.lock().unwrap();
+        if !published.screen.images.is_empty() {
+            let screen = Screen { images: Vec::new(), ..(*published.screen).clone() };
+            *published = Published {
+                generation: published.generation + 1,
+                incarnation: published.incarnation,
+                screen: Arc::new(screen),
+            };
+            drop(published);
+            self.wake_watchers();
+        }
     }
 
     /// A process taken over from its holder draws here (`Entry::taken_over`).
@@ -403,15 +508,22 @@ impl Entry {
 
     // ------------------------------------------------------- what the list shows
 
-    pub fn size(&self) -> (u16, u16) {
+    /// The size the session has: its terminal's own, cell and all, while
+    /// it has one. Without a process there is no cell to have, and what
+    /// the list remembers stands at the nominal one.
+    pub fn size(&self) -> Size {
+        if let Some(live) = self.live() {
+            return live.size();
+        }
         let meta = self.meta.lock().unwrap();
-        (meta.cols, meta.rows)
+        Size::new(meta.cols, meta.rows)
     }
 
-    /// The interactive client's geometry (DM8).
-    pub fn resize(&self, cols: u16, rows: u16) {
+    /// The interactive client's geometry (DM8), its cell with it (D363).
+    pub fn resize(&self, size: Size) {
+        let Size { cols, rows, cell } = size;
         if let Some(live) = self.live() {
-            live.resize(cols, rows);
+            live.resize(cols, rows, cell);
         }
         let resized = {
             let mut meta = self.meta.lock().unwrap();
@@ -611,7 +723,10 @@ impl Entry {
         else {
             return;
         };
-        let mut screen = crate::convert::to_screen(session.frame_snapshot(self.overscan()));
+        let snapshot = session.frame_snapshot(self.overscan());
+        // What the screen has no more of is nobody's to ask for.
+        self.encoded.keep(&snapshot.pictures);
+        let mut screen = crate::convert::to_screen(snapshot);
         {
             let mut published = self.published.lock().unwrap();
             screen.share_rows_with(&published.screen);
@@ -673,5 +788,50 @@ impl Entry {
             agent: meta.agent.info().cloned(),
             notice: meta.notice.clone().map(Box::new),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use molf_proto::{CellPixels, Placement};
+
+    use super::*;
+
+    /// A screen names a picture only while an engine has it to give. A
+    /// session whose program could not be started has no engine: its last
+    /// screen stays, without its pictures, and asking for one of them is a
+    /// failure — never "gone", which a client answers by asking again as
+    /// soon as the screen names the picture anew.
+    #[test]
+    fn a_session_without_an_engine_names_no_pictures_and_calls_none_gone() {
+        let entry = Entry::new(SessionId(1), Meta::default());
+        let placed = Placement {
+            image: 7,
+            row: 0,
+            col: 0,
+            cols: 1,
+            rows: 1,
+            offset: (0, 0),
+            size: (8, 16),
+            source: (0, 0, 1, 1),
+            z: 0,
+            cell: CellPixels(8, 16),
+        };
+        let screen = Screen { images: vec![placed], cols: 80, ..Screen::default() };
+        *entry.published.lock().unwrap() = Published { generation: 3, incarnation: 1, screen: Arc::new(screen) };
+
+        entry.start_failed("no such program".into());
+        let published = entry.published();
+        assert!(published.screen.images.is_empty(), "the screen names no picture");
+        assert_eq!((published.generation, published.screen.cols), (4, 80), "a new screen, otherwise the same");
+
+        let failed = |answer: Result<(), Missing>| matches!(answer, Err(Missing::Failed(_)));
+        assert!(failed(entry.picture(7).map(drop)), "{:?}", entry.picture(7));
+        assert!(failed(entry.picture_piece(7, 0, 1).map(drop)));
+        let (said, hears) = std::sync::mpsc::channel();
+        entry.picture_png((7, 1), &Encoders::default(), move |png| {
+            let _ = said.send(png.map(drop));
+        });
+        assert!(failed(hears.recv().unwrap()));
     }
 }

@@ -239,8 +239,8 @@ impl Hub {
 
     /// The interactive client's geometry (DM8). Not written down: the next
     /// window to show the session sets its own.
-    pub fn resize(&self, entry: &Entry, cols: u16, rows: u16) {
-        entry.resize(cols, rows);
+    pub fn resize(&self, entry: &Entry, size: molf_session::Size) {
+        entry.resize(size);
         self.request_pump();
     }
 

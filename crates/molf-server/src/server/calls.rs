@@ -125,6 +125,7 @@ impl Connection {
 
             // The pixels of a screen's pictures: `pictures`.
             Call::ImageBegin { session, image } => return self.image_begin(id, session, image),
+            Call::ImageCancel { session, image } => ok(self.image_cancel(session, image)),
             Call::ImageChunk { session, image, offset, len } => {
                 return self.image_chunk(id, session, image, (offset, len));
             }

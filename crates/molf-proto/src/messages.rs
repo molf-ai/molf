@@ -88,6 +88,9 @@ impl Wire for ClientMessage {
     fn voids(&self) -> Option<Stream> {
         match self {
             ClientMessage::Request(Request { call: Call::FileCancel { file }, .. }) => Some(Stream::Upload(*file)),
+            ClientMessage::Request(Request { call: Call::ImageCancel { image, .. }, .. }) => {
+                Some(Stream::Image(*image))
+            }
             _ => None,
         }
     }
@@ -136,7 +139,8 @@ impl Call {
             | Call::FileBegin { .. }
             | Call::FileEnd { .. }
             | Call::FileCancel { .. }
-            | Call::ImageBegin { .. } => Lane::Ordered,
+            | Call::ImageBegin { .. }
+            | Call::ImageCancel { .. } => Lane::Ordered,
         }
     }
 }
@@ -522,6 +526,18 @@ pub enum Call {
         image: u64,
         offset: u64,
         len: u32,
+    },
+    /// This client no longer wants the picture it began: no screen it
+    /// shows names it any more. Its requests for pieces that have not gone
+    /// are dropped where they wait, and the daemon lets go of what it was
+    /// doing for this client alone — a picture queued to be made into PNG
+    /// that nobody else waits for is not made. A fast scroll past hundreds
+    /// of thumbnails would otherwise be encoded in the order scrolled,
+    /// ahead of the ones stopped at. Calls of it still unanswered are
+    /// answered with a failure.
+    ImageCancel {
+        session: SessionId,
+        image: u64,
     },
 }
 

@@ -386,7 +386,7 @@ impl Entry {
     /// — is no reason to call it gone.
     pub fn picture_png(
         &self,
-        key: u64,
+        (key, who): (u64, u64),
         encoders: &Encoders,
         then: impl FnOnce(Result<Arc<Png>, Missing>) + Send + 'static,
     ) {
@@ -395,21 +395,28 @@ impl Entry {
             Ok(_) => return then(Err(Missing::Gone)),
             Err(why) => return then(Err(why)),
         };
-        self.encoded.get(key, encoders, move || live.image(key, |info, pixels| (info, pixels.to_vec())), then);
+        let read = move || live.image(key, |info, pixels| (info, pixels.to_vec()));
+        self.encoded.get((key, who), encoders, read, then);
     }
 
     /// `len` bytes of that PNG from `offset`, to `then`: from the one kept,
     /// or from one made for the asking.
     pub fn picture_png_piece(
         &self,
-        key: u64,
+        picture: (u64, u64),
         (offset, len): (u64, u32),
         encoders: &Encoders,
         then: impl FnOnce(Result<Vec<u8>, Missing>) + Send + 'static,
     ) {
-        self.picture_png(key, encoders, move |png| {
+        self.picture_png(picture, encoders, move |png| {
             then(png.and_then(|png| cut(&png.bytes, offset, len).ok_or(NO_SUCH_BYTES)))
         });
+    }
+
+    /// Client `who` gave up picture `key`, or with no key every picture
+    /// it asked for here: what was to be made for it alone is not made.
+    pub fn picture_abandoned(&self, key: Option<u64>, who: u64) {
+        self.encoded.abandon(key, who);
     }
 
     // ------------------------------------------------------- the process
@@ -822,7 +829,7 @@ mod tests {
         assert!(failed(entry.picture(7).map(drop)), "{:?}", entry.picture(7));
         assert!(failed(entry.picture_piece(7, 0, 1).map(drop)));
         let (said, hears) = std::sync::mpsc::channel();
-        entry.picture_png(7, &Encoders::default(), move |png| {
+        entry.picture_png((7, 1), &Encoders::default(), move |png| {
             let _ = said.send(png.map(drop));
         });
         assert!(failed(hears.recv().unwrap()));

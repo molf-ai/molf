@@ -221,6 +221,7 @@ fn serve_opened<S: Transport>(
     for (_, attachment) in connection.attachments.drain() {
         attachment.entry.remove_watcher(client);
     }
+    connection.pictures_abandoned();
     hub.remove_client(client);
     Served { ended, peer: connection.peer }
 }

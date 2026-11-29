@@ -18,7 +18,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::{Context, RenderImage};
 use molf_client::images::{Fetched, ImageStore, Look, Wanted};
-use molf_proto::{ImageFormat, Stream};
+use molf_proto::ImageFormat;
 
 use super::{
     shell::Shell,
@@ -169,13 +169,12 @@ impl Shell {
         // The executor's clock: the test's own in a test, where a wait is
         // a number the test moves.
         let given_up = self.pictures.store.show(wanted, cx.background_executor().now());
-        for (host, image) in given_up {
+        for (host, cancel) in given_up {
             // Megabytes of requests not yet sent, for a picture nobody
-            // looks at any more: over a slow link they would hold it for
-            // seconds.
-            if let Some(client) = self.links.get(&host).and_then(|link| link.driver.client().get()) {
-                client.void(Stream::Image(image));
-            }
+            // looks at any more — over a slow link they would hold it for
+            // seconds — and, further off, a PNG the daemon would make for
+            // nobody. Whatever it answers, there is nothing to do about it.
+            self.request(host, cancel, |_, _, _| {});
         }
         self.pictures_go_on(cx);
     }

@@ -71,7 +71,7 @@ impl Connection {
             });
         }
         let outbox = self.outbox.clone();
-        entry.picture_png(image, self.hub.encoders(), move |png| {
+        entry.picture_png((image, self.client), self.hub.encoders(), move |png| {
             let result = match png {
                 Ok(png) => CallResult::ImageBegun {
                     width: png.info.width,
@@ -111,7 +111,30 @@ impl Connection {
             return Some(piece(entry.picture_piece(image, offset, len)));
         }
         let outbox = self.outbox.clone();
-        entry.picture_png_piece(image, (offset, len), self.hub.encoders(), move |bytes| outbox.reply(id, piece(bytes)));
+        let picture = (image, self.client);
+        entry.picture_png_piece(picture, (offset, len), self.hub.encoders(), move |bytes| {
+            outbox.reply(id, piece(bytes))
+        });
         None
+    }
+
+    /// The client gave the picture up: what the daemon was to make of it
+    /// for this client alone is not made (`Encoded::abandon`). Nothing to
+    /// do for a client that takes the engine's own bytes — every piece of
+    /// those is answered as it is asked.
+    pub(super) fn image_cancel(&mut self, session: SessionId, image: u64) -> Result<(), CallError> {
+        self.entry(session)?.picture_abandoned(Some(image), self.client);
+        Ok(())
+    }
+
+    /// The connection is over: whatever it still waited for is nobody's.
+    pub(super) fn pictures_abandoned(&mut self) {
+        let sessions: std::collections::HashSet<SessionId> =
+            self.picture_calls.drain().map(|(_, session)| session).collect();
+        for session in sessions {
+            if let Ok(entry) = self.hub.find(session) {
+                entry.picture_abandoned(None, self.client);
+            }
+        }
     }
 }

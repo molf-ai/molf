@@ -47,8 +47,10 @@ pub enum Missing {
 type Waiter = Box<dyn FnOnce(Result<Arc<Png>, Missing>) + Send>;
 
 enum Made {
-    /// A thread is at it, or will be; these wait for it.
-    Making(Vec<Waiter>),
+    /// A thread is at it, or will be; these wait for it, each for the
+    /// client it is named with. With nobody left waiting the making is
+    /// off: its turn in the queue comes to nothing.
+    Making(Vec<(u64, Waiter)>),
     Done(Arc<Png>),
 }
 
@@ -116,8 +118,8 @@ pub struct Encoded {
 }
 
 impl Encoded {
-    /// The PNG of picture `key`, to `then` — now, when it is kept, or when
-    /// it has been made. `pixels` reads the picture out of the engine —
+    /// The PNG of picture `key`, to `then`, for client `who` — now, when it
+    /// is kept, or when it has been made. `pixels` reads the picture out of the engine —
     /// `None` when the engine has none such — and is called for the first
     /// to ask only, on the thread that encodes: whoever asks while it is
     /// being made waits for the same one. Asked for again after it was
@@ -125,7 +127,7 @@ impl Encoded {
     /// here says nothing of the picture.
     pub fn get(
         self: &Arc<Self>,
-        key: u64,
+        (key, who): (u64, u64),
         encoders: &Encoders,
         pixels: impl FnOnce() -> Option<(ImageInfo, Vec<u8>)> + Send + 'static,
         then: impl FnOnce(Result<Arc<Png>, Missing>) + Send + 'static,
@@ -138,14 +140,20 @@ impl Encoded {
                     drop(made);
                     return then(Ok(png));
                 }
-                Some(Made::Making(waiters)) => return waiters.push(Box::new(then)),
+                Some(Made::Making(waiters)) => return waiters.push((who, Box::new(then))),
                 // Taken in the one lock that asked whether anybody had:
                 // two who ask at once make one.
-                None => made.insert(key, Made::Making(vec![Box::new(then)])),
+                None => made.insert(key, Made::Making(vec![(who, Box::new(then))])),
             };
         }
         let store = self.clone();
         let job: Job = Box::new(move || {
+            // Its turn has come. Everyone who asked may have given it up
+            // meanwhile (`abandon`), and then there is nothing to make —
+            // or it was made by an earlier turn, asked for twice.
+            if !matches!(store.made.lock().unwrap().get(&key), Some(Made::Making(_))) {
+                return;
+            }
             let make = move || {
                 let (info, pixels) = pixels().ok_or(Missing::Gone)?;
                 let started = std::time::Instant::now();
@@ -191,8 +199,35 @@ impl Encoded {
         };
         // Not under the lock: a waiter queues an answer, and may be
         // anybody's code.
-        for waiter in waiters {
+        for (_, waiter) in waiters {
             waiter(png.clone());
+        }
+    }
+
+    /// Client `who` no longer wants picture `key` — or, with no key, any
+    /// picture: it cancelled, or its connection ended. Whatever it waited
+    /// for is answered "failed", and a picture nobody else waits for is
+    /// not made when its turn comes: a screenful of thumbnails scrolled
+    /// past is not encoded ahead of the one stopped at. One being made at
+    /// this moment is finished, and with nobody to give it to, not kept.
+    pub fn abandon(&self, key: Option<u64>, who: u64) {
+        let mut left = Vec::new();
+        {
+            let mut made = self.made.lock().unwrap();
+            made.retain(|picture, made| {
+                let Made::Making(waiters) = made else { return true };
+                if key.is_some_and(|key| key != *picture) {
+                    return true;
+                }
+                let (theirs, others): (Vec<_>, Vec<_>) =
+                    std::mem::take(waiters).into_iter().partition(|(waiter, _)| *waiter == who);
+                left.extend(theirs);
+                *waiters = others;
+                !waiters.is_empty()
+            });
+        }
+        for (_, waiter) in left {
+            waiter(Err(Missing::Failed("no longer asked for")));
         }
     }
 
@@ -249,11 +284,14 @@ mod tests {
 
     type Answer = Receiver<Result<Arc<Png>, Missing>>;
 
+    /// The client that asks, where it does not matter which.
+    const ME: u64 = 1;
+
     /// Asks for the PNG of `key`, of an engine that has the picture or has
     /// not; the answer comes through the channel.
     fn ask(store: &Arc<Encoded>, encoders: &Encoders, key: u64, there: bool) -> Answer {
         let (said, hears) = channel();
-        store.get(key, encoders, move || there.then(|| (INFO, pixels())), move |png| drop(said.send(png)));
+        store.get((key, ME), encoders, move || there.then(|| (INFO, pixels())), move |png| drop(said.send(png)));
         hears
     }
 
@@ -314,7 +352,7 @@ mod tests {
         let (go, wait) = channel::<()>();
         let (said, hears) = channel();
         store.get(
-            9,
+            (9, ME),
             &encoders,
             move || {
                 wait.recv().unwrap();
@@ -341,7 +379,7 @@ mod tests {
                 let (said, hears) = channel();
                 let read =
                     || -> Option<(ImageInfo, Vec<u8>)> { panic!("a test's own panic, in the making of a picture") };
-                store.get(key, &encoders, read, move |png| drop(said.send(png)));
+                store.get((key, ME), &encoders, read, move |png| drop(said.send(png)));
                 hears
             })
             .collect();
@@ -367,12 +405,91 @@ mod tests {
                     threads.lock().unwrap().insert(std::thread::current().id());
                     Some((INFO, pixels()))
                 };
-                store.get(key, &encoders, read, move |png| drop(said.send(png)));
+                store.get((key, ME), &encoders, read, move |png| drop(said.send(png)));
                 hears
             })
             .collect();
         assert!(answers.iter().all(|answer| answer.recv().unwrap().is_ok()));
         let threads = threads.lock().unwrap().len();
         assert!((1..=WORKERS).contains(&threads), "{threads} threads for two hundred pictures");
+    }
+
+    /// A picture a client began and gave up before its turn came is not
+    /// made: both threads busy, three more queued — one this client's
+    /// alone, one another client waits for too, one somebody else's — and
+    /// the client cancels. Its own answers are failures; the engine is
+    /// never read for the picture nobody else wants; the others are made.
+    #[test]
+    fn a_picture_given_up_before_its_turn_is_not_made() {
+        let (store, encoders) = (Arc::new(Encoded::default()), Encoders::default());
+        let (go, wait) = channel::<()>();
+        let wait = Arc::new(Mutex::new(wait));
+        let busy: Vec<Answer> = (0..WORKERS as u64)
+            .map(|key| {
+                let (said, hears) = channel();
+                let wait = wait.clone();
+                let read = move || {
+                    wait.lock().unwrap().recv().unwrap();
+                    Some((INFO, pixels()))
+                };
+                store.get((100 + key, 9), &encoders, read, move |png| drop(said.send(png)));
+                hears
+            })
+            .collect();
+        let read = Arc::new(Mutex::new(Vec::new()));
+        let queued = |key: u64, who: u64| {
+            let (said, hears) = channel();
+            let read = read.clone();
+            let pixels = move || {
+                read.lock().unwrap().push(key);
+                Some((INFO, pixels()))
+            };
+            store.get((key, who), &encoders, pixels, move |png| drop(said.send(png)));
+            hears
+        };
+        let (mine, shared_mine, shared_theirs, theirs) = (queued(1, ME), queued(2, ME), queued(2, 2), queued(3, 2));
+
+        store.abandon(Some(1), ME);
+        store.abandon(Some(2), ME);
+        let failed = Some(Missing::Failed("no longer asked for"));
+        assert_eq!(mine.recv().unwrap().err(), failed);
+        assert_eq!(shared_mine.recv().unwrap().err(), failed);
+
+        for _ in 0..WORKERS {
+            go.send(()).unwrap();
+        }
+        assert!(busy.iter().all(|answer| answer.recv().unwrap().is_ok()));
+        assert!(shared_theirs.recv().unwrap().is_ok(), "somebody else still waits for it");
+        assert!(theirs.recv().unwrap().is_ok());
+        let mut read = read.lock().unwrap().clone();
+        read.sort_unstable();
+        assert_eq!(read, [2, 3], "the one nobody waits for was never read out of the engine");
+
+        // A connection that ends gives up all it asked for at once: what
+        // waits its turn, and what is being made this moment — whose
+        // result, with nobody to give it to, is not kept.
+        let (go, wait) = channel::<()>();
+        let wait = Arc::new(Mutex::new(wait));
+        let being_made: Vec<Answer> = (0..WORKERS as u64)
+            .map(|key| {
+                let (said, hears) = channel();
+                let wait = wait.clone();
+                let read = move || {
+                    wait.lock().unwrap().recv().unwrap();
+                    Some((INFO, pixels()))
+                };
+                store.get((200 + key, ME), &encoders, read, move |png| drop(said.send(png)));
+                hears
+            })
+            .collect();
+        let waiting = [queued(10, ME), queued(11, ME)];
+        store.abandon(None, ME);
+        for answer in waiting.iter().chain(&being_made) {
+            assert_eq!(answer.recv().unwrap().err(), failed);
+        }
+        for _ in 0..WORKERS {
+            go.send(()).unwrap();
+        }
+        assert!(ask(&store, &encoders, 10, true).recv().unwrap().is_ok(), "asked again, made");
     }
 }

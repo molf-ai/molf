@@ -117,12 +117,11 @@ impl Sender {
         Ok(true)
     }
 
-    /// The pieces of `stream` that have not gone are not to go: nobody
-    /// wants it any more — a message said so ([`Wire::voids`]), or whoever
-    /// asked for them did, of a stream that ends without one (a picture
-    /// no screen shows any longer). Over a slow link they would hold it
-    /// for seconds. Whose they were is told by [`Sender::take_voided`].
-    pub fn void(&mut self, stream: Stream) {
+    /// The pieces of `stream` that have not gone are not to go: a message
+    /// said nobody wants it any more ([`Wire::voids`]). Over a slow link
+    /// they would hold it for seconds. Whose they were is told by
+    /// [`Sender::take_voided`].
+    fn void(&mut self, stream: Stream) {
         let (dropped, kept): (VecDeque<Piece>, VecDeque<Piece>) =
             std::mem::take(&mut self.bulk).into_iter().partition(|piece| piece.stream == stream);
         self.bulk = kept;
@@ -343,10 +342,10 @@ mod tests {
     /// A request for a piece of a picture is bulk by the bytes its answer
     /// carries (D363): one flies until answered, like a piece of a file,
     /// and shares the link's pace with it. A picture nobody shows any more
-    /// has its unsent requests dropped by a word, with no message for it;
-    /// an upload under the same number is another stream and goes on.
+    /// is cancelled, and its unsent requests go with that; an upload under
+    /// the same number is another stream and goes on.
     #[test]
-    fn requests_for_a_picture_are_paced_by_their_answers_and_dropped_by_a_word() {
+    fn requests_for_a_picture_are_paced_by_their_answers_and_dropped_by_its_cancel() {
         let (mut ours, mut theirs) = pair();
         let now = Instant::now();
         let mut sender = Sender::new(PATIENCE, now);
@@ -366,9 +365,12 @@ mod tests {
         theirs.get_mut().set_read_timeout(Some(Duration::from_millis(50))).unwrap();
         assert!(matches!(theirs.recv::<ClientMessage>().unwrap(), Recv::Idle), "the second waits for the answer");
 
-        sender.void(Stream::Image(1));
+        let cancel =
+            ClientMessage::Request(Request { id: 9, call: Call::ImageCancel { session: SessionId(1), image: 1 } });
+        sender.queue(&ours, &cancel).unwrap();
         assert_eq!(sender.take_voided(), [2, 3]);
         theirs.get_mut().set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(read(&mut sender, &mut ours, &mut theirs, 1), "call9", "the daemon hears of it");
         sender.answered(1, Instant::now());
         assert_eq!(read(&mut sender, &mut ours, &mut theirs, 1), "call4", "upload 1 is not picture 1");
     }

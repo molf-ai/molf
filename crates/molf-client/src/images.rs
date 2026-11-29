@@ -180,10 +180,12 @@ impl<O: Copy + Eq + Hash, T> ImageStore<O, T> {
 
     /// The pictures the shown screens name now — all of them, every time:
     /// what is not among them is no longer named. One on its way that
-    /// nobody names any more is given up, and returned: the requests for
-    /// its pieces that have not gone to the daemon need not go
-    /// (`Client::void`). One that is held stays, within the budget.
-    pub fn show(&mut self, wanted: impl IntoIterator<Item = Wanted<O>>, now: Instant) -> Vec<(O, u64)> {
+    /// nobody names any more is given up, and the call that says so is
+    /// returned, to be made and its answer dropped: `ImageCancel` takes
+    /// back the requests for pieces that have not gone, and lets the
+    /// daemon off making what nobody waits for. One that is held stays,
+    /// within the budget.
+    pub fn show(&mut self, wanted: impl IntoIterator<Item = Wanted<O>>, now: Instant) -> Vec<(O, Call)> {
         self.shows += 1;
         for want in wanted {
             let asking = self.askings;
@@ -228,7 +230,7 @@ impl<O: Copy + Eq + Hash, T> ImageStore<O, T> {
                 // until it is held, and then by the budget.
                 State::Taken { .. } | State::Held { .. } => true,
                 State::Asked | State::Coming { .. } => {
-                    given_up.push(*key);
+                    given_up.push((key.0, Call::ImageCancel { session: entry.session, image: key.1 }));
                     false
                 }
                 // Nothing of it is anywhere but here. Forgotten with these
@@ -685,7 +687,11 @@ mod tests {
         let flying = asks(&mut store);
         assert_eq!(flying.len(), AHEAD / pace::PIECE);
 
-        assert_eq!(store.show([want(2, Rank::OnView)], now), [(1, 1)]);
+        let cancels = store.show([want(2, Rank::OnView)], now);
+        assert!(
+            matches!(cancels.as_slice(), [(1, Call::ImageCancel { session: SESSION, image: 1 })]),
+            "the daemon is told: {cancels:?}"
+        );
         assert!(matches!(store.get(1, 1), Look::Unknown));
         let begin = asks(&mut store);
         store.answered(1, begin[0].tag, begun(pace::PIECE as u64));

@@ -266,3 +266,25 @@ fn a_picture_on_its_way_when_the_connection_broke_is_asked_for_anew(cx: &mut Tes
     assert_eq!(asked(&daemon)[1..], ["begin 7 of 1", "piece 7 0+2"]);
     assert_eq!(drawn(cx, window, 1), [(7, "picture 2x1".to_string())]);
 }
+
+/// A picture scrolled past while it was on its way is cancelled: the
+/// daemon is told, so that it makes nothing for nobody.
+#[gpui_kit::test]
+fn a_picture_no_longer_named_while_on_its_way_is_cancelled(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    daemon.0.pictures.borrow_mut().insert(7, (2, 1, ImageFormat::Gray, vec![1, 2]));
+    daemon.0.slow_pictures.set(true);
+    start_with(cx, 1, daemon.clone());
+    let cancelled = |daemon: &Daemon| {
+        daemon.0.calls.borrow().iter().filter(|call| matches!(call, Call::ImageCancel { image: 7, .. })).count()
+    };
+    send(cx, screen(1, 1, 10, Some(vec![placed(7, 11)])));
+    assert_eq!(asked(&daemon), ["begin 7 of 1"]);
+    assert_eq!(cancelled(&daemon), 0);
+    send(cx, screen(1, 2, 10, Some(Vec::new())));
+    assert_eq!(cancelled(&daemon), 1);
+    // And one that was held is not: there is nothing to take back.
+    daemon.let_pictures(1);
+    cx.run_until_parked();
+    assert_eq!(cancelled(&daemon), 1);
+}

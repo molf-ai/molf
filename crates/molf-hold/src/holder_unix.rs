@@ -490,8 +490,9 @@ fn start_child(request: &Request, slave: File) -> io::Result<libc::pid_t> {
     Ok(command.spawn()?.id() as libc::pid_t)
 }
 
-/// What the program reads with TIOCGWINSZ; the pixels are the engine's
-/// nominal cell of 8 × 16, as the daemon sets them on a resize.
+/// What the program reads with TIOCGWINSZ before anyone shows the
+/// session; the pixels are a nominal cell of 8 × 16 until the first
+/// showing names its real one and the daemon resizes (D363).
 fn winsize(cols: u16, rows: u16) -> libc::winsize {
     let pixels = |cells: u16, per_cell: u32| u16::try_from(u32::from(cells) * per_cell).unwrap_or(u16::MAX);
     libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: pixels(cols, 8), ws_ypixel: pixels(rows, 16) }

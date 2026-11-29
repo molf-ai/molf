@@ -53,6 +53,21 @@
       }
     },
     {
+      // A picture opened from a terminal (ctrl-click, as a link). Plain
+      // keys: the viewer lies over the window and has the focus. `+` is
+      // the same key as `=` with shift, for layouts that print a plus there.
+      // The window's own zoom keys are the picture's here too, in each
+      // platform's file: they must come after the ones they take over.
+      "context": "PictureViewer",
+      "bindings": {
+        "=": "pictures::ZoomIn",
+        "+": "pictures::ZoomIn",
+        "-": "pictures::ZoomOut",
+        "0": "pictures::Fit",
+        "escape": "pictures::Close"
+      }
+    },
+    {
       // The session list under the keyboard. Plain keys: nothing here reaches
       // a terminal, the list has the focus.
       "context": "SessionList",

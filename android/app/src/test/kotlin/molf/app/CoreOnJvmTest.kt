@@ -121,5 +121,8 @@ class CoreOnJvmTest {
         override fun attentionGone(host: String, session: ULong) { calls += "attentionGone $host $session" }
         override fun dictationDone(host: String, session: ULong, text: String, delivered: Boolean) { calls += "dictationDone $host $session" }
         override fun stopAsked(host: String, session: ULong, incarnation: UInt, program: String) { calls += "stopAsked $host $session" }
+        override fun pictureArrived(picture: ULong, png: ByteArray, reduction: UInt) { calls += "pictureArrived $picture" }
+        override fun pictureDropped(picture: ULong) { calls += "pictureDropped $picture" }
+        override fun pictureViewChanged() { calls += "pictureViewChanged" }
     }
 }

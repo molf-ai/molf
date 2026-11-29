@@ -238,6 +238,7 @@ impl Shell {
             self.table.silence(session);
         }
         self.mark_seen_if_looked_at(cx);
+        self.pictures_after_layout(cx);
         self.save(cx);
         if layout_changed {
             cx.emit(ShellEvent::LayoutChanged);

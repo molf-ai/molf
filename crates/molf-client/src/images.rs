@@ -25,6 +25,9 @@ use std::{collections::HashMap, hash::Hash, time::Instant};
 
 use molf_proto::{Call, CallResult, ImageFormat, SessionId, pace};
 
+pub mod place;
+pub mod view;
+
 /// How much a store asks one daemon for ahead of its answers, in bytes: as
 /// much as a connection ever lets fly ([`pace::MOST`]), so the store is
 /// never why a link stands idle — and no more, so a picture that stops
@@ -395,6 +398,42 @@ impl<O: Copy + Eq + Hash, T> ImageStore<O, T> {
         }
     }
 
+    /// The holder is through with a picture it took and keeps nothing of
+    /// it here — what it made went elsewhere, or there was nothing to
+    /// make. The picture is forgotten, and named again it is asked for
+    /// anew: the way a store that only fetches ends each asking. Not
+    /// [`unusable`](Self::unusable), which stays while the picture is
+    /// named so that a failure is not tried again.
+    pub fn done(&mut self, origin: O, image: u64) {
+        if self.entries.get(&(origin, image)).is_some_and(|entry| matches!(entry.state, State::Taken { .. })) {
+            self.entries.remove(&(origin, image));
+        }
+    }
+
+    /// The holder made another copy of a picture it holds — a more
+    /// detailed one, of a picture drawn larger since it was reduced. The
+    /// new copy takes the place of the old, which is let go; the picture
+    /// was held all the while, so nothing of it left the screen. A picture
+    /// not held any more has no place to take: the new copy is let go, and
+    /// the answer is `false`.
+    pub fn replace(&mut self, origin: O, image: u64, picture: T, cost: usize) -> bool {
+        match self.entries.get_mut(&(origin, image)) {
+            Some(entry) if matches!(entry.state, State::Held { .. }) => {
+                if let State::Held { picture: old, .. } =
+                    std::mem::replace(&mut entry.state, State::Held { picture, cost })
+                {
+                    self.dropped.push(old);
+                }
+                self.keep_within_budget();
+                true
+            }
+            _ => {
+                self.dropped.push(picture);
+                false
+            }
+        }
+    }
+
     pub fn get(&self, origin: O, image: u64) -> Look<'_, T> {
         let Some(entry) = self.entries.get(&(origin, image)) else { return Look::Unknown };
         let since = entry.since;
@@ -745,6 +784,60 @@ mod tests {
         let mut dropped = store.take_dropped();
         dropped.sort_unstable();
         assert_eq!(dropped, ["three", "two"]);
+    }
+
+    /// A holder that kept a reduced copy and made a better one puts it
+    /// in the old one's place: the old is handed back, the picture is held
+    /// throughout. Of a picture not held, the new copy is handed back.
+    #[test]
+    fn a_better_copy_takes_the_place_of_the_one_held() {
+        let mut store = Store::new(1000);
+        let now = Instant::now();
+        store.show([want(1, Rank::OnView)], now);
+        assert!(!store.replace(1, 1, "early", 10), "not held yet");
+        assert_eq!(store.take_dropped(), ["early"]);
+        fetch(&mut store, 1, 8, "small", 10);
+
+        assert!(store.replace(1, 1, "large", 40));
+        assert_eq!(store.take_dropped(), ["small"]);
+        assert!(matches!(store.get(1, 1), Look::Held(&"large")), "{:?}", store.get(1, 1));
+        assert!(asks(&mut store).is_empty(), "nothing is asked of the daemon for it");
+        // What it costs now is what the budget counts.
+        store.set_budget(20);
+        store.show([], now);
+        assert_eq!(store.take_dropped(), ["large"]);
+        assert!(!store.replace(1, 2, "other", 10), "one nobody named");
+        assert_eq!(store.take_dropped(), ["other"]);
+    }
+
+    /// A holder that keeps nothing here says each asking is over, and the
+    /// picture is asked for anew when it is named next — which holding it
+    /// at no cost never did: within any budget, it stayed held, and a held
+    /// picture is not asked for. One that failed stays failed while named.
+    #[test]
+    fn an_asking_done_with_is_asked_anew_when_named_again() {
+        let mut store = Store::new(0);
+        let now = Instant::now();
+        let take = |store: &mut Store| {
+            for ask in asks(store) {
+                store.answered(1, ask.tag, begun(8));
+            }
+            asks(store).iter().for_each(|ask| piece(store, ask));
+            store.take_fetched().len()
+        };
+        store.show([want(1, Rank::OnView)], now);
+        store.done(1, 1);
+        assert!(matches!(store.get(1, 1), Look::Coming { .. }), "not taken yet: nothing is over");
+        assert_eq!(take(&mut store), 1);
+        store.done(1, 1);
+        assert!(matches!(store.get(1, 1), Look::Unknown), "{:?}", store.get(1, 1));
+        assert!(store.take_dropped().is_empty());
+
+        store.show([want(1, Rank::OnView)], now);
+        assert_eq!(take(&mut store), 1, "asked for and fetched a second time");
+        store.unusable(1, 1);
+        store.show([want(1, Rank::OnView)], now);
+        assert!(asks(&mut store).is_empty(), "not tried again while it is named");
     }
 
     /// Keys are a daemon's own: the same number from two daemons is two

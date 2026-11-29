@@ -215,7 +215,7 @@ fn read_answer(askpass: &molf_platform::socket::UnixStream) -> Option<String> {
 }
 
 /// A question from `host`'s `ssh`, as the askpass socket brings it.
-fn ask(cx: &mut TestAppContext, id: u64, host: &str) -> molf_platform::socket::UnixStream {
+pub(super) fn ask(cx: &mut TestAppContext, id: u64, host: &str) -> molf_platform::socket::UnixStream {
     let (pending, askpass) =
         crate::gui::host::ask::Pending::for_tests(id, host, "Enter passphrase for key '/k/id_ed25519': ");
     cx.update(|cx| shell::shell(cx).update(cx, |shell, cx| shell.on_ask(pending, cx)));

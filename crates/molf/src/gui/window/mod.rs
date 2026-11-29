@@ -6,7 +6,8 @@
 //!
 //! Here the view, its focus and its frame; `actions` the commands, `drag`
 //! a tab or row being dragged, `group` the splits and groups, `tab` one tab
-//! of a strip, `top_bar` the strip above the layout and the empty area, `ask` `ssh`'s question.
+//! of a strip, `top_bar` the strip above the layout and the empty area, `ask`
+//! `ssh`'s question, `viewer` a picture opened from a terminal.
 
 use std::rc::Rc;
 
@@ -29,6 +30,7 @@ mod drag;
 mod group;
 mod tab;
 pub(super) mod top_bar;
+mod viewer;
 
 /// The other windows a tab here can be sent to (P16 in the archive), by
 /// number: worked out once a frame, shared by every tab's menu.
@@ -56,6 +58,8 @@ pub struct WindowView {
     ask: Option<(u64, gpui_kit::Entity<gpui_kit::component::input::InputState>, Subscription)>,
     /// The Activity list is open from this window's button (D342).
     activity_open: bool,
+    /// The picture opened over this window (D365), while it is.
+    viewer: Option<viewer::Viewer>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -98,6 +102,13 @@ impl WindowView {
             }
         });
         let bounds = cx.observe_window_bounds(window, |this, window, cx| Self::record_bounds(this.id, window, cx));
+        // The root takes the keyboard on any click it sees — one on the
+        // top bar among them. Under an open picture that would leave its
+        // keys dead: `Escape` on the root closes nothing.
+        let root_focus = cx.focus_handle();
+        let viewer_focus = cx.on_focus(&root_focus, window, |this, window, cx| {
+            this.keep_viewer_focused(window, cx);
+        });
         // A window nobody can see takes no screens either (T2a): minimized,
         // fully covered or on a sleeping display, as the platform reports it.
         let visibility = window.observe_window_visibility(move |_, window, cx| {
@@ -118,7 +129,7 @@ impl WindowView {
             focused: None,
             hover: None,
             focus_before_drag: None,
-            root_focus: cx.focus_handle(),
+            root_focus,
             list: {
                 let view = cx.weak_entity();
                 cx.new(|cx| SessionList::new(id, view, cx))
@@ -127,7 +138,8 @@ impl WindowView {
             title: String::new(),
             ask: None,
             activity_open: false,
-            _subscriptions: vec![observe, events, activation, bounds, visibility],
+            viewer: None,
+            _subscriptions: vec![observe, events, activation, bounds, visibility, viewer_focus],
         }
     }
 
@@ -165,6 +177,11 @@ impl WindowView {
         // typed into a shell (seen on Windows, where the list's rows
         // change while the question is up).
         if self.focus_before_drag.is_some() || window.has_active_dialog(cx) || self.ask.is_some() {
+            return;
+        }
+        // And so does a picture opened over the window (D365): its keys
+        // are its own until it closes.
+        if self.keep_viewer_focused(window, cx) {
             return;
         }
         let shell = shell::shell(cx);
@@ -287,7 +304,11 @@ impl Render for WindowView {
             }
             None => body.child(layout.flex_1()),
         };
-        root.child(top_bar).child(body).children(sheet).into_any_element()
+        let root = root.child(top_bar).child(body).children(sheet);
+        // Beside the root, not in it: while a picture has the keyboard the
+        // window's commands are out of its way.
+        let viewer = self.viewer_layer(window, cx);
+        div().relative().size_full().child(root).children(viewer).into_any_element()
     }
 }
 

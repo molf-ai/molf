@@ -14,13 +14,18 @@ use std::{
 
 use molf_client::{Client, Event};
 use molf_mobile::{
-    ActivityAct, ActivityEntry, ActivityKind, ActivityWhat, Core, HostKind, HostReason, Listener, MemoryStorage,
-    OutgoingFile, RefusedCall, RunsOn, VoiceTrouble,
+    ActivityAct, ActivityEntry, ActivityKind, ActivityWhat, CellSize, Core, Grid, HostKind, HostReason, Listener,
+    MemoryStorage, OutgoingFile, PictureRect, PictureWhat, RefusedCall, RunsOn, ViewedWhat, VoiceTrouble,
 };
 use molf_platform::Dirs;
 use molf_proto::*;
 
 const WAIT: Duration = Duration::from_secs(15);
+
+/// A view of this many cells that has not said what a cell measures.
+fn grid(cols: u16, rows: u16) -> Grid {
+    Grid { cols, rows, cell: None }
+}
 
 /// Whether `host`'s daemon has voice input on, as the phone heard (V8).
 fn voice(core: &Core, host: &str) -> bool {
@@ -180,6 +185,12 @@ struct Noted {
     attention: Mutex<Vec<Note>>,
     dictations: Mutex<Vec<Dictated>>,
     stops: Mutex<Vec<(u64, u32, String)>>,
+    /// The pictures handed over to be decoded: the copy's number, the
+    /// file, and by how much to reduce it.
+    pictures: Mutex<Vec<(u64, Vec<u8>, u32)>>,
+    dropped: Mutex<Vec<u64>>,
+    /// How many times the viewer was said to draw something else.
+    viewed: Mutex<u32>,
 }
 
 impl Listener for Noted {
@@ -224,6 +235,15 @@ impl Listener for Noted {
     }
     fn stop_asked(&self, _host: String, session: u64, incarnation: u32, program: String) {
         self.stops.lock().unwrap().push((session, incarnation, program));
+    }
+    fn picture_arrived(&self, picture: u64, png: Vec<u8>, reduction: u32) {
+        self.pictures.lock().unwrap().push((picture, png, reduction));
+    }
+    fn picture_dropped(&self, picture: u64) {
+        self.dropped.lock().unwrap().push(picture);
+    }
+    fn picture_view_changed(&self) {
+        *self.viewed.lock().unwrap() += 1;
     }
 }
 
@@ -491,7 +511,7 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     assert_eq!(core.extra_keys(host.clone())[0].keys[0].key, "ESC");
     assert!(!voice(&core, &host), "voice is off until daemon.json says (V8)");
 
-    core.attach(host.clone(), session.id.0, 40, 12);
+    core.attach(host.clone(), session.id.0, grid(40, 12));
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some()), "no screen");
     let screen = core.screen(host.clone(), session.id.0).unwrap();
     assert_eq!((screen.cols, screen.scroll_len), (40, 12), "the phone's size");
@@ -517,7 +537,7 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     );
     // The desk holds no attachment here, so its input alone does not
     // resize; a phone `Resize` does (MB7).
-    core.resize(host.clone(), session.id.0, 60, 20);
+    core.resize(host.clone(), session.id.0, grid(60, 20));
     assert!(until(|| size_of(&daemon, session.id) == (60, 20)));
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some_and(|s| s.cols == 60)));
 
@@ -575,7 +595,8 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     // mouse report (seen on the Windows stand), so the line is ended here.
     core.key(host.clone(), session.id.0, "enter".into(), 0, None);
     assert!(
-        until(|| screen_text(&core, &host, session.id.0).contains("^[[<64;4;3M^[[<64;4;3M^[[<65;4;3M^[[<0;4;3M^[[<0;4;3m")),
+        until(|| screen_text(&core, &host, session.id.0)
+            .contains("^[[<64;4;3M^[[<64;4;3M^[[<65;4;3M^[[<0;4;3M^[[<0;4;3m")),
         "{}",
         screen_text(&core, &host, session.id.0)
     );
@@ -605,7 +626,7 @@ fn a_showing_draws_the_screen_and_types_into_it_at_its_own_size() {
     // Detached: no more screens; a wrong session is a toast, not a crash.
     core.detach(host.clone(), session.id.0);
     assert!(core.screen(host.clone(), session.id.0).is_none());
-    core.attach(host.clone(), 12345, 40, 12);
+    core.attach(host.clone(), 12345, grid(40, 12));
     assert!(until(|| noted.said(&ActivityWhat::Refused { call: RefusedCall::NoSuchSession })));
 }
 
@@ -624,7 +645,7 @@ fn a_new_daemon_takes_the_shown_session_away() {
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
     let session = spawn(&desk, &folder, "term");
     assert!(until(|| !names(&core, &host).is_empty()));
-    core.attach(host.clone(), session.id.0, 40, 12);
+    core.attach(host.clone(), session.id.0, grid(40, 12));
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
 
     daemon.hub.stop();
@@ -653,7 +674,7 @@ fn a_restarting_daemon_is_quiet_and_typing_waits_for_the_next() {
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
     let session = spawn(&desk, &folder, "term");
     assert!(until(|| !names(&core, &host).is_empty()));
-    core.attach(host.clone(), session.id.0, 40, 12);
+    core.attach(host.clone(), session.id.0, grid(40, 12));
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
 
     daemon.hub.restart();
@@ -786,7 +807,7 @@ fn the_background_detaches_showings_and_the_return_attaches_them_again() {
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
     let session = spawn(&desk, &folder, "term");
     assert!(until(|| !names(&core, &host).is_empty()));
-    core.attach(host.clone(), session.id.0, 40, 12);
+    core.attach(host.clone(), session.id.0, grid(40, 12));
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
     let before = noted.screens.lock().unwrap().len();
 
@@ -825,7 +846,7 @@ fn a_network_change_remakes_the_connection_at_once() {
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
     let session = spawn(&desk, &folder, "term");
     assert!(until(|| !names(&core, &host).is_empty()));
-    core.attach(host.clone(), session.id.0, 40, 12);
+    core.attach(host.clone(), session.id.0, grid(40, 12));
     assert!(until(|| core.screen(host.clone(), session.id.0).is_some()));
     let devices_before = devices(&desk);
     core.network_changed();
@@ -1041,6 +1062,9 @@ impl Listener for Echo {
     fn attention_gone(&self, _host: String, _session: u64) {}
     fn dictation_done(&self, _host: String, _session: u64, _text: String, _delivered: bool) {}
     fn stop_asked(&self, _host: String, _session: u64, _incarnation: u32, _program: String) {}
+    fn picture_arrived(&self, _picture: u64, _png: Vec<u8>, _reduction: u32) {}
+    fn picture_dropped(&self, _picture: u64) {}
+    fn picture_view_changed(&self) {}
 }
 
 #[test]
@@ -1122,7 +1146,7 @@ fn a_selection_copies_a_wrapped_line_whole_and_rows_the_phone_never_held() {
     let session = spawn(&desk, &folder, "term");
     assert!(until(|| !names(&core, &host).is_empty()));
     let id = session.id.0;
-    core.attach(host.clone(), id, 20, 8);
+    core.attach(host.clone(), id, grid(20, 8));
     assert!(until(|| core.screen(host.clone(), id).is_some_and(|s| s.cols == 20)));
 
     // A line of 41 characters on a screen of 20: three rows, one line.
@@ -1249,7 +1273,7 @@ fn a_link_under_the_finger_is_the_phones_to_open() {
     let session = spawn(&desk, &folder, "term");
     assert!(until(|| !names(&core, &host).is_empty()));
     let id = session.id.0;
-    core.attach(host.clone(), id, 40, 20);
+    core.attach(host.clone(), id, grid(40, 20));
     assert!(until(|| core.screen(host.clone(), id).is_some_and(|s| s.cols == 40)));
     core.paste(
         host.clone(),
@@ -1287,7 +1311,7 @@ fn a_held_handle_at_the_edge_keeps_the_selection_while_the_picture_scrolls() {
     let session = spawn(&desk, &folder, "term");
     assert!(until(|| !names(&core, &host).is_empty()));
     let id = session.id.0;
-    core.attach(host.clone(), id, 52, 20);
+    core.attach(host.clone(), id, grid(52, 20));
     assert!(until(|| core.screen(host.clone(), id).is_some_and(|s| s.cols == 52)));
     core.paste(host.clone(), id, "seq -f ::::::n%g 1 300".into());
     core.key(host.clone(), id, "enter".into(), 0, None);
@@ -1518,7 +1542,7 @@ fn a_phone_pairs_with_a_daemon_on_another_machine() {
     let host = paired.expect("paired");
     assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected), "not connected");
     let id = core.spawn(host.clone(), 80, 24).expect("a session there");
-    core.attach(host.clone(), id, 80, 24);
+    core.attach(host.clone(), id, grid(80, 24));
     let mark = format!("phone-{}", std::process::id());
     core.text(host.clone(), id, format!("echo {mark}\r"));
     assert!(
@@ -1543,7 +1567,7 @@ fn the_phone_paints_a_screen_in_its_own_theme() {
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
     let session = spawn(&desk, &folder, "term");
     assert!(until(|| !names(&core, &host).is_empty()));
-    core.attach(host.clone(), session.id.0, 40, 12);
+    core.attach(host.clone(), session.id.0, grid(40, 12));
     core.text(host.clone(), session.id.0, r"printf '\033[31mre''d\033[0m\n'".into());
     core.key(host.clone(), session.id.0, "enter".into(), 0, None);
     let red = || {
@@ -1553,6 +1577,129 @@ fn the_phone_paints_a_screen_in_its_own_theme() {
     };
     assert!(until(|| red().is_some()), "{}", screen_text(&core, &host, session.id.0));
     assert_eq!(red(), Some((Some(0xef7177), 0xd5d2c8, 0x0b0e14)));
+}
+
+/// The minimal encoder a test needs.
+fn base64(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | (b as u32) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() { ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
+/// MB15, D364: a program draws a picture in a session the phone shows and
+/// types into. The phone asks its daemon for it and hands the interface
+/// the PNG, to be decoded as coarsely as it is drawn; once the interface
+/// says its copy is there, the screen draws it on the cells the program
+/// put it on. The phone's cell went with its size, so the program was
+/// told that cell.
+#[cfg(unix)]
+#[test]
+fn a_picture_a_program_draws_is_fetched_decoded_by_the_interface_and_drawn() {
+    let daemon = start(free_port());
+    let (desk, _) = desk(&daemon);
+    let storage = Arc::new(MemoryStorage::default());
+    let (core, noted) = phone(storage.clone());
+    let host = core.pair(link_of(&desk)).expect("paired");
+    assert!(until(|| core.hosts()[0].status.kind == HostKind::Connected));
+    let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
+    let session = spawn(&desk, &folder, "term");
+    assert!(until(|| !names(&core, &host).is_empty()));
+    let id = session.id.0;
+
+    // A small cell, so that a picture of sixteen pixels a side is two of
+    // its pixels to one of the phone's over two cells by one.
+    let cell = CellSize { width: 4.0, height: 8.0 };
+    core.attach(host.clone(), id, Grid { cols: 60, rows: 12, cell: Some(cell) });
+    assert!(until(|| core.screen(host.clone(), id).is_some()), "no screen");
+    let rgba: Vec<u8> = (0..16 * 16 * 4).map(|i| (i * 7 % 251) as u8).collect();
+    let draw = format!("printf '\\033_Ga=T,f=32,s=16,v=16,i=1,c=2,r=1,q=2;{}\\033\\\\'", base64(&rgba));
+    core.paste(host.clone(), id, draw);
+    core.key(host.clone(), id, "enter".into(), 0, None);
+
+    assert!(until(|| !noted.pictures.lock().unwrap().is_empty()), "the picture never came");
+    let (picture, png, reduction) = noted.pictures.lock().unwrap()[0].clone();
+    assert_eq!(png[..8], [137, 80, 78, 71, 13, 10, 26, 10], "a PNG, as a daemon sends a client further off");
+    assert_eq!((&png[16..20], &png[20..24]), (&16u32.to_be_bytes()[..], &16u32.to_be_bytes()[..]), "16 by 16");
+    assert_eq!(reduction, 2, "sixteen of its pixels over eight of the phone's");
+    let drawn = || core.screen(host.clone(), id).map(|screen| screen.pictures).unwrap_or_default();
+    assert!(
+        !drawn().iter().any(|picture| matches!(picture.what, PictureWhat::Here { .. })),
+        "not drawn before the interface has its copy: {:?}",
+        drawn()
+    );
+
+    let told = noted.screens.lock().unwrap().len();
+    core.picture_decoded(picture, 8 * 8 * 4);
+    assert!(until(|| noted.screens.lock().unwrap().len() > told), "the screen is told to draw again");
+    let pictures = drawn();
+    let [one] = pictures[..] else { panic!("{pictures:?}") };
+    assert_eq!((one.cells.x, one.cells.width, one.cells.height), (0.0, 8.0, 8.0), "two cells by one of 4 by 8");
+    let whole: PictureRect = one.cells;
+    assert_eq!(one.what, PictureWhat::Here { picture, shown: whole, whole }, "all of it, on its cells");
+
+    // The finger on it (MB16): the picture is found under its cells and
+    // not beside them, and opened it is drawn from the copy the screen
+    // holds. Zoomed to one of its pixels a pixel, a copy of all of it is
+    // asked for — for the viewer alone — and let go when the viewer closes.
+    let screen = core.screen(host.clone(), id).unwrap();
+    let row = screen.first_row + (screen.pictures[0].cells.y / cell.height) as u64;
+    let image = core.picture_at(host.clone(), id, 0.5, row, 0.5).expect("a picture under the finger");
+    assert_eq!(core.picture_at(host.clone(), id, 1.9, row, 0.5), Some(image));
+    assert_eq!(core.picture_at(host.clone(), id, 2.1, row, 0.5), None, "right of it");
+    assert_eq!(core.picture_at(host.clone(), id, 0.5, row + 1, 0.5), None, "below it");
+    assert_eq!(core.picture_viewed(), None);
+    core.picture_view(host.clone(), id, image);
+    assert!(until(|| *noted.viewed.lock().unwrap() > 0), "the viewer is not told");
+    let viewed = core.picture_viewed().expect("opened");
+    assert_eq!((viewed.image, viewed.finer), (image, None));
+    assert_eq!(viewed.what, ViewedWhat::Here { picture, width: 16, height: 16 });
+    // A viewer of eight pixels a side: fitted, the picture is as close
+    // as on its cells; a double tap brings it to its own size.
+    let fitted = core.picture_view_resized(8.0, 8.0).and_then(|viewed| viewed.at).expect("laid out");
+    assert_eq!((fitted.x, fitted.y, fitted.width, fitted.height), (0.0, 0.0, 8.0, 8.0));
+    assert_eq!(noted.pictures.lock().unwrap().len(), 1, "nothing more to ask for yet");
+    let own = core.picture_view_toggled(4.0, 4.0).and_then(|viewed| viewed.at).expect("laid out");
+    assert_eq!((own.x, own.y, own.width, own.height), (-4.0, -4.0, 16.0, 16.0));
+    assert!(until(|| noted.pictures.lock().unwrap().len() == 2), "no finer copy asked for");
+    let (finer, _, by) = noted.pictures.lock().unwrap()[1].clone();
+    assert_eq!(by, 1, "all of its pixels");
+    core.picture_decoded(finer, 16 * 16 * 4);
+    assert_eq!(core.picture_viewed().unwrap().what, ViewedWhat::Here { picture: finer, width: 16, height: 16 });
+    assert_eq!(drawn()[0].what, PictureWhat::Here { picture, shown: whole, whole }, "the screen's is its own");
+    core.picture_view_closed();
+    assert_eq!(core.picture_viewed(), None);
+    assert!(until(|| noted.dropped.lock().unwrap().contains(&finer)), "the viewer's copy is not let go");
+    // Opened and zoomed a second time, it is asked for a second time:
+    // the viewer's size is the phone's, said once.
+    core.picture_view(host.clone(), id, image);
+    let own = core.picture_view_toggled(4.0, 4.0).and_then(|viewed| viewed.at).expect("laid out as it opens");
+    assert_eq!((own.width, own.height), (16.0, 16.0));
+    assert!(until(|| noted.pictures.lock().unwrap().len() == 3), "no finer copy asked for the second time");
+    let second = noted.pictures.lock().unwrap()[2].0;
+    core.picture_decoded(second, 16 * 16 * 4);
+    assert_eq!(core.picture_viewed().unwrap().what, ViewedWhat::Here { picture: second, width: 16, height: 16 });
+    core.picture_view_closed();
+    assert!(until(|| noted.dropped.lock().unwrap().contains(&second)), "the viewer's copy is not let go");
+
+    // Android wants memory back while the picture is on the screen: it
+    // is named, and stays.
+    core.memory_trimmed();
+    assert_eq!(drawn()[0].what, PictureWhat::Here { picture, shown: whole, whole });
+    assert!(!noted.dropped.lock().unwrap().contains(&picture));
+
+    // The phone typed last, so its cell is the session's: a program that
+    // asks what a cell measures hears four by eight (T3a).
+    core.paste(host.clone(), id, "sh -c \"while read line; do printf '\\033[16t'; done\"".into());
+    core.key(host.clone(), id, "enter".into(), 0, None);
+    core.text(host.clone(), id, "ask".into());
+    core.key(host.clone(), id, "enter".into(), 0, None);
+    assert!(until(|| screen_text(&core, &host, id).contains("^[[6;8;4t")), "{}", screen_text(&core, &host, id));
 }
 
 /// A file as Kotlin hands it over: read in whatever pieces it likes, at
@@ -1612,7 +1759,7 @@ fn a_file_from_the_phone_lands_on_the_host_and_its_path_in_the_terminal() {
     let folder = daemon.dirs.state.parent().unwrap().to_path_buf();
     let session = spawn(&desk, &folder, "term");
     assert!(until(|| !names(&core, &host).is_empty()));
-    core.attach(host.clone(), session.id.0, 80, 12);
+    core.attach(host.clone(), session.id.0, grid(80, 12));
 
     let bytes: Vec<u8> = (0..700_000).map(|i| (i % 249) as u8).collect();
     let path = daemon.dirs.files_dir().join("Screenshot_20261108.png");

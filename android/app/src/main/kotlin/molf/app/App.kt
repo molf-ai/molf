@@ -165,6 +165,7 @@ fun App(bridge: CoreBridge) {
                             }
                         },
                     )
+                    ShownPicture(bridge, screen)
                 }
                 Screen.Pair -> PairScreen(
                     pairing = state.pairing,
@@ -253,6 +254,24 @@ private fun ShownTerminal(
         onFiles = onFiles,
         linkLost = linkLost,
         activity = activity,
+        pictures = bridge.pictures::get,
+    )
+}
+
+/// The viewer over the terminal (MB16), while the core says a picture of
+/// this terminal is opened. What it draws is read here, in a function of
+/// its own, as the terminal's frames are.
+@Composable
+private fun ShownPicture(bridge: CoreBridge, shown: Screen.Terminal) {
+    val viewed by bridge.viewed.collectAsStateWithLifecycle()
+    // Only over the terminal it was opened from: the core's last word may
+    // still be of the session before.
+    val picture = viewed?.takeIf { it.host == shown.host && it.session == shown.session } ?: return
+    molf.app.ui.PictureViewerWindow(
+        viewed = picture,
+        pictures = bridge.pictures::get,
+        actions = bridge.viewer,
+        onBack = bridge::closePicture,
     )
 }
 

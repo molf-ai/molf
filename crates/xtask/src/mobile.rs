@@ -73,6 +73,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 "background" => scenarios::background(&emulator, &out, &workspace)?,
                 "voice" => scenarios::voice(&emulator, &out, &workspace)?,
                 "select" => scenarios::select(&emulator, &out, &workspace)?,
+                "pictures" => scenarios::pictures(&emulator, &out, &workspace)?,
                 other => return Err(format!("unknown scenario {other}")),
             }
         }

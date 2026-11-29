@@ -122,6 +122,8 @@ pub mod role {
     /// in the sources, not yet off a dump of the stand.
     #[cfg(windows)]
     pub const TERMINAL: &str = "web_area";
+    /// `Role::Image`: the viewer of a picture opened from a terminal.
+    pub const IMAGE: &str = "image";
     pub const TAB: &str = "tab";
     pub const BUTTON: &str = "button";
     /// `Role::ListItem`: a row of the session list.

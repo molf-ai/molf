@@ -12,7 +12,7 @@ use molf_settings::problem::ContextError;
 /// suggestions and for catching a misspelt name; a name that is not here is
 /// not an error, because the widget library has contexts of its own.
 pub const CONTEXTS: &[&str] =
-    &["Terminal", "SearchBar", "SessionList", "SessionSwitcher", "CommandPalette", "Dragging"];
+    &["Terminal", "SearchBar", "PictureViewer", "SessionList", "SessionSwitcher", "CommandPalette", "Dragging"];
 
 /// Two predicates written differently only in whitespace are one context.
 /// Nothing more is normalised: `A && B` and `B && A` stay two, which costs at

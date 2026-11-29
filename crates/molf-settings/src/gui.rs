@@ -75,15 +75,13 @@ pub struct TerminalLook {
     /// person's and one of the theme's is a palette nobody chose.
     pub palette: Option<[HexColor; 16]>,
     pub cursor: Cursor,
-    /// Pictures a program draws in a terminal (kitty graphics, D363) are
-    /// asked for and drawn in this window. Off is "not here", where the
-    /// daemon's `terminal.images.enabled` is "nowhere": the program still
-    /// draws, and another window shows it. Not under `images`, which is
-    /// the daemon's section: the two files share no key.
-    pub show_images: bool,
-    /// Megabytes of pictures kept beyond those on the screens shown now,
-    /// so that scrolling back or returning to a tab asks the daemon for
-    /// nothing; the ones shown longest ago go first.
+    /// Megabytes of pictures a program drew in a terminal (kitty graphics,
+    /// D363) kept beyond those on the screens shown now, so that scrolling
+    /// back or returning to a tab asks the daemon for nothing; the ones
+    /// shown longest ago go first. Not under `images`, which is the
+    /// daemon's section: the two files share no key. Whether there are
+    /// pictures at all is the daemon's `terminal.images.enabled` alone
+    /// (D366).
     pub images_cache_mb: u32,
 }
 

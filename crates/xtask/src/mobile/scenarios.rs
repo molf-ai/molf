@@ -1,10 +1,11 @@
 //! The scenarios of `mobile-live`, one file each (spec/mobile.md, MB-1 to
-//! MB-6, and T5 on the phone), and what several of them share: a fresh
-//! app paired with a daemon.
+//! MB-6, T5 on the phone, and its pictures, MB-15), and what several of
+//! them share: a fresh app paired with a daemon.
 
 mod background;
 mod manage;
 mod pairing;
+mod pictures;
 mod select;
 mod terminal;
 mod voice;
@@ -12,8 +13,8 @@ mod voice;
 use molf_proto::PairingClosedReason;
 
 pub(super) use self::{
-    background::background, manage::manage, pairing::hosts, pairing::sessions, select::select, terminal::terminal,
-    voice::voice,
+    background::background, manage::manage, pairing::hosts, pairing::sessions, pictures::pictures, select::select,
+    terminal::terminal, voice::voice,
 };
 use super::{
     daemon::{self, Daemon},

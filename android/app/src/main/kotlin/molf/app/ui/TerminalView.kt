@@ -5,10 +5,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.text.InputType
@@ -28,9 +30,14 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Magnifier
 import android.widget.OverScroller
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.res.ResourcesCompat
 import molf.app.BuildConfig
 import molf.app.R
+import molf.core.PictureLayer
+import molf.core.PictureRect
+import molf.core.PictureWhat
+import molf.core.RowSnapshot
 import molf.core.ScreenSnapshot
 import molf.core.ScrollPosition
 import molf.core.SelectionSnapshot
@@ -43,8 +50,10 @@ import kotlin.math.floor
 /// suggests nothing and holds no composing text, like Termux's.
 class TerminalView(context: Context) : View(context) {
     interface Host {
-        /// The view fits this many cells now; the pty follows (MB3).
-        fun onResize(cols: Int, rows: Int)
+        /// The view fits this many cells now, each this many pixels; the
+        /// pty follows (MB3), and the session's pictures are sized by the
+        /// cell while the typing comes from here (D364).
+        fun onResize(cols: Int, rows: Int, cellWidth: Float, cellHeight: Float)
         fun onText(text: String)
         /// A key by the engine's name with modifier bits (1 shift, 2 ctrl, 4 alt).
         fun onKey(key: String, mods: Int, text: String?)
@@ -62,6 +71,11 @@ class TerminalView(context: Context) : View(context) {
         /// The address of the link at `col` cells — fractional — on the
         /// absolute row `row`, if the phone may open it (T8).
         fun linkAt(col: Float, row: ULong): String?
+        /// The picture drawn there, if any (MB16) — `down` of a cell from
+        /// the top of the row: a picture ends where its pixels do, not
+        /// with its row — and a tap that opens it.
+        fun pictureAt(col: Float, row: ULong, down: Float): ULong?
+        fun onViewPicture(image: ULong)
         /// CTRL or ALT held from the rows for the next key, and released.
         fun takeStickyMods(): Int
         /// A long press at `col` cells — fractional — on the absolute row
@@ -87,6 +101,11 @@ class TerminalView(context: Context) : View(context) {
 
     var host: Host? = null
 
+    /// The phone's copy of a picture, by the number the core names it with
+    /// (`PictureWhat.Here`); `null` when there is none — let go a moment
+    /// ago, and the next copy of the screen will not name it.
+    var pictures: ((ULong) -> Bitmap?)? = null
+
     /// The cursor of the terminal a dictation goes to is red (V5).
     var cursorRed: Boolean = false
         set(value) {
@@ -103,6 +122,20 @@ class TerminalView(context: Context) : View(context) {
     private val bold = ResourcesCompat.getFont(context, R.font.lilex_bold) ?: Typeface.MONOSPACE
     private val regular = text.typeface
     private val fill = Paint()
+    /// A picture is stretched over its cells, smoothly: its pixels are
+    /// rarely the screen's.
+    private val picture = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val waitingFill = Ayu.border.copy(alpha = 0.4f).toArgb()
+    private val cellsRect = RectF()
+    private val shownRect = RectF()
+    private val wholeRect = RectF()
+    /// The frame of a picture that is not there: on its way, or one the
+    /// phone cannot draw.
+    private val frame = Paint().apply {
+        style = Paint.Style.STROKE
+        strokeWidth = resources.displayMetrics.density
+        color = Ayu.border.toArgb()
+    }
     private val cellWidth: Float = text.measureText("M")
     private val cellHeight: Float = floor(text.fontSpacing * 1.05f)
     private val baseline: Float = -text.fontMetrics.ascent + (cellHeight - (text.fontMetrics.descent - text.fontMetrics.ascent)) / 2f
@@ -231,9 +264,18 @@ class TerminalView(context: Context) : View(context) {
             // A tap on a link opens it in the phone's browser, before the
             // program is asked: agents take the mouse for the whole session,
             // and the window opens a link over it too (T8).
-            val link = screen?.let { textPoint(it, e.x, e.y) }?.let { (col, row) -> host?.linkAt(col, row) }
+            val point = screen?.let { textPoint(it, e.x, e.y) }
+            val link = point?.let { (col, row) -> host?.linkAt(col, row) }
             if (link != null) {
                 open(link)
+                return true
+            }
+            // A picture is a link to itself (D365): a tap opens it in the
+            // viewer, by the same rule and ahead of the program for the
+            // same reason. A link drawn over a picture is the link.
+            val picture = point?.let { (col, row) -> host?.pictureAt(col, row, downOf(e.y)) }
+            if (picture != null) {
+                host?.onViewPicture(picture)
                 return true
             }
             // A program with the mouse takes the tap as its click — a tab,
@@ -338,7 +380,7 @@ class TerminalView(context: Context) : View(context) {
             // The cell in pixels: what the live layer aims its fingers by,
             // and the live layer runs the debug build.
             if (BuildConfig.DEBUG) Log.i("molf", "terminal ${cols}x$rows cell ${cellWidth}x$cellHeight")
-            host?.onResize(cols, rows)
+            host?.onResize(cols, rows, cellWidth, cellHeight)
         }
     }
 
@@ -362,23 +404,29 @@ class TerminalView(context: Context) : View(context) {
         // the part of it already scrolled past; one row more than fits
         // fills the gap that leaves at the bottom.
         val shift = at.fraction * cellHeight
-        for (line in 0..rows) {
-            val index = (at.top.toLong() + line - screen.firstRow.toLong()).toInt()
-            val row = screen.rows.getOrNull(index) ?: continue
-            val top = line * cellHeight - shift
+        // Three passes — the cells' backgrounds, their text, the selection
+        // — with the pictures of each layer between them, as kitty lays
+        // them (T16): under the backgrounds, under the text, over it. The
+        // selection's tint is over a picture too: it is seen on whatever
+        // it covers.
+        drawPictures(canvas, screen, at, PictureLayer.BELOW_BACKGROUND)
+        eachRow(screen, at) { row, _, top ->
             var col = 0
             for (span in row.spans) {
-                val width = when (span.cells.toInt()) {
-                    0 -> span.text.codePointCount(0, span.text.length)
-                    1 -> span.text.codePointCount(0, span.text.length) * 2
-                    2 -> 1
-                    else -> 2
-                }
-                val left = col * cellWidth
+                val width = cellsOf(span.cells.toInt(), span.text)
                 span.bg?.let {
                     fill.color = rgb(it)
-                    canvas.drawRect(left, top, left + width * cellWidth, top + cellHeight, fill)
+                    canvas.drawRect(col * cellWidth, top, (col + width) * cellWidth, top + cellHeight, fill)
                 }
+                col += width
+            }
+        }
+        drawPictures(canvas, screen, at, PictureLayer.BELOW_TEXT)
+        eachRow(screen, at) { row, _, top ->
+            var col = 0
+            for (span in row.spans) {
+                val width = cellsOf(span.cells.toInt(), span.text)
+                val left = col * cellWidth
                 text.color = span.fg?.let { rgb(it) } ?: defaultFg
                 text.typeface = if (span.attrs.toInt() and 1 != 0) bold else regular
                 text.alpha = if (span.attrs.toInt() and 16 != 0) 140 else 255
@@ -402,7 +450,10 @@ class TerminalView(context: Context) : View(context) {
                 }
                 col += width
             }
-            selection?.let { drawSelected(canvas, it, at.top.toLong() + line, top) }
+        }
+        drawPictures(canvas, screen, at, PictureLayer.OVER_TEXT)
+        selection?.let { selected ->
+            eachRow(screen, at) { _, line, top -> drawSelected(canvas, selected, at.top.toLong() + line, top) }
         }
         screen.cursor?.let { cursor ->
             val absolute = screen.scrollOffset.toLong() + cursor.row.toLong()
@@ -429,6 +480,79 @@ class TerminalView(context: Context) : View(context) {
             }
         }
         placeSelection(at)
+    }
+
+    /// The rows of the frame, top to bottom: each row the snapshot holds
+    /// among those on screen, its number from the top and where its top
+    /// edge is drawn.
+    private inline fun eachRow(screen: ScreenSnapshot, at: ScrollPosition, draw: (row: RowSnapshot, line: Int, top: Float) -> Unit) {
+        val shift = at.fraction * cellHeight
+        for (line in 0..rows) {
+            val index = (at.top.toLong() + line - screen.firstRow.toLong()).toInt()
+            val row = screen.rows.getOrNull(index) ?: continue
+            draw(row, line, line * cellHeight - shift)
+        }
+    }
+
+    /// How many cells a span covers (`SpanSnapshot.cells`).
+    private fun cellsOf(kind: Int, text: String): Int = when (kind) {
+        0 -> text.codePointCount(0, text.length)
+        1 -> text.codePointCount(0, text.length) * 2
+        2 -> 1
+        else -> 2
+    }
+
+    /// The pictures of one layer (T16, D364), where the core placed them.
+    /// A picture the phone holds is drawn; one on its way for long enough
+    /// to say so is a frame with a pale fill and a bar for the part that
+    /// came; one that cannot be drawn is the frame alone.
+    private fun drawPictures(canvas: Canvas, screen: ScreenSnapshot, at: ScrollPosition, layer: PictureLayer) {
+        if (screen.pictures.none { it.layer == layer }) return
+        // The core counts from the top of the first row the snapshot
+        // holds; the frame is drawn from `at`, which a finger moves
+        // without a new snapshot — and the pictures with the rows.
+        val down = -((at.top.toLong() - screen.firstRow.toLong()) + at.fraction) * cellHeight
+        // Into rectangles kept between frames: a scroll draws sixty a
+        // second, and none of them should make garbage.
+        fun placed(rect: PictureRect, into: RectF): RectF {
+            into.set(rect.x, rect.y + down, rect.x + rect.width, rect.y + rect.height + down)
+            return into
+        }
+        canvas.save()
+        // The view's own rectangle, as for the background: a picture that
+        // begins above the first row is cut at the edge, not drawn over
+        // the bar.
+        canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+        for (placement in screen.pictures) {
+            if (placement.layer != layer) continue
+            val cells = placed(placement.cells, cellsRect)
+            if (cells.bottom <= 0f || cells.top >= height || cells.right <= 0f || cells.left >= width) continue
+            when (val what = placement.what) {
+                is PictureWhat.Here -> {
+                    val bitmap = pictures?.invoke(what.picture) ?: continue
+                    // All of the copy stretched over where the whole
+                    // picture would lie, and seen only where the placement
+                    // shows it: a part of a picture is drawn so, and it
+                    // does not matter how many pixels the copy kept.
+                    canvas.save()
+                    canvas.clipRect(placed(what.shown, shownRect))
+                    canvas.drawBitmap(bitmap, null, placed(what.whole, wholeRect), picture)
+                    canvas.restore()
+                }
+                is PictureWhat.Coming -> {
+                    fill.color = waitingFill
+                    canvas.drawRect(cells, fill)
+                    canvas.drawRect(cells, frame)
+                    what.part?.let { part ->
+                        val thick = minOf(2f * resources.displayMetrics.density, cells.height())
+                        fill.color = Ayu.dim.toArgb()
+                        canvas.drawRect(cells.left, cells.bottom - thick, cells.left + cells.width() * part.coerceIn(0f, 1f), cells.bottom, fill)
+                    }
+                }
+                is PictureWhat.Unusable -> canvas.drawRect(cells, frame)
+            }
+        }
+        canvas.restore()
     }
 
     /// The selected part of one row, over its text: the desk's way (T5),
@@ -496,6 +620,15 @@ class TerminalView(context: Context) : View(context) {
         val line = floor((y.coerceIn(0f, rows * cellHeight - 1f) + at.fraction * cellHeight) / cellHeight).toLong()
         val col = (x / cellWidth).coerceIn(0f, cols - 0.001f)
         return col to (at.top.toLong() + line).toULong()
+    }
+
+    /// How far down its row — the row `textPoint` names — `y` of the view
+    /// is: between nothing and one.
+    private fun downOf(y: Float): Float {
+        if (rows == 0 || cellHeight <= 0f) return 0.5f
+        val at = position ?: screen?.position ?: return 0.5f
+        val down = y.coerceIn(0f, rows * cellHeight - 1f) / cellHeight + at.fraction
+        return down - floor(down)
     }
 
     /// The selecting finger is over (`x`, `y`) of the view.

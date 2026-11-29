@@ -45,8 +45,8 @@ const MOST_CELL: u16 = 1024;
 pub(super) struct Showing {
     cols: u16,
     rows: u16,
-    /// `None` from a client that draws nothing — the phone, for now — and
-    /// for a zero, which is no cell.
+    /// `None` from a client that has not measured its cell yet — a view
+    /// before its first layout (D364) — and for a zero, which is no cell.
     cell: Option<molf_session::CellPixels>,
 }
 
@@ -54,8 +54,8 @@ impl Showing {
     /// The size the session takes when this showing takes it, the session
     /// having `has` now: the showing's grid, and its cell if it named one.
     /// A showing that named none leaves the session the cell it has (D363)
-    /// — whoever draws pictures drew them in that cell, and a phone that
-    /// types must not make them another size for the window beside it.
+    /// — whoever draws pictures drew them in that cell, and a client that
+    /// has not measured its own must not make them another size.
     /// The nominal cell is left only to a session nobody ever named one to.
     pub(super) fn over(self, has: Size) -> Size {
         Size::new(self.cols, self.rows).with_cell(self.cell.unwrap_or(has.cell))

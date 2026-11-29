@@ -5,9 +5,15 @@
 
 use molf_client::{
     ScreenReplica, Scroller, View,
+    images::{Rank, place},
     selection::{Granularity, Selection, Side},
 };
-use molf_proto::{Line, Pos};
+use molf_proto::{Line, Pos, ScreenDelta, SessionId};
+
+use crate::{
+    pictures::Named,
+    types::{CellSize, Grid},
+};
 
 /// One session the phone shows: the copy of its screen and the size the
 /// phone asked for.
@@ -20,6 +26,15 @@ pub struct Showing {
     pub(crate) wheel_debt: f32,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
+    /// What a cell of the view measures (D364): told to the daemon with
+    /// the size, and what the screen's pictures are placed by. `None`
+    /// until the view has said — and until then no picture is asked for:
+    /// there is nowhere to draw it.
+    pub(crate) cell: Option<CellSize>,
+    /// How many times the daemon has said which pictures this screen has
+    /// (`ScreenDelta::images`), over every copy this showing held: what a
+    /// picture answered "gone" is measured against (`Wanted::set`).
+    picture_sets: u64,
     /// An `Attach` is out; a delta that arrives meanwhile is for the copy
     /// the answer replaces, and is dropped.
     pub(crate) attaching: bool,
@@ -51,17 +66,74 @@ pub(crate) enum Swipe {
 }
 
 impl Showing {
-    pub(crate) fn new(cols: u16, rows: u16) -> Self {
+    pub(crate) fn new(grid: Grid) -> Self {
         Self {
             replica: ScreenReplica::default(),
             scroller: Scroller::new(),
             wheel_debt: 0.0,
-            cols,
-            rows,
+            cols: grid.cols,
+            rows: grid.rows,
+            cell: grid.cell,
+            picture_sets: 0,
             attaching: false,
             detached: false,
             selection: None,
         }
+    }
+
+    /// The view's grid now. The answer is whether anything of it changed.
+    pub(crate) fn fit(&mut self, grid: Grid) -> bool {
+        // A size said without a cell — the first, before the view is laid
+        // out — leaves the cell that was said before.
+        let cell = grid.cell.or(self.cell);
+        let changed = (self.cols, self.rows, self.cell) != (grid.cols, grid.rows, cell);
+        (self.cols, self.rows, self.cell) = (grid.cols, grid.rows, cell);
+        changed
+    }
+
+    /// A screen from the daemon is about to be taken into the copy: one
+    /// that says its pictures is another telling of them.
+    pub(crate) fn told(&mut self, delta: &ScreenDelta) {
+        self.picture_sets += u64::from(delta.images.is_some());
+    }
+
+    /// The pictures on the rows held (D363), each once: the sooner wanted
+    /// those a row of which is in the picture now, and how closely each is
+    /// drawn. None while the showing is let go for the background, and
+    /// none before the view has said its cell.
+    pub(crate) fn pictures(&mut self, session: SessionId) -> Vec<Named> {
+        let Some(cell) = self.cell.filter(|_| !self.detached) else { return Vec::new() };
+        let top = self.view().top;
+        let screen = &self.replica.screen;
+        let bottom = top + screen.rows.len() as u64;
+        let mut named: Vec<Named> = Vec::new();
+        for placement in &screen.images {
+            let rank = if placement.on_rows(top, bottom) { Rank::OnView } else { Rank::Around };
+            let detail = place::detail(placement, (cell.width, cell.height));
+            match named.iter_mut().find(|named| named.image == placement.image) {
+                // One placement on view makes the picture wanted now, and
+                // the closest of them is how much of it is needed.
+                Some(named) => {
+                    named.rank = named.rank.min(rank);
+                    named.detail = detail.map_or(named.detail, |detail| named.detail.min(detail));
+                }
+                None => named.push(Named {
+                    session,
+                    image: placement.image,
+                    rank,
+                    set: self.picture_sets,
+                    // A placement that shows nothing asks nothing of the
+                    // copy; alone, it gets the picture as it is.
+                    detail: detail.unwrap_or(f32::INFINITY),
+                }),
+            }
+        }
+        for named in &mut named {
+            if named.detail == f32::INFINITY {
+                named.detail = 1.0;
+            }
+        }
+        named
     }
 
     /// A long press: the word under the finger. Over a blank — past the

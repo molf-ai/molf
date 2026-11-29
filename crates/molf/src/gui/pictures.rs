@@ -13,16 +13,22 @@
 //! A texture is let go here and nowhere else: GPUI keeps an image in a
 //! window's atlas until it is told to drop it, whoever still holds the
 //! `RenderImage`.
+//!
+//! A picture opened to be looked at alone (D365) is held here too, by the
+//! window whose viewer shows it: the store may let it go meanwhile — its
+//! program drew another, the budget ran out — and the viewer goes on
+//! painting it, so its texture is let go only when the viewer closes.
 
 use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::{Context, RenderImage};
 use molf_client::images::{Fetched, ImageStore, Look, Wanted};
+use molf_layout::WindowId;
 use molf_proto::ImageFormat;
 
 use super::{
     shell::Shell,
-    table::{HostId, wire},
+    table::{HostId, Key, wire},
     terminal::picture_edge as EDGE,
 };
 
@@ -38,12 +44,51 @@ pub struct Pictures {
     /// The start of its daemon each host's pictures are of
     /// (`ServerHello::run`): a key means the same picture only within one.
     runs: HashMap<HostId, String>,
+    /// The picture each window's viewer shows (D365), one a window, and
+    /// the session it was opened from: the viewer is of that session's
+    /// pane, and goes when the pane shows something else.
+    viewed: HashMap<WindowId, (Key, Arc<RenderImage>)>,
+    /// Pictures the store let go of while a viewer showed them: their
+    /// textures wait for the viewer to close.
+    orphans: Vec<Arc<RenderImage>>,
 }
 
 impl Pictures {
     /// `cache_mb` is `terminal.images_cache_mb`.
     pub fn new(cache_mb: u32) -> Self {
-        Self { store: ImageStore::new(budget(cache_mb)), runs: HashMap::new() }
+        Self {
+            store: ImageStore::new(budget(cache_mb)),
+            runs: HashMap::new(),
+            viewed: HashMap::new(),
+            orphans: Vec::new(),
+        }
+    }
+
+    fn is_viewed(&self, picture: &Arc<RenderImage>) -> bool {
+        self.viewed.values().any(|(_, viewed)| Arc::ptr_eq(viewed, picture))
+    }
+
+    /// What the store let go of, as what may leave the atlases now: a
+    /// picture a viewer still paints stays behind until that closes.
+    fn let_go(&mut self, dropped: Vec<Arc<RenderImage>>) -> Vec<Arc<RenderImage>> {
+        let (viewed, free) = dropped.into_iter().partition(|picture| self.is_viewed(picture));
+        self.orphans.extend::<Vec<_>>(viewed);
+        free
+    }
+
+    /// `window`'s viewer shows `picture` from now on, or nothing. What it
+    /// showed before is handed back when nothing else keeps it: the store
+    /// let it go meanwhile, and no other window's viewer shows it.
+    fn view(&mut self, window: WindowId, picture: Option<(Key, Arc<RenderImage>)>) -> Option<Arc<RenderImage>> {
+        let (_, before) = match picture {
+            Some(picture) => self.viewed.insert(window, picture),
+            None => self.viewed.remove(&window),
+        }?;
+        if self.is_viewed(&before) {
+            return None;
+        }
+        let orphan = self.orphans.iter().position(|orphan| Arc::ptr_eq(orphan, &before))?;
+        Some(self.orphans.swap_remove(orphan))
     }
 }
 
@@ -211,6 +256,11 @@ impl Shell {
             .detach();
         }
         let dropped = self.pictures.store.take_dropped();
+        let dropped = self.pictures.let_go(dropped);
+        self.drop_textures(dropped, cx);
+    }
+
+    fn drop_textures(&self, dropped: Vec<Arc<RenderImage>>, cx: &mut Context<Self>) {
         if !dropped.is_empty() {
             // From every window's atlas: nothing else frees the texture.
             // Deferred to the end of whatever is going on: a window in the
@@ -219,6 +269,51 @@ impl Shell {
             // until that update ends, and would keep its copy.
             cx.defer(move |cx| dropped.into_iter().for_each(|picture| cx.drop_image(picture, None)));
         }
+    }
+
+    /// The picture `window`'s viewer shows (D365), while it is open.
+    pub fn viewed_picture(&self, window: WindowId) -> Option<&Arc<RenderImage>> {
+        self.pictures.viewed.get(&window).map(|(_, picture)| picture)
+    }
+
+    /// Picture `image` of `session`, opened to be looked at alone in the
+    /// window that shows the session. Only one that is here to draw: a
+    /// frame still waiting for its pixels opens nothing.
+    pub(in crate::gui) fn view_picture(&mut self, session: Key, image: u64, cx: &mut Context<Self>) {
+        let Some(window) = self.window_of_session(session) else { return };
+        let Look::Held(picture) = self.pictures.store.get(session.host, image) else { return };
+        let before = self.pictures.view(window, Some((session, picture.clone())));
+        self.drop_textures(before.into_iter().collect(), cx);
+        cx.notify();
+    }
+
+    /// `window`'s viewer closed, or the window did.
+    pub(in crate::gui) fn close_picture(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        if !self.pictures.viewed.contains_key(&window) {
+            return;
+        }
+        let before = self.pictures.view(window, None);
+        self.drop_textures(before.into_iter().collect(), cx);
+        cx.notify();
+    }
+
+    /// The layout is other than it was. A viewer belongs to the pane it
+    /// was opened from: it stays only while its session is what the active
+    /// group of its window shows — the terminal the keyboard goes back to
+    /// when it closes. Another tab in front there, the tab or the window
+    /// gone, another pane taking the keyboard: the viewer closes, or it
+    /// would lie over a window that is no longer about its picture.
+    pub(in crate::gui) fn pictures_after_layout(&mut self, cx: &mut Context<Self>) {
+        let model = self.model();
+        let stays = |window: WindowId, session: Key| {
+            let shown = model.window(window).and_then(|window| window.active().selected()?.session());
+            shown == Some(session)
+        };
+        let gone: Vec<WindowId> = (self.pictures.viewed.iter())
+            .filter(|(window, (session, _))| !stays(**window, *session))
+            .map(|(window, _)| *window)
+            .collect();
+        gone.into_iter().for_each(|window| self.close_picture(window, cx));
     }
 
     /// Something of `host`'s pictures changed: its terminals on view draw

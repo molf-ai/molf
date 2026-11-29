@@ -8,7 +8,7 @@ use molf_proto::{InputEvent, KeyAction, KeyInput, Pos, SessionId};
 
 use crate::{
     api::{Core, Key},
-    types::{ExtraKeyRow, ScreenSnapshot, ScrollPosition, SelectionSnapshot, engine_key},
+    types::{ExtraKeyRow, Grid, ScreenSnapshot, ScrollPosition, SelectionSnapshot, ViewedPicture, engine_key},
 };
 
 /// A point under the finger as the core's selection takes it: `col` in
@@ -22,11 +22,11 @@ fn point(col: f32, row: u64) -> (Pos, Side) {
 
 #[uniffi::export]
 impl Core {
-    /// Starts showing a session at this many cells; the first screen and
+    /// Starts showing a session on this grid; the first screen and
     /// every change after it come as `screen_changed`.
     /// It is in front of the person: what arrives there is seen (S10).
-    pub fn attach(&self, host: String, session: u64, cols: u16, rows: u16) {
-        self.with_link(&host, |link| link.attach(SessionId(session), cols, rows));
+    pub fn attach(&self, host: String, session: u64, grid: Grid) {
+        self.with_link(&host, |link| link.attach(SessionId(session), grid));
         let key = Key::new(host, session);
         *self.inner.showing.lock() = Some(key.clone());
         self.inner.front(Some(key));
@@ -49,14 +49,94 @@ impl Core {
     }
 
     /// The showing changed size — rotation, the keyboard, a pinch (MB7):
-    /// the pty takes the phone's size (MB3).
-    pub fn resize(&self, host: String, session: u64, cols: u16, rows: u16) {
-        self.with_link(&host, |link| link.resize(SessionId(session), cols, rows));
+    /// the pty takes the phone's size (MB3), and the session the phone's
+    /// cell (D364).
+    pub fn resize(&self, host: String, session: u64, grid: Grid) {
+        self.with_link(&host, |link| link.resize(SessionId(session), grid));
     }
 
     /// The copy of the screen, whole. `None` before the first screen came.
     pub fn screen(&self, host: String, session: u64) -> Option<ScreenSnapshot> {
-        self.with_link_value(&host, |link| link.showing(SessionId(session), ScreenSnapshot::of))?
+        self.with_link_value(&host, |link| link.screen(SessionId(session)))?
+    }
+
+    /// The interface made its copy of `picture` (`picture_arrived`), which
+    /// takes `bytes` of memory: the screens that name it draw it, and it
+    /// is counted against what the phone keeps of pictures.
+    pub fn picture_decoded(&self, picture: u64, bytes: u64) {
+        self.inner.pictures.act(|pictures, now| pictures.decoded(picture, bytes, now));
+    }
+
+    /// The interface could make nothing of `picture`: an empty frame
+    /// stands where it belongs.
+    pub fn picture_undecodable(&self, picture: u64) {
+        self.inner.pictures.act(|pictures, _| pictures.undecodable(picture));
+    }
+
+    /// The picture under the finger (MB16): at `col` cells from the left
+    /// edge — fractional — and `down` of a cell, between nothing and one,
+    /// from the top of the absolute row `row`. `None` where there is none
+    /// to be seen; a picture under the cells' backgrounds is not one to
+    /// point at (D365).
+    pub fn picture_at(&self, host: String, session: u64, col: f32, row: u64, down: f32) -> Option<u64> {
+        let down = if down.is_finite() { down.clamp(0.0, 1.0) } else { 0.5 };
+        self.with_link_value(&host, |link| link.picture_at(SessionId(session), col.max(0.0), row, down))?
+    }
+
+    /// A person opened picture `image` of the session's screen to look at
+    /// it alone (MB16): what the viewer draws is `picture_viewed()`, and
+    /// every change of it is told as `picture_view_changed` — the opening
+    /// too, which is how the interface learns there is a viewer to draw.
+    /// One picture at a time: the one opened before is closed. The core
+    /// closes it itself when the picture's daemon started anew and when
+    /// the person turns pictures off.
+    pub fn picture_view(&self, host: String, session: u64, image: u64) {
+        let Some(fingerprint) = molf_tls::Fingerprint::parse(&host) else { return };
+        self.inner.pictures.act(|pictures, now| pictures.view(fingerprint, SessionId(session), image, now));
+    }
+
+    /// The viewer is this large, in the phone's pixels: said as it opens
+    /// and whenever it changes — the phone turned. The answers of these
+    /// four are what the viewer draws now, as the gesture left it.
+    pub fn picture_view_resized(&self, width: f32, height: f32) -> Option<ViewedPicture> {
+        self.inner.pictures.gesture(|pictures, now| pictures.view_resized((width, height), now))
+    }
+
+    /// A pinch: `factor` closer — less than one is further — around the
+    /// point (`x`, `y`) of the viewer, the fingers' middle. Zoomed closer
+    /// than the copy there is, a more detailed one is asked for, for the
+    /// viewer alone and no larger than the phone draws.
+    pub fn picture_view_zoomed(&self, factor: f32, x: f32, y: f32) -> Option<ViewedPicture> {
+        self.inner.pictures.gesture(|pictures, now| pictures.view_moved(|view| view.zoomed(factor, (x, y)), now))
+    }
+
+    /// A drag by this many pixels.
+    pub fn picture_view_panned(&self, dx: f32, dy: f32) -> Option<ViewedPicture> {
+        self.inner.pictures.gesture(|pictures, now| pictures.view_moved(|view| view.panned((dx, dy)), now))
+    }
+
+    /// A double tap at (`x`, `y`): from fitted to the picture's own size
+    /// there — or twice as close as fitted, if that is closer — and back.
+    pub fn picture_view_toggled(&self, x: f32, y: f32) -> Option<ViewedPicture> {
+        self.inner.pictures.gesture(|pictures, now| pictures.view_moved(|view| view.toggled((x, y)), now))
+    }
+
+    /// The viewer closed: the copy made for it is let go.
+    pub fn picture_view_closed(&self) {
+        self.inner.pictures.act(|pictures, now| pictures.view_closed(now));
+    }
+
+    /// What the viewer draws now; `None` while no picture is opened.
+    pub fn picture_viewed(&self) -> Option<ViewedPicture> {
+        self.inner.pictures.read(|pictures, _| pictures.viewed())
+    }
+
+    /// Android asked for memory back (`onTrimMemory`, the app in the
+    /// background): the copies of pictures no screen names are let go now,
+    /// with the viewer's own, and none are kept until the app is in front
+    /// again (`foreground`).
+    pub fn memory_trimmed(&self) {
+        self.inner.pictures.act(|pictures, now| pictures.trimmed(true, now));
     }
 
     /// A key by the engine's name (`escape`, `up`, `f1`, or a character),

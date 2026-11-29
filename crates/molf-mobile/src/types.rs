@@ -56,6 +56,135 @@ pub struct ScrollPosition {
     pub fraction: f32,
 }
 
+/// A terminal view's grid (MB3, D364): how many cells fit, and what one of
+/// them measures.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct Grid {
+    pub cols: u16,
+    pub rows: u16,
+    /// `None` before the view has been laid out: the showing is asked for
+    /// at the last size known, and nothing is said of the cell.
+    pub cell: Option<CellSize>,
+}
+
+/// A cell of the terminal view in the phone's pixels, as the view lays
+/// its grid out — fractions and all. The daemon is told it in whole
+/// pixels, as a window tells its own (T3a): while the phone is where the
+/// typing comes from, programs size their pictures by it.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct CellSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl CellSize {
+    /// The cell as the wire carries it: whole pixels, never none.
+    pub(crate) fn wire(self) -> molf_proto::CellPixels {
+        let whole = |side: f32| side.round().clamp(1.0, f32::from(u16::MAX)) as u16;
+        molf_proto::CellPixels(whole(self.width), whole(self.height))
+    }
+}
+
+/// A rectangle of the terminal view in the phone's pixels: `x` from the
+/// left edge of the grid, `y` from the top of the first row the snapshot
+/// holds (`ScreenSnapshot::first_row`) — the view moves it with its rows.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct PictureRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl From<molf_client::images::place::Rect> for PictureRect {
+    fn from(rect: molf_client::images::place::Rect) -> Self {
+        Self { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    }
+}
+
+/// Which pass of a frame draws a picture — kitty's rule (T16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PictureLayer {
+    /// Under the cells' own backgrounds.
+    BelowBackground,
+    /// Over the backgrounds, under the text.
+    BelowText,
+    OverText,
+}
+
+impl From<molf_client::images::place::Layer> for PictureLayer {
+    fn from(layer: molf_client::images::place::Layer) -> Self {
+        use molf_client::images::place::Layer;
+        match layer {
+            Layer::BelowBackground => Self::BelowBackground,
+            Layer::BelowText => Self::BelowText,
+            Layer::OverText => Self::OverText,
+        }
+    }
+}
+
+/// What stands where a picture is placed.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum PictureWhat {
+    /// The interface holds its copy `picture` (`Listener::picture_arrived`):
+    /// drawn stretched over `whole`, and seen only within `shown` — a
+    /// placement may show a part of its picture.
+    Here { picture: u64, shown: PictureRect, whole: PictureRect },
+    /// On its way for long enough to say so: a frame, a pale fill, and a
+    /// bar for the `part` of it that came — `None` until the daemon has
+    /// said how much there is.
+    Coming { part: Option<f32> },
+    /// It came and cannot be drawn: an empty frame says a picture belongs
+    /// there.
+    Unusable,
+}
+
+/// One picture on the screen (T16, D364), as a frame draws it. A picture
+/// with nothing to draw yet — its first moments on the way — is not among
+/// them.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct PictureSnapshot {
+    pub layer: PictureLayer,
+    /// The cells it covers.
+    pub cells: PictureRect,
+    pub what: PictureWhat,
+}
+
+/// What the viewer draws of the picture opened in it (MB16).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum ViewedWhat {
+    /// The interface holds the copy `picture` of it; the picture itself is
+    /// `width` by `height` pixels, whatever the copy kept of them.
+    Here { picture: u64, width: u32, height: u32 },
+    /// On its way: the `part` of it that came, `None` until the daemon
+    /// has said how much there is.
+    Coming { part: Option<f32> },
+    /// It cannot be shown.
+    Unusable,
+}
+
+/// The picture a person opened to look at alone (MB16), as the viewer
+/// draws it now.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ViewedPicture {
+    /// The session whose picture it is, as `picture_view` named it: the
+    /// viewer stands over that session's terminal and no other.
+    pub host: String,
+    pub session: u64,
+    /// The picture it is of, as `picture_view` named it: a viewer opened
+    /// on another since draws nothing of this.
+    pub image: u64,
+    pub what: ViewedWhat,
+    /// A more detailed copy is on its way for the zoom the viewer is at:
+    /// the part of it that came. The copy there is drawn meanwhile.
+    pub finer: Option<f32>,
+    /// Where the whole picture lies in the viewer, in the phone's pixels
+    /// from the viewer's top left corner — fitted as it opens, then as
+    /// the gestures left it (`molf_client::images::view`). `None` until
+    /// the picture's size and the viewer's are both known.
+    pub at: Option<PictureRect>,
+}
+
 /// The phone's copy of a screen, whole: what the terminal view draws.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ScreenSnapshot {
@@ -79,6 +208,9 @@ pub struct ScreenSnapshot {
     pub scroll_len: u64,
     /// The program has a mouse mode on: swipes are the program's (D107).
     pub mouse: bool,
+    /// The pictures standing on the rows held, in the order to draw them
+    /// within a layer.
+    pub pictures: Vec<PictureSnapshot>,
 }
 
 /// A selection by absolute rows: its first and last cell, inclusive, in
@@ -499,9 +631,7 @@ impl ExtraKeyRow {
         molf_settings::daemon::Mobile::defaults()
             .extra_keys
             .iter()
-            .map(|row| {
-                row.iter().map(|key| ExtraKeyInfo::new(key.key(), key.popup())).collect()
-            })
+            .map(|row| row.iter().map(|key| ExtraKeyInfo::new(key.key(), key.popup())).collect())
             .map(|keys| ExtraKeyRow { keys })
             .collect()
     }
@@ -536,8 +666,10 @@ pub fn engine_key(name: &str) -> Option<String> {
 
 impl ScreenSnapshot {
     /// The copy of the screen, whole: the rows the phone holds around the
-    /// viewport and where the picture is drawn from now.
-    pub fn of(showing: &mut Showing) -> Self {
+    /// viewport and where the picture is drawn from now. `pictures` says
+    /// what a frame draws of the screen's placements, given the first row
+    /// held.
+    pub fn of(showing: &mut Showing, pictures: impl FnOnce(&Showing, u64) -> Vec<PictureSnapshot>) -> Self {
         let view = showing.view();
         let replica = &showing.replica;
         let screen = &replica.screen;
@@ -547,6 +679,7 @@ impl ScreenSnapshot {
         let last = (end + overscan).min(screen.scrollback.total.max(end));
         let theme = THEME.under(screen.fg, screen.bg);
         ScreenSnapshot {
+            pictures: pictures(showing, first_row),
             generation: replica.generation,
             cols: screen.cols,
             rows: (first_row..last)
@@ -629,7 +762,10 @@ mod tests {
         assert_eq!(rows[1].keys[1].role, KeyRole::Ctrl);
         // HOME gave its place to the keyboard and went under ←, as a key.
         let left = &rows[1].keys[3];
-        assert_eq!((left.key.as_str(), left.popup.as_deref(), left.popup_role), ("LEFT", Some("HOME"), Some(KeyRole::Engine)));
+        assert_eq!(
+            (left.key.as_str(), left.popup.as_deref(), left.popup_role),
+            ("LEFT", Some("HOME"), Some(KeyRole::Engine))
+        );
     }
 
     /// D149: the host home shows — asked, else kept, else the first.

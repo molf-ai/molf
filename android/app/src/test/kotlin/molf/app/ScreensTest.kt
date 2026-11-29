@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.down
@@ -21,6 +22,10 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import molf.core.PictureLayer
+import molf.core.PictureRect
+import molf.core.PictureSnapshot
+import molf.core.PictureWhat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -544,10 +549,11 @@ class ScreensTest {
         scrollOffset = 86u,
         scrollLen = 14u,
         mouse = false,
+        pictures = emptyList(),
     )
     private val fixing = SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = AgentRow("claude-code", AgentDot.WAITING, need = null, message = null, seen = false), mark = SessionMark.WAITING)
     private val noActions = object : TerminalActions {
-        override fun resize(cols: Int, rows: Int) {}
+        override fun resize(cols: Int, rows: Int, cellWidth: Float, cellHeight: Float) {}
         override fun text(text: String) {}
         override fun key(key: String, mods: Int, text: String?) {}
         override fun extraKey(name: String, mods: Int) {}
@@ -556,6 +562,8 @@ class ScreensTest {
         override fun settle(): ScrollPosition? = null
         override fun tap(col: Int, row: Int): Boolean = false
         override fun linkAt(col: Float, row: ULong): String? = null
+        override fun pictureAt(col: Float, row: ULong, down: Float): ULong? = null
+        override fun viewPicture(image: ULong) {}
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? = null
         override fun selectExtend(col: Float, row: ULong): SelectionSnapshot? = null
         override fun selectHold(end: Boolean): SelectionSnapshot? = null
@@ -566,10 +574,14 @@ class ScreensTest {
 
     /// A core that selects what it is told to: the path on row 95 for any
     /// long press, and remembers what the view asked.
-    private class Selecting(private val mouse: Boolean = false, private val link: String? = null) : TerminalActions {
+    private class Selecting(
+        private val mouse: Boolean = false,
+        private val link: String? = null,
+        private val picture: ULong? = null,
+    ) : TerminalActions {
         val asked = mutableListOf<String>()
         var held: SelectionSnapshot? = null
-        override fun resize(cols: Int, rows: Int) {}
+        override fun resize(cols: Int, rows: Int, cellWidth: Float, cellHeight: Float) {}
         override fun text(text: String) {}
         override fun key(key: String, mods: Int, text: String?) {}
         override fun extraKey(name: String, mods: Int) {
@@ -583,6 +595,10 @@ class ScreensTest {
             return mouse
         }
         override fun linkAt(col: Float, row: ULong): String? = link
+        override fun pictureAt(col: Float, row: ULong, down: Float): ULong? = picture
+        override fun viewPicture(image: ULong) {
+            asked += "view $image"
+        }
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? {
             asked += "word ${col.toInt()} $row"
             held = SelectionSnapshot(95u, 7u, 95u, 31u)
@@ -677,6 +693,98 @@ class ScreensTest {
         assertEquals("https://example.com", started?.dataString)
     }
 
+    /// D365: a picture is a link to itself. A tap on one opens it — and the
+    /// program, though it has the mouse, hears no click, nor does the
+    /// keyboard come up; a link drawn over a picture is the link.
+    @Test
+    fun terminalTapOpensAPicture() {
+        val actions = Selecting(mouse = true, picture = 5u)
+        compose.setContent {
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = defaultKeys, actions = actions, onBack = {}, textLine = false, onTextLine = {}) }
+        }
+        compose.onNodeWithTag("terminal").performTouchInput { click(Offset(40f, 40f)) }
+        compose.waitForIdle()
+        assertEquals(listOf("view 5"), actions.asked)
+    }
+
+    @Test
+    fun terminalTapOnALinkOverAPictureOpensTheLink() {
+        val actions = Selecting(link = "https://example.com", picture = 5u)
+        compose.setContent {
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = defaultKeys, actions = actions, onBack = {}, textLine = false, onTextLine = {}) }
+        }
+        compose.onNodeWithTag("terminal").performTouchInput { click(Offset(40f, 40f)) }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), actions.asked)
+    }
+
+    /// The viewer's gestures as the test hears them, and where it says the
+    /// picture lies.
+    private class Viewing(var at: PictureRect?) : molf.app.ui.ViewerActions {
+        val asked = mutableListOf<String>()
+        override fun resized(width: Float, height: Float): PictureRect? {
+            asked += "resized ${width.toInt()}x${height.toInt()}"
+            return at
+        }
+        override fun zoomed(factor: Float, x: Float, y: Float): PictureRect? {
+            asked += "zoomed"
+            return at
+        }
+        override fun panned(dx: Float, dy: Float): PictureRect? {
+            asked += "panned"
+            return at
+        }
+        override fun toggled(x: Float, y: Float): PictureRect? {
+            asked += "toggled ${x.toInt()},${y.toInt()}"
+            return at
+        }
+    }
+
+    /// MB16: a picture opened to be looked at alone — on the theme's
+    /// ground, where the core laid it, with a bar along the bottom while a
+    /// more detailed copy comes. The viewer says its size, a double tap
+    /// and a drag go to the core, and the arrow closes it.
+    @Test
+    fun pictureViewer() {
+        val copy = quarters()
+        val actions = Viewing(PictureRect(0f, 681f, 1170f, 1170f))
+        var closed = false
+        compose.setContent {
+            MolfTheme {
+                molf.app.ui.PictureViewer(
+                    viewed = molf.core.ViewedPicture("a", 1u, 5u, molf.core.ViewedWhat.Here(1u, 100u, 100u), 0.4f, null),
+                    pictures = { picture -> copy.takeIf { picture == 1uL } },
+                    actions = actions,
+                    onBack = { closed = true },
+                )
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("resized 1170x2532"), actions.asked)
+        compose.onRoot().captureRoboImage("screenshots/picture-viewer.png")
+        compose.onNodeWithTag("picture-viewer").performTouchInput { doubleClick(Offset(300f, 900f)) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("picture-viewer").performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        assertTrue("${actions.asked}", actions.asked.containsAll(listOf("toggled 300,900", "panned")))
+        compose.onNodeWithTag("picture-back").performClick()
+        assertTrue(closed)
+    }
+
+    /// A picture still on its way is a frame with its bar; one that cannot
+    /// be shown says so.
+    @Test
+    fun pictureViewerWithoutItsPicture() {
+        var viewed by mutableStateOf(molf.core.ViewedPicture("a", 1u, 5u, molf.core.ViewedWhat.Coming(0.4f), null, null))
+        compose.setContent {
+            MolfTheme { molf.app.ui.PictureViewer(viewed = viewed, pictures = { null }, actions = Viewing(null), onBack = {}) }
+        }
+        compose.onNodeWithTag("picture-unusable").assertDoesNotExist()
+        viewed = viewed.copy(what = molf.core.ViewedWhat.Unusable)
+        compose.waitForIdle()
+        compose.onNodeWithText("This image can't be shown.").assertIsDisplayed()
+    }
+
     @Test
     fun terminal() {
         compose.setContent {
@@ -685,6 +793,87 @@ class ScreensTest {
         compose.onNodeWithTag("key-ESC").assertIsDisplayed()
         compose.onNodeWithText("fix the tests").assertIsDisplayed()
         compose.onNodeWithText("Waiting for you").assertDoesNotExist()
+        compose.onRoot().captureRoboImage("screenshots/terminal.png")
+    }
+
+    /// A picture of a hundred pixels a side that tells its corners and its
+    /// middle apart: four quarters of plain colour, the lower right one
+    /// half transparent, and a white square in the middle.
+    private fun quarters(): android.graphics.Bitmap {
+        val bitmap = android.graphics.Bitmap.createBitmap(100, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val paint = android.graphics.Paint()
+        fun quarter(x: Float, y: Float, color: Int) {
+            paint.color = color
+            canvas.drawRect(x, y, x + 50f, y + 50f, paint)
+        }
+        quarter(0f, 0f, android.graphics.Color.rgb(0xF0, 0x71, 0x78))
+        quarter(50f, 0f, android.graphics.Color.rgb(0xAA, 0xD9, 0x4C))
+        quarter(0f, 50f, android.graphics.Color.rgb(0x59, 0xC2, 0xFF))
+        quarter(50f, 50f, android.graphics.Color.argb(0x80, 0xFF, 0xB4, 0x54))
+        paint.color = android.graphics.Color.WHITE
+        canvas.drawRect(40f, 40f, 60f, 60f, paint)
+        return bitmap
+    }
+
+    /// MB15, T16: the pictures of a screen, where the core placed them and
+    /// in kitty's three layers. Top to bottom, on a screen scrolled half a
+    /// row up — the pictures with the rows:
+    /// - under the cells' backgrounds: the green row's own background
+    ///   covers the picture, the rows without one let it through;
+    /// - under the text: the text is read over it;
+    /// - over the text: it hides the text, and its half transparent
+    ///   quarter lets some through;
+    /// - a part of a picture: the white square of its middle, enlarged,
+    ///   and nothing of it beyond the rectangle shown;
+    /// - one on its way, four tenths of it here: a frame, a pale fill, a
+    ///   bar; and one the phone cannot draw: the frame alone;
+    /// - one that begins above the first row, cut at the view's edge.
+    @Test
+    fun terminalPictures() {
+        val copy = quarters()
+        fun at(x: Float, y: Float, width: Float, height: Float) = PictureRect(x, y, width, height)
+        fun here(layer: PictureLayer, cells: PictureRect) = PictureSnapshot(layer, cells, PictureWhat.Here(1u, cells, cells))
+        val middle = at(700f, 500f, 200f, 200f)
+        val screen = terminal.copy(
+            rows = terminal.rows.mapIndexed { index, row ->
+                if (index == 2) RowSnapshot(listOf(SpanSnapshot("test pair::secret_is_single_use ... ok", null, 0x2D4A1Eu, 0u, 0u))) else row
+            },
+            position = ScrollPosition(86u, 0.5f),
+            pictures = listOf(
+                here(PictureLayer.BELOW_BACKGROUND, at(40f, 40f, 300f, 150f)),
+                here(PictureLayer.BELOW_TEXT, at(500f, 220f, 300f, 150f)),
+                here(PictureLayer.OVER_TEXT, at(100f, 420f, 240f, 240f)),
+                // The middle fifth of the picture over two hundred pixels:
+                // all of it would lie over a thousand.
+                PictureSnapshot(PictureLayer.OVER_TEXT, middle, PictureWhat.Here(1u, middle, at(300f, 100f, 1000f, 1000f))),
+                PictureSnapshot(PictureLayer.BELOW_TEXT, at(100f, 720f, 400f, 200f), PictureWhat.Coming(0.4f)),
+                PictureSnapshot(PictureLayer.BELOW_TEXT, at(600f, 720f, 300f, 200f), PictureWhat.Unusable),
+                here(PictureLayer.OVER_TEXT, at(900f, -60f, 120f, 120f)),
+            ),
+        )
+        compose.setContent {
+            MolfTheme {
+                TerminalScreen(
+                    menu = noMenu, session = fixing, screen = screen, extraKeys = defaultKeys, actions = noActions, onBack = {},
+                    textLine = false, onTextLine = {}, pictures = { picture -> copy.takeIf { picture == 1uL } },
+                )
+            }
+        }
+        compose.onNodeWithTag("terminal").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/terminal-pictures.png")
+    }
+
+    /// A picture the core names and the phone no longer holds — let go a
+    /// moment ago — draws nothing, and nothing breaks: the next copy of
+    /// the screen will not name it.
+    @Test
+    fun terminalWithAPictureLetGoDrawsTheTextAlone() {
+        val cells = PictureRect(100f, 100f, 300f, 300f)
+        val screen = terminal.copy(pictures = listOf(PictureSnapshot(PictureLayer.OVER_TEXT, cells, PictureWhat.Here(9u, cells, cells))))
+        compose.setContent {
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = screen, extraKeys = defaultKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}) }
+        }
         compose.onRoot().captureRoboImage("screenshots/terminal.png")
     }
 

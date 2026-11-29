@@ -162,4 +162,14 @@ mod tests {
     fn an_unopenable_store_starts_empty() {
         assert_eq!(Stored::load(&Unopenable), Stored::default());
     }
+
+    /// A blob written while the phone had a switch for pictures (D364,
+    /// taken out by D366) names a field there is no more: it loads, with
+    /// everything else it holds.
+    #[test]
+    fn a_blob_with_a_field_no_longer_kept_still_loads() {
+        let blob = br#"{"version":1,"identity":null,"hosts":[],"voice_host":"ab","order":[],"current":null,"show_images":false}"#;
+        let stored = Stored::load(&*MemoryStorage::with(blob.to_vec()));
+        assert_eq!(stored.voice_host.as_deref(), Some("ab"));
+    }
 }

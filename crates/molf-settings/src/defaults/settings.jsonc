@@ -35,13 +35,10 @@
     // Linux only: a selection lands in the primary selection and the middle
     // button pastes it. The key does not exist on macOS.
     "primary_selection": true,
-    // Pictures programs draw in the terminal (kitty graphics protocol).
-    // false: this window does not show them, and does not fetch them from
-    // the daemon. To turn them off for programs altogether, see
-    // terminal.images in daemon.json.
-    "show_images": true,
-    // Megabytes of pictures this window keeps beyond the ones on screen,
-    // so that scrolling back to one does not fetch it again.
+    // Megabytes of pictures programs draw in the terminal (kitty graphics
+    // protocol) that this window keeps beyond the ones on screen, so that
+    // scrolling back to one does not fetch it again. To turn pictures off,
+    // see terminal.images in daemon.json.
     "images_cache_mb": 128
   },
   "sidebar": {

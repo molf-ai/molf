@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
 import molf.core.AgentDot
 import molf.core.AgentRow
+import molf.core.CellSize
+import molf.core.Grid
 import molf.core.CoreException
 import molf.core.CoreInterface
 import molf.core.RunsOn
@@ -58,7 +60,7 @@ class CoreBridgeTest {
     private lateinit var listener: Listener
     private val failures = mutableListOf<Throwable>()
     private val inline = inlineScope(CoroutineExceptionHandler { _, e -> failures += e })
-    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline, filesLane = inline) { _, l ->
+    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline, filesLane = inline, decoding = inline) { _, l ->
         listener = l
         core
     }
@@ -178,7 +180,7 @@ class CoreBridgeTest {
         assertEquals(Screen.Terminal("b", 2u), state.screen)
         assertNull(shownScreen)
         core.calls.clear()
-        bridge.terminal.resize(50, 25)
+        bridge.terminal.resize(50, 25, 22f, 49f)
         assertEquals(listOf("attach b 2 50x25"), core.calls)
         // And the new one's own picture still lands.
         core.screen = picture.copy(generation = 5u)
@@ -525,7 +527,7 @@ class CoreBridgeTest {
     fun openingATerminalMarksItSeenAndAttachesAtTheLastKnownSize() {
         // The size the last view reported is remembered even with no
         // terminal in front, and nothing is sent for it.
-        bridge.terminal.resize(52, 21)
+        bridge.terminal.resize(52, 21, 22f, 49f)
         assertEquals(emptyList<String>(), core.calls)
         bridge.setTextLine(true)
         bridge.openTerminal("a", 1u)
@@ -539,11 +541,162 @@ class CoreBridgeTest {
     fun resizeAttachesUntilTheFirstScreenAndResizesAfter() {
         bridge.openTerminal("a", 1u)
         core.calls.clear()
-        bridge.terminal.resize(60, 30)
+        bridge.terminal.resize(60, 30, 22f, 49f)
         core.screen = picture
         listener.screenChanged("a", 1u)
-        bridge.terminal.resize(61, 31)
+        bridge.terminal.resize(61, 31, 22f, 49f)
         assertEquals(listOf("attach a 1 60x30", "screen a 1", "resize a 1 61x31"), core.calls)
+    }
+
+    /// D364: what a cell of the view measures goes with how many fit —
+    /// the session's pictures are sized by it while the typing comes from
+    /// the phone — and a terminal opened before any view measured itself
+    /// says no cell at all.
+    @Test
+    fun theViewsCellGoesWithItsSize() {
+        bridge.openTerminal("a", 1u)
+        assertEquals(Grid(40u, 20u, null), core.grid)
+        bridge.terminal.resize(47, 19, 21.6f, 49f)
+        assertEquals(Grid(47u, 19u, CellSize(21.6f, 49f)), core.grid)
+        core.screen = picture
+        listener.screenChanged("a", 1u)
+        bridge.terminal.resize(47, 30, 21.6f, 49f)
+        assertEquals(Grid(47u, 30u, CellSize(21.6f, 49f)), core.grid)
+        // The next terminal opens at what the last view measured.
+        bridge.back()
+        bridge.openTerminal("a", 2u)
+        assertEquals(Grid(47u, 30u, CellSize(21.6f, 49f)), core.grid)
+    }
+
+    // ------------------------------------------------------------ pictures (MB15)
+
+    private fun png(width: Int, height: Int): ByteArray {
+        val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.rgb(0x59, 0xC2, 0xFF))
+        val out = java.io.ByteArrayOutputStream()
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        return out.toByteArray()
+    }
+
+    /// A picture the core hands over is decoded as coarsely as it says,
+    /// kept under the copy's number, and the core hears what it weighs;
+    /// dropped, its bitmap is freed at once.
+    @Test
+    fun aPictureThatArrivesIsDecodedReducedAndFreedWhenDropped() {
+        listener.pictureArrived(7u, png(8, 4), 2u)
+        val copy = bridge.pictures[7u]!!
+        assertEquals(4 to 2, copy.width to copy.height)
+        assertEquals(listOf("pictureDecoded 7 ${copy.allocationByteCount}"), core.calls)
+        assertEquals(android.graphics.Color.rgb(0x59, 0xC2, 0xFF), copy.getPixel(0, 0))
+        listener.pictureDropped(7u)
+        assertNull(bridge.pictures[7u])
+        assertTrue(copy.isRecycled)
+        // One nobody holds: nothing to free, and nothing breaks.
+        listener.pictureDropped(7u)
+    }
+
+    @Test
+    fun whatIsNoPictureIsSaidSoAndNotKept() {
+        listener.pictureArrived(8u, "not a png".toByteArray(), 1u)
+        assertEquals(listOf("pictureUndecodable 8"), core.calls)
+        assertNull(bridge.pictures[8u])
+    }
+
+    /// A copy is among the held ones before the core hears it was made:
+    /// the frame the core's word leads to cannot come before its bitmap.
+    @Test
+    fun aCopyIsHeldBeforeTheCoreHearsOfIt() {
+        var heldWhenTold: android.graphics.Bitmap? = null
+        val core = object : CoreInterface by this.core {
+            override fun pictureDecoded(picture: ULong, bytes: ULong) {
+                heldWhenTold = pictures?.get(picture)
+            }
+            var pictures: Pictures? = null
+        }
+        // Decoded on a thread of its own, as in the app, with a main
+        // thread that never gets to run what is posted to it.
+        val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val pictures = Pictures(CoroutineScope(pool.asCoroutineDispatcher()), onMain = {})
+        core.pictures = pictures
+        pictures.arrived(core, 7u, png(8, 4), 1u)
+        pool.shutdown()
+        assertTrue(pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(heldWhenTold != null)
+    }
+
+    /// The core says a picture of `session` is opened, as it does after
+    /// `pictureView`.
+    private fun opened(host: String, session: ULong, at: molf.core.PictureRect? = null) {
+        core.viewed = molf.core.ViewedPicture(host, session, 5u, molf.core.ViewedWhat.Here(9u, 200u, 100u), null, at)
+        listener.pictureViewChanged()
+    }
+
+    /// MB16: a tap on a picture tells the core, and the viewer is there
+    /// when the core says so — what it draws is the core's word; Back
+    /// closes the viewer and leaves the terminal; a gesture is answered
+    /// with where the picture lies.
+    @Test
+    fun aPictureOpensInTheViewerAndBackClosesIt() {
+        showTerminal("a", 1u)
+        core.calls.clear()
+        bridge.terminal.viewPicture(5u)
+        assertEquals(listOf("pictureView a 1 5"), core.calls)
+        assertNull("the core has not said so yet", bridge.viewed.value)
+        val at = molf.core.PictureRect(0f, 10f, 100f, 50f)
+        opened("a", 1u, at)
+        assertEquals(core.viewed, bridge.viewed.value)
+        assertEquals(at, bridge.viewer.zoomed(2f, 50f, 25f))
+        core.calls.clear()
+        assertTrue(bridge.back())
+        assertEquals(Screen.Terminal("a", 1u), state.screen)
+        assertEquals(listOf("pictureViewClosed"), core.calls)
+        listener.pictureViewChanged()
+        assertNull(bridge.viewed.value)
+    }
+
+    /// Whether a picture is opened is the core's word alone: it closes the
+    /// viewer itself when the picture's daemon started anew, and then
+    /// there is none here either — and Back is the terminal's again.
+    @Test
+    fun theViewerGoesWhenTheCoreClosesIt() {
+        showTerminal("a", 1u)
+        opened("a", 1u)
+        core.viewed = null
+        listener.pictureViewChanged()
+        assertNull(bridge.viewed.value)
+        core.calls.clear()
+        assertTrue(bridge.back())
+        assertEquals(Screen.Home, state.screen)
+        assertEquals(listOf("detach a 1"), core.calls)
+    }
+
+    /// The viewer is over the terminal it was opened from: another screen
+    /// in front by any way — a notification's session here — closes it,
+    /// and one the core opens after its terminal left is closed as it is
+    /// heard of.
+    @Test
+    fun anotherScreenInFrontClosesTheViewer() {
+        core.hosts = listOf(host("a"))
+        listener.hostsChanged()
+        showTerminal("a", 1u)
+        opened("a", 1u)
+        core.calls.clear()
+        bridge.openFromNotification("a", 2u)
+        assertTrue("${core.calls}", "pictureViewClosed" in core.calls)
+        listener.pictureViewChanged()
+        assertNull(bridge.viewed.value)
+
+        // The tap went to the core, and its answer came after the screen
+        // had changed.
+        core.calls.clear()
+        opened("a", 1u)
+        assertEquals(listOf("pictureViewClosed"), core.calls)
+    }
+
+    @Test
+    fun memoryAskedBackIsTheCoresToFree() {
+        bridge.memoryTrimmed()
+        assertEquals(listOf("memoryTrimmed"), core.calls)
     }
 
     @Test
@@ -742,7 +895,7 @@ class CoreBridgeTest {
     private val workstation = HostInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), HostStatus(HostKind.CONNECTED, HostReason.CONNECTED, null), 2u, 1u, false, false, false)
     private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", running = true, agent = AgentRow("claude-code", AgentDot.WAITING, need = null, message = null, seen = false), mark = SessionMark.WAITING)
     private val shell = SessionRow(2u, 1u, "~", "/home/me", running = true, agent = null, mark = null)
-    private val picture = ScreenSnapshot(3u, 40u, emptyList(), 0u, ScrollPosition(0u, 0f), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
+    private val picture = ScreenSnapshot(3u, 40u, emptyList(), 0u, ScrollPosition(0u, 0f), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false, emptyList())
 
     private fun host(id: String) = HostInfo(id, id, listOf("10.0.0.1:7337"), HostStatus(HostKind.CONNECTED, HostReason.CONNECTED, null), 0u, 0u, false, false, false)
 
@@ -833,9 +986,47 @@ private class ScriptedCore : CoreInterface {
     override fun dictationSeconds(): Float = fed * 0.1f
     override fun dictationDiscard() { calls += "dictationDiscard" }
     override fun dictationStop() { calls += "dictationStop" }
-    override fun attach(host: String, session: ULong, cols: UShort, rows: UShort) { calls += "attach $host $session ${cols}x$rows" }
+    /// The grid of the last attach or resize, whole: the calls say only
+    /// its cells.
+    var grid: Grid? = null
+    override fun attach(host: String, session: ULong, grid: Grid) {
+        this.grid = grid
+        calls += "attach $host $session ${grid.cols}x${grid.rows}"
+    }
     override fun detach(host: String, session: ULong) { calls += "detach $host $session" }
-    override fun resize(host: String, session: ULong, cols: UShort, rows: UShort) { calls += "resize $host $session ${cols}x$rows" }
+    override fun resize(host: String, session: ULong, grid: Grid) {
+        this.grid = grid
+        calls += "resize $host $session ${grid.cols}x${grid.rows}"
+    }
+    override fun pictureDecoded(picture: ULong, bytes: ULong) { calls += "pictureDecoded $picture $bytes" }
+    override fun pictureUndecodable(picture: ULong) { calls += "pictureUndecodable $picture" }
+    override fun memoryTrimmed() { calls += "memoryTrimmed" }
+    var pictureAt: ULong? = null
+    override fun pictureAt(host: String, session: ULong, col: Float, row: ULong, down: Float): ULong? = pictureAt
+    /// What the viewer draws, as the script has it now.
+    var viewed: molf.core.ViewedPicture? = null
+    override fun pictureView(host: String, session: ULong, image: ULong) { calls += "pictureView $host $session $image" }
+    override fun pictureViewResized(width: Float, height: Float): molf.core.ViewedPicture? {
+        calls += "pictureViewResized ${width}x$height"
+        return viewed
+    }
+    override fun pictureViewZoomed(factor: Float, x: Float, y: Float): molf.core.ViewedPicture? {
+        calls += "pictureViewZoomed $factor at $x,$y"
+        return viewed
+    }
+    override fun pictureViewPanned(dx: Float, dy: Float): molf.core.ViewedPicture? {
+        calls += "pictureViewPanned $dx,$dy"
+        return viewed
+    }
+    override fun pictureViewToggled(x: Float, y: Float): molf.core.ViewedPicture? {
+        calls += "pictureViewToggled $x,$y"
+        return viewed
+    }
+    override fun pictureViewClosed() {
+        calls += "pictureViewClosed"
+        viewed = null
+    }
+    override fun pictureViewed(): molf.core.ViewedPicture? = viewed
     /// Runs while the picture is being read: what else happens meanwhile.
     var onScreen: (() -> Unit)? = null
     override fun screen(host: String, session: ULong): ScreenSnapshot? {

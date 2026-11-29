@@ -12,6 +12,10 @@ use crate::gui::scale::rems_from_px;
 use crate::gui::shell::{self, Shell};
 use crate::t;
 
+/// How high the top bar is: what lies over the window's content — a
+/// picture's viewer — begins under it.
+pub(super) const HEIGHT: f32 = 28.;
+
 impl WindowView {
     /// The window's own strip above the layout: the Activity button —
     /// everything molf has to say beside the terminals (D342) — and the way
@@ -79,7 +83,7 @@ impl WindowView {
         });
         h_flex()
             .w_full()
-            .h(rems_from_px(28.))
+            .h(rems_from_px(HEIGHT))
             .flex_none()
             .px_2()
             .gap_2()

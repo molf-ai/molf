@@ -34,6 +34,10 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         Log.i(TAG, "onTrimMemory $level")
         super.onTrimMemory(level)
+        // In the background and asked for memory: what the screens do not
+        // name of pictures goes (MB15). Levels below that are of an app in
+        // front, where scrolling back to a picture is the next thing done.
+        if (level >= TRIM_MEMORY_BACKGROUND) bridge.memoryTrimmed()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -107,6 +107,7 @@ state-untouchable = The saved layout could not be read ({ $reason }). It was lef
 tab-close = Close tab
 tab-hide = Hide tab
 terminal-screen = Terminal
+picture-viewer = Picture
 terminal-mark-restored = Restored session: { $day } { $month ->
     [1] Jan
     [2] Feb
@@ -181,6 +182,11 @@ cmd-terminal-scroll-page-up = Scroll page up
 cmd-terminal-scroll-page-down = Scroll page down
 cmd-terminal-scroll-to-top = Scroll to top
 cmd-terminal-scroll-to-bottom = Scroll to bottom
+
+cmd-pictures-zoom-in = Zoom picture in
+cmd-pictures-zoom-out = Zoom picture out
+cmd-pictures-fit = Fit picture to window
+cmd-pictures-close = Close picture
 
 cmd-voice-dictate = Start or stop dictation
 cmd-voice-cancel = Cancel dictation

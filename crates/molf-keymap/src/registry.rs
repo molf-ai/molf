@@ -335,6 +335,16 @@ commands! {
         ScrollToBottom () in "Terminal" needs [Terminal] => "cmd-terminal-scroll-to-bottom";
     }
 
+    pictures {
+        /// The viewer of a picture opened from a terminal (D365) has the
+        /// keyboard to itself: plain keys, as in a list.
+        ZoomIn () in "PictureViewer", hidden => "cmd-pictures-zoom-in";
+        ZoomOut () in "PictureViewer", hidden => "cmd-pictures-zoom-out";
+        /// Whole and as large as fits: as it opened.
+        Fit () in "PictureViewer", hidden => "cmd-pictures-fit";
+        Close () in "PictureViewer", hidden => "cmd-pictures-close";
+    }
+
     voice {
         /// Start recording the microphone into this terminal; pressed again,
         /// stop and turn the recording into text there (V1).

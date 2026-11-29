@@ -13,6 +13,8 @@ import molf.app.ui.TerminalActions
 import molf.core.ActivityAct
 import molf.core.ActivityEntry
 import molf.core.AgentRow
+import molf.core.CellSize
+import molf.core.Grid
 import molf.core.NoticeRow
 import molf.core.Core
 import molf.core.CoreException
@@ -192,6 +194,9 @@ class CoreBridge(
     private val control: CoroutineScope = ControlScope,
     /// Files are handed to the core down a lane of their own (D315).
     private val filesLane: CoroutineScope = FilesScope,
+    /// Pictures are decoded off every lane above and off the main thread
+    /// (MB15): a screenshot is a moment of work on a core of its own.
+    decoding: CoroutineScope = DecodeScope,
     makeCore: (Storage, Listener) -> CoreInterface = { s, l -> Core(s, l, deviceName) },
 ) {
     private val _state = MutableStateFlow(AppState())
@@ -199,6 +204,30 @@ class CoreBridge(
 
     private val _frame = MutableStateFlow<Frame?>(null)
     val frame: StateFlow<Frame?> = _frame
+
+    /// The bitmaps of the pictures the screens draw (MB15).
+    val pictures = Pictures(decoding)
+
+    /// The picture opened in the viewer (MB16) and what the viewer draws
+    /// of it, as the core last said; `null` while none is opened. Whether
+    /// one is opened is the core's to say and nobody else's: it closes the
+    /// viewer itself — the picture's daemon started anew — and a second
+    /// word kept here would go on showing a viewer of nothing. Written
+    /// only from the core's word, read and kept in one step
+    /// (`viewedLock`). Where the picture lies is not read from here —
+    /// each gesture is answered with it (`viewer`).
+    private val _viewed = MutableStateFlow<molf.core.ViewedPicture?>(null)
+    val viewed: StateFlow<molf.core.ViewedPicture?> = _viewed
+
+    /// The core tells of the viewer from the thread of the picture's host,
+    /// and from the caller's when that host has none: two threads that
+    /// each read and then wrote could leave the older word here.
+    private val viewedLock = Any()
+
+    /// Whether the viewer stands over `screen`: over the terminal its
+    /// picture was opened from, and over nothing else.
+    private fun over(viewed: molf.core.ViewedPicture, screen: Screen): Boolean =
+        screen is Screen.Terminal && screen.host == viewed.host && screen.session == viewed.session
 
     /// The state with `hosts` in it, and what home shows as the core
     /// decides it from `wanted` (D149): a forgotten current gives way.
@@ -303,6 +332,17 @@ class CoreBridge(
             if (!delivered && text.isNotEmpty()) keep?.invoke(text)
             _state.update { it.copy(dictation = null) }
         }
+
+        override fun pictureArrived(picture: ULong, png: ByteArray, reduction: UInt) = pictures.arrived(core, picture, png, reduction)
+
+        override fun pictureDropped(picture: ULong) = pictures.dropped(picture)
+
+        override fun pictureViewChanged() {
+            val viewed = synchronized(viewedLock) { core.pictureViewed().also { _viewed.value = it } }
+            // Opened a moment before its terminal left the front: nobody
+            // is shown it, and nobody would close it.
+            if (viewed != null && !over(viewed, _state.value.screen)) closePicture()
+        }
     }
 
     /// Where an undelivered dictation goes: the clipboard (V4).
@@ -356,24 +396,27 @@ class CoreBridge(
     /// Who posts the agents' notifications (MB9); none on the JVM.
     var notifier: Notifier? = null
 
-    /// The showing's size, kept so a re-opened terminal starts at it.
-    private var cells: Pair<Int, Int> = 40 to 20
+    /// The showing's grid, kept so a re-opened terminal starts at it. No
+    /// cell until a terminal view has measured its own.
+    /// Written by the view's thread, read on the pty's lane.
+    @Volatile private var grid = Grid(40u, 20u, null)
 
     /// What the terminal screen does; the showing is the one in front.
     val terminal = object : TerminalActions {
         private fun shown(): Screen.Terminal? = _state.value.screen as? Screen.Terminal
 
-        override fun resize(cols: Int, rows: Int) {
-            cells = cols to rows
+        override fun resize(cols: Int, rows: Int, cellWidth: Float, cellHeight: Float) {
+            val fits = Grid(cols.toUShort(), rows.toUShort(), CellSize(cellWidth, cellHeight))
+            grid = fits
             val t = shown() ?: return
             pty.launch {
                 // A picture of this very session: it is attached. One of
                 // the session before, or none yet, is not.
                 val f = _frame.value
                 if (f?.screen != null && f.host == t.host && f.session == t.session) {
-                    core.resize(t.host, t.session, cols.toUShort(), rows.toUShort())
+                    core.resize(t.host, t.session, fits)
                 } else {
-                    core.attach(t.host, t.session, cols.toUShort(), rows.toUShort())
+                    core.attach(t.host, t.session, fits)
                 }
             }
         }
@@ -422,6 +465,19 @@ class CoreBridge(
             return core.linkAt(t.host, t.session, col, row)
         }
 
+        override fun pictureAt(col: Float, row: ULong, down: Float): ULong? {
+            val t = shown() ?: return null
+            return core.pictureAt(t.host, t.session, col, row, down)
+        }
+
+        // The viewer is there when the core says a picture is opened
+        // (`viewed`). On the control lane, so that an opening and a
+        // closing reach the core in the order they were made.
+        override fun viewPicture(image: ULong) {
+            val t = shown() ?: return
+            control.launch { core.pictureView(t.host, t.session, image) }
+        }
+
         // The selection is the core's; these only take a lock there, so
         // they answer on the caller's thread, in time for its frame.
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? {
@@ -467,8 +523,25 @@ class CoreBridge(
             core.markSeen(host, session)
             // The view says its size as it lays out; until then the last
             // known one gets the first screen on its way.
-            core.attach(host, session, cells.first.toUShort(), cells.second.toUShort())
+            core.attach(host, session, grid)
         }
+    }
+
+    /// The viewer's gestures (MB16). On the caller's thread, as a scroll
+    /// is: the answer is where to draw this frame, and the calls only take
+    /// a lock in the core.
+    val viewer = object : molf.app.ui.ViewerActions {
+        override fun resized(width: Float, height: Float) = core.pictureViewResized(width, height)?.at
+        override fun zoomed(factor: Float, x: Float, y: Float) = core.pictureViewZoomed(factor, x, y)?.at
+        override fun panned(dx: Float, dy: Float) = core.pictureViewPanned(dx, dy)?.at
+        override fun toggled(x: Float, y: Float) = core.pictureViewToggled(x, y)?.at
+    }
+
+    /// The viewer closes: the core lets go of the copy made for the zoom
+    /// and says there is no viewer (`viewed`); the terminal under it is as
+    /// it was.
+    fun closePicture() {
+        control.launch { core.pictureViewClosed() }
     }
 
     fun setTextLine(on: Boolean) = _state.update { it.copy(textLine = on) }
@@ -528,7 +601,7 @@ class CoreBridge(
         val host = host() ?: return
         scope.launch {
             try {
-                val id = core.spawn(host, cells.first.toUShort(), cells.second.toUShort())
+                val id = core.spawn(host, grid.cols, grid.rows)
                 openTerminal(host, id)
             } catch (e: CoreException) {
                 // Nothing to add: the notice came from the core.
@@ -586,6 +659,24 @@ class CoreBridge(
                 if (current != null) core.setCurrent(current)
             }
         }
+        // The viewer is over the terminal it was opened from: whatever
+        // puts another screen in front — Back is not the only way: a
+        // notification's session, a pairing link, the session's end —
+        // closes it. One collector, for the reason above, and so that a
+        // way to another screen added later cannot forget to.
+        scope.launch {
+            state.map { it.screen }.distinctUntilChanged().collect { screen ->
+                val viewed = _viewed.value
+                if (viewed != null && !over(viewed, screen)) closePicture()
+            }
+        }
+    }
+
+    /// Android wants memory back (`onTrimMemory`): the core lets go of the
+    /// pictures no screen names (MB15). Off the main thread, which tells of
+    /// it: the copies let go come back to be recycled there.
+    fun memoryTrimmed() {
+        control.launch { core.memoryTrimmed() }
     }
 
     fun foreground() = core.foreground()
@@ -600,6 +691,11 @@ class CoreBridge(
     /// Home is the bottom of the stack: Back there leaves the app.
     fun back(): Boolean {
         val screen = _state.value.screen
+        // The viewer is over the terminal: Back takes it away first.
+        if (_viewed.value?.let { over(it, screen) } == true) {
+            closePicture()
+            return true
+        }
         when (screen) {
             Screen.Home -> return false
             is Screen.Terminal -> {
@@ -675,5 +771,7 @@ class CoreBridge(
         // changes is kept, and input does not wait behind them.
         val ControlScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
         val FilesScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        // Work for a processor, not waiting: the pool sized by the cores.
+        val DecodeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     }
 }

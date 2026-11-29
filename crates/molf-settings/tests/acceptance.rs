@@ -135,7 +135,6 @@ fn pictures_are_on_until_the_file_says_no() {
     assert_eq!(images.storage_bytes(), 64 * 1024 * 1024);
     // The window's half: whether it shows them, and how much it keeps.
     let gui = Store::<GuiSettings>::open(temp.path().join("settings.json"), Platform::Linux);
-    assert!(gui.settings().terminal.show_images);
     assert_eq!(gui.settings().terminal.images_cache_mb, 128);
 
     fs::write(&file, r#"{ "terminal": { "images": { "enabled": false } } }"#).unwrap();

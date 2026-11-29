@@ -165,8 +165,12 @@ pub enum ViewedWhat {
 
 /// The picture a person opened to look at alone (MB16), as the viewer
 /// draws it now.
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ViewedPicture {
+    /// The session whose picture it is, as `picture_view` named it: the
+    /// viewer stands over that session's terminal and no other.
+    pub host: String,
+    pub session: u64,
     /// The picture it is of, as `picture_view` named it: a viewer opened
     /// on another since draws nothing of this.
     pub image: u64,

@@ -74,16 +74,22 @@ impl Core {
     }
 
     /// The picture under the finger (MB16): at `col` cells from the left
-    /// edge — fractional — on the absolute row `row`. `None` where there is
-    /// none, or while the phone shows none.
-    pub fn picture_at(&self, host: String, session: u64, col: f32, row: u64) -> Option<u64> {
-        self.with_link_value(&host, |link| link.picture_at(SessionId(session), col.max(0.0), row))?
+    /// edge — fractional — and `down` of a cell, between nothing and one,
+    /// from the top of the absolute row `row`. `None` where there is none
+    /// to be seen, or while the phone shows none; a picture under the
+    /// cells' backgrounds is not one to point at (D365).
+    pub fn picture_at(&self, host: String, session: u64, col: f32, row: u64, down: f32) -> Option<u64> {
+        let down = if down.is_finite() { down.clamp(0.0, 1.0) } else { 0.5 };
+        self.with_link_value(&host, |link| link.picture_at(SessionId(session), col.max(0.0), row, down))?
     }
 
     /// A person opened picture `image` of the session's screen to look at
     /// it alone (MB16): what the viewer draws is `picture_viewed()`, and
-    /// every change of it is told as `picture_view_changed`. One picture
-    /// at a time: the one opened before is closed.
+    /// every change of it is told as `picture_view_changed` — the opening
+    /// too, which is how the interface learns there is a viewer to draw.
+    /// One picture at a time: the one opened before is closed. The core
+    /// closes it itself when the picture's daemon started anew and when
+    /// the person turns pictures off.
     pub fn picture_view(&self, host: String, session: u64, image: u64) {
         let Some(fingerprint) = molf_tls::Fingerprint::parse(&host) else { return };
         self.inner.pictures.act(|pictures, now| pictures.view(fingerprint, SessionId(session), image, now));
@@ -91,10 +97,9 @@ impl Core {
 
     /// The viewer is this large, in the phone's pixels: said as it opens
     /// and whenever it changes — the phone turned. The answers of these
-    /// four are what the viewer draws now.
+    /// four are what the viewer draws now, as the gesture left it.
     pub fn picture_view_resized(&self, width: f32, height: f32) -> Option<ViewedPicture> {
-        self.inner.pictures.act(|pictures, now| pictures.view_resized((width, height), now));
-        self.picture_viewed()
+        self.inner.pictures.gesture(|pictures, now| pictures.view_resized((width, height), now))
     }
 
     /// A pinch: `factor` closer — less than one is further — around the
@@ -102,21 +107,18 @@ impl Core {
     /// than the copy there is, a more detailed one is asked for, for the
     /// viewer alone and no larger than the phone draws.
     pub fn picture_view_zoomed(&self, factor: f32, x: f32, y: f32) -> Option<ViewedPicture> {
-        self.inner.pictures.act(|pictures, now| pictures.view_moved(|view| view.zoomed(factor, (x, y)), now));
-        self.picture_viewed()
+        self.inner.pictures.gesture(|pictures, now| pictures.view_moved(|view| view.zoomed(factor, (x, y)), now))
     }
 
     /// A drag by this many pixels.
     pub fn picture_view_panned(&self, dx: f32, dy: f32) -> Option<ViewedPicture> {
-        self.inner.pictures.act(|pictures, now| pictures.view_moved(|view| view.panned((dx, dy)), now));
-        self.picture_viewed()
+        self.inner.pictures.gesture(|pictures, now| pictures.view_moved(|view| view.panned((dx, dy)), now))
     }
 
     /// A double tap at (`x`, `y`): from fitted to the picture's own size
-    /// there, and back.
+    /// there — or twice as close as fitted, if that is closer — and back.
     pub fn picture_view_toggled(&self, x: f32, y: f32) -> Option<ViewedPicture> {
-        self.inner.pictures.act(|pictures, now| pictures.view_moved(|view| view.toggled((x, y)), now));
-        self.picture_viewed()
+        self.inner.pictures.gesture(|pictures, now| pictures.view_moved(|view| view.toggled((x, y)), now))
     }
 
     /// The viewer closed: the copy made for it is let go.
@@ -131,9 +133,10 @@ impl Core {
 
     /// Android asked for memory back (`onTrimMemory`, the app in the
     /// background): the copies of pictures no screen names are let go now,
-    /// and none are kept until the app is in front again (`foreground`).
+    /// with the viewer's own, and none are kept until the app is in front
+    /// again (`foreground`).
     pub fn memory_trimmed(&self) {
-        self.inner.pictures.act(|pictures, _| pictures.trimmed(true));
+        self.inner.pictures.act(|pictures, now| pictures.trimmed(true, now));
     }
 
     /// Whether the phone's terminals show the pictures programs draw

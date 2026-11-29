@@ -593,7 +593,7 @@ class ScreensTest {
         override fun settle(): ScrollPosition? = null
         override fun tap(col: Int, row: Int): Boolean = false
         override fun linkAt(col: Float, row: ULong): String? = null
-        override fun pictureAt(col: Float, row: ULong): ULong? = null
+        override fun pictureAt(col: Float, row: ULong, down: Float): ULong? = null
         override fun viewPicture(image: ULong) {}
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? = null
         override fun selectExtend(col: Float, row: ULong): SelectionSnapshot? = null
@@ -626,7 +626,7 @@ class ScreensTest {
             return mouse
         }
         override fun linkAt(col: Float, row: ULong): String? = link
-        override fun pictureAt(col: Float, row: ULong): ULong? = picture
+        override fun pictureAt(col: Float, row: ULong, down: Float): ULong? = picture
         override fun viewPicture(image: ULong) {
             asked += "view $image"
         }
@@ -783,7 +783,7 @@ class ScreensTest {
         compose.setContent {
             MolfTheme {
                 molf.app.ui.PictureViewer(
-                    viewed = molf.core.ViewedPicture(5u, molf.core.ViewedWhat.Here(1u, 100u, 100u), 0.4f, null),
+                    viewed = molf.core.ViewedPicture("a", 1u, 5u, molf.core.ViewedWhat.Here(1u, 100u, 100u), 0.4f, null),
                     pictures = { picture -> copy.takeIf { picture == 1uL } },
                     actions = actions,
                     onBack = { closed = true },
@@ -806,7 +806,7 @@ class ScreensTest {
     /// be shown says so.
     @Test
     fun pictureViewerWithoutItsPicture() {
-        var viewed by mutableStateOf(molf.core.ViewedPicture(5u, molf.core.ViewedWhat.Coming(0.4f), null, null))
+        var viewed by mutableStateOf(molf.core.ViewedPicture("a", 1u, 5u, molf.core.ViewedWhat.Coming(0.4f), null, null))
         compose.setContent {
             MolfTheme { molf.app.ui.PictureViewer(viewed = viewed, pictures = { null }, actions = Viewing(null), onBack = {}) }
         }

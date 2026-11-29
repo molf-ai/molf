@@ -80,7 +80,7 @@ interface TerminalActions {
     fun linkAt(col: Float, row: ULong): String?
     /// The picture there, for the phone to open in its viewer (MB16): a
     /// picture is a link to itself.
-    fun pictureAt(col: Float, row: ULong): ULong?
+    fun pictureAt(col: Float, row: ULong, down: Float): ULong?
     fun viewPicture(image: ULong)
     // The selection (T5): the core holds it, answers where it is now.
     fun selectWord(col: Float, row: ULong): SelectionSnapshot?
@@ -182,7 +182,7 @@ fun TerminalScreen(
                             override fun onSettle() = actions.settle()
                             override fun onTap(col: Int, row: Int) = actions.tap(col, row)
                             override fun linkAt(col: Float, row: ULong) = actions.linkAt(col, row)
-                            override fun pictureAt(col: Float, row: ULong) = actions.pictureAt(col, row)
+                            override fun pictureAt(col: Float, row: ULong, down: Float) = actions.pictureAt(col, row, down)
                             override fun onViewPicture(image: ULong) = actions.viewPicture(image)
                             override fun onSelectWord(col: Float, row: ULong) = actions.selectWord(col, row)
                             override fun onSelectExtend(col: Float, row: ULong) = actions.selectExtend(col, row)

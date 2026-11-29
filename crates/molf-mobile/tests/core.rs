@@ -1664,10 +1664,10 @@ fn a_picture_a_program_draws_is_fetched_decoded_by_the_interface_and_drawn() {
     // asked for — for the viewer alone — and let go when the viewer closes.
     let screen = core.screen(host.clone(), id).unwrap();
     let row = screen.first_row + (screen.pictures[0].cells.y / cell.height) as u64;
-    let image = core.picture_at(host.clone(), id, 0.5, row).expect("a picture under the finger");
-    assert_eq!(core.picture_at(host.clone(), id, 1.9, row), Some(image));
-    assert_eq!(core.picture_at(host.clone(), id, 2.1, row), None, "right of it");
-    assert_eq!(core.picture_at(host.clone(), id, 0.5, row + 1), None, "below it");
+    let image = core.picture_at(host.clone(), id, 0.5, row, 0.5).expect("a picture under the finger");
+    assert_eq!(core.picture_at(host.clone(), id, 1.9, row, 0.5), Some(image));
+    assert_eq!(core.picture_at(host.clone(), id, 2.1, row, 0.5), None, "right of it");
+    assert_eq!(core.picture_at(host.clone(), id, 0.5, row + 1, 0.5), None, "below it");
     assert_eq!(core.picture_viewed(), None);
     core.picture_view(host.clone(), id, image);
     assert!(until(|| *noted.viewed.lock().unwrap() > 0), "the viewer is not told");
@@ -1690,6 +1690,17 @@ fn a_picture_a_program_draws_is_fetched_decoded_by_the_interface_and_drawn() {
     core.picture_view_closed();
     assert_eq!(core.picture_viewed(), None);
     assert!(until(|| noted.dropped.lock().unwrap().contains(&finer)), "the viewer's copy is not let go");
+    // Opened and zoomed a second time, it is asked for a second time:
+    // the viewer's size is the phone's, said once.
+    core.picture_view(host.clone(), id, image);
+    let own = core.picture_view_toggled(4.0, 4.0).and_then(|viewed| viewed.at).expect("laid out as it opens");
+    assert_eq!((own.width, own.height), (16.0, 16.0));
+    assert!(until(|| noted.pictures.lock().unwrap().len() == 4), "no finer copy asked for the second time");
+    let second = noted.pictures.lock().unwrap()[3].0;
+    core.picture_decoded(second, 16 * 16 * 4);
+    assert_eq!(core.picture_viewed().unwrap().what, ViewedWhat::Here { picture: second, width: 16, height: 16 });
+    core.picture_view_closed();
+    assert!(until(|| noted.dropped.lock().unwrap().contains(&second)), "the viewer's copy is not let go");
 
     // Android wants memory back while the picture is on the screen: it
     // is named, and stays.

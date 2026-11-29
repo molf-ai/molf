@@ -94,9 +94,6 @@ data class AppState(
     /// Whether the terminals show the pictures programs draw (MB15): the
     /// phone's switch in Settings, kept by the core.
     val showImages: Boolean = true,
-    /// The picture opened in the viewer over the terminal (MB16), by the
-    /// name its screen gave it; `null` while none is.
-    val viewing: ULong? = null,
 )
 
 /// A file on its way to a session (D315): what the interface read of it —
@@ -214,12 +211,26 @@ class CoreBridge(
     /// The bitmaps of the pictures the screens draw (MB15).
     val pictures = Pictures(decoding)
 
-    /// What the viewer draws of the picture opened in it (MB16), as the
-    /// core last said: written only from the core's word, which comes
-    /// from one thread. Where the picture lies is not read from here —
+    /// The picture opened in the viewer (MB16) and what the viewer draws
+    /// of it, as the core last said; `null` while none is opened. Whether
+    /// one is opened is the core's to say and nobody else's: it closes the
+    /// viewer itself — the picture's daemon started anew — and a second
+    /// word kept here would go on showing a viewer of nothing. Written
+    /// only from the core's word, read and kept in one step
+    /// (`viewedLock`). Where the picture lies is not read from here —
     /// each gesture is answered with it (`viewer`).
     private val _viewed = MutableStateFlow<molf.core.ViewedPicture?>(null)
     val viewed: StateFlow<molf.core.ViewedPicture?> = _viewed
+
+    /// The core tells of the viewer from the thread of the picture's host,
+    /// and from the caller's when that host has none: two threads that
+    /// each read and then wrote could leave the older word here.
+    private val viewedLock = Any()
+
+    /// Whether the viewer stands over `screen`: over the terminal its
+    /// picture was opened from, and over nothing else.
+    private fun over(viewed: molf.core.ViewedPicture, screen: Screen): Boolean =
+        screen is Screen.Terminal && screen.host == viewed.host && screen.session == viewed.session
 
     /// The state with `hosts` in it, and what home shows as the core
     /// decides it from `wanted` (D149): a forgotten current gives way.
@@ -271,9 +282,6 @@ class CoreBridge(
                 )
             }
             _frame.update { f -> if (f != null && f.host == host && sessions.none { it.id == f.session }) null else f }
-            // A viewer over a terminal that is no more has nothing under
-            // it to go back to.
-            if (_state.value.viewing != null && _state.value.screen !is Screen.Terminal) closePicture()
         }
 
         override fun screenChanged(host: String, session: ULong) {
@@ -333,7 +341,10 @@ class CoreBridge(
         override fun pictureDropped(picture: ULong) = pictures.dropped(picture)
 
         override fun pictureViewChanged() {
-            _viewed.value = core.pictureViewed()
+            val viewed = synchronized(viewedLock) { core.pictureViewed().also { _viewed.value = it } }
+            // Opened a moment before its terminal left the front: nobody
+            // is shown it, and nobody would close it.
+            if (viewed != null && !over(viewed, _state.value.screen)) closePicture()
         }
     }
 
@@ -464,17 +475,16 @@ class CoreBridge(
             return core.linkAt(t.host, t.session, col, row)
         }
 
-        override fun pictureAt(col: Float, row: ULong): ULong? {
+        override fun pictureAt(col: Float, row: ULong, down: Float): ULong? {
             val t = shown() ?: return null
-            return core.pictureAt(t.host, t.session, col, row)
+            return core.pictureAt(t.host, t.session, col, row, down)
         }
 
-        // The viewer is over the terminal at once; what it draws comes
-        // as the core says it. On the control lane, so that an opening
-        // and a closing reach the core in the order they were made.
+        // The viewer is there when the core says a picture is opened
+        // (`viewed`). On the control lane, so that an opening and a
+        // closing reach the core in the order they were made.
         override fun viewPicture(image: ULong) {
             val t = shown() ?: return
-            _state.update { it.copy(viewing = image) }
             control.launch { core.pictureView(t.host, t.session, image) }
         }
 
@@ -537,10 +547,10 @@ class CoreBridge(
         override fun toggled(x: Float, y: Float) = core.pictureViewToggled(x, y)?.at
     }
 
-    /// The viewer closes: the terminal under it is as it was, and the
-    /// core lets go of the copy made for the zoom.
+    /// The viewer closes: the core lets go of the copy made for the zoom
+    /// and says there is no viewer (`viewed`); the terminal under it is as
+    /// it was.
     fun closePicture() {
-        _state.update { it.copy(viewing = null) }
         control.launch { core.pictureViewClosed() }
     }
 
@@ -659,6 +669,17 @@ class CoreBridge(
                 if (current != null) core.setCurrent(current)
             }
         }
+        // The viewer is over the terminal it was opened from: whatever
+        // puts another screen in front — Back is not the only way: a
+        // notification's session, a pairing link, the session's end —
+        // closes it. One collector, for the reason above, and so that a
+        // way to another screen added later cannot forget to.
+        scope.launch {
+            state.map { it.screen }.distinctUntilChanged().collect { screen ->
+                val viewed = _viewed.value
+                if (viewed != null && !over(viewed, screen)) closePicture()
+            }
+        }
     }
 
     /// Android wants memory back (`onTrimMemory`): the core lets go of the
@@ -681,7 +702,7 @@ class CoreBridge(
     fun back(): Boolean {
         val screen = _state.value.screen
         // The viewer is over the terminal: Back takes it away first.
-        if (_state.value.viewing != null) {
+        if (_viewed.value?.let { over(it, screen) } == true) {
             closePicture()
             return true
         }

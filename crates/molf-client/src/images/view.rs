@@ -3,10 +3,11 @@
 //! that. The window's overlay and the phone's screen are one viewer, so
 //! the arithmetic is one — and, being numbers, tested here.
 //!
-//! The picture opens whole, as large as fits, in the middle. It is never
-//! smaller than that, nor than its own size if that is smaller; zoomed
-//! past the viewer's edges it is dragged, and never further than its own
-//! edge; where it does not fill the viewer it stays centred.
+//! The picture opens whole, as large as fits, in the middle, and is never
+//! smaller than that — a small picture too: shrunk below fitted it would
+//! only be harder to see. Zoomed past the viewer's edges it is dragged,
+//! and never further than its own edge; where it does not fill the viewer
+//! it stays centred.
 
 use super::place::Rect;
 
@@ -54,6 +55,9 @@ impl View {
     /// resized. A fitted picture is fitted anew; a zoomed one keeps its
     /// zoom and what was in the middle.
     pub fn resized(&mut self, viewer: (f32, f32)) {
+        if !(viewer.0.is_finite() && viewer.1.is_finite()) {
+            return;
+        }
         let fitted = self.is_fitted();
         let middle = self.in_picture((self.viewer.0 / 2.0, self.viewer.1 / 2.0));
         self.viewer = (viewer.0.max(1.0), viewer.1.max(1.0));
@@ -69,7 +73,9 @@ impl View {
     /// of the viewer staying on the same point of the picture: the
     /// fingers' middle, the pointer.
     pub fn zoomed(&mut self, factor: f32, at: (f32, f32)) {
-        if !(factor.is_finite() && factor > 0.0) {
+        // A gesture's arithmetic may divide by a span of nothing: one
+        // number that is none would leave the picture nowhere for good.
+        if !(factor.is_finite() && factor > 0.0 && at.0.is_finite() && at.1.is_finite()) {
             return;
         }
         let held = self.in_picture(at);
@@ -80,13 +86,17 @@ impl View {
 
     /// Dragged by this much of the viewer's pixels.
     pub fn panned(&mut self, by: (f32, f32)) {
+        if !(by.0.is_finite() && by.1.is_finite()) {
+            return;
+        }
         self.origin = (self.origin.0 + by.0, self.origin.1 + by.1);
         self.keep_within();
     }
 
     /// A double tap or a double click at `at`: from fitted to the
-    /// picture's own size there — or twice closer, for a picture that
-    /// fits at about its own size — and from anything else back to
+    /// picture's own size there — or to twice as close as fitted, if that
+    /// is closer: a picture that fits at its own size or larger would
+    /// otherwise go nowhere, or away — and from anything else back to
     /// fitted.
     pub fn toggled(&mut self, at: (f32, f32)) {
         if !self.is_fitted() {
@@ -94,8 +104,8 @@ impl View {
             self.keep_within();
             return;
         }
-        let own = if (self.fit() - 1.0).abs() < 0.1 { 2.0 * self.fit() } else { 1.0 };
-        self.zoomed(own / self.scale, at);
+        let closer = (2.0 * self.fit()).max(1.0);
+        self.zoomed(closer / self.scale, at);
     }
 
     /// Where the whole picture lies in the viewer.
@@ -118,7 +128,7 @@ impl View {
     }
 
     fn least(&self) -> f32 {
-        self.fit().min(1.0)
+        self.fit()
     }
 
     fn most(&self) -> f32 {
@@ -191,16 +201,29 @@ mod tests {
         assert_eq!(view.rect(), rect(0.0, 100.0, 800.0, 400.0), "its left edge at the viewer's; centred down");
         view.panned((-5000.0, -30.0));
         assert_eq!(view.rect(), rect(-400.0, 100.0, 800.0, 400.0), "its right edge at the viewer's");
-        // A picture smaller than the viewer is not shrunk below its own
-        // size either.
+        // A picture smaller than the viewer is fitted too, and no smaller.
         let mut tiny = View::fitted((100, 100), (400.0, 600.0));
         tiny.zoomed(0.01, (200.0, 300.0));
-        assert_eq!(tiny.rect(), rect(150.0, 250.0, 100.0, 100.0));
+        assert_eq!(tiny.rect(), rect(0.0, 100.0, 400.0, 400.0));
+    }
+
+    /// A number that is none — a pinch of no span — moves nothing.
+    #[test]
+    fn a_gesture_that_is_no_number_moves_nothing() {
+        let mut view = View::fitted((800, 400), (400.0, 600.0));
+        view.zoomed(2.0, (200.0, 300.0));
+        let before = view;
+        view.zoomed(2.0, (f32::NAN, 300.0));
+        view.zoomed(f32::INFINITY, (200.0, 300.0));
+        view.panned((f32::NAN, 0.0));
+        view.panned((0.0, f32::INFINITY));
+        view.resized((f32::NAN, 600.0));
+        assert_eq!(view, before);
     }
 
     /// A double tap goes from fitted to the picture's own size at the
-    /// finger and back; a picture that fits at its own size goes twice
-    /// closer instead of nowhere.
+    /// finger and back; a picture that fits at its own size or larger
+    /// goes twice closer instead of nowhere, or away.
     #[test]
     fn a_double_tap_goes_between_fitted_and_the_pictures_own_size() {
         let mut view = View::fitted((800, 400), (400.0, 600.0));
@@ -211,6 +234,12 @@ mod tests {
         let mut same = View::fitted((400, 400), (400.0, 600.0));
         same.toggled((200.0, 300.0));
         assert_eq!(Some(same.detail()), Some(0.5));
+        // Fitted at four to one, its own size would be a step back.
+        let mut tiny = View::fitted((100, 100), (400.0, 600.0));
+        tiny.toggled((200.0, 300.0));
+        assert_eq!(Some(tiny.detail()), Some(1.0 / 8.0));
+        tiny.toggled((200.0, 300.0));
+        assert_eq!(tiny.rect(), rect(0.0, 100.0, 400.0, 400.0));
     }
 
     /// The phone turned: a fitted picture fits the new shape; a zoomed one

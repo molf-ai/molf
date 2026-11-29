@@ -398,6 +398,18 @@ impl<O: Copy + Eq + Hash, T> ImageStore<O, T> {
         }
     }
 
+    /// The holder is through with a picture it took and keeps nothing of
+    /// it here — what it made went elsewhere, or there was nothing to
+    /// make. The picture is forgotten, and named again it is asked for
+    /// anew: the way a store that only fetches ends each asking. Not
+    /// [`unusable`](Self::unusable), which stays while the picture is
+    /// named so that a failure is not tried again.
+    pub fn done(&mut self, origin: O, image: u64) {
+        if self.entries.get(&(origin, image)).is_some_and(|entry| matches!(entry.state, State::Taken { .. })) {
+            self.entries.remove(&(origin, image));
+        }
+    }
+
     /// The holder made another copy of a picture it holds — a more
     /// detailed one, of a picture drawn larger since it was reduced. The
     /// new copy takes the place of the old, which is let go; the picture
@@ -796,6 +808,36 @@ mod tests {
         assert_eq!(store.take_dropped(), ["large"]);
         assert!(!store.replace(1, 2, "other", 10), "one nobody named");
         assert_eq!(store.take_dropped(), ["other"]);
+    }
+
+    /// A holder that keeps nothing here says each asking is over, and the
+    /// picture is asked for anew when it is named next — which holding it
+    /// at no cost never did: within any budget, it stayed held, and a held
+    /// picture is not asked for. One that failed stays failed while named.
+    #[test]
+    fn an_asking_done_with_is_asked_anew_when_named_again() {
+        let mut store = Store::new(0);
+        let now = Instant::now();
+        let take = |store: &mut Store| {
+            for ask in asks(store) {
+                store.answered(1, ask.tag, begun(8));
+            }
+            asks(store).iter().for_each(|ask| piece(store, ask));
+            store.take_fetched().len()
+        };
+        store.show([want(1, Rank::OnView)], now);
+        store.done(1, 1);
+        assert!(matches!(store.get(1, 1), Look::Coming { .. }), "not taken yet: nothing is over");
+        assert_eq!(take(&mut store), 1);
+        store.done(1, 1);
+        assert!(matches!(store.get(1, 1), Look::Unknown), "{:?}", store.get(1, 1));
+        assert!(store.take_dropped().is_empty());
+
+        store.show([want(1, Rank::OnView)], now);
+        assert_eq!(take(&mut store), 1, "asked for and fetched a second time");
+        store.unusable(1, 1);
+        store.show([want(1, Rank::OnView)], now);
+        assert!(asks(&mut store).is_empty(), "not tried again while it is named");
     }
 
     /// Keys are a daemon's own: the same number from two daemons is two

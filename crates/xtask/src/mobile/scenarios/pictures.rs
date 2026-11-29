@@ -72,8 +72,9 @@ pub(crate) fn pictures(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     emulator.screenshot(&out.join("pictures.png"))?;
 
     // A tap on the picture opens it in the viewer (MB16), whole and in
-    // the middle of the screen; Back — once for the keyboard, if it is
-    // up, once for the viewer — returns to the terminal as it was.
+    // the middle of the screen; one Back — the viewer is a window of its
+    // own, and the keyboard is not up under it — returns to the terminal
+    // as it was.
     let (x, y) = emulator.terminal()?.cell(5, 2);
     emulator.adb(&["shell", "input", "tap", &x.to_string(), &y.to_string()])?;
     let (x, y) = emulator.find("picture-viewer", true)?;
@@ -85,12 +86,10 @@ pub(crate) fn pictures(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
         std::thread::sleep(Duration::from_millis(500));
     }
     emulator.screenshot(&out.join("pictures-viewer.png"))?;
-    for _ in 0..3 {
-        if !emulator.has_tag("picture-viewer")? {
-            break;
-        }
-        emulator.key(4)?;
-        std::thread::sleep(Duration::from_secs(1));
+    emulator.key(4)?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while emulator.has_tag("picture-viewer")? && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(500));
     }
     if emulator.has_tag("picture-viewer")? || !emulator.has_tag("TerminalView")? {
         return Err("Back did not return from the viewer to the terminal".into());

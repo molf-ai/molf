@@ -92,7 +92,12 @@ pub trait Listener: Send + Sync {
     /// it. Told of a copy still being made, the copy is freed when made.
     fn picture_dropped(&self, picture: u64);
     /// What the viewer draws of the picture opened in it moved (MB16):
-    /// `picture_viewed()` has it.
+    /// `picture_viewed()` has it — the picture, or `None`: the core
+    /// closed the viewer, or was told to. The core's word is the only
+    /// one on whether a picture is opened; the interface keeps none of
+    /// its own. Said by the thread of the picture's host, and by the
+    /// caller's when that host has none: read `picture_viewed()` and keep
+    /// the answer in one step, or the older of two words may be kept.
     fn picture_view_changed(&self);
 }
 
@@ -427,7 +432,7 @@ impl Core {
         }
         self.connect_all();
         // In front again: pictures scrolled away from are worth keeping.
-        self.inner.pictures.act(|pictures, _| pictures.trimmed(false));
+        self.inner.pictures.act(|pictures, now| pictures.trimmed(false, now));
         self.inner.person_here();
         let showing = self.inner.showing.lock().clone();
         self.inner.front(showing);

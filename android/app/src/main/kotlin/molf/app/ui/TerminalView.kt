@@ -71,8 +71,10 @@ class TerminalView(context: Context) : View(context) {
         /// The address of the link at `col` cells — fractional — on the
         /// absolute row `row`, if the phone may open it (T8).
         fun linkAt(col: Float, row: ULong): String?
-        /// The picture drawn there, if any (MB16), and a tap that opens it.
-        fun pictureAt(col: Float, row: ULong): ULong?
+        /// The picture drawn there, if any (MB16) — `down` of a cell from
+        /// the top of the row: a picture ends where its pixels do, not
+        /// with its row — and a tap that opens it.
+        fun pictureAt(col: Float, row: ULong, down: Float): ULong?
         fun onViewPicture(image: ULong)
         /// CTRL or ALT held from the rows for the next key, and released.
         fun takeStickyMods(): Int
@@ -271,7 +273,7 @@ class TerminalView(context: Context) : View(context) {
             // A picture is a link to itself (D365): a tap opens it in the
             // viewer, by the same rule and ahead of the program for the
             // same reason. A link drawn over a picture is the link.
-            val picture = point?.let { (col, row) -> host?.pictureAt(col, row) }
+            val picture = point?.let { (col, row) -> host?.pictureAt(col, row, downOf(e.y)) }
             if (picture != null) {
                 host?.onViewPicture(picture)
                 return true
@@ -618,6 +620,15 @@ class TerminalView(context: Context) : View(context) {
         val line = floor((y.coerceIn(0f, rows * cellHeight - 1f) + at.fraction * cellHeight) / cellHeight).toLong()
         val col = (x / cellWidth).coerceIn(0f, cols - 0.001f)
         return col to (at.top.toLong() + line).toULong()
+    }
+
+    /// How far down its row — the row `textPoint` names — `y` of the view
+    /// is: between nothing and one.
+    private fun downOf(y: Float): Float {
+        if (rows == 0 || cellHeight <= 0f) return 0.5f
+        val at = position ?: screen?.position ?: return 0.5f
+        val down = y.coerceIn(0f, rows * cellHeight - 1f) / cellHeight + at.fraction
+        return down - floor(down)
     }
 
     /// The selecting finger is over (`x`, `y`) of the view.

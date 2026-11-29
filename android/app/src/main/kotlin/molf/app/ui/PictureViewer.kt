@@ -7,7 +7,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
@@ -16,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,17 +29,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import kotlin.math.roundToInt
 import molf.app.R
 import molf.core.PictureRect
@@ -55,11 +66,57 @@ interface ViewerActions {
     fun toggled(x: Float, y: Float): PictureRect?
 }
 
+/// The viewer as the app shows it: in a window of its own over the
+/// terminal's, the whole screen. Drawn in the terminal's window it left
+/// the terminal live under it — the keyboard stayed up and typed into the
+/// session, the first Back only hid it, and a screen reader read the
+/// terminal through the picture. A window of its own has the focus, the
+/// Back and the reader to itself; the keyboard, which is the terminal's,
+/// is sent away as it opens.
+@Composable
+fun PictureViewerWindow(
+    viewed: ViewedPicture,
+    pictures: (ULong) -> Bitmap?,
+    actions: ViewerActions,
+    onBack: () -> Unit,
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { keyboard?.hide() }
+    Dialog(
+        onDismissRequest = onBack,
+        // As wide as the screen, and under the system's bars as the
+        // terminal is: the ground is the theme's from edge to edge.
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        // Nothing of the terminal shows around the viewer to be dimmed.
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { window?.setDimAmount(0f) }
+        Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+            PictureViewer(viewed, pictures, actions, onBack)
+        }
+    }
+}
+
+/// The copy last drawn as Compose draws it: wrapped once, not at every
+/// frame of a pinch.
+private class Wrapped {
+    private var of: Bitmap? = null
+    private var image: ImageBitmap? = null
+
+    fun image(bitmap: Bitmap): ImageBitmap {
+        image?.takeIf { of === bitmap }?.let { return it }
+        return bitmap.asImageBitmap().also {
+            of = bitmap
+            image = it
+        }
+    }
+}
+
 /// A picture of the terminal opened to be looked at alone (MB16, D365):
 /// whole and centred on the theme's ground as it opens; a pinch zooms, a
 /// drag moves it while it is larger than the screen, a double tap goes
-/// between fitted and its own size. Back closes it. While the picture — or
-/// a more detailed copy for the zoom — is on its way, the same frame and
+/// between fitted and closer. Back closes it. While the picture — or a
+/// more detailed copy for the zoom — is on its way, the same frame and
 /// bar as in the terminal say so.
 @Composable
 fun PictureViewer(
@@ -70,6 +127,7 @@ fun PictureViewer(
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var at by remember { mutableStateOf<PictureRect?>(null) }
+    val wrapped = remember { Wrapped() }
     val here = viewed?.what as? ViewedWhat.Here
     // Laid out when there is what to lay out, and again when the screen
     // turns: the core fits a picture that was fitted and keeps the zoom of
@@ -108,10 +166,15 @@ fun PictureViewer(
                     // Asked for as the frame is drawn: a copy let go a
                     // moment ago is not there, and is not drawn.
                     val bitmap = pictures(what.picture) ?: return@Canvas
+                    // Each edge to its own pixel: a width rounded apart
+                    // from its corner makes the far edge tremble by a
+                    // pixel as the picture is dragged.
+                    val (left, top) = rect.x.roundToInt() to rect.y.roundToInt()
+                    val (right, bottom) = (rect.x + rect.width).roundToInt() to (rect.y + rect.height).roundToInt()
                     drawImage(
-                        bitmap.asImageBitmap(),
-                        dstOffset = IntOffset(rect.x.roundToInt(), rect.y.roundToInt()),
-                        dstSize = IntSize(rect.width.roundToInt().coerceAtLeast(1), rect.height.roundToInt().coerceAtLeast(1)),
+                        wrapped.image(bitmap),
+                        dstOffset = IntOffset(left, top),
+                        dstSize = IntSize((right - left).coerceAtLeast(1), (bottom - top).coerceAtLeast(1)),
                         // Its pixels are countable once they are large.
                         filterQuality = if (rect.width > what.width.toFloat() * 3f) FilterQuality.None else FilterQuality.Low,
                     )
@@ -142,7 +205,8 @@ fun PictureViewer(
                 modifier = Modifier.align(Alignment.Center).testTag("picture-unusable"),
             )
         }
-        IconButton(onClick = onBack, modifier = Modifier.padding(4.dp).testTag("picture-back")) {
+        // Clear of the system's bars: the viewer is under them.
+        IconButton(onClick = onBack, modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(4.dp).testTag("picture-back")) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = Ayu.text)
         }
     }

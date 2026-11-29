@@ -152,14 +152,13 @@ struct Viewer {
     host: Fingerprint,
     session: SessionId,
     image: u64,
-    /// The viewer's size in the phone's pixels, once it has said.
-    size: Option<(f32, f32)>,
     /// Where the picture lies in the viewer: there once the viewer's size
     /// and the picture's are both known.
     view: Option<View>,
     /// The viewer's own copy, more detailed than the screens': made when
-    /// the zoom asks for it, let go when the viewer closes — the screens'
-    /// copy stays as coarse as the screens draw it.
+    /// the zoom asks for it, let go when the viewer closes, when the
+    /// person shows no pictures and when Android wants memory back — the
+    /// screens' copy stays as coarse as the screens draw it.
     copy: Option<Kept>,
 }
 
@@ -187,6 +186,11 @@ pub(crate) struct Pictures {
     /// Copies the interface is making, by their numbers.
     decoding: HashMap<u64, Decoding>,
     viewer: Option<Viewer>,
+    /// The viewer's size in the phone's pixels, once it has said. The
+    /// phone's screen's, not one opened picture's: said before the core
+    /// heard of the opening, or for the picture before, it is as true of
+    /// this one.
+    viewer_size: Option<(f32, f32)>,
     /// Copies nobody holds any more, to be let go with the next word to
     /// the interface.
     orphans: Vec<Kept>,
@@ -237,6 +241,7 @@ impl Pictures {
             trimmed: false,
             decoding: HashMap::new(),
             viewer: None,
+            viewer_size: None,
             orphans: Vec::new(),
             copies: 0,
         };
@@ -259,6 +264,10 @@ impl Pictures {
         }
         self.shown = shown;
         self.store.set_budget(self.spare());
+        if !shown {
+            // With no pictures there is none to look at.
+            self.close_viewer();
+        }
         let mut done = Vec::new();
         // Every screen that names a picture draws it now, or no more.
         for host in self.hosts() {
@@ -271,11 +280,18 @@ impl Pictures {
     }
 
     /// Android asked for memory back, or — `false` — the app is in front
-    /// again. Asked, the copies no screen names go at once.
-    pub(crate) fn trimmed(&mut self, trimmed: bool) -> Vec<Do> {
+    /// again. Asked, the copies no screen names go at once, and so does
+    /// the viewer's own: the largest there is, and outside every budget.
+    /// The viewer draws the screens' copy until the app is in front, and
+    /// then asks for its own again.
+    pub(crate) fn trimmed(&mut self, trimmed: bool, now: Instant) -> Vec<Do> {
         self.trimmed = trimmed;
         self.store.set_budget(self.spare());
+        if trimmed && let Some(viewer) = &mut self.viewer {
+            self.orphans.extend(viewer.copy.take());
+        }
         let mut done = Vec::new();
+        self.improve(now, &mut done);
         self.go_on(&mut done);
         done
     }
@@ -350,14 +366,20 @@ impl Pictures {
     /// screen does meanwhile.
     pub(crate) fn view(&mut self, host: Fingerprint, session: SessionId, image: u64, now: Instant) -> Vec<Do> {
         self.close_viewer();
-        self.viewer = Some(Viewer { host, session, image, size: None, view: None, copy: None });
+        if self.shown {
+            self.viewer = Some(Viewer { host, session, image, view: None, copy: None });
+        }
         self.tell(now)
     }
 
-    /// The viewer is this large now: as it opens, and when the phone turns.
+    /// The viewer is this large now: as it opens, and when the phone
+    /// turns. Kept whether a picture is opened or not (`viewer_size`).
     pub(crate) fn view_resized(&mut self, size: (f32, f32), now: Instant) -> Vec<Do> {
+        if !(size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0) {
+            return Vec::new();
+        }
+        self.viewer_size = Some(size);
         let Some(viewer) = &mut self.viewer else { return Vec::new() };
-        viewer.size = Some(size);
         if let Some(view) = &mut viewer.view {
             view.resized(size);
         }
@@ -378,7 +400,9 @@ impl Pictures {
     /// first copy is held.
     fn lay_out_viewed(&mut self) {
         let Some(viewer) = self.viewer.as_mut().filter(|viewer| viewer.view.is_none()) else { return };
-        let (Some(size), Look::Held(kept)) = (viewer.size, self.store.get(viewer.host, viewer.image)) else { return };
+        let (Some(size), Look::Held(kept)) = (self.viewer_size, self.store.get(viewer.host, viewer.image)) else {
+            return;
+        };
         viewer.view = Some(View::fitted((kept.width, kept.height), size));
     }
 
@@ -399,18 +423,28 @@ impl Pictures {
         };
         let here = |kept: &Kept| ViewedWhat::Here { picture: kept.picture, width: kept.width, height: kept.height };
         let what = match (&viewer.copy, self.store.get(viewer.host, viewer.image)) {
-            _ if !self.shown => ViewedWhat::Unusable,
             (Some(copy), _) => here(copy),
             (None, Look::Held(kept)) => here(kept),
             (None, Look::Coming { got, size, .. }) => ViewedWhat::Coming { part: size.map(|_| part(got, size)) },
-            (None, Look::Unusable | Look::Gone | Look::Unknown) => ViewedWhat::Unusable,
+            // Not asked for yet: its host is out of touch, and the picture
+            // waits for the link as it does on a screen (`tell`). On its
+            // way, then — not one that cannot be shown.
+            (None, Look::Unknown) => ViewedWhat::Coming { part: None },
+            (None, Look::Unusable | Look::Gone) => ViewedWhat::Unusable,
         };
         let finer = match self.better.get(viewer.host, viewer.image) {
             Look::Coming { got, size, .. } if self.viewer_wants().is_some() => Some(part(got, size)),
             _ => None,
         };
         let at = viewer.view.as_ref().map(|view| view.rect().into());
-        Some(ViewedPicture { image: viewer.image, what, finer, at })
+        Some(ViewedPicture {
+            host: viewer.host.to_string(),
+            session: viewer.session.0,
+            image: viewer.image,
+            what,
+            finer,
+            at,
+        })
     }
 
     /// The host whose thread tells of the viewer.
@@ -420,9 +454,11 @@ impl Pictures {
 
     /// The picture the viewer needs a more detailed copy of than there is,
     /// and by how much that copy is reduced: counted from the picture's
-    /// size, which is known once the screens' copy is held.
+    /// size, which is known once the screens' copy is held. None while
+    /// Android wants memory back: a copy for the zoom is the first thing
+    /// a phone short of memory does without.
     fn viewer_wants(&self) -> Option<(Fingerprint, u64, u32)> {
-        let viewer = self.viewer.as_ref().filter(|_| self.shown)?;
+        let viewer = self.viewer.as_ref().filter(|_| self.shown && !self.trimmed)?;
         let Look::Held(kept) = self.store.get(viewer.host, viewer.image) else { return None };
         let has = viewer.copy.as_ref().map_or(kept.reduction, |copy| copy.reduction);
         let wants = reduction(kept.width, kept.height, viewer.view.as_ref()?.detail());
@@ -491,26 +527,34 @@ impl Pictures {
             For::Better => {
                 self.store.replace(host, image, kept, cost);
             }
-            For::Viewer => match self.viewer.as_mut().filter(|viewer| (viewer.host, viewer.image) == (host, image)) {
-                Some(viewer) => self.orphans.extend(viewer.copy.replace(kept)),
-                // Closed while the copy was being made.
-                None => self.orphans.push(kept),
-            },
+            For::Viewer => {
+                // Not kept while Android wants its memory back: made for
+                // a zoom, it is the largest copy there is.
+                let kept_now = !self.trimmed;
+                match self.viewer.as_mut().filter(|viewer| kept_now && (viewer.host, viewer.image) == (host, image)) {
+                    Some(viewer) => self.orphans.extend(viewer.copy.replace(kept)),
+                    // Or closed while the copy was being made.
+                    None => self.orphans.push(kept),
+                }
+            }
         }
         let mut done = Vec::new();
         // The screen first, the old copy's end after it: a frame that
-        // still names the old one finds it.
-        self.redraw_named(&mut done, host, image);
+        // still names the old one finds it. The viewer's own copy is no
+        // screen's: the viewer hears of it by what it draws (`Carrier`).
+        if made_for != For::Viewer {
+            self.redraw_named(&mut done, host, image);
+        }
         if made_for != For::Screens {
-            // The second asking is over. Forgotten, so that whoever else
-            // wants a better copy — the screens after the viewer, the
-            // viewer zoomed further meanwhile — has it asked for anew.
-            self.better.hold(host, image, (), 0);
-            self.improve(now, &mut done, Some((host, image)));
+            // The second asking is over, and forgotten: whoever wants a
+            // better copy still — the screens after the viewer, the viewer
+            // zoomed further meanwhile, the same viewer opened again —
+            // has it asked for anew.
+            self.better.done(host, image);
         }
         // Drawn larger while this copy was being made, it is too coarse
         // the moment it is there.
-        self.improve(now, &mut done, None);
+        self.improve(now, &mut done);
         self.go_on(&mut done);
         done
     }
@@ -606,14 +650,21 @@ impl Pictures {
         }
     }
 
-    /// The closest `host`'s screens draw `image` now. A picture no screen
-    /// names — looked at in the viewer after it left its screen — is as
-    /// the viewer draws it.
-    fn detail(&self, host: Fingerprint, image: u64) -> f32 {
+    /// The closest `host`'s screens draw `image` now; `None` when none
+    /// of them names it.
+    fn on_screens(&self, host: Fingerprint, image: u64) -> Option<f32> {
         let named = self.named.get(&host).into_iter().flatten().filter(|named| named.image == image);
+        named.map(|named| named.detail).min_by(f32::total_cmp)
+    }
+
+    /// How closely the first copy of `image` is drawn: by the screens, or
+    /// — a picture no screen names, looked at in the viewer after it left
+    /// its screen — by the viewer. Only the first copy: a held one is the
+    /// screens', and the viewer's zoom gets a copy of its own.
+    fn detail(&self, host: Fingerprint, image: u64) -> f32 {
         let viewed = self.viewer.as_ref().filter(|viewer| (viewer.host, viewer.image) == (host, image));
         let viewed = viewed.and_then(|viewer| viewer.view.as_ref()).map(View::detail);
-        named.map(|named| named.detail).min_by(f32::total_cmp).or(viewed).unwrap_or(1.0)
+        self.on_screens(host, image).or(viewed).unwrap_or(1.0)
     }
 
     /// Whether a person can point at picture `image` of `host`: it is
@@ -622,11 +673,16 @@ impl Pictures {
         self.shown && !matches!(self.store.get(host, image), Look::Unknown | Look::Gone)
     }
 
-    /// Whether the copy held of a picture is less detailed than the
-    /// picture is drawn now. The one place that says so: asked whenever
-    /// what is named moves and whenever a copy arrives.
-    fn coarse(&self, host: Fingerprint, image: u64, kept: &Kept) -> bool {
-        reduction(kept.width, kept.height, self.detail(host, image)) < kept.reduction
+    /// By how much the screens' copy of a picture should be reduced, if
+    /// by less than the copy held is: the screens draw it larger than the
+    /// copy was made for. The one place that says so: asked whenever what
+    /// is named moves and whenever a copy arrives. The screens only — the
+    /// viewer's zoom is `viewer_wants`, or a picture looked at closely
+    /// after its screen scrolled away would come a second time for the
+    /// screens that do not draw it.
+    fn coarse(&self, host: Fingerprint, image: u64, kept: &Kept) -> Option<u32> {
+        let wants = reduction(kept.width, kept.height, self.on_screens(host, image)?);
+        (wants < kept.reduction).then_some(wants)
     }
 
     /// Whether a picture of `host` is being made into its first copy.
@@ -658,27 +714,25 @@ impl Pictures {
         }
         let mut done: Vec<Do> =
             self.store.show(wanted, now).into_iter().map(|(host, call)| Do::Call { host, call, asked: None }).collect();
-        self.improve(now, &mut done, None);
+        self.improve(now, &mut done);
         self.go_on(&mut done);
         done
     }
 
     /// The pictures held more coarsely than they are drawn now — on a
     /// screen, or in the viewer — are asked for again: all of them, every
-    /// time, as `tell` names the rest. But for `over`, an asking that has
-    /// just ended.
-    fn improve(&mut self, now: Instant, done: &mut Vec<Do>, over: Option<(Fingerprint, u64)>) {
+    /// time, as `tell` names the rest.
+    fn improve(&mut self, now: Instant, done: &mut Vec<Do>) {
         self.lay_out_viewed();
         let mut wanted: Vec<Wanted<Fingerprint>> = Vec::new();
         let viewed = self.viewer_wants().map(|(host, image, _)| (host, image));
         for host in self.hosts().into_iter().filter(|host| self.shown && self.asking.contains(host)) {
             for named in self.names(host) {
                 let coarse = match self.store.get(host, named.image) {
-                    Look::Held(kept) => self.coarse(host, named.image, kept),
+                    Look::Held(kept) => self.coarse(host, named.image, kept).is_some(),
                     _ => false,
                 };
-                let key = (host, named.image);
-                if (coarse || viewed == Some(key)) && over != Some(key) {
+                if coarse || viewed == Some((host, named.image)) {
                     wanted.push(Wanted {
                         origin: host,
                         session: named.session,
@@ -706,8 +760,11 @@ impl Pictures {
             done.push(Do::Call { host: ask.origin, call: ask.call, asked });
         }
         for (host, image, fetched) in self.store.take_fetched() {
-            match self.reduced(host, image, &fetched) {
-                Ok(reduction) => self.decode(done, (host, image), fetched, reduction, For::Screens),
+            match usable(&fetched) {
+                Ok(()) => {
+                    let reduction = reduction(fetched.width, fetched.height, self.detail(host, image));
+                    self.decode(done, (host, image), fetched, reduction, For::Screens)
+                }
                 Err(why) => {
                     tracing::warn!(host = %host.short(), image, "a picture cannot be shown: {why}");
                     self.store.unusable(host, image);
@@ -716,25 +773,23 @@ impl Pictures {
             }
         }
         for (host, image, fetched) in self.better.take_fetched() {
-            let held = match self.store.get(host, image) {
-                Look::Held(kept) => Some(kept.reduction),
+            let screens = match self.store.get(host, image) {
+                Look::Held(kept) => self.coarse(host, image, kept),
                 _ => None,
             };
             // The viewer first: it is what the person looks at now, and
             // the screens' turn comes when this asking is over.
             let viewed = self.viewer_wants().filter(|(of, one, _)| (*of, *one) == (host, image));
-            match (viewed, held, self.reduced(host, image, &fetched)) {
-                (_, _, Err(why)) => {
+            match (usable(&fetched), viewed, screens) {
+                (Err(why), ..) => {
                     tracing::warn!(host = %host.short(), image, "no better copy of a picture: {why}");
                     self.better.unusable(host, image);
                 }
-                (Some((.., reduction)), ..) => self.decode(done, (host, image), fetched, reduction, For::Viewer),
-                (None, Some(held), Ok(reduction)) if reduction < held => {
-                    self.decode(done, (host, image), fetched, reduction, For::Better)
-                }
+                (Ok(()), Some((.., reduction)), _) => self.decode(done, (host, image), fetched, reduction, For::Viewer),
+                (Ok(()), None, Some(reduction)) => self.decode(done, (host, image), fetched, reduction, For::Better),
                 // Drawn smaller again meanwhile, or held no more: there is
-                // no better copy to make.
-                _ => self.better.hold(host, image, (), 0),
+                // no better copy to make, and this asking is over.
+                (Ok(()), None, None) => self.better.done(host, image),
             }
         }
         // It holds nothing of the interface's.
@@ -742,23 +797,6 @@ impl Pictures {
         let mut dropped = self.store.take_dropped();
         dropped.append(&mut self.orphans);
         done.extend(dropped.into_iter().map(|kept| Do::Dropped { host: Some(kept.host), picture: kept.picture }));
-    }
-
-    /// By how much the copy of a picture that came is reduced: to what is
-    /// drawn of it now.
-    fn reduced(&self, host: Fingerprint, image: u64, fetched: &Fetched) -> Result<u32, &'static str> {
-        // A daemon sends PNG to every client that is not on its own
-        // machine (`molf-server`, `Connection::afar`), which a phone never
-        // is; the engine's raw pixels would want a decoder of ours here.
-        if fetched.format != ImageFormat::Png {
-            return Err("not a PNG");
-        }
-        // Android allocates by the file's own word on its size, and the
-        // reduction is counted from the daemon's: they have to agree.
-        if png_size(&fetched.bytes) != Some((fetched.width, fetched.height)) {
-            return Err("a PNG of another size than was said");
-        }
-        Ok(reduction(fetched.width, fetched.height, self.detail(host, image)))
     }
 
     /// Hands a picture that came to the interface, as a copy of a number
@@ -782,6 +820,23 @@ impl Pictures {
             redraw(done, host, named.session);
         }
     }
+}
+
+/// Whether the interface can make a copy of a picture that came, and why
+/// not.
+fn usable(fetched: &Fetched) -> Result<(), &'static str> {
+    // A daemon sends PNG to every client that is not on its own machine
+    // (`molf-server`, `Connection::afar`), which a phone never is; the
+    // engine's raw pixels would want a decoder of ours here.
+    if fetched.format != ImageFormat::Png {
+        return Err("not a PNG");
+    }
+    // Android allocates by the file's own word on its size, and the
+    // reduction is counted from the daemon's: they have to agree.
+    if png_size(&fetched.bytes) != Some((fetched.width, fetched.height)) {
+        return Err("a PNG of another size than was said");
+    }
+    Ok(())
 }
 
 /// A screen is drawn again once, however many of its pictures moved.
@@ -858,6 +913,20 @@ impl Carrier {
     /// they answer is done.
     pub(crate) fn act(&self, happened: impl FnOnce(&mut Pictures, Instant) -> Vec<Do>) {
         self.carry(|held, now| happened(&mut held.pictures, now));
+    }
+
+    /// A gesture in the viewer, and what the viewer draws after it — read
+    /// under the lock the gesture moved it under: read under another, the
+    /// answer could be of a viewer closed and opened on another picture in
+    /// between.
+    pub(crate) fn gesture(&self, moved: impl FnOnce(&mut Pictures, Instant) -> Vec<Do>) -> Option<ViewedPicture> {
+        let mut viewed = None;
+        self.carry(|held, now| {
+            let done = moved(&mut held.pictures, now);
+            viewed = held.pictures.viewed();
+            done
+        });
+        viewed
     }
 
     /// One lock for what happened and for what follows from it.
@@ -1284,7 +1353,10 @@ mod tests {
         assert!(pictures.view(HOST, SESSION, 5, now).is_empty(), "nothing to ask: it is here");
         let drawn = |picture| ViewedWhat::Here { picture, width: 80, height: 80 };
         let at = |x: f32, y: f32, side: f32| Some(PictureRect { x, y, width: side, height: side });
-        assert_eq!(pictures.viewed(), Some(ViewedPicture { image: 5, what: drawn(1), finer: None, at: None }));
+        let viewing = |what, finer, at| {
+            Some(ViewedPicture { host: HOST.to_string(), session: SESSION.0, image: 5, what, finer, at })
+        };
+        assert_eq!(pictures.viewed(), viewing(drawn(1), None, None));
         // Fitted to a viewer of twenty pixels a side it is no closer than
         // on its cells.
         assert!(pictures.view_resized((20.0, 20.0), now).is_empty());
@@ -1293,16 +1365,144 @@ mod tests {
         let done = pictures.view_moved(|view| view.zoomed(4.0, (10.0, 10.0)), now);
         assert_eq!(words(&done), ["begin 5 again"]);
         let zoomed = at(-30.0, -30.0, 80.0);
-        assert_eq!(pictures.viewed(), Some(ViewedPicture { image: 5, what: drawn(1), finer: Some(0.0), at: zoomed }));
+        assert_eq!(pictures.viewed(), viewing(drawn(1), Some(0.0), zoomed));
         let rest = serve(&mut pictures, done, (80, 80), &file, now);
         assert_eq!(words(&rest), ["decode 2 by 1"]);
-        assert_eq!(words(&pictures.decoded(2, 25_600, now)), ["redraw"]);
-        assert_eq!(pictures.viewed(), Some(ViewedPicture { image: 5, what: drawn(2), finer: None, at: zoomed }));
+        assert!(pictures.decoded(2, 25_600, now).is_empty(), "no screen draws anything else for it");
+        assert_eq!(pictures.viewed(), viewing(drawn(2), None, zoomed));
         assert_eq!(here(&pictures, now), Some(1), "the screen draws its own copy still");
 
         assert_eq!(words(&pictures.view_closed(now)), ["dropped 2"]);
         assert_eq!(pictures.viewed(), None);
         assert_eq!(here(&pictures, now), Some(1));
+
+        // Opened and zoomed again, it is asked for again: the asking
+        // before is over, not remembered as an answer.
+        pictures.view(HOST, SESSION, 5, now);
+        assert_eq!(
+            pictures.viewed().and_then(|viewed| viewed.at),
+            at(0.0, 0.0, 20.0),
+            "the viewer's size is the phone's"
+        );
+        let done = pictures.view_moved(|view| view.zoomed(4.0, (10.0, 10.0)), now);
+        assert_eq!(words(&done), ["begin 5 again"]);
+        let rest = serve(&mut pictures, done, (80, 80), &file, now);
+        assert_eq!(words(&rest), ["decode 3 by 1"]);
+        pictures.decoded(3, 25_600, now);
+        assert_eq!(pictures.viewed(), viewing(drawn(3), None, zoomed));
+    }
+
+    /// Every time a picture is drawn larger than its copy it comes again,
+    /// not only the first: eight to one, four, one.
+    #[test]
+    fn a_picture_drawn_larger_and_larger_comes_again_each_time() {
+        let mut pictures = Pictures::new(true);
+        let now = Instant::now();
+        let file = png(80, 80, 100);
+        let done = pictures.named(HOST, vec![named(5, 8.0)], true, now);
+        let rest = serve(&mut pictures, done, (80, 80), &file, now);
+        assert_eq!(words(&rest), ["decode 1 by 8"]);
+        pictures.decoded(1, 100, now);
+        for (copy, detail) in [(2, 4.0), (3, 1.0)] {
+            let done = pictures.named(HOST, vec![named(5, detail)], true, now);
+            assert_eq!(words(&done), ["begin 5 again"], "drawn at {detail} to one");
+            let rest = serve(&mut pictures, done, (80, 80), &file, now);
+            assert_eq!(words(&rest), [format!("decode {copy} by {detail}")]);
+            assert_eq!(
+                words(&pictures.decoded(copy, 1600, now)),
+                ["redraw".to_string(), format!("dropped {}", copy - 1)]
+            );
+            assert_eq!(here(&pictures, now), Some(copy));
+        }
+        assert!(pictures.named(HOST, vec![named(5, 1.0)], true, now).is_empty());
+    }
+
+    /// The viewer's zoom is the viewer's copy alone: with its screen
+    /// scrolled away, the picture does not come a second time for the
+    /// screens that do not draw it.
+    #[test]
+    fn a_zoom_in_the_viewer_makes_no_second_copy_for_a_screen_scrolled_away() {
+        let mut pictures = Pictures::new(true);
+        let now = Instant::now();
+        let file = png(80, 80, 100);
+        let done = pictures.named(HOST, vec![named(5, 4.0)], true, now);
+        serve(&mut pictures, done, (80, 80), &file, now);
+        pictures.decoded(1, 400, now);
+        pictures.view_resized((20.0, 20.0), now);
+        pictures.view(HOST, SESSION, 5, now);
+        assert!(pictures.named(HOST, Vec::new(), true, now).is_empty());
+
+        let done = pictures.view_moved(|view| view.zoomed(4.0, (10.0, 10.0)), now);
+        assert_eq!(words(&done), ["begin 5 again"]);
+        let rest = serve(&mut pictures, done, (80, 80), &file, now);
+        assert_eq!(words(&rest), ["decode 2 by 1"]);
+        assert!(pictures.decoded(2, 25_600, now).is_empty(), "and nothing more is asked");
+        // Closed, the screens' copy is the one made for the screens.
+        assert_eq!(words(&pictures.view_closed(now)), ["dropped 2"]);
+        assert!(pictures.named(HOST, vec![named(5, 4.0)], true, now).is_empty());
+        assert_eq!(here(&pictures, now), Some(1));
+    }
+
+    /// The viewer's own copy is the largest there is and in no budget:
+    /// Android asking for memory takes it and nothing is asked in its
+    /// place until the app is in front; the switch off takes the viewer
+    /// with it.
+    #[test]
+    fn the_viewers_copy_goes_when_memory_is_asked_for_and_with_the_switch() {
+        let mut pictures = Pictures::new(true);
+        let now = Instant::now();
+        let file = png(80, 80, 100);
+        let done = pictures.named(HOST, vec![named(5, 4.0)], true, now);
+        serve(&mut pictures, done, (80, 80), &file, now);
+        pictures.decoded(1, 400, now);
+        pictures.view(HOST, SESSION, 5, now);
+        pictures.view_resized((20.0, 20.0), now);
+        let zoom = |pictures: &mut Pictures, copy: u64| {
+            let done = pictures.view_moved(|view| view.zoomed(4.0, (10.0, 10.0)), now);
+            let rest = serve(pictures, done, (80, 80), &file, now);
+            assert_eq!(words(&rest), [format!("decode {copy} by 1")]);
+        };
+        let what = |pictures: &Pictures| pictures.viewed().map(|viewed| viewed.what);
+        let drawn = |picture| Some(ViewedWhat::Here { picture, width: 80, height: 80 });
+        zoom(&mut pictures, 2);
+        pictures.decoded(2, 25_600, now);
+
+        assert_eq!(words(&pictures.trimmed(true, now)), ["dropped 2"]);
+        assert_eq!(what(&pictures), drawn(1), "the screens' copy meanwhile");
+        assert!(pictures.view_moved(|view| view.panned((1.0, 0.0)), now).is_empty(), "nothing asked while short");
+        // In front again, the zoom it is at is asked for.
+        let done = pictures.trimmed(false, now);
+        assert_eq!(words(&done), ["begin 5 again"]);
+        // Asked for memory while that copy is being made: not kept.
+        let rest = serve(&mut pictures, done, (80, 80), &file, now);
+        assert_eq!(words(&rest), ["decode 3 by 1"]);
+        pictures.trimmed(true, now);
+        assert_eq!(words(&pictures.decoded(3, 25_600, now)), ["dropped 3"]);
+        let done = pictures.trimmed(false, now);
+        let rest = serve(&mut pictures, done, (80, 80), &file, now);
+        assert_eq!(words(&rest), ["decode 4 by 1"]);
+        pictures.decoded(4, 25_600, now);
+        assert_eq!(what(&pictures), drawn(4));
+
+        assert_eq!(words(&pictures.set_shown(false, now)), ["redraw", "dropped 1", "dropped 4"]);
+        assert_eq!(pictures.viewed(), None, "no pictures, none to look at");
+        pictures.view(HOST, SESSION, 5, now);
+        assert_eq!(pictures.viewed(), None);
+    }
+
+    /// A picture opened while its host is out of touch waits for the
+    /// link, as on a screen: on its way, not one that cannot be shown.
+    #[test]
+    fn a_picture_opened_out_of_touch_is_on_its_way() {
+        let mut pictures = Pictures::new(true);
+        let now = Instant::now();
+        let done = pictures.named(HOST, vec![named(5, 1.0)], true, now);
+        assert_eq!(words(&done), ["begin 5"]);
+        pictures.view(HOST, SESSION, 5, now);
+        pictures.interrupted(HOST, now);
+        pictures.named(HOST, vec![named(5, 1.0)], false, now);
+        assert_eq!(pictures.viewed().map(|viewed| viewed.what), Some(ViewedWhat::Coming { part: None }));
+        assert_eq!(words(&pictures.named(HOST, vec![named(5, 1.0)], true, now)), ["begin 5"]);
     }
 
     /// What is looked at is named for as long as it is: the screen may
@@ -1324,7 +1524,7 @@ mod tests {
         assert_eq!(pictures.viewed().map(|viewed| viewed.what), drawn);
 
         assert!(pictures.named(HOST, Vec::new(), true, now).is_empty());
-        assert!(pictures.trimmed(true).is_empty(), "named by the viewer");
+        assert!(pictures.trimmed(true, now).is_empty(), "named by the viewer");
         assert_eq!(pictures.viewed().map(|viewed| viewed.what), drawn);
         assert_eq!(words(&pictures.view_closed(now)), ["dropped 1"], "and by nobody now");
     }
@@ -1390,9 +1590,9 @@ mod tests {
         // Six is scrolled out of what the phone holds.
         assert!(pictures.named(HOST, vec![named(5, 1.0)], true, now).is_empty(), "kept: it may come back");
 
-        assert_eq!(words(&pictures.trimmed(true)), ["dropped 2"]);
+        assert_eq!(words(&pictures.trimmed(true, now)), ["dropped 2"]);
         assert_eq!(here(&pictures, now), Some(1));
-        assert!(pictures.trimmed(false).is_empty());
+        assert!(pictures.trimmed(false, now).is_empty());
     }
 
     /// Another start of the daemon means other pictures under the same

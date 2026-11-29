@@ -289,17 +289,23 @@ impl HostLink {
     }
 
     /// The picture under the finger (MB16): at `col` cells from the left
-    /// edge — fractional — in the middle of absolute row `row`. The one
-    /// drawn on top there, if the phone shows pictures and knows of it.
-    pub fn picture_at(&self, session: SessionId, col: f32, row: u64) -> Option<u64> {
+    /// edge — fractional — and `down` of a cell from the top of absolute
+    /// row `row`. The one drawn on top there among those a person sees:
+    /// one the phone draws nothing for — not heard of yet, or gone at the
+    /// daemon — hides none that is there.
+    pub fn picture_at(&self, session: SessionId, col: f32, row: u64, down: f32) -> Option<u64> {
         let host = self.fingerprint;
         self.showing(session, |showing| {
             let cell = showing.cell?;
             let cell = (cell.width, cell.height);
-            // Counted from the row itself: the point is half a cell down.
-            let point = (col * cell.0, cell.1 / 2.0);
-            let image = place::under(&showing.replica.screen.images, point, row, cell)?.image;
-            self.pictures.read(|pictures, _| pictures.pointable(host, image)).then_some(image)
+            // Counted from the top of the row itself.
+            let point = (col * cell.0, down * cell.1);
+            // Under the model's lock, as `screen` reads them.
+            self.pictures.read(|pictures, _| {
+                let seen = |placement: &molf_proto::Placement| pictures.pointable(host, placement.image);
+                place::under_where(&showing.replica.screen.images, point, row, cell, seen)
+                    .map(|placement| placement.image)
+            })
         })?
     }
 

@@ -634,26 +634,72 @@ class CoreBridgeTest {
         assertTrue(heldWhenTold != null)
     }
 
-    /// MB16: a picture opened is over the terminal at once and the core is
-    /// told; what the viewer draws is the core's word, and only of the
-    /// picture opened now; Back closes the viewer and leaves the terminal;
-    /// a gesture is answered with where the picture lies.
+    /// The core says a picture of `session` is opened, as it does after
+    /// `pictureView`.
+    private fun opened(host: String, session: ULong, at: molf.core.PictureRect? = null) {
+        core.viewed = molf.core.ViewedPicture(host, session, 5u, molf.core.ViewedWhat.Here(9u, 200u, 100u), null, at)
+        listener.pictureViewChanged()
+    }
+
+    /// MB16: a tap on a picture tells the core, and the viewer is there
+    /// when the core says so — what it draws is the core's word; Back
+    /// closes the viewer and leaves the terminal; a gesture is answered
+    /// with where the picture lies.
     @Test
     fun aPictureOpensInTheViewerAndBackClosesIt() {
         showTerminal("a", 1u)
         core.calls.clear()
         bridge.terminal.viewPicture(5u)
-        assertEquals(5uL, state.viewing)
         assertEquals(listOf("pictureView a 1 5"), core.calls)
+        assertNull("the core has not said so yet", bridge.viewed.value)
         val at = molf.core.PictureRect(0f, 10f, 100f, 50f)
-        core.viewed = molf.core.ViewedPicture(5u, molf.core.ViewedWhat.Here(9u, 200u, 100u), null, at)
-        listener.pictureViewChanged()
+        opened("a", 1u, at)
         assertEquals(core.viewed, bridge.viewed.value)
         assertEquals(at, bridge.viewer.zoomed(2f, 50f, 25f))
         core.calls.clear()
         assertTrue(bridge.back())
-        assertNull(state.viewing)
         assertEquals(Screen.Terminal("a", 1u), state.screen)
+        assertEquals(listOf("pictureViewClosed"), core.calls)
+        listener.pictureViewChanged()
+        assertNull(bridge.viewed.value)
+    }
+
+    /// Whether a picture is opened is the core's word alone: it closes the
+    /// viewer itself when the picture's daemon started anew, and then
+    /// there is none here either — and Back is the terminal's again.
+    @Test
+    fun theViewerGoesWhenTheCoreClosesIt() {
+        showTerminal("a", 1u)
+        opened("a", 1u)
+        core.viewed = null
+        listener.pictureViewChanged()
+        assertNull(bridge.viewed.value)
+        core.calls.clear()
+        assertTrue(bridge.back())
+        assertEquals(Screen.Home, state.screen)
+        assertEquals(listOf("detach a 1"), core.calls)
+    }
+
+    /// The viewer is over the terminal it was opened from: another screen
+    /// in front by any way — a notification's session here — closes it,
+    /// and one the core opens after its terminal left is closed as it is
+    /// heard of.
+    @Test
+    fun anotherScreenInFrontClosesTheViewer() {
+        core.hosts = listOf(host("a"))
+        listener.hostsChanged()
+        showTerminal("a", 1u)
+        opened("a", 1u)
+        core.calls.clear()
+        bridge.openFromNotification("a", 2u)
+        assertTrue("${core.calls}", "pictureViewClosed" in core.calls)
+        listener.pictureViewChanged()
+        assertNull(bridge.viewed.value)
+
+        // The tap went to the core, and its answer came after the screen
+        // had changed.
+        core.calls.clear()
+        opened("a", 1u)
         assertEquals(listOf("pictureViewClosed"), core.calls)
     }
 
@@ -973,7 +1019,7 @@ private class ScriptedCore : CoreInterface {
     override fun pictureUndecodable(picture: ULong) { calls += "pictureUndecodable $picture" }
     override fun memoryTrimmed() { calls += "memoryTrimmed" }
     var pictureAt: ULong? = null
-    override fun pictureAt(host: String, session: ULong, col: Float, row: ULong): ULong? = pictureAt
+    override fun pictureAt(host: String, session: ULong, col: Float, row: ULong, down: Float): ULong? = pictureAt
     /// What the viewer draws, as the script has it now.
     var viewed: molf.core.ViewedPicture? = null
     override fun pictureView(host: String, session: ULong, image: ULong) { calls += "pictureView $host $session $image" }
@@ -993,7 +1039,10 @@ private class ScriptedCore : CoreInterface {
         calls += "pictureViewToggled $x,$y"
         return viewed
     }
-    override fun pictureViewClosed() { calls += "pictureViewClosed" }
+    override fun pictureViewClosed() {
+        calls += "pictureViewClosed"
+        viewed = null
+    }
     override fun pictureViewed(): molf.core.ViewedPicture? = viewed
     var imagesShown = true
     override fun showImages(): Boolean = imagesShown

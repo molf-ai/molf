@@ -121,18 +121,32 @@ pub fn detail(placement: &Placement, cell: (f32, f32)) -> Option<f32> {
 /// highest layer, and within it the later of `placements`, which is the
 /// order a frame draws them in. A picture is where its pixels are shown,
 /// not all over the cells it covers.
-pub fn under(placements: &[Placement], (x, y): (f32, f32), top: u64, cell: (f32, f32)) -> Option<&Placement> {
+///
+/// A picture under the cells' backgrounds is not pointed at (D365): it is
+/// the wallpaper of whatever stands over it, and one that fills the screen
+/// would take every click meant for the text.
+pub fn under(placements: &[Placement], point: (f32, f32), top: u64, cell: (f32, f32)) -> Option<&Placement> {
+    under_where(placements, point, top, cell, |_| true)
+}
+
+/// [`under`], among the placements `seen` says a person sees: a client
+/// that draws nothing for some of them — a picture it has not got, one the
+/// daemon has no more — leaves those out before the top one is chosen, or
+/// what is not there would hide what is.
+pub fn under_where(
+    placements: &[Placement],
+    (x, y): (f32, f32),
+    top: u64,
+    cell: (f32, f32),
+    seen: impl Fn(&Placement) -> bool,
+) -> Option<&Placement> {
     let within = |placement: &&Placement| {
         let shown = place(placement, top, cell).shown;
         x >= shown.x && x < shown.x + shown.width && y >= shown.y && y < shown.y + shown.height
     };
-    let height = |placement: &Placement| match layer(placement.z) {
-        Layer::BelowBackground => 0,
-        Layer::BelowText => 1,
-        Layer::OverText => 2,
-    };
+    let pointed = |placement: &&Placement| layer(placement.z) != Layer::BelowBackground && seen(placement);
     // The last of the highest: `max_by_key` keeps the later of equals.
-    placements.iter().filter(within).max_by_key(|placement| height(placement))
+    placements.iter().filter(pointed).filter(within).max_by_key(|placement| layer(placement.z) == Layer::OverText)
 }
 
 #[cfg(test)]
@@ -246,6 +260,18 @@ mod tests {
             Some(3),
             "the later of a layer"
         );
+
+        // What the client draws nothing for hides nothing.
+        let seen = |x: f32, seen: fn(&Placement) -> bool| {
+            under_where(&all, (x, 10.0), 12, cell, seen).map(|placement| placement.image)
+        };
+        assert_eq!(seen(55.0, |placement| placement.image != 2), Some(3));
+        assert_eq!(seen(85.0, |placement| placement.image == 1), None);
+        // Under the cells' backgrounds a picture is wallpaper: not pointed
+        // at, and the one over it is.
+        let wallpaper = Placement { image: 4, z: i32::MIN, ..placement() };
+        assert_eq!(under(&[wallpaper], (35.0, 10.0), 12, cell), None);
+        assert_eq!(under(&[below, wallpaper], (35.0, 10.0), 12, cell).map(|p| p.image), Some(1));
 
         // Seen from row 13, its first row is above the frame: the second
         // is at the top, and a point above the frame is in no picture.

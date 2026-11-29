@@ -397,21 +397,28 @@ impl<O: Copy + Eq + Hash, T> ImageStore<O, T> {
         }
     }
 
-    /// The holder kept less of a picture than it needs now — a reduced
-    /// copy of one that is drawn larger since. What it held is let go, and
-    /// the picture is asked for as if named for the first time; how long
-    /// it has been coming stays, so its frame stands at once. Nothing
-    /// happens to a picture that is not held.
-    pub fn renew(&mut self, origin: O, image: u64) {
-        let Some(entry) = self.entries.get_mut(&(origin, image)) else { return };
-        if !matches!(entry.state, State::Held { .. }) {
-            return;
+    /// The holder made another copy of a picture it holds — a more
+    /// detailed one, of a picture drawn larger since it was reduced. The
+    /// new copy takes the place of the old, which is let go; the picture
+    /// was held all the while, so nothing of it left the screen. A picture
+    /// not held any more has no place to take: the new copy is let go, and
+    /// the answer is `false`.
+    pub fn replace(&mut self, origin: O, image: u64, picture: T, cost: usize) -> bool {
+        match self.entries.get_mut(&(origin, image)) {
+            Some(entry) if matches!(entry.state, State::Held { .. }) => {
+                if let State::Held { picture: old, .. } =
+                    std::mem::replace(&mut entry.state, State::Held { picture, cost })
+                {
+                    self.dropped.push(old);
+                }
+                self.keep_within_budget();
+                true
+            }
+            _ => {
+                self.dropped.push(picture);
+                false
+            }
         }
-        if let State::Held { picture, .. } = std::mem::replace(&mut entry.state, State::New) {
-            self.dropped.push(picture);
-        }
-        entry.asking = self.askings;
-        self.askings += 1;
     }
 
     pub fn get(&self, origin: O, image: u64) -> Look<'_, T> {
@@ -766,29 +773,28 @@ mod tests {
         assert_eq!(dropped, ["three", "two"]);
     }
 
-    /// A holder that kept a reduced copy and needs more of the picture
-    /// lets its copy go and has the picture asked for anew — once, and
-    /// only of a picture it holds.
+    /// A holder that kept a reduced copy and made a better one puts it
+    /// in the old one's place: the old is handed back, the picture is held
+    /// throughout. Of a picture not held, the new copy is handed back.
     #[test]
-    fn a_picture_renewed_is_let_go_and_asked_for_again() {
+    fn a_better_copy_takes_the_place_of_the_one_held() {
         let mut store = Store::new(1000);
         let now = Instant::now();
         store.show([want(1, Rank::OnView)], now);
-        store.renew(1, 1);
-        assert_eq!(asks(&mut store).len(), 1, "not held yet: asked for as it was, once");
-        store.show([], now);
-        store.show([want(1, Rank::OnView)], now);
+        assert!(!store.replace(1, 1, "early", 10), "not held yet");
+        assert_eq!(store.take_dropped(), ["early"]);
         fetch(&mut store, 1, 8, "small", 10);
 
-        store.renew(1, 1);
+        assert!(store.replace(1, 1, "large", 40));
         assert_eq!(store.take_dropped(), ["small"]);
-        assert!(matches!(store.get(1, 1), Look::Coming { got: 0, size: None, .. }), "{:?}", store.get(1, 1));
-        let begins = asks(&mut store);
-        assert!(matches!(begins[..], [Ask { tag: Tag::Begin { image: 1, .. }, .. }]), "{begins:?}");
-        store.renew(1, 1);
-        assert!(store.take_dropped().is_empty(), "on its way already");
-        store.renew(1, 2);
-        assert!(asks(&mut store).is_empty(), "one nobody named is none to renew");
+        assert!(matches!(store.get(1, 1), Look::Held(&"large")), "{:?}", store.get(1, 1));
+        assert!(asks(&mut store).is_empty(), "nothing is asked of the daemon for it");
+        // What it costs now is what the budget counts.
+        store.set_budget(20);
+        store.show([], now);
+        assert_eq!(store.take_dropped(), ["large"]);
+        assert!(!store.replace(1, 2, "other", 10), "one nobody named");
+        assert_eq!(store.take_dropped(), ["other"]);
     }
 
     /// Keys are a daemon's own: the same number from two daemons is two

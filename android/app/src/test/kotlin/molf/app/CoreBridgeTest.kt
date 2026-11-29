@@ -612,6 +612,34 @@ class CoreBridgeTest {
         assertEquals(listOf("setShowImages false"), core.calls)
     }
 
+    /// A copy is among the held ones before the core hears it was made:
+    /// the frame the core's word leads to cannot come before its bitmap.
+    @Test
+    fun aCopyIsHeldBeforeTheCoreHearsOfIt() {
+        var heldWhenTold: android.graphics.Bitmap? = null
+        val core = object : CoreInterface by this.core {
+            override fun pictureDecoded(picture: ULong, bytes: ULong) {
+                heldWhenTold = pictures?.get(picture)
+            }
+            var pictures: Pictures? = null
+        }
+        // Decoded on a thread of its own, as in the app, with a main
+        // thread that never gets to run what is posted to it.
+        val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val pictures = Pictures(CoroutineScope(pool.asCoroutineDispatcher()), onMain = {})
+        core.pictures = pictures
+        pictures.arrived(core, 7u, png(8, 4), 1u)
+        pool.shutdown()
+        assertTrue(pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(heldWhenTold != null)
+    }
+
+    @Test
+    fun memoryAskedBackIsTheCoresToFree() {
+        bridge.memoryTrimmed()
+        assertEquals(listOf("memoryTrimmed"), core.calls)
+    }
+
     @Test
     fun aPhoneThatShowsNoPicturesStartsThatWay() {
         val core = ScriptedCore().apply { imagesShown = false }
@@ -920,6 +948,7 @@ private class ScriptedCore : CoreInterface {
     }
     override fun pictureDecoded(picture: ULong, bytes: ULong) { calls += "pictureDecoded $picture $bytes" }
     override fun pictureUndecodable(picture: ULong) { calls += "pictureUndecodable $picture" }
+    override fun memoryTrimmed() { calls += "memoryTrimmed" }
     var imagesShown = true
     override fun showImages(): Boolean = imagesShown
     override fun setShowImages(show: Boolean) { calls += "setShowImages $show" }

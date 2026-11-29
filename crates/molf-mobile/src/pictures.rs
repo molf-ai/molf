@@ -14,7 +14,8 @@
 //!   screenshot of a desk's display is four times the pixels of the phone's
 //!   whole screen, and thirty megabytes a picture is what Android kills an
 //!   app over. Drawn larger later, the picture is asked for again, and the
-//!   copy held stands in until the better one is there ([`Pictures::stale`]).
+//!   copy held stays until the better one takes its place
+//!   ([`Pictures::better`]).
 //!
 //! [`Pictures`] is the rules: no lock, no socket, no clock — the time is
 //! handed in, and what is to be done comes back as [`Do`]. [`Carrier`]
@@ -22,7 +23,7 @@
 //! interface.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -54,14 +55,22 @@ const BUDGET: usize = 64 * 1024 * 1024;
 /// is reduced until it is under this, whatever the drawing would like.
 const MOST_PIXELS: u64 = 16 * 1024 * 1024;
 
+/// The longest side one copy has. A bitmap is drawn as one texture, and
+/// 8192 is what every graphics device allows of a texture's side: a tall
+/// picture — a page 1080 by 15 000 — is within [`MOST_PIXELS`] and would
+/// still not be drawn.
+const MOST_SIDE: u32 = 8192;
+
 /// The parts a picture's way is told in: a frame's bar moves by a
 /// thirty-second, not by every piece that came.
 const STEPS: f32 = 32.0;
 
-/// The interface's copy of a picture: its number there, the picture's own
-/// size as the daemon said it, and by how much each side was reduced.
+/// The interface's copy of a picture: whose it is, its number there, the
+/// picture's own size as the daemon said it, and by how much each side
+/// was reduced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Kept {
+    host: Fingerprint,
     pub(crate) picture: u64,
     width: u32,
     height: u32,
@@ -81,16 +90,26 @@ pub(crate) struct Named {
     pub(crate) detail: f32,
 }
 
+/// Which asking an answer is of: a picture is asked for to be shown, and
+/// — `better` — a second time for a more detailed copy of one that is
+/// held. The two are two stores' and share no tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Asked {
+    pub(crate) better: bool,
+    pub(crate) tag: Tag,
+}
+
 /// What the rules want done.
 #[derive(Debug)]
 pub(crate) enum Do {
-    /// A call to `host`; its answer comes back under `tag`, or is nobody's.
-    Call { host: Fingerprint, call: Call, tag: Option<Tag> },
+    /// A call to `host`; its answer comes back as `asked`, or is nobody's.
+    Call { host: Fingerprint, call: Call, asked: Option<Asked> },
     /// The interface makes its copy of `picture` from `png`, each side
     /// reduced by `reduction`.
     Decode { picture: u64, png: Vec<u8>, reduction: u32 },
-    /// The interface lets its copy go.
-    Dropped { picture: u64 },
+    /// The interface lets its copy go: a copy of `host`'s picture, or one
+    /// the rules never knew whose.
+    Dropped { host: Option<Fingerprint>, picture: u64 },
     /// The session's screen draws other pictures than it did.
     Redraw { host: Fingerprint, session: SessionId },
 }
@@ -107,20 +126,38 @@ enum Seen {
     Picture(Kept),
 }
 
+/// A copy the interface is making.
+struct Decoding {
+    host: Fingerprint,
+    image: u64,
+    kept: Kept,
+    /// For the place of a coarser copy that is held.
+    better: bool,
+}
+
 pub(crate) struct Pictures {
     store: ImageStore<Fingerprint, Kept>,
+    /// The pictures asked for a second time: held, and drawn larger than
+    /// their copy was made for. A store of its own, so that the copy held
+    /// stays held — and drawn — whatever becomes of the second asking: a
+    /// connection lost, a file the phone cannot decode at that size, a
+    /// picture gone meanwhile. It keeps nothing: what it fetches takes the
+    /// old copy's place in `store`.
+    better: ImageStore<Fingerprint, ()>,
     /// The start of its daemon each host's pictures are of
     /// (`ServerHello::run`): a key means the same picture only within one.
     runs: HashMap<Fingerprint, String>,
     /// What each host's screens name now, as its thread last said.
     named: HashMap<Fingerprint, Vec<Named>>,
-    /// The person's switch: off, nothing is asked for, kept or drawn.
+    /// The hosts whose daemons can be asked now: their links serve.
+    asking: HashSet<Fingerprint>,
+    /// The person's switch: off, nothing is asked for, drawn or kept.
     shown: bool,
+    /// Android asked for memory back (`onTrimMemory`): until the app is
+    /// in front again, nothing is kept but what the screens name.
+    trimmed: bool,
     /// Copies the interface is making, by their numbers.
-    decoding: HashMap<u64, (Fingerprint, u64, Kept)>,
-    /// Copies less detailed than is drawn now, kept for the eye until the
-    /// picture has come again.
-    stale: HashMap<(Fingerprint, u64), Kept>,
+    decoding: HashMap<u64, Decoding>,
     /// The next copy's number.
     copies: u64,
 }
@@ -128,13 +165,17 @@ pub(crate) struct Pictures {
 /// By how much each side of a picture is reduced as it is decoded: the
 /// largest power of two — what Android's decoder reduces by — that leaves
 /// at least a pixel of the picture to every pixel drawn, and then as much
-/// more as brings the copy under [`MOST_PIXELS`].
+/// more as brings the copy under [`MOST_PIXELS`] and [`MOST_SIDE`].
 fn reduction(width: u32, height: u32, detail: f32) -> u32 {
     let mut by: u32 = 1;
     while by < 1 << 15 && (by * 2) as f32 <= detail {
         by *= 2;
     }
-    while by < 1 << 15 && u64::from(width.div_ceil(by)) * u64::from(height.div_ceil(by)) > MOST_PIXELS {
+    let fits = |by: u32| {
+        let (width, height) = (width.div_ceil(by), height.div_ceil(by));
+        width.max(height) <= MOST_SIDE && u64::from(width) * u64::from(height) <= MOST_PIXELS
+    };
+    while by < 1 << 15 && !fits(by) {
         by *= 2;
     }
     by
@@ -154,39 +195,69 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
 
 impl Pictures {
     pub(crate) fn new(shown: bool) -> Self {
-        Self {
-            store: ImageStore::new(BUDGET),
+        let mut pictures = Self {
+            store: ImageStore::new(0),
+            better: ImageStore::new(0),
             runs: HashMap::new(),
             named: HashMap::new(),
+            asking: HashSet::new(),
             shown,
+            trimmed: false,
             decoding: HashMap::new(),
-            stale: HashMap::new(),
             copies: 0,
-        }
+        };
+        pictures.store.set_budget(pictures.spare());
+        pictures
     }
 
-    /// The person's switch moved.
+    /// What may be kept of pictures no screen names: nothing while the
+    /// person shows none or Android wants memory back.
+    fn spare(&self) -> usize {
+        if self.shown && !self.trimmed { BUDGET } else { 0 }
+    }
+
+    /// The person's switch moved. Off, what was on its way is cancelled
+    /// and every copy is let go: pictures nobody is shown are not worth a
+    /// megabyte.
     pub(crate) fn set_shown(&mut self, shown: bool, now: Instant) -> Vec<Do> {
         if self.shown == shown {
             return Vec::new();
         }
         self.shown = shown;
-        let mut done = self.tell(now);
+        self.store.set_budget(self.spare());
+        let mut done = Vec::new();
         // Every screen that names a picture draws it now, or no more.
         for (host, named) in &self.named {
             for named in named {
                 redraw(&mut done, *host, named.session);
             }
         }
+        done.extend(self.tell(now));
         done
     }
 
-    /// What `host`'s screens name now — all of it, every time.
-    pub(crate) fn named(&mut self, host: Fingerprint, named: Vec<Named>, now: Instant) -> Vec<Do> {
+    /// Android asked for memory back, or — `false` — the app is in front
+    /// again. Asked, the copies no screen names go at once.
+    pub(crate) fn trimmed(&mut self, trimmed: bool) -> Vec<Do> {
+        self.trimmed = trimmed;
+        self.store.set_budget(self.spare());
+        let mut done = Vec::new();
+        self.go_on(&mut done);
+        done
+    }
+
+    /// What `host`'s screens name now — all of it, every time — and
+    /// whether its daemon can be asked for them: its link serves.
+    pub(crate) fn named(&mut self, host: Fingerprint, named: Vec<Named>, serving: bool, now: Instant) -> Vec<Do> {
         if named.is_empty() {
             self.named.remove(&host);
         } else {
             self.named.insert(host, named);
+        }
+        if serving {
+            self.asking.insert(host);
+        } else {
+            self.asking.remove(&host);
         }
         self.tell(now)
     }
@@ -203,11 +274,13 @@ impl Pictures {
     }
 
     /// The connection to `host` is gone: what was on its way is asked for
-    /// again over the next one, and its screens name nothing until then;
-    /// what is held is drawn meanwhile.
+    /// again over the next one, and nothing is asked until then. Its
+    /// screens go on naming their pictures: those held are on the screen
+    /// still, and are kept whatever they weigh.
     pub(crate) fn interrupted(&mut self, host: Fingerprint, now: Instant) -> Vec<Do> {
         self.store.interrupted(host);
-        self.named.remove(&host);
+        self.better.interrupted(host);
+        self.asking.remove(&host);
         self.tell(now)
     }
 
@@ -215,54 +288,82 @@ impl Pictures {
     pub(crate) fn forget(&mut self, host: Fingerprint, now: Instant) -> Vec<Do> {
         self.runs.remove(&host);
         self.named.remove(&host);
+        self.asking.remove(&host);
         self.forget_pictures(host);
         self.tell(now)
     }
 
     fn forget_pictures(&mut self, host: Fingerprint) {
         self.store.forget(host);
+        self.better.forget(host);
         // A copy being made of one of them is nobody's when it is done
         // (`decoded`): the same key may be another picture by then.
-        self.decoding.retain(|_, (of, ..)| *of != host);
+        self.decoding.retain(|_, decoding| decoding.host != host);
     }
 
-    /// The daemon's answer to the call handed out under `tag`.
-    pub(crate) fn answered(&mut self, host: Fingerprint, tag: Tag, result: CallResult, now: Instant) -> Vec<Do> {
-        let (Tag::Begin { image, .. } | Tag::Chunk { image, .. }) = tag;
-        let before = self.seen(host, image, now);
-        self.store.answered(host, tag, result);
+    /// The daemon's answer to the call handed out as `asked`.
+    pub(crate) fn answered(&mut self, host: Fingerprint, asked: Asked, result: CallResult, now: Instant) -> Vec<Do> {
         let mut done = Vec::new();
-        self.go_on(&mut done);
+        if asked.better {
+            // Nothing of it is drawn until it is there whole and decoded.
+            self.better.answered(host, asked.tag, result);
+            self.go_on(&mut done);
+            return done;
+        }
+        let (Tag::Begin { image, .. } | Tag::Chunk { image, .. }) = asked.tag;
+        let before = self.seen(host, image, now);
+        self.store.answered(host, asked.tag, result);
         // Most pieces move nothing a person sees: the first 150 ms draw
         // nothing at all, and the bar moves by a step.
         if step(&before) != step(&self.seen(host, image, now)) {
             self.redraw_named(&mut done, host, image);
         }
+        self.go_on(&mut done);
         done
     }
 
     /// The interface made its copy `picture`, which weighs `bytes`.
-    pub(crate) fn decoded(&mut self, picture: u64, bytes: u64) -> Vec<Do> {
-        let Some((host, image, kept)) = self.decoding.remove(&picture) else {
+    pub(crate) fn decoded(&mut self, picture: u64, bytes: u64, now: Instant) -> Vec<Do> {
+        let Some(Decoding { host, image, kept, better }) = self.decoding.remove(&picture) else {
             // Of a host forgotten meanwhile, or of nothing this core asked
             // for: not kept on either side.
-            return vec![Do::Dropped { picture }];
+            return vec![Do::Dropped { host: None, picture }];
         };
-        // One the store forgot meanwhile comes back among its dropped.
-        self.store.hold(host, image, kept, usize::try_from(bytes).unwrap_or(usize::MAX));
+        let cost = usize::try_from(bytes).unwrap_or(usize::MAX);
+        // A copy the store has no place for any more — the picture was
+        // forgotten meanwhile — comes back among its dropped.
+        if better {
+            self.store.replace(host, image, kept, cost);
+            // The second asking is over, whichever way.
+            self.better.hold(host, image, (), 0);
+        } else {
+            self.store.hold(host, image, kept, cost);
+        }
         let mut done = Vec::new();
-        self.go_on(&mut done);
+        // The screen first, the old copy's end after it: a frame that
+        // still names the old one finds it.
         self.redraw_named(&mut done, host, image);
+        // Drawn larger while this copy was being made, it is too coarse
+        // the moment it is there.
+        self.improve(now, &mut done);
+        self.go_on(&mut done);
         done
     }
 
     /// The interface could make nothing of `picture`.
     pub(crate) fn undecodable(&mut self, picture: u64) -> Vec<Do> {
-        let Some((host, image, _)) = self.decoding.remove(&picture) else { return Vec::new() };
-        self.store.unusable(host, image);
+        let Some(Decoding { host, image, better, .. }) = self.decoding.remove(&picture) else { return Vec::new() };
         let mut done = Vec::new();
+        if better {
+            // The copy held is as good as this phone makes of it: it
+            // stays, and the picture is not asked for a third time while
+            // it is named.
+            self.better.unusable(host, image);
+        } else {
+            self.store.unusable(host, image);
+            self.redraw_named(&mut done, host, image);
+        }
         self.go_on(&mut done);
-        self.redraw_named(&mut done, host, image);
         done
     }
 
@@ -274,7 +375,7 @@ impl Pictures {
             return None;
         }
         let waiting = |named: &Named| match self.store.get(host, named.image) {
-            Look::Coming { since, .. } if !self.stale.contains_key(&(host, named.image)) => Some(since + SHOWN_AFTER),
+            Look::Coming { since, .. } => Some(since + SHOWN_AFTER),
             _ => None,
         };
         self.named.get(&host)?.iter().filter_map(waiting).filter(|due| *due > now).min()
@@ -329,11 +430,10 @@ impl Pictures {
         }
         match self.store.get(host, image) {
             Look::Held(kept) => Seen::Picture(*kept),
-            Look::Coming { since, got, size } => match self.stale.get(&(host, image)) {
-                Some(kept) => Seen::Picture(*kept),
-                None if now < since + SHOWN_AFTER => Seen::Nothing,
-                None => Seen::Frame(size.filter(|size| *size > 0).map(|size| got as f32 / size as f32)),
-            },
+            Look::Coming { since, .. } if now < since + SHOWN_AFTER => Seen::Nothing,
+            Look::Coming { got, size, .. } => {
+                Seen::Frame(size.filter(|size| *size > 0).map(|size| got as f32 / size as f32))
+            }
             Look::Unusable => Seen::Empty,
             // Gone: the next screen will not name it. Unknown: its host's
             // thread has not said it yet, and will.
@@ -347,13 +447,31 @@ impl Pictures {
         named.map(|named| named.detail).min_by(f32::total_cmp).unwrap_or(1.0)
     }
 
+    /// Whether the copy held of a picture is less detailed than the
+    /// picture is drawn now. The one place that says so: asked whenever
+    /// what is named moves and whenever a copy arrives.
+    fn coarse(&self, host: Fingerprint, image: u64, kept: &Kept) -> bool {
+        reduction(kept.width, kept.height, self.detail(host, image)) < kept.reduction
+    }
+
+    /// Whether a picture of `host` is being made into its first copy.
+    fn being_made(&self, host: Fingerprint, image: u64) -> bool {
+        self.decoding.values().any(|decoding| !decoding.better && (decoding.host, decoding.image) == (host, image))
+    }
+
     /// Everything every host's screens name is told to the store anew — it
-    /// is what the store's "named no more" means — and a copy too coarse
-    /// for how its picture is drawn now is given up for a better one.
+    /// is what the store's "named no more" means. Of a host that cannot be
+    /// asked, only what is here already: held, it stays named and so
+    /// kept; the rest waits for the link.
     fn tell(&mut self, now: Instant) -> Vec<Do> {
         let mut wanted: Vec<Wanted<Fingerprint>> = Vec::new();
         for (host, named) in self.named.iter().filter(|_| self.shown) {
-            wanted.extend(named.iter().map(|named| Wanted {
+            let here = |named: &&Named| {
+                self.asking.contains(host)
+                    || matches!(self.store.get(*host, named.image), Look::Held(_))
+                    || self.being_made(*host, named.image)
+            };
+            wanted.extend(named.iter().filter(here).map(|named| Wanted {
                 origin: *host,
                 session: named.session,
                 image: named.image,
@@ -361,39 +479,53 @@ impl Pictures {
                 set: named.set,
             }));
         }
-        let coarse: Vec<(Fingerprint, u64, Kept)> = wanted
-            .iter()
-            .filter_map(|wanted| match self.store.get(wanted.origin, wanted.image) {
-                Look::Held(kept) => Some((wanted.origin, wanted.image, *kept)),
-                _ => None,
-            })
-            .filter(|(host, image, kept)| {
-                reduction(kept.width, kept.height, self.detail(*host, *image)) < kept.reduction
-            })
-            .collect();
         let mut done: Vec<Do> =
-            self.store.show(wanted, now).into_iter().map(|(host, call)| Do::Call { host, call, tag: None }).collect();
-        for (host, image, kept) in coarse {
-            self.stale.insert((host, image), kept);
-            self.store.renew(host, image);
-        }
+            self.store.show(wanted, now).into_iter().map(|(host, call)| Do::Call { host, call, asked: None }).collect();
+        self.improve(now, &mut done);
         self.go_on(&mut done);
         done
     }
 
-    /// The calls the store wants made, the pictures that came whole handed
+    /// The pictures held more coarsely than they are drawn now are asked
+    /// for again — all of them, every time, as `tell` names the rest.
+    fn improve(&mut self, now: Instant, done: &mut Vec<Do>) {
+        let mut wanted: Vec<Wanted<Fingerprint>> = Vec::new();
+        for (host, named) in self.named.iter().filter(|(host, _)| self.shown && self.asking.contains(host)) {
+            for named in named {
+                let coarse = match self.store.get(*host, named.image) {
+                    Look::Held(kept) => self.coarse(*host, named.image, kept),
+                    _ => false,
+                };
+                if coarse {
+                    wanted.push(Wanted {
+                        origin: *host,
+                        session: named.session,
+                        image: named.image,
+                        rank: named.rank,
+                        set: named.set,
+                    });
+                }
+            }
+        }
+        let given_up = self.better.show(wanted, now);
+        done.extend(given_up.into_iter().map(|(host, call)| Do::Call { host, call, asked: None }));
+    }
+
+    /// The calls the stores want made, the pictures that came whole handed
     /// on to be decoded, and the copies nobody needs let go. After
-    /// anything the store was told.
+    /// anything a store was told.
     fn go_on(&mut self, done: &mut Vec<Do>) {
         while let Some(ask) = self.store.ask() {
-            done.push(Do::Call { host: ask.origin, call: ask.call, tag: Some(ask.tag) });
+            let asked = Some(Asked { better: false, tag: ask.tag });
+            done.push(Do::Call { host: ask.origin, call: ask.call, asked });
+        }
+        while let Some(ask) = self.better.ask() {
+            let asked = Some(Asked { better: true, tag: ask.tag });
+            done.push(Do::Call { host: ask.origin, call: ask.call, asked });
         }
         for (host, image, fetched) in self.store.take_fetched() {
-            match self.copy_of(host, image, &fetched) {
-                Ok(kept) => {
-                    self.decoding.insert(kept.picture, (host, image, kept));
-                    done.push(Do::Decode { picture: kept.picture, png: fetched.bytes, reduction: kept.reduction });
-                }
+            match self.reduced(host, image, &fetched) {
+                Ok(reduction) => self.decode(done, (host, image), fetched, reduction, false),
                 Err(why) => {
                     tracing::warn!(host = %host.short(), image, "a picture cannot be shown: {why}");
                     self.store.unusable(host, image);
@@ -401,25 +533,33 @@ impl Pictures {
                 }
             }
         }
-        // A coarse copy stands in only while its picture is on its way
-        // again: there, gone, unusable or named no more, it has no place.
-        let over: Vec<(Fingerprint, u64)> = self
-            .stale
-            .keys()
-            .filter(|(host, image)| !matches!(self.store.get(*host, *image), Look::Coming { .. }))
-            .copied()
-            .collect();
-        let mut dropped = self.store.take_dropped();
-        dropped.extend(over.iter().filter_map(|key| self.stale.remove(key)));
-        // The store lets a copy go the moment it is renewed; the interface
-        // hears of it when the copy stops standing in.
-        dropped.retain(|kept| !self.stale.values().any(|stale| stale.picture == kept.picture));
-        done.extend(dropped.into_iter().map(|kept| Do::Dropped { picture: kept.picture }));
+        for (host, image, fetched) in self.better.take_fetched() {
+            let held = match self.store.get(host, image) {
+                Look::Held(kept) => Some(kept.reduction),
+                _ => None,
+            };
+            match (held, self.reduced(host, image, &fetched)) {
+                (Some(held), Ok(reduction)) if reduction < held => {
+                    self.decode(done, (host, image), fetched, reduction, true)
+                }
+                // Drawn smaller again meanwhile, or held no more: there is
+                // no better copy to make.
+                (_, Ok(_)) => self.better.hold(host, image, (), 0),
+                (_, Err(why)) => {
+                    tracing::warn!(host = %host.short(), image, "no better copy of a picture: {why}");
+                    self.better.unusable(host, image);
+                }
+            }
+        }
+        // It holds nothing of the interface's.
+        let _ = self.better.take_dropped();
+        let dropped = self.store.take_dropped();
+        done.extend(dropped.into_iter().map(|kept| Do::Dropped { host: Some(kept.host), picture: kept.picture }));
     }
 
-    /// The copy to make of a picture that came: numbered, and reduced to
-    /// what is drawn of it.
-    fn copy_of(&mut self, host: Fingerprint, image: u64, fetched: &Fetched) -> Result<Kept, &'static str> {
+    /// By how much the copy of a picture that came is reduced: to what is
+    /// drawn of it now.
+    fn reduced(&self, host: Fingerprint, image: u64, fetched: &Fetched) -> Result<u32, &'static str> {
         // A daemon sends PNG to every client that is not on its own
         // machine (`molf-server`, `Connection::afar`), which a phone never
         // is; the engine's raw pixels would want a decoder of ours here.
@@ -431,13 +571,23 @@ impl Pictures {
         if png_size(&fetched.bytes) != Some((fetched.width, fetched.height)) {
             return Err("a PNG of another size than was said");
         }
+        Ok(reduction(fetched.width, fetched.height, self.detail(host, image)))
+    }
+
+    /// Hands a picture that came to the interface, as a copy of a number
+    /// of its own.
+    fn decode(
+        &mut self,
+        done: &mut Vec<Do>,
+        (host, image): (Fingerprint, u64),
+        fetched: Fetched,
+        reduction: u32,
+        better: bool,
+    ) {
         self.copies += 1;
-        Ok(Kept {
-            picture: self.copies,
-            width: fetched.width,
-            height: fetched.height,
-            reduction: reduction(fetched.width, fetched.height, self.detail(host, image)),
-        })
+        let kept = Kept { host, picture: self.copies, width: fetched.width, height: fetched.height, reduction };
+        self.decoding.insert(kept.picture, Decoding { host, image, kept, better });
+        done.push(Do::Decode { picture: kept.picture, png: fetched.bytes, reduction });
     }
 
     fn redraw_named(&self, done: &mut Vec<Do>, host: Fingerprint, image: u64) {
@@ -468,43 +618,88 @@ fn step(seen: &Seen) -> (u8, u64) {
 
 /// How a call reaches a host's daemon: made by the host's thread for the
 /// connection it has, and answered to that thread.
-pub(crate) type Caller = Box<dyn Fn(Call, Option<Tag>) + Send>;
+pub(crate) type Caller = Box<dyn Fn(Call, Option<Asked>) + Send>;
+
+/// What a host's thread tells the interface of its pictures.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Tell {
+    /// `screen_changed` of this session.
+    Redraw(SessionId),
+    /// `picture_dropped` of this copy.
+    Dropped(u64),
+}
+
+/// Hands a word for the interface to a host's thread; `false` when the
+/// thread is no more.
+pub(crate) type Teller = Box<dyn Fn(Tell) -> bool + Send>;
+
+struct Held {
+    pictures: Pictures,
+    callers: HashMap<Fingerprint, Caller>,
+    threads: HashMap<Fingerprint, Teller>,
+}
 
 /// The rules under their lock, and what carries out their word.
 ///
 /// The lock is a leaf: nothing else of the core is taken under it, and it
 /// may be taken under a host's model (`HostLink::screen`). Calls are made
-/// under it — in the order the store decided them, so that a picture given
+/// under it — in the order the stores decided them, so that a picture given
 /// up and named again is cancelled before it is begun anew — which is safe
 /// because a caller only queues: the answer goes to the host's thread as a
-/// message. The interface is told after the lock is let go.
+/// message.
+///
+/// That a screen draws other pictures is said by the host's own thread,
+/// which says every other change of that screen too: the interface takes
+/// a snapshot when told, and told from two threads it could keep the older
+/// of two. A copy let go is said there as well, after the screen that
+/// stopped naming it. A file to decode is handed over from here, once the
+/// lock is let go: megabytes, and in no order with anything.
 pub(crate) struct Carrier {
-    held: Mutex<(Pictures, HashMap<Fingerprint, Caller>)>,
+    held: Mutex<Held>,
     listener: std::sync::Arc<dyn Listener>,
 }
 
 impl Carrier {
     pub(crate) fn new(shown: bool, listener: std::sync::Arc<dyn Listener>) -> Self {
-        Self { held: Mutex::new((Pictures::new(shown), HashMap::new())), listener }
+        let held = Held { pictures: Pictures::new(shown), callers: HashMap::new(), threads: HashMap::new() };
+        Self { held: Mutex::new(held), listener }
     }
 
     /// Something happened: the rules are told, with the time, and what
     /// they answer is done.
     pub(crate) fn act(&self, happened: impl FnOnce(&mut Pictures, Instant) -> Vec<Do>) {
+        self.carry(|held, now| happened(&mut held.pictures, now));
+    }
+
+    /// One lock for what happened and for what follows from it.
+    fn carry(&self, happened: impl FnOnce(&mut Held, Instant) -> Vec<Do>) {
         let told: Vec<Do> = {
             let mut held = self.held.lock();
-            let (pictures, callers) = &mut *held;
             let mut told = Vec::new();
-            for done in happened(pictures, Instant::now()) {
+            for done in happened(&mut held, Instant::now()) {
                 match done {
-                    Do::Call { host, call, tag } => {
+                    Do::Call { host, call, asked } => {
                         // No connection: the host's thread says so next
                         // (`interrupted`), and the call is asked anew then.
-                        if let Some(caller) = callers.get(&host) {
-                            caller(call, tag);
+                        if let Some(caller) = held.callers.get(&host) {
+                            caller(call, asked);
                         }
                     }
-                    other => told.push(other),
+                    // A host without a thread shows no screen.
+                    Do::Redraw { host, session } => {
+                        if let Some(thread) = held.threads.get(&host) {
+                            thread(Tell::Redraw(session));
+                        }
+                    }
+                    Do::Dropped { host, picture } => {
+                        let through = host.and_then(|host| held.threads.get(&host));
+                        // Nobody to say it in order: said from here, for
+                        // the copy is to be freed either way.
+                        if !through.is_some_and(|thread| thread(Tell::Dropped(picture))) {
+                            told.push(Do::Dropped { host, picture });
+                        }
+                    }
+                    decode @ Do::Decode { .. } => told.push(decode),
                 }
             }
             told
@@ -512,28 +707,46 @@ impl Carrier {
         for done in told {
             match done {
                 Do::Decode { picture, png, reduction } => self.listener.picture_arrived(picture, png, reduction),
-                Do::Dropped { picture } => self.listener.picture_dropped(picture),
-                Do::Redraw { host, session } => self.listener.screen_changed(host.to_string(), session.0),
-                Do::Call { .. } => {}
+                Do::Dropped { picture, .. } => self.listener.picture_dropped(picture),
+                Do::Call { .. } | Do::Redraw { .. } => {}
             }
         }
     }
 
     pub(crate) fn read<T>(&self, read: impl FnOnce(&Pictures, Instant) -> T) -> T {
-        read(&self.held.lock().0, Instant::now())
+        read(&self.held.lock().pictures, Instant::now())
+    }
+
+    /// The thread of `host` runs, and tells the interface through `teller`.
+    pub(crate) fn started(&self, host: Fingerprint, teller: Teller) {
+        self.held.lock().threads.insert(host, teller);
+    }
+
+    /// The thread of `host` ends, its connection with it. What it was
+    /// still to tell is its own to say before it goes (`Worker::run`).
+    pub(crate) fn ended(&self, host: Fingerprint) {
+        self.carry(|held, now| {
+            held.callers.remove(&host);
+            held.threads.remove(&host);
+            held.pictures.interrupted(host, now)
+        });
     }
 
     /// `host` has a connection, to the start `run` of its daemon, and
     /// `caller` makes calls over it.
     pub(crate) fn connected(&self, host: Fingerprint, run: &str, caller: Caller) {
-        self.held.lock().1.insert(host, caller);
-        self.act(|pictures, now| pictures.connected(host, run, now));
+        self.carry(|held, now| {
+            held.callers.insert(host, caller);
+            held.pictures.connected(host, run, now)
+        });
     }
 
     /// The connection of `host` is gone.
     pub(crate) fn interrupted(&self, host: Fingerprint) {
-        self.held.lock().1.remove(&host);
-        self.act(|pictures, now| pictures.interrupted(host, now));
+        self.carry(|held, now| {
+            held.callers.remove(&host);
+            held.pictures.interrupted(host, now)
+        });
     }
 
     /// How long until a screen of `host` is due a frame nothing else would
@@ -557,16 +770,22 @@ mod tests {
         Named { session: SESSION, image, rank: Rank::OnView, set: 1, detail }
     }
 
-    /// What was to be done, in words: a call by its kind and picture, a
-    /// copy by its number.
+    /// What was to be done, in words: a call by its kind and picture —
+    /// "again" when it is for a better copy — and a copy by its number.
     fn words(done: &[Do]) -> Vec<String> {
         let word = |done: &Do| match done {
-            Do::Call { call: Call::ImageBegin { image, .. }, tag: Some(_), .. } => format!("begin {image}"),
-            Do::Call { call: Call::ImageChunk { image, .. }, tag: Some(_), .. } => format!("piece of {image}"),
-            Do::Call { call: Call::ImageCancel { image, .. }, tag: None, .. } => format!("cancel {image}"),
+            Do::Call { call, asked: Some(asked), .. } => {
+                let again = if asked.better { " again" } else { "" };
+                match call {
+                    Call::ImageBegin { image, .. } => format!("begin {image}{again}"),
+                    Call::ImageChunk { image, .. } => format!("piece of {image}{again}"),
+                    other => panic!("not a call about a picture: {other:?}"),
+                }
+            }
+            Do::Call { call: Call::ImageCancel { image, .. }, asked: None, .. } => format!("cancel {image}"),
             Do::Call { call, .. } => panic!("not a call about a picture: {call:?}"),
             Do::Decode { picture, reduction, .. } => format!("decode {picture} by {reduction}"),
-            Do::Dropped { picture } => format!("dropped {picture}"),
+            Do::Dropped { picture, .. } => format!("dropped {picture}"),
             Do::Redraw { .. } => "redraw".to_string(),
         };
         done.iter().map(word).collect()
@@ -598,7 +817,7 @@ mod tests {
         while !done.is_empty() {
             let mut next = Vec::new();
             for one in done {
-                let Do::Call { host, call, tag: Some(tag) } = one else {
+                let Do::Call { host, call, asked: Some(asked) } = one else {
                     rest.push(one);
                     continue;
                 };
@@ -611,7 +830,7 @@ mod tests {
                     }
                     other => panic!("not a call about a picture: {other:?}"),
                 };
-                next.extend(pictures.answered(host, tag, result, now));
+                next.extend(pictures.answered(host, asked, result, now));
             }
             done = next;
         }
@@ -637,6 +856,14 @@ mod tests {
 
     const CELL: (f32, f32) = (10.0, 20.0);
 
+    /// The copy drawn where picture five stands, long after it was named.
+    fn here(pictures: &Pictures, now: Instant) -> Option<u64> {
+        match pictures.drawn(HOST, &[placement(5, (80, 80))], 9, CELL, now + SHOWN_AFTER)[..] {
+            [PictureSnapshot { what: PictureWhat::Here { picture, .. }, .. }] => Some(picture),
+            _ => None,
+        }
+    }
+
     /// A picture goes from named to drawn: asked of the daemon, handed to
     /// the interface as the PNG it came as, and — once the interface says
     /// its copy is there — drawn where the placement stands, the screen
@@ -646,7 +873,7 @@ mod tests {
         let mut pictures = Pictures::new(true);
         let now = Instant::now();
         let file = png(80, 80, 100);
-        let done = pictures.named(HOST, vec![named(5, 2.0)], now);
+        let done = pictures.named(HOST, vec![named(5, 2.0)], true, now);
         assert_eq!(words(&done), ["begin 5"]);
         let rest = serve(&mut pictures, done, (80, 80), &file, now);
         // Two of its pixels to one drawn: every other pixel is enough.
@@ -654,7 +881,7 @@ mod tests {
         let at = [placement(5, (80, 80))];
         assert_eq!(pictures.drawn(HOST, &at, 9, CELL, now), [], "nothing for the first moments of the wait");
 
-        let done = pictures.decoded(1, 6400);
+        let done = pictures.decoded(1, 6400, now);
         assert!(matches!(done[..], [Do::Redraw { host: HOST, session: SESSION }]), "{done:?}");
         let cells = PictureRect { x: 10.0, y: 20.0, width: 40.0, height: 40.0 };
         assert_eq!(
@@ -679,9 +906,9 @@ mod tests {
         let file = png(80, 80, size - 24);
         let at = [placement(5, (80, 80))];
 
-        let done = pictures.named(HOST, vec![named(5, 1.0)], start);
+        let done = pictures.named(HOST, vec![named(5, 1.0)], true, start);
         assert_eq!(pictures.due(HOST, start), Some(start + SHOWN_AFTER));
-        let [Do::Call { tag: Some(begin), .. }] = done[..] else { panic!("{done:?}") };
+        let [Do::Call { asked: Some(begin), .. }] = done[..] else { panic!("{done:?}") };
         let begun = CallResult::ImageBegun { width: 80, height: 80, format: ImageFormat::Png, size: size as u64 };
         let asked = pictures.answered(HOST, begin, begun, start);
         assert!(
@@ -700,11 +927,11 @@ mod tests {
         // The pieces come one by one: the screen draws again at every
         // second one.
         let piece = |pictures: &mut Pictures, call: &Do| {
-            let Do::Call { call: Call::ImageChunk { offset, len, .. }, tag: Some(tag), .. } = call else {
+            let Do::Call { call: Call::ImageChunk { offset, len, .. }, asked: Some(asked), .. } = call else {
                 panic!("{call:?}")
             };
             let data = file[*offset as usize..][..*len as usize].to_vec();
-            pictures.answered(HOST, *tag, CallResult::ImageChunk { data }, later)
+            pictures.answered(HOST, *asked, CallResult::ImageChunk { data }, later)
         };
         let first = piece(&mut pictures, &asked[0]);
         assert!(!words(&first).contains(&"redraw".to_string()), "{first:?}");
@@ -721,13 +948,13 @@ mod tests {
         let now = Instant::now();
         let at = [placement(5, (80, 80)), placement(6, (80, 80))];
         let file = png(80, 80, 0);
-        let done = pictures.named(HOST, vec![named(5, 1.0)], now);
+        let done = pictures.named(HOST, vec![named(5, 1.0)], true, now);
         let rest = serve(&mut pictures, done, (80, 80), &file, now);
         assert_eq!(words(&rest), ["decode 1 by 1"]);
         assert_eq!(words(&pictures.undecodable(1)), ["redraw"]);
 
         // The daemon said ninety across; the file says eighty.
-        let done = pictures.named(HOST, vec![named(5, 1.0), named(6, 1.0)], now);
+        let done = pictures.named(HOST, vec![named(5, 1.0), named(6, 1.0)], true, now);
         let rest = serve(&mut pictures, done, (90, 80), &file, now);
         assert_eq!(words(&rest), ["redraw"], "nothing handed over to decode");
         let whats: Vec<PictureWhat> = pictures.drawn(HOST, &at, 9, CELL, now).into_iter().map(|p| p.what).collect();
@@ -735,7 +962,7 @@ mod tests {
     }
 
     /// A copy is as detailed as its picture is drawn, in halvings, and
-    /// never past what Android draws.
+    /// never past what Android draws: neither in pixels nor along a side.
     #[test]
     fn a_copy_is_reduced_to_what_is_drawn_and_to_what_a_phone_can_hold() {
         assert_eq!(reduction(800, 600, 1.0), 1);
@@ -743,70 +970,161 @@ mod tests {
         assert_eq!(reduction(800, 600, 1.9), 1, "not two to one yet");
         assert_eq!(reduction(3840, 2160, 3.7), 2);
         assert_eq!(reduction(3840, 2160, 4.0), 4);
-        // Eight thousand a side is sixty-four million pixels: a quarter
-        // each way brings it to four, whatever is drawn.
-        assert_eq!(reduction(8000, 8000, 1.0), 2);
+        // Six thousand a side is thirty-six million pixels: half each way
+        // brings it to nine, whatever is drawn.
+        assert_eq!(reduction(6000, 6000, 1.0), 2);
         assert_eq!(reduction(16000, 16000, 1.0), 4);
         assert_eq!(reduction(4096, 4096, 1.0), 1, "sixteen million exactly is within");
+        // A long page: few pixels, and a side no texture has.
+        assert_eq!(reduction(1080, 15000, 1.0), 2);
+        assert_eq!(reduction(8192, 100, 1.0), 1);
+        assert_eq!(reduction(8193, 100, 1.0), 2);
     }
 
     /// Drawn larger than its copy was made for, a picture is asked for
-    /// again; the copy held stands in until the better one is there, and
-    /// only then is the interface told to let it go.
+    /// again; the copy held is drawn until the better one is there, and
+    /// only then — after the screen is told — is it let go.
     #[test]
-    fn a_picture_drawn_larger_comes_again_and_the_old_copy_stands_in() {
+    fn a_picture_drawn_larger_comes_again_and_the_old_copy_stays_until_then() {
         let mut pictures = Pictures::new(true);
         let now = Instant::now();
         let file = png(80, 80, 100);
-        let at = [placement(5, (80, 80))];
-        let done = pictures.named(HOST, vec![named(5, 4.0)], now);
+        let done = pictures.named(HOST, vec![named(5, 4.0)], true, now);
         let rest = serve(&mut pictures, done, (80, 80), &file, now);
         assert_eq!(words(&rest), ["decode 1 by 4"]);
-        pictures.decoded(1, 400);
+        pictures.decoded(1, 400, now);
 
         // Drawn smaller still: what is held is more than enough.
-        assert!(pictures.named(HOST, vec![named(5, 8.0)], now).is_empty());
+        assert!(pictures.named(HOST, vec![named(5, 8.0)], true, now).is_empty());
         // Drawn at two to one: a quarter of the pixels is too few.
-        let done = pictures.named(HOST, vec![named(5, 2.0)], now);
-        assert_eq!(words(&done), ["begin 5"]);
-        let here = |pictures: &Pictures| match pictures.drawn(HOST, &at, 9, CELL, now + SHOWN_AFTER)[..] {
-            [PictureSnapshot { what: PictureWhat::Here { picture, .. }, .. }] => picture,
-            ref other => panic!("{other:?}"),
-        };
-        assert_eq!(here(&pictures), 1, "the coarse copy, not a frame");
+        let done = pictures.named(HOST, vec![named(5, 2.0)], true, now);
+        assert_eq!(words(&done), ["begin 5 again"]);
+        assert_eq!(here(&pictures, now), Some(1), "the coarse copy, not a frame");
         assert_eq!(pictures.due(HOST, now), None, "and so no frame to wait for");
 
         let rest = serve(&mut pictures, done, (80, 80), &file, now);
         assert_eq!(words(&rest), ["decode 2 by 2"]);
-        assert_eq!(here(&pictures), 1);
-        assert_eq!(words(&pictures.decoded(2, 1600)), ["dropped 1", "redraw"]);
-        assert_eq!(here(&pictures), 2);
+        assert_eq!(here(&pictures, now), Some(1));
+        assert_eq!(words(&pictures.decoded(2, 1600, now)), ["redraw", "dropped 1"]);
+        assert_eq!(here(&pictures, now), Some(2));
+        assert!(pictures.named(HOST, vec![named(5, 2.0)], true, now).is_empty(), "and that is the end of it");
     }
 
-    /// The switch off: what was on its way is cancelled, what was held is
-    /// kept within the budget but not drawn, and nothing is asked for.
-    /// On again, the pictures named are there or asked for.
+    /// A picture drawn larger while its first copy is still being made is
+    /// too coarse the moment the copy is there: asked for again then.
     #[test]
-    fn the_switch_off_asks_for_nothing_and_draws_nothing() {
+    fn drawn_larger_while_its_copy_is_made_it_is_asked_for_again_when_the_copy_is_there() {
+        let mut pictures = Pictures::new(true);
+        let now = Instant::now();
+        let file = png(80, 80, 100);
+        let done = pictures.named(HOST, vec![named(5, 4.0)], true, now);
+        let rest = serve(&mut pictures, done, (80, 80), &file, now);
+        assert_eq!(words(&rest), ["decode 1 by 4"]);
+        // The interface is still decoding; the program draws it larger.
+        assert!(pictures.named(HOST, vec![named(5, 1.0)], true, now).is_empty(), "nothing to do yet");
+        assert_eq!(words(&pictures.decoded(1, 400, now)), ["redraw", "begin 5 again"]);
+    }
+
+    /// Whatever becomes of the asking for a better copy — the phone cannot
+    /// decode it at that size, the connection breaks, the picture is gone
+    /// at the daemon — the copy held stays on the screen, and a failure is
+    /// not tried again while the picture is named.
+    #[test]
+    fn a_better_copy_that_never_comes_leaves_the_one_held() {
+        let mut pictures = Pictures::new(true);
+        let now = Instant::now();
+        let file = png(80, 80, 100);
+        let done = pictures.named(HOST, vec![named(5, 4.0)], true, now);
+        serve(&mut pictures, done, (80, 80), &file, now);
+        pictures.decoded(1, 400, now);
+
+        // No memory for the larger bitmap.
+        let done = pictures.named(HOST, vec![named(5, 1.0)], true, now);
+        let rest = serve(&mut pictures, done, (80, 80), &file, now);
+        assert_eq!(words(&rest), ["decode 2 by 1"]);
+        assert!(pictures.undecodable(2).is_empty(), "nothing changes on the screen");
+        assert_eq!(here(&pictures, now), Some(1));
+        assert!(pictures.named(HOST, vec![named(5, 1.0)], true, now).is_empty(), "not asked a third time");
+
+        // Named anew — scrolled away and back — it is another try; this
+        // time the connection breaks under it.
+        pictures.named(HOST, Vec::new(), true, now);
+        let done = pictures.named(HOST, vec![named(5, 1.0)], true, now);
+        assert_eq!(words(&done), ["begin 5 again"]);
+        assert!(pictures.interrupted(HOST, now).is_empty());
+        assert_eq!(here(&pictures, now), Some(1));
+        // And over the next connection the daemon has it no more.
+        let done = pictures.named(HOST, vec![named(5, 1.0)], true, now);
+        let [Do::Call { asked: Some(begin), .. }] = done[..] else { panic!("{done:?}") };
+        assert!(begin.better);
+        assert!(pictures.answered(HOST, begin, CallResult::ImageGone, now).is_empty());
+        assert_eq!(here(&pictures, now), Some(1));
+    }
+
+    /// The switch off: what was on its way is cancelled, every copy is let
+    /// go, and nothing is asked for or drawn. On again, the pictures named
+    /// are asked for anew.
+    #[test]
+    fn the_switch_off_asks_for_nothing_draws_nothing_and_keeps_nothing() {
         let mut pictures = Pictures::new(true);
         let now = Instant::now();
         let file = png(80, 80, 100);
         let at = [placement(5, (80, 80)), placement(6, (80, 80))];
-        let done = pictures.named(HOST, vec![named(5, 1.0)], now);
+        let done = pictures.named(HOST, vec![named(5, 1.0)], true, now);
         serve(&mut pictures, done, (80, 80), &file, now);
-        pictures.decoded(1, 25_600);
-        let begun = pictures.named(HOST, vec![named(5, 1.0), named(6, 1.0)], now);
+        pictures.decoded(1, 25_600, now);
+        let begun = pictures.named(HOST, vec![named(5, 1.0), named(6, 1.0)], true, now);
         assert_eq!(words(&begun), ["begin 6"]);
 
-        assert_eq!(words(&pictures.set_shown(false, now)), ["cancel 6", "redraw"]);
+        assert_eq!(words(&pictures.set_shown(false, now)), ["redraw", "cancel 6", "dropped 1"]);
         assert_eq!(pictures.drawn(HOST, &at, 9, CELL, now), []);
         assert_eq!(pictures.due(HOST, now), None);
 
-        assert_eq!(words(&pictures.set_shown(true, now)), ["begin 6", "redraw"], "the one held needs no asking");
-        assert!(matches!(
-            pictures.drawn(HOST, &at, 9, CELL, now)[..],
-            [PictureSnapshot { what: PictureWhat::Here { picture: 1, .. }, .. }]
-        ));
+        let mut again = words(&pictures.set_shown(true, now));
+        again.sort_unstable();
+        assert_eq!(again, ["begin 5", "begin 6", "redraw"]);
+    }
+
+    /// A host out of touch names its pictures still: those held are on
+    /// the screen, and stay whatever they weigh — the budget is for what
+    /// no screen names. Nothing is asked until its link serves again.
+    #[test]
+    fn a_host_out_of_touch_keeps_the_pictures_on_its_screen() {
+        let mut pictures = Pictures::new(true);
+        let now = Instant::now();
+        let file = png(80, 80, 100);
+        let done = pictures.named(HOST, vec![named(5, 1.0), named(6, 1.0)], true, now);
+        let rest = serve(&mut pictures, done, (80, 80), &file, now);
+        assert_eq!(words(&rest), ["decode 1 by 1", "decode 2 by 1"]);
+        // Each of them weighs most of what may be kept unnamed.
+        pictures.decoded(1, 40 << 20, now);
+        pictures.decoded(2, 40 << 20, now);
+
+        assert!(pictures.interrupted(HOST, now).is_empty(), "nothing is let go");
+        // The host's thread says the same pictures, and that it cannot ask.
+        let named_now = vec![named(5, 1.0), named(6, 1.0), named(7, 1.0)];
+        assert!(pictures.named(HOST, named_now.clone(), false, now).is_empty(), "seven waits for the link");
+        assert_eq!(here(&pictures, now), Some(1));
+        assert_eq!(words(&pictures.named(HOST, named_now, true, now)), ["begin 7"]);
+    }
+
+    /// Android wants memory back: the copies no screen names go at once,
+    /// those named stay; in front again, the phone keeps some as before.
+    #[test]
+    fn asked_for_memory_the_phone_keeps_only_what_its_screens_name() {
+        let mut pictures = Pictures::new(true);
+        let now = Instant::now();
+        let file = png(80, 80, 100);
+        let done = pictures.named(HOST, vec![named(5, 1.0), named(6, 1.0)], true, now);
+        serve(&mut pictures, done, (80, 80), &file, now);
+        pictures.decoded(1, 1000, now);
+        pictures.decoded(2, 1000, now);
+        // Six is scrolled out of what the phone holds.
+        assert!(pictures.named(HOST, vec![named(5, 1.0)], true, now).is_empty(), "kept: it may come back");
+
+        assert_eq!(words(&pictures.trimmed(true)), ["dropped 2"]);
+        assert_eq!(here(&pictures, now), Some(1));
+        assert!(pictures.trimmed(false).is_empty());
     }
 
     /// Another start of the daemon means other pictures under the same
@@ -818,18 +1136,18 @@ mod tests {
         let now = Instant::now();
         let file = png(80, 80, 100);
         assert!(pictures.connected(HOST, "first", now).is_empty());
-        let done = pictures.named(HOST, vec![named(5, 1.0), named(6, 1.0)], now);
+        let done = pictures.named(HOST, vec![named(5, 1.0), named(6, 1.0)], true, now);
         let rest = serve(&mut pictures, done, (80, 80), &file, now);
         let [Do::Decode { picture: first, .. }, Do::Decode { picture: second, .. }] = rest[..] else {
             panic!("{rest:?}")
         };
-        pictures.decoded(first, 25_600);
+        pictures.decoded(first, 25_600, now);
 
         assert!(pictures.interrupted(HOST, now).is_empty());
         assert!(pictures.connected(HOST, "first", now).is_empty(), "the same daemon: what is held stays");
         assert!(pictures.interrupted(HOST, now).is_empty());
         assert_eq!(words(&pictures.connected(HOST, "second", now)), [format!("dropped {first}")]);
-        assert_eq!(words(&pictures.decoded(second, 25_600)), [format!("dropped {second}")]);
+        assert_eq!(words(&pictures.decoded(second, 25_600, now)), [format!("dropped {second}")]);
     }
 
     #[test]

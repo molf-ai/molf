@@ -1631,22 +1631,32 @@ fn a_picture_a_program_draws_is_fetched_decoded_by_the_interface_and_drawn() {
 
     let told = noted.screens.lock().unwrap().len();
     core.picture_decoded(picture, 8 * 8 * 4);
-    assert!(noted.screens.lock().unwrap().len() > told, "the screen is told to draw again");
+    assert!(until(|| noted.screens.lock().unwrap().len() > told), "the screen is told to draw again");
     let pictures = drawn();
     let [one] = pictures[..] else { panic!("{pictures:?}") };
     assert_eq!((one.cells.x, one.cells.width, one.cells.height), (0.0, 8.0, 8.0), "two cells by one of 4 by 8");
     let whole: PictureRect = one.cells;
     assert_eq!(one.what, PictureWhat::Here { picture, shown: whole, whole }, "all of it, on its cells");
 
-    // Off: nothing is drawn, and the choice outlives the app.
+    // Off: nothing is drawn, the copy is let go, and the choice outlives
+    // the app. On again, the picture is asked for anew and drawn.
     core.set_show_images(false);
     assert!(drawn().is_empty(), "{:?}", drawn());
     assert!(!core.show_images());
+    assert!(until(|| noted.dropped.lock().unwrap().contains(&picture)), "the copy is not let go");
     let kept = String::from_utf8(storage.bytes().expect("written")).unwrap();
     assert!(kept.contains(r#""show_images":false"#), "{kept}");
     core.set_show_images(true);
-    assert_eq!(drawn(), pictures, "held all the while: there again without asking");
-    assert_eq!(noted.pictures.lock().unwrap().len(), 1, "and not fetched a second time");
+    assert!(until(|| noted.pictures.lock().unwrap().len() == 2), "not asked for anew");
+    let again = noted.pictures.lock().unwrap()[1].0;
+    core.picture_decoded(again, 8 * 8 * 4);
+    assert_eq!(drawn()[0].what, PictureWhat::Here { picture: again, shown: whole, whole });
+
+    // Android wants memory back while the picture is on the screen: it
+    // is named, and stays.
+    core.memory_trimmed();
+    assert_eq!(drawn()[0].what, PictureWhat::Here { picture: again, shown: whole, whole });
+    assert!(!noted.dropped.lock().unwrap().contains(&again));
 
     // The phone typed last, so its cell is the session's: a program that
     // asks what a cell measures hears four by eight (T3a).

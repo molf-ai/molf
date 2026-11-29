@@ -64,7 +64,7 @@ impl Core {
     /// takes `bytes` of memory: the screens that name it draw it, and it
     /// is counted against what the phone keeps of pictures.
     pub fn picture_decoded(&self, picture: u64, bytes: u64) {
-        self.inner.pictures.act(|pictures, _| pictures.decoded(picture, bytes));
+        self.inner.pictures.act(|pictures, now| pictures.decoded(picture, bytes, now));
     }
 
     /// The interface could make nothing of `picture`: an empty frame
@@ -73,15 +73,23 @@ impl Core {
         self.inner.pictures.act(|pictures, _| pictures.undecodable(picture));
     }
 
+    /// Android asked for memory back (`onTrimMemory`, the app in the
+    /// background): the copies of pictures no screen names are let go now,
+    /// and none are kept until the app is in front again (`foreground`).
+    pub fn memory_trimmed(&self) {
+        self.inner.pictures.act(|pictures, _| pictures.trimmed(true));
+    }
+
     /// Whether the phone's terminals show the pictures programs draw
     /// (MB15): the person's switch in Settings, on until turned off.
     pub fn show_images(&self) -> bool {
         self.inner.stored.lock().show_images.unwrap_or(crate::pictures::SHOWN)
     }
 
-    /// The switch: off, nothing is asked of any daemon and nothing drawn —
-    /// "not on this phone", where a daemon's `terminal.images.enabled` is
-    /// "nowhere". Kept with the phone's other choices.
+    /// The switch: off, nothing is asked of any daemon, nothing is drawn
+    /// and every copy is let go — "not on this phone", where a daemon's
+    /// `terminal.images.enabled` is "nowhere". Kept with the phone's other
+    /// choices.
     pub fn set_show_images(&self, show: bool) {
         let write = {
             let mut stored = self.inner.stored.lock();

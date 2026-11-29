@@ -423,6 +423,8 @@ impl Core {
             }
         }
         self.connect_all();
+        // In front again: pictures scrolled away from are worth keeping.
+        self.inner.pictures.act(|pictures, _| pictures.trimmed(false));
         self.inner.person_here();
         let showing = self.inner.showing.lock().clone();
         self.inner.front(showing);
@@ -676,7 +678,6 @@ impl Inner {
         links.get(&fingerprint).map(f)
     }
 
-    /// The connection to `host`, while its link serves.
     /// The person's switch for pictures moved (`Core::set_show_images`):
     /// the store hears it, and every host's thread looks at what its
     /// screens wait for now.
@@ -687,6 +688,7 @@ impl Inner {
         }
     }
 
+    /// The connection to `host`, while its link serves.
     pub(crate) fn client(&self, host: &str) -> Option<Arc<Client>> {
         self.with_link_value(host, HostLink::client).flatten()
     }

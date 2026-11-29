@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use molf_client::{Client, Event as ClientEvent, ScreenReplica, Typist, View, images::Tag, overscan, selection::Side};
+use molf_client::{Client, Event as ClientEvent, ScreenReplica, Typist, View, overscan, selection::Side};
 use molf_core::activity::Refused;
 use molf_core::link::{
     self as common, Attempt, Failure, Policy, Timer,
@@ -36,7 +36,7 @@ use parking_lot::Mutex;
 
 use crate::{
     api::Inner,
-    pictures::{Carrier, Named},
+    pictures::{Asked, Carrier, Named, Tell},
     showing::{SelectionRead, Showing, Swipe},
     types::{Grid, HostStatus, ScreenSnapshot},
 };
@@ -96,14 +96,12 @@ impl HostModel {
         self.client.clone().filter(|_| self.link.connected())
     }
 
-    /// The pictures the screens shown name now (D363). None while the link
-    /// does not serve: nothing can be asked of the daemon, and what is
-    /// held is drawn all the same.
-    fn pictures(&mut self) -> Vec<Named> {
-        if self.serving().is_none() {
-            return Vec::new();
-        }
-        self.showings.iter_mut().flat_map(|(session, showing)| showing.pictures(*session)).collect()
+    /// The pictures the screens shown name now (D363), and whether the
+    /// daemon can be asked for them: the link serves. Without it they are
+    /// named all the same — those held are on the screen still.
+    fn pictures(&mut self) -> (Vec<Named>, bool) {
+        let named = self.showings.iter_mut().flat_map(|(session, showing)| showing.pictures(*session)).collect();
+        (named, self.serving().is_some())
     }
 }
 
@@ -119,7 +117,11 @@ pub(crate) enum Msg {
     Attached(Attempt, SessionId, CallResult),
     /// The answer to a call about a picture, made on the connection of
     /// try `.0` (`Carrier`).
-    Picture(Attempt, Tag, CallResult),
+    Picture(Attempt, Asked, CallResult),
+    /// A word about pictures for the interface, said from this thread so
+    /// that it comes in order with every other word about its screens
+    /// (`Carrier`).
+    Tell(Tell),
     /// What the screens name of pictures may have moved off this thread —
     /// a swipe, a size, the person's switch: it is looked at again.
     Pictures,
@@ -167,8 +169,10 @@ impl HostLink {
             inbox,
             to_self: to_worker.clone(),
             timers: Vec::new(),
-            named: Vec::new(),
+            named: (Vec::new(), false),
         };
+        let tell = to_worker.clone();
+        pictures.started(fingerprint, Box::new(move |told| tell.send(Msg::Tell(told)).is_ok()));
         let thread = std::thread::Builder::new()
             .name(format!("host {}", fingerprint.short()))
             .spawn(move || worker.run())
@@ -514,8 +518,9 @@ struct Worker {
     to_self: Sender<Msg>,
     /// The waits the link asked for, by when they are due.
     timers: Vec<(Instant, Due)>,
-    /// The pictures this host's screens name, as the store was last told.
-    named: Vec<Named>,
+    /// The pictures this host's screens name and whether its daemon can be
+    /// asked for them, as the store was last told.
+    named: (Vec<Named>, bool),
 }
 
 impl Worker {
@@ -550,8 +555,22 @@ impl Worker {
             self.pictures();
         }
         self.model.lock().client = None;
-        self.inner.pictures.interrupted(self.fingerprint);
+        // From here nothing more is handed to this thread to tell; what
+        // was handed already — a copy to let go — is told before it goes.
+        self.inner.pictures.ended(self.fingerprint);
+        for msg in self.inbox.try_iter() {
+            if let Msg::Tell(told) = msg {
+                self.tell(told);
+            }
+        }
         self.inner.online(&self.host, false);
+    }
+
+    fn tell(&self, told: Tell) {
+        match told {
+            Tell::Redraw(session) => self.inner.listener.screen_changed(self.host.clone(), session.0),
+            Tell::Dropped(picture) => self.inner.listener.picture_dropped(picture),
+        }
     }
 
     /// After whatever just happened — a screen, a swipe, the link — the
@@ -563,7 +582,8 @@ impl Worker {
         let named = self.model.lock().pictures();
         if named != self.named {
             self.named.clone_from(&named);
-            self.inner.pictures.act(|pictures, now| pictures.named(host, named, now));
+            let (named, serving) = named;
+            self.inner.pictures.act(|pictures, now| pictures.named(host, named, serving, now));
         }
         self.timers.retain(|(_, due)| !matches!(due, Due::Frames));
         if let Some(wait) = self.inner.pictures.due_in(host) {
@@ -587,10 +607,11 @@ impl Worker {
             }
             Msg::Synced(attempt, result) if current(&self.model, attempt) => self.synced(attempt, result),
             Msg::Attached(attempt, session, result) if current(&self.model, attempt) => self.attached(session, result),
-            Msg::Picture(attempt, tag, result) if current(&self.model, attempt) => {
+            Msg::Picture(attempt, asked, result) if current(&self.model, attempt) => {
                 let host = self.fingerprint;
-                self.inner.pictures.act(|pictures, now| pictures.answered(host, tag, result, now));
+                self.inner.pictures.act(|pictures, now| pictures.answered(host, asked, result, now));
             }
+            Msg::Tell(told) => self.tell(told),
             // Looked at after every message (`run`).
             Msg::Pictures => {}
             // News of a try that is over says nothing about the one now.
@@ -746,13 +767,13 @@ impl Worker {
     /// whatever the caller holds. The connection is not kept alive by it.
     fn caller(&self, attempt: Attempt, client: &Arc<Client>) -> crate::pictures::Caller {
         let (client, to_self) = (Arc::downgrade(client), self.to_self.clone());
-        Box::new(move |call, tag| {
+        Box::new(move |call, asked| {
             let Some(client) = client.upgrade() else { return };
-            match tag {
-                Some(tag) => {
+            match asked {
+                Some(asked) => {
                     let to_self = to_self.clone();
                     client.request_with(call, move |result| {
-                        let _ = to_self.send(Msg::Picture(attempt, tag, result));
+                        let _ = to_self.send(Msg::Picture(attempt, asked, result));
                     });
                 }
                 // Nothing to do about the answer, whatever it is.

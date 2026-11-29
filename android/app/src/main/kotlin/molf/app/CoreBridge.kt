@@ -380,7 +380,8 @@ class CoreBridge(
 
     /// The showing's grid, kept so a re-opened terminal starts at it. No
     /// cell until a terminal view has measured its own.
-    private var grid = Grid(40u, 20u, null)
+    /// Written by the view's thread, read on the pty's lane.
+    @Volatile private var grid = Grid(40u, 20u, null)
 
     /// What the terminal screen does; the showing is the one in front.
     val terminal = object : TerminalActions {
@@ -610,6 +611,13 @@ class CoreBridge(
                 if (current != null) core.setCurrent(current)
             }
         }
+    }
+
+    /// Android wants memory back (`onTrimMemory`): the core lets go of the
+    /// pictures no screen names (MB15). Off the main thread, which tells of
+    /// it: the copies let go come back to be recycled there.
+    fun memoryTrimmed() {
+        control.launch { core.memoryTrimmed() }
     }
 
     fun foreground() = core.foreground()

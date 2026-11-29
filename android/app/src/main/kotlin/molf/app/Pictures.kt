@@ -16,16 +16,18 @@ import molf.core.CoreInterface
 /// by the number the core gave it; the core says when one arrived and when
 /// one is not needed any more, and hears back what a copy weighs.
 ///
-/// The bitmaps are read by the terminal as it draws and so belong to the
-/// main thread: one is put there, and recycled there — a bitmap recycled
-/// under a frame that draws it is a crash.
+/// A bitmap is put among the held ones by the thread that decoded it,
+/// before the core hears of it: whatever frame the core's word then leads
+/// to finds it there, however the main thread orders its work. It is read
+/// by the terminal as it draws, and taken out and recycled on that same
+/// main thread — a bitmap recycled under a frame that draws it is a crash.
 class Pictures(
     /// Where a PNG is decoded: megabytes of pixels, never on the thread
     /// that draws nor on the core's, which told of it.
     private val decoding: CoroutineScope,
     private val onMain: (() -> Unit) -> Unit = ::onMainThread,
 ) {
-    private val held = HashMap<ULong, Bitmap>()
+    private val held = java.util.concurrent.ConcurrentHashMap<ULong, Bitmap>()
 
     /// The copy a frame draws; on the main thread.
     operator fun get(picture: ULong): Bitmap? = held[picture]
@@ -42,7 +44,7 @@ class Pictures(
             // There before the core hears of it: the screen the core then
             // says to draw finds its picture. Should the core not want it
             // after all, it says so next, and that comes after this.
-            onMain { held[picture] = bitmap }
+            held[picture] = bitmap
             core.pictureDecoded(picture, bitmap.allocationByteCount.toULong())
         }
     }

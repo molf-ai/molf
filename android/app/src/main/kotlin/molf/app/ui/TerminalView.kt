@@ -120,6 +120,10 @@ class TerminalView(context: Context) : View(context) {
     /// A picture is stretched over its cells, smoothly: its pixels are
     /// rarely the screen's.
     private val picture = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val waitingFill = Ayu.border.copy(alpha = 0.4f).toArgb()
+    private val cellsRect = RectF()
+    private val shownRect = RectF()
+    private val wholeRect = RectF()
     /// The frame of a picture that is not there: on its way, or one the
     /// phone cannot draw.
     private val frame = Paint().apply {
@@ -494,7 +498,12 @@ class TerminalView(context: Context) : View(context) {
         // holds; the frame is drawn from `at`, which a finger moves
         // without a new snapshot — and the pictures with the rows.
         val down = -((at.top.toLong() - screen.firstRow.toLong()) + at.fraction) * cellHeight
-        fun placed(rect: PictureRect) = RectF(rect.x, rect.y + down, rect.x + rect.width, rect.y + rect.height + down)
+        // Into rectangles kept between frames: a scroll draws sixty a
+        // second, and none of them should make garbage.
+        fun placed(rect: PictureRect, into: RectF): RectF {
+            into.set(rect.x, rect.y + down, rect.x + rect.width, rect.y + rect.height + down)
+            return into
+        }
         canvas.save()
         // The view's own rectangle, as for the background: a picture that
         // begins above the first row is cut at the edge, not drawn over
@@ -502,7 +511,7 @@ class TerminalView(context: Context) : View(context) {
         canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
         for (placement in screen.pictures) {
             if (placement.layer != layer) continue
-            val cells = placed(placement.cells)
+            val cells = placed(placement.cells, cellsRect)
             if (cells.bottom <= 0f || cells.top >= height || cells.right <= 0f || cells.left >= width) continue
             when (val what = placement.what) {
                 is PictureWhat.Here -> {
@@ -512,12 +521,12 @@ class TerminalView(context: Context) : View(context) {
                     // shows it: a part of a picture is drawn so, and it
                     // does not matter how many pixels the copy kept.
                     canvas.save()
-                    canvas.clipRect(placed(what.shown))
-                    canvas.drawBitmap(bitmap, null, placed(what.whole), picture)
+                    canvas.clipRect(placed(what.shown, shownRect))
+                    canvas.drawBitmap(bitmap, null, placed(what.whole, wholeRect), picture)
                     canvas.restore()
                 }
                 is PictureWhat.Coming -> {
-                    fill.color = Ayu.border.copy(alpha = 0.4f).toArgb()
+                    fill.color = waitingFill
                     canvas.drawRect(cells, fill)
                     canvas.drawRect(cells, frame)
                     what.part?.let { part ->

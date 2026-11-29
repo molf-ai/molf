@@ -71,8 +71,8 @@ pub(crate) fn pictures(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     wait_for_colour(emulator, 5, 5, false)?;
     emulator.screenshot(&out.join("pictures.png"))?;
 
-    // Off in Settings: the same screen without its picture; on again, and
-    // it is back — held all the while, with nothing asked of the daemon.
+    // Off in Settings: the same screen without its picture, its copy let
+    // go; on again, it is asked of the daemon anew and is back.
     for shown in [false, true] {
         emulator.back_until("sessions")?;
         emulator.tap_tag("home-more")?;

@@ -10341,6 +10341,7 @@ dependencies = [
  "molf-client",
  "molf-platform",
  "molf-proto",
+ "png 0.18.1",
  "serde_json",
 ]
 

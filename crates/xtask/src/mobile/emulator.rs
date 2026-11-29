@@ -41,6 +41,11 @@ impl TerminalOnScreen {
         (self.left + ((col as f32 + 0.5) * self.cell.0) as i32, self.top + ((row as f32 + 0.5) * self.cell.1) as i32)
     }
 
+    /// The cell in the phone's pixels, as the app logged it.
+    pub fn cell_size(&self) -> (f32, f32) {
+        self.cell
+    }
+
     /// Where to take a handle: under the cell's bottom edge, on the side
     /// its drop leans to.
     pub fn handle(&self, col: usize, row: usize, end: bool) -> (i32, i32) {
@@ -654,6 +659,32 @@ impl Emulator {
             std::thread::sleep(Duration::from_millis(500));
         }
         Err(format!("{needle:?} did not appear on screen; last tree: {last}"))
+    }
+
+    /// The colour of one pixel of the screen: red, green, blue.
+    pub fn pixel(&self, x: i32, y: i32) -> Result<(u8, u8, u8), String> {
+        let output = Command::new("adb")
+            .env("ANDROID_USER_HOME", &self.home)
+            .args(["-s", &self.serial, "exec-out", "screencap", "-p"])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("adb: {e}"))?;
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(output.stdout));
+        // Eight bits a channel, whatever the screen was saved as.
+        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        let mut reader = decoder.read_info().map_err(|e| format!("screencap: {e}"))?;
+        let mut pixels = vec![0; reader.output_buffer_size().ok_or("screencap: a picture too large")?];
+        let frame = reader.next_frame(&mut pixels).map_err(|e| format!("screencap: {e}"))?;
+        let (width, height) = (frame.width as usize, frame.height as usize);
+        if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
+            return Err(format!("{x},{y} is off a screen of {width}x{height}"));
+        }
+        let each = frame.line_size / width;
+        if each < 3 {
+            return Err("screencap: a screen without colours".into());
+        }
+        let at = y as usize * frame.line_size + x as usize * each;
+        Ok((pixels[at], pixels[at + 1], pixels[at + 2]))
     }
 
     pub fn screenshot(&self, path: &Path) -> Result<(), String> {

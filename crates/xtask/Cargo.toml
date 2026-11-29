@@ -18,6 +18,9 @@ molf-proto = { path = "../molf-proto" }
 molf-platform = { path = "../molf-platform" }
 # QMP, the Windows stand's line to QEMU (src/windows/vm.rs).
 serde_json.workspace = true
+# The emulator's screen as pixels: `mobile-live pictures` reads the colour a
+# picture was drawn in (src/mobile/emulator.rs).
+png = "0.18"
 
 [lints]
 workspace = true

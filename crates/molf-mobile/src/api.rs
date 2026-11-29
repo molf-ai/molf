@@ -22,6 +22,7 @@ use parking_lot::Mutex;
 use crate::{
     activity::{ActivityAct, ActivityEntry, Feed, Then, Told},
     host::{HostLink, connect_first},
+    pictures::Carrier,
     store::{Storage, Stored, StoredHost},
     types::*,
 };
@@ -80,6 +81,16 @@ pub trait Listener: Send + Sync {
     /// when the daemon could not read its name: the interface asks the
     /// person, and a yes is `stop_session` of this `incarnation`.
     fn stop_asked(&self, host: String, session: u64, incarnation: u32, program: String);
+    /// A picture some shown screen names came whole (MB15, D364): `png` is
+    /// the file, and the interface makes its own copy of it — a bitmap —
+    /// off the thread it is told on, each side reduced by `reduction`, a
+    /// power of two. It answers `picture_decoded` or `picture_undecodable`
+    /// with the same `picture`: the copy's number, by which a screen's
+    /// pictures name it from then on (`PictureWhat::Here`).
+    fn picture_arrived(&self, picture: u64, png: Vec<u8>, reduction: u32);
+    /// No screen will name the copy `picture` again: the interface frees
+    /// it. Told of a copy still being made, the copy is freed when made.
+    fn picture_dropped(&self, picture: u64);
 }
 
 pub(crate) struct Inner {
@@ -126,6 +137,10 @@ pub(crate) struct Inner {
     pub(crate) feed: Mutex<Feed>,
     /// Held by the batch of files being sent: the next waits for it.
     pub(crate) files_lane: Mutex<()>,
+    /// The pictures of the screens shown (MB15), under a lock of their
+    /// own: a leaf, taken alone or under a link's model, never over
+    /// anything (`Carrier`).
+    pub(crate) pictures: Arc<Carrier>,
 }
 
 /// The core. One per process, made by the interface with its storage and
@@ -143,8 +158,10 @@ impl Core {
         let mut lists = Lists::default();
         // Nothing is listed yet: restoring the order says nothing to do.
         let _ = lists.apply(lists::Event::Sessions(sessions::Event::Restore(stored.order.clone())));
+        let pictures = Carrier::new(stored.show_images.unwrap_or(crate::pictures::SHOWN), listener.clone());
         Arc::new(Self {
             inner: Arc::new(Inner {
+                pictures: Arc::new(pictures),
                 storage,
                 listener,
                 device_name,
@@ -340,6 +357,9 @@ impl Core {
         };
         self.inner.write(write);
         self.disconnect_host(fingerprint);
+        // Its pictures go with it: the keys of a daemon paired again are
+        // counted anew.
+        self.inner.pictures.act(|pictures, now| pictures.forget(fingerprint, now));
         self.inner.activity(|feed| feed.forget_host(&host));
         let effects = self.inner.lists.lock().apply(lists::Event::Dropped(host.clone()));
         // Its notes go with it.
@@ -657,6 +677,16 @@ impl Inner {
     }
 
     /// The connection to `host`, while its link serves.
+    /// The person's switch for pictures moved (`Core::set_show_images`):
+    /// the store hears it, and every host's thread looks at what its
+    /// screens wait for now.
+    pub(crate) fn pictures_shown(&self, shown: bool) {
+        self.pictures.act(|pictures, now| pictures.set_shown(shown, now));
+        for link in self.links.lock().values() {
+            link.pictures_moved();
+        }
+    }
+
     pub(crate) fn client(&self, host: &str) -> Option<Arc<Client>> {
         self.with_link_value(host, HostLink::client).flatten()
     }
@@ -1021,6 +1051,8 @@ mod tests {
         fn attention_gone(&self, _: String, _: u64) {}
         fn dictation_done(&self, _: String, _: u64, _: String, _: bool) {}
         fn stop_asked(&self, _: String, _: u64, _: u32, _: String) {}
+        fn picture_arrived(&self, _: u64, _: Vec<u8>, _: u32) {}
+        fn picture_dropped(&self, _: u64) {}
     }
 
     /// Two threads both saw the order change, and the one that copied it

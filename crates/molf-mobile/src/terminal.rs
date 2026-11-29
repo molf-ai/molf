@@ -8,7 +8,7 @@ use molf_proto::{InputEvent, KeyAction, KeyInput, Pos, SessionId};
 
 use crate::{
     api::{Core, Key},
-    types::{ExtraKeyRow, ScreenSnapshot, ScrollPosition, SelectionSnapshot, engine_key},
+    types::{ExtraKeyRow, Grid, ScreenSnapshot, ScrollPosition, SelectionSnapshot, engine_key},
 };
 
 /// A point under the finger as the core's selection takes it: `col` in
@@ -22,11 +22,11 @@ fn point(col: f32, row: u64) -> (Pos, Side) {
 
 #[uniffi::export]
 impl Core {
-    /// Starts showing a session at this many cells; the first screen and
+    /// Starts showing a session on this grid; the first screen and
     /// every change after it come as `screen_changed`.
     /// It is in front of the person: what arrives there is seen (S10).
-    pub fn attach(&self, host: String, session: u64, cols: u16, rows: u16) {
-        self.with_link(&host, |link| link.attach(SessionId(session), cols, rows));
+    pub fn attach(&self, host: String, session: u64, grid: Grid) {
+        self.with_link(&host, |link| link.attach(SessionId(session), grid));
         let key = Key::new(host, session);
         *self.inner.showing.lock() = Some(key.clone());
         self.inner.front(Some(key));
@@ -49,14 +49,50 @@ impl Core {
     }
 
     /// The showing changed size — rotation, the keyboard, a pinch (MB7):
-    /// the pty takes the phone's size (MB3).
-    pub fn resize(&self, host: String, session: u64, cols: u16, rows: u16) {
-        self.with_link(&host, |link| link.resize(SessionId(session), cols, rows));
+    /// the pty takes the phone's size (MB3), and the session the phone's
+    /// cell (D364).
+    pub fn resize(&self, host: String, session: u64, grid: Grid) {
+        self.with_link(&host, |link| link.resize(SessionId(session), grid));
     }
 
     /// The copy of the screen, whole. `None` before the first screen came.
     pub fn screen(&self, host: String, session: u64) -> Option<ScreenSnapshot> {
-        self.with_link_value(&host, |link| link.showing(SessionId(session), ScreenSnapshot::of))?
+        self.with_link_value(&host, |link| link.screen(SessionId(session)))?
+    }
+
+    /// The interface made its copy of `picture` (`picture_arrived`), which
+    /// takes `bytes` of memory: the screens that name it draw it, and it
+    /// is counted against what the phone keeps of pictures.
+    pub fn picture_decoded(&self, picture: u64, bytes: u64) {
+        self.inner.pictures.act(|pictures, _| pictures.decoded(picture, bytes));
+    }
+
+    /// The interface could make nothing of `picture`: an empty frame
+    /// stands where it belongs.
+    pub fn picture_undecodable(&self, picture: u64) {
+        self.inner.pictures.act(|pictures, _| pictures.undecodable(picture));
+    }
+
+    /// Whether the phone's terminals show the pictures programs draw
+    /// (MB15): the person's switch in Settings, on until turned off.
+    pub fn show_images(&self) -> bool {
+        self.inner.stored.lock().show_images.unwrap_or(crate::pictures::SHOWN)
+    }
+
+    /// The switch: off, nothing is asked of any daemon and nothing drawn —
+    /// "not on this phone", where a daemon's `terminal.images.enabled` is
+    /// "nowhere". Kept with the phone's other choices.
+    pub fn set_show_images(&self, show: bool) {
+        let write = {
+            let mut stored = self.inner.stored.lock();
+            if stored.show_images.unwrap_or(crate::pictures::SHOWN) == show {
+                return;
+            }
+            stored.show_images = Some(show);
+            self.inner.snapshot(&stored)
+        };
+        self.inner.write(write);
+        self.inner.pictures_shown(show);
     }
 
     /// A key by the engine's name (`escape`, `up`, `f1`, or a character),

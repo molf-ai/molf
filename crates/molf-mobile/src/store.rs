@@ -76,6 +76,12 @@ pub struct Stored {
     /// Which one it is is no secret, but one keeper of the phone's choices
     /// beats two (D239).
     pub current: Option<String>,
+    /// Whether the terminals show the pictures programs draw (MB15,
+    /// D364): the phone's own switch, as `terminal.show_images` is a
+    /// window's. `None` is the phone as it ships — shown
+    /// (`pictures::SHOWN`) — and is what a blob written before the switch
+    /// existed reads as.
+    pub show_images: Option<bool>,
 }
 
 impl Stored {

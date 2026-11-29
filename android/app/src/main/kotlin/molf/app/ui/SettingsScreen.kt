@@ -18,6 +18,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +32,8 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
@@ -37,13 +41,20 @@ import molf.app.R
 import molf.core.HostInfo
 import molf.core.RunsOn
 
-/// The phone's settings (D214): what the phone itself decides. For now one
-/// thing — which host turns its dictation into text — kept out of the
-/// hosts' menus, where a choice of the phone's has no place. The row is
-/// there only while there is something to choose (D255): `runsOn` is the
-/// core's answer, null without a choice.
+/// The phone's settings (D214): what the phone itself decides, kept out of
+/// the hosts' menus, where a choice of the phone's has no place. Which
+/// host turns its dictation into text — the row is there only while there
+/// is something to choose (D255): `runsOn` is the core's answer, null
+/// without a choice — and whether its terminals show pictures (MB15).
 @Composable
-fun SettingsScreen(hosts: List<HostInfo>, runsOn: RunsOn?, onBack: () -> Unit, onVoiceHost: (String?) -> Unit) {
+fun SettingsScreen(
+    hosts: List<HostInfo>,
+    runsOn: RunsOn?,
+    onBack: () -> Unit,
+    onVoiceHost: (String?) -> Unit,
+    showImages: Boolean,
+    onShowImages: (Boolean) -> Unit,
+) {
     var choosing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().testTag("settings")) {
         TopBar {
@@ -81,6 +92,34 @@ fun SettingsScreen(hosts: List<HostInfo>, runsOn: RunsOn?, onBack: () -> Unit, o
                 Text(stringResource(R.string.runs_on), style = MaterialTheme.typography.bodyLarge)
                 Text(runsOnNow(runsOn), style = MaterialTheme.typography.bodySmall, color = Ayu.muted)
             }
+        }
+        Text(
+            stringResource(R.string.settings_terminal),
+            style = MaterialTheme.typography.labelMedium,
+            color = Ayu.accent,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp),
+        )
+        // The whole row is the switch, as in Android's own settings: the
+        // words are the larger target.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .toggleable(value = showImages, role = Role.Switch, onValueChange = onShowImages)
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .testTag("show-images"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.show_images), style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.show_images_about), style = MaterialTheme.typography.bodySmall, color = Ayu.muted)
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = showImages,
+                onCheckedChange = null,
+                colors = SwitchDefaults.colors(checkedTrackColor = Ayu.accent, checkedThumbColor = Ayu.bg),
+            )
         }
     }
     if (choosing && runsOn != null) {

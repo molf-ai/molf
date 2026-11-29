@@ -127,6 +127,8 @@ fun App(bridge: CoreBridge) {
                     runsOn = state.runsOn,
                     onBack = { bridge.back() },
                     onVoiceHost = bridge::setVoiceHost,
+                    showImages = state.showImages,
+                    onShowImages = bridge::setShowImages,
                 )
                 is Screen.Terminal -> {
                     // Send a file (story 8): the system's picker, with
@@ -253,6 +255,7 @@ private fun ShownTerminal(
         onFiles = onFiles,
         linkLost = linkLost,
         activity = activity,
+        pictures = bridge.pictures::get,
     )
 }
 

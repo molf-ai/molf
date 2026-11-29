@@ -21,6 +21,12 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import molf.core.PictureLayer
+import molf.core.PictureRect
+import molf.core.PictureSnapshot
+import molf.core.PictureWhat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -267,6 +273,8 @@ class ScreensTest {
                     runsOn = RunsOn.There("laptop"),
                     onBack = {},
                     onVoiceHost = { picked = it },
+                    showImages = true,
+                    onShowImages = {},
                 )
             }
         }
@@ -291,6 +299,8 @@ class ScreensTest {
                     runsOn = null,
                     onBack = {},
                     onVoiceHost = {},
+                    showImages = true,
+                    onShowImages = {},
                 )
             }
         }
@@ -335,7 +345,7 @@ class ScreensTest {
         var runsOn by mutableStateOf<RunsOn>(RunsOn.Away("laptop"))
         compose.setContent {
             MolfTheme {
-                molf.app.ui.SettingsScreen(hosts = listOf(workstation, laptop2), runsOn = runsOn, onBack = {}, onVoiceHost = {})
+                molf.app.ui.SettingsScreen(hosts = listOf(workstation, laptop2), runsOn = runsOn, onBack = {}, onVoiceHost = {}, showImages = true, onShowImages = {})
             }
         }
         compose.onNodeWithText("Dictation runs on laptop, and molf can't reach it now.").assertIsDisplayed()
@@ -345,6 +355,31 @@ class ScreensTest {
         runsOn = RunsOn.Automatic
         compose.waitForIdle()
         compose.onNodeWithText("Automatic: the host of the session, or the first one that can hear").assertIsDisplayed()
+    }
+
+    /// MB15: whether the phone's terminals show pictures is the phone's
+    /// switch, on until turned off; the whole row turns it.
+    @Test
+    fun settingsShowImagesIsASwitch() {
+        var shown by mutableStateOf(true)
+        compose.setContent {
+            MolfTheme {
+                molf.app.ui.SettingsScreen(
+                    hosts = listOf(workstation),
+                    runsOn = null,
+                    onBack = {},
+                    onVoiceHost = {},
+                    showImages = shown,
+                    onShowImages = { shown = it },
+                )
+            }
+        }
+        compose.onNodeWithTag("show-images").assertIsOn()
+        compose.onNodeWithText("Show images").performClick()
+        compose.waitForIdle()
+        assertEquals(false, shown)
+        compose.onNodeWithTag("show-images").assertIsOff()
+        compose.onRoot().captureRoboImage("screenshots/settings-images-off.png")
     }
 
     @Test
@@ -544,10 +579,11 @@ class ScreensTest {
         scrollOffset = 86u,
         scrollLen = 14u,
         mouse = false,
+        pictures = emptyList(),
     )
     private val fixing = SessionRow(1u, 1u, "fix the tests", "/home/me/projects/molf", running = true, agent = AgentRow("claude-code", AgentDot.WAITING, need = null, message = null, seen = false), mark = SessionMark.WAITING)
     private val noActions = object : TerminalActions {
-        override fun resize(cols: Int, rows: Int) {}
+        override fun resize(cols: Int, rows: Int, cellWidth: Float, cellHeight: Float) {}
         override fun text(text: String) {}
         override fun key(key: String, mods: Int, text: String?) {}
         override fun extraKey(name: String, mods: Int) {}
@@ -569,7 +605,7 @@ class ScreensTest {
     private class Selecting(private val mouse: Boolean = false, private val link: String? = null) : TerminalActions {
         val asked = mutableListOf<String>()
         var held: SelectionSnapshot? = null
-        override fun resize(cols: Int, rows: Int) {}
+        override fun resize(cols: Int, rows: Int, cellWidth: Float, cellHeight: Float) {}
         override fun text(text: String) {}
         override fun key(key: String, mods: Int, text: String?) {}
         override fun extraKey(name: String, mods: Int) {
@@ -685,6 +721,87 @@ class ScreensTest {
         compose.onNodeWithTag("key-ESC").assertIsDisplayed()
         compose.onNodeWithText("fix the tests").assertIsDisplayed()
         compose.onNodeWithText("Waiting for you").assertDoesNotExist()
+        compose.onRoot().captureRoboImage("screenshots/terminal.png")
+    }
+
+    /// A picture of a hundred pixels a side that tells its corners and its
+    /// middle apart: four quarters of plain colour, the lower right one
+    /// half transparent, and a white square in the middle.
+    private fun quarters(): android.graphics.Bitmap {
+        val bitmap = android.graphics.Bitmap.createBitmap(100, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val paint = android.graphics.Paint()
+        fun quarter(x: Float, y: Float, color: Int) {
+            paint.color = color
+            canvas.drawRect(x, y, x + 50f, y + 50f, paint)
+        }
+        quarter(0f, 0f, android.graphics.Color.rgb(0xF0, 0x71, 0x78))
+        quarter(50f, 0f, android.graphics.Color.rgb(0xAA, 0xD9, 0x4C))
+        quarter(0f, 50f, android.graphics.Color.rgb(0x59, 0xC2, 0xFF))
+        quarter(50f, 50f, android.graphics.Color.argb(0x80, 0xFF, 0xB4, 0x54))
+        paint.color = android.graphics.Color.WHITE
+        canvas.drawRect(40f, 40f, 60f, 60f, paint)
+        return bitmap
+    }
+
+    /// MB15, T16: the pictures of a screen, where the core placed them and
+    /// in kitty's three layers. Top to bottom, on a screen scrolled half a
+    /// row up — the pictures with the rows:
+    /// - under the cells' backgrounds: the green row's own background
+    ///   covers the picture, the rows without one let it through;
+    /// - under the text: the text is read over it;
+    /// - over the text: it hides the text, and its half transparent
+    ///   quarter lets some through;
+    /// - a part of a picture: the white square of its middle, enlarged,
+    ///   and nothing of it beyond the rectangle shown;
+    /// - one on its way, four tenths of it here: a frame, a pale fill, a
+    ///   bar; and one the phone cannot draw: the frame alone;
+    /// - one that begins above the first row, cut at the view's edge.
+    @Test
+    fun terminalPictures() {
+        val copy = quarters()
+        fun at(x: Float, y: Float, width: Float, height: Float) = PictureRect(x, y, width, height)
+        fun here(layer: PictureLayer, cells: PictureRect) = PictureSnapshot(layer, cells, PictureWhat.Here(1u, cells, cells))
+        val middle = at(700f, 500f, 200f, 200f)
+        val screen = terminal.copy(
+            rows = terminal.rows.mapIndexed { index, row ->
+                if (index == 2) RowSnapshot(listOf(SpanSnapshot("test pair::secret_is_single_use ... ok", null, 0x2D4A1Eu, 0u, 0u))) else row
+            },
+            position = ScrollPosition(86u, 0.5f),
+            pictures = listOf(
+                here(PictureLayer.BELOW_BACKGROUND, at(40f, 40f, 300f, 150f)),
+                here(PictureLayer.BELOW_TEXT, at(500f, 220f, 300f, 150f)),
+                here(PictureLayer.OVER_TEXT, at(100f, 420f, 240f, 240f)),
+                // The middle fifth of the picture over two hundred pixels:
+                // all of it would lie over a thousand.
+                PictureSnapshot(PictureLayer.OVER_TEXT, middle, PictureWhat.Here(1u, middle, at(300f, 100f, 1000f, 1000f))),
+                PictureSnapshot(PictureLayer.BELOW_TEXT, at(100f, 720f, 400f, 200f), PictureWhat.Coming(0.4f)),
+                PictureSnapshot(PictureLayer.BELOW_TEXT, at(600f, 720f, 300f, 200f), PictureWhat.Unusable),
+                here(PictureLayer.OVER_TEXT, at(900f, -60f, 120f, 120f)),
+            ),
+        )
+        compose.setContent {
+            MolfTheme {
+                TerminalScreen(
+                    menu = noMenu, session = fixing, screen = screen, extraKeys = defaultKeys, actions = noActions, onBack = {},
+                    textLine = false, onTextLine = {}, pictures = { picture -> copy.takeIf { picture == 1uL } },
+                )
+            }
+        }
+        compose.onNodeWithTag("terminal").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("screenshots/terminal-pictures.png")
+    }
+
+    /// A picture the core names and the phone no longer holds — let go a
+    /// moment ago — draws nothing, and nothing breaks: the next copy of
+    /// the screen will not name it.
+    @Test
+    fun terminalWithAPictureLetGoDrawsTheTextAlone() {
+        val cells = PictureRect(100f, 100f, 300f, 300f)
+        val screen = terminal.copy(pictures = listOf(PictureSnapshot(PictureLayer.OVER_TEXT, cells, PictureWhat.Here(9u, cells, cells))))
+        compose.setContent {
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = screen, extraKeys = defaultKeys, actions = noActions, onBack = {}, textLine = false, onTextLine = {}) }
+        }
         compose.onRoot().captureRoboImage("screenshots/terminal.png")
     }
 

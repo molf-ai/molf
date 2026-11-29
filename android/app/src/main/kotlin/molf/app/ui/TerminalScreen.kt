@@ -59,7 +59,8 @@ import molf.core.SessionRow
 
 /// What the terminal screen tells the model.
 interface TerminalActions {
-    fun resize(cols: Int, rows: Int)
+    /// The terminal fits this many cells, each this many pixels.
+    fun resize(cols: Int, rows: Int, cellWidth: Float, cellHeight: Float)
     fun text(text: String)
     fun key(key: String, mods: Int, text: String?)
     /// A key of the rows that is not a modifier, or its popup, with the
@@ -115,6 +116,9 @@ fun TerminalScreen(
     linkLost: Boolean = false,
     /// The Activity icon, in the bar before ⋮ (D342).
     activity: @Composable () -> Unit = {},
+    /// The phone's copy of a picture the screen names (MB15), by its
+    /// number.
+    pictures: (ULong) -> android.graphics.Bitmap? = { null },
 ) {
     // CTRL and ALT from the rows hold for one next key, typed or tapped.
     val sticky = remember { mutableStateOf(0) }
@@ -164,8 +168,10 @@ fun TerminalScreen(
                 factory = { context ->
                     TerminalView(context).also { view ->
                         terminal = view
+                        view.pictures = pictures
                         view.host = object : TerminalView.Host {
-                            override fun onResize(cols: Int, rows: Int) = actions.resize(cols, rows)
+                            override fun onResize(cols: Int, rows: Int, cellWidth: Float, cellHeight: Float) =
+                                actions.resize(cols, rows, cellWidth, cellHeight)
                             override fun onText(text: String) = actions.text(text)
                             override fun onKey(key: String, mods: Int, text: String?) = actions.key(key, mods, text)
                             override fun onScroll(rows: Float, col: Int, row: Int) = actions.scroll(rows, col, row)

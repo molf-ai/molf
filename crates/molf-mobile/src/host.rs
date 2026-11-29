@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use molf_client::{Client, Event as ClientEvent, ScreenReplica, Typist, View, overscan, selection::Side};
+use molf_client::{Client, Event as ClientEvent, ScreenReplica, Typist, View, images::Tag, overscan, selection::Side};
 use molf_core::activity::Refused;
 use molf_core::link::{
     self as common, Attempt, Failure, Policy, Timer,
@@ -36,8 +36,9 @@ use parking_lot::Mutex;
 
 use crate::{
     api::Inner,
+    pictures::{Carrier, Named},
     showing::{SelectionRead, Showing, Swipe},
-    types::HostStatus,
+    types::{Grid, HostStatus, ScreenSnapshot},
 };
 
 /// How long one address gets to answer: connect and both handshakes.
@@ -94,6 +95,16 @@ impl HostModel {
     fn serving(&self) -> Option<Arc<Client>> {
         self.client.clone().filter(|_| self.link.connected())
     }
+
+    /// The pictures the screens shown name now (D363). None while the link
+    /// does not serve: nothing can be asked of the daemon, and what is
+    /// held is drawn all the same.
+    fn pictures(&mut self) -> Vec<Named> {
+        if self.serving().is_none() {
+            return Vec::new();
+        }
+        self.showings.iter_mut().flat_map(|(session, showing)| showing.pictures(*session)).collect()
+    }
 }
 
 /// What reaches the host's thread.
@@ -106,13 +117,21 @@ pub(crate) enum Msg {
     /// The answer to `Subscribe` on the connection of try `.0`.
     Synced(Attempt, CallResult),
     Attached(Attempt, SessionId, CallResult),
+    /// The answer to a call about a picture, made on the connection of
+    /// try `.0` (`Carrier`).
+    Picture(Attempt, Tag, CallResult),
+    /// What the screens name of pictures may have moved off this thread —
+    /// a swipe, a size, the person's switch: it is looked at again.
+    Pictures,
     Stop,
 }
 
 /// A host's thread and what it holds.
 pub struct HostLink {
+    fingerprint: Fingerprint,
     model: Arc<Mutex<HostModel>>,
     to_worker: Sender<Msg>,
+    pictures: Arc<Carrier>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -137,6 +156,7 @@ impl HostLink {
         }));
         let (to_worker, inbox) = channel();
         let _ = to_worker.send(Msg::Link(common::Event::Start.into()));
+        let pictures = inner.pictures.clone();
         let worker = Worker {
             fingerprint,
             host: fingerprint.to_string(),
@@ -147,12 +167,19 @@ impl HostLink {
             inbox,
             to_self: to_worker.clone(),
             timers: Vec::new(),
+            named: Vec::new(),
         };
         let thread = std::thread::Builder::new()
             .name(format!("host {}", fingerprint.short()))
             .spawn(move || worker.run())
             .expect("host thread");
-        Self { model, to_worker, thread: Some(thread) }
+        Self { fingerprint, model, to_worker, pictures, thread: Some(thread) }
+    }
+
+    /// What the screens name of pictures may have moved: the host's thread
+    /// looks, and tells the store if it did.
+    pub(crate) fn pictures_moved(&self) {
+        let _ = self.to_worker.send(Msg::Pictures);
     }
 
     /// An event of the link: the app went away or came back, the network
@@ -179,11 +206,9 @@ impl HostLink {
 
     /// Asks for the screen of `session` at this size: a new showing, or a
     /// full screen again for one that fell out of step.
-    pub fn attach(&self, session: SessionId, cols: u16, rows: u16) {
+    pub fn attach(&self, session: SessionId, grid: Grid) {
         let mut model = self.model.lock();
-        let showing = model.showings.entry(session).or_insert_with(|| Showing::new(cols, rows));
-        showing.cols = cols;
-        showing.rows = rows;
+        model.showings.entry(session).or_insert_with(|| Showing::new(grid)).fit(grid);
         let (Some(client), attempt) = (model.serving(), model.link.attempt()) else {
             // Attached with the rest once the link serves.
             if let Some(showing) = model.showings.get_mut(&session) {
@@ -238,27 +263,57 @@ impl HostLink {
         model.showings.get_mut(&session).filter(|s| s.replica.generation > 0).map(read)
     }
 
+    /// The copy of the screen of `session`, whole, with what a frame
+    /// draws of its pictures now. `None` before the first screen came.
+    pub fn screen(&self, session: SessionId) -> Option<ScreenSnapshot> {
+        let host = self.fingerprint;
+        self.showing(session, |showing| {
+            ScreenSnapshot::of(showing, |showing, top| {
+                let Some(cell) = showing.cell else { return Vec::new() };
+                let placements = &showing.replica.screen.images;
+                if placements.is_empty() {
+                    return Vec::new();
+                }
+                // Under the model's lock, which is the order the two are
+                // ever taken in (`Carrier`).
+                self.pictures
+                    .read(|pictures, now| pictures.drawn(host, placements, top, (cell.width, cell.height), now))
+            })
+        })
+    }
+
     /// Stops showing a session.
     pub fn detach(&self, session: SessionId) {
         self.model.lock().showings.remove(&session);
         self.send(Call::Detach { session });
+        self.pictures_moved();
     }
 
     /// The showing changed size — rotation, the keyboard, a pinch (MB7):
     /// the pty takes the phone's size (MB3).
-    pub fn resize(&self, session: SessionId, cols: u16, rows: u16) {
-        {
+    pub fn resize(&self, session: SessionId, grid: Grid) {
+        let (cols, rows, cell) = {
             let mut model = self.model.lock();
             let Some(showing) = model.showings.get_mut(&session) else { return };
-            if (showing.cols, showing.rows) == (cols, rows) {
+            if !showing.fit(grid) {
                 return;
             }
-            showing.cols = cols;
-            showing.rows = rows;
             // The full screen that answers comes with the new rows around it.
-            showing.replica.overscan = overscan(rows);
-        }
-        self.send(Call::Resize { session, cols, rows, overscan: overscan(rows), cell: None });
+            showing.replica.overscan = overscan(showing.rows);
+            (showing.cols, showing.rows, showing.cell)
+        };
+        // The cell travels with the size (T3a, D364): whoever types, his
+        // size and his cell are the session's.
+        self.send(Call::Resize {
+            session,
+            cols,
+            rows,
+            overscan: overscan(rows),
+            cell: cell.map(crate::types::CellSize::wire),
+        });
+        // The pictures are placed by the cell, and a cell first said makes
+        // them wanted.
+        self.pictures_moved();
     }
 
     /// A swipe over the showing, with the finger over the cell (`col`,
@@ -271,6 +326,9 @@ impl HostLink {
             Swipe::Moved(view, ask) => {
                 if let Some(to) = ask {
                     self.send(Call::Scroll { session, to });
+                    // Another row at the top: a picture around the screen
+                    // may be on it now, and is wanted sooner.
+                    self.pictures_moved();
                 }
                 Some(view)
             }
@@ -385,6 +443,7 @@ impl HostLink {
         if let Some(to) = ask {
             self.send(Call::Scroll { session, to });
         }
+        self.pictures_moved();
         Some(view)
     }
 }
@@ -407,12 +466,12 @@ fn mouse_at(kind: MouseKind, button: MouseButton, col: u16, row: u16) -> InputEv
 }
 
 fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, attempt: Attempt, session: SessionId) {
-    let (cols, rows) = {
+    let (cols, rows, cell) = {
         let mut model = model.lock();
         let Some(showing) = model.showings.get_mut(&session) else { return };
         showing.attaching = true;
         showing.detached = false;
-        (showing.cols, showing.rows)
+        (showing.cols, showing.rows, showing.cell)
     };
     let to_worker = to_worker.clone();
     client.request_with(
@@ -425,7 +484,9 @@ fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, at
             interval_ms: None,
             observer: false,
             overscan: overscan(rows),
-            cell: None,
+            // The phone's own cell, once its view has said it (D364): a
+            // showing that names none leaves the session's as it was.
+            cell: cell.map(crate::types::CellSize::wire),
         },
         move |result| {
             let _ = to_worker.send(Msg::Attached(attempt, session, result));
@@ -438,6 +499,8 @@ fn attach(model: &Mutex<HostModel>, to_worker: &Sender<Msg>, client: &Client, at
 enum Due {
     Link(Timer),
     Grace(u64),
+    /// A picture still on its way is due its frame (`Pictures::due`).
+    Frames,
 }
 
 struct Worker {
@@ -451,6 +514,8 @@ struct Worker {
     to_self: Sender<Msg>,
     /// The waits the link asked for, by when they are due.
     timers: Vec<(Instant, Due)>,
+    /// The pictures this host's screens name, as the store was last told.
+    named: Vec<Named>,
 }
 
 impl Worker {
@@ -475,11 +540,35 @@ impl Worker {
                 self.link(match due {
                     Due::Link(timer) => common::Event::Fired(timer, SystemTime::now()).into(),
                     Due::Grace(trip) => Event::GraceOver(trip),
+                    Due::Frames => {
+                        let host = self.fingerprint;
+                        self.inner.pictures.act(|pictures, now| pictures.frames_due(host, now));
+                        continue;
+                    }
                 });
             }
+            self.pictures();
         }
         self.model.lock().client = None;
+        self.inner.pictures.interrupted(self.fingerprint);
         self.inner.online(&self.host, false);
+    }
+
+    /// After whatever just happened — a screen, a swipe, the link — the
+    /// store hears what this host's screens name of pictures, if that
+    /// moved, and the thread wakes when the first of those still on their
+    /// way is due its frame. Nearly every pass finds nothing moved.
+    fn pictures(&mut self) {
+        let host = self.fingerprint;
+        let named = self.model.lock().pictures();
+        if named != self.named {
+            self.named.clone_from(&named);
+            self.inner.pictures.act(|pictures, now| pictures.named(host, named, now));
+        }
+        self.timers.retain(|(_, due)| !matches!(due, Due::Frames));
+        if let Some(wait) = self.inner.pictures.due_in(host) {
+            self.timers.push((Instant::now() + wait, Due::Frames));
+        }
     }
 
     fn take(&mut self, msg: Msg) {
@@ -493,12 +582,20 @@ impl Worker {
             Msg::Client(attempt, ClientEvent::Closed { intended }) if current(&self.model, attempt) => {
                 tracing::info!(host = %self.fingerprint.short(), "connection lost");
                 self.model.lock().client = None;
+                self.inner.pictures.interrupted(self.fingerprint);
                 self.link(common::Event::Closed { attempt, intended, at: SystemTime::now() }.into());
             }
             Msg::Synced(attempt, result) if current(&self.model, attempt) => self.synced(attempt, result),
             Msg::Attached(attempt, session, result) if current(&self.model, attempt) => self.attached(session, result),
+            Msg::Picture(attempt, tag, result) if current(&self.model, attempt) => {
+                let host = self.fingerprint;
+                self.inner.pictures.act(|pictures, now| pictures.answered(host, tag, result, now));
+            }
+            // Looked at after every message (`run`).
+            Msg::Pictures => {}
             // News of a try that is over says nothing about the one now.
-            Msg::Reached(..) | Msg::Client(..) | Msg::Synced(..) | Msg::Attached(..) | Msg::Stop => {}
+            Msg::Reached(..) | Msg::Client(..) | Msg::Synced(..) | Msg::Attached(..) | Msg::Picture(..) | Msg::Stop => {
+            }
         }
     }
 
@@ -539,7 +636,10 @@ impl Worker {
             Effect::Link(common::Effect::Schedule(timer, wait)) => {
                 self.timers.push((Instant::now() + wait, Due::Link(timer)))
             }
-            Effect::Link(common::Effect::Disconnect) => self.model.lock().client = None,
+            Effect::Link(common::Effect::Disconnect) => {
+                self.model.lock().client = None;
+                self.inner.pictures.interrupted(self.fingerprint);
+            }
             Effect::Link(common::Effect::Subscribe(attempt)) => {
                 let Some(client) = self.model.lock().client.clone() else { return };
                 // Ahead of anything spawned or typed from here: what a
@@ -624,6 +724,7 @@ impl Worker {
             }
         };
         let name = Some(machine.name).filter(|name| !name.is_empty());
+        self.inner.pictures.connected(self.fingerprint, &client.hello.run, self.caller(attempt, &client));
         {
             // The try was the current one (checked before the client was
             // started): this is the connection the typist speaks through.
@@ -637,6 +738,27 @@ impl Worker {
             self.inner.named(&self.host, &name);
         }
         self.link(common::Event::Reached(attempt).into());
+    }
+
+    /// How the pictures' calls reach the daemon over `client` (`Carrier`):
+    /// queued on the connection, and answered to this thread as a message
+    /// of try `attempt` — never on the connection's own thread, under
+    /// whatever the caller holds. The connection is not kept alive by it.
+    fn caller(&self, attempt: Attempt, client: &Arc<Client>) -> crate::pictures::Caller {
+        let (client, to_self) = (Arc::downgrade(client), self.to_self.clone());
+        Box::new(move |call, tag| {
+            let Some(client) = client.upgrade() else { return };
+            match tag {
+                Some(tag) => {
+                    let to_self = to_self.clone();
+                    client.request_with(call, move |result| {
+                        let _ = to_self.send(Msg::Picture(attempt, tag, result));
+                    });
+                }
+                // Nothing to do about the answer, whatever it is.
+                None => client.send(call),
+            }
+        })
     }
 
     /// The daemon's state came (D259): the list into the core, the showings
@@ -737,6 +859,7 @@ impl Worker {
                         tracing::debug!(session = delta.session.0, "a screen while attaching, dropped");
                         return;
                     }
+                    showing.told(&delta);
                     let revision = showing.replica.screen.history_revision;
                     match showing.replica.apply(&delta) {
                         Ok(changes) => {
@@ -807,6 +930,7 @@ impl Worker {
                         &mut showing.replica,
                         ScreenReplica { overscan: overscan(showing.rows), ..ScreenReplica::default() },
                     );
+                    showing.told(&screen);
                     let _ = showing.replica.apply(&screen);
                     // A full screen again — the return from the background,
                     // a copy out of step — keeps a selection whose rows it

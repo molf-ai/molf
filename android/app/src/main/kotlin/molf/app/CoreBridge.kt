@@ -13,6 +13,8 @@ import molf.app.ui.TerminalActions
 import molf.core.ActivityAct
 import molf.core.ActivityEntry
 import molf.core.AgentRow
+import molf.core.CellSize
+import molf.core.Grid
 import molf.core.NoticeRow
 import molf.core.Core
 import molf.core.CoreException
@@ -89,6 +91,9 @@ data class AppState(
     val sharing: List<Outgoing>? = null,
     /// The session opened last: first in the Send to sheet.
     val lastOpened: SessionId? = null,
+    /// Whether the terminals show the pictures programs draw (MB15): the
+    /// phone's switch in Settings, kept by the core.
+    val showImages: Boolean = true,
 )
 
 /// A file on its way to a session (D315): what the interface read of it —
@@ -192,6 +197,9 @@ class CoreBridge(
     private val control: CoroutineScope = ControlScope,
     /// Files are handed to the core down a lane of their own (D315).
     private val filesLane: CoroutineScope = FilesScope,
+    /// Pictures are decoded off every lane above and off the main thread
+    /// (MB15): a screenshot is a moment of work on a core of its own.
+    decoding: CoroutineScope = DecodeScope,
     makeCore: (Storage, Listener) -> CoreInterface = { s, l -> Core(s, l, deviceName) },
 ) {
     private val _state = MutableStateFlow(AppState())
@@ -199,6 +207,9 @@ class CoreBridge(
 
     private val _frame = MutableStateFlow<Frame?>(null)
     val frame: StateFlow<Frame?> = _frame
+
+    /// The bitmaps of the pictures the screens draw (MB15).
+    val pictures = Pictures(decoding)
 
     /// The state with `hosts` in it, and what home shows as the core
     /// decides it from `wanted` (D149): a forgotten current gives way.
@@ -303,6 +314,10 @@ class CoreBridge(
             if (!delivered && text.isNotEmpty()) keep?.invoke(text)
             _state.update { it.copy(dictation = null) }
         }
+
+        override fun pictureArrived(picture: ULong, png: ByteArray, reduction: UInt) = pictures.arrived(core, picture, png, reduction)
+
+        override fun pictureDropped(picture: ULong) = pictures.dropped(picture)
     }
 
     /// Where an undelivered dictation goes: the clipboard (V4).
@@ -353,27 +368,36 @@ class CoreBridge(
         control.launch { core.setVoiceHost(host) }
     }
 
+    /// The switch for pictures in the phone's settings (MB15). Shown as
+    /// chosen at once; kept, and carried out, on the control lane.
+    fun setShowImages(show: Boolean) {
+        _state.update { it.copy(showImages = show) }
+        control.launch { core.setShowImages(show) }
+    }
+
     /// Who posts the agents' notifications (MB9); none on the JVM.
     var notifier: Notifier? = null
 
-    /// The showing's size, kept so a re-opened terminal starts at it.
-    private var cells: Pair<Int, Int> = 40 to 20
+    /// The showing's grid, kept so a re-opened terminal starts at it. No
+    /// cell until a terminal view has measured its own.
+    private var grid = Grid(40u, 20u, null)
 
     /// What the terminal screen does; the showing is the one in front.
     val terminal = object : TerminalActions {
         private fun shown(): Screen.Terminal? = _state.value.screen as? Screen.Terminal
 
-        override fun resize(cols: Int, rows: Int) {
-            cells = cols to rows
+        override fun resize(cols: Int, rows: Int, cellWidth: Float, cellHeight: Float) {
+            val fits = Grid(cols.toUShort(), rows.toUShort(), CellSize(cellWidth, cellHeight))
+            grid = fits
             val t = shown() ?: return
             pty.launch {
                 // A picture of this very session: it is attached. One of
                 // the session before, or none yet, is not.
                 val f = _frame.value
                 if (f?.screen != null && f.host == t.host && f.session == t.session) {
-                    core.resize(t.host, t.session, cols.toUShort(), rows.toUShort())
+                    core.resize(t.host, t.session, fits)
                 } else {
-                    core.attach(t.host, t.session, cols.toUShort(), rows.toUShort())
+                    core.attach(t.host, t.session, fits)
                 }
             }
         }
@@ -467,7 +491,7 @@ class CoreBridge(
             core.markSeen(host, session)
             // The view says its size as it lays out; until then the last
             // known one gets the first screen on its way.
-            core.attach(host, session, cells.first.toUShort(), cells.second.toUShort())
+            core.attach(host, session, grid)
         }
     }
 
@@ -528,7 +552,7 @@ class CoreBridge(
         val host = host() ?: return
         scope.launch {
             try {
-                val id = core.spawn(host, cells.first.toUShort(), cells.second.toUShort())
+                val id = core.spawn(host, grid.cols, grid.rows)
                 openTerminal(host, id)
             } catch (e: CoreException) {
                 // Nothing to add: the notice came from the core.
@@ -575,7 +599,7 @@ class CoreBridge(
     init {
         val hosts = core.hosts()
         // Nothing is wanted yet: the core opens on the host it kept.
-        _state.update { withHosts(it, hosts).copy(activity = core.activity()) }
+        _state.update { withHosts(it, hosts).copy(activity = core.activity(), showImages = core.showImages()) }
         // Kept by the core between launches: the app opens on it (D149).
         // Written from the state, by one collector: not from inside
         // `update`, whose function runs again when another update wins the
@@ -675,5 +699,7 @@ class CoreBridge(
         // changes is kept, and input does not wait behind them.
         val ControlScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
         val FilesScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        // Work for a processor, not waiting: the pool sized by the cores.
+        val DecodeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     }
 }

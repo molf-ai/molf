@@ -16,6 +16,7 @@ mod api;
 mod dictation;
 mod files;
 mod host;
+mod pictures;
 mod showing;
 mod store;
 mod terminal;

@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
 import molf.core.AgentDot
 import molf.core.AgentRow
+import molf.core.CellSize
+import molf.core.Grid
 import molf.core.CoreException
 import molf.core.CoreInterface
 import molf.core.RunsOn
@@ -58,7 +60,7 @@ class CoreBridgeTest {
     private lateinit var listener: Listener
     private val failures = mutableListOf<Throwable>()
     private val inline = inlineScope(CoroutineExceptionHandler { _, e -> failures += e })
-    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline, filesLane = inline) { _, l ->
+    private val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline, filesLane = inline, decoding = inline) { _, l ->
         listener = l
         core
     }
@@ -178,7 +180,7 @@ class CoreBridgeTest {
         assertEquals(Screen.Terminal("b", 2u), state.screen)
         assertNull(shownScreen)
         core.calls.clear()
-        bridge.terminal.resize(50, 25)
+        bridge.terminal.resize(50, 25, 22f, 49f)
         assertEquals(listOf("attach b 2 50x25"), core.calls)
         // And the new one's own picture still lands.
         core.screen = picture.copy(generation = 5u)
@@ -525,7 +527,7 @@ class CoreBridgeTest {
     fun openingATerminalMarksItSeenAndAttachesAtTheLastKnownSize() {
         // The size the last view reported is remembered even with no
         // terminal in front, and nothing is sent for it.
-        bridge.terminal.resize(52, 21)
+        bridge.terminal.resize(52, 21, 22f, 49f)
         assertEquals(emptyList<String>(), core.calls)
         bridge.setTextLine(true)
         bridge.openTerminal("a", 1u)
@@ -539,11 +541,82 @@ class CoreBridgeTest {
     fun resizeAttachesUntilTheFirstScreenAndResizesAfter() {
         bridge.openTerminal("a", 1u)
         core.calls.clear()
-        bridge.terminal.resize(60, 30)
+        bridge.terminal.resize(60, 30, 22f, 49f)
         core.screen = picture
         listener.screenChanged("a", 1u)
-        bridge.terminal.resize(61, 31)
+        bridge.terminal.resize(61, 31, 22f, 49f)
         assertEquals(listOf("attach a 1 60x30", "screen a 1", "resize a 1 61x31"), core.calls)
+    }
+
+    /// D364: what a cell of the view measures goes with how many fit —
+    /// the session's pictures are sized by it while the typing comes from
+    /// the phone — and a terminal opened before any view measured itself
+    /// says no cell at all.
+    @Test
+    fun theViewsCellGoesWithItsSize() {
+        bridge.openTerminal("a", 1u)
+        assertEquals(Grid(40u, 20u, null), core.grid)
+        bridge.terminal.resize(47, 19, 21.6f, 49f)
+        assertEquals(Grid(47u, 19u, CellSize(21.6f, 49f)), core.grid)
+        core.screen = picture
+        listener.screenChanged("a", 1u)
+        bridge.terminal.resize(47, 30, 21.6f, 49f)
+        assertEquals(Grid(47u, 30u, CellSize(21.6f, 49f)), core.grid)
+        // The next terminal opens at what the last view measured.
+        bridge.back()
+        bridge.openTerminal("a", 2u)
+        assertEquals(Grid(47u, 30u, CellSize(21.6f, 49f)), core.grid)
+    }
+
+    // ------------------------------------------------------------ pictures (MB15)
+
+    private fun png(width: Int, height: Int): ByteArray {
+        val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.rgb(0x59, 0xC2, 0xFF))
+        val out = java.io.ByteArrayOutputStream()
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        return out.toByteArray()
+    }
+
+    /// A picture the core hands over is decoded as coarsely as it says,
+    /// kept under the copy's number, and the core hears what it weighs;
+    /// dropped, its bitmap is freed at once.
+    @Test
+    fun aPictureThatArrivesIsDecodedReducedAndFreedWhenDropped() {
+        listener.pictureArrived(7u, png(8, 4), 2u)
+        val copy = bridge.pictures[7u]!!
+        assertEquals(4 to 2, copy.width to copy.height)
+        assertEquals(listOf("pictureDecoded 7 ${copy.allocationByteCount}"), core.calls)
+        assertEquals(android.graphics.Color.rgb(0x59, 0xC2, 0xFF), copy.getPixel(0, 0))
+        listener.pictureDropped(7u)
+        assertNull(bridge.pictures[7u])
+        assertTrue(copy.isRecycled)
+        // One nobody holds: nothing to free, and nothing breaks.
+        listener.pictureDropped(7u)
+    }
+
+    @Test
+    fun whatIsNoPictureIsSaidSoAndNotKept() {
+        listener.pictureArrived(8u, "not a png".toByteArray(), 1u)
+        assertEquals(listOf("pictureUndecodable 8"), core.calls)
+        assertNull(bridge.pictures[8u])
+    }
+
+    /// The switch in Settings: shown as chosen at once, and the core keeps
+    /// it and carries it out.
+    @Test
+    fun theSwitchForPicturesIsShownAtOnceAndKeptByTheCore() {
+        assertTrue(state.showImages)
+        bridge.setShowImages(false)
+        assertFalse(state.showImages)
+        assertEquals(listOf("setShowImages false"), core.calls)
+    }
+
+    @Test
+    fun aPhoneThatShowsNoPicturesStartsThatWay() {
+        val core = ScriptedCore().apply { imagesShown = false }
+        val bridge = CoreBridge(NoStorage, "jvm", scope = inline, pty = inline, control = inline) { _, _ -> core }
+        assertFalse(bridge.state.value.showImages)
     }
 
     @Test
@@ -742,7 +815,7 @@ class CoreBridgeTest {
     private val workstation = HostInfo("ab".repeat(32), "workstation", listOf("192.168.1.20:7337"), HostStatus(HostKind.CONNECTED, HostReason.CONNECTED, null), 2u, 1u, false, false, false)
     private val agent = SessionRow(1u, 1u, "fix the tests", "/home/me/molf", running = true, agent = AgentRow("claude-code", AgentDot.WAITING, need = null, message = null, seen = false), mark = SessionMark.WAITING)
     private val shell = SessionRow(2u, 1u, "~", "/home/me", running = true, agent = null, mark = null)
-    private val picture = ScreenSnapshot(3u, 40u, emptyList(), 0u, ScrollPosition(0u, 0f), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false)
+    private val picture = ScreenSnapshot(3u, 40u, emptyList(), 0u, ScrollPosition(0u, 0f), CursorSnapshot(0u, 0u, 0u, false), 0u, 0u, 0u, 0u, 0u, false, emptyList())
 
     private fun host(id: String) = HostInfo(id, id, listOf("10.0.0.1:7337"), HostStatus(HostKind.CONNECTED, HostReason.CONNECTED, null), 0u, 0u, false, false, false)
 
@@ -833,9 +906,23 @@ private class ScriptedCore : CoreInterface {
     override fun dictationSeconds(): Float = fed * 0.1f
     override fun dictationDiscard() { calls += "dictationDiscard" }
     override fun dictationStop() { calls += "dictationStop" }
-    override fun attach(host: String, session: ULong, cols: UShort, rows: UShort) { calls += "attach $host $session ${cols}x$rows" }
+    /// The grid of the last attach or resize, whole: the calls say only
+    /// its cells.
+    var grid: Grid? = null
+    override fun attach(host: String, session: ULong, grid: Grid) {
+        this.grid = grid
+        calls += "attach $host $session ${grid.cols}x${grid.rows}"
+    }
     override fun detach(host: String, session: ULong) { calls += "detach $host $session" }
-    override fun resize(host: String, session: ULong, cols: UShort, rows: UShort) { calls += "resize $host $session ${cols}x$rows" }
+    override fun resize(host: String, session: ULong, grid: Grid) {
+        this.grid = grid
+        calls += "resize $host $session ${grid.cols}x${grid.rows}"
+    }
+    override fun pictureDecoded(picture: ULong, bytes: ULong) { calls += "pictureDecoded $picture $bytes" }
+    override fun pictureUndecodable(picture: ULong) { calls += "pictureUndecodable $picture" }
+    var imagesShown = true
+    override fun showImages(): Boolean = imagesShown
+    override fun setShowImages(show: Boolean) { calls += "setShowImages $show" }
     /// Runs while the picture is being read: what else happens meanwhile.
     var onScreen: (() -> Unit)? = null
     override fun screen(host: String, session: ULong): ScreenSnapshot? {

@@ -111,8 +111,11 @@ pub struct Pace {
     /// judged by this, a whole one never is: what a file is paced by is
     /// what it was before pictures.
     short: [Option<Duration>; 2],
-    /// When this stretch began.
+    /// When this stretch began for whole pieces, and for short ones: each
+    /// kind's readings age by its own, or a reading of one would end the
+    /// stretch of the other and throw its last reading away unreplaced.
     since: Option<Instant>,
+    short_since: Option<Instant>,
     /// When a piece was last sent or answered.
     active: Option<Instant>,
     /// Readings on their way, whole pieces and short ones: one is enough
@@ -130,6 +133,7 @@ impl Default for Pace {
             path: [None; 2],
             short: [None; 2],
             since: None,
+            short_since: None,
             active: None,
             readings: 0,
             short_readings: 0,
@@ -144,12 +148,13 @@ impl Pace {
         // The path's cost is wanted afresh: this stretch is over, no piece
         // of it that this one could be judged by met a quiet link, and
         // none that will is on its way.
-        let (fresh, coming) = if bytes >= PIECE {
-            (self.path[0].is_some(), self.readings > 0)
+        let (fresh, coming, since) = if bytes >= PIECE {
+            (self.path[0].is_some(), self.readings > 0, self.since)
         } else {
-            (self.short[0].is_some() || self.path[0].is_some(), self.short_readings + self.readings > 0)
+            let fresh = self.short[0].is_some() || self.path[0].is_some();
+            (fresh, self.short_readings + self.readings > 0, self.short_since)
         };
-        let due = !fresh && !coming && self.since.is_some_and(|since| now.saturating_duration_since(since) >= AGE);
+        let due = !fresh && !coming && since.is_some_and(|since| now.saturating_duration_since(since) >= AGE);
         if due { self.in_flight <= self.quiet(bytes) } else { self.in_flight < self.window }
     }
 
@@ -171,22 +176,26 @@ impl Pace {
             .map_or(0, |path| (self.window as f64 * path.as_secs_f64() / (path + TARGET).as_secs_f64() / 2.0) as usize)
     }
 
-    /// The stretch ends when its time is up, by the clock alone: a
-    /// reading taken early in it is as old as the stretch when it ends.
+    /// A stretch ends when its time is up, by the clock alone: a reading
+    /// taken early in it is as old as the stretch when it ends. Each kind
+    /// of piece has its own, ended only by a reading of its own.
     fn turn(&mut self, now: Instant) {
         let idle = now.saturating_duration_since(self.active.replace(now).unwrap_or(now));
-        let age = now.saturating_duration_since(*self.since.get_or_insert(now));
         if idle >= AGE * 2 {
             // Nothing was sent or answered for so long that what is known
             // is of another time: the link is met anew.
             self.path = [None; 2];
             self.short = [None; 2];
             self.window = PIECE;
-            self.since = Some(now);
-        } else if age >= AGE && (self.path[0].is_some() || self.short[0].is_some()) {
-            self.path = [None, self.path[0]];
-            self.short = [None, self.short[0]];
-            self.since = Some(now);
+            (self.since, self.short_since) = (Some(now), Some(now));
+            return;
+        }
+        for (path, since) in [(&mut self.path, &mut self.since), (&mut self.short, &mut self.short_since)] {
+            let age = now.saturating_duration_since(*since.get_or_insert(now));
+            if age >= AGE && path[0].is_some() {
+                *path = [None, path[0]];
+                *since = Some(now);
+            }
         }
     }
 
@@ -253,10 +262,13 @@ mod tests {
         now: Instant,
         free: Instant,
         /// (When the answer arrives, the call).
-        answers: std::collections::VecDeque<(Instant, u32)>,
+        answers: std::collections::VecDeque<(Instant, u32, usize)>,
         id: u32,
         /// How long the pieces sent are.
         piece: usize,
+        /// Every so-many-th piece is a whole one instead: a file going
+        /// beside a screen's small pictures.
+        whole_every: Option<u32>,
     }
 
     /// What a stretch of sending came to.
@@ -271,7 +283,15 @@ mod tests {
     impl Link {
         fn new() -> Self {
             let now = Instant::now();
-            Self { pace: Pace::default(), now, free: now, answers: Default::default(), id: 0, piece: PIECE }
+            Self {
+                pace: Pace::default(),
+                now,
+                free: now,
+                answers: Default::default(),
+                id: 0,
+                piece: PIECE,
+                whole_every: None,
+            }
         }
 
         /// A link over which only pieces of `piece` bytes go.
@@ -285,18 +305,23 @@ mod tests {
             let start = self.now;
             let (mut waited, mut carried) = (Duration::ZERO, 0usize);
             while self.now.duration_since(start).as_secs_f64() < seconds {
-                while self.pace.room(self.piece, self.now) {
+                loop {
+                    let whole = self.whole_every.is_some_and(|every| (self.id + 1).is_multiple_of(every));
+                    let piece = if whole { PIECE } else { self.piece };
+                    if !self.pace.room(piece, self.now) {
+                        break;
+                    }
                     self.id += 1;
-                    self.pace.sent(self.id, self.piece, self.now);
+                    self.pace.sent(self.id, piece, self.now);
                     let at_link = self.now + delay;
                     waited = waited.max(self.free.saturating_duration_since(at_link));
-                    self.free = self.free.max(at_link) + Duration::from_secs_f64(self.piece as f64 / rate);
-                    self.answers.push_back((self.free + delay, self.id));
+                    self.free = self.free.max(at_link) + Duration::from_secs_f64(piece as f64 / rate);
+                    self.answers.push_back((self.free + delay, self.id, piece));
                 }
-                let (at, id) = self.answers.pop_front().expect("a piece is flying");
+                let (at, id, piece) = self.answers.pop_front().expect("a piece is flying");
                 self.now = self.now.max(at);
                 self.pace.answered(id, self.now);
-                carried += self.piece;
+                carried += piece;
             }
             let used = carried as f64 / (rate * self.now.duration_since(start).as_secs_f64());
             Went { window: self.pace.window(), waited, used }
@@ -435,7 +460,7 @@ mod tests {
             let delay = Duration::from_millis(delay_ms);
             let mut link = Link::of_pieces(2_000);
             link.go(rate, delay, 3.0);
-            while let Some((at, id)) = link.answers.pop_front() {
+            while let Some((at, id, _)) = link.answers.pop_front() {
                 link.now = link.now.max(at);
                 link.pace.answered(id, link.now);
             }
@@ -444,6 +469,50 @@ mod tests {
             let went = link.go(rate, delay, 60.0);
             assert!(near(went.window, ideal(rate, delay)), "{rate} B/s, {delay_ms} ms: {}", went.window);
             assert!(went.used > 0.9, "{rate} B/s, {delay_ms} ms: {:.0}%", went.used * 100.0);
+            let bound = TARGET * 2 + delay + Duration::from_secs_f64(3.0 * PIECE as f64 / rate);
+            assert!(went.waited < bound, "{rate} B/s, {delay_ms} ms: a piece waited {:?}", went.waited);
+        }
+    }
+
+    /// Whole pieces and short ones side by side, for minutes: each kind
+    /// keeps what it read of the path for as long as it would alone. When
+    /// a short reading ended the stretch for both, the whole pieces' older
+    /// reading was thrown away with nothing in its place, and until one of
+    /// them met a quiet link again their answers moved the window nowhere.
+    #[test]
+    fn a_reading_of_one_kind_does_not_age_the_other() {
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        let mut pace = Pace::default();
+        // A whole piece reads the path; then only short ones go, long
+        // enough for a stretch of theirs to end.
+        pace.sent(1, PIECE, now);
+        pace.answered(1, now + ms(40));
+        let mut at = now + ms(40);
+        let mut id = 10;
+        while at < now + AGE * 2 + ms(500) {
+            id += 1;
+            pace.sent(id, 1_000, at);
+            at += ms(40);
+            pace.answered(id, at);
+        }
+        // The whole pieces' reading is theirs still, however many stretches
+        // of short pieces have ended since: a
+        // quick answer to one that queued behind others opens the window.
+        let before = pace.window();
+        pace.sent(2, PIECE, at);
+        pace.sent(3, PIECE, at);
+        pace.answered(2, at + ms(40));
+        pace.answered(3, at + ms(40));
+        assert!(pace.window() > before, "a whole piece's answer still counts: {} then {}", before, pace.window());
+
+        // And over a link, mixed for minutes, as either alone.
+        for (rate, delay_ms) in [(1_250_000.0, 20), (125_000.0, 100)] {
+            let delay = Duration::from_millis(delay_ms);
+            let mut link = Link::of_pieces(2_000);
+            link.whole_every = Some(3);
+            let went = link.go(rate, delay, 120.0);
+            assert!(went.used > 0.85, "{rate} B/s, {delay_ms} ms: {:.0}% of the link", went.used * 100.0);
             let bound = TARGET * 2 + delay + Duration::from_secs_f64(3.0 * PIECE as f64 / rate);
             assert!(went.waited < bound, "{rate} B/s, {delay_ms} ms: a piece waited {:?}", went.waited);
         }
@@ -461,7 +530,7 @@ mod tests {
     fn what_was_learned_long_ago_is_not_trusted() {
         let mut link = Link::new();
         assert_eq!(link.go(125_000_000.0, Duration::from_millis(10), 5.0).window, MOST);
-        while let Some((at, id)) = link.answers.pop_front() {
+        while let Some((at, id, _)) = link.answers.pop_front() {
             link.now = link.now.max(at);
             link.pace.answered(id, link.now);
         }

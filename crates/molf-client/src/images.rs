@@ -25,6 +25,8 @@ use std::{collections::HashMap, hash::Hash, time::Instant};
 
 use molf_proto::{Call, CallResult, ImageFormat, SessionId, pace};
 
+pub mod place;
+
 /// How much a store asks one daemon for ahead of its answers, in bytes: as
 /// much as a connection ever lets fly ([`pace::MOST`]), so the store is
 /// never why a link stands idle — and no more, so a picture that stops
@@ -395,6 +397,23 @@ impl<O: Copy + Eq + Hash, T> ImageStore<O, T> {
         }
     }
 
+    /// The holder kept less of a picture than it needs now — a reduced
+    /// copy of one that is drawn larger since. What it held is let go, and
+    /// the picture is asked for as if named for the first time; how long
+    /// it has been coming stays, so its frame stands at once. Nothing
+    /// happens to a picture that is not held.
+    pub fn renew(&mut self, origin: O, image: u64) {
+        let Some(entry) = self.entries.get_mut(&(origin, image)) else { return };
+        if !matches!(entry.state, State::Held { .. }) {
+            return;
+        }
+        if let State::Held { picture, .. } = std::mem::replace(&mut entry.state, State::New) {
+            self.dropped.push(picture);
+        }
+        entry.asking = self.askings;
+        self.askings += 1;
+    }
+
     pub fn get(&self, origin: O, image: u64) -> Look<'_, T> {
         let Some(entry) = self.entries.get(&(origin, image)) else { return Look::Unknown };
         let since = entry.since;
@@ -745,6 +764,31 @@ mod tests {
         let mut dropped = store.take_dropped();
         dropped.sort_unstable();
         assert_eq!(dropped, ["three", "two"]);
+    }
+
+    /// A holder that kept a reduced copy and needs more of the picture
+    /// lets its copy go and has the picture asked for anew — once, and
+    /// only of a picture it holds.
+    #[test]
+    fn a_picture_renewed_is_let_go_and_asked_for_again() {
+        let mut store = Store::new(1000);
+        let now = Instant::now();
+        store.show([want(1, Rank::OnView)], now);
+        store.renew(1, 1);
+        assert_eq!(asks(&mut store).len(), 1, "not held yet: asked for as it was, once");
+        store.show([], now);
+        store.show([want(1, Rank::OnView)], now);
+        fetch(&mut store, 1, 8, "small", 10);
+
+        store.renew(1, 1);
+        assert_eq!(store.take_dropped(), ["small"]);
+        assert!(matches!(store.get(1, 1), Look::Coming { got: 0, size: None, .. }), "{:?}", store.get(1, 1));
+        let begins = asks(&mut store);
+        assert!(matches!(begins[..], [Ask { tag: Tag::Begin { image: 1, .. }, .. }]), "{begins:?}");
+        store.renew(1, 1);
+        assert!(store.take_dropped().is_empty(), "on its way already");
+        store.renew(1, 2);
+        assert!(asks(&mut store).is_empty(), "one nobody named is none to renew");
     }
 
     /// Keys are a daemon's own: the same number from two daemons is two

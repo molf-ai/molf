@@ -279,8 +279,15 @@ impl Size {
         Self { cols: cols.max(2), rows: rows.max(1), cell: CellPixels::NOMINAL }
     }
 
+    /// In `cell`, as far as a pty can say it: the grid in pixels is two
+    /// sixteen-bit numbers there (`ws_xpixel`, `ws_ypixel`), and a cell too
+    /// large for its grid to fit them is made the largest that does. The
+    /// engine is given the same cell, so a program hears one size from
+    /// both — the pty saturating at 65535 while `CSI 14 t` told the true
+    /// product was two answers to one question.
     pub fn with_cell(self, cell: CellPixels) -> Self {
-        Self { cell, ..self }
+        let fit = |per_cell: u16, cells: u16| per_cell.min(u16::MAX / cells.max(1)).max(1);
+        Self { cell: CellPixels { width: fit(cell.width, self.cols), height: fit(cell.height, self.rows) }, ..self }
     }
 }
 

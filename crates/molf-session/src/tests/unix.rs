@@ -507,6 +507,23 @@ mod cell {
         probe.session.kill();
     }
 
+    /// A cell too large for its grid to be told in a pty's sixteen bits is
+    /// made the largest that fits, for the pty and the engine alike: the
+    /// program hears one size, whichever way it asks.
+    #[test]
+    fn a_cell_too_large_for_the_pty_is_the_same_smaller_one_for_both() {
+        let mut probe = Probe::run(&["print", "ready>", "read-line", "pixels", "print", "\\e[14t", "sleep", "30"]);
+        probe.wait_text("ready>");
+        probe.session.resize(1500, 100, CellPixels { width: 1024, height: 1024 });
+        // 65535 / 1500 and 65535 / 100.
+        let cell = CellPixels { width: 43, height: 655 };
+        assert_eq!(probe.session.size(), Size::new(1500, 100).with_cell(cell));
+        probe.session.write(b"\r").unwrap();
+        probe.wait_text("65500 64500");
+        probe.wait_text("^[[4;65500;64500t");
+        probe.session.kill();
+    }
+
     /// A session taken over keeps the cell of whoever showed it last: the
     /// engine comes back with it from the snapshot, as the pty kept it.
     #[test]

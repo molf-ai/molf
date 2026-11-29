@@ -98,8 +98,9 @@ impl Terminal {
 }
 
 /// What the program reads with TIOCGWINSZ. The pixel fields are the grid
-/// in the cell the engine was given with the same size, computed wide:
-/// 8 × 8192 columns does not fit a u16.
+/// in the cell the engine was given with the same size; a [`Size`] made
+/// with a cell has one whose grid fits them (`Size::with_cell`), and the
+/// saturation here is for one put together by hand.
 fn winsize(size: Size) -> libc::winsize {
     let pixels = |cells: u16, per_cell: u16| u16::try_from(u32::from(cells) * u32::from(per_cell)).unwrap_or(u16::MAX);
     libc::winsize {

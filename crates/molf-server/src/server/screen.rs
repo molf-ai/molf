@@ -332,8 +332,10 @@ mod size_tests {
         assert_eq!(sane_size(100, 30, None).over(shown), Size::new(100, 30).with_cell(shown.cell));
         assert_eq!(sane_size(80, 24, Some(CellPixels(0, 20))).over(shown).cell, shown.cell);
         assert_eq!(sane_size(80, 24, Some(CellPixels(12, 26))).over(shown).cell, Cell { width: 12, height: 26 });
+        // A side no font has is cut to the longest there may be — on a
+        // grid narrow enough for that to fit a pty's sixteen bits.
         assert_eq!(
-            sane_size(80, 24, Some(CellPixels(u16::MAX, 19))).over(shown).cell,
+            sane_size(20, 24, Some(CellPixels(u16::MAX, 19))).over(shown).cell,
             Cell { width: MOST_CELL, height: 19 }
         );
     }

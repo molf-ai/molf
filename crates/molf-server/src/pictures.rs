@@ -5,13 +5,20 @@
 //! A client here is sent the engine's own bytes and none of this is used.
 //! Over `ssh` or to a phone a screenshot would be megabytes of raw pixels;
 //! PNG with its fastest compression makes it several times smaller for
-//! tens of milliseconds of work — done on a thread of its own, since the
-//! connection that asked has keystrokes to carry meanwhile, and outside
-//! the engine's lock, which is held only to copy the pixels out.
+//! tens of milliseconds of work — done on one of a few threads the daemon
+//! keeps for it ([`Encoders`]), since the connection that asked has
+//! keystrokes to carry meanwhile, and outside the engine's lock, which is
+//! held only to copy the pixels out.
+//!
+//! A PNG kept here is a convenience and never a fact about the picture:
+//! whether a picture is gone is the engine's to say ([`Missing`]).
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        mpsc::{Receiver, Sender, channel},
+    },
 };
 
 use molf_session::{ImageInfo, PixelFormat};
@@ -22,13 +29,81 @@ pub struct Png {
     pub bytes: Vec<u8>,
 }
 
-/// Told the PNG, or `None` when there is no such picture to make one of.
-type Waiter = Box<dyn FnOnce(Option<Arc<Png>>) + Send>;
+/// Why there is nothing to send of a picture. The two are told apart all
+/// the way to the client, because it does different things about them: a
+/// picture that is gone it stops waiting for until the screen names it
+/// anew, and one that could not be made ready is there and cannot be had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    /// The screen on view has no such picture: the engine said so. Nothing
+    /// else is ever "gone" — not a PNG that is not kept, not one that
+    /// could not be made.
+    Gone,
+    /// The picture is there, and this is why it cannot be sent.
+    Failed(&'static str),
+}
+
+/// Told the PNG, or why there is none.
+type Waiter = Box<dyn FnOnce(Result<Arc<Png>, Missing>) + Send>;
 
 enum Made {
-    /// A thread is at it; these wait for it.
+    /// A thread is at it, or will be; these wait for it.
     Making(Vec<Waiter>),
     Done(Arc<Png>),
+}
+
+/// How many pictures are encoded at once in the whole daemon. A screenful
+/// of thumbnails names hundreds of pictures in one breath, and a thread
+/// each was hundreds of threads; two keep one large picture from holding
+/// up every small one behind it, and leave the cores to the terminals.
+const WORKERS: usize = 2;
+
+type Job = Box<dyn FnOnce() + Send>;
+
+/// The daemon's few threads that encode pictures, started with the first
+/// picture asked for and fed from one queue. A job waiting in it holds no
+/// pixels: it reads them when its turn comes.
+#[derive(Default)]
+pub struct Encoders {
+    queue: Mutex<Option<Sender<Job>>>,
+}
+
+impl Encoders {
+    /// Queues `job`. An error when not one thread could be started to run
+    /// it: the job is handed back, for its owner to say so.
+    fn run(&self, job: Job) -> Result<(), Job> {
+        let mut queue = self.queue.lock().unwrap();
+        if queue.is_none() {
+            let (jobs, taken) = channel::<Job>();
+            let taken = Arc::new(Mutex::new(taken));
+            let started = (0..WORKERS)
+                .filter(|_| {
+                    let taken = taken.clone();
+                    let spawned = std::thread::Builder::new().name("encode-png".into()).spawn(move || work(&taken));
+                    spawned.inspect_err(|error| tracing::warn!("no thread to encode pictures on: {error}")).is_ok()
+                })
+                .count();
+            if started == 0 {
+                return Err(job);
+            }
+            *queue = Some(jobs);
+        }
+        // The workers live as long as the sender does, so a send that
+        // fails has no worker left to take it.
+        queue.as_ref().expect("set above").send(job).map_err(|unsent| unsent.0)
+    }
+}
+
+/// One worker: jobs off the queue until the daemon lets go of it. The lock
+/// is held to take a job, never to run one.
+fn work(taken: &Mutex<Receiver<Job>>) {
+    loop {
+        let job = taken.lock().unwrap().recv();
+        match job {
+            Ok(job) => job(),
+            Err(_) => return,
+        }
+    }
 }
 
 /// One session's pictures as PNG, by the picture's key.
@@ -38,15 +113,19 @@ pub struct Encoded {
 }
 
 impl Encoded {
-    /// The PNG of picture `key`, to `then` — now, when it is made already,
-    /// or when the thread making it is done. `pixels` reads the picture
-    /// out of the engine, and is called only by the first to ask: whoever
-    /// asks while it is being made waits for the same one.
+    /// The PNG of picture `key`, to `then` — now, when it is kept, or when
+    /// it has been made. `pixels` reads the picture out of the engine —
+    /// `None` when the engine has none such — and is called for the first
+    /// to ask only, on the thread that encodes: whoever asks while it is
+    /// being made waits for the same one. Asked for again after it was
+    /// dropped ([`Encoded::keep`]), it is made again: that the PNG is not
+    /// here says nothing of the picture.
     pub fn get(
         self: &Arc<Self>,
         key: u64,
-        pixels: impl FnOnce() -> Option<(ImageInfo, Vec<u8>)>,
-        then: impl FnOnce(Option<Arc<Png>>) + Send + 'static,
+        encoders: &Encoders,
+        pixels: impl FnOnce() -> Option<(ImageInfo, Vec<u8>)> + Send + 'static,
+        then: impl FnOnce(Result<Arc<Png>, Missing>) + Send + 'static,
     ) {
         {
             let mut made = self.made.lock().unwrap();
@@ -54,17 +133,17 @@ impl Encoded {
                 Some(Made::Done(png)) => {
                     let png = png.clone();
                     drop(made);
-                    return then(Some(png));
+                    return then(Ok(png));
                 }
                 Some(Made::Making(waiters)) => return waiters.push(Box::new(then)),
-                // Taken before the pixels are read, in the one lock that
-                // asked whether anybody had: two who ask at once make one.
+                // Taken in the one lock that asked whether anybody had:
+                // two who ask at once make one.
                 None => made.insert(key, Made::Making(vec![Box::new(then)])),
             };
         }
-        let Some((info, pixels)) = pixels() else { return self.finish(key, None) };
         let store = self.clone();
-        let spawned = std::thread::Builder::new().name("encode-png".into()).spawn(move || {
+        let job: Job = Box::new(move || {
+            let Some((info, pixels)) = pixels() else { return store.finish(key, Err(Missing::Gone)) };
             let started = std::time::Instant::now();
             let png = encode(info, &pixels);
             tracing::debug!(
@@ -74,24 +153,23 @@ impl Encoded {
                 elapsed = ?started.elapsed(),
                 "picture encoded"
             );
-            store.finish(key, png.map(|bytes| Arc::new(Png { info, bytes })));
+            let made = png.map(|bytes| Arc::new(Png { info, bytes })).ok_or(Missing::Failed("not encoded"));
+            store.finish(key, made);
         });
-        if let Err(error) = spawned {
-            tracing::warn!(picture = key, "no thread to encode a picture on: {error}");
-            self.finish(key, None);
+        if encoders.run(job).is_err() {
+            self.finish(key, Err(Missing::Failed("no thread to encode it on")));
         }
     }
 
-    /// The making of `key` is over. Nothing waits for it any more if the
-    /// screen dropped the picture meanwhile ([`Encoded::keep`]): then the
-    /// PNG is nobody's and is not kept.
-    fn finish(&self, key: u64, png: Option<Arc<Png>>) {
+    /// The making of `key` is over: whoever waited is told, and a PNG that
+    /// came of it is kept.
+    fn finish(&self, key: u64, png: Result<Arc<Png>, Missing>) {
         let waiters = {
             let mut made = self.made.lock().unwrap();
             let Some(Made::Making(_)) = made.get(&key) else { return };
-            let waiters = match png.clone() {
-                Some(png) => made.insert(key, Made::Done(png)),
-                None => made.remove(&key),
+            let waiters = match &png {
+                Ok(png) => made.insert(key, Made::Done(png.clone())),
+                Err(_) => made.remove(&key),
             };
             match waiters {
                 Some(Made::Making(waiters)) => waiters,
@@ -105,38 +183,15 @@ impl Encoded {
         }
     }
 
-    /// `len` bytes of the PNG of `key` from `offset`; `None` when there is
-    /// no such PNG, or no such bytes in it.
-    pub fn piece(&self, key: u64, offset: u64, len: u32) -> Option<Vec<u8>> {
-        let made = self.made.lock().unwrap();
-        let Some(Made::Done(png)) = made.get(&key) else { return None };
-        let start = usize::try_from(offset).ok()?;
-        png.bytes.get(start..start.checked_add(len as usize)?).map(<[u8]>::to_vec)
-    }
-
-    /// The screen has these pictures now, and no others: the PNG of any
-    /// other goes, and whoever waits for one being made is told there is
-    /// none. A picture that comes back — the other screen's, after a
-    /// full-screen program leaves — is made again if anybody asks; a
-    /// client that had it does not.
+    /// The screen has these pictures now: the PNG of any other is dropped.
+    /// Only what is made — one being made is left to finish and is dropped
+    /// by a later call, since the list may be older than the asking that
+    /// began it, and its waiters are owed the engine's word, not this
+    /// list's. A picture that comes back — the other screen's, when a
+    /// full-screen program leaves — is made again if anybody asks.
     pub fn keep(&self, live: &[u64]) {
-        let waiters: Vec<Waiter> = {
-            let mut made = self.made.lock().unwrap();
-            if made.is_empty() {
-                return;
-            }
-            let gone: Vec<u64> = made.keys().filter(|key| !live.contains(key)).copied().collect();
-            gone.into_iter()
-                .filter_map(|key| match made.remove(&key) {
-                    Some(Made::Making(waiters)) => Some(waiters),
-                    _ => None,
-                })
-                .flatten()
-                .collect()
-        };
-        for waiter in waiters {
-            waiter(None);
-        }
+        let mut made = self.made.lock().unwrap();
+        made.retain(|key, made| matches!(made, Made::Making(_)) || live.contains(key));
     }
 }
 
@@ -179,10 +234,13 @@ mod tests {
         (0..16).collect()
     }
 
-    /// Asks for the PNG of `key`; the answer comes through the channel.
-    fn ask(store: &Arc<Encoded>, key: u64, read: bool) -> Receiver<Option<Arc<Png>>> {
+    type Answer = Receiver<Result<Arc<Png>, Missing>>;
+
+    /// Asks for the PNG of `key`, of an engine that has the picture or has
+    /// not; the answer comes through the channel.
+    fn ask(store: &Arc<Encoded>, encoders: &Encoders, key: u64, there: bool) -> Answer {
         let (said, hears) = channel();
-        store.get(key, || read.then(|| (INFO, pixels())), move |png| drop(said.send(png)));
+        store.get(key, encoders, move || there.then(|| (INFO, pixels())), move |png| drop(said.send(png)));
         hears
     }
 
@@ -194,21 +252,13 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_is_encoded_once_and_served_in_pieces() {
-        let store = Arc::new(Encoded::default());
-        let png = ask(&store, 7, true).recv().unwrap().expect("a png");
+    fn a_picture_is_encoded_once_and_kept() {
+        let (store, encoders) = (Arc::new(Encoded::default()), Encoders::default());
+        let png = ask(&store, &encoders, 7, true).recv().unwrap().expect("a png");
         assert_eq!(decode(&png.bytes), (png::ColorType::Rgba, pixels()), "the same pixels, packed");
-
         // Asked again: the same one, and the engine is not read.
-        let again = ask(&store, 7, false).recv().unwrap().expect("kept");
+        let again = ask(&store, &encoders, 7, false).recv().unwrap().expect("kept");
         assert!(Arc::ptr_eq(&png, &again));
-
-        let size = png.bytes.len() as u64;
-        let mut whole = store.piece(7, 0, 10).unwrap();
-        whole.extend(store.piece(7, 10, (size - 10) as u32).unwrap());
-        assert_eq!(whole, png.bytes);
-        assert_eq!(store.piece(7, size - 1, 2), None, "past its end");
-        assert_eq!(store.piece(8, 0, 1), None, "no such picture");
     }
 
     #[test]
@@ -225,20 +275,67 @@ mod tests {
         assert!(encode(INFO, &[1, 2, 3]).is_none(), "not this picture's pixels");
     }
 
-    /// A picture the screen no longer has is not kept, and asking for one
-    /// the engine has not is answered with none — and not remembered: it
-    /// may be there the next time.
+    /// A PNG the screen no longer has is dropped — and that is all it
+    /// means: asked for while the engine has the picture, it is made again.
+    /// Only the engine's own "no" is "gone", and it is not remembered.
     #[test]
-    fn what_the_screen_dropped_is_dropped_here() {
-        let store = Arc::new(Encoded::default());
-        for key in [1, 2] {
-            ask(&store, key, true).recv().unwrap().expect("a png");
-        }
-        store.keep(&[2, 3]);
-        assert_eq!(store.piece(1, 0, 1), None);
-        assert!(store.piece(2, 0, 1).is_some());
+    fn a_dropped_png_is_made_again_and_only_the_engine_says_gone() {
+        let (store, encoders) = (Arc::new(Encoded::default()), Encoders::default());
+        let first = ask(&store, &encoders, 1, true).recv().unwrap().expect("a png");
+        // A full-screen program came and went: for a frame the screen had
+        // no such picture.
+        store.keep(&[]);
+        let again = ask(&store, &encoders, 1, true).recv().unwrap().expect("made again, not gone");
+        assert_eq!(again.bytes, first.bytes, "the same bytes: a client half way through goes on");
 
-        assert!(ask(&store, 5, false).recv().unwrap().is_none());
-        assert!(ask(&store, 5, true).recv().unwrap().is_some());
+        assert_eq!(ask(&store, &encoders, 5, false).recv().unwrap().err(), Some(Missing::Gone));
+        assert!(ask(&store, &encoders, 5, true).recv().unwrap().is_ok());
+    }
+
+    /// A list of the screen's pictures taken before a picture was asked
+    /// for must not cancel its making: whoever waits is answered by the
+    /// engine, which has it.
+    #[test]
+    fn a_picture_being_made_is_not_dropped_by_an_older_list() {
+        let (store, encoders) = (Arc::new(Encoded::default()), Encoders::default());
+        let (go, wait) = channel::<()>();
+        let (said, hears) = channel();
+        store.get(
+            9,
+            &encoders,
+            move || {
+                wait.recv().unwrap();
+                Some((INFO, pixels()))
+            },
+            move |png| drop(said.send(png)),
+        );
+        store.keep(&[]);
+        go.send(()).unwrap();
+        assert!(hears.recv().unwrap().is_ok(), "made, and its waiter told so");
+        store.keep(&[]);
+        assert!(ask(&store, &encoders, 9, false).recv().unwrap().is_err(), "and dropped by the next list");
+    }
+
+    /// However many pictures are asked for at once, they are encoded on
+    /// the same few threads, and every one of them is answered.
+    #[test]
+    fn many_pictures_at_once_share_a_few_threads() {
+        let (store, encoders) = (Arc::new(Encoded::default()), Encoders::default());
+        let threads = Arc::new(Mutex::new(std::collections::HashSet::new()));
+        let answers: Vec<Answer> = (0..200)
+            .map(|key| {
+                let (said, hears) = channel();
+                let threads = threads.clone();
+                let read = move || {
+                    threads.lock().unwrap().insert(std::thread::current().id());
+                    Some((INFO, pixels()))
+                };
+                store.get(key, &encoders, read, move |png| drop(said.send(png)));
+                hears
+            })
+            .collect();
+        assert!(answers.iter().all(|answer| answer.recv().unwrap().is_ok()));
+        let threads = threads.lock().unwrap().len();
+        assert!((1..=WORKERS).contains(&threads), "{threads} threads for two hundred pictures");
     }
 }

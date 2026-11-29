@@ -118,6 +118,8 @@ pub struct Hub {
     // files
     /// Where files sent into sessions land (D315).
     files: crate::files::Folder,
+    /// The threads pictures are made into PNG on, for every session.
+    encoders: crate::pictures::Encoders,
 
     // input
     /// The last input taken from each typist (D361, `clients.rs`).
@@ -153,6 +155,7 @@ impl Hub {
             files.sweep(std::time::SystemTime::now());
             Self {
                 files,
+                encoders: Default::default(),
                 net,
                 keeping,
                 run: new_run_id(),
@@ -174,6 +177,11 @@ impl Hub {
                 settings,
             }
         })
+    }
+
+    /// The few threads the daemon encodes pictures on (D363).
+    pub fn encoders(&self) -> &crate::pictures::Encoders {
+        &self.encoders
     }
 
     pub fn files(&self) -> &crate::files::Folder {

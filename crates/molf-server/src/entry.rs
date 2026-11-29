@@ -26,8 +26,18 @@ use crate::{
     agent::AgentTrack,
     cwd::{CwdTrack, ProcReading},
     names,
-    pictures::{Encoded, Png},
+    pictures::{Encoded, Encoders, Missing, Png},
 };
+
+/// A piece asked for past the end of what there is: a client that counts
+/// wrong, not a picture that went.
+const NO_SUCH_BYTES: Missing = Missing::Failed("no such bytes in the picture");
+
+/// `len` bytes of `bytes` from `offset`, if it has them.
+fn cut(bytes: &[u8], offset: u64, len: u32) -> Option<Vec<u8>> {
+    let start = usize::try_from(offset).ok()?;
+    bytes.get(start..start.checked_add(len as usize)?).map(<[u8]>::to_vec)
+}
 
 #[derive(Debug, Default)]
 pub struct Meta {
@@ -356,28 +366,41 @@ impl Entry {
 
     /// `len` of the picture's own bytes from `offset`, copied out under
     /// the engine's lock: found and read in one step, so they are this
-    /// key's bytes or none. `None` too when it has no such bytes.
-    pub fn picture_piece(&self, key: u64, offset: u64, len: u32) -> Option<Vec<u8>> {
-        self.live()?.image(key, |_, pixels| {
-            let start = usize::try_from(offset).ok()?;
-            pixels.get(start..start.checked_add(len as usize)?).map(<[u8]>::to_vec)
-        })?
+    /// key's bytes or none.
+    pub fn picture_piece(&self, key: u64, offset: u64, len: u32) -> Result<Vec<u8>, Missing> {
+        let piece = self.live().and_then(|live| live.image(key, |_, pixels| cut(pixels, offset, len)));
+        piece.ok_or(Missing::Gone)?.ok_or(NO_SUCH_BYTES)
     }
 
     /// Picture `key` as PNG, to `then` once it is made — at once when it
-    /// was made already — or `None` when the screen has no such picture.
-    pub fn picture_png(&self, key: u64, then: impl FnOnce(Option<Arc<Png>>) + Send + 'static) {
-        // Asked of the engine first, also when a PNG of it is kept: what
-        // is kept is dropped with the next published screen, and until then
-        // would answer for a picture that went a moment ago.
-        let Some(live) = self.live().filter(|live| live.image(key, |_, _| ()).is_some()) else { return then(None) };
-        self.encoded.get(key, || live.image(key, |info, pixels| (info, pixels.to_vec())), then);
+    /// is kept. Whether the picture is there is asked of the engine, now
+    /// and again by whoever makes the PNG: that no PNG of it is kept —
+    /// dropped with a screen that for a frame was a full-screen program's
+    /// — is no reason to call it gone.
+    pub fn picture_png(
+        &self,
+        key: u64,
+        encoders: &Encoders,
+        then: impl FnOnce(Result<Arc<Png>, Missing>) + Send + 'static,
+    ) {
+        let Some(live) = self.live().filter(|live| live.image(key, |_, _| ()).is_some()) else {
+            return then(Err(Missing::Gone));
+        };
+        self.encoded.get(key, encoders, move || live.image(key, |info, pixels| (info, pixels.to_vec())), then);
     }
 
-    /// `len` bytes of that PNG from `offset`; `None` once the screen has
-    /// dropped the picture, or without such bytes.
-    pub fn picture_png_piece(&self, key: u64, offset: u64, len: u32) -> Option<Vec<u8>> {
-        self.encoded.piece(key, offset, len)
+    /// `len` bytes of that PNG from `offset`, to `then`: from the one kept,
+    /// or from one made for the asking.
+    pub fn picture_png_piece(
+        &self,
+        key: u64,
+        (offset, len): (u64, u32),
+        encoders: &Encoders,
+        then: impl FnOnce(Result<Vec<u8>, Missing>) + Send + 'static,
+    ) {
+        self.picture_png(key, encoders, move |png| {
+            then(png.and_then(|png| cut(&png.bytes, offset, len).ok_or(NO_SUCH_BYTES)))
+        });
     }
 
     // ------------------------------------------------------- the process

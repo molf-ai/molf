@@ -8,11 +8,20 @@
 //! are. Further off — a window through `ssh`, a phone — it is PNG, whose
 //! making is another thread's work (`crate::pictures`): the answer to
 //! `ImageBegin` then comes through the outbox when it is made.
+//!
+//! "Gone" is said of a picture only when the engine has none such on the
+//! screen on view. A client that hears it stops waiting for the picture,
+//! and what it knows of the screen may be a frame behind what was just
+//! asked of — a full-screen program that came and went between two of its
+//! frames — so the connection that says "gone" then tells every showing
+//! its pictures anew (`Connection::run`): if the picture is there after
+//! all, the set names it, and the client asks again.
 
 use molf_proto::{CallError, CallResult, ImageFormat, SessionId};
 use molf_session::PixelFormat;
 
 use super::Connection;
+use crate::pictures::Missing;
 
 /// The most bytes one piece is answered with, whatever was asked: a piece
 /// is what a keystroke cannot overtake (`pace::PIECE`), and a client of
@@ -26,6 +35,13 @@ fn raw(format: PixelFormat) -> ImageFormat {
         PixelFormat::Rgba => ImageFormat::Rgba,
         PixelFormat::Gray => ImageFormat::Gray,
         PixelFormat::GrayAlpha => ImageFormat::GrayAlpha,
+    }
+}
+
+fn missing(why: Missing) -> CallResult {
+    match why {
+        Missing::Gone => CallResult::ImageGone,
+        Missing::Failed(why) => CallResult::Error(CallError::failed(why)),
     }
 }
 
@@ -52,39 +68,46 @@ impl Connection {
             });
         }
         let outbox = self.outbox.clone();
-        entry.picture_png(image, move |png| {
+        entry.picture_png(image, self.hub.encoders(), move |png| {
             let result = match png {
-                Some(png) => CallResult::ImageBegun {
+                Ok(png) => CallResult::ImageBegun {
                     width: png.info.width,
                     height: png.info.height,
                     format: ImageFormat::Png,
                     size: png.bytes.len() as u64,
                 },
-                None => CallResult::ImageGone,
+                Err(why) => missing(why),
             };
             outbox.reply(id, result);
         });
         None
     }
 
-    pub(super) fn image_chunk(&mut self, session: SessionId, image: u64, offset: u64, len: u32) -> CallResult {
+    /// `None` when the answer is another thread's: a PNG that is not kept
+    /// any more is made again for the piece.
+    pub(super) fn image_chunk(
+        &mut self,
+        id: u32,
+        session: SessionId,
+        image: u64,
+        (offset, len): (u64, u32),
+    ) -> Option<CallResult> {
         if len == 0 || len > MOST_PIECE {
-            return CallResult::Error(CallError::failed("not a piece of a picture"));
+            return Some(CallResult::Error(CallError::failed("not a piece of a picture")));
         }
         let entry = match self.entry(session) {
             Ok(entry) => entry,
-            Err(error) => return CallResult::Error(error),
+            Err(error) => return Some(CallResult::Error(error)),
         };
-        let piece = if self.afar() {
-            entry.picture_png_piece(image, offset, len)
-        } else {
-            entry.picture_piece(image, offset, len)
+        let piece = |piece: Result<Vec<u8>, Missing>| match piece {
+            Ok(data) => CallResult::ImageChunk { data },
+            Err(why) => missing(why),
         };
-        match piece {
-            Some(data) => CallResult::ImageChunk { data },
-            // Gone, or never such bytes in it: either way nothing to send,
-            // and the next screen says what there is.
-            None => CallResult::ImageGone,
+        if !self.afar() {
+            return Some(piece(entry.picture_piece(image, offset, len)));
         }
+        let outbox = self.outbox.clone();
+        entry.picture_png_piece(image, (offset, len), self.hub.encoders(), move |bytes| outbox.reply(id, piece(bytes)));
+        None
     }
 }

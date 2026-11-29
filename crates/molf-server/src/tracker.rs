@@ -22,6 +22,9 @@ pub struct ScreenTracker {
     known_marks: Vec<Mark>,
     /// And the pictures (D363).
     known_images: Vec<Placement>,
+    /// The peer is told its pictures with the next delta whether or not
+    /// they differ from what it was told (`owe_images`).
+    images_owed: bool,
 }
 
 impl ScreenTracker {
@@ -35,6 +38,14 @@ impl ScreenTracker {
         self.known_around.clear();
         self.known_marks.clear();
         self.known_images.clear();
+    }
+
+    /// The peer was told a picture is gone, and may have stopped waiting
+    /// for one its screen still names: the next delta carries the set as
+    /// it is, though nothing in it moved — the daemon's word that these
+    /// are the pictures there are.
+    pub fn owe_images(&mut self) {
+        self.images_owed = true;
     }
 
     /// Produces the update to send, or `None` when nothing changed at all —
@@ -97,7 +108,7 @@ impl ScreenTracker {
         // differs. A picture that only scrolled keeps its absolute row and
         // is not news.
         let images: Vec<Placement> = screen.images.iter().filter(|image| image.on_rows(first, last)).copied().collect();
-        let images_moved = known.is_none() || full || images != self.known_images;
+        let images_moved = known.is_none() || full || self.images_owed || images != self.known_images;
         self.known_around = known_around;
         if indices.is_empty()
             && around.is_empty()
@@ -135,6 +146,7 @@ impl ScreenTracker {
         };
         self.known_marks = marks;
         self.known_images = images;
+        self.images_owed = false;
         self.known = Some(screen.clone());
         Some(delta)
     }
@@ -333,6 +345,17 @@ mod tests {
         assert!(gone.rows.is_empty(), "and nothing else");
         replica.apply(&gone).unwrap();
         assert_eq!(replica.screen.images, [below]);
+
+        // Told that a picture is gone, the client is owed the set once
+        // more, as it is — and once only.
+        let picture = Arc::new(screen(&["a"]));
+        tracker.delta(SessionId(1), 1, &picture);
+        assert!(tracker.delta(SessionId(1), 1, &picture).is_none());
+        tracker.owe_images();
+        let owed = tracker.delta(SessionId(1), 1, &picture).expect("a delta for the set alone");
+        assert_eq!(owed.images, Some(Vec::new()));
+        assert!(owed.rows.is_empty());
+        assert!(tracker.delta(SessionId(1), 1, &picture).is_none());
     }
 
     #[test]

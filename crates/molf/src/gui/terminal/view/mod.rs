@@ -171,6 +171,12 @@ pub struct TerminalView {
     /// wanted, as the shell was last told (D363): none while the tab is
     /// out of sight, out of touch, or pictures are not shown here.
     named: Vec<(u64, Rank)>,
+    /// How many times the daemon has said which pictures this screen has
+    /// (`ScreenDelta::images`), over every showing of it, and the count
+    /// the shell was last told with `named`: a picture answered "gone" is
+    /// asked for again when a later telling still names it.
+    picture_sets: u64,
+    told_set: u64,
     /// When the frame of a picture still on its way is due
     /// (`picture::SHOWN_AFTER`), as the last frame found it, and the wait
     /// for it.
@@ -263,6 +269,8 @@ impl TerminalView {
             marked: None,
             connected: true,
             named: Vec::new(),
+            picture_sets: 0,
+            told_set: 0,
             frame_due: None,
             frame_wait: None,
             sending: None,
@@ -319,6 +327,12 @@ impl TerminalView {
         &self.named
     }
 
+    /// Which telling of this screen's pictures [`pictures`](Self::pictures)
+    /// is of.
+    pub fn picture_set(&self) -> u64 {
+        self.told_set
+    }
+
     /// The pictures on the rows this view holds, the sooner wanted those a
     /// row of which is in the picture now. None while nobody sees the tab,
     /// while its daemon is out of touch — nothing can be asked of it, and
@@ -347,8 +361,11 @@ impl TerminalView {
     /// which is nearly every frame.
     fn name_pictures(&mut self, cx: &mut Context<Self>) {
         let named = self.pictures_now();
-        if named != self.named {
+        // The same pictures told anew are news too, where any is named:
+        // the daemon does that after saying one is gone.
+        if named != self.named || (self.picture_sets != self.told_set && !named.is_empty()) {
             self.named = named;
+            self.told_set = self.picture_sets;
             shell::later(cx, |shell, cx| shell.pictures_named(cx));
         }
     }
@@ -467,6 +484,7 @@ impl TerminalView {
             return;
         }
         let offset = self.replica.screen.scrollback.offset;
+        self.picture_sets += u64::from(delta.images.is_some());
         let Ok(changes) = self.replica.apply(delta) else {
             self.attached = false;
             // Whatever was refused was refused of another connection or showing.
@@ -568,6 +586,7 @@ impl TerminalView {
             self.replica = ScreenReplica { overscan: overscan(self.grid.1), ..ScreenReplica::default() };
             self.scroller.release();
             // A full screen always applies to an empty copy.
+            self.picture_sets += u64::from(screen.images.is_some());
             let _ = self.replica.apply(&screen);
             self.history_changed(self.replica.screen.history_revision);
             self.screen_changed();

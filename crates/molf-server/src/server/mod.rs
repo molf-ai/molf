@@ -80,6 +80,13 @@ impl Attachment {
         Some(delta)
     }
 
+    /// The next screen sent to this showing says which pictures there
+    /// are, changed or not, and is made even if nothing else moved.
+    fn owe_pictures(&mut self) {
+        self.tracker.owe_images();
+        self.seen_generation = None;
+    }
+
     /// The screen `catch_up` made was not sent — larger than a message
     /// may be, which the bounds on a showing's size are there to rule out
     /// (`screen::sane_size`). No ack will come for it: the showing waits
@@ -276,6 +283,14 @@ impl Connection {
                     // with the next of its session.
                     ServerMessage::Update(Update::Meta(meta)) => self.keep_meta(meta),
                     message => {
+                        // The client stops waiting for a picture it is
+                        // told is gone — and its idea of the screen may
+                        // be a frame older than the one that was asked:
+                        // every showing is owed its pictures anew, after
+                        // this answer (D363).
+                        if matches!(&message, ServerMessage::Reply(Reply { result: CallResult::ImageGone, .. })) {
+                            self.attachments.values_mut().for_each(Attachment::owe_pictures);
+                        }
                         // In its place among the rest: whatever comes
                         // after a title was said after it.
                         self.send_metas(&mut sender, &framed)?;

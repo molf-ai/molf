@@ -54,6 +54,10 @@ pub struct Wanted<O> {
     pub session: SessionId,
     pub image: u64,
     pub rank: Rank,
+    /// Which telling of that session's pictures names it: a count the
+    /// holder keeps of the sets the daemon has sent (`ScreenDelta::images`),
+    /// never smaller than before. What "gone" is measured against.
+    pub set: u64,
 }
 
 /// A picture as it came: what `ImageBegun` said of it, and all its bytes.
@@ -91,9 +95,12 @@ pub enum Look<'a, T> {
     /// On its way since `since`: `got` of `size` bytes, the size unknown
     /// until the daemon has said.
     Coming { since: Instant, got: u64, size: Option<u64> },
-    /// It came and cannot be shown ([`ImageStore::unusable`]).
+    /// It came and cannot be shown ([`ImageStore::unusable`]), or the
+    /// daemon has it and could not send it.
     Unusable,
-    /// The daemon has none such: the next screen will not name it.
+    /// The daemon had none such when it was asked. It says which pictures
+    /// there are right after saying so: a set that names this one again is
+    /// its word that the picture is there, and it is asked for again.
     Gone,
     /// No shown screen has named it.
     Unknown,
@@ -136,6 +143,9 @@ struct Entry<T> {
     since: Instant,
     /// The [`ImageStore::show`] that named it last.
     shown: u64,
+    /// The telling of its session's pictures that named it last
+    /// ([`Wanted::set`]).
+    set: u64,
     /// The order it was first named in, among those of one rank — and,
     /// being its own, the name of this asking ([`Tag`]).
     asking: u64,
@@ -183,6 +193,7 @@ impl<O: Copy + Eq + Hash, T> ImageStore<O, T> {
                 rank: want.rank,
                 since: now,
                 shown: 0,
+                set: want.set,
                 asking,
             });
             // Taken by the entry just made, which no showing has named yet.
@@ -192,6 +203,19 @@ impl<O: Copy + Eq + Hash, T> ImageStore<O, T> {
             entry.shown = self.shows;
             // Asked through a session that still names it.
             entry.session = want.session;
+            // "Gone" was true of the screen the daemon had when it was
+            // asked, which this client may never have been shown — a
+            // full-screen program that came and went between two of its
+            // frames. Having said it, the daemon tells the set anew; one
+            // that still names the picture is newer than the "gone", and
+            // the picture is asked for as if named for the first time.
+            // The same set again is the same answer.
+            if matches!(entry.state, State::Gone) && want.set > entry.set {
+                entry.state = State::New;
+                entry.asking = self.askings;
+                self.askings += 1;
+            }
+            entry.set = entry.set.max(want.set);
         }
         let shows = self.shows;
         let mut given_up = Vec::new();
@@ -320,10 +344,13 @@ impl<O: Copy + Eq + Hash, T> ImageStore<O, T> {
                     entry.state = State::Whole(Fetched { width, height, format, bytes });
                 }
             }
-            // Gone, the session gone, the connection gone: whatever the
-            // word, there is no picture to wait for under this key. The
-            // next screen says what there is.
-            (_, _, State::Asked | State::Coming { .. }) => entry.state = State::Gone,
+            // The engine has none such — for now, or for good: the set
+            // the daemon sends next says which (`show`).
+            (_, CallResult::ImageGone, State::Asked | State::Coming { .. }) => entry.state = State::Gone,
+            // Anything else is not about the picture being there: it could
+            // not be made ready, or the call could not be carried out.
+            // Nothing says asking again would fare better.
+            (_, _, State::Asked | State::Coming { .. }) => entry.state = State::Unusable,
             _ => {}
         }
     }
@@ -468,7 +495,7 @@ mod tests {
     const SESSION: SessionId = SessionId(7);
 
     fn want(image: u64, rank: Rank) -> Wanted<u8> {
-        Wanted { origin: 1, session: SESSION, image, rank }
+        Wanted { origin: 1, session: SESSION, image, rank, set: 1 }
     }
 
     fn begun(size: u64) -> CallResult {
@@ -587,39 +614,62 @@ mod tests {
         assert!(matches!(next.as_slice(), [Ask { tag: Tag::Chunk { image: 1, offset: 0, .. }, .. }]), "{next:?}");
     }
 
-    /// A picture the daemon no longer has is not asked for again while the
-    /// screen still names it; named no more, it is forgotten, and named
-    /// again later it is another try.
+    /// A picture the daemon said is gone is not asked for again by the
+    /// same telling of the screen; a newer telling that still names it is
+    /// the daemon's word that it is there — a full-screen program came and
+    /// went between two frames — and it is asked for anew. Named no more,
+    /// it is forgotten.
     #[test]
-    fn a_picture_that_is_gone_waits_for_the_next_screen() {
+    fn a_picture_that_is_gone_is_asked_for_again_when_a_newer_set_names_it() {
         let mut store = Store::new(0);
         let now = Instant::now();
         store.show([want(4, Rank::OnView)], now);
         let begin = asks(&mut store);
-        store.answered(1, begin[0].tag, CallResult::ImageGone);
-        assert!(matches!(store.get(1, 4), Look::Gone));
-        store.show([want(4, Rank::OnView)], now);
-        assert!(asks(&mut store).is_empty(), "the same screen: the same answer");
-
-        store.show([], now);
-        assert!(matches!(store.get(1, 4), Look::Unknown));
-        store.show([want(4, Rank::OnView)], now);
-        assert_eq!(asks(&mut store).len(), 1, "asked anew");
-
-        // Gone in the middle of its pieces, and any other refusal, likewise.
-        let mut store = Store::new(0);
-        store.show([want(4, Rank::OnView), want(5, Rank::OnView)], now);
-        let begins = asks(&mut store);
-        store.answered(1, begins[0].tag, begun(40_000));
-        store.answered(1, begins[1].tag, CallResult::Error(CallError::failed("no such session")));
-        assert!(matches!(store.get(1, 5), Look::Gone));
+        store.answered(1, begin[0].tag, begun(40_000));
         let pieces = asks(&mut store);
         piece(&mut store, &pieces[0]);
         store.answered(1, pieces[1].tag, CallResult::ImageGone);
         assert!(matches!(store.get(1, 4), Look::Gone));
         piece(&mut store, &pieces[2]);
-        assert!(store.take_fetched().is_empty());
-        assert!(asks(&mut store).is_empty());
+        assert!(store.take_fetched().is_empty(), "a late piece does not make it whole");
+        store.show([want(4, Rank::OnView)], now);
+        assert!(asks(&mut store).is_empty(), "the same telling: the same answer");
+
+        // The daemon tells the set anew, and it names the picture.
+        store.show([Wanted { set: 2, ..want(4, Rank::OnView) }], now);
+        let again = asks(&mut store);
+        assert!(matches!(again.as_slice(), [Ask { call: Call::ImageBegin { image: 4, .. }, .. }]), "{again:?}");
+        store.answered(1, again[0].tag, begun(8));
+        for ask in asks(&mut store) {
+            piece(&mut store, &ask);
+        }
+        assert_eq!(store.take_fetched().len(), 1, "whole, from the beginning");
+
+        // Gone and named no more: forgotten.
+        store.show([Wanted { set: 3, ..want(5, Rank::OnView) }], now);
+        let begin = asks(&mut store);
+        store.answered(1, begin[0].tag, CallResult::ImageGone);
+        store.show([], now);
+        assert!(matches!(store.get(1, 5), Look::Unknown));
+    }
+
+    /// A call that failed says nothing of the picture being gone: it is
+    /// there and could not be had, and is not asked for again — nor
+    /// mistaken for one to wait for.
+    #[test]
+    fn a_picture_that_could_not_be_sent_is_unusable_not_gone() {
+        let mut store = Store::new(0);
+        let now = Instant::now();
+        store.show([want(4, Rank::OnView), want(5, Rank::OnView)], now);
+        let begins = asks(&mut store);
+        store.answered(1, begins[0].tag, begun(40_000));
+        store.answered(1, begins[1].tag, CallResult::Error(CallError::failed("no thread to encode it on")));
+        assert!(matches!(store.get(1, 5), Look::Unusable));
+        let pieces = asks(&mut store);
+        store.answered(1, pieces[0].tag, CallResult::Error(CallError::failed("no such bytes in the picture")));
+        assert!(matches!(store.get(1, 4), Look::Unusable));
+        store.show([Wanted { set: 2, ..want(4, Rank::OnView) }, Wanted { set: 2, ..want(5, Rank::OnView) }], now);
+        assert!(asks(&mut store).is_empty(), "a newer set is no news about a failure");
     }
 
     /// A picture no screen names any more while it is on its way is given

@@ -60,16 +60,17 @@ pub(crate) enum Unshowable {
     NotAPicture,
 }
 
-/// The pixels as GPUI wants them — blue, green, red, alpha, the alpha
-/// straight — from any of the ways a picture comes: the engine's own four
-/// layouts from a daemon on this machine, PNG from one further off.
-pub(crate) fn bgra(fetched: &Fetched) -> Result<(u32, u32, Vec<u8>), Unshowable> {
+/// The picture's pixels as they came, in one of the four plain layouts: a
+/// PNG decoded, anything else as it is. What comes out is as many bytes as
+/// the picture has pixels of that layout, or it is no picture.
+fn plain(fetched: &Fetched) -> Result<(ImageFormat, std::borrow::Cow<'_, [u8]>), Unshowable> {
     let (width, height) = (fetched.width, fetched.height);
     if width > MOST_SIDE || height > MOST_SIDE {
         return Err(Unshowable::TooLarge { width, height });
     }
-    let pixels = width as usize * height as usize;
-    let decoded;
+    if width == 0 || height == 0 {
+        return Err(Unshowable::NotAPicture);
+    }
     let (format, bytes) = match fetched.format {
         ImageFormat::Png => {
             let mut decoder = png::Decoder::new(std::io::Cursor::new(&fetched.bytes));
@@ -89,58 +90,59 @@ pub(crate) fn bgra(fetched: &Fetched) -> Result<(u32, u32, Vec<u8>), Unshowable>
             }
             let mut out = vec![0; reader.output_buffer_size().ok_or(Unshowable::NotAPicture)?];
             reader.next_frame(&mut out).map_err(|_| Unshowable::NotAPicture)?;
-            decoded = out;
-            (format, decoded.as_slice())
+            (format, std::borrow::Cow::Owned(out))
         }
-        raw => (raw, fetched.bytes.as_slice()),
+        raw => (raw, std::borrow::Cow::Borrowed(fetched.bytes.as_slice())),
     };
     let each = format.bytes_per_pixel().ok_or(Unshowable::NotAPicture)?;
-    if bytes.len() != pixels * each {
+    if bytes.len() != width as usize * height as usize * each {
         return Err(Unshowable::NotAPicture);
     }
-    let mut out = Vec::with_capacity(pixels * 4);
-    for pixel in bytes.chunks_exact(each) {
-        out.extend_from_slice(&match *pixel {
-            [red, green, blue] => [blue, green, red, 255],
-            [red, green, blue, alpha] => [blue, green, red, alpha],
-            [grey] => [grey, grey, grey, 255],
-            [grey, alpha] => [grey, grey, grey, alpha],
-            _ => unreachable!("a pixel is one to four bytes"),
-        });
-    }
-    Ok((width, height, out))
+    Ok((format, bytes))
 }
 
-/// The pixels with their own edge repeated `EDGE` pixels around them
-/// (`picture::EDGE` says why): `width + 2 * EDGE` by `height + 2 * EDGE`.
-fn with_edge(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
-    let (width, height, edge) = (width as usize, height as usize, EDGE as usize);
+/// The texture of a picture: its pixels as GPUI wants them — blue, green,
+/// red, alpha, the alpha straight — with its own edge repeated `EDGE`
+/// pixels around them (`picture::EDGE` says why), `width + 2 * EDGE` by
+/// `height + 2 * EDGE`. Written in one pass from the bytes that came: a
+/// screenshot is tens of megabytes, and a copy for each step of the way
+/// was three of them at once.
+pub(crate) fn texture(fetched: &Fetched) -> Result<(u32, u32, Vec<u8>), Unshowable> {
+    let (format, bytes) = plain(fetched)?;
+    let (width, height, edge) = (fetched.width as usize, fetched.height as usize, EDGE as usize);
+    let each = bytes.len() / (width * height);
+    let pixel = |bytes: &[u8]| match *bytes {
+        [red, green, blue] => [blue, green, red, 255],
+        [red, green, blue, alpha] => [blue, green, red, alpha],
+        [grey] => [grey, grey, grey, 255],
+        [grey, alpha] => [grey, grey, grey, alpha],
+        _ => unreachable!("a pixel of {format:?} is one to four bytes"),
+    };
     let mut out = Vec::with_capacity((width + 2 * edge) * (height + 2 * edge) * 4);
-    let rows = (0..edge).map(|_| 0).chain(0..height).chain((0..edge).map(|_| height - 1));
+    // The first row `edge` times more above, the last below; in each, the
+    // first pixel `edge` times more before it and the last after.
+    let rows = std::iter::repeat_n(0, edge).chain(0..height).chain(std::iter::repeat_n(height - 1, edge));
     for row in rows {
-        let line = &pixels[row * width * 4..(row + 1) * width * 4];
-        for _ in 0..edge {
-            out.extend_from_slice(&line[..4]);
-        }
-        out.extend_from_slice(line);
-        for _ in 0..edge {
-            out.extend_from_slice(&line[line.len() - 4..]);
-        }
+        let line = &bytes[row * width * each..(row + 1) * width * each];
+        let (first, last) = (pixel(&line[..each]), pixel(&line[line.len() - each..]));
+        (0..edge).for_each(|_| out.extend_from_slice(&first));
+        line.chunks_exact(each).for_each(|bytes| out.extend_from_slice(&pixel(bytes)));
+        (0..edge).for_each(|_| out.extend_from_slice(&last));
     }
-    out
+    Ok((fetched.width + 2 * EDGE, fetched.height + 2 * EDGE, out))
 }
 
-/// What GPUI draws, and what it costs to keep: its pixels, which the
-/// atlas holds a copy of.
-fn render_image(fetched: &Fetched) -> Result<(Arc<RenderImage>, usize), Unshowable> {
-    let (width, height, pixels) = bgra(fetched)?;
-    if width == 0 || height == 0 {
-        return Err(Unshowable::NotAPicture);
-    }
-    let pixels = with_edge(width, height, &pixels);
-    let cost = pixels.len();
-    let buffer =
-        image::RgbaImage::from_raw(width + 2 * EDGE, height + 2 * EDGE, pixels).ok_or(Unshowable::NotAPicture)?;
+/// What GPUI draws, and what it costs to keep — which is its pixels
+/// twice: the `RenderImage` holds them, and so does the atlas of the
+/// window that paints it, for as long as the picture is held here. (A
+/// second window painting the same picture is a third copy and is not
+/// counted: a session is shown in one.) The bytes that came are let go
+/// here, with `fetched`.
+fn render_image(fetched: Fetched) -> Result<(Arc<RenderImage>, usize), Unshowable> {
+    let (width, height, pixels) = texture(&fetched)?;
+    drop(fetched);
+    let cost = 2 * pixels.len();
+    let buffer = image::RgbaImage::from_raw(width, height, pixels).ok_or(Unshowable::NotAPicture)?;
     Ok((Arc::new(RenderImage::new([image::Frame::new(buffer)])), cost))
 }
 
@@ -159,7 +161,9 @@ impl Shell {
             .iter()
             .flat_map(|(key, (view, _))| {
                 let (origin, session) = (key.host, wire(*key));
-                view.read(cx).pictures().iter().map(move |&(image, rank)| Wanted { origin, session, image, rank })
+                let view = view.read(cx);
+                let set = view.picture_set();
+                view.pictures().iter().map(move |&(image, rank)| Wanted { origin, session, image, rank, set })
             })
             .collect();
         // The executor's clock: the test's own in a test, where a wait is
@@ -192,7 +196,7 @@ impl Shell {
             cx.spawn(async move |shell, cx| {
                 // A megabyte of pixels takes its time to reorder, and a
                 // PNG more: not on the thread that draws.
-                let made = cx.background_executor().spawn(async move { render_image(&fetched) }).await;
+                let made = cx.background_executor().spawn(async move { render_image(fetched) }).await;
                 let _ = shell.update(cx, |shell, cx| {
                     match made {
                         Ok((picture, cost)) => shell.pictures.store.hold(host, image, picture, cost),
@@ -207,11 +211,14 @@ impl Shell {
             })
             .detach();
         }
-        for picture in self.pictures.store.take_dropped() {
+        let dropped = self.pictures.store.take_dropped();
+        if !dropped.is_empty() {
             // From every window's atlas: nothing else frees the texture.
-            // No window is being updated here — the shell is only ever
-            // reached outside one (`shell::later`, a link's news).
-            cx.drop_image(picture, None);
+            // Deferred to the end of whatever is going on: a window in the
+            // middle of its own update — a host removed from the settings
+            // window, a setting changed there — is out of GPUI's table
+            // until that update ends, and would keep its copy.
+            cx.defer(move |cx| dropped.into_iter().for_each(|picture| cx.drop_image(picture, None)));
         }
     }
 
@@ -277,11 +284,20 @@ mod tests {
         out
     }
 
+    /// The picture's own pixels out of its texture: without the edge.
+    fn inner(fetched: &Fetched) -> Result<Vec<u8>, Unshowable> {
+        let (width, height, pixels) = texture(fetched)?;
+        let (width, edge) = (width as usize, EDGE as usize);
+        Ok((edge..height as usize - edge)
+            .flat_map(|row| pixels[(row * width + edge) * 4..(row * width + width - edge) * 4].to_vec())
+            .collect())
+    }
+
     /// Every layout the engine keeps, as GPUI wants it: blue first, and an
     /// alpha where the picture has none.
     #[test]
     fn every_layout_becomes_bgra() {
-        let pixels = |format, bytes: &[u8]| bgra(&fetched(2, 1, format, bytes)).map(|(_, _, pixels)| pixels);
+        let pixels = |format, bytes: &[u8]| inner(&fetched(2, 1, format, bytes));
         assert_eq!(pixels(ImageFormat::Rgb, &[1, 2, 3, 4, 5, 6]), Ok(vec![3, 2, 1, 255, 6, 5, 4, 255]));
         assert_eq!(pixels(ImageFormat::Rgba, &[1, 2, 3, 9, 4, 5, 6, 0]), Ok(vec![3, 2, 1, 9, 6, 5, 4, 0]));
         assert_eq!(pixels(ImageFormat::Gray, &[7, 8]), Ok(vec![7, 7, 7, 255, 8, 8, 8, 255]));
@@ -293,45 +309,50 @@ mod tests {
     #[test]
     fn png_becomes_the_same_pixels() {
         let rgb = png(2, 1, png::ColorType::Rgb, &[1, 2, 3, 4, 5, 6]);
-        assert_eq!(bgra(&fetched(2, 1, ImageFormat::Png, &rgb)), Ok((2, 1, vec![3, 2, 1, 255, 6, 5, 4, 255])));
+        assert_eq!(inner(&fetched(2, 1, ImageFormat::Png, &rgb)), Ok(vec![3, 2, 1, 255, 6, 5, 4, 255]));
         let rgba = png(1, 2, png::ColorType::Rgba, &[1, 2, 3, 9, 4, 5, 6, 0]);
-        assert_eq!(bgra(&fetched(1, 2, ImageFormat::Png, &rgba)), Ok((1, 2, vec![3, 2, 1, 9, 6, 5, 4, 0])));
+        assert_eq!(inner(&fetched(1, 2, ImageFormat::Png, &rgba)), Ok(vec![3, 2, 1, 9, 6, 5, 4, 0]));
         let grey = png(2, 1, png::ColorType::Grayscale, &[7, 8]);
-        assert_eq!(bgra(&fetched(2, 1, ImageFormat::Png, &grey)), Ok((2, 1, vec![7, 7, 7, 255, 8, 8, 8, 255])));
+        assert_eq!(inner(&fetched(2, 1, ImageFormat::Png, &grey)), Ok(vec![7, 7, 7, 255, 8, 8, 8, 255]));
     }
 
     /// What cannot be a picture is said so, not drawn as noise: bytes that
     /// are not its pixels, a PNG that is none or is of another size than
-    /// was said, and a side no texture has.
+    /// was said, no pixels at all, and a side no texture has.
     #[test]
     fn what_is_no_picture_is_refused() {
-        assert_eq!(bgra(&fetched(2, 2, ImageFormat::Rgba, &[0; 15])), Err(Unshowable::NotAPicture));
-        assert_eq!(bgra(&fetched(2, 1, ImageFormat::Png, b"not a png")), Err(Unshowable::NotAPicture));
+        let refused = |fetched: Fetched| texture(&fetched).err();
+        assert_eq!(refused(fetched(2, 2, ImageFormat::Rgba, &[0; 15])), Some(Unshowable::NotAPicture));
+        assert_eq!(refused(fetched(2, 1, ImageFormat::Png, b"not a png")), Some(Unshowable::NotAPicture));
         let other = png(3, 1, png::ColorType::Grayscale, &[1, 2, 3]);
-        assert_eq!(bgra(&fetched(2, 1, ImageFormat::Png, &other)), Err(Unshowable::NotAPicture));
+        assert_eq!(refused(fetched(2, 1, ImageFormat::Png, &other)), Some(Unshowable::NotAPicture));
+        assert_eq!(refused(fetched(0, 0, ImageFormat::Gray, &[])), Some(Unshowable::NotAPicture));
         assert_eq!(
-            bgra(&fetched(MOST_SIDE + 1, 1, ImageFormat::Gray, &[])),
-            Err(Unshowable::TooLarge { width: MOST_SIDE + 1, height: 1 })
+            refused(fetched(MOST_SIDE + 1, 1, ImageFormat::Gray, &[])),
+            Some(Unshowable::TooLarge { width: MOST_SIDE + 1, height: 1 })
         );
     }
 
     /// The texture is the picture with its edge repeated once around it:
     /// what a smooth sample strays into at the rim is the picture's own.
+    /// And what it is counted as against `images_cache_mb` is what it
+    /// holds of memory: its pixels in the `RenderImage` and in the atlas.
     #[test]
     fn the_texture_carries_the_pictures_edge_around_it() {
-        // Two pixels side by side, A and B.
-        let (a, b) = ([1, 1, 1, 1], [2, 2, 2, 2]);
-        let pixels = [a, b].concat();
+        // Two grey pixels side by side, A and B.
+        let (a, b) = ([7, 7, 7, 255], [8, 8, 8, 255]);
         let row = [a, a, b, b].concat();
-        assert_eq!(with_edge(2, 1, &pixels), [row.clone(), row.clone(), row].concat(), "four by three");
-        // Two rows: the first repeated above, the last below.
+        let (width, height, pixels) = texture(&fetched(2, 1, ImageFormat::Gray, &[7, 8])).unwrap();
+        assert_eq!((width, height), (4, 3));
+        assert_eq!(pixels, [row.clone(), row.clone(), row].concat());
+        // One above the other: the first repeated above, the last below.
         let (top, bottom) = ([a, a, a].concat(), [b, b, b].concat());
-        assert_eq!(with_edge(1, 2, &[a, b].concat()), [top.clone(), top, bottom.clone(), bottom].concat());
+        let (.., pixels) = texture(&fetched(1, 2, ImageFormat::Gray, &[7, 8])).unwrap();
+        assert_eq!(pixels, [top.clone(), top, bottom.clone(), bottom].concat());
 
-        let (made, cost) = render_image(&fetched(2, 1, ImageFormat::Gray, &[7, 8])).expect("a picture");
+        let (made, cost) = render_image(fetched(2, 1, ImageFormat::Gray, &[7, 8])).expect("a picture");
         let size = made.size(0);
         assert_eq!((size.width.0, size.height.0), (4, 3));
-        assert_eq!(cost, 4 * 3 * 4, "what it costs to keep: four bytes a pixel of the texture");
-        assert_eq!(render_image(&fetched(0, 0, ImageFormat::Gray, &[])).err(), Some(Unshowable::NotAPicture));
+        assert_eq!(cost, 2 * 4 * 3 * 4, "four bytes a pixel of the texture, held twice");
     }
 }

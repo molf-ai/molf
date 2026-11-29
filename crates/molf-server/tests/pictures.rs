@@ -80,7 +80,7 @@ fn wait_pictures(
 /// and how many pieces it took.
 fn fetch(peer: &Peer, session: SessionId, image: u64) -> (Result<Fetched, String>, usize) {
     let mut store: ImageStore<(), ()> = ImageStore::new(0);
-    store.show([Wanted { origin: (), session, image, rank: Rank::OnView }], Instant::now());
+    store.show([Wanted { origin: (), session, image, rank: Rank::OnView, set: 1 }], Instant::now());
     let mut pieces = 0;
     loop {
         let asked: Vec<_> = std::iter::from_fn(|| store.ask())
@@ -211,6 +211,56 @@ fn a_picture_replaced_or_deleted_is_gone() {
     assert_eq!(fetch(&here, session.id, new.image).0, Err("gone".to_string()));
 }
 
+/// A full-screen program that comes and goes — a pager, a fuzzy finder —
+/// takes the screen's pictures off for as long as it runs and no longer.
+/// A window afar that had begun a picture before goes on with it after:
+/// the PNG was dropped with the screen that did not have the picture, and
+/// is made again for the next piece — the same bytes, so what the client
+/// already has of it still fits. The picture was never "gone".
+#[test]
+fn a_full_screen_program_that_came_and_went_does_not_lose_a_picture_half_fetched() {
+    let daemon = start();
+    let here = connect(&daemon);
+    let afar = connect_afar(&daemon);
+    let sent = pixels(100, 60, 3);
+    let script = format!(
+        "{}; read line; printf '\\033[?1049h'; read line; printf '\\033[?1049l'; sleep 30",
+        draws(1, 100, 60, 6, 3, &sent)
+    );
+    let session = here.spawn_program(&common::tmp(), Some(common::sh()), &["-c", &script]);
+    let mut replica = attach(&afar, session.id);
+    let image = wait_pictures(&afar, session.id, &mut replica, |images| !images.is_empty())[0].image;
+    let CallResult::ImageBegun { size, format: ImageFormat::Png, .. } =
+        afar.call(Call::ImageBegin { session: session.id, image })
+    else {
+        panic!("begun")
+    };
+    let piece =
+        |offset: u64, len: u64| afar.call(Call::ImageChunk { session: session.id, image, offset, len: len as u32 });
+    let CallResult::ImageChunk { data: mut png } = piece(0, 100) else { panic!("the first piece") };
+
+    afar.type_line(&session, "");
+    wait_pictures(&afar, session.id, &mut replica, |images| images.is_empty());
+    // While the other screen is on view the picture cannot be read, and
+    // the daemon says so — and, having said so, tells the pictures anew.
+    assert!(matches!(piece(100, 100), CallResult::ImageGone));
+    let told = afar.wait_for(|update| match update {
+        Update::Screen { delta } if delta.session == session.id && delta.images.is_some() => Some(delta.clone()),
+        _ => None,
+    });
+    let told = told.expect("the set again, though nothing in it moved");
+    assert_eq!(told.images, Some(Vec::new()));
+    assert!(told.rows.is_empty(), "and nothing else");
+    replica.apply(&told).expect("no gaps on one connection");
+
+    afar.type_line(&session, "");
+    let back = wait_pictures(&afar, session.id, &mut replica, |images| !images.is_empty());
+    assert_eq!(back[0].image, image, "the same picture under the same key");
+    let CallResult::ImageChunk { data } = piece(100, size - 100) else { panic!("the rest, not gone") };
+    png.extend(data);
+    assert_eq!(decode(&png), (png::ColorType::Rgba, sent), "one PNG from two makings");
+}
+
 /// What is asked for is checked: a session that is not there is an error,
 /// a piece past the picture's end or of no length is not a piece.
 #[test]
@@ -226,7 +276,7 @@ fn a_request_that_names_nothing_is_refused() {
     assert_eq!(nowhere.code, ErrorCode::NoSuchSession);
     let piece = |offset, len| here.call(Call::ImageChunk { session: session.id, image, offset, len });
     assert!(matches!(piece(0, 64), CallResult::ImageChunk { data } if data.len() == 64));
-    assert!(matches!(piece(60, 8), CallResult::ImageGone), "past its end: no such bytes");
+    assert!(matches!(piece(60, 8), CallResult::Error(_)), "past its end: no such bytes, and not a picture gone");
     assert!(matches!(piece(0, 0), CallResult::Error(_)));
     assert!(matches!(piece(0, u32::MAX), CallResult::Error(_)));
 }

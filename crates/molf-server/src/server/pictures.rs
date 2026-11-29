@@ -13,9 +13,11 @@
 //! screen on view. A client that hears it stops waiting for the picture,
 //! and what it knows of the screen may be a frame behind what was just
 //! asked of — a full-screen program that came and went between two of its
-//! frames — so the connection that says "gone" then tells every showing
-//! its pictures anew (`Connection::run`): if the picture is there after
-//! all, the set names it, and the client asks again.
+//! frames — so the connection that says "gone" then tells its showing of
+//! that session its pictures anew (`Connection::run`): if the picture is
+//! there after all, the set names it, and the client asks again. For that
+//! to end, a set must name a picture only while an engine has it: a
+//! session without one names none (`Entry::start_failed`).
 
 use molf_proto::{CallError, CallResult, ImageFormat, SessionId};
 use molf_session::PixelFormat;
@@ -54,17 +56,18 @@ impl Connection {
 
     /// `None` when the PNG is still to be made: the answer is its maker's.
     pub(super) fn image_begin(&mut self, id: u32, session: SessionId, image: u64) -> Option<CallResult> {
+        self.picture_calls.insert(id, session);
         let entry = match self.entry(session) {
             Ok(entry) => entry,
             Err(error) => return Some(CallResult::Error(error)),
         };
         if !self.afar() {
             return Some(match entry.picture(image) {
-                Some(info) => {
+                Ok(info) => {
                     let size = u64::from(info.width) * u64::from(info.height) * info.format.bytes_per_pixel() as u64;
                     CallResult::ImageBegun { width: info.width, height: info.height, format: raw(info.format), size }
                 }
-                None => CallResult::ImageGone,
+                Err(why) => missing(why),
             });
         }
         let outbox = self.outbox.clone();
@@ -92,6 +95,7 @@ impl Connection {
         image: u64,
         (offset, len): (u64, u32),
     ) -> Option<CallResult> {
+        self.picture_calls.insert(id, session);
         if len == 0 || len > MOST_PIECE {
             return Some(CallResult::Error(CallError::failed("not a piece of a picture")));
         }

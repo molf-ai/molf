@@ -118,6 +118,10 @@ struct Connection {
     /// number. An upload is the connection's: when it ends, what came of
     /// an unfinished one goes.
     uploads: HashMap<u64, files::Incoming>,
+    /// The calls about pictures not yet answered, and the session each is
+    /// about: an answer may come from another thread, by its number alone
+    /// (`pictures`).
+    picture_calls: HashMap<u32, SessionId>,
     /// Who types on this connection, if it said (D361): input is taken
     /// once per typist, whatever connection it comes on.
     /// How this connection's messages are written: what an attaching
@@ -202,6 +206,7 @@ fn serve_opened<S: Transport>(
         guest_deadline: matches!(peer, Some(Peer::Guest(_))).then(|| Instant::now() + hub.timing.guest_wait),
         theme: None,
         uploads: HashMap::new(),
+        picture_calls: HashMap::new(),
         // Until the handshake has said.
         encoding: molf_proto::Encoding::MessagePack,
         typist: None,
@@ -286,10 +291,16 @@ impl Connection {
                         // The client stops waiting for a picture it is
                         // told is gone — and its idea of the screen may
                         // be a frame older than the one that was asked:
-                        // every showing is owed its pictures anew, after
-                        // this answer (D363).
-                        if matches!(&message, ServerMessage::Reply(Reply { result: CallResult::ImageGone, .. })) {
-                            self.attachments.values_mut().for_each(Attachment::owe_pictures);
+                        // its showing of that session is owed the
+                        // pictures anew, after this answer (D363). Only
+                        // that one: another session's set says nothing
+                        // of this picture.
+                        if let ServerMessage::Reply(reply) = &message
+                            && let Some(session) = self.picture_calls.remove(&reply.id)
+                            && matches!(reply.result, CallResult::ImageGone)
+                            && let Some(attachment) = self.attachments.get_mut(&session)
+                        {
+                            attachment.owe_pictures();
                         }
                         // In its place among the rest: whatever comes
                         // after a title was said after it.

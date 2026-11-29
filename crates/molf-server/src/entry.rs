@@ -357,18 +357,25 @@ impl Entry {
 
     // ------------------------------------------------------- pictures (D363)
 
+    /// The engine whose pictures are asked for. A session without one —
+    /// its program could not be started — has no picture to call gone:
+    /// "gone" is the engine's word, and a client that hears it asks again
+    /// when the screen names the picture anew.
+    fn engine(&self) -> Result<Arc<Session>, Missing> {
+        self.live().ok_or(Missing::Failed("no terminal behind the session"))
+    }
+
     /// What picture `key` of the screen on view is, for a client that
-    /// takes the engine's bytes as they are; `None` when the screen has no
-    /// such picture.
-    pub fn picture(&self, key: u64) -> Option<ImageInfo> {
-        self.live()?.image(key, |info, _| info)
+    /// takes the engine's bytes as they are.
+    pub fn picture(&self, key: u64) -> Result<ImageInfo, Missing> {
+        self.engine()?.image(key, |info, _| info).ok_or(Missing::Gone)
     }
 
     /// `len` of the picture's own bytes from `offset`, copied out under
     /// the engine's lock: found and read in one step, so they are this
     /// key's bytes or none.
     pub fn picture_piece(&self, key: u64, offset: u64, len: u32) -> Result<Vec<u8>, Missing> {
-        let piece = self.live().and_then(|live| live.image(key, |_, pixels| cut(pixels, offset, len)));
+        let piece = self.engine()?.image(key, |_, pixels| cut(pixels, offset, len));
         piece.ok_or(Missing::Gone)?.ok_or(NO_SUCH_BYTES)
     }
 
@@ -383,8 +390,10 @@ impl Entry {
         encoders: &Encoders,
         then: impl FnOnce(Result<Arc<Png>, Missing>) + Send + 'static,
     ) {
-        let Some(live) = self.live().filter(|live| live.image(key, |_, _| ()).is_some()) else {
-            return then(Err(Missing::Gone));
+        let live = match self.engine() {
+            Ok(live) if live.image(key, |_, _| ()).is_some() => live,
+            Ok(_) => return then(Err(Missing::Gone)),
+            Err(why) => return then(Err(why)),
         };
         self.encoded.get(key, encoders, move || live.image(key, |info, pixels| (info, pixels.to_vec())), then);
     }
@@ -444,6 +453,22 @@ impl Entry {
     pub fn start_failed(&self, reason: String) {
         *self.live.lock().unwrap() = None;
         self.meta.lock().unwrap().lifecycle = Lifecycle::Failed { reason };
+        // The last picture stays for whoever looks, but not its pictures:
+        // a screen names a picture for as long as an engine has it to
+        // give, and there is no engine here any more. Left named, each
+        // would be asked for, found missing, told anew and asked for
+        // again, for as long as the tab is looked at.
+        let mut published = self.published.lock().unwrap();
+        if !published.screen.images.is_empty() {
+            let screen = Screen { images: Vec::new(), ..(*published.screen).clone() };
+            *published = Published {
+                generation: published.generation + 1,
+                incarnation: published.incarnation,
+                screen: Arc::new(screen),
+            };
+            drop(published);
+            self.wake_watchers();
+        }
     }
 
     /// A process taken over from its holder draws here (`Entry::taken_over`).
@@ -756,5 +781,50 @@ impl Entry {
             agent: meta.agent.info().cloned(),
             notice: meta.notice.clone().map(Box::new),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use molf_proto::{CellPixels, Placement};
+
+    use super::*;
+
+    /// A screen names a picture only while an engine has it to give. A
+    /// session whose program could not be started has no engine: its last
+    /// screen stays, without its pictures, and asking for one of them is a
+    /// failure — never "gone", which a client answers by asking again as
+    /// soon as the screen names the picture anew.
+    #[test]
+    fn a_session_without_an_engine_names_no_pictures_and_calls_none_gone() {
+        let entry = Entry::new(SessionId(1), Meta::default());
+        let placed = Placement {
+            image: 7,
+            row: 0,
+            col: 0,
+            cols: 1,
+            rows: 1,
+            offset: (0, 0),
+            size: (8, 16),
+            source: (0, 0, 1, 1),
+            z: 0,
+            cell: CellPixels(8, 16),
+        };
+        let screen = Screen { images: vec![placed], cols: 80, ..Screen::default() };
+        *entry.published.lock().unwrap() = Published { generation: 3, incarnation: 1, screen: Arc::new(screen) };
+
+        entry.start_failed("no such program".into());
+        let published = entry.published();
+        assert!(published.screen.images.is_empty(), "the screen names no picture");
+        assert_eq!((published.generation, published.screen.cols), (4, 80), "a new screen, otherwise the same");
+
+        let failed = |answer: Result<(), Missing>| matches!(answer, Err(Missing::Failed(_)));
+        assert!(failed(entry.picture(7).map(drop)), "{:?}", entry.picture(7));
+        assert!(failed(entry.picture_piece(7, 0, 1).map(drop)));
+        let (said, hears) = std::sync::mpsc::channel();
+        entry.picture_png(7, &Encoders::default(), move |png| {
+            let _ = said.send(png.map(drop));
+        });
+        assert!(failed(hears.recv().unwrap()));
     }
 }

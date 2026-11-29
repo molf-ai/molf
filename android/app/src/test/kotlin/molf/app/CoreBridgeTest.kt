@@ -634,6 +634,29 @@ class CoreBridgeTest {
         assertTrue(heldWhenTold != null)
     }
 
+    /// MB16: a picture opened is over the terminal at once and the core is
+    /// told; what the viewer draws is the core's word, and only of the
+    /// picture opened now; Back closes the viewer and leaves the terminal;
+    /// a gesture is answered with where the picture lies.
+    @Test
+    fun aPictureOpensInTheViewerAndBackClosesIt() {
+        showTerminal("a", 1u)
+        core.calls.clear()
+        bridge.terminal.viewPicture(5u)
+        assertEquals(5uL, state.viewing)
+        assertEquals(listOf("pictureView a 1 5"), core.calls)
+        val at = molf.core.PictureRect(0f, 10f, 100f, 50f)
+        core.viewed = molf.core.ViewedPicture(5u, molf.core.ViewedWhat.Here(9u, 200u, 100u), null, at)
+        listener.pictureViewChanged()
+        assertEquals(core.viewed, bridge.viewed.value)
+        assertEquals(at, bridge.viewer.zoomed(2f, 50f, 25f))
+        core.calls.clear()
+        assertTrue(bridge.back())
+        assertNull(state.viewing)
+        assertEquals(Screen.Terminal("a", 1u), state.screen)
+        assertEquals(listOf("pictureViewClosed"), core.calls)
+    }
+
     @Test
     fun memoryAskedBackIsTheCoresToFree() {
         bridge.memoryTrimmed()
@@ -949,6 +972,29 @@ private class ScriptedCore : CoreInterface {
     override fun pictureDecoded(picture: ULong, bytes: ULong) { calls += "pictureDecoded $picture $bytes" }
     override fun pictureUndecodable(picture: ULong) { calls += "pictureUndecodable $picture" }
     override fun memoryTrimmed() { calls += "memoryTrimmed" }
+    var pictureAt: ULong? = null
+    override fun pictureAt(host: String, session: ULong, col: Float, row: ULong): ULong? = pictureAt
+    /// What the viewer draws, as the script has it now.
+    var viewed: molf.core.ViewedPicture? = null
+    override fun pictureView(host: String, session: ULong, image: ULong) { calls += "pictureView $host $session $image" }
+    override fun pictureViewResized(width: Float, height: Float): molf.core.ViewedPicture? {
+        calls += "pictureViewResized ${width}x$height"
+        return viewed
+    }
+    override fun pictureViewZoomed(factor: Float, x: Float, y: Float): molf.core.ViewedPicture? {
+        calls += "pictureViewZoomed $factor at $x,$y"
+        return viewed
+    }
+    override fun pictureViewPanned(dx: Float, dy: Float): molf.core.ViewedPicture? {
+        calls += "pictureViewPanned $dx,$dy"
+        return viewed
+    }
+    override fun pictureViewToggled(x: Float, y: Float): molf.core.ViewedPicture? {
+        calls += "pictureViewToggled $x,$y"
+        return viewed
+    }
+    override fun pictureViewClosed() { calls += "pictureViewClosed" }
+    override fun pictureViewed(): molf.core.ViewedPicture? = viewed
     var imagesShown = true
     override fun showImages(): Boolean = imagesShown
     override fun setShowImages(show: Boolean) { calls += "setShowImages $show" }

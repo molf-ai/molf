@@ -15,7 +15,7 @@ use std::{
 use molf_client::{Client, Event};
 use molf_mobile::{
     ActivityAct, ActivityEntry, ActivityKind, ActivityWhat, CellSize, Core, Grid, HostKind, HostReason, Listener,
-    MemoryStorage, OutgoingFile, PictureRect, PictureWhat, RefusedCall, RunsOn, VoiceTrouble,
+    MemoryStorage, OutgoingFile, PictureRect, PictureWhat, RefusedCall, RunsOn, ViewedWhat, VoiceTrouble,
 };
 use molf_platform::Dirs;
 use molf_proto::*;
@@ -189,6 +189,8 @@ struct Noted {
     /// file, and by how much to reduce it.
     pictures: Mutex<Vec<(u64, Vec<u8>, u32)>>,
     dropped: Mutex<Vec<u64>>,
+    /// How many times the viewer was said to draw something else.
+    viewed: Mutex<u32>,
 }
 
 impl Listener for Noted {
@@ -239,6 +241,9 @@ impl Listener for Noted {
     }
     fn picture_dropped(&self, picture: u64) {
         self.dropped.lock().unwrap().push(picture);
+    }
+    fn picture_view_changed(&self) {
+        *self.viewed.lock().unwrap() += 1;
     }
 }
 
@@ -1059,6 +1064,7 @@ impl Listener for Echo {
     fn stop_asked(&self, _host: String, _session: u64, _incarnation: u32, _program: String) {}
     fn picture_arrived(&self, _picture: u64, _png: Vec<u8>, _reduction: u32) {}
     fn picture_dropped(&self, _picture: u64) {}
+    fn picture_view_changed(&self) {}
 }
 
 #[test]
@@ -1651,6 +1657,39 @@ fn a_picture_a_program_draws_is_fetched_decoded_by_the_interface_and_drawn() {
     let again = noted.pictures.lock().unwrap()[1].0;
     core.picture_decoded(again, 8 * 8 * 4);
     assert_eq!(drawn()[0].what, PictureWhat::Here { picture: again, shown: whole, whole });
+
+    // The finger on it (MB16): the picture is found under its cells and
+    // not beside them, and opened it is drawn from the copy the screen
+    // holds. Zoomed to one of its pixels a pixel, a copy of all of it is
+    // asked for — for the viewer alone — and let go when the viewer closes.
+    let screen = core.screen(host.clone(), id).unwrap();
+    let row = screen.first_row + (screen.pictures[0].cells.y / cell.height) as u64;
+    let image = core.picture_at(host.clone(), id, 0.5, row).expect("a picture under the finger");
+    assert_eq!(core.picture_at(host.clone(), id, 1.9, row), Some(image));
+    assert_eq!(core.picture_at(host.clone(), id, 2.1, row), None, "right of it");
+    assert_eq!(core.picture_at(host.clone(), id, 0.5, row + 1), None, "below it");
+    assert_eq!(core.picture_viewed(), None);
+    core.picture_view(host.clone(), id, image);
+    assert!(until(|| *noted.viewed.lock().unwrap() > 0), "the viewer is not told");
+    let viewed = core.picture_viewed().expect("opened");
+    assert_eq!((viewed.image, viewed.finer), (image, None));
+    assert_eq!(viewed.what, ViewedWhat::Here { picture: again, width: 16, height: 16 });
+    // A viewer of eight pixels a side: fitted, the picture is as close
+    // as on its cells; a double tap brings it to its own size.
+    let fitted = core.picture_view_resized(8.0, 8.0).and_then(|viewed| viewed.at).expect("laid out");
+    assert_eq!((fitted.x, fitted.y, fitted.width, fitted.height), (0.0, 0.0, 8.0, 8.0));
+    assert_eq!(noted.pictures.lock().unwrap().len(), 2, "nothing more to ask for yet");
+    let own = core.picture_view_toggled(4.0, 4.0).and_then(|viewed| viewed.at).expect("laid out");
+    assert_eq!((own.x, own.y, own.width, own.height), (-4.0, -4.0, 16.0, 16.0));
+    assert!(until(|| noted.pictures.lock().unwrap().len() == 3), "no finer copy asked for");
+    let (finer, _, by) = noted.pictures.lock().unwrap()[2].clone();
+    assert_eq!(by, 1, "all of its pixels");
+    core.picture_decoded(finer, 16 * 16 * 4);
+    assert_eq!(core.picture_viewed().unwrap().what, ViewedWhat::Here { picture: finer, width: 16, height: 16 });
+    assert_eq!(drawn()[0].what, PictureWhat::Here { picture: again, shown: whole, whole }, "the screen's is its own");
+    core.picture_view_closed();
+    assert_eq!(core.picture_viewed(), None);
+    assert!(until(|| noted.dropped.lock().unwrap().contains(&finer)), "the viewer's copy is not let go");
 
     // Android wants memory back while the picture is on the screen: it
     // is named, and stays.

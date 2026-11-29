@@ -115,6 +115,26 @@ pub fn detail(placement: &Placement, cell: (f32, f32)) -> Option<f32> {
     Some((width as f32 / shown.width).min(height as f32 / shown.height))
 }
 
+/// The placement under a point of the client's grid — `x` and `y` in its
+/// pixels from the top left corner of absolute row `top` — for a client
+/// that lets a person point at a picture. The one drawn last there: the
+/// highest layer, and within it the later of `placements`, which is the
+/// order a frame draws them in. A picture is where its pixels are shown,
+/// not all over the cells it covers.
+pub fn under(placements: &[Placement], (x, y): (f32, f32), top: u64, cell: (f32, f32)) -> Option<&Placement> {
+    let within = |placement: &&Placement| {
+        let shown = place(placement, top, cell).shown;
+        x >= shown.x && x < shown.x + shown.width && y >= shown.y && y < shown.y + shown.height
+    };
+    let height = |placement: &Placement| match layer(placement.z) {
+        Layer::BelowBackground => 0,
+        Layer::BelowText => 1,
+        Layer::OverText => 2,
+    };
+    // The last of the highest: `max_by_key` keeps the later of equals.
+    placements.iter().filter(within).max_by_key(|placement| height(placement))
+}
+
 #[cfg(test)]
 mod tests {
     use molf_proto::CellPixels;
@@ -201,6 +221,41 @@ mod tests {
         assert_eq!(all, Rect { x: -11.0, y: 39.0, width: 82.0, height: 42.0 });
         assert_eq!(whole(shown, (0, 0, 0, 20), (80, 40), 0), None, "no part at all");
         assert_eq!(whole(shown, (0, 0, 1, 1), (0, 0), 1), None, "no picture at all");
+    }
+
+    /// Pointing at a picture finds the one a person sees there: the one on
+    /// top where two overlap, only where its pixels are, and also the part
+    /// that shows of one begun above the first row.
+    #[test]
+    fn the_picture_under_a_point_is_the_one_drawn_on_top_there() {
+        let cell = (10.0, 20.0);
+        // Row 12, columns 3 to 7, forty pixels down.
+        let below = Placement { image: 1, z: -1, ..placement() };
+        // Over its right half and further right, drawn after it.
+        let over = Placement { image: 2, col: 5, z: 0, ..placement() };
+        let under_text = Placement { image: 3, col: 5, z: -1, ..placement() };
+        let all = [over, below, under_text];
+        let at = |x: f32, y: f32| under(&all, (x, y), 12, cell).map(|placement| placement.image);
+        assert_eq!(at(35.0, 10.0), Some(1), "only the first is there");
+        assert_eq!(at(55.0, 10.0), Some(2), "the layer over the text wins, whatever the order");
+        assert_eq!(at(85.0, 10.0), Some(2));
+        assert_eq!(at(95.0, 10.0), None, "right of both");
+        assert_eq!(at(35.0, 45.0), None, "below them");
+        assert_eq!(
+            under(&[below, under_text], (55.0, 10.0), 12, cell).map(|p| p.image),
+            Some(3),
+            "the later of a layer"
+        );
+
+        // Seen from row 13, its first row is above the frame: the second
+        // is at the top, and a point above the frame is in no picture.
+        assert_eq!(under(&[below], (35.0, 5.0), 13, cell).map(|p| p.image), Some(1));
+        assert_eq!(under(&[below], (35.0, 25.0), 13, cell), None);
+        // A picture that does not fill its cells is not under a point in
+        // the rest of them.
+        let narrow = Placement { size: (20, 40), ..placement() };
+        assert_eq!(under(&[narrow], (45.0, 10.0), 12, cell).map(|p| p.image), Some(1));
+        assert_eq!(under(&[narrow], (55.0, 10.0), 12, cell), None);
     }
 
     #[test]

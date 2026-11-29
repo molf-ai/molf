@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.down
@@ -592,6 +593,8 @@ class ScreensTest {
         override fun settle(): ScrollPosition? = null
         override fun tap(col: Int, row: Int): Boolean = false
         override fun linkAt(col: Float, row: ULong): String? = null
+        override fun pictureAt(col: Float, row: ULong): ULong? = null
+        override fun viewPicture(image: ULong) {}
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? = null
         override fun selectExtend(col: Float, row: ULong): SelectionSnapshot? = null
         override fun selectHold(end: Boolean): SelectionSnapshot? = null
@@ -602,7 +605,11 @@ class ScreensTest {
 
     /// A core that selects what it is told to: the path on row 95 for any
     /// long press, and remembers what the view asked.
-    private class Selecting(private val mouse: Boolean = false, private val link: String? = null) : TerminalActions {
+    private class Selecting(
+        private val mouse: Boolean = false,
+        private val link: String? = null,
+        private val picture: ULong? = null,
+    ) : TerminalActions {
         val asked = mutableListOf<String>()
         var held: SelectionSnapshot? = null
         override fun resize(cols: Int, rows: Int, cellWidth: Float, cellHeight: Float) {}
@@ -619,6 +626,10 @@ class ScreensTest {
             return mouse
         }
         override fun linkAt(col: Float, row: ULong): String? = link
+        override fun pictureAt(col: Float, row: ULong): ULong? = picture
+        override fun viewPicture(image: ULong) {
+            asked += "view $image"
+        }
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? {
             asked += "word ${col.toInt()} $row"
             held = SelectionSnapshot(95u, 7u, 95u, 31u)
@@ -711,6 +722,98 @@ class ScreensTest {
         val started = org.robolectric.Shadows.shadowOf(app).nextStartedActivity
         assertEquals(android.content.Intent.ACTION_VIEW, started?.action)
         assertEquals("https://example.com", started?.dataString)
+    }
+
+    /// D365: a picture is a link to itself. A tap on one opens it — and the
+    /// program, though it has the mouse, hears no click, nor does the
+    /// keyboard come up; a link drawn over a picture is the link.
+    @Test
+    fun terminalTapOpensAPicture() {
+        val actions = Selecting(mouse = true, picture = 5u)
+        compose.setContent {
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = defaultKeys, actions = actions, onBack = {}, textLine = false, onTextLine = {}) }
+        }
+        compose.onNodeWithTag("terminal").performTouchInput { click(Offset(40f, 40f)) }
+        compose.waitForIdle()
+        assertEquals(listOf("view 5"), actions.asked)
+    }
+
+    @Test
+    fun terminalTapOnALinkOverAPictureOpensTheLink() {
+        val actions = Selecting(link = "https://example.com", picture = 5u)
+        compose.setContent {
+            MolfTheme { TerminalScreen(menu = noMenu, session = fixing, screen = terminal, extraKeys = defaultKeys, actions = actions, onBack = {}, textLine = false, onTextLine = {}) }
+        }
+        compose.onNodeWithTag("terminal").performTouchInput { click(Offset(40f, 40f)) }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), actions.asked)
+    }
+
+    /// The viewer's gestures as the test hears them, and where it says the
+    /// picture lies.
+    private class Viewing(var at: PictureRect?) : molf.app.ui.ViewerActions {
+        val asked = mutableListOf<String>()
+        override fun resized(width: Float, height: Float): PictureRect? {
+            asked += "resized ${width.toInt()}x${height.toInt()}"
+            return at
+        }
+        override fun zoomed(factor: Float, x: Float, y: Float): PictureRect? {
+            asked += "zoomed"
+            return at
+        }
+        override fun panned(dx: Float, dy: Float): PictureRect? {
+            asked += "panned"
+            return at
+        }
+        override fun toggled(x: Float, y: Float): PictureRect? {
+            asked += "toggled ${x.toInt()},${y.toInt()}"
+            return at
+        }
+    }
+
+    /// MB16: a picture opened to be looked at alone — on the theme's
+    /// ground, where the core laid it, with a bar along the bottom while a
+    /// more detailed copy comes. The viewer says its size, a double tap
+    /// and a drag go to the core, and the arrow closes it.
+    @Test
+    fun pictureViewer() {
+        val copy = quarters()
+        val actions = Viewing(PictureRect(0f, 681f, 1170f, 1170f))
+        var closed = false
+        compose.setContent {
+            MolfTheme {
+                molf.app.ui.PictureViewer(
+                    viewed = molf.core.ViewedPicture(5u, molf.core.ViewedWhat.Here(1u, 100u, 100u), 0.4f, null),
+                    pictures = { picture -> copy.takeIf { picture == 1uL } },
+                    actions = actions,
+                    onBack = { closed = true },
+                )
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("resized 1170x2532"), actions.asked)
+        compose.onRoot().captureRoboImage("screenshots/picture-viewer.png")
+        compose.onNodeWithTag("picture-viewer").performTouchInput { doubleClick(Offset(300f, 900f)) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("picture-viewer").performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        assertTrue("${actions.asked}", actions.asked.containsAll(listOf("toggled 300,900", "panned")))
+        compose.onNodeWithTag("picture-back").performClick()
+        assertTrue(closed)
+    }
+
+    /// A picture still on its way is a frame with its bar; one that cannot
+    /// be shown says so.
+    @Test
+    fun pictureViewerWithoutItsPicture() {
+        var viewed by mutableStateOf(molf.core.ViewedPicture(5u, molf.core.ViewedWhat.Coming(0.4f), null, null))
+        compose.setContent {
+            MolfTheme { molf.app.ui.PictureViewer(viewed = viewed, pictures = { null }, actions = Viewing(null), onBack = {}) }
+        }
+        compose.onNodeWithTag("picture-unusable").assertDoesNotExist()
+        viewed = viewed.copy(what = molf.core.ViewedWhat.Unusable)
+        compose.waitForIdle()
+        compose.onNodeWithText("This image can't be shown.").assertIsDisplayed()
     }
 
     @Test

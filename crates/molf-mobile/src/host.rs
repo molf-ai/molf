@@ -21,7 +21,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use molf_client::{Client, Event as ClientEvent, ScreenReplica, Typist, View, overscan, selection::Side};
+use molf_client::{
+    Client, Event as ClientEvent, ScreenReplica, Typist, View, images::place, overscan, selection::Side,
+};
 use molf_core::activity::Refused;
 use molf_core::link::{
     self as common, Attempt, Failure, Policy, Timer,
@@ -284,6 +286,21 @@ impl HostLink {
                     .read(|pictures, now| pictures.drawn(host, placements, top, (cell.width, cell.height), now))
             })
         })
+    }
+
+    /// The picture under the finger (MB16): at `col` cells from the left
+    /// edge — fractional — in the middle of absolute row `row`. The one
+    /// drawn on top there, if the phone shows pictures and knows of it.
+    pub fn picture_at(&self, session: SessionId, col: f32, row: u64) -> Option<u64> {
+        let host = self.fingerprint;
+        self.showing(session, |showing| {
+            let cell = showing.cell?;
+            let cell = (cell.width, cell.height);
+            // Counted from the row itself: the point is half a cell down.
+            let point = (col * cell.0, cell.1 / 2.0);
+            let image = place::under(&showing.replica.screen.images, point, row, cell)?.image;
+            self.pictures.read(|pictures, _| pictures.pointable(host, image)).then_some(image)
+        })?
     }
 
     /// Stops showing a session.
@@ -570,6 +587,7 @@ impl Worker {
         match told {
             Tell::Redraw(session) => self.inner.listener.screen_changed(self.host.clone(), session.0),
             Tell::Dropped(picture) => self.inner.listener.picture_dropped(picture),
+            Tell::Viewed => self.inner.listener.picture_view_changed(),
         }
     }
 

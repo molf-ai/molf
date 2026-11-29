@@ -71,6 +71,9 @@ class TerminalView(context: Context) : View(context) {
         /// The address of the link at `col` cells — fractional — on the
         /// absolute row `row`, if the phone may open it (T8).
         fun linkAt(col: Float, row: ULong): String?
+        /// The picture drawn there, if any (MB16), and a tap that opens it.
+        fun pictureAt(col: Float, row: ULong): ULong?
+        fun onViewPicture(image: ULong)
         /// CTRL or ALT held from the rows for the next key, and released.
         fun takeStickyMods(): Int
         /// A long press at `col` cells — fractional — on the absolute row
@@ -259,9 +262,18 @@ class TerminalView(context: Context) : View(context) {
             // A tap on a link opens it in the phone's browser, before the
             // program is asked: agents take the mouse for the whole session,
             // and the window opens a link over it too (T8).
-            val link = screen?.let { textPoint(it, e.x, e.y) }?.let { (col, row) -> host?.linkAt(col, row) }
+            val point = screen?.let { textPoint(it, e.x, e.y) }
+            val link = point?.let { (col, row) -> host?.linkAt(col, row) }
             if (link != null) {
                 open(link)
+                return true
+            }
+            // A picture is a link to itself (D365): a tap opens it in the
+            // viewer, by the same rule and ahead of the program for the
+            // same reason. A link drawn over a picture is the link.
+            val picture = point?.let { (col, row) -> host?.pictureAt(col, row) }
+            if (picture != null) {
+                host?.onViewPicture(picture)
                 return true
             }
             // A program with the mouse takes the tap as its click — a tab,

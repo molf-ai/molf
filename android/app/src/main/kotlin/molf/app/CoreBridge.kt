@@ -94,6 +94,9 @@ data class AppState(
     /// Whether the terminals show the pictures programs draw (MB15): the
     /// phone's switch in Settings, kept by the core.
     val showImages: Boolean = true,
+    /// The picture opened in the viewer over the terminal (MB16), by the
+    /// name its screen gave it; `null` while none is.
+    val viewing: ULong? = null,
 )
 
 /// A file on its way to a session (D315): what the interface read of it —
@@ -211,6 +214,13 @@ class CoreBridge(
     /// The bitmaps of the pictures the screens draw (MB15).
     val pictures = Pictures(decoding)
 
+    /// What the viewer draws of the picture opened in it (MB16), as the
+    /// core last said: written only from the core's word, which comes
+    /// from one thread. Where the picture lies is not read from here —
+    /// each gesture is answered with it (`viewer`).
+    private val _viewed = MutableStateFlow<molf.core.ViewedPicture?>(null)
+    val viewed: StateFlow<molf.core.ViewedPicture?> = _viewed
+
     /// The state with `hosts` in it, and what home shows as the core
     /// decides it from `wanted` (D149): a forgotten current gives way.
     /// What is kept per host goes with a host no longer paired: a host
@@ -261,6 +271,9 @@ class CoreBridge(
                 )
             }
             _frame.update { f -> if (f != null && f.host == host && sessions.none { it.id == f.session }) null else f }
+            // A viewer over a terminal that is no more has nothing under
+            // it to go back to.
+            if (_state.value.viewing != null && _state.value.screen !is Screen.Terminal) closePicture()
         }
 
         override fun screenChanged(host: String, session: ULong) {
@@ -318,6 +331,10 @@ class CoreBridge(
         override fun pictureArrived(picture: ULong, png: ByteArray, reduction: UInt) = pictures.arrived(core, picture, png, reduction)
 
         override fun pictureDropped(picture: ULong) = pictures.dropped(picture)
+
+        override fun pictureViewChanged() {
+            _viewed.value = core.pictureViewed()
+        }
     }
 
     /// Where an undelivered dictation goes: the clipboard (V4).
@@ -447,6 +464,20 @@ class CoreBridge(
             return core.linkAt(t.host, t.session, col, row)
         }
 
+        override fun pictureAt(col: Float, row: ULong): ULong? {
+            val t = shown() ?: return null
+            return core.pictureAt(t.host, t.session, col, row)
+        }
+
+        // The viewer is over the terminal at once; what it draws comes
+        // as the core says it. On the control lane, so that an opening
+        // and a closing reach the core in the order they were made.
+        override fun viewPicture(image: ULong) {
+            val t = shown() ?: return
+            _state.update { it.copy(viewing = image) }
+            control.launch { core.pictureView(t.host, t.session, image) }
+        }
+
         // The selection is the core's; these only take a lock there, so
         // they answer on the caller's thread, in time for its frame.
         override fun selectWord(col: Float, row: ULong): SelectionSnapshot? {
@@ -494,6 +525,23 @@ class CoreBridge(
             // known one gets the first screen on its way.
             core.attach(host, session, grid)
         }
+    }
+
+    /// The viewer's gestures (MB16). On the caller's thread, as a scroll
+    /// is: the answer is where to draw this frame, and the calls only take
+    /// a lock in the core.
+    val viewer = object : molf.app.ui.ViewerActions {
+        override fun resized(width: Float, height: Float) = core.pictureViewResized(width, height)?.at
+        override fun zoomed(factor: Float, x: Float, y: Float) = core.pictureViewZoomed(factor, x, y)?.at
+        override fun panned(dx: Float, dy: Float) = core.pictureViewPanned(dx, dy)?.at
+        override fun toggled(x: Float, y: Float) = core.pictureViewToggled(x, y)?.at
+    }
+
+    /// The viewer closes: the terminal under it is as it was, and the
+    /// core lets go of the copy made for the zoom.
+    fun closePicture() {
+        _state.update { it.copy(viewing = null) }
+        control.launch { core.pictureViewClosed() }
     }
 
     fun setTextLine(on: Boolean) = _state.update { it.copy(textLine = on) }
@@ -632,6 +680,11 @@ class CoreBridge(
     /// Home is the bottom of the stack: Back there leaves the app.
     fun back(): Boolean {
         val screen = _state.value.screen
+        // The viewer is over the terminal: Back takes it away first.
+        if (_state.value.viewing != null) {
+            closePicture()
+            return true
+        }
         when (screen) {
             Screen.Home -> return false
             is Screen.Terminal -> {

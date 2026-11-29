@@ -150,6 +150,37 @@ pub struct PictureSnapshot {
     pub what: PictureWhat,
 }
 
+/// What the viewer draws of the picture opened in it (MB16).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum ViewedWhat {
+    /// The interface holds the copy `picture` of it; the picture itself is
+    /// `width` by `height` pixels, whatever the copy kept of them.
+    Here { picture: u64, width: u32, height: u32 },
+    /// On its way: the `part` of it that came, `None` until the daemon
+    /// has said how much there is.
+    Coming { part: Option<f32> },
+    /// It cannot be shown.
+    Unusable,
+}
+
+/// The picture a person opened to look at alone (MB16), as the viewer
+/// draws it now.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct ViewedPicture {
+    /// The picture it is of, as `picture_view` named it: a viewer opened
+    /// on another since draws nothing of this.
+    pub image: u64,
+    pub what: ViewedWhat,
+    /// A more detailed copy is on its way for the zoom the viewer is at:
+    /// the part of it that came. The copy there is drawn meanwhile.
+    pub finer: Option<f32>,
+    /// Where the whole picture lies in the viewer, in the phone's pixels
+    /// from the viewer's top left corner — fitted as it opens, then as
+    /// the gestures left it (`molf_client::images::view`). `None` until
+    /// the picture's size and the viewer's are both known.
+    pub at: Option<PictureRect>,
+}
+
 /// The phone's copy of a screen, whole: what the terminal view draws.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ScreenSnapshot {

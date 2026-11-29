@@ -35,10 +35,10 @@ fn wait_for_colour(emulator: &Emulator, col: usize, row: usize, there: bool) -> 
     Err(format!("the cell {col},{row} stayed {last:?} (the picture there: expected {there})"))
 }
 
-/// MB-15: a picture a program draws by kitty's protocol is on the phone's
-/// screen, on the cells the program put it on; the program is told the
-/// phone's own cell; and the switch in Settings takes the pictures off
-/// this phone.
+/// MB-15, MB-16: a picture a program draws by kitty's protocol is on the
+/// phone's screen, on the cells the program put it on; a tap opens it in
+/// the viewer and Back returns; the program is told the phone's own cell;
+/// and the switch in Settings takes the pictures off this phone.
 pub(crate) fn pictures(emulator: &Emulator, out: &Path, workspace: &Path) -> Result<(), String> {
     let daemon = Daemon::start(workspace, out)?;
     let desk = pair_fresh(emulator, &daemon)?;
@@ -70,6 +70,32 @@ pub(crate) fn pictures(emulator: &Emulator, out: &Path, workspace: &Path) -> Res
     wait_for_colour(emulator, 12, 2, false)?;
     wait_for_colour(emulator, 5, 5, false)?;
     emulator.screenshot(&out.join("pictures.png"))?;
+
+    // A tap on the picture opens it in the viewer (MB16), whole and in
+    // the middle of the screen; Back — once for the keyboard, if it is
+    // up, once for the viewer — returns to the terminal as it was.
+    let (x, y) = emulator.terminal()?.cell(5, 2);
+    emulator.adb(&["shell", "input", "tap", &x.to_string(), &y.to_string()])?;
+    let (x, y) = emulator.find("picture-viewer", true)?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while emulator.pixel(x, y)? != MAGENTA {
+        if Instant::now() > deadline {
+            return Err("the viewer did not draw the picture in its middle".into());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    emulator.screenshot(&out.join("pictures-viewer.png"))?;
+    for _ in 0..3 {
+        if !emulator.has_tag("picture-viewer")? {
+            break;
+        }
+        emulator.key(4)?;
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    if emulator.has_tag("picture-viewer")? || !emulator.has_tag("TerminalView")? {
+        return Err("Back did not return from the viewer to the terminal".into());
+    }
+    wait_for_colour(emulator, 5, 2, true)?;
 
     // Off in Settings: the same screen without its picture, its copy let
     // go; on again, it is asked of the daemon anew and is back.

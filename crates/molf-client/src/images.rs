@@ -26,6 +26,7 @@ use std::{collections::HashMap, hash::Hash, time::Instant};
 use molf_proto::{Call, CallResult, ImageFormat, SessionId, pace};
 
 pub mod place;
+pub mod view;
 
 /// How much a store asks one daemon for ahead of its answers, in bytes: as
 /// much as a connection ever lets fly ([`pace::MOST`]), so the store is

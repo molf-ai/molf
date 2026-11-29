@@ -91,6 +91,9 @@ pub trait Listener: Send + Sync {
     /// No screen will name the copy `picture` again: the interface frees
     /// it. Told of a copy still being made, the copy is freed when made.
     fn picture_dropped(&self, picture: u64);
+    /// What the viewer draws of the picture opened in it moved (MB16):
+    /// `picture_viewed()` has it.
+    fn picture_view_changed(&self);
 }
 
 pub(crate) struct Inner {
@@ -1055,6 +1058,7 @@ mod tests {
         fn stop_asked(&self, _: String, _: u64, _: u32, _: String) {}
         fn picture_arrived(&self, _: u64, _: Vec<u8>, _: u32) {}
         fn picture_dropped(&self, _: u64) {}
+        fn picture_view_changed(&self) {}
     }
 
     /// Two threads both saw the order change, and the one that copied it

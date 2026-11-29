@@ -123,5 +123,6 @@ class CoreOnJvmTest {
         override fun stopAsked(host: String, session: ULong, incarnation: UInt, program: String) { calls += "stopAsked $host $session" }
         override fun pictureArrived(picture: ULong, png: ByteArray, reduction: UInt) { calls += "pictureArrived $picture" }
         override fun pictureDropped(picture: ULong) { calls += "pictureDropped $picture" }
+        override fun pictureViewChanged() { calls += "pictureViewChanged" }
     }
 }

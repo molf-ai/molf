@@ -171,7 +171,7 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 | `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `ShowNth(n)`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `LeaveList` |
 | `switcher` | `ShowHere` (S6) |
 | `terminal` | `SendKeystroke`, `Copy`, `Paste`, `SendFile` (D315), `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom` |
-| `pictures` | `ZoomIn` (`=`, `+`), `ZoomOut` (`-`), `Fit` (`0`), `Close` (`escape`) — просмотр картинки, контекст `PictureViewer` ([terminal.md](terminal.md) T16, D365) |
+| `pictures` | `ZoomIn` (`=`, `+`), `ZoomOut` (`-`), `Fit` (`0`), `Close` (`escape`) — просмотр картинки, контекст `PictureViewer`; клавиши масштаба окна (`ctrl-=` …) там — они же ([terminal.md](terminal.md) T16, D365) |
 | `voice` | `Dictate`, `Cancel` ([voice.md](voice.md)) |
 | `appearance` | `SelectTheme { name }`, `SelectModeSystem`, `SelectModeLight`, `SelectModeDark`; `ZoomIn` (`ctrl-=` и `ctrl-+` / `cmd-=` и `cmd-+`), `ZoomOut` (`ctrl--` / `cmd--`), `ResetZoom` (`ctrl-0` / `cmd-0`) — C18 |
 | `activity` | `Toggle` — список Activity ([activity.md](activity.md) AC6) |

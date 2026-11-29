@@ -79,6 +79,19 @@
       "bindings": {
         "ctrl-shift-f": "terminal::Find"
       }
+    },
+    {
+      // Over an open picture the zoom keys above are the picture's (D365):
+      // a binding without a context is as deep as this one, so only coming
+      // later makes these win — and the terminals under the viewer keep
+      // their size.
+      "context": "PictureViewer",
+      "bindings": {
+        "ctrl-=": "pictures::ZoomIn",
+        "ctrl-+": "pictures::ZoomIn",
+        "ctrl--": "pictures::ZoomOut",
+        "ctrl-0": "pictures::Fit"
+      }
     }
   ]
 }

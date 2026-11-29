@@ -141,6 +141,10 @@ fn the_linux_layer_is_table_w11() {
         (Some("Terminal"), "ctrl-shift-v", "terminal::Paste", None),
         (Some("Terminal"), "ctrl-shift-f", "terminal::Find", None),
         (Some("SearchBar"), "ctrl-shift-f", "terminal::Find", None),
+        (Some("PictureViewer"), "ctrl-=", "pictures::ZoomIn", None),
+        (Some("PictureViewer"), "ctrl-+", "pictures::ZoomIn", None),
+        (Some("PictureViewer"), "ctrl--", "pictures::ZoomOut", None),
+        (Some("PictureViewer"), "ctrl-0", "pictures::Fit", None),
     ];
     for (index, key) in ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9"]
         .into_iter()
@@ -186,6 +190,10 @@ fn the_macos_layer_is_table_w11() {
         (Some("Terminal"), "cmd-v", "terminal::Paste", None),
         (Some("Terminal"), "cmd-f", "terminal::Find", None),
         (Some("SearchBar"), "cmd-f", "terminal::Find", None),
+        (Some("PictureViewer"), "cmd-=", "pictures::ZoomIn", None),
+        (Some("PictureViewer"), "cmd-+", "pictures::ZoomIn", None),
+        (Some("PictureViewer"), "cmd--", "pictures::ZoomOut", None),
+        (Some("PictureViewer"), "cmd-0", "pictures::Fit", None),
     ];
     for (index, key) in
         ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"].into_iter().enumerate()

@@ -1,6 +1,12 @@
-//! A picture opened to be looked at alone (D365): a layer over the whole
-//! window, as `ssh`'s question is a sheet in it — not a window of the
-//! desktop's.
+//! A picture opened to be looked at alone (D365): a layer over the
+//! window's content, as `ssh`'s question is a sheet in it — not a window
+//! of the desktop's. The top bar stays out from under it: where the
+//! window draws its own frame, that is where it is moved and closed.
+//!
+//! The viewer is of the pane it was opened from. The shell closes it when
+//! that pane shows something else (`Shell::pictures_after_layout`), and a
+//! question — `ssh`'s sheet, a dialog — closes it here: nothing is asked
+//! under a picture.
 //!
 //! Which picture is the shell's to say (`Shell::viewed_picture`): it keeps
 //! the texture alive while this layer paints it. Where the picture lies —
@@ -17,14 +23,14 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, Bounds, Context, CursorStyle, FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PinchEvent, Pixels, Point, RenderImage, Role, ScrollDelta, ScrollWheelEvent, Size, Window, canvas, fill, point,
-    prelude::*, px, size,
+    PinchEvent, Pixels, Point, RenderImage, Role, ScrollDelta, ScrollWheelEvent, Size, TouchPhase, Window, canvas,
+    fill, point, prelude::*, px, size,
 };
 use molf_client::images::{place, view::View};
 use molf_keymap::actions::pictures as actions;
 
-use super::WindowView;
-use crate::gui::{control::control, shell, terminal::picture_edge as EDGE};
+use super::{WindowView, top_bar};
+use crate::gui::{control::control, scale::rems_from_px, shell, terminal::picture_edge as EDGE};
 use crate::t;
 
 /// What one press of a zoom key zooms by.
@@ -36,13 +42,40 @@ const NOTCH: f32 = 1.2;
 /// How much travel of a trackpad is worth a notch of a wheel.
 const NOTCH_PIXELS: f32 = 40.0;
 
-/// What a turn of the wheel zooms by: up is closer.
+/// How many lines GPUI calls one notch of a wheel. On Wayland and X11 it
+/// is its own constant (`SCROLL_LINES` in `gpui-pre-linux`, read in the
+/// source); on Windows the system's setting, three unless a person changed
+/// it — and then a notch here zooms by as much more as it scrolls
+/// elsewhere. A Mac's wheel comes as the system accelerates it, about a
+/// line a notch.
+const NOTCH_LINES: f32 = if cfg!(target_os = "macos") { 1.0 } else { 3.0 };
+
+/// What a turn of the wheel zooms by: up is closer, and a notch is
+/// [`NOTCH`] on every platform. With `shift` Linux and Windows turn the
+/// wheel sideways: there is nothing here to scroll that way, so it zooms
+/// too.
 fn wheel_factor(delta: ScrollDelta) -> f32 {
+    let along = |x: f32, y: f32| if y == 0.0 { x } else { y };
     let notches = match delta {
-        ScrollDelta::Lines(delta) => delta.y,
-        ScrollDelta::Pixels(delta) => f32::from(delta.y) / NOTCH_PIXELS,
+        ScrollDelta::Lines(delta) => along(delta.x, delta.y) / NOTCH_LINES,
+        ScrollDelta::Pixels(delta) => along(f32::from(delta.x), f32::from(delta.y)) / NOTCH_PIXELS,
     };
     NOTCH.powf(notches)
+}
+
+/// What a step of a pinch zooms by. GPUI tells a pinch as what was added
+/// to its scale since the last event — the scale begins at one — on
+/// Wayland, X11 and macOS alike (read in the sources): the zoom is the
+/// new scale over the old one, not one and the step. `scale` is the
+/// pinch's so far.
+fn pinch_factor(scale: &mut f32, phase: TouchPhase, delta: f32) -> f32 {
+    if phase == TouchPhase::Started || *scale <= 0.0 {
+        *scale = 1.0;
+    }
+    let before = *scale;
+    // Never to nothing: fingers cannot close further than that.
+    *scale = (before + delta).max(0.01);
+    *scale / before
 }
 
 /// The viewer as its last frame laid it out: what a gesture is measured
@@ -125,8 +158,6 @@ pub(super) struct Viewer {
     /// The picture this was opened for: another one is another viewer.
     picture: Arc<RenderImage>,
     focus: FocusHandle,
-    /// Where the keyboard was: it goes back there.
-    focus_before: Option<FocusHandle>,
     /// Written by the frame, moved by the gestures.
     laid: Rc<Cell<Option<Laid>>>,
     /// Where the pointer last was in a drag: a press that began on the
@@ -135,26 +166,48 @@ pub(super) struct Viewer {
     /// The press began beside the picture: its release closes the viewer.
     /// The release of the click that opened it began on no part of it.
     beside: bool,
+    /// The viewer has seen a click of its own begin. Until then a press
+    /// that is the second of a double click is the tail of the click that
+    /// opened it — the first was the terminal's — and is not a double
+    /// click on the picture, nor a click beside it.
+    pressed: bool,
+    /// The scale of the pinch going on (`pinch_factor`).
+    pinch: f32,
 }
 
 impl WindowView {
     /// The picture's layer, while the shell says this window shows one.
     pub(super) fn viewer_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Some(picture) = shell::shell(cx).read(cx).viewed_picture(self.id).cloned() else {
-            // Closed from elsewhere.
-            if let Some(viewer) = self.viewer.take() {
-                self.focus_after(viewer, window, cx);
+            // The shell closed it: its pane shows something else. The
+            // keyboard goes where the layout says now, not where it was.
+            if self.viewer.take().is_some() {
+                self.refocus(window, cx);
             }
             return None;
         };
+        // A question is never asked under a picture: the viewer goes, and
+        // the keyboard stays with whoever asks — a passphrase typed into a
+        // field nobody sees would end in the shell.
+        {
+            use gpui_kit::component::WindowExt as _;
+            if self.ask.is_some() || self.activity_open || window.has_active_dialog(cx) {
+                self.drop_viewer(cx);
+                return None;
+            }
+        }
         if self.viewer.as_ref().is_none_or(|viewer| !Arc::ptr_eq(&viewer.picture, &picture)) {
             let focus = cx.focus_handle();
-            let focus_before = match self.viewer.take() {
-                Some(before) => before.focus_before,
-                None => window.focused(cx),
-            };
             window.focus(&focus, cx);
-            self.viewer = Some(Viewer { picture, focus, focus_before, laid: Rc::default(), grab: None, beside: false });
+            self.viewer = Some(Viewer {
+                picture,
+                focus,
+                laid: Rc::default(),
+                grab: None,
+                beside: false,
+                pressed: false,
+                pinch: 1.0,
+            });
         }
         let viewer = self.viewer.as_ref()?;
         let (laid, picture) = (viewer.laid.clone(), viewer.picture.clone());
@@ -206,11 +259,12 @@ impl WindowView {
             .key_context("PictureViewer")
             .track_focus(&viewer.focus)
             .absolute()
-            .top_0()
+            .top(rems_from_px(top_bar::HEIGHT))
             .left_0()
-            .size_full()
-            // Nothing under it hears the mouse: the viewer is all there is
-            // until it closes.
+            .right_0()
+            .bottom_0()
+            // Nothing under it hears the mouse: over the window's content
+            // the viewer is all there is until it closes.
             .occlude()
             .cursor(if drags { CursorStyle::OpenHand } else { CursorStyle::Arrow })
             .on_action(cx.listener(|this, _: &actions::ZoomIn, _, cx| this.viewer_key(Key::Closer, cx)))
@@ -228,7 +282,9 @@ impl WindowView {
                 this.view_moved(cx, |laid| laid.view.zoomed(factor, laid.at(event.position)));
             }))
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
-                this.view_moved(cx, |laid| laid.view.zoomed(1.0 + event.delta, laid.at(event.position)));
+                let Some(viewer) = &mut this.viewer else { return };
+                let factor = pinch_factor(&mut viewer.pinch, event.phase, event.delta);
+                this.view_moved(cx, |laid| laid.view.zoomed(factor, laid.at(event.position)));
             }))
             .child(frame);
         Some(layer.into_any_element())
@@ -248,8 +304,14 @@ impl WindowView {
         self.view_moved(cx, |laid| laid.key(key));
     }
 
-    fn viewer_pressed(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn viewer_pressed(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(viewer) = &mut self.viewer else { return };
+        // A click on the top bar leaves the keyboard on the window's root.
+        window.focus(&viewer.focus, cx);
+        if !viewer.pressed && event.click_count > 1 {
+            return;
+        }
+        viewer.pressed = true;
         let Some(laid) = viewer.laid.get() else { return };
         let at = laid.at(event.position);
         viewer.grab = None;
@@ -283,26 +345,36 @@ impl WindowView {
     }
 
     /// `Escape`, or a click beside the picture: the terminal is as it was,
-    /// and has the keyboard again.
+    /// and has the keyboard again — by the layout as it is now (`refocus`),
+    /// which is the pane the picture was opened from or the viewer would
+    /// have closed already.
     fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(viewer) = self.viewer.take() else { return };
-        self.focus_after(viewer, window, cx);
-        let here = self.id;
-        shell::later(cx, move |shell, cx| shell.close_picture(here, cx));
-        cx.notify();
-    }
-
-    fn focus_after(&mut self, viewer: Viewer, window: &mut Window, cx: &mut Context<Self>) {
-        match viewer.focus_before {
-            Some(before) => window.focus(&before, cx),
-            None => self.refocus(window, cx),
+        if self.drop_viewer(cx) {
+            self.refocus(window, cx);
         }
     }
 
-    /// Whether a picture is open over this window: the keyboard is its own
-    /// until it closes.
-    pub(super) fn viewing(&self) -> bool {
-        self.viewer.is_some()
+    /// The viewer goes, and the keyboard is left to whoever has it.
+    fn drop_viewer(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.viewer.take().is_none() {
+            return false;
+        }
+        let here = self.id;
+        shell::later(cx, move |shell, cx| shell.close_picture(here, cx));
+        cx.notify();
+        true
+    }
+
+    /// The keyboard back to the open viewer: a click on the top bar took
+    /// it to the window's root, where `Escape` closes nothing. `false`
+    /// when no picture is open.
+    pub(super) fn keep_viewer_focused(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(viewer) = &self.viewer else { return false };
+        use gpui_kit::component::WindowExt as _;
+        if self.ask.is_none() && !window.has_active_dialog(cx) {
+            window.focus(&viewer.focus, cx);
+        }
+        true
     }
 
     /// Where the picture lies in the viewer, in the display's pixels: x, y,
@@ -379,10 +451,35 @@ mod tests {
     /// trackpad's travel is worth a notch for every forty pixels.
     #[test]
     fn a_wheel_zooms_by_its_notches() {
-        let lines = |y: f32| wheel_factor(ScrollDelta::Lines(point(0.0, y)));
+        let lines = |x: f32, y: f32| wheel_factor(ScrollDelta::Lines(point(x, y)));
         let pixels = |y: f32| wheel_factor(ScrollDelta::Pixels(point(px(0.), px(y))));
-        assert_eq!((lines(1.0), pixels(40.0)), (NOTCH, NOTCH));
-        assert!((lines(1.0) * lines(-1.0) - 1.0).abs() < 1e-6);
-        assert_eq!((lines(0.0), pixels(0.0)), (1.0, 1.0), "a sideways turn is none");
+        // What a platform sends for one notch: three lines on Wayland, X11
+        // and Windows, about one on a Mac.
+        let notch = if cfg!(target_os = "macos") { 1.0 } else { 3.0 };
+        assert!((lines(0.0, notch) - NOTCH).abs() < 1e-6, "a notch is a step, not three");
+        assert!((lines(0.0, notch) * lines(0.0, -notch) - 1.0).abs() < 1e-6);
+        assert!((lines(notch, 0.0) - NOTCH).abs() < 1e-6, "with shift the wheel turns sideways");
+        assert!((pixels(40.0) - NOTCH).abs() < 1e-6);
+        assert_eq!((lines(0.0, 0.0), pixels(0.0)), (1.0, 1.0));
+    }
+
+    /// A pinch is told in what was added to its scale: fingers that went
+    /// to twice as far apart and back zoom by two and by a half, however
+    /// many steps it took — not by one and each step.
+    #[test]
+    fn a_pinch_zooms_by_its_scale() {
+        let mut scale = 0.0;
+        let mut zoom = pinch_factor(&mut scale, TouchPhase::Started, 0.0);
+        for _ in 0..10 {
+            zoom *= pinch_factor(&mut scale, TouchPhase::Moved, 0.1);
+        }
+        assert!((zoom - 2.0).abs() < 1e-4);
+        for _ in 0..10 {
+            zoom *= pinch_factor(&mut scale, TouchPhase::Moved, -0.1);
+        }
+        assert!((zoom - 1.0).abs() < 1e-4);
+        // The next pinch begins at one again.
+        scale = 3.0;
+        assert!((pinch_factor(&mut scale, TouchPhase::Started, 0.5) - 1.5).abs() < 1e-6);
     }
 }

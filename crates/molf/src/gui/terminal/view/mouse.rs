@@ -83,9 +83,19 @@ impl TerminalView {
             f32::from(position.x - geometry.origin.x),
             f32::from(position.y - geometry.origin.y) + cell.1 * self.at.fraction,
         );
-        let placement = *picture::under(&self.replica.screen.images, at, self.at.top, cell)?;
-        let held = matches!(shell::shell(cx).read(cx).picture(self.host, placement.image), Look::Held(_));
-        held.then_some(placement)
+        // Among what the frame draws (`painted`): a picture the daemon has
+        // no more, or one not yet said to be on its way, is not there to
+        // hide the one under it.
+        let now = cx.background_executor().now();
+        let shell = shell::shell(cx).read(cx);
+        let drawn = |placement: &Placement| match shell.picture(self.host, placement.image) {
+            Look::Held(_) | Look::Unusable => true,
+            Look::Coming { since, .. } => now >= since + picture::SHOWN_AFTER,
+            Look::Gone | Look::Unknown => false,
+        };
+        let placement = *picture::under_where(&self.replica.screen.images, at, self.at.top, cell, drawn)?;
+        // And of those, only a picture: its frame opens nothing.
+        matches!(shell.picture(self.host, placement.image), Look::Held(_)).then_some(placement)
     }
 
     /// Whether a link of this session opens on this machine. A `file://`
@@ -153,6 +163,11 @@ impl TerminalView {
             // purpose.
             if let Some(placement) = self.picture_at(event.position, cx) {
                 self.press_opened = true;
+                // Nothing here hears the pointer or the modifier while the
+                // viewer is open: what they marked would stay marked.
+                self.hovered_link = None;
+                self.hovered_picture = None;
+                cx.notify();
                 let session = key(self.host, self.session);
                 shell::later(cx, move |shell, cx| shell.view_picture(session, placement.image, cx));
                 return;

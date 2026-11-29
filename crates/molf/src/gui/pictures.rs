@@ -44,8 +44,10 @@ pub struct Pictures {
     /// The start of its daemon each host's pictures are of
     /// (`ServerHello::run`): a key means the same picture only within one.
     runs: HashMap<HostId, String>,
-    /// The picture each window's viewer shows (D365), one a window.
-    viewed: HashMap<WindowId, Arc<RenderImage>>,
+    /// The picture each window's viewer shows (D365), one a window, and
+    /// the session it was opened from: the viewer is of that session's
+    /// pane, and goes when the pane shows something else.
+    viewed: HashMap<WindowId, (Key, Arc<RenderImage>)>,
     /// Pictures the store let go of while a viewer showed them: their
     /// textures wait for the viewer to close.
     orphans: Vec<Arc<RenderImage>>,
@@ -63,7 +65,7 @@ impl Pictures {
     }
 
     fn is_viewed(&self, picture: &Arc<RenderImage>) -> bool {
-        self.viewed.values().any(|viewed| Arc::ptr_eq(viewed, picture))
+        self.viewed.values().any(|(_, viewed)| Arc::ptr_eq(viewed, picture))
     }
 
     /// What the store let go of, as what may leave the atlases now: a
@@ -77,8 +79,8 @@ impl Pictures {
     /// `window`'s viewer shows `picture` from now on, or nothing. What it
     /// showed before is handed back when nothing else keeps it: the store
     /// let it go meanwhile, and no other window's viewer shows it.
-    fn view(&mut self, window: WindowId, picture: Option<Arc<RenderImage>>) -> Option<Arc<RenderImage>> {
-        let before = match picture {
+    fn view(&mut self, window: WindowId, picture: Option<(Key, Arc<RenderImage>)>) -> Option<Arc<RenderImage>> {
+        let (_, before) = match picture {
             Some(picture) => self.viewed.insert(window, picture),
             None => self.viewed.remove(&window),
         }?;
@@ -271,7 +273,7 @@ impl Shell {
 
     /// The picture `window`'s viewer shows (D365), while it is open.
     pub fn viewed_picture(&self, window: WindowId) -> Option<&Arc<RenderImage>> {
-        self.pictures.viewed.get(&window)
+        self.pictures.viewed.get(&window).map(|(_, picture)| picture)
     }
 
     /// Picture `image` of `session`, opened to be looked at alone in the
@@ -280,7 +282,7 @@ impl Shell {
     pub(in crate::gui) fn view_picture(&mut self, session: Key, image: u64, cx: &mut Context<Self>) {
         let Some(window) = self.window_of_session(session) else { return };
         let Look::Held(picture) = self.pictures.store.get(session.host, image) else { return };
-        let before = self.pictures.view(window, Some(picture.clone()));
+        let before = self.pictures.view(window, Some((session, picture.clone())));
         self.drop_textures(before.into_iter().collect(), cx);
         cx.notify();
     }
@@ -295,10 +297,22 @@ impl Shell {
         cx.notify();
     }
 
-    /// The windows are other than they were: a viewer goes with its window.
-    pub(in crate::gui) fn pictures_of_windows_gone(&mut self, cx: &mut Context<Self>) {
-        let gone: Vec<WindowId> =
-            self.pictures.viewed.keys().copied().filter(|window| self.model().window(*window).is_none()).collect();
+    /// The layout is other than it was. A viewer belongs to the pane it
+    /// was opened from: it stays only while its session is what the active
+    /// group of its window shows — the terminal the keyboard goes back to
+    /// when it closes. Another tab in front there, the tab or the window
+    /// gone, another pane taking the keyboard: the viewer closes, or it
+    /// would lie over a window that is no longer about its picture.
+    pub(in crate::gui) fn pictures_after_layout(&mut self, cx: &mut Context<Self>) {
+        let model = self.model();
+        let stays = |window: WindowId, session: Key| {
+            let shown = model.window(window).and_then(|window| window.active().selected()?.session());
+            shown == Some(session)
+        };
+        let gone: Vec<WindowId> = (self.pictures.viewed.iter())
+            .filter(|(window, (session, _))| !stays(**window, *session))
+            .map(|(window, _)| *window)
+            .collect();
         gone.into_iter().for_each(|window| self.close_picture(window, cx));
     }
 

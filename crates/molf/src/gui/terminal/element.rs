@@ -34,7 +34,7 @@ use molf_client::{
     search::Match,
     selection::{Selection, Side},
 };
-use molf_proto::{Cell, CellPixels, Cells, CursorShape, Line, Span, Theme, attrs};
+use molf_proto::{Cell, CellPixels, Cells, CursorShape, Line, Placement, Span, Theme, attrs};
 
 use super::{
     picture::{self, Layer, Painted, What},
@@ -122,6 +122,11 @@ pub struct Snapshot {
     /// The link under the pointer while the modifier is held (T8), by
     /// absolute row.
     pub hovered_link: Option<(u64, Link)>,
+    /// The picture under the pointer while the modifier is held (D365): a
+    /// thin outline around what is drawn of it, as a link has its
+    /// underline.
+    pub hovered_picture: Option<Placement>,
+    pub picture_outline: Hsla,
     pub font_family: SharedString,
     pub font_size: f32,
     /// This tab has the keyboard: a filled cursor. Otherwise a hollow one.
@@ -589,7 +594,7 @@ impl Element for TerminalElement {
             line_height: metrics.line_height,
         });
         window.set_cursor_style(
-            if self.snapshot.hovered_link.is_some() {
+            if self.snapshot.hovered_link.is_some() || self.snapshot.hovered_picture.is_some() {
                 gpui_kit::CursorStyle::PointingHand
             } else {
                 gpui_kit::CursorStyle::IBeam
@@ -705,6 +710,11 @@ impl Element for TerminalElement {
             }
             if let Some(underline) = layout.underline {
                 window.paint_quad(fill(underline, fg));
+            }
+            if let Some(placement) = &snapshot.hovered_picture {
+                let cell = (f32::from(metrics.cell_width), f32::from(metrics.line_height));
+                let shown = on_screen(picture::place(placement, snapshot.offset, cell).shown);
+                window.paint_quad(outline(shown, snapshot.picture_outline, gpui_kit::BorderStyle::Solid));
             }
             for (origin, caption) in &layout.captions {
                 let _ = caption.paint(*origin, metrics.line_height, TextAlign::Left, None, window, cx);

@@ -99,6 +99,16 @@ impl X {
         self.key(win, "Return");
     }
 
+    /// A key held, in xdotool's spelling (`ctrl`), until [`X::key_up`]: a
+    /// modifier for a click.
+    pub fn key_down(&self, key: &str) {
+        self.xdotool(&["keydown", key]);
+    }
+
+    pub fn key_up(&self, key: &str) {
+        self.xdotool(&["keyup", key]);
+    }
+
     pub fn move_to(&self, x: i32, y: i32) {
         self.xdotool(&["mousemove", &x.to_string(), &y.to_string()]);
     }

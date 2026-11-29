@@ -288,3 +288,262 @@ fn a_picture_no_longer_named_while_on_its_way_is_cancelled(cx: &mut TestAppConte
     cx.run_until_parked();
     assert_eq!(cancelled(&daemon), 1);
 }
+
+// ------------------------------------------------------------ the viewer
+
+/// The same screen with the program holding the mouse.
+fn with_mouse(mut update: Update) -> Update {
+    if let Update::Screen { delta } = &mut update {
+        delta.mouse = Some(true);
+    }
+    update
+}
+
+/// The modifier of a link: `cmd` on a Mac, `ctrl` elsewhere.
+fn modifier() -> Modifiers {
+    if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() }
+}
+
+/// The middle of a cell of session 1's terminal.
+fn cell(cx: &mut TestAppContext, col: u16, row: u16) -> Point<gpui_kit::Pixels> {
+    cx.update(|cx| shell::shell(cx).read(cx).view(SessionId::new(0, 1)).expect("a view").read(cx).cell_center(col, row))
+}
+
+/// How many mouse events session 1's program was sent.
+fn mice(cx: &mut TestAppContext) -> u32 {
+    cx.update(|cx| shell::shell(cx).read(cx).view(SessionId::new(0, 1)).expect("a view").read(cx).mice.get())
+}
+
+fn click_with(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<gpui_kit::Pixels>, modifiers: Modifiers) {
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_mouse_down(at, MouseButton::Left, modifiers);
+    vcx.simulate_mouse_up(at, MouseButton::Left, modifiers);
+    vcx.run_until_parked();
+}
+
+/// Whether a picture is open over the first window, as the shell has it.
+fn viewing(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| {
+        let shell = shell::shell(cx).read(cx);
+        shell.viewed_picture(shell.model().windows()[0].id).is_some()
+    })
+}
+
+/// Where the open picture lies in its viewer: x, y, width, height.
+fn viewed_at(cx: &mut TestAppContext) -> (f32, f32, f32, f32) {
+    cx.update(|cx| {
+        let view = shell::shell(cx).read(cx).layout.windows.values().next().expect("a window").1.clone();
+        view.read(cx).viewed_at().expect("a picture laid out")
+    })
+}
+
+/// D365, T9: with the modifier, a click on a picture opens it even while
+/// the program has the mouse, and the program hears neither the press nor
+/// its release; `Escape` closes it and the terminal has the keyboard
+/// again. Anywhere else the same click is the program's.
+#[gpui_kit::test]
+fn a_picture_opens_like_a_link_while_the_program_has_the_mouse(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    daemon.0.pictures.borrow_mut().insert(7, (2, 1, ImageFormat::Rgba, vec![1, 2, 3, 255, 4, 5, 6, 255]));
+    let window = start_with(cx, 1, daemon.clone());
+    send(cx, with_mouse(screen(1, 1, 10, Some(vec![placed(7, 11)]))));
+    assert_eq!(drawn(cx, window, 1), [(7, "picture 2x1".to_string())]);
+
+    // The picture stands on columns 2 to 5 of rows 1 and 2.
+    let on = cell(cx, 3, 1);
+    click_with(cx, window, on, Modifiers::default());
+    assert!(!viewing(cx), "without the modifier a click is the program's");
+    assert_eq!(mice(cx), 2);
+
+    click_with(cx, window, on, modifier());
+    assert!(viewing(cx));
+    assert!(has(cx, window, "Picture"), "the layer is over the window");
+    assert_eq!(mice(cx), 2, "the program heard nothing of it");
+    assert!(!terminal_focused(window, 1, cx), "the keyboard is the viewer's");
+
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    assert!(!viewing(cx));
+    assert!(!has(cx, window, "Picture"));
+    assert!(terminal_focused(window, 1, cx), "and the terminal's again");
+    assert_eq!(mice(cx), 2);
+
+    let off = cell(cx, 20, 3);
+    click_with(cx, window, off, modifier());
+    assert!(!viewing(cx));
+    assert_eq!(mice(cx), 4, "off the picture, press and release are the program's");
+}
+
+/// With the modifier held the picture under the pointer is marked, as a
+/// link is underlined — and under a link it is the link that is marked and
+/// opened.
+#[gpui_kit::test]
+fn a_link_over_a_picture_wins(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    daemon.0.pictures.borrow_mut().insert(7, (2, 1, ImageFormat::Gray, vec![1, 2]));
+    let window = start_with(cx, 1, daemon.clone());
+    let mut update = screen(1, 1, 10, Some(vec![placed(7, 11)]));
+    if let Update::Screen { delta } = &mut update {
+        // On the picture's second row, from its third column on.
+        let row: molf_proto::Line = std::sync::Arc::from(vec![molf_proto::Span::plain("    https://example.com")]);
+        delta.rows[2] = molf_proto::Row(2, row);
+    }
+    send(cx, update);
+    let hovered = |cx: &mut TestAppContext, at| {
+        let mut vcx = VisualTestContext::from_window(window, cx);
+        vcx.simulate_mouse_move(at, None, modifier());
+        vcx.run_until_parked();
+        vcx.update(|_, cx| shell::shell(cx).read(cx).view(SessionId::new(0, 1)).expect("a view").read(cx).hovered())
+    };
+    let (picture, link, neither) = (cell(cx, 3, 1), cell(cx, 5, 2), cell(cx, 20, 4));
+    assert_eq!(hovered(cx, picture), (false, Some(7)));
+    assert_eq!(hovered(cx, link), (true, None), "the link, though the picture is under it");
+    assert_eq!(hovered(cx, neither), (false, None));
+
+    click_with(cx, window, link, modifier());
+    assert!(!viewing(cx));
+    let vcx = VisualTestContext::from_window(window, cx);
+    assert_eq!(vcx.opened_url().as_deref(), Some("https://example.com"));
+}
+
+/// The viewer's keys and gestures are `View`'s operations: `=` and `-`
+/// about the middle, `0` whole again, the wheel about the pointer, a
+/// double click between whole and closer, a drag while it is larger than
+/// the window — and a click beside the picture closes.
+#[gpui_kit::test]
+fn the_viewer_zooms_drags_and_closes_on_a_click_beside(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    // 40 by 20 of grey: fitted, it touches the window's sides.
+    daemon.0.pictures.borrow_mut().insert(7, (40, 20, ImageFormat::Gray, vec![9; 800]));
+    let window = start_with(cx, 1, daemon.clone());
+    send(cx, screen(1, 1, 10, Some(vec![placed(7, 11)])));
+    let on = cell(cx, 3, 1);
+    click_with(cx, window, on, modifier());
+    assert!(has(cx, window, "Picture"));
+
+    let layer = VisualTestContext::from_window(window, cx).debug_bounds("Picture").expect("the layer");
+    let fitted = viewed_at(cx);
+    assert!(fitted.0.abs() < 1e-3, "whole: from side to side");
+    assert!((fitted.2 / fitted.3 - 2.0).abs() < 1e-3, "in its own shape");
+    let keys = |cx: &mut TestAppContext, keys: &str| {
+        cx.simulate_keystrokes(window, keys);
+        cx.run_until_parked();
+        viewed_at(cx)
+    };
+    let closer = keys(cx, "=");
+    assert!((closer.2 / fitted.2 - 1.25).abs() < 1e-3, "a step closer");
+    assert!((closer.0 + closer.2 / 2.0 - fitted.2 / 2.0).abs() < 1e-2, "about the middle");
+    assert_eq!(keys(cx, "0"), fitted, "whole again");
+    // How far out `-` goes from whole is `View`'s rule, not the window's.
+    let further = keys(cx, "-");
+    assert!(further.2 <= fitted.2 + 1e-2, "no closer, at least");
+    assert_eq!(keys(cx, "0"), fitted);
+
+    // The wheel, about the pointer: the left edge stays where it is.
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let middle = layer.center();
+    let left = gpui_kit::point(layer.origin.x, middle.y);
+    vcx.simulate_event(gpui_kit::ScrollWheelEvent {
+        position: left,
+        delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, 1.0)),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    let wheeled = viewed_at(&mut vcx);
+    assert!((wheeled.2 / fitted.2 - 1.2).abs() < 1e-3);
+    assert!(wheeled.0.abs() < 1e-2, "the edge under the pointer stayed");
+
+    // Larger than the window: dragged left by a hundred of the window's
+    // pixels, and no further than its own edge.
+    let scale = vcx.update(|window, _| window.scale_factor());
+    vcx.simulate_mouse_down(middle, MouseButton::Left, Modifiers::default());
+    vcx.simulate_mouse_move(middle - gpui_kit::point(px(100.), px(0.)), MouseButton::Left, Modifiers::default());
+    vcx.run_until_parked();
+    assert!((viewed_at(&mut vcx).0 + 100.0 * scale).abs() < 1e-2);
+    // On across the whole window: further than the picture has to go.
+    let far_left = gpui_kit::point(layer.origin.x + px(4.), middle.y);
+    vcx.simulate_mouse_move(
+        far_left + gpui_kit::point(layer.size.width - px(8.), px(0.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    vcx.simulate_mouse_move(far_left, MouseButton::Left, Modifiers::default());
+    vcx.simulate_mouse_up(far_left, MouseButton::Left, Modifiers::default());
+    vcx.run_until_parked();
+    let dragged = viewed_at(&mut vcx);
+    assert!((dragged.0 + dragged.2 - fitted.2).abs() < 1e-2, "its right edge at the window's");
+    assert!(viewing(&mut vcx), "a release on the picture closes nothing");
+
+    // A double click: back to whole, and from whole closer — how close
+    // is `View`'s rule.
+    let double = |vcx: &mut VisualTestContext| {
+        for click_count in [1, 2] {
+            vcx.simulate_event(gpui_kit::MouseDownEvent {
+                position: middle,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+                first_mouse: false,
+            });
+            vcx.simulate_mouse_up(middle, MouseButton::Left, Modifiers::default());
+        }
+        vcx.run_until_parked();
+    };
+    double(&mut vcx);
+    assert_eq!(viewed_at(&mut vcx), fitted);
+    double(&mut vcx);
+    let close = viewed_at(&mut vcx);
+    assert!((close.2 - fitted.2).abs() > 1.0, "whole no more");
+
+    double(&mut vcx);
+    assert_eq!(viewed_at(&mut vcx), fitted);
+
+    // Beside the picture is the ground: a click there closes.
+    let beside = gpui_kit::point(middle.x, layer.origin.y + px(4.));
+    vcx.simulate_mouse_down(beside, MouseButton::Left, Modifiers::default());
+    vcx.simulate_mouse_up(beside, MouseButton::Left, Modifiers::default());
+    vcx.run_until_parked();
+    assert!(!viewing(&mut vcx));
+    assert!(terminal_focused(window, 1, &mut vcx));
+}
+
+/// An open viewer keeps its picture: the program deleted it and nothing
+/// is kept beyond the screen, and it is still painted — its texture goes
+/// when the viewer closes, and not before.
+#[gpui_kit::test]
+fn an_open_viewer_keeps_its_picture_until_it_closes(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    daemon.0.pictures.borrow_mut().insert(7, (2, 1, ImageFormat::Gray, vec![1, 2]));
+    launch_with_settings(cx, daemon.clone(), Some(r#"{ "terminal": { "images_cache_mb": 0 } }"#));
+    let window = cx.windows()[0];
+    send(cx, screen(1, 1, 10, Some(vec![placed(7, 11)])));
+    let picture = held(cx, 7).expect("held");
+    let on = cell(cx, 3, 1);
+    click_with(cx, window, on, modifier());
+    assert!(viewing(cx));
+
+    send(cx, screen(1, 2, 10, Some(Vec::new())));
+    assert!(held(cx, 7).is_none(), "the screen names it no more, and the store let it go");
+    assert!(viewing(cx), "the viewer shows what it holds");
+    assert!(in_atlas(cx, window, &picture), "and paints it");
+
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    assert!(!viewing(cx));
+    assert!(!in_atlas(cx, window, &picture), "closed: its texture is out of the atlas");
+}
+
+/// `terminal.show_images: false`: there is no picture to open, and the
+/// click with the modifier is the program's like any other.
+#[gpui_kit::test]
+fn pictures_not_shown_here_do_not_open(cx: &mut TestAppContext) {
+    let daemon = Daemon::default();
+    daemon.0.pictures.borrow_mut().insert(7, (2, 1, ImageFormat::Gray, vec![1, 2]));
+    launch_with_settings(cx, daemon.clone(), Some(r#"{ "terminal": { "show_images": false } }"#));
+    let window = cx.windows()[0];
+    send(cx, with_mouse(screen(1, 1, 10, Some(vec![placed(7, 11)]))));
+    let on = cell(cx, 3, 1);
+    click_with(cx, window, on, modifier());
+    assert!(!viewing(cx));
+    assert_eq!(mice(cx), 2);
+}

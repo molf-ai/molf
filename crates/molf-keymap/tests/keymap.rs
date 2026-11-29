@@ -88,6 +88,11 @@ fn the_common_layer_is_this_table() {
         (Some("SearchBar"), "enter", "terminal::FindNext", None),
         (Some("SearchBar"), "shift-enter", "terminal::FindPrevious", None),
         (Some("SearchBar"), "escape", "terminal::CloseSearch", None),
+        (Some("PictureViewer"), "=", "pictures::ZoomIn", None),
+        (Some("PictureViewer"), "+", "pictures::ZoomIn", None),
+        (Some("PictureViewer"), "-", "pictures::ZoomOut", None),
+        (Some("PictureViewer"), "0", "pictures::Fit", None),
+        (Some("PictureViewer"), "escape", "pictures::Close", None),
         (Some("SessionList"), "up", "sessions::SelectPrevious", None),
         (Some("SessionList"), "down", "sessions::SelectNext", None),
         (Some("SessionList"), "enter", "sessions::Show", None),
@@ -137,8 +142,9 @@ fn the_linux_layer_is_table_w11() {
         (Some("Terminal"), "ctrl-shift-f", "terminal::Find", None),
         (Some("SearchBar"), "ctrl-shift-f", "terminal::Find", None),
     ];
-    for (index, key) in
-        ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9"].into_iter().enumerate()
+    for (index, key) in ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9"]
+        .into_iter()
+        .enumerate()
     {
         table.push((None, key, "sessions::ShowNth", Some(json!(index + 1))));
     }

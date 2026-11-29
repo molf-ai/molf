@@ -6,7 +6,8 @@
 //!
 //! Here the view, its focus and its frame; `actions` the commands, `drag`
 //! a tab or row being dragged, `group` the splits and groups, `tab` one tab
-//! of a strip, `top_bar` the strip above the layout and the empty area, `ask` `ssh`'s question.
+//! of a strip, `top_bar` the strip above the layout and the empty area, `ask`
+//! `ssh`'s question, `viewer` a picture opened from a terminal.
 
 use std::rc::Rc;
 
@@ -29,6 +30,7 @@ mod drag;
 mod group;
 mod tab;
 pub(super) mod top_bar;
+mod viewer;
 
 /// The other windows a tab here can be sent to (P16 in the archive), by
 /// number: worked out once a frame, shared by every tab's menu.
@@ -56,6 +58,8 @@ pub struct WindowView {
     ask: Option<(u64, gpui_kit::Entity<gpui_kit::component::input::InputState>, Subscription)>,
     /// The Activity list is open from this window's button (D342).
     activity_open: bool,
+    /// The picture opened over this window (D365), while it is.
+    viewer: Option<viewer::Viewer>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -127,6 +131,7 @@ impl WindowView {
             title: String::new(),
             ask: None,
             activity_open: false,
+            viewer: None,
             _subscriptions: vec![observe, events, activation, bounds, visibility],
         }
     }
@@ -164,7 +169,9 @@ impl WindowView {
         // news from the daemon meanwhile must not send a passphrase being
         // typed into a shell (seen on Windows, where the list's rows
         // change while the question is up).
-        if self.focus_before_drag.is_some() || window.has_active_dialog(cx) || self.ask.is_some() {
+        // And so does a picture opened over the window (D365): its keys
+        // are its own until it closes.
+        if self.focus_before_drag.is_some() || window.has_active_dialog(cx) || self.ask.is_some() || self.viewing() {
             return;
         }
         let shell = shell::shell(cx);
@@ -287,7 +294,12 @@ impl Render for WindowView {
             }
             None => body.child(layout.flex_1()),
         };
-        root.child(top_bar).child(body).children(sheet).into_any_element()
+        let root = root.child(top_bar).child(body).children(sheet);
+        // Beside the root, not in it: while a picture is open the window's
+        // commands are out of the keyboard's way — a new terminal opened
+        // under the viewer would be one nobody sees.
+        let viewer = self.viewer_layer(window, cx);
+        div().relative().size_full().child(root).children(viewer).into_any_element()
     }
 }
 

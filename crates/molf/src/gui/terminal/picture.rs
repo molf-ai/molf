@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use gpui_kit::RenderImage;
-pub use molf_client::images::place::{Layer, Rect, SHOWN_AFTER, layer, place};
+pub use molf_client::images::place::{Layer, Rect, SHOWN_AFTER, layer, place, under};
 use molf_proto::Placement;
 
 /// How many pixels of its own edge a picture's texture carries around it.

@@ -38,7 +38,7 @@ use molf_client::{
 };
 use molf_proto::{
     Call, CallResult, Cell, CellPixels, Cursor, InputEvent, KeyAction, Lifecycle, Line, MouseButton as WireButton,
-    MouseInput, MouseKind, Pos, ScreenDelta, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta,
+    MouseInput, MouseKind, Placement, Pos, ScreenDelta, ScrollTo, SearchDirection, SessionId, SessionInfo, SessionMeta,
 };
 
 use super::{
@@ -136,9 +136,12 @@ pub struct TerminalView {
     history_revision: u64,
     /// By absolute row.
     hovered_link: Option<(u64, Link)>,
-    /// A press opened a link: its release is not the program's either, which
-    /// never saw the press.
-    link_pressed: bool,
+    /// The picture under the pointer while the modifier is held (D365):
+    /// a click there opens it, as one on a link opens the link.
+    hovered_picture: Option<Placement>,
+    /// A press opened a link or a picture: its release is not the program's
+    /// either, which never saw the press.
+    press_opened: bool,
     /// The picture under the trackpad, ahead of the daemon's viewport by
     /// any fraction of a row (T6), and where it was last drawn from.
     scroller: Scroller,
@@ -253,7 +256,8 @@ impl TerminalView {
             selecting: false,
             history_revision: 0,
             hovered_link: None,
-            link_pressed: false,
+            hovered_picture: None,
+            press_opened: false,
             scroller: Scroller::new(),
             at: ScrollView { top: 0, fraction: 0.0 },
             settle: None,
@@ -507,6 +511,11 @@ impl TerminalView {
         if self.hovered_link.as_ref().is_some_and(|(row, _)| moved || changes.touches(*row, *row)) {
             self.hovered_link = None;
         }
+        // Nor is the picture that was under it surely there: the screen
+        // moved, or the daemon told its pictures anew.
+        if moved || delta.images.is_some() {
+            self.hovered_picture = None;
+        }
         self.screen_changed();
         cx.notify();
     }
@@ -697,6 +706,13 @@ impl TerminalView {
 
     /// The marks' captions as this frame would draw them, by row of the
     /// picture.
+    /// What the modifier marks under the pointer now: a link, a picture
+    /// by its key.
+    #[cfg(test)]
+    pub(crate) fn hovered(&self) -> (bool, Option<u64>) {
+        (self.hovered_link.is_some(), self.hovered_picture.map(|placement| placement.image))
+    }
+
     #[cfg(test)]
     pub(crate) fn captions(&mut self, window: &Window, cx: &App) -> Vec<(u64, String)> {
         let snapshot = self.snapshot(window, cx);
@@ -969,6 +985,8 @@ impl TerminalView {
             matches,
             current_match: self.search.as_ref().and_then(|s| s.current),
             hovered_link: self.hovered_link.clone(),
+            hovered_picture: self.hovered_picture,
+            picture_outline: theme.primary,
             font_family: self.look.font_family.clone(),
             font_size: self.look.font_size,
             focused: self.focus.is_focused(window) && window.is_window_active(),

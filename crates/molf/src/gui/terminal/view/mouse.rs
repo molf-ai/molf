@@ -63,6 +63,31 @@ impl TerminalView {
         self.opens_here(&link.url, cx).then_some((at.row, link))
     }
 
+    /// The picture under a window position that a click would open (D365):
+    /// the one drawn last there, and only while its pixels are here — a
+    /// frame still waiting for them opens nothing. Where a picture lies and
+    /// which is on top is every client's arithmetic (`images::place`).
+    pub(super) fn picture_at(&self, position: gpui_kit::Point<Pixels>, cx: &App) -> Option<Placement> {
+        if !self.look.show_images || self.replica.screen.images.is_empty() {
+            return None;
+        }
+        let geometry = self.geometry.get();
+        let inside = gpui_kit::Bounds::new(geometry.origin, geometry.size).contains(&position);
+        let cell = (f32::from(geometry.cell_width), f32::from(geometry.line_height));
+        if !inside || cell.0 <= 0.0 || cell.1 <= 0.0 {
+            return None;
+        }
+        // From the top of the first row drawn, which is the part of it
+        // scrolled past above the panel.
+        let at = (
+            f32::from(position.x - geometry.origin.x),
+            f32::from(position.y - geometry.origin.y) + cell.1 * self.at.fraction,
+        );
+        let placement = *picture::under(&self.replica.screen.images, at, self.at.top, cell)?;
+        let held = matches!(shell::shell(cx).read(cx).picture(self.host, placement.image), Look::Held(_));
+        held.then_some(placement)
+    }
+
     /// Whether a link of this session opens on this machine. A `file://`
     /// address is a file of the session's machine: opened here only when
     /// that machine is this one, since a daemon elsewhere writes paths of
@@ -113,13 +138,25 @@ impl TerminalView {
         // the mouse for the whole session, and a link that only opens with
         // shift held as well is a link nobody finds. Only what `links`
         // allows is a link at all; anywhere else the click is the program's.
-        if event.button == MouseButton::Left
-            && event.modifiers.secondary()
-            && let Some((_, link)) = self.link_at(event.position, cx)
-        {
-            self.link_pressed = true;
-            cx.open_url(&link.url);
-            return;
+        // A press begins a click of its own: the release of one that opened
+        // something may never have come here — a picture's viewer lies over
+        // the terminal by then.
+        self.press_opened = false;
+        if event.button == MouseButton::Left && event.modifiers.secondary() {
+            if let Some((_, link)) = self.link_at(event.position, cx) {
+                self.press_opened = true;
+                cx.open_url(&link.url);
+                return;
+            }
+            // A picture opens by the same rule (D365), and under a link the
+            // link wins: it is the smaller of the two, and was put there on
+            // purpose.
+            if let Some(placement) = self.picture_at(event.position, cx) {
+                self.press_opened = true;
+                let session = key(self.host, self.session);
+                shell::later(cx, move |shell, cx| shell.view_picture(session, placement.image, cx));
+                return;
+            }
         }
         if self.for_program(event.modifiers.shift) {
             return self.report_mouse(MouseKind::Press, button, &event.modifiers, event.position, cx);
@@ -181,8 +218,11 @@ impl TerminalView {
 
     pub(super) fn hover(&mut self, position: gpui_kit::Point<Pixels>, modifier: bool, cx: &mut Context<Self>) {
         let link = modifier.then(|| self.link_at(position, cx)).flatten();
-        if link != self.hovered_link {
+        // A link over a picture is what the click opens: only it is shown.
+        let picture = (modifier && link.is_none()).then(|| self.picture_at(position, cx)).flatten();
+        if link != self.hovered_link || picture != self.hovered_picture {
             self.hovered_link = link;
+            self.hovered_picture = picture;
             cx.notify();
         }
     }
@@ -198,7 +238,7 @@ impl TerminalView {
     }
 
     pub(super) fn on_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if event.button == MouseButton::Left && std::mem::take(&mut self.link_pressed) {
+        if event.button == MouseButton::Left && std::mem::take(&mut self.press_opened) {
             return;
         }
         if self.for_program(event.modifiers.shift) {

@@ -151,12 +151,13 @@ D297); `sessions` — что возвращается после перезаг�
 VS Code и браузеры (D159): ни одна из них не управляющий байт. В контексте `Terminal` у программы забраны ещё `ctrl-q` (диктовка,
 V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на время
 записи (V5); простые клавиши есть только в контекстах, у которых фокус свой
-(`SessionList`, `SearchBar`, `Dragging`, `SessionSwitcher`).
+(`SessionList`, `SearchBar`, `PictureViewer`, `Dragging`, `SessionSwitcher`).
 Аккордов на префиксах оболочки нет. Клавишу возвращают терминалу строкой
 `["terminal::SendKeystroke", "ctrl-shift-c"]` в контексте `Terminal`.
 Библиотечные биндинги GPUI Kit не очищаются — иначе мертвы поля ввода.
 
 **C9. Контексты:** `Workspace` (корень окна), `Terminal`, `SearchBar`,
+`PictureViewer` (открытая картинка, [terminal.md](terminal.md) T16),
 `SessionList`, `SessionSwitcher`, `CommandPalette`, `Dragging` (флаг корня во
 время жеста); флаг `dictating` у `Terminal`, пока идёт запись
 (`Terminal && dictating`, V5).
@@ -170,6 +171,7 @@ V1), `shift-pageup/pagedown/home/end` (прокрутка, T6) и `escape` на 
 | `sessions` | `SelectNext`, `SelectPrevious`, `Show`, `ShowNth(n)`, `Rename`, `ResetName`, `OpenInNewWindow`, `Stop`, `LeaveList` |
 | `switcher` | `ShowHere` (S6) |
 | `terminal` | `SendKeystroke`, `Copy`, `Paste`, `SendFile` (D315), `Find`, `FindNext`, `FindPrevious`, `CloseSearch`, `ScrollPageUp`, `ScrollPageDown`, `ScrollToTop`, `ScrollToBottom` |
+| `pictures` | `ZoomIn` (`=`, `+`), `ZoomOut` (`-`), `Fit` (`0`), `Close` (`escape`) — просмотр картинки, контекст `PictureViewer` ([terminal.md](terminal.md) T16, D365) |
 | `voice` | `Dictate`, `Cancel` ([voice.md](voice.md)) |
 | `appearance` | `SelectTheme { name }`, `SelectModeSystem`, `SelectModeLight`, `SelectModeDark`; `ZoomIn` (`ctrl-=` и `ctrl-+` / `cmd-=` и `cmd-+`), `ZoomOut` (`ctrl--` / `cmd--`), `ResetZoom` (`ctrl-0` / `cmd-0`) — C18 |
 | `activity` | `Toggle` — список Activity ([activity.md](activity.md) AC6) |

@@ -58,3 +58,56 @@ fn pictures() {
     std::fs::create_dir_all(&out).expect("the target directory is writable");
     assert!(app.x.screenshot(&out.join("drawn.png")), "no picture of the display");
 }
+
+/// A picture opens like a link (D365): `ctrl`+click on it lays the viewer
+/// over the window though the program has the mouse, and the program hears
+/// nothing of the click; `Escape` closes it. The same click beside the
+/// picture is the program's.
+#[test]
+fn pictures_open() {
+    use live::{named, role};
+
+    let app = App::launch();
+    let session = app.front_session();
+    let mark = format!("v-{}", nonce());
+    // Ten cells by four of red at the top left; then the program takes
+    // the mouse, and the terminal echoes whatever it is sent of it.
+    app.command(&format!(
+        "clear; printf '\\033_Ga=T,f=32,s=1,v=1,c=10,r=4,q=2;{RED}\\033\\\\\\n{mark}\\n\\033[?1000h\\033[?1006h'; cat -v"
+    ));
+    app.wait_screen(session, "the picture drawn", |screen| screen.lines().any(|line| line.trim() == mark));
+    let placed = wait_until("a picture on the screen", SOON, || {
+        app.observer().pictures(session).filter(|pictures| pictures.len() == 1)
+    });
+    assert_eq!((placed[0].col, placed[0].cols, placed[0].rows), (0, 10, 4));
+    // Only a picture that is here opens, and nothing says when it came.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+
+    let info = app.observer().session(session).unwrap();
+    let terminal = app.locate(1, &named(role::TERMINAL, "Terminal"));
+    let cell = (terminal.width as i32 / info.cols as i32, terminal.height as i32 / info.rows as i32);
+    let ctrl_click = |col: i32, row: i32| {
+        app.x.focus(app.main_window());
+        app.x.move_to(terminal.x + cell.0 * col + cell.0 / 2, terminal.y + cell.1 * row + cell.1 / 2);
+        app.x.key_down("ctrl");
+        app.x.click(1, 1);
+        app.x.key_up("ctrl");
+    };
+    let viewer = named(role::IMAGE, "Picture");
+    let out = live::app::target_dir().join("live-out").join("pictures");
+    std::fs::create_dir_all(&out).expect("the target directory is writable");
+
+    // After `clear` the picture stands on the first four rows.
+    ctrl_click(5, 2);
+    app.wait_for(&viewer, SOON);
+    assert!(app.x.screenshot(&out.join("opened.png")), "no picture of the display");
+    app.key("Escape");
+    wait_until("the viewer closed", SOON, || app.all(&viewer).is_empty().then_some(()));
+    let screen = app.screen(session).unwrap_or_default();
+    assert!(!screen.contains("[<"), "the program heard of the click that opened the picture:\n{screen}");
+
+    // Beside the picture the same click is the program's.
+    ctrl_click(40, 2);
+    app.wait_screen(session, "the click beside the picture, at the program", |screen| screen.contains("[<"));
+    assert!(app.all(&viewer).is_empty());
+}
